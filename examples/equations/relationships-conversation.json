@@ -1,0 +1,10 @@
+{
+  "bounds": {
+    "intercept": [0, 0],
+    "actor": [0, 0],
+    "actor_slope": ["-0.04", "-0.04"],
+    "partner": [-1, 0],
+    "partner_slope": ["-0.06", "-0.06"]
+  },
+  "target": [0, "0.06"]
+}

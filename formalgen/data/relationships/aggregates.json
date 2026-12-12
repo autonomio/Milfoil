@@ -1,0 +1,64 @@
+{
+  "friendship": {
+    "apart": {
+      "7Networks_LH_Limbic_OFC_1": "4.683352102",
+      "7Networks_LH_Limbic_OFC_2": "2.008169132",
+      "7Networks_RH_Limbic_OFC_1": "2.662043465",
+      "7Networks_RH_Limbic_OFC_2": "3.451060658",
+      "7Networks_RH_Limbic_OFC_3": "8.853011898",
+      "pairs": 96
+    },
+    "closer": {
+      "7Networks_LH_Limbic_OFC_1": "18.099412774",
+      "7Networks_LH_Limbic_OFC_2": "10.591509867",
+      "7Networks_RH_Limbic_OFC_1": "14.162159010",
+      "7Networks_RH_Limbic_OFC_2": "18.139986252",
+      "7Networks_RH_Limbic_OFC_3": "32.566787499",
+      "pairs": 279
+    },
+    "stable": {
+      "7Networks_LH_Limbic_OFC_1": "24.767373275",
+      "7Networks_LH_Limbic_OFC_2": "11.954647987",
+      "7Networks_RH_Limbic_OFC_1": "18.934806728",
+      "7Networks_RH_Limbic_OFC_2": "25.885165829",
+      "7Networks_RH_Limbic_OFC_3": "53.463017642",
+      "pairs": 445
+    }
+  },
+  "reciprocity": {
+    "fixed": {
+      "rates": {
+        "CC": "3910/4122",
+        "CD": "562/980",
+        "DC": "320/980",
+        "DD": "316/3026",
+        "all": "5161/9200"
+      },
+      "sessions": {
+        "s10n5": "404/800",
+        "s1m5": "831/1600",
+        "s2m5": "982/1800",
+        "s4m8": "1085/1400",
+        "s8n3": "1029/1800",
+        "s9n3": "830/1800"
+      }
+    },
+    "shuffled": {
+      "rates": {
+        "CC": "647/806",
+        "CD": "1127/1910",
+        "DC": "290/1910",
+        "DD": "626/4878",
+        "all": "2738/9600"
+      },
+      "sessions": {
+        "s11n9": "282/1000",
+        "s12n11": "525/1800",
+        "s13n12": "319/1600",
+        "s5m20": "703/1800",
+        "s6m22": "444/1600",
+        "s7m22": "465/1800"
+      }
+    }
+  }
+}

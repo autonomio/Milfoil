@@ -149,6 +149,10 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["relationships"]:
+        from .relationships import main as relationships
+
+        return relationships(argv[1:])
     if argv[:1] == ["training"]:
         from .training import main as training
 
@@ -174,7 +178,8 @@ def main(argv=None):
 
         return world(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="See 'solvergen compose --help', 'solvergen equations --help' or 'solvergen training --help'.")
+                                     epilog="See 'solvergen compose --help', 'solvergen equations --help', "
+                                            "'solvergen training --help' or 'solvergen relationships --help'.")
     parser.add_argument("plan", type=Path)
     args = parser.parse_args(argv)
     try:
