@@ -149,6 +149,10 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["training"]:
+        from .training import main as training
+
+        return training(argv[1:])
     if argv[:1] == ["fluids"]:
         from .solver_thermo import main as fluids
 
@@ -170,7 +174,7 @@ def main(argv=None):
 
         return world(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="Run 'solvergen compose --help' or 'solvergen equations --help'.")
+                                     epilog="See 'solvergen compose --help', 'solvergen equations --help' or 'solvergen training --help'.")
     parser.add_argument("plan", type=Path)
     args = parser.parse_args(argv)
     try:

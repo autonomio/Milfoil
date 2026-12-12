@@ -1,0 +1,20 @@
+{
+  "id": "efficientllm",
+  "source": "https://arxiv.org/pdf/2505.13840v1#page=41",
+  "locator": "EfficientLLM, Table 3, pretraining on 48 NVIDIA GH200 GPUs",
+  "scope": "Published attention variants. AEC is mean power in watts. Neither matched dense controls nor top-one accuracy are reported in this table.",
+  "observations": [
+    {"device":"gpu","attention":"MQA","parameters_b":"0.5","micro_batch":4,"perplexity":"9.27","s_per_step":"0.1118","power_w":"633.59"},
+    {"device":"gpu","attention":"MQA","parameters_b":"1.5","micro_batch":2,"perplexity":"8.23","s_per_step":"0.1298","power_w":"646.62"},
+    {"device":"gpu","attention":"MQA","parameters_b":"3","micro_batch":1,"perplexity":"7.86","s_per_step":"0.1458","power_w":"661.38"},
+    {"device":"gpu","attention":"GQA","parameters_b":"0.5","micro_batch":4,"perplexity":"9.05","s_per_step":"0.1127","power_w":"644.26"},
+    {"device":"gpu","attention":"GQA","parameters_b":"1.5","micro_batch":2,"perplexity":"8.09","s_per_step":"0.1283","power_w":"652.74"},
+    {"device":"gpu","attention":"GQA","parameters_b":"3","micro_batch":1,"perplexity":"7.54","s_per_step":"0.1464","power_w":"667.34"},
+    {"device":"gpu","attention":"MLA","parameters_b":"0.5","micro_batch":4,"perplexity":"8.73","s_per_step":"0.2082","power_w":"607.58"},
+    {"device":"gpu","attention":"MLA","parameters_b":"1.5","micro_batch":2,"perplexity":"7.79","s_per_step":"0.2537","power_w":"608.17"},
+    {"device":"gpu","attention":"MLA","parameters_b":"3","micro_batch":1,"perplexity":"7.29","s_per_step":"0.2997","power_w":"605.46"},
+    {"device":"gpu","attention":"NSA","parameters_b":"0.5","micro_batch":4,"perplexity":"8.96","s_per_step":"0.6839","power_w":"594.23"},
+    {"device":"gpu","attention":"NSA","parameters_b":"1.5","micro_batch":2,"perplexity":"7.82","s_per_step":"0.5962","power_w":"598.15"},
+    {"device":"gpu","attention":"NSA","parameters_b":"3","micro_batch":1,"perplexity":"7.38","s_per_step":"0.5024","power_w":"600.27"}
+  ]
+}
