@@ -100,6 +100,10 @@ class PreferenceTests(unittest.TestCase):
         p.feedback(auto['id'], 'local', 'once')
         self.assertEqual(p.take(auto['id'])['choice'], 'local')
         self.assertEqual(p.choose(*PAIR)['choice'], 'shared')
+        clarification = p.choose(*PAIR, uncertain=True)
+        p.feedback(clarification['id'], 'local', 'card')
+        self.assertEqual(p.take(clarification['id'])['choice'], 'local')
+        self.assertEqual(p.choose(*PAIR)['choice'], 'shared')
         p.feedback(p.choose(*PAIR)['id'], '-', 'reset')
         self.assertEqual(p.choose(*PAIR)['reason'], 'ask')
         self.assertEqual(p.choose(*PAIR)['model']['observations'], 0)
@@ -143,6 +147,9 @@ class PreferenceTests(unittest.TestCase):
         policy.feedback(decision['id'], 'local', 'card')
         with self.assertRaisesRegex(ValueError, 'already'):
             policy.feedback(decision['id'], 'local', 'card')
+        with patch.object(world.Chat, 'verify') as verify, self.assertRaises(SystemExit):
+            self.cli('demo', '--verify', 'test.json', '--key', 'abc', '--claim', 'abc', '--trial', 'bad context', 'abc')
+        verify.assert_not_called()
         for args in [('--choose', 'scope', 'same', 'same'), ('--choose', *PAIR, '--profile', '../other'),
                      ('--source', 'rule'), ('--checks', 'one', 'two'), ('--use', 'x')]:
             with self.assertRaises(SystemExit):

@@ -12,7 +12,7 @@ NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{0,59}')
 SOURCES = ('card', 'chat', 'correction', 'rule', 'once', 'defer', 'reset')
 
 
-def names(*values):
+def validate_names(*values):
     if not all(NAME.fullmatch(v) for v in values):
         raise ValueError('Use short lowercase identifiers for the profile, context and options')
 
@@ -48,7 +48,7 @@ class Preferences:
     def __init__(self, chat, root, owner, profile=None):
         self.chat, self.db, self.owner = chat, chat.db, owner
         if profile is not None:
-            names(profile)
+            validate_names(profile)
         folder = root / 'preferences'
         folder.mkdir(mode=0o700, exist_ok=True)
         path = folder / (f'profile-{profile}.sqlite3' if profile else f'chat-{owner}.sqlite3')
@@ -80,7 +80,7 @@ class Preferences:
 
     def test_order(self, topic, left, right):
         """Use UCB1 to pick a test, never to certify a candidate."""
-        names(topic, left, right)
+        validate_names(topic, left, right)
         if left == right:
             raise ValueError('Compare distinct options')
         scores = {}
@@ -97,7 +97,7 @@ class Preferences:
         return dict(test_first=max(scores, key=priority), scores=scores)
 
     def observe(self, topic, arm, key, seq):
-        names(topic, arm)
+        validate_names(topic, arm)
         if not seq:
             raise ValueError(f'{key} needs a current solver receipt')
         result = self.chat.receipt(seq)['result']
@@ -116,7 +116,7 @@ class Preferences:
                 for arm, key in zip(options, checks, strict=True)}
 
     def choose(self, topic, left, right, checks=None, uncertain=False):
-        names(topic, left, right)
+        validate_names(topic, left, right)
         if left == right or (checks and checks[0] == checks[1]):
             raise ValueError('Compare distinct options and distinct checks')
         pair = (topic, *sorted((left, right)))
@@ -177,11 +177,12 @@ class Preferences:
             revision, model = self.model(pair)
             if revision != decision['revision']:
                 raise ValueError('Stale decision. Compare again.')
-            if model['rule'] and source in ('chat', 'card'):
+            if model['rule'] and source == 'chat':
                 raise ValueError('Explicit rule in force. Clarify a one-off exception or a correction.')
             restart = source in ('rule', 'correction', 'reset')
             answer = dict(choice=None if abstain else choice, source=source, restart=restart)
-            self.log(pair, 'once' if source in ('once', 'defer') else 'label', token, answer)
+            temporary = source in ('once', 'defer') or (model['rule'] and source == 'card')
+            self.log(pair, 'once' if temporary else 'label', token, answer)
             return dict(id=token, choice=answer['choice'], model=self.model(pair)[1])
 
     def take(self, token):
@@ -203,7 +204,7 @@ class Preferences:
             return result
 
     def report(self, topic):
-        names(topic)
+        validate_names(topic)
         rows = self.db.execute("""SELECT d.a,d.b,d.data,f.data,d.token,d.chat FROM prefs.events d LEFT JOIN prefs.events f
             ON d.token=f.token AND f.kind IN ('label','once') WHERE d.kind='decision' AND d.topic=?
             ORDER BY d.id""", (topic,))

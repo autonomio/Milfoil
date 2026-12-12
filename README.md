@@ -171,6 +171,7 @@ codex-world cedar --preferences engineering.fix
 The trusted desktop maps explicit user statements to stable identifiers. Use
 `chat` for a clear choice, `card` for an answer, `rule` for an explicit standing
 instruction, `correction` to restart with a new choice and `once` for an exception.
+When a rule is active, a clarification card applies only to this decision.
 Use `--feedback ID - --source defer` for an unresolved answer or `reset` for an
 explicit retraction. Only one response is accepted per decision. Never label
 silence or the worker's own output. A prediction can receive later feedback

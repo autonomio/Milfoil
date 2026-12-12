@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from formalgen.codex_client import read_reply, run_codex
-from formalgen.preferences import Preferences, SOURCES
+from formalgen.preferences import Preferences, SOURCES, validate_names
 
 
 WORLD_BYTES = 8192
@@ -387,6 +387,7 @@ def main(argv=None):
                 if args.choose:
                     result = policy.choose(*args.choose, args.checks, args.uncertain)
                 elif args.trial:
+                    validate_names(*args.trial)
                     result = chat.verify(args.verify, args.claim, args.key,
                                          lambda key, seq: policy.observe(*args.trial, key, seq))
                 elif args.test_first:
