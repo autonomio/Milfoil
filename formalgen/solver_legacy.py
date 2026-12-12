@@ -118,6 +118,16 @@ def calculix(claim: Claim) -> Evidence:
     model, protocol, decks = (
         parameters.get(key) for key in ("calculix_model", "calculix_protocol", "calculix_decks")
     )
+    deck_files = parameters.get("calculix_deck_files")
+    if deck_files is not None:
+        if decks is not None or not isinstance(deck_files, (tuple, list)) or not deck_files or not all(
+            isinstance(path, str) and path.strip() for path in deck_files
+        ):
+            return evidence("error", reason="Supply a list of CalculiX deck files or inline decks")
+        try:
+            decks = [Path(path).read_text(encoding="utf-8") for path in deck_files]
+        except (OSError, UnicodeError) as error:
+            return evidence("error", reason=f"CalculiX deck file could not be read ({type(error).__name__})")
     if model is None and protocol is None and decks is None:
         return evidence("skipped", reason="No CalculiX experiment supplied")
     if not isinstance(model, dict) or not isinstance(protocol, dict) or not isinstance(decks, (tuple, list)):

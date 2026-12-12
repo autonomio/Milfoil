@@ -1,0 +1,127 @@
+{
+  "id": "posteriordb/eight-schools",
+  "data": {
+    "J": 8,
+    "y": [
+      28,
+      8,
+      -3,
+      7,
+      -1,
+      1,
+      18,
+      12
+    ],
+    "sigma": [
+      15,
+      10,
+      16,
+      11,
+      9,
+      11,
+      10,
+      18
+    ]
+  },
+  "source": {
+    "publisher": "Stan Developers and their Assignees",
+    "version": "1.1.0",
+    "revision": "299b77cfbf813ba581620622b2826592512b5d98",
+    "license": "BSD-3-Clause",
+    "license_file": "PosteriorDB-BSD.txt",
+    "likelihood_model": "https://github.com/stan-dev/posteriordb/blob/299b77cfbf813ba581620622b2826592512b5d98/posterior_database/models/pymc/eight_schools_noncentered.py",
+    "data": {
+      "url": "https://github.com/stan-dev/posteriordb/blob/299b77cfbf813ba581620622b2826592512b5d98/posterior_database/data/data/eight_schools.json.zip",
+      "sha256": "8e37cc01fe05b0e1779255e9bd386261f3d61daf7f75f02f72f38cdc9750531c"
+    },
+    "reference_draws": {
+      "url": "https://github.com/stan-dev/posteriordb/blob/299b77cfbf813ba581620622b2826592512b5d98/posterior_database/reference_posteriors/draws/draws/eight_schools-eight_schools_noncentered.json.zip",
+      "sha256": "0858641e630c877103dba2b78beaf6bc1f39435fc43d2894c4dff5d609c7a264",
+      "sampler": "Stan",
+      "chains": 10,
+      "draws_per_chain": 1000
+    }
+  },
+  "reference": {
+    "mu": {
+      "mean": 4.410518337,
+      "sd": 3.3092964767,
+      "q05_q95": [
+        -0.9361765055,
+        9.8320731799
+      ]
+    },
+    "tau": {
+      "mean": 3.6020595236,
+      "sd": 3.198477671,
+      "q05_q95": [
+        0.2566637938,
+        9.7322088724
+      ]
+    },
+    "theta[1]": {
+      "mean": 6.1505022933,
+      "sd": 5.6158634189,
+      "q05_q95": [
+        -1.6806874924,
+        16.3293621559
+      ]
+    },
+    "theta[2]": {
+      "mean": 4.9395811407,
+      "sd": 4.6455781139,
+      "q05_q95": [
+        -2.2180353734,
+        12.8167839027
+      ]
+    },
+    "theta[3]": {
+      "mean": 3.90590609,
+      "sd": 5.2807119522,
+      "q05_q95": [
+        -4.9143182802,
+        11.8444789656
+      ]
+    },
+    "theta[4]": {
+      "mean": 4.7960167514,
+      "sd": 4.7709380241,
+      "q05_q95": [
+        -2.6702816872,
+        12.6390450265
+      ]
+    },
+    "theta[5]": {
+      "mean": 3.6144363247,
+      "sd": 4.6147206922,
+      "q05_q95": [
+        -4.2646536105,
+        10.6026804453
+      ]
+    },
+    "theta[6]": {
+      "mean": 4.051147579,
+      "sd": 4.7962484006,
+      "q05_q95": [
+        -3.8652208002,
+        11.5160829057
+      ]
+    },
+    "theta[7]": {
+      "mean": 6.3171697589,
+      "sd": 5.0028553952,
+      "q05_q95": [
+        -0.8546678757,
+        15.3053562048
+      ]
+    },
+    "theta[8]": {
+      "mean": 4.8839969435,
+      "sd": 5.3176920561,
+      "q05_q95": [
+        -3.3172345156,
+        13.5495906946
+      ]
+    }
+  }
+}

@@ -78,3 +78,20 @@ jobs:
           assert len(proofs) == 2 and all(p["evidence"][0]["status"] == "supported" for p in proofs), proofs
           assert json.loads(Path(sys.argv[3]).read_text())["dimensions"]["status"] == "supported"
           PY
+      - name: Verify the native mesh and posterior reference fixtures
+        run: |
+          solvergen examples/calculix/pressure.json > "$RUNNER_TEMP/pressure.json"
+          solvergen examples/solvergen/posteriordb-eight-schools.json > "$RUNNER_TEMP/posterior.json"
+          python - "$RUNNER_TEMP/pressure.json" "$RUNNER_TEMP/posterior.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          def evidence(path, question):
+              return json.loads(Path(path).read_text())["profiles"][question][0]["evidence"][0]
+
+          mesh = evidence(sys.argv[1], "physical_feasibility")
+          assert mesh["status"] == "supported" and len(mesh["details"]["runs"]) == 2, mesh
+          posterior = evidence(sys.argv[2], "mathematical_possibility")
+          assert posterior["status"] == "supported" and len(posterior["details"]["variables"]) == 10, posterior
+          PY

@@ -86,7 +86,11 @@ def scipy(claim: Claim) -> Evidence:
 
 
 def pymc(claim: Claim) -> Evidence:
-    """Propagate a Normal prior on initial displacement to a predicted interval."""
+    """Run the selected posterior benchmark or the spring prior predictive check."""
+    if isinstance(claim.parameters, Mapping) and "posterior_benchmark" in claim.parameters:
+        from .solver_posterior import compare_posterior
+
+        return compare_posterior(claim)
     try:
         phase, initial, expected, tolerance = _inputs(claim.parameters)
         initial_sd = _number(claim.parameters, "initial_displacement_sd_m", 1e-12)

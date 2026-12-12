@@ -1,0 +1,10 @@
+{
+  "claims": [
+    {
+      "id": "eight-schools-reference-posterior",
+      "statement": "A fresh fit of the noncentered eight-schools hierarchy reproduces the pinned PosteriorDB means and central 90% intervals within Monte Carlo tolerances.",
+      "parameters": {"pymc": {"posterior_benchmark": "posteriordb/eight-schools"}},
+      "stages": [{"solvers": ["pymc"]}]
+    }
+  ]
+}

@@ -25,11 +25,11 @@ solvergen = "formalgen.solvergen:main"
 notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
             "nbconvert==7.17.1", "beautifulsoup4==4.15.0", "Pillow"]
 benchmark = ["z3-solver==5.1.0.0"]
-solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "CoolProp==8.1.0"]
+solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0"]
 
 [tool.setuptools]
 packages = ["formalgen"]
 
 [tool.setuptools.package-data]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/equations/*.json", "data/equations/*.txt",
-             "data/units/*.json", "data/units/*.txt"]
+             "data/units/*.json", "data/units/*.txt", "data/posteriors/*.json", "data/posteriors/*.txt"]

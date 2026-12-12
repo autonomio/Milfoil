@@ -56,6 +56,17 @@ Each notebook reads the folder named by `CASE` in its first cells. Run a worked 
 
 [Run the SolverGen example](examples/solvergen/README.md) to check one model with independent solvers and inspect their evidence under explicit assumptions.
 
+### Solver reference fixtures
+
+The CalculiX fixture adapts Martin Kraska's Nodal Forces example to two self-contained solid meshes. It compares the top-face force and the support reaction with the 100 N pressure resultant. With `ccx` on `PATH`, run the pressure plan. Plans can use `calculix_deck_files` for trusted input decks stored alongside the plan.
+
+The PyMC fixture fits the noncentered eight-schools model and compares all ten parameters with the means and central 90% intervals derived from 10,000 pinned PosteriorDB draws. SolverGen records chain diagnostics and the source revision alongside the comparison.
+
+```sh
+solvergen examples/calculix/pressure.json
+solvergen examples/solvergen/posteriordb-eight-schools.json
+```
+
 ## Compose from local papers
 
 Pass one or more local PDF or UTF-8 `.txt` files, a corpus directory, or a mixture. Directories are searched recursively in path order. Select individual files to use only part of a corpus. PDF text extraction requires `pdftotext` from Poppler.
