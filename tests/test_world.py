@@ -1,14 +1,16 @@
 import json
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+from io import StringIO
 from pathlib import Path
 import sqlite3
+from subprocess import CalledProcessError
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from formalgen.solver_evidence import Evidence
-from formalgen.world import HOLDOUT, VIEW_BYTES, World, chat, size
+from formalgen.world import HOLDOUT, VIEW_BYTES, World, chat, main, size
 
 
 class WorldPilotTests(unittest.TestCase):
@@ -122,3 +124,27 @@ class WorldPilotTests(unittest.TestCase):
         self.assertEqual([event['event'] for event in self.world.events(0)], ['read', 'skip', 'verify'])
         latest = self.world.read('turn')[0]['latest']
         self.assertEqual((latest['supported_claims'], latest['counterexample_claims']), (0, 1))
+
+    def test_verify_rejects_empty_stages_before_reading_the_world(self):
+        plan = self.root / 'empty-stages.json'
+        plan.write_text(json.dumps({'claims': [{'id': 'case', 'statement': 'Check x', 'stages': []}]}))
+        stderr = StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+            main(['--db', str(self.root / 'world.sqlite3'), '--scope', 'kolmogorov', 'verify', str(plan)])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn('Each claim needs at least one solver stage', stderr.getvalue())
+        self.assertEqual(list(self.world.events(0)), [])
+
+    def test_turn_reports_a_paper_extraction_failure_without_starting_codex(self):
+        paper = self.root / 'unreadable.pdf'
+        paper.touch()
+        stderr = StringIO()
+        with (patch('formalgen.world.read_pdf', side_effect=CalledProcessError(1, ['pdftotext'])),
+              patch('formalgen.world.CodexCLI.generate') as generate,
+              redirect_stderr(stderr), self.assertRaises(SystemExit) as error):
+            main(['--db', str(self.root / 'world.sqlite3'), '--scope', 'kolmogorov',
+                  'turn', 'Read it', '--paper', str(paper)])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn(f'Could not extract text from {paper.resolve()}', stderr.getvalue())
+        generate.assert_not_called()
+        self.assertEqual(list(self.world.events(0)), [])
