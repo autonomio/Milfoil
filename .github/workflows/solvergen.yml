@@ -51,7 +51,7 @@ jobs:
           from pathlib import Path
 
           claims = json.loads(Path("checks.json").read_text())["profiles"]["empirical_validity"]
-          assert len(claims) == 16 and all(p["evidence"][0]["status"] in ("supported", "counterexample") for p in claims)
+          assert len(claims) == 20 and all(p["evidence"][0]["status"] in ("supported", "counterexample") for p in claims)
           trust = json.loads(Path("trust.json").read_text())
           assert trust["dimensions"]["status"] == "supported"
           assert [c["status"] for c in trust["checks"]] == ["supported"] * 3

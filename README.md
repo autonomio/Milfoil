@@ -285,7 +285,7 @@ solvergen equations relationships/actor-partner --check examples/equations/relat
 ```
 
 Select `trust`, `reciprocity`, `responsiveness`, `dynamics` or `neuroscience`.
-Omit the topic for all nine study summaries. The trust example uses an
+Omit the topic for all ten summaries. The trust example uses an
 illustrative learning rate of 0.2. The conversation example uses the reported
 friend slopes and varies partner response time by up to one standard deviation
 with all other contributions held at zero.
@@ -306,6 +306,30 @@ The importer verifies all three digests. [Study records](formalgen/data/relation
 give publication and table locations. The [four-week couples study](https://rdc-psychology.org/en/zygar-hoffmann_2020)
 provides individual records separately through its scientific-use process.
 
+#### Four-week couples study
+
+`solvergen relationships dynamics` includes the published recall and communal
+behavior estimates and a separate descriptive analysis (`sampling`) of the
+same archive. The latter uses 63,603 completed scheduled prompts from 557
+people. It retains respondents excluded by the published models. The mean
+was 7.8565 out of 10 across prompts and 7.8162 when weighting people equally.
+
+On 28,747 matched occasions in 277 couples, partners' scores correlated
+at 0.5342 overall and 0.4318 after subtracting each person's matched mean.
+Matching uses the same day, prompt index and survey type. It does not imply
+simultaneous responses. The behavior ratings come from one respondent.
+The weekly means pool different sets of respondents and cannot establish
+individual change. The retrospective correlations use 513 completed
+post-study questionnaires. All comparisons are descriptive.
+
+Data credit goes to Zygar, C., Hagemeyer, B., Pusch, S. & Schönbrodt, F. D.
+(2020), [ZPID couples study](https://doi.org/10.5160/psychdata.zrce18mo99_v20000).
+The [study record](formalgen/data/relationships/studies.json) includes the
+archive citation and scoring rules. With your own [scientific-use license](https://doi.org/10.23668/psycharchives.4988)
+and pandas, run `python scripts/summarize_couples.py /path/to/zygar_0078.zip`
+to reproduce [the pooled results](formalgen/data/relationships/sampling.json).
+The script checks the archive digest and reads only the needed columns.
+
 #### Local study data
 
 Keep the scientific-use archive outside the checkout. Use the complete ZIP
@@ -321,7 +345,8 @@ solvergen relationships --local ./flags_data.tsv --column flag.sums
 By default SolverGen reads `zrce18mo99_fd4.tsv` and applies the
 [authors' scoring formula](https://osf.io/psqx8/files/osfstorage/5f8807ab37b6bb0178309382)
 `(RS1 + RS3 + 10 - RS4) / 3` to complete 0–10 ratings. This is a raw
-observation-weighted mean. It does not reproduce the study's exclusions,
+observation-weighted mean including setup and partial surveys with all three
+ratings (64,182 observations). It does not reproduce the study's exclusions,
 person-level averaging or fitted models. Use `--member NAME` for another
 table in a ZIP and `--column NAME` for one numeric field in a UTF-8 TSV or
 CSV. Blank and `NA` values count as missing. With `--target LOW HIGH`,

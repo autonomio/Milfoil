@@ -60,7 +60,7 @@ class RelationshipTests(unittest.TestCase):
         self.assertEqual(data["closer"]["pairs"], 1)
         self.assertEqual(data["closer"]["7Networks_LH_Limbic_OFC_1"], Fraction(1, 2))
         studies = run_cli()
-        self.assertEqual(len(studies), 9)
+        self.assertEqual(len(studies), 10)
         for study in studies.values():
             self.assertTrue(all(study[k] for k in ("source", "scope", "locator", "observations")))
             for name in study.get("equations", []):
@@ -76,10 +76,11 @@ class RelationshipTests(unittest.TestCase):
     @unittest.skipUnless(find_spec("z3"), "z3-solver is not installed")
     def test_plan_and_counterexamples(self):
         plan = run_cli("--plan")
-        self.assertEqual(len(plan["claims"]), 16)
+        self.assertEqual(len(plan["claims"]), 20)
         profiles = run_cli("--check")["profiles"]["empirical_validity"]
-        expected = {"cooperation-CD", "cooperation-DD", "couples-distinctive", "closer-vs-stable"}
-        self.assertEqual(len(profiles), 16)
+        expected = {"cooperation-CD", "cooperation-DD", "couples-distinctive", "closer-vs-stable",
+                    "weekly-satisfaction"}
+        self.assertEqual(len(profiles), 20)
         for profile in profiles:
             claim, evidence = profile["claim"], profile["evidence"][0]
             status = "counterexample" if claim["id"] in expected else "supported"
@@ -102,6 +103,50 @@ class RelationshipTests(unittest.TestCase):
             self.assertLessEqual(abs(curvature - Fraction(row["a4"])), Fraction("0.001"))
             score = Fraction(row["male"]) + Fraction(row["b1"]) - Fraction(row["b2"]) + curvature
             self.assert_range("communal-response", {k: [v, v] for k, v in params.items()}, [str(score)] * 2)
+
+    def test_sampling_denominators(self):
+        study = run_cli("dynamics")["sampling"]
+        rows = study["observations"]
+        self.assertEqual(study["source"], run_cli("dynamics")["recall"]["data"])
+        self.assertEqual(rows["complete_items"]["n"], 64182)
+        self.assertEqual(rows["completed_prompts"]["n"], 63603)
+        self.assertEqual(len(rows["weeks"]), 4)
+        for groups in (rows["weeks"], rows["time_of_day"].values()):
+            self.assertEqual(sum(r["n"] for r in groups), rows["completed_prompts"]["n"])
+        self.assertEqual(rows["matched"]["occasions"], 28747)
+        self.assertEqual(rows["matched"]["within_person"]["other"], "0.4318")
+        self.assertNotIn("participant_id", json.dumps(study))
+
+    @unittest.skipUnless(find_spec("pandas"), "Reproducing the pooled estimates requires pandas")
+    def test_couples_matching_and_centering(self):
+        import pandas as pd
+        from scripts.summarize_couples import OWN, PARTNER, from_archive, summarize
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "unknown.zip"
+            path.write_bytes(b"not the study")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                from_archive(path)
+
+        def event(person, index, score, day=1, name="Day", state="Ok"):
+            return {"participant_id": person, "couple_id": "private", "day_id": day, "eventIndex": index,
+                    "eventName": name, "eventState": state, "RS1": score, "RS3": score, "RS4": 10 - score,
+                    OWN: 10 - score, PARTNER: score}
+
+        events = [event(person, i, 2 * i + person) for i in range(1, 4) for person in (0, 1)]
+        events += [event(0, 4, 4), event(1, 4, 5, day=2), event(0, 0, 8, name="initialSet"),
+                   event(1, 5, 6, state="Error")]
+        post = pd.DataFrame({"participant_id": [0, 1, 1], "couple_id": "private", "ended": [True, True, False],
+                             "RS1": 50, "RS2": 50, "RS3": [80, 20, 90]})
+        rows = summarize(pd.DataFrame(events), post)
+        self.assertNotIn("private", json.dumps(rows))
+        self.assertEqual(rows["complete_items"]["n"], 10)
+        self.assertEqual(rows["completed_prompts"]["n"], 8)
+        self.assertEqual(rows["matched"]["occasions"], 3)
+        self.assertEqual(rows["matched"]["pooled"]["other"], "0.8286")
+        self.assertEqual(rows["matched"]["within_person"]["other"], "1.0000")
+        self.assertEqual(rows["behavior_ratings"]["within_person"], {"own": "-1.0000", "partner": "1.0000"})
+        self.assertEqual(rows["retrospective"], {"people": 2, "mean": "1.0000", "median": "1.0000"})
 
     def test_local_zip_scores_complete_rows_and_exports_aggregates_only(self):
         with tempfile.TemporaryDirectory() as tmp:

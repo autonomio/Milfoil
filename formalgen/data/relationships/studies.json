@@ -76,6 +76,23 @@
       "delta_r2_points": {"median": "0.86", "p10": "1.01", "p90": "0.30", "last_day_mean": "0.87", "last_week_mean": "0.86", "first_week_mean": "-0.06"}
     }
   },
+  "sampling": {
+    "topic": "dynamics",
+    "source": "https://doi.org/10.5160/psychdata.zrce18mo99_v20000",
+    "citation": "Zygar, C., Hagemeyer, B., Pusch, S. & Schönbrodt, F. D. (2020). Eine große Längsschnittstudie zu Motivation, Verhalten und Zufriedenheit von Paaren: Forschungsdaten einer vierwöchigen Experience-Sampling-Studie mit einer Vor-, Nach- und einjährigen Follow-up-Befragung. (Version 2.0.0) [Daten und Dokumentation]. Trier: Forschungsdatenzentrum am ZPID. https://doi.org/10.5160/psychdata.zrce18mo99_v20000",
+    "license_for_input": "https://doi.org/10.23668/psycharchives.4988",
+    "locator": "SolverGen descriptive reanalysis of fd4 and fd5 using kb4 and kb5, scripts/summarize_couples.py",
+    "scope": "Same archive as recall and communal-behavior. Complete scheduled prompts marked Ok, without the papers' additional exclusions. Repeated measures are dependent. Pearson correlations describe associations only.",
+    "equations": ["relationship-satisfaction"],
+    "methods": {
+      "complete_items": "All rows with three ratings, including setup and partial surveys. Other summaries use completed scheduled prompts. SD is the sample standard deviation.",
+      "weeks": "Four consecutive blocks of 35 scheduled prompts by event index. Means weight responses equally, except person_means weights people equally.",
+      "matched": "Two distinct partners in the same couple, day, event index and prompt type. Correlate satisfaction in both directions. The unit counted is the matched occasion.",
+      "behavior_ratings": "One respondent rates satisfaction with own behavior and partner behavior (RS2.A.Partner and RS2.P.Partner). Correlate each with momentary satisfaction on jointly complete rows.",
+      "within_person": "Subtract each person's mean over the eligible subset from each variable before pooling.",
+      "retrospective": "Correlate the mean and median of each person's momentary scores separately with the completed post-study score (RS1 + RS2 + 101 - RS3) / 3 on the 1 to 100 scale."
+    }
+  },
   "communal-behavior": {
     "topic": "dynamics",
     "source": "https://doi.org/10.3389/fpsyg.2022.827746",

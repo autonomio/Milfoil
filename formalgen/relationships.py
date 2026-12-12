@@ -17,6 +17,7 @@ def references():
     directory = files("formalgen").joinpath("data/relationships")
     studies = json.loads(directory.joinpath("studies.json").read_text(encoding="utf-8"))
     aggregates = json.loads(directory.joinpath("aggregates.json").read_text(encoding="utf-8"))
+    aggregates["sampling"] = json.loads(directory.joinpath("sampling.json").read_text(encoding="utf-8"))
     for name, rows in aggregates.items():
         studies[name]["observations"] = rows
     return studies
@@ -77,6 +78,24 @@ def _claims(name, study):
                               f"The full-period mean slope is at least as high as other {outcome} slopes.",
                               {key: Fraction(slopes["mean"]) - Fraction(value)
                                for key, value in slopes.items() if key != "mean"})
+    elif name == "sampling":
+        methods = ("pooled", "within_person")
+        yield _comparison(study, "paired-satisfaction",
+                          "Partners' same-prompt satisfaction correlations are nonnegative before and after centering.",
+                          {key: rows["matched"][key]["other"] for key in methods})
+        ratings = rows["behavior_ratings"]
+        yield _comparison(study, "behavior-ratings",
+                          "Satisfaction correlates at least as strongly with ratings of partner behavior as own behavior.",
+                          {key: Fraction(ratings[key]["partner"]) - Fraction(ratings[key]["own"]) for key in methods})
+        recall = rows["retrospective"]
+        yield _comparison(study, "recall-correlation",
+                          "The retrospective correlation is at least as high for the person mean as the median.",
+                          {"mean_minus_median": Fraction(recall["mean"]) - Fraction(recall["median"])})
+        weeks = rows["weeks"]
+        yield _comparison(study, "weekly-satisfaction",
+                          "The mean across completed prompts never decreases from one study week to the next.",
+                          {f"step_{i}": Fraction(b["mean"]) - Fraction(a["mean"])
+                           for i, (a, b) in enumerate(zip(weeks, weeks[1:]), 1)})
     elif name == "communal-behavior":
         yield _comparison(study, "incongruence-curvature",
                           "Curvature b3 - b4 + b5 along opposite deviations is nonpositive in every fit.",
