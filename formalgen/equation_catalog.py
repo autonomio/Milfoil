@@ -1,0 +1,164 @@
+"""Look up source equations and check their exact arithmetic bounds."""
+
+import argparse
+from fractions import Fraction
+from importlib.resources import files
+import json
+from pathlib import Path
+
+from .solver_bounds import _closed_interval, _rational
+from .solver_evidence import Claim
+from .solvergen import Stage, evaluate
+
+
+class UnsupportedExpression(ValueError):
+    """This backend cannot represent the expression on the supplied box."""
+
+
+def _catalog_files():
+    paths = files("formalgen").joinpath("data/equations").iterdir()
+    return sorted((item for item in paths if item.name.endswith(".json")), key=lambda item: item.name)
+
+
+def _load(path):
+    catalog = json.loads(path.read_text(encoding="utf-8"))
+    if catalog["schema"] != 1:
+        raise ValueError(f"Unknown catalog schema in {path.name}")
+    return catalog
+
+
+def lookup(reference):
+    name, separator, identifier = reference.partition("/")
+    if separator:
+        for path in _catalog_files():
+            if path.name == name + ".json":
+                catalog = _load(path)
+                for record in catalog["equations"]:
+                    if record["id"] == identifier:
+                        return record | {"catalog": name, "source": catalog["source"] | record["source"]}
+    raise ValueError(f"Unknown catalog equation {reference!r}")
+
+
+def _polynomial(node, box):
+    """Translate a closed rational fragment into the existing interval grammar."""
+    if isinstance(node, str):
+        if node in box:
+            low, high = box[node]
+            return low if low == high else node
+        return _rational(node)
+    if len(node) != 3 or node[0] not in {"+", "-", "*", "/", "^"}:
+        raise UnsupportedExpression(f"Unsupported exact operation {node[0]!r}")
+    op, left, right = node
+    lhs, rhs = _polynomial(left, box), _polynomial(right, box)
+    if op == "/":
+        if not isinstance(rhs, Fraction) or not rhs:
+            raise UnsupportedExpression("Division requires a nonzero constant on this box")
+        op, rhs = "*", 1 / rhs
+    if op == "^":
+        if not isinstance(rhs, Fraction) or rhs.denominator != 1 or not 0 <= rhs <= 8:
+            raise UnsupportedExpression("Power requires a constant integer exponent from 0 to 8")
+        if isinstance(lhs, Fraction):
+            return lhs ** int(rhs)
+        result = Fraction(1)
+        for _ in range(int(rhs)):
+            result = ["*", result, lhs]
+        return result
+    if isinstance(lhs, Fraction) and isinstance(rhs, Fraction):
+        return lhs + rhs if op == "+" else lhs - rhs if op == "-" else lhs * rhs
+    return [op, lhs, rhs]
+
+
+def _interval_tree(tree):
+    remaining = iter(range(63))
+
+    def translate(node):
+        if next(remaining, None) is None:
+            raise UnsupportedExpression("Expanded expression exceeds the interval solver's 63-node limit")
+        if isinstance(node, list):
+            op, lhs, rhs = node
+            return [op, translate(lhs), translate(rhs)]
+        return str(node)
+
+    return translate(tree)
+
+
+def _affine(node):
+    if isinstance(node, Fraction):
+        return node, {}
+    if isinstance(node, str):
+        return Fraction(0), {node: Fraction(1)}
+    op, left, right = node
+    a, lhs = _affine(left)
+    b, rhs = _affine(right)
+    if op == "*":
+        if lhs and rhs:
+            raise UnsupportedExpression("Z3 range checks require an affine expression on this box")
+        return a * b, {name: value * (b if lhs else a) for name, value in (lhs or rhs).items()}
+    sign = 1 if op == "+" else -1
+    coefficients = {name: lhs.get(name, 0) + sign * rhs.get(name, 0) for name in lhs.keys() | rhs.keys()}
+    return a + sign * b, {name: value for name, value in sorted(coefficients.items()) if value}
+
+
+def check_equation(record, bounds, target):
+    if not isinstance(bounds, dict) or bounds.keys() != record["variables"].keys():
+        raise ValueError("Provide a closed interval for each declared variable")
+    box = {name: _closed_interval(value) for name, value in bounds.items()}
+    low, high = _closed_interval(target)
+    result = {"equation": record, "box": bounds, "target": [str(low), str(high)], "checks": []}
+    checks = result["checks"]
+
+    def run(solver, binding, label):
+        claim = Claim(record["id"] + "/" + label, f"Range check for source equation {record['id']}",
+                      domain=bounds, parameters={solver: binding})
+        profile = evaluate(claim, (Stage((solver,)),))
+        checks.append(profile["evidence"][0] | {"check": label})
+
+    try:
+        polynomial = _polynomial(record["expression"], box)
+    except UnsupportedExpression as error:
+        for solver in ("interval", "z3"):
+            checks.append({"solver": solver, "status": "skipped", "details": {"reason": str(error)}})
+        return result
+
+    try:
+        interval_expression = _interval_tree(polynomial)
+    except UnsupportedExpression as error:
+        checks.append({"solver": "interval", "status": "skipped", "details": {"reason": str(error)}})
+    else:
+        run("interval", {"box": bounds, "expression": interval_expression,
+                         "target": result["target"]}, "range")
+    try:
+        constant, coefficients = _affine(polynomial)
+    except UnsupportedExpression as error:
+        checks.append({"solver": "z3", "status": "skipped", "details": {"reason": str(error)}})
+        return result
+
+    variables = dict.fromkeys(box, "real")
+    assumptions = [{"coefficients": {name: 1}, "op": op, "rhs": str(endpoint)}
+                   for name, endpoints in box.items() for op, endpoint in zip((">=", "<="), endpoints)]
+    terms = {name: str(coefficient) for name, coefficient in coefficients.items()}
+    for label, op, endpoint in (("lower", ">=", low), ("upper", "<=", high)):
+        run("z3", {"variables": variables, "assumptions": assumptions,
+                   "target": {"coefficients": terms, "op": op, "rhs": str(endpoint - constant)}}, label)
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="solvergen equations", description=__doc__)
+    parser.add_argument("equation", nargs="?", help="Catalog and equation ID, separated by /")
+    parser.add_argument("--check", type=Path, help="JSON file containing box and target")
+    args = parser.parse_args(argv)
+    try:
+        if args.equation:
+            record = lookup(args.equation)
+            check = json.loads(args.check.read_text(encoding="utf-8")) if args.check else None
+            result = check_equation(record, **check) if args.check else record
+        elif args.check:
+            raise ValueError("Select an equation to run a check")
+        else:
+            result = [{"id": catalog["id"], "source": catalog["source"],
+                       "equations": [record["id"] for record in catalog["equations"]]}
+                      for catalog in map(_load, _catalog_files())]
+    except (OSError, ValueError, TypeError) as error:
+        parser.exit(2, f"{parser.prog}: {error}\n")
+    print(json.dumps(result, indent=2, allow_nan=False))

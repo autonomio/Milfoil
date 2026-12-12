@@ -140,8 +140,12 @@ def main(argv=None):
         from .compose_cli import main as compose
 
         return compose(argv[1:])
+    if argv[:1] == ["equations"]:
+        from .equation_catalog import main as equations
+
+        return equations(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="Run 'solvergen compose --help' to compose from local papers.")
+                                     epilog="Run 'solvergen compose --help' or 'solvergen equations --help'.")
     parser.add_argument("plan", type=Path)
     args = parser.parse_args(argv)
     try:
