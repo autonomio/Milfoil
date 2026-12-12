@@ -1,4 +1,5 @@
-"""Local, read-only Codex CLI transport for FormalGen's model stages."""
+"""Codex process management and the read-only FormalGen stage client."""
+from contextlib import suppress
 from hashlib import sha256
 import json
 import os
@@ -6,6 +7,45 @@ from pathlib import Path
 import signal
 import subprocess
 import time
+
+
+def run_codex(command, prompt, folder, timeout_s, *, cwd=None, started=None):
+    """Keep process output off the heap and clean up the whole session on interruption."""
+    with (folder / 'events.jsonl').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
+        process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
+                                   encoding='utf-8', start_new_session=True)
+        try:
+            if started:
+                started(process.pid)
+            process.communicate(prompt, timeout=timeout_s)
+        except BaseException as error:
+            if os.name == 'posix':
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=2)
+                # The leader can exit before a child that ignored SIGTERM.
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+            process.wait()
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise TimeoutError(f'Codex CLI timed out after {timeout_s} seconds') from error
+            raise
+        return process.returncode
+
+
+def read_reply(path, limit=8 * 1024 * 1024):
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('Codex CLI reply exceeds the size limit')
+    result = json.loads(data.decode('utf-8'))
+    if not isinstance(result, dict):
+        raise ValueError('Codex CLI must return a JSON object')
+    return result
+
 
 def backend_name(client):
     return 'cli' if isinstance(client, CodexCLI) else 'api'
@@ -96,29 +136,18 @@ class CodexCLI:
         command.append('-')
         receipt = dict(request=request, status='running', command=command, started_at=time.time())
         _save(receipt_path, receipt)
+
+        def started(pid):
+            receipt['pid'] = pid
+            _save(receipt_path, receipt)
+
         try:
-            with (folder / 'events.jsonl').open('w') as stdout, (folder / 'stderr.log').open('w') as stderr:
-                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=stdout,
-                                           stderr=stderr, text=True, start_new_session=True)
-                receipt['pid'] = process.pid
-                _save(receipt_path, receipt)
-                try:
-                    process.communicate('Read AGENTS.md and request.json, then complete the stage. Return only JSON.\n',
-                                        timeout=self.timeout_s)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait()
-                    raise TimeoutError(f'Codex CLI timed out after {self.timeout_s} seconds')
-            receipt['returncode'] = process.returncode
-            if process.returncode:
-                raise RuntimeError(f'Codex CLI exited {process.returncode}; see {folder / "stderr.log"}')
-            result = json.loads(answer.read_text())
-            if not isinstance(result, dict):
-                raise ValueError('Codex CLI must return a JSON object')
+            prompt = 'Read AGENTS.md and request.json, then complete the stage. Return only JSON.\n'
+            code = run_codex(command, prompt, folder, self.timeout_s, started=started)
+            receipt['returncode'] = code
+            if code:
+                raise RuntimeError(f'Codex CLI exited {code}. See {folder / "stderr.log"}')
+            result = read_reply(answer)
             receipt.update(status='completed', result=result, finished_at=time.time())
             _save(receipt_path, receipt)
             print(stage, '| completed (Codex CLI, ' + (model or 'default model') + ')', flush=True)

@@ -9,9 +9,10 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import subprocess
 import sys
 import tempfile
+
+from formalgen.codex_client import read_reply, run_codex
 
 
 WORLD_BYTES = 8192
@@ -114,15 +115,21 @@ def ask(request, view, model, project, write):
         if project is None:
             cmd.extend(['--disable', 'shell_tool', '--disable', 'unified_exec'])
         prompt = INSTRUCTIONS + '\n' + encode({'memory': view, 'user_request': request})
-        result = subprocess.run([*cmd, '-'], cwd=project or tmp, input=prompt, capture_output=True,
-                                encoding='utf-8', timeout=600)
-        if result.returncode:
-            raise RuntimeError(f'Codex exited {result.returncode}. Check codex login status and the model.')
-        events = (json.loads(line) for line in result.stdout.splitlines() if line)
-        thread = next((e['thread_id'] for e in events if e['type'] == 'thread.started'), None)
-        if not thread:
-            raise RuntimeError('Codex did not report a new thread')
-        return thread, json.loads(output.read_text(encoding='utf-8'))
+        code = run_codex([*cmd, '-'], prompt, Path(tmp), 600, cwd=project or tmp)
+        if code:
+            raise RuntimeError(f'Codex exited {code}. Check codex login status and the model.')
+        with Path(tmp, 'events.jsonl').open('rb') as stream:
+            # Only the startup events are needed, even for long project runs.
+            for line in stream.read(1024 * 1024).splitlines():
+                if not line.strip():
+                    continue
+                event = json.loads(line)
+                if isinstance(event, dict) and event.get('type') == 'thread.started':
+                    thread = event.get('thread_id')
+                    if isinstance(thread, str) and thread:
+                        return thread, read_reply(output)
+                    break
+        raise RuntimeError('Codex did not report a new thread')
 
 
 class Chat:
@@ -327,7 +334,7 @@ def main(argv=None):
                 for message in messages(args):
                     if message.strip():
                         print(chat.turn(message.strip(), args.model, args.project, args.write), flush=True)
-    except (OSError, sqlite3.Error, subprocess.TimeoutExpired, RuntimeError, ValueError, TypeError, KeyError) as error:
+    except (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, KeyError) as error:
         parser.exit(1, f'codex-world: {error}\n')
 
 

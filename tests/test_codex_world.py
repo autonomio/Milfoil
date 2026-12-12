@@ -3,7 +3,9 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from contextlib import redirect_stdout, redirect_stderr
@@ -229,21 +231,71 @@ class ReceiptTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
-    @patch.object(world.subprocess, 'run')
+    @unittest.skipUnless(os.name == 'posix', 'POSIX process groups')
+    def test_timeout_stops_a_child_that_ignores_termination(self):
+        import fcntl
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        command = [sys.executable, '-c', """
+import fcntl, os, signal, time
+if not os.fork():
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    lock = open('child', 'w')
+    fcntl.flock(lock, fcntl.LOCK_EX)
+time.sleep(10)
+"""]
+        with self.assertRaises(TimeoutError):
+            world.run_codex(command, '', folder, 1, cwd=folder)
+        with (folder / 'child').open() as lock:
+            for attempt in range(100):
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return
+                except BlockingIOError:
+                    time.sleep(.01)
+            self.fail('Child still holds its lock after timeout')
+
+    def test_process_output_and_reply_limits(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        command = [sys.executable, '-c', "import sys; print('x' * 2000000); sys.exit(7)"]
+        self.assertEqual(world.run_codex(command, '', folder, 5), 7)
+        self.assertGreater((folder / 'events.jsonl').stat().st_size, 2000000)
+        answer = folder / 'answer.json'
+        answer.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'object'):
+            world.read_reply(answer)
+        answer.write_text('{"value":100}')
+        with self.assertRaisesRegex(ValueError, 'size limit'):
+            world.read_reply(answer, limit=8)
+
+    def test_missing_thread_and_nonzero_exit_are_reported(self):
+        def fake(cmd, prompt, folder, timeout_s, **kwargs):
+            (folder / 'events.jsonl').write_text('{"type":"turn.started"}\n')
+            self.assertNotIn('shell_tool', cmd)
+            self.assertIn('workspace-write', cmd)
+            return 0
+
+        with patch.object(world, 'run_codex', side_effect=fake), self.assertRaisesRegex(RuntimeError, 'thread'):
+            world.ask('message', {}, 'test', Path.cwd(), True)
+        with patch.object(world, 'run_codex', return_value=7), self.assertRaisesRegex(RuntimeError, 'exited 7'):
+            world.ask('message', {}, 'test', Path.cwd(), False)
+
+    @patch.object(world, 'run_codex')
     def test_each_message_starts_an_ephemeral_process(self, run):
         folders = []
 
-        def fake(cmd, **kwargs):
-            folder = Path(kwargs['cwd'])
+        def fake(cmd, prompt, folder, timeout_s, **kwargs):
+            self.assertEqual(folder, Path(kwargs['cwd']))
+            self.assertEqual(timeout_s, 600)
             folders.append(folder)
             self.assertIn('--ephemeral', cmd)
             self.assertNotIn('resume', cmd)
             self.assertIn('memories', cmd)
             self.assertIn('shell_tool', cmd)
             self.assertIn('read-only', cmd)
-            self.assertTrue(kwargs['input'].endswith('{"memory":{},"user_request":"message"}'))
+            self.assertTrue(prompt.endswith('{"memory":{},"user_request":"message"}'))
             Path(cmd[cmd.index('--output-last-message') + 1]).write_text(json.dumps(result()[1]))
-            return world.subprocess.CompletedProcess(cmd, 0, '{"type":"thread.started","thread_id":"new"}')
+            (folder / 'events.jsonl').write_text('{"type":"thread.started","thread_id":"new"}\n')
+            return 0
 
         run.side_effect = fake
         for _ in range(2):
