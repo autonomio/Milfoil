@@ -75,7 +75,7 @@ def _evaluate_backend(name, claim):
         return Evidence(name, claim.id, kind, "error", {"error": str(error)})
 
 
-def evaluate(claim, stages):
+def evaluate(claim, stages, *, first=None):
     """Run fixed stages and return an evidence profile without a global verdict."""
     stages = tuple(stages)
     _validate_plan(claim, stages)
@@ -89,8 +89,13 @@ def evaluate(claim, stages):
                         name, claim.id, BACKENDS[name][1], "skipped", {"requires_support": unmet},
                     )
                 continue
-            jobs = {name: executor.submit(_evaluate_backend, name, claim) for name in stage.solvers}
-            evidence.update((name, job.result()) for name, job in jobs.items())
+            if first in stage.solvers and stage is stages[0] and set(stage.solvers) == {"interval", "z3"}:
+                ordered = (first, next(name for name in stage.solvers if name != first))
+                results = {name: _evaluate_backend(name, claim) for name in ordered}
+                evidence.update((name, results[name]) for name in stage.solvers)
+            else:
+                jobs = {name: executor.submit(_evaluate_backend, name, claim) for name in stage.solvers}
+                evidence.update((name, job.result()) for name, job in jobs.items())
     return {
         "claim": {name: value for name, value in asdict(claim).items() if name != "parameters"},
         "evidence": [asdict(item) for item in evidence.values()],
@@ -103,7 +108,7 @@ def _text_list(value, field):
     return tuple(value)
 
 
-def evaluate_plan(document, *, base=None):
+def evaluate_plan(document, *, base=None, evaluate_claim=None):
     if not isinstance(document, dict) or not isinstance(document.get("claims"), list):
         raise ValueError("A plan needs a claims array")
     profiles = {question: [] for question in QUESTIONS}
@@ -136,8 +141,9 @@ def evaluate_plan(document, *, base=None):
         if claim.id in claims:
             raise ValueError(f"Duplicate claim id {claim.id!r}")
         claims[claim.id] = (claim, stages)
+    evaluator = evaluate_claim or evaluate
     for claim, stages in claims.values():
-        profiles[claim.question].append(evaluate(claim, stages))
+        profiles[claim.question].append(evaluator(claim, stages))
     return {"profiles": profiles}
 
 
@@ -159,6 +165,10 @@ def main(argv=None):
         from .unit_catalog import main as units
 
         return units(argv[1:])
+    if argv[:1] == ["world"]:
+        from .world import main as world
+
+        return world(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
                                      epilog="Run 'solvergen compose --help' or 'solvergen equations --help'.")
     parser.add_argument("plan", type=Path)

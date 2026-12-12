@@ -79,6 +79,21 @@ solvergen compose ./papers --backend api --goal 'Model the reported mechanism' -
 
 The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extracted paper text to the model. Select `--backend api` to use `OPENAI_API_KEY` and upload PDFs with their local quotation index. Pass `--model MODEL_ID` to select another model supported by the backend and your account. The quotation check and Lean acceptance criteria apply to both backends.
 
+## World model pilot
+
+Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.
+
+```sh
+solvergen world --db ./world.sqlite3 --scope project note next 'Verify the spring model'
+solvergen world --db ./world.sqlite3 --scope project verify examples/solvergen/spring.json
+solvergen world --db ./world.sqlite3 --scope project turn 'What did the last verification establish?'
+solvergen world --db ./world.sqlite3 --scope project events
+```
+
+The routing pilot runs interval arithmetic and Z3 serially when a mathematical claim's first stage contains exactly those two backends. It runs both checks and preserves all evidence and later stage prerequisites. A unique support result against an inconclusive peer contributes routing evidence. A Z3 win opens a trial. Admission requires at least five Z3 wins on the next six distinct comparable cases, which clears the four-bit rule cost for the pilot's fixed forecasts. Ties and backend failures stay in the journal. Both backends remain available after admission and their routing weights react to subsequent results. This pilot measures routing with both checks present, so the first release provides evidence on the policy before using it to save solver work.
+
+The journal records the scope, read IDs, result digests and evidence behind admission or rejection. Read `events --after SEQUENCE` to follow later decisions. Full solver receipts are returned by `verify`. Save its JSON output alongside the plan when you need to preserve the detailed evidence.
+
 ## Equation catalog
 
 SolverGen packages 120 SRSD-Feynman equations, eight Modelica Standard Library component relations, and one fixed-convection relation from the LBNL Modelica Buildings Library. The records include pinned source locations and ship with their upstream licenses. SRSD-Feynman includes published sampling settings. The Modelica relations include variable units and are usable as algebraic equations, with any derivatives supplied as inputs.
