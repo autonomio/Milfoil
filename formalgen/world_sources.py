@@ -63,5 +63,5 @@ def current(result):
 def can_refresh(old, claim):
     """Only repeat the same data-only solver stages from an explicitly trusted run."""
     return (old['stages'] == claim.get('stages')
-            and all(name in {'interval', 'z3', 'scipy', 'pymc', 'coolprop'}
+            and all(name in {'interval', 'z3', 'scipy', 'pymc', 'coolprop', 'information'}
                     for stage in old['stages'] for name in stage['solvers']))

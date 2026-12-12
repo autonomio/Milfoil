@@ -157,27 +157,51 @@ def check_equation(record, bounds, target):
     return result
 
 
+def _information(record, args, check):
+    if args.dimensions:
+        raise ValueError("Information records specify the log base and units directly.")
+    if not (args.check or args.example):
+        return record
+    if "inputs" in record:
+        from .information import calculate
+
+        inputs = record["example"] if args.example else check
+        return {"equation": record, "inputs": inputs, "calculation": calculate(record, inputs)}
+    if args.example and "binding" in record:
+        claim = Claim("information/" + record["id"], record["formula"],
+                      parameters={"information": record["binding"]})
+        return {"equation": record, "checks": evaluate(claim, (Stage(("information",)),))["evidence"]}
+    raise ValueError("Select an executable example or a measure with numerical inputs.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="solvergen equations", description=__doc__)
     parser.add_argument("equation", nargs="?", help="Catalog and equation ID, separated by /")
-    parser.add_argument("--check", type=Path, help="JSON file containing bounds and target")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", type=Path, help="JSON file containing bounds and target or information inputs")
+    mode.add_argument("--example", action="store_true", help="Run a built-in information calculation or deduction")
     parser.add_argument("--dimensions", action="store_true", help="Check the declared units against QUDT")
     args = parser.parse_args(argv)
     try:
         if args.equation:
             record = lookup(args.equation)
             check = json.loads(args.check.read_text(encoding="utf-8")) if args.check else None
-            result = check_equation(record, **check) if args.check else record
-            if args.dimensions:
-                from .unit_catalog import check_dimensions
+            if record["catalog"] == "information":
+                result = _information(record, args, check)
+            elif args.example:
+                raise ValueError("--example requires an information record")
+            else:
+                result = check_equation(record, **check) if args.check else record
+                if args.dimensions:
+                    from .unit_catalog import check_dimensions
 
-                result = result | {"dimensions": check_dimensions(record)}
-        elif args.check or args.dimensions:
+                    result = result | {"dimensions": check_dimensions(record)}
+        elif args.check or args.dimensions or args.example:
             raise ValueError("Select an equation to run a check")
         else:
             result = [{"id": catalog["id"], "source": catalog["source"],
                        "equations": [record["id"] for record in catalog["equations"]]}
                       for catalog in map(_load, _catalog_files())]
-    except (OSError, ValueError, TypeError) as error:
+    except (OSError, ValueError, TypeError, OverflowError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
     print(json.dumps(result, indent=2, allow_nan=False))

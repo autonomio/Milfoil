@@ -16,6 +16,7 @@ BACKENDS = {
     "lean": ("solver_legacy", "proof"),
     "calculix": ("solver_legacy", "physical_simulation"),
     "z3": ("solver_bounds", "constraint"),
+    "information": ("solver_information", "constraint"),
     "interval": ("solver_bounds", "bound"),
     "scipy": ("solver_numeric", "simulation"),
     "pymc": ("solver_numeric", "uncertainty"),

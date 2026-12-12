@@ -1,0 +1,78 @@
+{
+  "claims": [
+    {
+      "id": "data-processing",
+      "statement": "Under X → Y → Z, I(X;Z) ≤ I(X;Y).",
+      "parameters": {
+        "information": {
+          "variables": "XYZ",
+          "unit": "bits",
+          "assumptions": [
+            {
+              "coefficients": {
+                "I(X;Z|Y)": 1
+              },
+              "op": "==",
+              "rhs": 0
+            }
+          ],
+          "target": {
+            "coefficients": {
+              "I(X;Z)": 1,
+              "I(X;Y)": -1
+            },
+            "op": "<=",
+            "rhs": 0
+          }
+        }
+      },
+      "stages": [
+        {
+          "solvers": [
+            "information"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "compression-bound",
+      "statement": "At least five bits of uncertainty remain given only the summary M.",
+      "parameters": {
+        "information": {
+          "variables": "MX",
+          "unit": "bits",
+          "assumptions": [
+            {
+              "coefficients": {
+                "H(X)": 1
+              },
+              "op": "==",
+              "rhs": 8
+            },
+            {
+              "coefficients": {
+                "H(M)": 1
+              },
+              "op": "<=",
+              "rhs": 3
+            }
+          ],
+          "target": {
+            "coefficients": {
+              "H(X|M)": 1
+            },
+            "op": ">=",
+            "rhs": 5
+          }
+        }
+      },
+      "stages": [
+        {
+          "solvers": [
+            "information"
+          ]
+        }
+      ]
+    }
+  ]
+}

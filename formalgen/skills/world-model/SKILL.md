@@ -44,6 +44,8 @@ Relay the answer concisely. Surface failures and skipped updates. Include the ex
 
 ## Solver evidence
 
+For information theory, use `solvergen equations information/entropy --example` for a numerical example or `solvergen equations information/compression-bound --example` for a symbolic bound. Look up a record without `--example` for inputs, assumptions and sources. Keep finite-table calculations, Shannon deductions and Lean proofs distinct. Report the units and any optimization gap. Inconclusive deductions leave the claim open.
+
 For relationship research use `solvergen relationships --help` to select packaged observations or a local study. Use `solvergen relationships TOPIC --plan` for reusable claims. The dynamics entries `sampling`, `recall` and `communal-behavior` share one archive. Distinguish the descriptive reanalysis from published model estimates. Keep participant records local and out of worker requests. Treat aggregate comparisons as study-specific evidence and check that any saved summary is safe to retain.
 
 Use the installed `solvergen` for equation checks. To retain a specific check from a trusted SolverGen plan, run `codex-world "$CODEX_THREAD_ID" --verify PLAN --claim ID --key entity.field` in the desktop session. This runs the selected claim without starting a worker. It records the binding and solver outputs in the journal. Keep sensitive inputs out of plans. When asked for evidence, inspect `--receipt NUMBER` in the same chat. Report the individual statuses and relevant assumptions. Recheck changed inputs before relying on old evidence.
