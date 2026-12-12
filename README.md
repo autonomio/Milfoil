@@ -70,11 +70,13 @@ The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extract
 
 ## Equation catalog
 
-The packaged SRSD-Feynman catalog includes 120 source equations with variable descriptions, sampling settings, and upstream locations. The source revision and MIT license ship with the records.
+SolverGen packages 120 SRSD-Feynman equations, eight Modelica Standard Library component relations, and one fixed-convection relation from the LBNL Modelica Buildings Library. The records include pinned source locations and ship with their upstream licenses. SRSD-Feynman includes published sampling settings. The Modelica relations include variable units and are usable as algebraic equations, with any derivatives supplied as inputs.
 
 ```sh
 solvergen equations
 solvergen equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json
+solvergen equations modelica-standard-library/thermal-conductor-heat-flow --check examples/equations/modelica-heat-flow.json
+solvergen equations modelica-buildings/interior-fixed-convection-heat-flow --check examples/equations/buildings-convection.json
 ```
 
 Provide a closed interval for each variable and a target range. Where SRSD-Feynman declares an integer input, the check uses only integers inside that interval. The report includes the equation and exact-solver evidence. Interval arithmetic checks supported rational operations. Z3 independently checks both bounds when the expression is affine on the supplied box. Source conditions and physical applicability require their own checks.
