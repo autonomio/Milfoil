@@ -43,6 +43,8 @@ jobs:
       - name: Check installed information theory examples and Lean certificates
         working-directory: ${{ runner.temp }}
         run: |
+          solvergen investigate "$GITHUB_WORKSPACE/examples/solvergen/investigation.json" > design.json
+          solvergen "$GITHUB_WORKSPACE/examples/solvergen/information-routing.json" > routed.json
           solvergen equations information/rate-distortion --example > rate.json
           solvergen "$GITHUB_WORKSPACE/examples/solvergen/information.json" > bounds.json
           solvergen "$GITHUB_WORKSPACE/examples/equations/information-proofs.json" > proofs.json
@@ -51,6 +53,10 @@ jobs:
           from pathlib import Path
 
           rate = json.loads(Path("rate.json").read_text())["calculation"]
+          assert json.loads(Path("design.json").read_text())["ranking"][0]["test"] == "short"
+          routed = json.loads(Path("routed.json").read_text())["profiles"]["mathematical_possibility"][0]
+          assert [e["solver"] for e in routed["evidence"]] == ["z3", "interval"]
+          assert [r["test"] for r in routed["investigation"]["history"]] == ["interval", "z3"]
           assert rate["converged"] and abs(rate["lower"] - 0.18872187554) < 1e-8, rate
           for file, count in (("bounds.json", 2), ("proofs.json", 3)):
               rows = json.loads(Path(file).read_text())["profiles"]["mathematical_possibility"]

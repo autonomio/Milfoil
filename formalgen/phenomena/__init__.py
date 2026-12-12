@@ -44,6 +44,8 @@ def report(name, inputs=None, check=False):
     spec = deepcopy(module.SPEC)
     values = dict(spec["example"]) if inputs is None else inputs
     result = dict(id=name, version=1, **spec, prediction={"inputs": values, "outputs": predict(name, values)})
+    if hasattr(module, "information"):
+        result["information"] = module.information(values, result["prediction"]["outputs"])
     if check:
         result["reference_checks"] = module.checks()
         if hasattr(module, "observations"):

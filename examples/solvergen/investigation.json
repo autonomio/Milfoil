@@ -1,0 +1,18 @@
+{
+  "prior": {"slow": 0.5, "fast": 0.5},
+  "cost_unit": "minutes",
+  "tests": {
+    "long": {"cost": 10, "likelihoods": {
+      "slow": {"low": 0.99, "high": 0.01},
+      "fast": {"low": 0.01, "high": 0.99}
+    }},
+    "short": {"cost": 1, "likelihoods": {
+      "slow": {"low": 0.8, "high": 0.2},
+      "fast": {"low": 0.2, "high": 0.8}
+    }},
+    "control": {"cost": 1, "likelihoods": {
+      "slow": {"low": 0.5, "high": 0.5},
+      "fast": {"low": 0.5, "high": 0.5}
+    }}
+  }
+}

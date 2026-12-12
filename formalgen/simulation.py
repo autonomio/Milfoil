@@ -15,6 +15,7 @@ import sys
 import sympy as sp
 
 from formalgen import composition as c
+from formalgen.inference import investigate
 
 PLAN = """Plan a numerical test of the accepted mechanism model. State the question the test answers.
 Choose one simulator from the available list. Follow the supplied question and suggestions when they are
@@ -56,7 +57,22 @@ def judge(plan, expected, readouts):
     return rows
 
 
-def test(api, candidate, output, *, point=None, question=None, suggestions=None, ccx='ccx',
+def design_point(points, **study):
+    """Choose one supplied design point using predictions available before simulation."""
+    if not isinstance(points, dict) or points.keys() != study["tests"].keys():
+        raise ValueError("Supply a design point for each test.")
+    for point in points.values():
+        if (not isinstance(point, dict) or point.keys() != {"parameters", "inputs"} or
+                not all(isinstance(v, dict) for v in point.values())):
+            raise ValueError("Each design point must specify parameters and inputs.")
+    report = investigate(**study)
+    if not report["ranking"] or report["ranking"][0]["expected_bits"] <= 0:
+        raise ValueError("No informative unobserved design point.")
+    selected = report["ranking"][0]["test"]
+    return points[selected], dict(report, selected=selected, design_sha256=c.digest(dict(study, points=points)))
+
+
+def test(api, candidate, output, *, point=None, design=None, question=None, suggestions=None, ccx='ccx',
          llm_model=c.MODEL, max_attempts=3, timeout_s=3600):
     """Plan, run, and judge one simulation test of a static composition. A missed prediction is not repaired."""
     output = Path(output)
@@ -66,6 +82,10 @@ def test(api, candidate, output, *, point=None, question=None, suggestions=None,
         if report['status'] != 'test_failed':
             return report
     else:
+        if design is not None:
+            if point is not None:
+                raise ValueError("Specify a fixed point or an experimental design.")
+            point, selection = design_point(**design)
         available = simulators(ccx)
         plan = c.ask(api, {}, 'simulation_plan', dict(model=candidate, point=point, question=question,
                      suggestions=suggestions, available_simulators=available), PLAN, output,
@@ -83,6 +103,8 @@ def test(api, candidate, output, *, point=None, question=None, suggestions=None,
         report = dict(status='test_failed', target_stage='test', model_sha256=c.digest(candidate), plan_sha256=c.digest(plan),
                       question=plan['question'], simulator=plan['simulator'], expected=expected, attempts=[],
                       assumptions=plan['assumptions'], scope=plan['scope'], suggestions=suggestions)
+        if design is not None:
+            report["investigation"] = selection
         c.save(output/'report.json', report)
     done = report['attempts']
     feedback = dict(previous_script=(output/done[-1]['folder']/'test.py').read_text(), error=done[-1]['error']) if done else None
@@ -125,7 +147,7 @@ def test(api, candidate, output, *, point=None, question=None, suggestions=None,
     return report
 
 
-def loop(api, papers, goal, study, *, question=None, suggestions=None, ccx='ccx', rounds=3, llm_model=c.MODEL,
+def loop(api, papers, goal, study, *, question=None, suggestions=None, design=None, ccx='ccx', rounds=3, llm_model=c.MODEL,
          supervised=True, registry=None, name=None):
     """Compose, test, and return the test result to the loop.
 
@@ -141,7 +163,7 @@ def loop(api, papers, goal, study, *, question=None, suggestions=None, ccx='ccx'
         if not result['accepted']:
             return result
         candidate = c.result_records(result)[0]
-        report = run_test(api, candidate, study/'tests'/f'round_{number:02d}', question=question, suggestions=suggestions,
+        report = run_test(api, candidate, study/'tests'/f'round_{number:02d}', question=question, suggestions=suggestions, design=design,
                           ccx=str(ccx), llm_model=llm_model)
         result = result | dict(test=report, rounds=number)
         if report['status'] == 'passed' and registry is not None:

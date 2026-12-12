@@ -5,6 +5,7 @@ from math import expm1
 
 from . import compare, heat
 from ..equation_catalog import check_equation, lookup
+from ..inference import change, score
 from ..relationships import references
 
 
@@ -40,6 +41,18 @@ def predict(prior, rate, outcome):
     # Preserve the small remaining expectation when a reward is omitted and rate approaches one.
     updated = prior + rate * error if outcome else (1 - rate) * prior
     return {"prediction_error": error, "next_expectation": updated}
+
+
+def information(inputs, outputs):
+    """Score only the Bernoulli interpretation of cue strength."""
+    def law(p):
+        return {"absent": 1 - p, "present": p}
+
+    before = law(inputs["prior"])
+    after = law(outputs["next_expectation"])
+    outcome = "present" if inputs["outcome"] else "absent"
+    return dict(scope="Interpreting reward expectation as a Bernoulli probability.",
+                forecast=score(before, outcome), change=change(before, after))
 
 
 def checks():
