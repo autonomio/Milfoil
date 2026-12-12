@@ -68,6 +68,19 @@ solvergen compose ./papers --backend api --goal 'Model the reported mechanism' -
 
 The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extracted paper text to the model. Select `--backend api` to use `OPENAI_API_KEY` and upload PDFs with their local quotation index. Pass `--model MODEL_ID` to select another model supported by the backend and your account. The quotation check and Lean acceptance criteria apply to both backends.
 
+## Equation catalog
+
+The packaged SRSD-Feynman catalog includes 120 source equations with variable descriptions, sampling settings, and upstream locations. The source revision and MIT license ship with the records.
+
+```sh
+solvergen equations
+solvergen equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json
+```
+
+Provide a closed interval for each real-valued variable and a target range. The report includes the equation and exact-solver evidence. Interval arithmetic checks supported rational operations. Z3 independently checks both bounds when the expression is affine on the supplied box. The published sampler settings describe synthetic benchmark inputs. Source conditions and physical applicability require their own checks.
+
+Regenerate the catalog with `scripts/import_srsd_feynman.py` using the pinned source file listed in its metadata.
+
 ## PDF collection
 
 ```python
