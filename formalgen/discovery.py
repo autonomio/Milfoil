@@ -1,8 +1,8 @@
 """Edit a mechanism diagram and check which parent maps and domains changed."""
 from copy import deepcopy
-from math import erfc, isfinite, sqrt
+from math import erfc, fsum, isfinite, sqrt
 
-from .inference import Investigation, distribution
+from .inference import Investigation, distribution, score
 
 
 def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_unit):
@@ -112,6 +112,64 @@ def discriminate(observations, sigma):
         outcome = measured_outcome(measurement, selected, value)
         result.update(selected=selected, observed=value, update=study.observe(selected, outcome))
     return result
+
+
+def compare_models(design, calibration, holdout, *, codes, baseline, unit):
+    """Two-part MDL over fixed candidates, followed by a separate score on unseen binary measurements."""
+    measurement = design["measurement"]
+    models = design["prior"]
+    if unit != measurement["unit"]:
+        raise ValueError("Observations must use the design unit.")
+    if (not isinstance(codes, dict) or codes.keys() != models.keys() or baseline not in models
+            or any(not isinstance(c, str) or not c or set(c) - set("01") for c in codes.values())
+            or any(codes[a].startswith(codes[b]) for a in codes for b in codes if a != b)):
+        raise ValueError("Specify a baseline and a prefix-free binary code for every candidate.")
+    if (not all(isinstance(part, dict) and part and part.keys() <= design["tests"].keys()
+                for part in (calibration, holdout)) or calibration.keys() & holdout.keys()):
+        raise ValueError("Use disjoint nonempty calibration and holdout sets from this design.")
+    if "points" in design:
+        from .composition import digest
+
+        points = design["points"]
+        if digest(points) != measurement["points_sha256"]:
+            raise ValueError("Recompute the experimental design for the revised points.")
+        if any(points[a] == points[b] for a in calibration for b in holdout):
+            raise ValueError("The same input cannot appear on both sides of the split.")
+
+    def losses(part):
+        losses = {m: [] for m in models}
+        for name, value in part.items():
+            outcome = measured_outcome(measurement, name, value)
+            if outcome is None:
+                raise ValueError("Use complete paired measurements to compare models.")
+            for m, law in design["tests"][name]["likelihoods"].items():
+                losses[m].append(score(law, outcome)["surprise_bits"])
+        return {m: fsum(bits) for m, bits in losses.items()}
+
+    fit = losses(calibration)
+    total = {m: len(codes[m]) + fit[m] for m in models}
+    # Freeze the choice before reading a single target value. Keep the baseline on a tie.
+    selected = min(models, key=lambda m: (total[m], m != baseline, m))
+    unseen = losses(holdout)
+    return dict(baseline=baseline, selected=selected, codes=codes, calibration=list(calibration),
+                holdout=list(holdout), calibration_bits=fit, total_bits=total, holdout_bits=unseen,
+                held_out_savings_bits=unseen[baseline] - unseen[selected],
+                improves_baseline=unseen[selected] < unseen[baseline], measurement=measurement,
+                scope="Fixed codebook and predictions. Scores cover the thresholded observations only.")
+
+
+def generalize(observations, sigma):
+    """Retrospective selection and validation on predeclared groups of paired predictions."""
+    design, rows = paired_design(observations, sigma)
+    split = observations["comparison"]["split"]
+    spec = observations["comparison"]
+    calibration, holdout = {}, {}
+    for name, row in rows.items():
+        part = holdout if row[split["field"]] >= split["from"] else calibration
+        part[name] = row[spec["observed"]]
+    codes = {name: str(i) for i, name in enumerate(spec["models"])}
+    return compare_models(design, calibration, holdout, codes=codes, baseline=spec["baseline"],
+                          unit=spec["unit"]) | dict(split=split)
 
 
 def compare_outputs(values, pairs):

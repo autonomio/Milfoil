@@ -1,0 +1,29 @@
+{
+  "prior": {"00": 0.25, "01": 0.25, "10": 0.25, "11": 0.25},
+  "cost_unit": "minute",
+  "tests": {
+    "quick": {"cost": 1, "likelihoods": {
+      "00": {"low": 0.8, "high": 0.2}, "01": {"low": 0.8, "high": 0.2},
+      "10": {"low": 0.2, "high": 0.8}, "11": {"low": 0.2, "high": 0.8}
+    }},
+    "precise": {"cost": 4, "likelihoods": {
+      "00": {"low": 0.99, "high": 0.01}, "01": {"low": 0.01, "high": 0.99},
+      "10": {"low": 0.99, "high": 0.01}, "11": {"low": 0.01, "high": 0.99}
+    }}
+  },
+  "policy": {
+    "validation": {
+      "00": {"low": 0.9, "high": 0.1}, "01": {"low": 0.1, "high": 0.9},
+      "10": {"low": 0.9, "high": 0.1}, "11": {"low": 0.1, "high": 0.9}
+    },
+    "window": 3,
+    "episodes": [
+      {"id": "run-1", "outcomes": {"quick": "low", "precise": "low"}, "validation": "low"},
+      {"id": "run-2", "outcomes": {"quick": "low", "precise": "high"}, "validation": "high"},
+      {"id": "run-3", "outcomes": {"quick": "high", "precise": "low"}, "validation": "low"},
+      {"id": "run-4", "outcomes": {"quick": "high", "precise": "high"}, "validation": "high"},
+      {"id": "run-5", "outcomes": {"quick": "low", "precise": "low"}, "validation": "low"},
+      {"id": "run-6", "outcomes": {"quick": "high", "precise": "high"}, "validation": "high"}
+    ]
+  }
+}

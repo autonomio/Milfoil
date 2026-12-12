@@ -106,7 +106,7 @@ def observations():
     cases = []
     with files(__package__).joinpath("npl.csv").open("r", encoding="utf-8") as stream:
         for record in csv.DictReader(stream):
-            index, _, mm, hot, cold, area, flux = map(Fraction, record.values())
+            index, nominal, mm, hot, cold, area, flux = map(Fraction, record.values())
             length = mm / 1000
             a, b = hot + Fraction("273.15"), cold + Fraction("273.15")
             conductivity = k((hot + cold) / 2)
@@ -115,12 +115,13 @@ def observations():
             via_g = power(conductor, dict(G=g, T_a=a, T_b=b))
             predicted = direct / area
             baseline = k(90) * (a - b) / length
-            cases.append(dict(test=int(index), observed_W_m2=float(flux), predicted_W_m2=float(predicted),
+            cases.append(dict(test=int(index), nominal_C=float(nominal), observed_W_m2=float(flux), predicted_W_m2=float(predicted),
                               baseline_W_m2=float(baseline),
                               forms_agree=direct == via_g, error_pct=float(100 * (predicted / flux - 1)),
                               baseline_error_pct=float(100 * (baseline / flux - 1))))
     return dict(kind="comparison", source=STUDY, locator="Table 7 NIST coefficients and Appendix C Fig. 24 NPL measurements",
                 comparison=dict(index="test", unit="W/m²", observed="observed_W_m2",
+                                baseline="fixed", split={"field": "nominal_C", "from": 140},
                                 models=dict(variable="predicted_W_m2", fixed="baseline_W_m2")),
                 scope="Retrospective comparison on fibrous glass. Baseline fixes the same fit at 90 °C.",
                 mean_absolute_pct=mean(abs(c["error_pct"]) for c in cases),

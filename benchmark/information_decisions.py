@@ -1,6 +1,7 @@
 """Replay all four possible states. Tests reveal one of two independent binary features."""
 
 import json
+from math import expm1
 from statistics import mean
 
 from formalgen.inference import Investigation
@@ -44,5 +45,25 @@ def benchmark():
     return results
 
 
+def transfer():
+    """Compare exponential and linear decay on omissions, then test on passive cooling."""
+    from formalgen.discovery import compare_models, measurement_design
+    from formalgen.phenomena import heat, learning
+
+    rate = -expm1(-2 * 3 / 20)
+    predictions = {str(n): dict(compound=(1 - rate)**n, linear=max(0, 1 - n * rate)) for n in range(1, 7)}
+    design = measurement_design(predictions, {"compound": .5, "linear": .5}, readout="remaining",
+                                unit="fraction", sigma=.1, costs=dict.fromkeys(predictions, 1),
+                                cost_unit="observation")
+    strength, source = 1, {}
+    for n in (1, 2, 3):
+        strength = learning.predict(strength, rate, 0)["next_expectation"]
+        source[str(n)] = strength
+    target = {str(n): (heat.predict(320, 300, 2, 20, 0, n * 3)["temperature_K"] - 300) / 20
+              for n in (4, 5, 6)}
+    return compare_models(design, source, target, codes={"linear": "0", "compound": "10"},
+                          baseline="linear", unit="fraction")
+
+
 if __name__ == "__main__":
-    print(json.dumps(benchmark(), indent=2))
+    print(json.dumps(dict(mean_cost=benchmark(), simulated_transfer=transfer()), indent=2))

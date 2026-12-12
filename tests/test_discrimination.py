@@ -30,6 +30,71 @@ def design(**overrides):
 
 
 class DiscriminationTests(unittest.TestCase):
+    def test_transfer_between_learning_and_cooling(self):
+        from benchmark.information_decisions import transfer
+
+        result = transfer()
+        self.assertEqual(result["selected"], "compound")
+        self.assertGreater(result["held_out_savings_bits"], 0)
+
+    def test_real_composition_against_synthetic_mutation(self):
+        example = Path(__file__).parents[1] / "examples/sunflower_bamboo"
+        original = json.loads((example / "candidate.json").read_text())
+        point = json.loads((example / "point.json").read_text())
+        point.pop("scope")
+        altered = deepcopy(original)
+        altered["maps"][-1]["assignments"]["Delta_q"] = "0"
+        study = discovery.composition_design({"parent": original, "mutant": altered}, {"witness": point},
+                                             {"parent": .5, "mutant": .5}, sigma=.0001, readout="Delta_q",
+                                             costs={"witness": 1}, cost_unit="run")
+        _, report = simulation.design_point(**study)
+        self.assertAlmostEqual(report["measurement"]["thresholds"]["witness"], .0002)
+        self.assertEqual(report["measurement"]["unit"], "m")
+
+    def test_description_cost_and_adverse_holdout(self):
+        study = design(points={str(x): dict(inputs={"x": x}, parameters={}) for x in (2, 3)},
+                       costs={"2": 1, "3": 1})
+
+        def compare(value, **kwargs):
+            options = dict(baseline="linear", unit="m", codes={"linear": "0", "quadratic": "1"})
+            return discovery.compare_models(study, {"2": 4}, {"3": value}, **(options | kwargs))
+
+        good, bad = compare(9), compare(3)
+        self.assertEqual(good["selected"], "quadratic")
+        self.assertEqual(good["selected"], bad["selected"])
+        self.assertEqual(good["total_bits"], bad["total_bits"])
+        self.assertGreater(good["held_out_savings_bits"], 0)
+        self.assertLess(bad["held_out_savings_bits"], 0)
+        self.assertFalse(bad["improves_baseline"])
+        simpler = compare(9, codes={"linear": "0", "quadratic": "1000"})
+        self.assertEqual(simpler["selected"], "linear")
+        self.assertEqual(simpler["calibration_bits"], good["calibration_bits"])
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            compare(9, codes={"linear": "0", "quadratic": "01"})
+        with self.assertRaisesRegex(ValueError, "unit"):
+            compare(9, unit="cm")
+        with self.assertRaisesRegex(ValueError, "complete"):
+            compare(None)
+        options = dict(baseline="linear", unit="m", codes=good["codes"])
+        with self.assertRaisesRegex(ValueError, "disjoint"):
+            discovery.compare_models(study, {"2": 4}, {"2": 4}, **options)
+        point = dict(inputs={"x": 2}, parameters={})
+        duplicate = design(points={"early": point, "late": point})
+        with self.assertRaisesRegex(ValueError, "same input"):
+            discovery.compare_models(duplicate, {"early": 4}, {"late": 4}, **options)
+
+    def test_held_out_groups_and_cli(self):
+        with redirect_stdout(StringIO()) as out:
+            main(["phenomena", "growth", "--generalize", "2"])
+        growth = json.loads(out.getvalue())["generalization"]
+        self.assertEqual(growth["selected"], "logistic")
+        self.assertEqual(growth["holdout"], ["2014", "2015"])
+        self.assertAlmostEqual(growth["held_out_savings_bits"], 6.57419009)
+        heat = report("heat", generalize=10)["generalization"]
+        self.assertEqual(heat["holdout"], ["4", "5", "9", "10", "14", "15"])
+        self.assertEqual(heat["selected"], "variable")
+        self.assertAlmostEqual(heat["held_out_savings_bits"], 5.86569321)
+
     def test_forecast_selection_never_uses_measurements(self):
         observations = model("growth").observations()
         first = discovery.discriminate(observations, 2)

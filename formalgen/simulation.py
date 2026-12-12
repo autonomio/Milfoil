@@ -68,7 +68,7 @@ def design_point(points, measurement=None, **study):
     report = investigate(**study)
     if not report["ranking"] or report["ranking"][0]["expected_bits"] <= 0:
         raise ValueError("No informative unobserved design point.")
-    selected = report["ranking"][0]["test"]
+    selected = report["policy"]["next_test"] if "policy" in report else report["ranking"][0]["test"]
     if measurement is not None:
         if measurement.get("points_sha256", c.digest(points)) != c.digest(points):
             raise ValueError("Recompute the experimental design for the revised points.")

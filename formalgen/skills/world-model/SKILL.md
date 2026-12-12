@@ -54,6 +54,8 @@ For cross-domain models, list `solvergen phenomena`, then use `solvergen phenome
 
 For paired growth or heat forecasts use `--discriminate SIGMA` with a justified noise scale in percentage points or W/m². Report the equal priors, midpoint threshold and assumed Gaussian noise. This is a retrospective comparison.
 
+Use `--generalize SIGMA` to check a model chosen by description length on separate years or temperature groups. Report held-out bit savings, including losses. With matched independent trials, `solvergen investigate PLAN` can compare first-test strategies using a separate validation measurement. Report the adaptive score against the fixed strategies. Never infer that a policy change proves a claim.
+
 For relationship research use `solvergen relationships --help` to select packaged observations or a local study. Use `solvergen relationships TOPIC --plan` for reusable claims. The dynamics entries `sampling`, `recall` and `communal-behavior` share one archive. Distinguish the descriptive reanalysis from published model estimates. Keep participant records local and out of worker requests. Treat aggregate comparisons as study-specific evidence and check that any saved summary is safe to retain.
 
 Use the installed `solvergen` for equation checks. To retain a specific check from a trusted SolverGen plan, run `codex-world "$CODEX_THREAD_ID" --verify PLAN --claim ID --key entity.field` in the desktop session. This runs the selected claim without starting a worker. It records the binding and solver outputs in the journal. Keep sensitive inputs out of plans. When asked for evidence, inspect `--receipt NUMBER` in the same chat. Report the individual statuses and relevant assumptions. Recheck changed inputs before relying on old evidence.
