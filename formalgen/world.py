@@ -175,7 +175,8 @@ class World:
 
     def verify(self, path):
         def checked(claim, stages):
-            if (claim.question != 'mathematical_possibility' or len(stages[0].solvers) != 2 or
+            if ('investigation' in claim.parameters or claim.question != 'mathematical_possibility' or
+                    len(stages[0].solvers) != 2 or
                     set(stages[0].solvers) != set(PAIR)):
                 return evaluate(claim, stages)
             view, event, revision = self.read('route', claim.id)

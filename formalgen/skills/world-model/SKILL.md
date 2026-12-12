@@ -44,6 +44,8 @@ Relay the answer concisely. Surface failures and skipped updates. Include the ex
 
 ## Solver evidence
 
+Use `solvergen investigate PLAN` to compare proposed observations when the prior, likelihoods, conditional independence and costs are justified. Report the assumptions, expected bits per cost and any conflict. For a solver plan, `parameters.investigation` orders checks within stages. All required evidence still applies. With comparable costs, `--test-first CONTEXT A B --costs COST_A COST_B` prioritizes learning about support rates. Keep forecast scores separate from user judgments and permissions.
+
 For information theory, use `solvergen equations information/entropy --example` for a numerical example or `solvergen equations information/compression-bound --example` for a symbolic bound. Look up a record without `--example` for inputs, assumptions and sources. Keep finite-table calculations, Shannon deductions and Lean proofs distinct. Report the units and any optimization gap. Inconclusive deductions leave the claim open.
 
 For cross-domain models, list `solvergen phenomena`, then use `solvergen phenomena NAME --check`. Read the units, domain and transfer limits before supplying a complete `--input FILE`. Distinguish the requested prediction, fixed reference checks and observations. A numerical match alone cannot establish a real-world transfer. Use `--verify` only with a SolverGen claim plan.

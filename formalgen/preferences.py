@@ -7,6 +7,8 @@ import math
 import re
 import secrets
 
+from .inference import change, entropy_bits, score, trial_information
+
 
 NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{0,59}')
 SOURCES = ('card', 'chat', 'correction', 'rule', 'once', 'defer', 'reset')
@@ -65,6 +67,10 @@ def estimate(labels):
                 observations=len(votes), wins=wins, score=score, votes=dict(counts))
 
 
+def _forecast(model, arms):
+    return {arm: (model['votes'].get(arm, 0) + 1) / (model['observations'] + 2) for arm in arms}
+
+
 def explanation(topic, decision):
     choice, model = decision['choice'], decision['model']
     prior = decision.get('match', {}).get(choice, choice)
@@ -77,10 +83,11 @@ def explanation(topic, decision):
 
 def assess(mapping, model, checks, uncertain):
     """Keep empirical support, user preference and eligibility separate."""
+    probabilities = {} if model['rule'] else _forecast(model, mapping.values())
     alternatives = {}
     for arm, prior in mapping.items():
-        score = None if model['rule'] else (model['votes'].get(prior, 0) + 1) / (model['observations'] + 2)
-        alternatives[arm] = dict(eligible=not checks or checks[arm]['reward'] == 1, score=score)
+        alternatives[arm] = dict(eligible=not checks or checks[arm]['reward'] == 1,
+                                 score=probabilities.get(prior))
     eligible = [arm for arm in alternatives if alternatives[arm]['eligible']]
     choice = next((arm for arm in mapping if mapping[arm] == model['preferred']), None)
     if not eligible or (model['rule'] and choice not in eligible):
@@ -159,8 +166,8 @@ class Preferences:
             revision = max(scopes.values(), default=0)
         return scope, revision, model
 
-    def test_order(self, topic, left, right):
-        """Use UCB1 to pick a test, never to certify a candidate."""
+    def test_order(self, topic, left, right, costs=None):
+        """Use UCB1 for yield or expected information about each support rate per cost."""
         validate_names(topic, left, right)
         if left == right:
             raise ValueError('Compare distinct options')
@@ -169,6 +176,13 @@ class Preferences:
             wins, n = self.db.execute("""SELECT COALESCE(SUM(reward),0), COUNT(*) FROM prefs.outcomes
                                          WHERE topic=? AND arm=?""", (topic, arm)).fetchone()
             scores[arm] = dict(tested=n, supported=wins)
+        if costs is not None:
+            if len(costs) != 2:
+                raise ValueError('Provide two costs in the same unit.')
+            estimates = {arm: trial_information(**scores[arm], cost=cost)
+                         for arm, cost in zip((left, right), costs)}
+            first = max(estimates, key=lambda arm: estimates[arm]['bits_per_cost'])
+            return dict(test_first=first, scores=scores, information=estimates)
         total = sum(row['tested'] for row in scores.values())
 
         def priority(arm):
@@ -187,6 +201,8 @@ class Preferences:
         if record and reward is not None:
             # Renaming a claim or replaying a receipt is not a new experiment.
             binding = {k: v for k, v in result['claim'].items() if k not in ('id', 'statement')}
+            if 'investigation' in binding.get('parameters', {}):
+                binding['parameters'] = {k: v for k, v in binding['parameters'].items() if k != 'investigation'}
             digest = sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
             self.db.execute('INSERT OR IGNORE INTO prefs.outcomes VALUES (?,?,?,?)', (topic, arm, digest, reward))
         return dict(key=key, receipt=seq, reward=reward)
@@ -254,6 +270,8 @@ class Preferences:
             if signal is not None:
                 reason, choice = 'capture', None
             decision.update(reason=reason, choice=choice, model=model, checks=results)
+            if not model['rule'] and reason not in ('blocked', 'verified'):
+                decision['entropy_bits'] = entropy_bits(_forecast(model, old))
             output = dict(decision, alternatives=alternatives)
             if not preview:
                 # Commit the pre-answer majority even when the policy abstains.
@@ -326,9 +344,15 @@ class Preferences:
                 conflict = (answer['alignment'] not in decision['model']['confirmed']
                             and canonical != answer['forecast'])
                 temporary = conflict
+        if not temporary and not rule and source in ('card', 'chat', 'correction'):
+            # Use the saved pre-answer model. Preserve the same reset and 16-vote window as model().
+            before = _forecast(decision['model'], pair[1:])
+            history = self.model(pair, history=True)[1]['history']
+            after = _forecast(estimate([answer, *history[:15]]), pair[1:])
+            answer['information'] = dict(score(before, canonical), change=change(before, after))
         self.log(pair, 'once' if temporary else 'label', token, answer)
         return dict(id=token, choice=None if abstain else choice, model=self.applicable(pair, decision)[2],
-                    match_conflict=conflict)
+                    match_conflict=conflict, information=answer.get('information'))
 
     def take(self, token):
         with self.db:
@@ -382,6 +406,9 @@ class Preferences:
                 models[pair]['latest_id'] = token
             counts['decisions'] += 1
             answer = json.loads(feedback) if feedback else {}
+            if 'information' in answer:
+                counts['scored'] += 1
+                counts['bits'] += answer['information']['surprise_bits']
             counts['captures'] += decision['reason'] == 'capture'
             counts['automatic'] += decision['reason'] == 'prediction'
             counts['questions'] += decision['reason'] == 'ask' and (
@@ -394,7 +421,10 @@ class Preferences:
                 choice = decision['choice']
                 counts['matched'] += decision.get('match', {}).get(choice, choice) == answer['choice']
         n = counts['decisions']
+        information = dict(scored=counts['scored'], log_loss_bits=counts['bits'],
+                           saved_vs_uniform_bits=counts['scored'] - counts['bits'])
         return dict(models=list(models.values()), decisions=counts['decisions'], questions=counts['questions'],
+                    information=information,
                     captures=counts['captures'], automatic=counts['automatic'],
                     shadow=dict(judged=counts['shadow_judged'], matched=counts['shadow_matched']),
                     confirmed_per_100=round(100 * counts['matched'] / n, 2) if n else None,

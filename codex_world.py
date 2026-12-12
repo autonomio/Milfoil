@@ -323,10 +323,13 @@ class Chat:
             if key in records and (key not in view or records[key]['kind'] != 'fact'):
                 raise ValueError('Select a visible fact or a new key')
             profiles = evaluate_plan({'claims': [spec]}, base=Path(inputs['base']))['profiles']
-            evidence = next(p['evidence'] for group in profiles.values() for p in group)
+            profile = next(p for group in profiles.values() for p in group)
+            evidence = profile['evidence']
             statuses = ', '.join(f"{e['solver']}={e['status']}" for e in evidence)
             change = dict(key=key, kind='fact', value=f"{claim} ({statuses})")
             result = dict(plan_sha256=digest, inputs=inputs, claim=spec, evidence=evidence)
+            if 'investigation' in profile:
+                result['investigation'] = profile['investigation']
             with self.update(records):
                 if not world_sources.current(result):
                     raise RuntimeError('Solver inputs changed during verification. Check again.')
@@ -430,6 +433,8 @@ def main(argv=None):
     parser.add_argument('--turn-id', help='Stable event identifier for standalone capture without worker turns')
     parser.add_argument('--checks', nargs=2, metavar=('KEY_A', 'KEY_B'), help='Require current solver checks')
     parser.add_argument('--trial', nargs=2, metavar=('CONTEXT', 'OPTION'), help='Learn from this --verify result')
+    parser.add_argument('--costs', nargs=2, type=float, metavar=('A', 'B'),
+                        help='With --test-first, rank expected information per cost in common units')
     parser.add_argument('--uncertain', action='store_true', help='Ask even if past preferences favor an option')
     parser.add_argument('--match', nargs=3, metavar=('CONTEXT', 'FOR_A', 'FOR_B'),
                         help='Use an equivalent comparison in the current option order')
@@ -457,6 +462,8 @@ def main(argv=None):
         parser.error('Signals and turn IDs require --capture')
     if args.trial and not args.verify:
         parser.error('--trial requires --verify')
+    if args.costs and not args.test_first:
+        parser.error('--costs requires --test-first')
     if bool(args.feedback) != bool(args.source):
         parser.error('Use --feedback and --source together')
     if args.profile is not None and not (learning or args.use):
@@ -490,7 +497,7 @@ def main(argv=None):
                     result = chat.verify(args.verify, args.claim, args.key,
                                          lambda key, seq: policy.observe(*args.trial, key, seq))
                 elif args.test_first:
-                    result = policy.test_order(*args.test_first)
+                    result = policy.test_order(*args.test_first, costs=args.costs)
                 elif args.feedback:
                     result = policy.feedback(*args.feedback, args.source)
                 elif args.use is not None:
