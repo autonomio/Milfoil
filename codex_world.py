@@ -88,10 +88,14 @@ def memory_score(records, request, view, demand, previous):
     total = sum(1 + demand[v] for v in live.values())
     law = {k: (1 + demand[v]) / total for k, v in live.items()}
     asked = sorted(explicit_keys(live, request)[0])
+    omitted = {k: p for k, p in law.items() if k not in view}
+    mass = sum(omitted.values())
+    # Conditional entropy when every omitted key is represented by a single miss symbol.
+    lost = mass * entropy_bits({k: p / mass for k, p in omitted.items()}) if mass else 0.
     return dict(requested=[live[k] for k in asked], previous_hits=sum(live[k] in previous for k in asked),
                 surprise_bits=sum(score(law, k)['surprise_bits'] for k in asked),
                 uniform_bits=len(asked) * log2(len(live)), entropy_bits=entropy_bits(law),
-                omitted_mass=sum(p for k, p in law.items() if k not in view))
+                omitted_mass=mass, lost_key_bits=lost)
 
 
 def select(records, request, limit=VIEW_BYTES, *, for_refresh=False, demand=None, coverage=None):

@@ -60,6 +60,7 @@ class WorldTests(unittest.TestCase):
         first = list(self.chat.events(0))[-1]['memory']
         self.assertEqual(first['surprise_bits'], 1)
         self.assertEqual(first['previous_hits'], 0)
+        self.assertEqual(first['lost_key_bits'], 0)
         self.chat.read()
         with self.assertRaises(RuntimeError), patch.object(world, 'ask', side_effect=RuntimeError):
             self.chat.turn('app.b', 'test')
@@ -83,6 +84,7 @@ class WorldTests(unittest.TestCase):
         read, finish = list(self.chat.events(0))[-2:]
         self.assertEqual(read['coverage'], dict(covered_terms=3, omitted_terms=0, repeated_terms=1))
         self.assertAlmostEqual(finish['memory']['omitted_mass'], .6)
+        self.assertAlmostEqual(finish['memory']['lost_key_bits'], .95097750)
         self.turn('app.item0')
         self.turn('app')
         self.assertIn('app.item0', self.ask.call_args.args[1])

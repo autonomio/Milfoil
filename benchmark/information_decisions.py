@@ -1,10 +1,13 @@
 """Replay all four possible states. Tests reveal one of two independent binary features."""
 
 import json
+from itertools import product
 from math import expm1
+from pathlib import Path
+from random import Random
 from statistics import mean
 
-from formalgen.inference import Investigation
+from formalgen.inference import Investigation, investigate
 
 
 def benchmark():
@@ -65,5 +68,21 @@ def transfer():
                           baseline="linear", unit="fraction")
 
 
+def matched_trials():
+    """Replay the complete joint frequency table of the example, including misleading probes."""
+    plan = Path(__file__).parents[1] / "examples/solvergen/adaptive-investigation.json"
+    study = json.loads(plan.read_text())
+    episodes = []
+    for quick, precise, later in product(("low", "high"), repeat=3):
+        # The independent quick bit is balanced. Agreement is .99 × .9 + .01 × .1 = .892.
+        for _ in range(223 if precise == later else 27):
+            episodes.append(dict(id=str(len(episodes)), outcomes=dict(quick=quick, precise=precise),
+                                 validation=later))
+    Random(12).shuffle(episodes)
+    study["policy"].update(window=25, episodes=episodes)
+    policy = investigate(**study)["policy"]
+    return dict(episodes=len(episodes), adaptive=policy["adaptive"], fixed=policy["fixed"])
+
+
 if __name__ == "__main__":
-    print(json.dumps(dict(mean_cost=benchmark(), simulated_transfer=transfer()), indent=2))
+    print(json.dumps(dict(mean_cost=benchmark(), simulated_transfer=transfer(), policy=matched_trials()), indent=2))

@@ -43,6 +43,15 @@ class PolicyTests(unittest.TestCase):
         self.assertLess(after["recent_bits_per_cost"]["gain"], 0)
         self.assertEqual(after["next_test"], "quick")
 
+    def test_matched_frequency_table_includes_incorrect_predictions(self):
+        from benchmark.information_decisions import matched_trials
+
+        result = matched_trials()
+        self.assertEqual(result["episodes"], 1000)
+        self.assertAlmostEqual(result["fixed"]["per_cost"]["saved_bits"], 0)
+        self.assertGreater(result["adaptive"]["bits_per_cost"], .1)
+        self.assertLess(result["fixed"]["gain"]["bits_per_cost"], .15)
+
     def test_no_credit_for_missing_or_duplicate_evidence(self):
         self.episodes[0]["outcomes"]["quick"] = None
         self.episodes[1]["validation"] = None

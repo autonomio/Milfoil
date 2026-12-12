@@ -153,7 +153,9 @@ Each `finish.memory` predicts which live key a user might name from explicit
 requests in the preceding 64 completed turns, with one pseudocount per
 current version. It scores those predictions in bits against uniform and counts
 hits in the previous view. `omitted_mass` estimates the share of that demand
-outside the current view. These are retrieval proxies. Merely showing a record
+outside the current view. `lost_key_bits` measures residual uncertainty about
+key identity when every omitted key yields the same miss. These are retrieval
+proxies. Merely showing a record
 earns no credit. Replacement, deletion and stale evidence retire a version.
 
 The SQLite journal grows separately in `~/.codex-world` (override with
