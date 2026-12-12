@@ -31,6 +31,17 @@ jobs:
           command -v ccx
           command -v lake
           python -m unittest discover -s tests -v
+      - name: Verify the CoolProp water reference values
+        run: |
+          solvergen examples/equations/coolprop-water.json > "$RUNNER_TEMP/coolprop.json"
+          python - "$RUNNER_TEMP/coolprop.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          properties = json.loads(Path(sys.argv[1]).read_text())["profiles"]["physical_feasibility"]
+          assert len(properties) == 3 and all(p["evidence"][0]["status"] == "supported" for p in properties), properties
+          PY
       - name: Verify the packaged CLI example
         run: |
           solvergen compose --help

@@ -25,7 +25,7 @@ solvergen = "formalgen.solvergen:main"
 notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
             "nbconvert==7.17.1", "beautifulsoup4==4.15.0", "Pillow"]
 benchmark = ["z3-solver==5.1.0.0"]
-solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17"]
+solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "CoolProp==8.1.0"]
 
 [tool.setuptools]
 packages = ["formalgen"]
