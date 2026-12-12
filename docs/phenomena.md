@@ -8,13 +8,50 @@ Run `solvergen phenomena NAME` to see the domain, input and output quantities, r
 
 The reports are ordinary JSON. Existing SolverGen claim plans and their solver receipts remain separate.
 
-## Coverage
+## Canon and model scope
+
+`solvergen phenomena --canon` returns the 56 families by model name and a guide to their twelve descriptors. `solvergen phenomena 03` and `solvergen phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. Only `reference_checks` lists comparisons actually run by `--check`.
+
+| Numbers | Group | Models in number order |
+|---|---|---|
+| 01–06 | Balance, transport and transformation | balance, heat, diffusion, advection, conversion, radiation |
+| 07–14 | Motion and structure | inertia, field, elasticity, dissipation, contact, fatigue, phase, aggregation |
+| 15–25 | Time and nonlinear dynamics | feedback, delay, memory, hysteresis, oscillation, wave, bifurcation, synchronization, pattern, chaos, criticality |
+| 26–27 | Quantum behavior | quantum, entanglement |
+| 28–32 | Randomness and events | fluctuations, switching, renewal, branching, extremes |
+| 33–39 | Networks and collective behavior | attachment, percolation, cascade, consensus, sorting, congestion, routing |
+| 40–43 | Population and evolution | growth, inheritance, selection, interaction |
+| 44–50 | Information and learning | sampling, channel, compression, computation, inference, learning, decision |
+| 51–56 | Strategic and institutional interaction | strategy, signaling, market, matching, voting, allocation |
+
+An ID names a family of questions. Read the specific model before drawing conclusions. For example, 37 evaluates one proposed relocation. It cannot predict the final segregation of a city. Family 24 compares finite trajectories. Separation alone cannot establish chaos. Family 13 accounts for energy during phase change, while 18 uses a two-state relay with no latent heat.
+
+## Combining models
+
+First identify the observable and the system boundary. Match state, units, clock, scale and conservation rules. Supply any required transformation explicitly. Keep competing mechanisms separate when the same observation could come from both.
+
+For example, use 04 to move a pulse and 03 to spread it. In this example the initial mass is 1 kg, the center travels at 2 m/s, and the density is evaluated at 6 m after 3 s. Constant drift translates the Gaussian without changing its variance. Diffusion increases variance from 4 to 7 m² without moving its center.
+
+```python
+from formalgen.phenomena import predict
+
+motion = predict("04", dict(center=0, velocity=2, time=3, sigma=2, peak=1, x=6))
+pulse = predict("03", dict(mass=1, sigma=2, D=0.5, time=3, x=6-motion["position"]))
+print(motion["position"], pulse["variance"], pulse["density"])
+```
+
+The first calculation uses only the center, so the normalized peak is arbitrary. Convert the second output into temperature only after specifying heat capacity per unit length and an energy input. The [comparison tests](../tests/test_phenomena_canon.py) integrate the spatial moments and test contrasts in growth, selection, learning, coding and other families.
+
+## Observation coverage
+
+The following table covers the original ten and the new photon comparison. Other families currently have model checks only. A missing `observations` field leaves the real-world transfer open.
 
 | Model | Test of the mapping | Evidence beyond the model |
 |---|---|---|
 | heat | Thermal mass to RC circuit | 15 NPL heat flux measurements and a separate exploratory couples test below |
 | feedback | Heater control to tank filling | None |
 | oscillation | Driven mass to series RLC circuit | [One measured current peak](https://arxiv.org/pdf/1908.01891#page=6) at 1,044 Hz versus 1,056 Hz predicted |
+| entanglement | Spin axes to photon polarizers | [Weihs et al., pp. 3–4](https://arxiv.org/pdf/quant-ph/9810080) reported a CHSH value of 2.73 ± 0.02. Their approximate visibility of 97% gives 2.74 at ideal alignment. This is a same-experiment consistency check. |
 | growth | Logistic growth to internet adoption | [Great Britain household shares](https://www.ons.gov.uk/peoplepopulationandcommunity/householdcharacteristics/homeinternetandsocialmediausage/bulletins/internetaccesshouseholdsandindividuals/2015-08-06/pdf#page=40) for 2011–15. Mean absolute error of 0.70 percentage points versus 3.00 for a linear forecast, both fitted to 2006 and 2010 |
 | selection | Two competing strategies to route choice | None |
 | cascade | Adoption on a ring to service failures | None |
@@ -25,7 +62,7 @@ The reports are ordinary JSON. Existing SolverGen claim plans and their solver r
 
 Household data from the Office for National Statistics, Table 24. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
-To add an area, start with one bounded problem and its assumptions. Supply the same fields as [heat](../formalgen/phenomena/heat.py), a predictor, a reference calculation by a second method and a transfer with a stated limit. Test boundary cases and rejected inputs. Register the model in `MODELS` and update the installed count in CI. Where measurements exist, document their source, separate fitting from evaluation and report a competing baseline when available.
+To add an area, start with one bounded problem and its assumptions. Supply the same fields as [heat](../formalgen/phenomena/heat.py), a predictor, a reference calculation by a second method and a transfer with a stated limit. Test boundary cases and rejected inputs. Add the model to [the catalog](../formalgen/phenomena/catalog.py) with the next stable number, a distinguishing test and the other eleven descriptors. Update the inventory test and installed checks. Preserve numbers when adding another application of the same family. Where measurements exist, document their source, separate fitting from evaluation and report a competing baseline when available.
 
 ## Example of a connected system
 

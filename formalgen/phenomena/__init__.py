@@ -7,11 +7,22 @@ import json
 from math import isclose, isfinite
 from pathlib import Path
 
+from .catalog import DESCRIPTORS, FAMILIES
 
-MODELS = (
-    "heat", "feedback", "oscillation", "growth", "selection",
-    "cascade", "hysteresis", "fluctuations", "congestion", "learning",
-)
+MODELS = tuple(FAMILIES)
+_NUMBERS = {int(family["number"]): name for name, family in FAMILIES.items()}
+
+
+def _resolve(name):
+    if type(name) is int:
+        name = str(name)
+    if not isinstance(name, str):
+        raise ValueError("Expected a model name or number")
+    if name.isascii() and name.isdecimal() and len(name) <= 2:
+        name = _NUMBERS.get(int(name), name)
+    if name not in FAMILIES:
+        raise ValueError(f"Unknown phenomenon {name!r}")
+    return name
 
 
 def compare(name, actual, expected, *, method, atol=1e-9):
@@ -21,9 +32,7 @@ def compare(name, actual, expected, *, method, atol=1e-9):
 
 
 def model(name):
-    if name not in MODELS:
-        raise ValueError(f"Unknown phenomenon {name!r}")
-    return import_module(f".{name}", __name__)
+    return import_module(f".{_resolve(name)}", __name__)
 
 
 def predict(name, inputs):
@@ -31,15 +40,19 @@ def predict(name, inputs):
     module = model(name)
     if not isinstance(inputs, dict) or inputs.keys() != module.SPEC["inputs"].keys():
         raise ValueError(f"Expected inputs {module.SPEC['inputs']}")
-    if any(type(x) not in (int, float) or not isfinite(x) for x in inputs.values()):
-        raise ValueError("Inputs must be finite JSON numbers in the listed units")
-    result = module.predict(**inputs)
-    if result.keys() != module.SPEC["outputs"].keys() or not all(isfinite(x) for x in result.values()):
-        raise ValueError(f"Invalid or non-finite result from {name}")
+    try:
+        if any(type(x) not in (int, float) or not isfinite(x) for x in inputs.values()):
+            raise ValueError("Inputs must be finite JSON numbers in the listed units")
+        result = module.predict(**inputs)
+        if result.keys() != module.SPEC["outputs"].keys() or not all(isfinite(x) for x in result.values()):
+            raise ValueError(f"Invalid or non-finite result from {name}")
+    except ArithmeticError as error:
+        raise ValueError(f"Inputs outside the numerical range of {name}") from error
     return result
 
 
 def report(name, inputs=None, check=False, *, discriminate=None, generalize=None):
+    name = _resolve(name)
     module = model(name)
     spec = deepcopy(module.SPEC)
     values = dict(spec["example"]) if inputs is None else inputs
@@ -50,6 +63,7 @@ def report(name, inputs=None, check=False, *, discriminate=None, generalize=None
         result["reference_checks"] = module.checks()
         if hasattr(module, "observations"):
             result["observations"] = module.observations()
+    result["family"] = deepcopy(FAMILIES[name])
     if discriminate is not None or generalize is not None:
         from .. import discovery
 
@@ -62,7 +76,8 @@ def report(name, inputs=None, check=False, *, discriminate=None, generalize=None
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="solvergen phenomena", description=__doc__)
-    parser.add_argument("name", nargs="?", choices=MODELS)
+    parser.add_argument("name", nargs="?", type=_resolve, help="Model name or family number (01–56)")
+    parser.add_argument("--canon", action="store_true", help="List families, distinguishing tests and descriptors")
     parser.add_argument("--input", type=Path, help="Complete JSON object of model inputs in the listed units")
     parser.add_argument("--check", action="store_true", help="Replay fixed checks and available observations")
     parser.add_argument("--discriminate", type=float, metavar="SIGMA",
@@ -70,6 +85,11 @@ def main(argv=None):
     parser.add_argument("--generalize", type=float, metavar="SIGMA",
                         help="Select by description length and score held-out growth or heat measurements")
     args = parser.parse_args(argv)
+    if args.canon:
+        if args.name or args.input or args.check or args.discriminate is not None or args.generalize is not None:
+            parser.error("--canon lists the entire catalog and takes no other options")
+        print(json.dumps(dict(families=FAMILIES, descriptors=DESCRIPTORS), indent=2, ensure_ascii=False))
+        return
     if args.input and not args.name:
         parser.error("--input needs a phenomenon name")
     if args.discriminate is not None or args.generalize is not None:

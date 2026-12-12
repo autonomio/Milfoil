@@ -50,7 +50,7 @@ Use `solvergen investigate PLAN` to compare proposed observations when the prior
 
 For information theory, use `solvergen equations information/entropy --example` for a numerical example or `solvergen equations information/compression-bound --example` for a symbolic bound. Look up a record without `--example` for inputs, assumptions and sources. Keep finite-table calculations, Shannon deductions and Lean proofs distinct. Report the units and any optimization gap. Inconclusive deductions leave the claim open.
 
-For cross-domain models, list `solvergen phenomena`, then use `solvergen phenomena NAME --check`. Read the units, domain and transfer limits before supplying a complete `--input FILE`. Distinguish the requested prediction, fixed reference checks and observations. A numerical match alone cannot establish a real-world transfer. Use `--verify` only with a SolverGen claim plan.
+For cross-domain models, list `solvergen phenomena` or filter `solvergen phenomena --canon` for the relevant family. Use the name or number, e.g. `solvergen phenomena 03 --check`. Read the model's units, domain, transfer limits and twelve family descriptors before supplying a complete `--input FILE`. Compare the clock, scale, invariant and proposed intervention when combining families. Keep requested predictions, fixed checks, calibration and measurements separate. If the bounded example cannot answer the question, identify what is missing. Use `--verify` only with a SolverGen claim plan.
 
 For paired growth or heat forecasts use `--discriminate SIGMA` with a justified noise scale in percentage points or W/m². Report the equal priors, midpoint threshold and assumed Gaussian noise. This is a retrospective comparison.
 
