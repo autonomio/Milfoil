@@ -29,10 +29,11 @@ benchmark = ["z3-solver==5.1.0.0"]
 solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0"]
 
 [tool.setuptools]
-packages = ["formalgen"]
+packages = ["formalgen", "formalgen.phenomena"]
 py-modules = ["codex_world"]
 
 [tool.setuptools.package-data]
+"formalgen.phenomena" = ["npl.csv"]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/relationships/*.json", "data/training/*.json",
              "data/equations/*.json", "data/equations/*.txt",
              "skills/world-model/SKILL.md", "skills/world-model/agents/openai.yaml",
