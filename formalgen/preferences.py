@@ -112,26 +112,23 @@ class Preferences:
             WHERE a=? AND b=? AND kind='label' AND (topic=? OR topic GLOB ?) GROUP BY topic""",
                                     (a, b, topic, topic + '@*')))
 
-    def revision(self, pair, decision, scopes=None):
-        topic = pair[0].partition('@')[0]
-        if 'match' in decision and self.scopes(decision['context'], *sorted(decision['match'])):
-            raise ValueError('Stale match. The current comparison has direct feedback.')
-        if scopes is None:
-            scopes = self.scopes(topic, *pair[1:])
-        if 'when' in decision:
-            return max(scopes.get(topic, 0), scopes.get(pair[0], 0))
-        # A new exception can turn an unqualified choice into a question.
-        return max(scopes.values(), default=0)
-
-    def applicable(self, pair):
+    def applicable(self, pair, decision, scopes=None):
+        """Resolve the model and its revision together, including any inherited rule."""
         scope, a, b = pair
         topic, _, when = scope.partition('@')
-        _, model = self.model(pair)
+        if 'match' in decision and self.scopes(decision['context'], *sorted(decision['match'])):
+            raise ValueError('Stale match. The current comparison has direct feedback.')
+        revision, model = self.model(pair)
         if when and not model['rule']:
-            _, base = self.model((topic, a, b))
+            base_revision, base = self.model((topic, a, b))
             if base['rule']:
-                return topic, base
-        return scope, model
+                return topic, base_revision, base
+        if 'when' not in decision:
+            # A new exception can turn an unqualified choice into a question.
+            if scopes is None:
+                scopes = self.scopes(topic, a, b)
+            revision = max(scopes.values(), default=0)
+        return scope, revision, model
 
     def test_order(self, topic, left, right):
         """Use UCB1 to pick a test, never to certify a candidate."""
@@ -197,7 +194,7 @@ class Preferences:
                 decision['match'] = mapping
             if when is not None:
                 decision['when'] = when
-            decision['revision'] = self.revision(pair, decision, scopes)
+            decision['evidence'], decision['revision'], model = self.applicable(pair, decision, scopes)
             conditions = [s.partition('@')[2] for s in scopes if when is None and s != context
                           and self.model((s, *old))[1]['observations']]
             if conditions:
@@ -205,7 +202,6 @@ class Preferences:
                 if not preview:
                     self.log(pair, 'clarify', secrets.token_hex(12), card)
                 return dict(reason='clarify', choice=None, card=card)
-            decision['evidence'], model = self.applicable(pair)
             results = self.evaluate(topic, options, checks, record=not preview) if checks else {}
             reason, choice, alternatives = assess(mapping, model, results, uncertain)
             decision.update(reason=reason, choice=choice, model=model, checks=results)
@@ -249,7 +245,7 @@ class Preferences:
             if self.db.execute("SELECT 1 FROM prefs.events WHERE token=? AND kind IN ('label','once')",
                                (token,)).fetchone():
                 raise ValueError('Decision already answered')
-            if self.revision(pair, decision) != decision['revision']:
+            if self.applicable(pair, decision)[1] != decision['revision']:
                 raise ValueError('Stale decision. Compare again.')
             rule = decision['model']['rule']
             if decision.get('evidence', pair[0]) != pair[0] and source in ('reset', 'correction'):
@@ -261,7 +257,7 @@ class Preferences:
             answer = dict(choice=None if abstain else canonical, source=source, restart=restart)
             temporary = source in ('once', 'defer') or (rule and source == 'card')
             self.log(pair, 'once' if temporary else 'label', token, answer)
-            return dict(id=token, choice=None if abstain else choice, model=self.applicable(pair)[1])
+            return dict(id=token, choice=None if abstain else choice, model=self.applicable(pair, decision)[2])
 
     def take(self, token):
         with self.db:
@@ -273,7 +269,7 @@ class Preferences:
                                      WHERE token=? AND kind IN ('label','once')""", (token,)).fetchone()
             choice = json.loads(row[2])['choice'] if row else decision['choice']
             revision = row[0] if row and row[1] == 'label' else decision['revision']
-            if not choice or self.revision(pair, decision) != revision:
+            if not choice or self.applicable(pair, decision)[1] != revision:
                 raise ValueError('Unanswered, blocked or stale decision')
             if row and 'match' in decision:
                 choice = next(k for k, v in decision['match'].items() if v == choice)

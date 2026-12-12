@@ -228,6 +228,26 @@ class PreferenceTests(unittest.TestCase):
         p.feedback(exception['id'], '-', 'reset')
         self.assertEqual(p.choose(*PAIR, when='library')['choice'], 'local')
 
+    def test_only_applicable_default_rules_invalidate_conditional_decisions(self):
+        p = self.policy()
+        pending = p.choose(*PAIR, when='library')
+        p.feedback(p.choose(*PAIR, when='default')['id'], 'local', 'chat')
+        p.feedback(pending['id'], 'shared', 'card')
+        p.feedback(p.choose(*PAIR, when='default')['id'], 'local', 'chat')
+        self.assertEqual(p.take(pending['id'])['choice'], 'shared')
+        before_rule = p.choose(*PAIR, when='library')
+        p.feedback(p.choose(*PAIR, when='default')['id'], 'local', 'rule')
+        with self.assertRaisesRegex(ValueError, 'Stale'):
+            p.feedback(before_rule['id'], 'shared', 'card')
+        inherited = p.choose(*PAIR, when='library')
+        p.feedback(p.choose(*PAIR, when='default')['id'], '-', 'reset')
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            p.take(inherited['id'])
+        p.feedback(p.choose(*PAIR, when='library')['id'], 'shared', 'rule')
+        explicit = p.choose(*PAIR, when='library')
+        p.feedback(p.choose(*PAIR, when='default')['id'], 'local', 'rule')
+        self.assertEqual(p.take(explicit['id'])['choice'], 'shared')
+
     def test_preview_scores_both_options_without_decisions_or_rewards(self):
         p = self.policy()
         self.teach(p)
