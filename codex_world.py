@@ -74,8 +74,15 @@ def select(records, request):
     names = set(re.findall(r'[\w.-]+', request.casefold()))
     names |= {name.rstrip('.') for name in names}
     explicit = records.keys() & names
-    entities = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule'}
-    matches = entities & (names | {name.partition('.')[0] for name in explicit})
+    keys = [k for k, row in records.items() if row['kind'] != 'rule']
+    entities = {k.partition('.')[0] for k in keys}
+    field_names = {k.partition('.')[2] for k in keys} - {''}
+    matches = entities & names
+    for name in names:
+        entity, dot, field = name.partition('.')
+        # A known field on an unknown entity must not pull in the same field elsewhere.
+        if dot and (entity in entities or field in field_names):
+            matches.add(entity)
     scores = {}
     for key, row in records.items():
         field = key.partition('.')[2]
@@ -83,7 +90,7 @@ def select(records, request):
         terms = query & (words(key) | words(row['value']))
         scores[key] = (len(terms | hits), field in fields, len(hits))
     if not matches:
-        matches = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule' and scores[k][0]}
+        matches = {k.partition('.')[0] for k in keys if scores[k][0]}
 
     def rank(key):
         row = records[key]

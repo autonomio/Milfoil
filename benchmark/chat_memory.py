@@ -46,6 +46,7 @@ def benchmark():
                 other_view = turn(f'Who owns {other}?')
                 check('isolation', peer not in view and owner not in other_view and
                       other_view.get(peer, {}).get('value') == 'Lee')
+                check('unknown_key', set(turn('What is maple.owner?')) == {'policy'})
                 turn(f'Forget {owner}.', change(owner, '', 'decision'))
                 after = turn(entity)
                 check('forget', owner not in chat.snapshot() and owner not in after)
