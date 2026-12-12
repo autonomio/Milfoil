@@ -1,0 +1,37 @@
+{
+  "claims": [
+    {
+      "id": "water-liquid-pressure-iapws95",
+      "question": "physical_feasibility",
+      "statement": "At 300 K and 996.556 kg/m³, HEOS water reproduces the IAPWS-95 verification pressure within 0.02 Pa.",
+      "assumptions": ["Reference: IAPWS-95 Table 7, https://iapws.org/public/documents/k3PSK/IAPWS95-2018.pdf"],
+      "parameters": {
+        "coolprop": {"fluid": "Water", "output": "P", "state": {"T": 300, "Dmass": 996.556},
+                     "target": [99241.8152, 99241.8552]}
+      },
+      "stages": [{"solvers": ["coolprop"]}]
+    },
+    {
+      "id": "water-vapor-sound-speed-iapws95",
+      "question": "physical_feasibility",
+      "statement": "At 500 K and 0.435 kg/m³, HEOS water reproduces the IAPWS-95 verification sound speed within 0.00001 m/s.",
+      "assumptions": ["Reference: IAPWS-95 Table 7, https://iapws.org/public/documents/k3PSK/IAPWS95-2018.pdf"],
+      "parameters": {
+        "coolprop": {"fluid": "Water", "output": "A", "state": {"T": 500, "Dmass": 0.435},
+                     "target": [548.314243, 548.314263]}
+      },
+      "stages": [{"solvers": ["coolprop"]}]
+    },
+    {
+      "id": "water-saturated-vapor-density-iapws95",
+      "question": "physical_feasibility",
+      "statement": "At 450 K, HEOS saturated water vapor reproduces the IAPWS-95 verification density within 0.00001 kg/m³.",
+      "assumptions": ["Reference: IAPWS-95 Table 8, https://iapws.org/public/documents/k3PSK/IAPWS95-2018.pdf"],
+      "parameters": {
+        "coolprop": {"fluid": "Water", "output": "Dmass", "state": {"T": 450, "Q": 1},
+                     "target": [4.8119936, 4.8120136]}
+      },
+      "stages": [{"solvers": ["coolprop"]}]
+    }
+  ]
+}

@@ -19,6 +19,7 @@ BACKENDS = {
     "interval": ("solver_bounds", "bound"),
     "scipy": ("solver_numeric", "simulation"),
     "pymc": ("solver_numeric", "uncertainty"),
+    "coolprop": ("solver_thermo", "simulation"),
 }
 
 
@@ -138,6 +139,10 @@ def evaluate_plan(document, *, base=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["fluids"]:
+        from .solver_thermo import main as fluids
+
+        return fluids(argv[1:])
     if argv[:1] == ["compose"]:
         from .compose_cli import main as compose
 

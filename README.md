@@ -144,6 +144,15 @@ The paper used Python 3.11, Lean 4.12.0 with mathlib, `gpt-6-astra`, CalculiX 2.
 
 Both follow the paper's Supplementary Methods, section 4.
 
+## Thermophysical properties
+
+The SolverGen extra installs CoolProp 8.1.0, whose HEOS backend supplies equations of state and transport properties for 137 pure and pseudo-pure fluids. Use the `coolprop` solver with a canonical fluid name, two state properties in SI units, an output property code, and a target interval in that property's SI units. Evidence records the result, unit, and CoolProp revision. The water example checks three published IAPWS-95 verification points.
+
+```sh
+solvergen fluids
+solvergen examples/equations/coolprop-water.json
+```
+
 ## Citation
 
 ```bibtex
