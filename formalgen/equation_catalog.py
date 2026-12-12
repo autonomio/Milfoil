@@ -4,6 +4,7 @@ import argparse
 from fractions import Fraction
 from importlib.resources import files
 import json
+from math import ceil, floor
 from pathlib import Path
 
 from .solver_bounds import _closed_interval, _rational
@@ -103,13 +104,25 @@ def check_equation(record, bounds, target):
     if not isinstance(bounds, dict) or bounds.keys() != record["variables"].keys():
         raise ValueError("Provide a closed interval for each declared variable")
     box = {name: _closed_interval(value) for name, value in bounds.items()}
+    variables = {name: info.get("sort", "real") for name, info in record["variables"].items()}
+    integers = [name for name, sort in variables.items() if sort == "int"]
+    effective_bounds = dict(bounds)
+    for name in integers:
+        left, right = box[name]
+        first, last = ceil(left), floor(right)
+        if first > last:
+            raise ValueError(f"The box for {name} contains no integer")
+        box[name] = Fraction(first), Fraction(last)
+        effective_bounds[name] = [first, last]
     low, high = _closed_interval(target)
     result = {"equation": record, "box": bounds, "target": [str(low), str(high)], "checks": []}
+    if integers:
+        result["effective_box"] = effective_bounds
     checks = result["checks"]
 
     def run(solver, binding, label):
         claim = Claim(record["id"] + "/" + label, f"Range check for source equation {record['id']}",
-                      domain=bounds, parameters={solver: binding})
+                      domain=effective_bounds, parameters={solver: binding})
         profile = evaluate(claim, (Stage((solver,)),))
         checks.append(profile["evidence"][0] | {"check": label})
 
@@ -125,15 +138,16 @@ def check_equation(record, bounds, target):
     except UnsupportedExpression as error:
         checks.append({"solver": "interval", "status": "skipped", "details": {"reason": str(error)}})
     else:
-        run("interval", {"box": bounds, "expression": interval_expression,
-                         "target": result["target"]}, "range")
+        binding = {"box": effective_bounds, "expression": interval_expression, "target": result["target"]}
+        if integers:
+            binding["integer_variables"] = integers
+        run("interval", binding, "range")
     try:
         constant, coefficients = _affine(polynomial)
     except UnsupportedExpression as error:
         checks.append({"solver": "z3", "status": "skipped", "details": {"reason": str(error)}})
         return result
 
-    variables = dict.fromkeys(box, "real")
     assumptions = [{"coefficients": {name: 1}, "op": op, "rhs": str(endpoint)}
                    for name, endpoints in box.items() for op, endpoint in zip((">=", "<="), endpoints)]
     terms = {name: str(coefficient) for name, coefficient in coefficients.items()}

@@ -77,7 +77,7 @@ solvergen equations
 solvergen equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json
 ```
 
-Provide a closed interval for each real-valued variable and a target range. The report includes the equation and exact-solver evidence. Interval arithmetic checks supported rational operations. Z3 independently checks both bounds when the expression is affine on the supplied box. The published sampler settings describe synthetic benchmark inputs. Source conditions and physical applicability require their own checks.
+Provide a closed interval for each variable and a target range. Where SRSD-Feynman declares an integer input, the check uses only integers inside that interval. The report includes the equation and exact-solver evidence. Interval arithmetic checks supported rational operations. Z3 independently checks both bounds when the expression is affine on the supplied box. Source conditions and physical applicability require their own checks.
 
 Regenerate the catalog with `scripts/import_srsd_feynman.py` using the pinned source file listed in its metadata.
 
