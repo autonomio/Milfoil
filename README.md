@@ -121,6 +121,23 @@ after a correction or deletion. It is never replayed into the prompt. Keep
 secrets out of chat and protect the database. A failed or stale turn cannot
 commit memory changes. File edits made by project tools can still persist.
 
+### Link a fact to solver evidence
+
+Use a trusted SolverGen plan. This runs the selected claim's backends locally
+without a model call. It stores the claim with its bindings, the plan hash and
+the full solver responses in the chat journal. Keep sensitive data out of plans.
+
+```sh
+codex-world lab --verify examples/solvergen/spring.json --claim spring-static-force --key spring.force
+codex-world lab --receipt 2   # use the returned receipt ID for this chat
+```
+
+Only the claim ID, individual statuses and receipt ID travel as a fact.
+Support applies to the explicit bindings. Inspect the receipt for assumptions,
+limitations and counterexamples. Run the check again after input changes. A
+recheck replaces the statuses, even when the new result contradicts the old
+one. An ordinary edit drops the link. Historical receipts remain inspectable.
+
 ## World model pilot
 
 Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.

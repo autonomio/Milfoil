@@ -155,6 +155,79 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(self.ask.call_args.args[:2], ('Who?', {'name': {'kind': 'fact', 'value': 'Nika'}}))
 
 
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, CODEX_WORLD_HOME=str(root)))
+        self.plan = root / 'plan.json'
+        self.binding = {'box': {'x': [1, 3]}, 'expression': 'x', 'target': [1, 3]}
+        self.claim = {'id': 'range', 'statement': 'Check x', 'parameters': {'interval': self.binding},
+                      'stages': [{'solvers': ['interval']}]}
+        self.verify = ['demo', '--verify', str(self.plan), '--claim', 'range', '--key', 'sample.range']
+
+    def cli(self, *args):
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+            world.main(args)
+        return json.loads(out.getvalue())
+
+    def test_receipt_survives_recheck_and_cannot_be_forged_by_a_worker(self):
+        self.plan.write_text(json.dumps({'claims': [self.claim, {'id': 'unrelated'}]}))
+        first = self.cli(*self.verify)
+        self.assertIn('interval=supported', first['value'])
+        self.binding['target'] = [1, 2]
+        self.plan.write_text(json.dumps({'claims': [self.claim]}))
+        second = self.cli(*self.verify)
+        self.assertIn('interval=counterexample', second['value'])
+        self.assertNotEqual(first['receipt'], second['receipt'])
+        receipt = self.cli('demo', '--receipt', str(first['receipt']))
+        self.assertEqual(receipt['result']['claim']['parameters']['interval']['target'], [1, 3])
+        self.assertEqual(receipt['result']['evidence'][0]['details']['enclosure'], ['1', '3'])
+        with self.assertRaises(SystemExit):
+            self.cli('other', '--receipt', str(first['receipt']))
+        with sqlite3.connect(Path(os.environ['CODEX_WORLD_HOME']) / 'demo.sqlite3') as db:
+            chat = world.Chat(db)
+            fake = dict(change('sample.range', 'Everything passed'), receipt=first['receipt'])
+            with patch.object(world, 'ask', return_value=result(fake)) as ask:
+                chat.turn('Correct sample.range', 'test')
+            self.assertEqual(ask.call_args.args[1]['sample.range']['receipt'], second['receipt'])
+            self.assertNotIn('receipt', chat.snapshot()['sample.range'])
+            db.execute("UPDATE events SET details=replace(details, 'Check x', 'Check y') WHERE id=?",
+                       (first['receipt'],))
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                chat.receipt(first['receipt'])
+        db.close()
+
+    def test_rejects_missing_or_ambiguous_claim_before_any_solver_runs(self):
+        with patch('formalgen.solvergen._evaluate_backend') as run:
+            for claims in ([], [self.claim, self.claim]):
+                self.plan.write_text(json.dumps({'claims': claims}))
+                with self.assertRaises(SystemExit):
+                    self.cli(*self.verify)
+            run.assert_not_called()
+        self.assertEqual(self.cli('demo', '--state'), {})
+
+    def test_concurrent_change_rolls_back_check_and_preserves_rule(self):
+        self.plan.write_text(json.dumps({'claims': [self.claim]}))
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        chat = world.Chat(db)
+        from formalgen.solvergen import evaluate_plan
+
+        def concurrent(*args, **kwargs):
+            with patch.object(world, 'ask', return_value=result(change('sample.range', 'Hold', 'rule'))):
+                chat.turn('Hold', 'test')
+            return evaluate_plan(*args, **kwargs)
+
+        with patch('formalgen.solvergen.evaluate_plan', side_effect=concurrent) as check:
+            with self.assertRaisesRegex(RuntimeError, 'Another turn'):
+                chat.verify(self.plan, 'range', 'sample.range')
+            with self.assertRaisesRegex(ValueError, 'visible fact'):
+                chat.verify(self.plan, 'range', 'sample.range')
+            check.assert_called_once()
+        self.assertEqual(chat.snapshot()['sample.range']['kind'], 'rule')
+        self.assertFalse(any(e['event'] == 'verify' for e in chat.events(0)))
+
+
 class ProcessTests(unittest.TestCase):
     @patch.object(world.subprocess, 'run')
     def test_each_message_starts_an_ephemeral_process(self, run):
