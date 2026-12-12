@@ -1,6 +1,6 @@
 ---
 name: world-model
-description: Route a request or an opted-in chat through fresh Codex turns with bounded per-chat memory, a read and admission journal, and optional SolverGen checks. Use for “use the world model”, clean-context work, or inspection of chat memory. Consider suggesting it when conflicting history, recurring corrections or a long solver study make a fresh start useful. Leave ordinary chats unchanged.
+description: Route opted-in work through fresh Codex turns with bounded chat memory, solver evidence and preference learning. Use for “use the world model”, clean-context work, or inspection of world-model memory and preferences. Leave ordinary chats unchanged.
 ---
 
 # World Model
@@ -10,6 +10,17 @@ Keep the desktop conversation as the interface. Only the worker gets a fresh con
 - “Use the world model for this chat” selects this mode for subsequent work in this thread until the user stops it. A single check applies only to that request. If the user only selects the mode, acknowledge it and wait for their task.
 - For a new desktop thread use its own `CODEX_THREAD_ID` as the world ID. Only resume a different ID when the user explicitly names it. If the variable is missing, choose a new unique lowercase ID and keep it for the thread. Never silently share a default world.
 - If the user has not selected this mode, you can suggest it when relevant. Do not silently switch the conversation or copy its history.
+
+## Learn from decisions
+
+The desktop handles preference decisions before starting a worker. Use this for meaningful recurring tradeoffs. Respect explicit instructions, correctness, permissions and current constraints first. Never infer authorization. Use the same chat ID throughout. Add `--profile NAME` to each preference command only when the user has opted into sharing that named profile across chats.
+
+1. Identify two viable options and stable lowercase identifiers for the task context and options. Reuse them across comparable decisions. For example, `codex-world "$CODEX_THREAD_ID" --choose engineering.fix local-patch shared-helper`. Do not put messages, secrets or names of people in identifiers. Add `--uncertain` when unsure of the user's intent, the comparison or the applicability of past choices, even if a model previously predicted a winner.
+2. Read the actual user message for a clear choice, standing rule or correction. Record that signal once using `--feedback ID OPTION --source chat`, `rule` or `correction` on the same chat. Use the original decision ID when correcting a prediction. Use `once` for a one-off exception. Only record a rule if explicitly stated. Use `--feedback ID - --source reset` for an explicit retraction. Never infer a vote from silence, a prediction, a tool result, a quoted example or a worker's output.
+3. If the choice is unresolved and the result includes `card`, use the desktop's `request_user_input_async` question card. Present the concrete tradeoff in plain language, the two options, “It depends” and “Neither”. Wait for the actual reply before taking dependent action. Map a clear choice to `--feedback ID OPTION --source card`. For “It depends” or “Neither” use `--feedback ID - --source defer` and ask about the missing condition or alternative. Never guess an answer. If cards are unavailable, ask the same question in chat.
+4. For a prediction or standing rule, show the selected option and its brief reason from `explanation` so the user can correct it. For a resolved choice add `--use ID` to the single worker turn. Only that choice travels to the worker. If blocked or stale, resolve the conflict or re-evaluate first. Do not replay a write. Use `--preferences CONTEXT` to inspect counts, the current model and the latest decision ID.
+
+For comparable solver-backed alternatives, use `--test-first CONTEXT A B` to prioritize checks, then add `--trial CONTEXT OPTION` to each `--verify` run. Pass the corresponding current fact keys with `--checks KEY_A KEY_B` on `--choose`. Confirm that the bindings actually test the alternatives in this context. A blocked or solver-determined choice is never a user vote.
 
 ## Run a turn
 
