@@ -188,7 +188,7 @@ def supervise_test(api, candidate, output, llm_model=MODEL, max_actions=20, **op
     design = options.get('design') or {}
     saved = load(output/'input.json') or {}
     previous = saved.get('design') or {}
-    adaptive = 'policy' in design or 'policy' in previous
+    adaptive = design.get('policy') is not None or previous.get('policy') is not None
     if adaptive:
         if saved and (digest(previous) != digest(design) or digest(saved['candidate']) != digest(candidate)):
             raise ValueError('Start a new test folder when the adaptive design or candidate changes.')

@@ -74,6 +74,24 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "full support"):
             investigate(**self.spec)
 
+    def test_null_policy_uses_ordinary_supervision_on_first_run_and_restart(self):
+        self.spec["policy"] = None
+        self.spec["points"] = {name: dict(parameters={}, inputs={"x": i})
+                               for i, name in enumerate(self.spec["tests"], 1)}
+        point, selection = simulation.design_point(**self.spec)
+        self.assertNotIn("policy", selection)
+        plan = dict(**point, readouts=[dict(name="value", unit="m", rtol=.01)], mesh_rtol=.01)
+        report = dict(status="passed", investigation=selection, model_sha256=supervisor.digest({}),
+                      meshes=[dict(readouts={"value": 1})] * 2)
+        with TemporaryDirectory() as folder, patch.object(supervisor, "start_test", return_value={"returncode": 0}):
+            root = Path(folder)
+            supervisor.save(root / "plan.json", plan)
+            supervisor.save(root / "expected.json", {"value": 1})
+            supervisor.save(root / "report.json", report)
+            self.assertEqual(supervisor.supervise_test(None, {}, root, design=self.spec), report)
+            del self.spec["policy"]
+            self.assertEqual(supervisor.supervise_test(None, {}, root, design=self.spec), report)
+
     def test_supervisor_enforces_frozen_choice_and_ordinary_verdict(self):
         self.spec["points"] = {name: dict(parameters={}, inputs={"x": i})
                                 for i, name in enumerate(self.spec["tests"], 1)}
@@ -104,6 +122,8 @@ with open("results.json", "w") as f:
             revised["policy"]["episodes"] = []
             with self.assertRaisesRegex(ValueError, "new test folder"):
                 supervisor.supervise_test(None, candidate, folder, design=revised)
+            with self.assertRaisesRegex(ValueError, "new test folder"):
+                supervisor.supervise_test(None, candidate, folder, design=self.spec | {"policy": None})
             plan["inputs"]["x"] = 1
             supervisor.save(Path(folder) / "plan.json", plan)
             with self.assertRaisesRegex(ValueError, "frozen"):
