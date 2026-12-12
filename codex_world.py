@@ -61,19 +61,18 @@ def words(text):
 
 
 def select(records, request):
-    """Pin rules. Prefer matching keys, then values, then recent work for follow-ups."""
+    """Pin rules, then rank by distinct query terms across key and value, then recency."""
     query = words(request)
-
-    def rank(key):
-        row = records[key]
-        return (row['kind'] == 'rule', len(query & words(key)), len(query & words(row['value'])),
-                row['version'])
-
+    scores = {k: len(query & (words(k) | words(row['value']))) for k, row in records.items()}
     entities = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule'}
     matches = entities & query
     if not matches:
-        matches = {k.partition('.')[0] for k, row in records.items()
-                   if row['kind'] != 'rule' and any(rank(k)[1:3])}
+        matches = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule' and scores[k]}
+
+    def rank(key):
+        row = records[key]
+        return (row['kind'] == 'rule', scores[key], row['version'])
+
     view = {}
     for key in sorted(records, key=rank, reverse=True):
         row = records[key]

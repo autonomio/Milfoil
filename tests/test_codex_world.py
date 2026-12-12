@@ -46,6 +46,12 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(events[10]['versions'], {'cedar.owner': 8, 'publish.rule': 4})
         self.assertEqual(list(self.chat.events(10)), events[10:])
 
+    def test_matching_values_compete_with_generic_key_matches(self):
+        self.turn('init', change('app.state', 'state ' * 60), change('app.storage', 'audit journal ' + 'x' * 340),
+                  change('app.limit', 'per turn ' + 'y' * 340))
+        self.turn('Based on saved state, what is the turn limit and where is the audit journal?')
+        self.assertEqual(list(self.ask.call_args.args[1]), ['app.limit', 'app.storage'])
+
     def test_budget_and_pinned_rules_under_pressure(self):
         self.turn('init', change('policy', 'a' * 380, 'rule'), change('extra', 'b' * 180, 'rule'),
                   change('bad', 'ä' * 201))
