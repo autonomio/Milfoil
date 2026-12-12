@@ -40,7 +40,8 @@ jobs:
           solvergen equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json > "$RUNNER_TEMP/friction.json"
           solvergen equations modelica-standard-library/thermal-conductor-heat-flow --check examples/equations/modelica-heat-flow.json > "$RUNNER_TEMP/conductor.json"
           solvergen equations modelica-buildings/interior-fixed-convection-heat-flow --check examples/equations/buildings-convection.json > "$RUNNER_TEMP/convection.json"
-          python - "$RUNNER_TEMP/friction.json" "$RUNNER_TEMP/conductor.json" "$RUNNER_TEMP/convection.json" <<'PY'
+          solvergen equations wikidata/ideal-gas-pressure --dimensions --check examples/equations/wikidata-ideal-gas.json > "$RUNNER_TEMP/ideal-gas.json"
+          python - "$RUNNER_TEMP/friction.json" "$RUNNER_TEMP/conductor.json" "$RUNNER_TEMP/convection.json" "$RUNNER_TEMP/ideal-gas.json" <<'PY'
           import json
           import sys
           from pathlib import Path
@@ -48,6 +49,7 @@ jobs:
           for fixture in sys.argv[1:]:
               checks = json.loads(Path(fixture).read_text())["checks"]
               assert [row["status"] for row in checks] == ["supported"] * 3, fixture
+          assert json.loads(Path(sys.argv[-1]).read_text())["dimensions"]["status"] == "supported"
           PY
           solvergen examples/solvergen/spring.json > "$RUNNER_TEMP/evidence.json"
           solvergen examples/equations/mathlib-modelica.json > "$RUNNER_TEMP/mathlib.json"

@@ -160,7 +160,7 @@ def check_equation(record, bounds, target):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="solvergen equations", description=__doc__)
     parser.add_argument("equation", nargs="?", help="Catalog and equation ID, separated by /")
-    parser.add_argument("--check", type=Path, help="JSON file containing box and target")
+    parser.add_argument("--check", type=Path, help="JSON file containing bounds and target")
     parser.add_argument("--dimensions", action="store_true", help="Check the declared units against QUDT")
     args = parser.parse_args(argv)
     try:
