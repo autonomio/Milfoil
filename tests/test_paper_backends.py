@@ -37,15 +37,25 @@ class PaperBackendTests(unittest.TestCase):
             paper_paths(empty)
 
     def test_entry_point_selects_backend_and_model(self):
-        with patch("formalgen.compose_cli.make_client") as make, patch("formalgen.compose_cli.run") as run:
-            run.return_value = {"accepted": True}
-            with contextlib.redirect_stdout(StringIO()):
-                self.assertEqual(main(["compose", str(self.corpus), "--goal", "test",
-                                       "--output", str(self.root / "study"), "--backend", "cli",
-                                       "--model", "chosen-model"]), 0)
-            make.assert_called_once_with("cli", timeout_s=1800)
-            self.assertEqual(run.call_args.args[1], [self.paper])
-            self.assertEqual(run.call_args.kwargs["llm_model"], "chosen-model")
+        command = ["compose", str(self.corpus), "--goal", "test", "--output", str(self.root / "study")]
+        cases = [
+            ([], "cli", "gpt-6.1-sol"),
+            (["--model", "chosen-cli-model"], "cli", "chosen-cli-model"),
+            (["--backend", "api"], "api", "gpt-6.1-sol"),
+            (["--backend", "api", "--model", "chosen-api-model"], "api", "chosen-api-model"),
+        ]
+        for flags, backend, model in cases:
+            with (
+                self.subTest(flags=flags),
+                patch("formalgen.compose_cli.make_client") as make,
+                patch("formalgen.compose_cli.run") as run,
+                contextlib.redirect_stdout(StringIO()),
+            ):
+                run.return_value = {"accepted": True}
+                self.assertEqual(main(command + flags), 0)
+                make.assert_called_once_with(backend, **({"timeout_s": 1800} if backend == "cli" else {}))
+                self.assertEqual(run.call_args.args[1], [self.paper])
+                self.assertEqual(run.call_args.kwargs["llm_model"], model)
 
     def test_api_sends_text_and_passes_through_user_model(self):
         client = Mock()

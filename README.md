@@ -62,11 +62,11 @@ Pass one or more local PDF or UTF-8 `.txt` files, a corpus directory, or a mixtu
 
 ```sh
 python -m pip install -e .
+solvergen compose ./papers --goal 'Model the reported mechanism' --output ./study
 solvergen compose ./papers --backend api --goal 'Model the reported mechanism' --output ./study-api
-solvergen compose ./papers --backend cli --model gpt-6.1-sol --goal 'Model the reported mechanism' --output ./study-cli
 ```
 
-The API backend uses `OPENAI_API_KEY`, uploads PDFs, and includes the local quotation index. It defaults to `gpt-6-astra`. The CLI backend uses the signed-in Codex CLI, sends extracted text to the model, and uses the CLI's default model when `--model` is omitted. Pass `--model MODEL_ID` to either backend to select any model supported by your account and the task. The quotation check and Lean acceptance criteria apply to both backends.
+The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extracted paper text to the model. Select `--backend api` to use `OPENAI_API_KEY` and upload PDFs with their local quotation index. Pass `--model MODEL_ID` to select another model supported by the backend and your account. The quotation check and Lean acceptance criteria apply to both backends.
 
 ## PDF collection
 
