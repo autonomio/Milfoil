@@ -1,0 +1,137 @@
+{
+  "id": "m1-max",
+  "source": "scripts/measure_ml_training.py",
+  "hardware": "Apple M1 Max",
+  "environment": {
+    "os": "macOS 26.6.2 arm64",
+    "python": "3.12.12",
+    "torch": "2.15.0",
+    "zeus-apple-silicon": "1.1.0",
+    "cpu_threads": 6,
+    "gpu_backend": "mps",
+    "precision": "float32"
+  },
+  "corpus": "https://github.com/karpathy/char-rnn/blob/master/data/tinyshakespeare/input.txt",
+  "sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed",
+  "protocol": {
+    "layers": 2,
+    "heads": 4,
+    "context": 2048,
+    "block": 128,
+    "summaries": 1,
+    "updates": 192,
+    "training_tokens": 393216,
+    "test_targets": 110592
+  },
+  "scope": "Two-layer character model with identical initialization and offsets per pair. Held-out loss is summed in millionths of a nat, rounded once. Correct counts use the same targets. CPU, GPU and DRAM counters are system-wide and include unrelated work. Background windows are recorded separately and never subtracted.",
+  "observations": [
+    {
+      "device": "cpu", "seed": 11, "width": 64, "parameters": 107969, "first": "dense",
+      "background": {"elapsed_ns": 2007365292, "cpu_mj": 40230, "gpu_mj": 62072, "dram_mj": 15698},
+      "dense": {"elapsed_ns": 6425688083, "cpu_mj": 146183, "gpu_mj": 194939, "dram_mj": 51738, "nll_micronats": 268606562630, "correct": 33088},
+      "sparse": {"elapsed_ns": 3527953417, "cpu_mj": 73267, "gpu_mj": 99098, "dram_mj": 27453, "nll_micronats": 254067713166, "correct": 37012}
+    },
+    {
+      "device": "gpu", "seed": 11, "width": 64, "parameters": 107969, "first": "dense",
+      "background": {"elapsed_ns": 2000875209, "cpu_mj": 34991, "gpu_mj": 59354, "dram_mj": 14395},
+      "dense": {"elapsed_ns": 7707358459, "cpu_mj": 121806, "gpu_mj": 218118, "dram_mj": 84943, "nll_micronats": 268606559531, "correct": 33088},
+      "sparse": {"elapsed_ns": 2191195875, "cpu_mj": 38589, "gpu_mj": 56503, "dram_mj": 19311, "nll_micronats": 254067712119, "correct": 37012}
+    },
+    {
+      "device": "gpu", "seed": 11, "width": 128, "parameters": 412481, "first": "sparse",
+      "background": {"elapsed_ns": 2013965334, "cpu_mj": 24974, "gpu_mj": 66435, "dram_mj": 17403},
+      "dense": {"elapsed_ns": 7763275125, "cpu_mj": 95113, "gpu_mj": 221386, "dram_mj": 79400, "nll_micronats": 259951404877, "correct": 34193},
+      "sparse": {"elapsed_ns": 3597124500, "cpu_mj": 66155, "gpu_mj": 100445, "dram_mj": 31257, "nll_micronats": 242187342076, "correct": 40003}
+    },
+    {
+      "device": "cpu", "seed": 11, "width": 128, "parameters": 412481, "first": "sparse",
+      "background": {"elapsed_ns": 2005046417, "cpu_mj": 24209, "gpu_mj": 55213, "dram_mj": 20615},
+      "dense": {"elapsed_ns": 11151113125, "cpu_mj": 224598, "gpu_mj": 322312, "dram_mj": 88957, "nll_micronats": 259951406201, "correct": 34193},
+      "sparse": {"elapsed_ns": 4637292292, "cpu_mj": 75117, "gpu_mj": 139982, "dram_mj": 44345, "nll_micronats": 242187343537, "correct": 40003}
+    },
+    {
+      "device": "cpu", "seed": 11, "width": 256, "parameters": 1611329, "first": "dense",
+      "background": {"elapsed_ns": 2000262959, "cpu_mj": 29647, "gpu_mj": 58495, "dram_mj": 15587},
+      "dense": {"elapsed_ns": 14155431375, "cpu_mj": 294945, "gpu_mj": 425330, "dram_mj": 119040, "nll_micronats": 254429631964, "correct": 36195},
+      "sparse": {"elapsed_ns": 10661895250, "cpu_mj": 201117, "gpu_mj": 293599, "dram_mj": 89773, "nll_micronats": 234312586308, "correct": 41606}
+    },
+    {
+      "device": "gpu", "seed": 11, "width": 256, "parameters": 1611329, "first": "dense",
+      "background": {"elapsed_ns": 2002255916, "cpu_mj": 37113, "gpu_mj": 58901, "dram_mj": 15854},
+      "dense": {"elapsed_ns": 10279698417, "cpu_mj": 122248, "gpu_mj": 313267, "dram_mj": 99770, "nll_micronats": 254422811331, "correct": 36192},
+      "sparse": {"elapsed_ns": 5003724375, "cpu_mj": 87610, "gpu_mj": 150318, "dram_mj": 49546, "nll_micronats": 234293318953, "correct": 41460}
+    },
+    {
+      "device": "gpu", "seed": 23, "width": 64, "parameters": 107969, "first": "sparse",
+      "background": {"elapsed_ns": 2005039667, "cpu_mj": 35620, "gpu_mj": 56489, "dram_mj": 15224},
+      "dense": {"elapsed_ns": 6641656333, "cpu_mj": 45645, "gpu_mj": 194008, "dram_mj": 62563, "nll_micronats": 274782833077, "correct": 29776},
+      "sparse": {"elapsed_ns": 2301599166, "cpu_mj": 44648, "gpu_mj": 69664, "dram_mj": 16718, "nll_micronats": 253053539155, "correct": 36752}
+    },
+    {
+      "device": "cpu", "seed": 23, "width": 64, "parameters": 107969, "first": "sparse",
+      "background": {"elapsed_ns": 2002276666, "cpu_mj": 22531, "gpu_mj": 59281, "dram_mj": 16358},
+      "dense": {"elapsed_ns": 6161407333, "cpu_mj": 123983, "gpu_mj": 174482, "dram_mj": 47914, "nll_micronats": 274782834332, "correct": 29776},
+      "sparse": {"elapsed_ns": 3236338084, "cpu_mj": 56602, "gpu_mj": 97092, "dram_mj": 26548, "nll_micronats": 253053540788, "correct": 36752}
+    },
+    {
+      "device": "cpu", "seed": 23, "width": 128, "parameters": 412481, "first": "dense",
+      "background": {"elapsed_ns": 2005036500, "cpu_mj": 17199, "gpu_mj": 57252, "dram_mj": 15505},
+      "dense": {"elapsed_ns": 10579938084, "cpu_mj": 224222, "gpu_mj": 320908, "dram_mj": 87867, "nll_micronats": 259581485258, "correct": 33067},
+      "sparse": {"elapsed_ns": 9979583500, "cpu_mj": 199514, "gpu_mj": 284068, "dram_mj": 82621, "nll_micronats": 239429504241, "correct": 39860}
+    },
+    {
+      "device": "gpu", "seed": 23, "width": 128, "parameters": 412481, "first": "dense",
+      "background": {"elapsed_ns": 2002224166, "cpu_mj": 34806, "gpu_mj": 55133, "dram_mj": 21183},
+      "dense": {"elapsed_ns": 8928450959, "cpu_mj": 128640, "gpu_mj": 261007, "dram_mj": 100303, "nll_micronats": 259581499911, "correct": 33067},
+      "sparse": {"elapsed_ns": 3221146500, "cpu_mj": 36635, "gpu_mj": 88481, "dram_mj": 29770, "nll_micronats": 239429503604, "correct": 39860}
+    },
+    {
+      "device": "gpu", "seed": 23, "width": 256, "parameters": 1611329, "first": "sparse",
+      "background": {"elapsed_ns": 2000105625, "cpu_mj": 35448, "gpu_mj": 57181, "dram_mj": 21740},
+      "dense": {"elapsed_ns": 10575559541, "cpu_mj": 152337, "gpu_mj": 320121, "dram_mj": 113294, "nll_micronats": 245862992565, "correct": 37586},
+      "sparse": {"elapsed_ns": 6179312084, "cpu_mj": 93075, "gpu_mj": 182610, "dram_mj": 59433, "nll_micronats": 226168814563, "correct": 43278}
+    },
+    {
+      "device": "cpu", "seed": 23, "width": 256, "parameters": 1611329, "first": "sparse",
+      "background": {"elapsed_ns": 2005034917, "cpu_mj": 34245, "gpu_mj": 55510, "dram_mj": 19978},
+      "dense": {"elapsed_ns": 16509923292, "cpu_mj": 342316, "gpu_mj": 505475, "dram_mj": 137731, "nll_micronats": 245947893236, "correct": 37835},
+      "sparse": {"elapsed_ns": 12334136834, "cpu_mj": 238225, "gpu_mj": 352597, "dram_mj": 104680, "nll_micronats": 226184589598, "correct": 43197}
+    },
+    {
+      "device": "cpu", "seed": 37, "width": 64, "parameters": 107969, "first": "dense",
+      "background": {"elapsed_ns": 2000191959, "cpu_mj": 20295, "gpu_mj": 59966, "dram_mj": 14347},
+      "dense": {"elapsed_ns": 6745537208, "cpu_mj": 150275, "gpu_mj": 205954, "dram_mj": 53936, "nll_micronats": 276977129051, "correct": 29489},
+      "sparse": {"elapsed_ns": 3422053542, "cpu_mj": 63257, "gpu_mj": 104438, "dram_mj": 28737, "nll_micronats": 254017294405, "correct": 37002}
+    },
+    {
+      "device": "gpu", "seed": 37, "width": 64, "parameters": 107969, "first": "dense",
+      "background": {"elapsed_ns": 2004088625, "cpu_mj": 28932, "gpu_mj": 57727, "dram_mj": 14858},
+      "dense": {"elapsed_ns": 6951761583, "cpu_mj": 109674, "gpu_mj": 212134, "dram_mj": 65329, "nll_micronats": 276977124812, "correct": 29489},
+      "sparse": {"elapsed_ns": 2439681500, "cpu_mj": 39737, "gpu_mj": 74029, "dram_mj": 19850, "nll_micronats": 254017294022, "correct": 37002}
+    },
+    {
+      "device": "gpu", "seed": 37, "width": 128, "parameters": 412481, "first": "sparse",
+      "background": {"elapsed_ns": 2002300917, "cpu_mj": 42001, "gpu_mj": 57257, "dram_mj": 19848},
+      "dense": {"elapsed_ns": 7701260083, "cpu_mj": 98904, "gpu_mj": 218077, "dram_mj": 79167, "nll_micronats": 257842825454, "correct": 35390},
+      "sparse": {"elapsed_ns": 3081380750, "cpu_mj": 47621, "gpu_mj": 88985, "dram_mj": 30006, "nll_micronats": 239956984956, "correct": 39708}
+    },
+    {
+      "device": "cpu", "seed": 37, "width": 128, "parameters": 412481, "first": "sparse",
+      "background": {"elapsed_ns": 2003194875, "cpu_mj": 23702, "gpu_mj": 58574, "dram_mj": 16276},
+      "dense": {"elapsed_ns": 13766941292, "cpu_mj": 278932, "gpu_mj": 364740, "dram_mj": 108438, "nll_micronats": 257842778410, "correct": 35390},
+      "sparse": {"elapsed_ns": 7994811125, "cpu_mj": 147970, "gpu_mj": 228202, "dram_mj": 66241, "nll_micronats": 239956985041, "correct": 39708}
+    },
+    {
+      "device": "cpu", "seed": 37, "width": 256, "parameters": 1611329, "first": "dense",
+      "background": {"elapsed_ns": 2002297000, "cpu_mj": 39318, "gpu_mj": 61107, "dram_mj": 16719},
+      "dense": {"elapsed_ns": 18457538208, "cpu_mj": 375077, "gpu_mj": 523631, "dram_mj": 154513, "nll_micronats": 247031279174, "correct": 38089},
+      "sparse": {"elapsed_ns": 12238140959, "cpu_mj": 236799, "gpu_mj": 344819, "dram_mj": 99938, "nll_micronats": 233012289301, "correct": 41897}
+    },
+    {
+      "device": "gpu", "seed": 37, "width": 256, "parameters": 1611329, "first": "dense",
+      "background": {"elapsed_ns": 2004213333, "cpu_mj": 31533, "gpu_mj": 50393, "dram_mj": 16722},
+      "dense": {"elapsed_ns": 10640367458, "cpu_mj": 131908, "gpu_mj": 316957, "dram_mj": 110455, "nll_micronats": 247023897945, "correct": 38081},
+      "sparse": {"elapsed_ns": 7531080750, "cpu_mj": 115182, "gpu_mj": 211369, "dram_mj": 74361, "nll_micronats": 233032708610, "correct": 41908}
+    }
+  ]
+}
