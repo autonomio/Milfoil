@@ -97,6 +97,12 @@ The Mathlib examples use the repository's existing Lean 4.12 pin to prove nonneg
 solvergen examples/equations/mathlib-modelica.json
 ```
 
+The Wikidata catalog includes eight normalized formulas with pinned item revisions and exact P2534 statement IDs. `scripts/extract_wikidata_formulas.py` lists additional candidate statements from local Wikidata entity JSON snapshots. Confirm the variables, applicability, and units when admitting another formula.
+
+```sh
+solvergen equations wikidata/ideal-gas-pressure --dimensions --check examples/equations/wikidata-ideal-gas.json
+```
+
 ## PDF collection
 
 ```python
