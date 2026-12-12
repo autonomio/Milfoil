@@ -135,7 +135,13 @@ def evaluate_plan(document, *, base=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["compose"]:
+        from .compose_cli import main as compose
+
+        return compose(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog="Run 'solvergen compose --help' to compose from local papers.")
     parser.add_argument("plan", type=Path)
     args = parser.parse_args(argv)
     try:
@@ -148,4 +154,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
