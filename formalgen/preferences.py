@@ -33,15 +33,36 @@ def estimate(labels):
     # An opposing recent choice suspends automatic selection, even with a long history.
     confident = score >= .8 and votes[:3] == [best] * 3
     return dict(preferred=best if confident else None, rule=False,
-                observations=len(votes), wins=wins, score=score)
+                observations=len(votes), wins=wins, score=score, votes=dict(counts))
 
 
 def explanation(topic, decision):
     choice, model = decision['choice'], decision['model']
+    prior = decision.get('match', {}).get(choice, choice)
+    scope = decision.get('evidence', topic).replace('@', ' when ')
     if decision['reason'] == 'rule':
-        return f'Picked {choice} because you set it as the rule for {topic}.'
-    return (f"Picked {choice} because you chose it in {model['wins']} of "
-            f"{model['observations']} recent comparisons for {topic}.")
+        return f'Picked {choice} because you set {prior} as the rule for {scope}.'
+    return (f"Picked {choice} because you chose {prior} in {model['wins']} of "
+            f"{model['observations']} recent comparisons for {scope}.")
+
+
+def assess(mapping, model, checks, uncertain):
+    """Keep empirical support, user preference and eligibility separate."""
+    alternatives = {}
+    for arm, prior in mapping.items():
+        score = None if model['rule'] else (model['votes'].get(prior, 0) + 1) / (model['observations'] + 2)
+        alternatives[arm] = dict(eligible=not checks or checks[arm]['reward'] == 1, score=score)
+    eligible = [arm for arm in alternatives if alternatives[arm]['eligible']]
+    choice = next((arm for arm in mapping if mapping[arm] == model['preferred']), None)
+    if not eligible or (model['rule'] and choice not in eligible):
+        reason, choice = 'blocked', None
+    elif len(eligible) == 1:
+        reason, choice = 'verified', eligible[0]
+    elif uncertain or not choice:
+        reason, choice = 'ask', None
+    else:
+        reason = 'rule' if model['rule'] else 'prediction'
+    return reason, choice, alternatives
 
 
 class Preferences:
@@ -78,6 +99,37 @@ class Preferences:
             model['history'] = [dict(revision=i, **json.loads(data)) for i, data in rows]
         return (rows[0][0] if rows else 0), model
 
+    def contexts(self):
+        """Let the desktop compare meanings without seeing the winners first."""
+        rows = self.db.execute("""SELECT topic,a,b FROM prefs.events WHERE kind='label'
+                                  GROUP BY topic,a,b ORDER BY MAX(id) DESC LIMIT 100""")
+        return [dict(context=t.partition('@')[0], when=t.partition('@')[2] or 'default',
+                     options=[a, b]) for t, a, b in rows]
+
+    def scopes(self, topic, a, b):
+        # @ cannot occur in an identifier. Old rows remain the default scope.
+        return dict(self.db.execute("""SELECT topic,MAX(id) FROM prefs.events
+            WHERE a=? AND b=? AND kind='label' AND (topic=? OR topic GLOB ?) GROUP BY topic""",
+                                    (a, b, topic, topic + '@*')))
+
+    def applicable(self, pair, decision, scopes=None):
+        """Resolve the model and its revision together, including any inherited rule."""
+        scope, a, b = pair
+        topic, _, when = scope.partition('@')
+        if 'match' in decision and self.scopes(decision['context'], *sorted(decision['match'])):
+            raise ValueError('Stale match. The current comparison has direct feedback.')
+        revision, model = self.model(pair)
+        if when and not model['rule']:
+            base_revision, base = self.model((topic, a, b))
+            if base['rule']:
+                return topic, base_revision, base
+        if 'when' not in decision:
+            # A new exception can turn an unqualified choice into a question.
+            if scopes is None:
+                scopes = self.scopes(topic, a, b)
+            revision = max(scopes.values(), default=0)
+        return scope, revision, model
+
     def test_order(self, topic, left, right):
         """Use UCB1 to pick a test, never to certify a candidate."""
         validate_names(topic, left, right)
@@ -96,50 +148,67 @@ class Preferences:
 
         return dict(test_first=max(scores, key=priority), scores=scores)
 
-    def observe(self, topic, arm, key, seq):
+    def observe(self, topic, arm, key, seq, *, record=True):
         validate_names(topic, arm)
         if not seq:
             raise ValueError(f'{key} needs a current solver receipt')
         result = self.chat.receipt(seq, current=True)['result']
         statuses = {row['status'] for row in result['evidence']}
         reward = 0 if 'counterexample' in statuses else 1 if statuses == {'supported'} else None
-        if reward is not None:
+        if record and reward is not None:
             # Renaming a claim or replaying a receipt is not a new experiment.
             binding = {k: v for k, v in result['claim'].items() if k not in ('id', 'statement')}
             digest = sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
             self.db.execute('INSERT OR IGNORE INTO prefs.outcomes VALUES (?,?,?,?)', (topic, arm, digest, reward))
         return dict(key=key, receipt=seq, reward=reward)
 
-    def evaluate(self, topic, options, checks):
+    def evaluate(self, topic, options, checks, *, record):
         records = self.chat.snapshot()
-        return {arm: self.observe(topic, arm, key, records.get(key, {}).get('receipt'))
+        return {arm: self.observe(topic, arm, key, records.get(key, {}).get('receipt'), record=record)
                 for arm, key in zip(options, checks, strict=True)}
 
-    def choose(self, topic, left, right, checks=None, uncertain=False):
+    def choose(self, topic, left, right, checks=None, uncertain=False, *, match=None, when=None, preview=False):
         validate_names(topic, left, right)
         if left == right or (checks and checks[0] == checks[1]):
             raise ValueError('Compare distinct options and distinct checks')
-        if checks:
+        if when is not None:
+            validate_names(when)
+        options = (left, right)
+        context, a, b = match if match and not uncertain else (topic, left, right)
+        validate_names(context, a, b)
+        if a == b or a == right or b == left:
+            raise ValueError('Match each option to its own distinct equivalent')
+        mapping = dict(zip(options, (a, b)))
+        old = tuple(sorted((a, b)))
+        scoped = context if when in (None, 'default') else f'{context}@{when}'
+        pair = (scoped, *old)
+        if checks and not preview:
             self.chat.refresh(checks)
-        pair = (topic, *sorted((left, right)))
         with self.db:
-            self.db.execute('BEGIN IMMEDIATE')
-            revision, model = self.model(pair)
-            results = self.evaluate(topic, (left, right), checks) if checks else {}
-            eligible = [arm for arm in (left, right) if not results or results[arm]['reward'] == 1]
-            choice = model['preferred']
-            if not eligible or (model['rule'] and choice not in eligible):
-                reason, choice = 'blocked', None
-            elif len(eligible) == 1:
-                reason, choice = 'verified', eligible[0]
-            elif uncertain or not choice:
-                reason, choice = 'ask', None
-            else:
-                reason = 'rule' if model['rule'] else 'prediction'
-            token = secrets.token_hex(12)
-            decision = dict(revision=revision, reason=reason, choice=choice, model=model, checks=results)
-            self.log(pair, 'decision', token, decision)
-            output = dict(id=token, **decision)
+            self.db.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
+            scopes = self.scopes(context, *old)
+            decision = dict(context=topic)
+            if (context, a, b) != (topic, left, right):
+                if not scopes:
+                    raise ValueError('Match an existing comparison')
+                decision['match'] = mapping
+            if when is not None:
+                decision['when'] = when
+            decision['evidence'], decision['revision'], model = self.applicable(pair, decision, scopes)
+            conditions = [s.partition('@')[2] for s in scopes if when is None and s != context
+                          and self.model((s, *old))[1]['observations']]
+            if conditions:
+                card = dict(title=f'Which situation applies for {topic}?', options=[*conditions, 'default'])
+                if not preview:
+                    self.log(pair, 'clarify', secrets.token_hex(12), card)
+                return dict(reason='clarify', choice=None, card=card)
+            results = self.evaluate(topic, options, checks, record=not preview) if checks else {}
+            reason, choice, alternatives = assess(mapping, model, results, uncertain)
+            decision.update(reason=reason, choice=choice, model=model, checks=results)
+            output = dict(decision, alternatives=alternatives)
+            if not preview:
+                output['id'] = secrets.token_hex(12)
+                self.log(pair, 'decision', output['id'], decision)
             if reason == 'ask':
                 output['card'] = dict(title=f'Which approach do you prefer for {topic}?',
                                       options=[left, right, 'It depends', 'Neither'])
@@ -166,7 +235,7 @@ class Preferences:
             self.db.execute('BEGIN IMMEDIATE')
             pair, decision = self.decision(token)
             abstain = source in ('defer', 'reset')
-            allowed = ('-',) if abstain else pair[1:]
+            allowed = ('-',) if abstain else decision.get('match', pair[1:])
             if source not in SOURCES or choice not in allowed:
                 raise ValueError('Use an offered option or - for defer and reset')
             if decision['reason'] in ('blocked', 'verified'):
@@ -176,16 +245,19 @@ class Preferences:
             if self.db.execute("SELECT 1 FROM prefs.events WHERE token=? AND kind IN ('label','once')",
                                (token,)).fetchone():
                 raise ValueError('Decision already answered')
-            revision, model = self.model(pair)
-            if revision != decision['revision']:
+            if self.applicable(pair, decision)[1] != decision['revision']:
                 raise ValueError('Stale decision. Compare again.')
-            if model['rule'] and source == 'chat':
+            rule = decision['model']['rule']
+            if decision.get('evidence', pair[0]) != pair[0] and source in ('reset', 'correction'):
+                raise ValueError('Edit the inherited rule with --when default or set a conditional rule.')
+            if rule and source == 'chat':
                 raise ValueError('Explicit rule in force. Clarify a one-off exception or a correction.')
             restart = source in ('rule', 'correction', 'reset')
-            answer = dict(choice=None if abstain else choice, source=source, restart=restart)
-            temporary = source in ('once', 'defer') or (model['rule'] and source == 'card')
+            canonical = decision.get('match', {}).get(choice, choice)
+            answer = dict(choice=None if abstain else canonical, source=source, restart=restart)
+            temporary = source in ('once', 'defer') or (rule and source == 'card')
             self.log(pair, 'once' if temporary else 'label', token, answer)
-            return dict(id=token, choice=answer['choice'], model=self.model(pair)[1])
+            return dict(id=token, choice=None if abstain else choice, model=self.applicable(pair, decision)[2])
 
     def take(self, token):
         with self.db:
@@ -196,10 +268,21 @@ class Preferences:
             row = self.db.execute("""SELECT id,kind,data FROM prefs.events
                                      WHERE token=? AND kind IN ('label','once')""", (token,)).fetchone()
             choice = json.loads(row[2])['choice'] if row else decision['choice']
-            revision = row[0] if row and row[1] == 'label' else decision['revision']
-            if not choice or self.model(pair)[0] != revision:
+            scope, current, _ = self.applicable(pair, decision)
+            revision = decision['revision']
+            if row and row[1] == 'label':
+                revision = row[0]
+                # Correcting an exception can expose an older default rule.
+                # Apply the user's actual answer once, then inherit that rule.
+                if scope != pair[0]:
+                    current = max(current, self.model(pair)[0])
+            if not choice or current != revision:
                 raise ValueError('Unanswered, blocked or stale decision')
-            result = dict(context=pair[0], choice=choice)
+            if row and 'match' in decision:
+                choice = next(k for k, v in decision['match'].items() if v == choice)
+            result = dict(context=decision.get('context', pair[0]), choice=choice)
+            if 'when' in decision:
+                result['when'] = decision['when']
             self.log(pair, 'use', token, result)
             if not row and decision['reason'] in ('prediction', 'rule'):
                 result['explanation'] = explanation(pair[0], decision)
@@ -207,25 +290,32 @@ class Preferences:
 
     def report(self, topic):
         validate_names(topic)
-        rows = self.db.execute("""SELECT d.a,d.b,d.data,f.data,d.token,d.chat FROM prefs.events d LEFT JOIN prefs.events f
-            ON d.token=f.token AND f.kind IN ('label','once') WHERE d.kind='decision' AND d.topic=?
-            ORDER BY d.id""", (topic,))
+        rows = self.db.execute("""SELECT d.topic,d.a,d.b,d.data,f.data,d.token,d.chat,d.kind
+            FROM prefs.events d LEFT JOIN prefs.events f ON d.token=f.token AND f.kind IN ('label','once')
+            WHERE d.kind IN ('decision','clarify') AND (d.topic=? OR d.topic GLOB ?) ORDER BY d.id""",
+                               (topic, topic + '@*'))
         models, counts = {}, Counter()
-        for a, b, data, feedback, token, chat in rows:
+        for scope, a, b, data, feedback, token, chat, kind in rows:
+            if kind == 'clarify':
+                counts['questions'] += 1
+                continue
             decision = json.loads(data)
             if decision['reason'] in ('verified', 'blocked'):
                 continue
-            if (a, b) not in models:
-                revision, model = self.model((topic, a, b), history=True)
-                models[a, b] = dict(options=[a, b], revision=revision, **model)
+            pair = scope, a, b
+            if pair not in models:
+                revision, model = self.model(pair, history=True)
+                models[pair] = dict(options=[a, b], when=scope.partition('@')[2] or 'default',
+                                    revision=revision, **model)
             if chat == self.owner:
-                models[a, b]['latest_id'] = token
+                models[pair]['latest_id'] = token
             counts['decisions'] += 1
             answer = json.loads(feedback) if feedback else {}
             counts['questions'] += decision['reason'] == 'ask' and (
                 not answer or answer['source'] in ('card', 'once', 'defer'))
             if decision['reason'] == 'prediction' and (actual := answer.get('choice')):
                 counts['judged'] += 1
-                counts['matched'] += decision['choice'] == actual
+                choice = decision['choice']
+                counts['matched'] += decision.get('match', {}).get(choice, choice) == actual
         return dict(models=list(models.values()), decisions=counts['decisions'], questions=counts['questions'],
                     judged=counts['judged'], matched=counts['matched'])
