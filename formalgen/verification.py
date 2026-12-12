@@ -86,7 +86,7 @@ def claim_snapshot(genome, interpretation, source_record):
     return json.loads(json.dumps(snapshot, default=str))
 
 
-def audit_certificate(path, output, *, standalone=False):
+def audit_certificate(path, output, *, standalone=False, project=None):
     """Check every emitted declaration for unproved or additional axioms."""
     from formalgen.lean_static import _axioms, ALLOWED_AXIOMS
     code = Path(path).read_text()
@@ -117,8 +117,9 @@ def audit_certificate(path, output, *, standalone=False):
     target = Path(output) / 'certificate.lean'
     target.write_text(code + '\n' + '\n'.join('#print axioms ' + name for name in exports) + '\n')
     command = ['lean'] if standalone else ['lake', 'env', 'lean']
+    project_dir = Path(project) if project is not None else ROOT/'lean'
     run = subprocess.run(command + ['-s', '65536', str(target.resolve())],
-                         cwd=Path(output) if standalone else ROOT/'lean',
+                         cwd=Path(output) if standalone else project_dir,
                          capture_output=True, text=True)
     axioms = _axioms(run.stdout + run.stderr, exports)
     passed = (run.returncode == 0 and set(axioms) == set(exports)

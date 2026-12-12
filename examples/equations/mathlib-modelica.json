@@ -1,0 +1,30 @@
+{
+  "claims": [
+    {
+      "id": "modelica-conductor-heat-flow-nonnegative",
+      "statement": "Modelica thermal conductor heat flow into port a is nonnegative when conductance is nonnegative and port a is at least as hot as port b.",
+      "parameters": {
+        "lean": {
+          "lean_certificate": "modelica_properties.lean",
+          "lean_project": "../../lean",
+          "lean_theorem": "SolverGen.conductor_heat_flow_nonneg",
+          "lean_proposition": "∀ G T_a T_b : ℝ, 0 ≤ G → T_b ≤ T_a → 0 ≤ G * (T_a - T_b)"
+        }
+      },
+      "stages": [{"solvers": ["lean"]}]
+    },
+    {
+      "id": "modelica-resistor-power-nonnegative",
+      "statement": "The Modelica resistor dissipates nonnegative electrical power given nonnegative base resistance and a nonnegative temperature factor.",
+      "parameters": {
+        "lean": {
+          "lean_certificate": "modelica_properties.lean",
+          "lean_project": "../../lean",
+          "lean_theorem": "SolverGen.resistor_power_nonneg",
+          "lean_proposition": "∀ R α T T_ref i : ℝ, 0 ≤ R → 0 ≤ 1 + α * (T - T_ref) → 0 ≤ (R * (1 + α * (T - T_ref)) * i) * i"
+        }
+      },
+      "stages": [{"solvers": ["lean"]}]
+    }
+  ]
+}

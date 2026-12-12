@@ -31,4 +31,5 @@ solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17"]
 packages = ["formalgen"]
 
 [tool.setuptools.package-data]
-formalgen = ["units.json", "scales.json", "supervisor.md", "data/equations/*.json", "data/equations/*.txt"]
+formalgen = ["units.json", "scales.json", "supervisor.md", "data/equations/*.json", "data/equations/*.txt",
+             "data/units/*.json", "data/units/*.txt"]

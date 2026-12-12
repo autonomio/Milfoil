@@ -40,6 +40,12 @@ def lean(claim: Claim) -> Evidence:
     standalone = claim.parameters.get("lean_standalone", False)
     if not isinstance(standalone, bool):
         return evidence("error", reason="lean_standalone must be a boolean")
+    project = claim.parameters.get("lean_project")
+    if project is not None:
+        if standalone or not isinstance(project, str) or not project.strip():
+            return evidence("error", reason="lean_project requires a nonempty Lake project path in project mode")
+        if not Path(project).is_dir():
+            return evidence("unavailable", reason="Lean Lake project directory is unavailable")
     executable = "lean" if standalone else "lake"
     if shutil.which(executable) is None:
         return evidence("unavailable", reason=f"{executable} and the Lean toolchain are required")
@@ -70,7 +76,7 @@ run_cmd do
         with tempfile.TemporaryDirectory(prefix="formalgen-lean-") as directory:
             candidate = Path(directory) / "bound.lean"
             candidate.write_text("import Lean\n" + source.decode("utf-8") + binding, encoding="utf-8")
-            audit = audit_certificate(candidate, directory, standalone=standalone)
+            audit = audit_certificate(candidate, directory, standalone=standalone, project=project)
     except FileNotFoundError as error:
         if error.filename == executable:
             return evidence("unavailable", reason=f"{executable} could not start")
