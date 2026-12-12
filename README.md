@@ -67,6 +67,20 @@ solvergen examples/calculix/pressure.json
 solvergen examples/solvergen/posteriordb-eight-schools.json
 ```
 
+## Phenomena
+
+List the models, run their built-in examples or supply a complete set of numeric inputs in the units shown by the selected model. Use the SolverGen extra for the reference checks.
+
+```sh
+solvergen phenomena
+solvergen phenomena heat --check
+echo '{"initial_K":320,"bath_K":300,"G":2,"C":20,"power_W":0,"time_s":10}' > body.json
+solvergen phenomena heat --input body.json
+solvergen phenomena --check
+```
+
+A report separates the prediction for your inputs, fixed reference cases and any empirical comparisons. Failed reference checks return exit code 1. Each transfer records the proposed mapping and where it stops applying. [Model scope and experiments](docs/phenomena.md).
+
 ## Compose from local papers
 
 Pass one or more local PDF or UTF-8 `.txt` files, a corpus directory, or a mixture. Directories are searched recursively in path order. Select individual files to use only part of a corpus. PDF text extraction requires `pdftotext` from Poppler.

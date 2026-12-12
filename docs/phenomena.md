@@ -1,0 +1,78 @@
+# Testing a transfer
+
+Run `solvergen phenomena NAME` to see the domain, input and output quantities, relation, example, sources and proposed transfers. A model covers one specified regime. For a new problem use `--input FILE` with exactly those input keys and finite JSON numbers in the listed units. Inputs replace the complete example.
+
+1. **Analogy.** State which quantities correspond, which assumptions transfer and what would break the mapping.
+2. **Model verification.** Run `--check`. Each fixed case reports a method, actual value, expected value and absolute tolerance. These checks are independent of any custom inputs. A successful numerical comparison has the scope of its test cases.
+3. **Empirical validation.** When data are available, `observations.kind` distinguishes a `comparison` against measurements from `calibration` using published parameter estimates. A failed prediction remains visible even if the mathematics checks out. Absence of observations leaves empirical validity open.
+
+The reports are ordinary JSON. Existing SolverGen claim plans and their solver receipts remain separate.
+
+## Coverage
+
+| Model | Test of the mapping | Evidence beyond the model |
+|---|---|---|
+| heat | Thermal mass to RC circuit | 15 NPL heat flux measurements and a separate exploratory couples test below |
+| feedback | Heater control to tank filling | None |
+| oscillation | Driven mass to series RLC circuit | [One measured current peak](https://arxiv.org/pdf/1908.01891#page=6) at 1,044 Hz versus 1,056 Hz predicted |
+| growth | Logistic growth to internet adoption | [Great Britain household shares](https://www.ons.gov.uk/peoplepopulationandcommunity/householdcharacteristics/homeinternetandsocialmediausage/bulletins/internetaccesshouseholdsandindividuals/2015-08-06/pdf#page=40) for 2011–15. Mean absolute error of 0.70 percentage points versus 3.00 for a linear forecast, both fitted to 2006 and 2010 |
+| selection | Two competing strategies to route choice | None |
+| cascade | Adoption on a ring to service failures | None |
+| hysteresis | Relay to thermostat and buffered writes | Film thresholds for calibration |
+| fluctuations | Random walk to first empty or full queue | None |
+| congestion | Single packet queue to restaurant counter | Worked example only |
+| learning | Single cue to trust updates and cooling | [Published learning rates](https://doi.org/10.1111/desc.70205) for scenarios with an assumed prior of 0.5 |
+
+Household data from the Office for National Statistics, Table 24. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+To add an area, start with one bounded problem and its assumptions. Supply the same fields as [heat](../formalgen/phenomena/heat.py), a predictor, a reference calculation by a second method and a transfer with a stated limit. Test boundary cases and rejected inputs. Register the model in `MODELS` and update the installed count in CI. Where measurements exist, document their source, separate fitting from evaluation and report a competing baseline when available.
+
+## Example of a connected system
+
+At each time step a controller sets heater power, a relay can interrupt it, and heat transfer determines the next measurement. Carry the state forward. This is a calculation with synthetic parameters.
+
+```python
+from formalgen.phenomena import feedback, heat, hysteresis
+
+temperature, cutoff = 290, 0
+for step in range(12):
+    cutoff = hysteresis.predict(temperature, 292, 295, cutoff)["state"]
+    command = feedback.predict(298, temperature, 2, 8)["power_W"]
+    power = command * (1 - cutoff)
+    temperature = heat.predict(temperature, 290, 1, 10, power, 5)["temperature_K"]
+    print(step + 1, power, temperature)
+```
+
+The relay also illustrates a phase transition with memory. Its example uses the reported cooling and heating peaks of [VO₂ film V-A, Table 1](https://doi.org/10.1038/s41598-018-23412-4). The states at 55 °C are consequences of the idealized relay. The paper supplies calibration rather than an independent test of those predictions.
+
+## Heat transfer
+
+One uniform body exchanges heat with a fixed bath through a passive conductor. With constant heat capacity C, conductance G and heater power P, the temperature difference x obeys C dx/dt = P − Gx. For G > 0 its equilibrium is P/G and its time constant is C/G. With G = 0 the body integrates the supplied power. The model omits internal gradients, variable properties and phase changes.
+
+- **Static limits.** The Modelica conductor at 2 W/K between 310–320 K and 295–300 K transfers 20–50 W. The checks include QUDT dimensions, rational intervals, Z3 bounds and a deliberately false 49 W ceiling. Two layers at 2 and 4 W/K between 330 and 300 K each carry 40 W. The separate [Lean plan](../examples/equations/mathlib-modelica.json) proves the heat-flow sign under its stated assumptions.
+- **Electrical transfer.** In a [linear RC circuit](https://web.mit.edu/snively/www/2_005%20Coursenotes-1.pdf#page=255) replace the temperature difference with voltage, heater power with current, thermal capacitance with capacitance and G with 1/R. The closed form is checked against an independent SciPy integration at four times for each of two currents.
+- **Laboratory comparison.** [NIST Technical Note 2059, Table 7](https://nvlpubs.nist.gov/nistpubs/TechnicalNotes/NIST.TN.2059.pdf#page=30) gives the NIST-only fit k = 0.03803 + 0.0001227 T in W/(m·K) with mean surface temperature T in °C. [Appendix C, Fig. 24](https://nvlpubs.nist.gov/nistpubs/TechnicalNotes/NIST.TN.2059.pdf#page=42) supplies the [15 NPL cases](../formalgen/phenomena/npl.csv). Convert thickness to m and temperatures to K. Evaluate the SRSD slab and Modelica conductor with G = kA/L, then divide power by area to compare heat flux. The forms agreed exactly. Mean absolute percentage error was 1.19% versus 12.11% with k fixed at 90 °C. All 15 predictions were low. This retrospective comparison covers one glass mat study. The NPL values were excluded from the fit. Repeats and measurement uncertainty limit generalization.
+
+### Does an exchange model predict satisfaction?
+
+This is a falsifiable analogy. For two equal thermal masses exchanging heat in isolation, each moves a fraction w of the initial gap toward the other over a fixed step, with 0 ≤ w ≤ ½. Transfer just the update to two partners' scores. In the study, a step is a scheduled prompt, without uniform elapsed time. The score measures reported relationship satisfaction. A fit cannot establish emotional contagion or causality.
+
+From a checkout with pandas and your own [authorized archive](https://rdc-psychology.org/en/zygar-hoffmann_2020), run the local analysis. Keep the ZIP outside the repository.
+
+```sh
+python -m scripts.check_couples_transfer /path/to/zygar_0078.zip
+```
+
+Use the [existing study scoring rule](../scripts/summarize_couples.py) on complete, regular prompts. Require two distinct partners at the same scheduled prompt, with both also present at the next index on the same day. Reserve couples by a fixed hash before fitting. Estimate personal baselines from week one. Fit the exchange weight and a separate own-mean reversion weight by constrained least squares on week two in training couples. Evaluate weeks three and four in held-out couples, weighting each couple equally in mean squared error before taking its square root.
+
+| Split or forecast | Result |
+|---|---:|
+| Training | 3,972 paired transitions in 215 couples |
+| Evaluation | 1,540 paired transitions in 41 couples |
+| Repeat current score | 1.119 RMSE |
+| Exchange with partner, w = 0.174 | 1.097 RMSE |
+| Revert toward own week-one mean, weight 0.378 | 1.022 RMSE |
+
+Exchange beat own history in 12 of 41 evaluation couples. Own history was the stronger aggregate predictor. This exploratory result concerns these particular models and split.
+
+Data credit goes to Zygar, C., Hagemeyer, B., Pusch, S. & Schönbrodt, F. D. (2020), [ZPID four-week couples study, version 2.0.0](https://doi.org/10.5160/psychdata.zrce18mo99_v20000). Only aggregate scientific results are reported.

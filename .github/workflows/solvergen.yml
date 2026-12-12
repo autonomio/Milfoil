@@ -40,6 +40,20 @@ jobs:
         run: python -m benchmark.preference_learning
       - name: Compare paired solver evidence across schedules
         run: python -m benchmark.solver_routing
+      - name: Replay installed phenomenon models outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          solvergen phenomena --check > phenomena.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          reports = json.loads(Path("phenomena.json").read_text())
+          assert len({r["id"] for r in reports}) == 10
+          assert all(r["reference_checks"] for r in reports)
+          heat = next(r for r in reports if r["id"] == "heat")
+          assert len(heat["observations"]["cases"]) == 15
+          PY
       - name: Check installed relationship references outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
