@@ -14,7 +14,7 @@ import tempfile
 
 from formalgen import world_sources
 from formalgen.codex_client import read_reply, run_codex
-from formalgen.preferences import Preferences, SOURCES, validate_names
+from formalgen.preferences import Preferences, SOURCES, extract, validate_names
 
 
 WORLD_BYTES = 8192
@@ -417,6 +417,8 @@ def main(argv=None):
     group.add_argument('--verify', type=Path, help='Run one claim from a trusted SolverGen plan')
     group.add_argument('--receipt', type=int, help='Inspect a solver receipt by event ID')
     group.add_argument('--choose', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Compare two viable options')
+    group.add_argument('--capture', nargs=3, metavar=('CONTEXT', 'A', 'B'),
+                       help='Learn from one user statement on stdin or an explicit desktop signal')
     group.add_argument('--test-first', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Rank checks by past results')
     group.add_argument('--feedback', nargs=2, metavar=('ID', 'CHOICE'), help='Record a real user response')
     group.add_argument('--preferences', metavar='CONTEXT', help='Inspect preference learning and accuracy')
@@ -424,6 +426,8 @@ def main(argv=None):
     group.add_argument('--use', metavar='ID', help='Apply a resolved decision to one message')
     parser.add_argument('--profile', help='Explicitly share preferences across chats using this named profile')
     parser.add_argument('--source', choices=SOURCES, help='Source of human feedback')
+    parser.add_argument('--signal', nargs=2, metavar=('SOURCE', 'OPTION'), help='Desktop interpretation for --capture')
+    parser.add_argument('--turn-id', help='Stable event identifier for standalone capture without worker turns')
     parser.add_argument('--checks', nargs=2, metavar=('KEY_A', 'KEY_B'), help='Require current solver checks')
     parser.add_argument('--trial', nargs=2, metavar=('CONTEXT', 'OPTION'), help='Learn from this --verify result')
     parser.add_argument('--uncertain', action='store_true', help='Ask even if past preferences favor an option')
@@ -439,13 +443,18 @@ def main(argv=None):
         parser.error('Use a lowercase chat ID with up to 60 letters, digits, dots, underscores or dashes')
     if args.write and args.project is None:
         parser.error('--write requires -C DIRECTORY')
-    learning = args.choose or args.feedback or args.preferences is not None or args.contexts or args.test_first or args.trial
+    comparison = args.choose or args.capture
+    learning = comparison or args.feedback or args.preferences is not None or args.contexts or args.test_first or args.trial
     if args.message is not None and (learning or args.events or args.state or args.verify or args.receipt is not None):
         parser.error('Use memory commands separately from a message')
     if args.use is not None and not (args.message or '').strip():
         parser.error('--use requires a single message')
-    if (args.checks or args.uncertain or args.match or args.when is not None or args.preview) and not args.choose:
-        parser.error('Comparison options require --choose')
+    if (args.checks or args.uncertain or args.preview) and not args.choose:
+        parser.error('Checks, uncertainty and previews require --choose')
+    if (args.match or args.when is not None) and not comparison:
+        parser.error('Matching and conditions require --choose or --capture')
+    if (args.signal or args.turn_id is not None) and not args.capture:
+        parser.error('Signals and turn IDs require --capture')
     if args.trial and not args.verify:
         parser.error('--trial requires --verify')
     if bool(args.feedback) != bool(args.source):
@@ -469,6 +478,11 @@ def main(argv=None):
                 if args.choose:
                     result = policy.choose(*args.choose, args.checks, args.uncertain,
                                            match=args.match, when=args.when, preview=args.preview)
+                elif args.capture:
+                    signal = args.signal or extract(sys.stdin.read(), *args.capture[1:])
+                    result = (policy.choose(*args.capture, match=args.match, when=args.when,
+                                            signal=signal, turn_id=args.turn_id)
+                              if signal else dict(reason='unrecognized', choice=None))
                 elif args.contexts:
                     result = policy.contexts()
                 elif args.trial:

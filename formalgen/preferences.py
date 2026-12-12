@@ -10,6 +10,7 @@ import secrets
 
 NAME = re.compile(r'[a-z0-9][a-z0-9_.-]{0,59}')
 SOURCES = ('card', 'chat', 'correction', 'rule', 'once', 'defer', 'reset')
+SIGNALS = ('chat', 'correction', 'rule', 'once')
 
 
 def validate_names(*values):
@@ -17,22 +18,50 @@ def validate_names(*values):
         raise ValueError('Use short lowercase identifiers for the profile, context and options')
 
 
+def extract(text, left, right):
+    """Conservative CLI fallback for a single explicit user statement."""
+    statement = ' '.join(text.lower().split()).removesuffix('.')
+    names = {arm: re.sub(r'[-_.]+', ' ', arm) for arm in (left, right)}
+    if len(set(names.values())) != 2:
+        return None
+    for arm, other in ((left, right), (right, left)):
+        a, b = names[arm], names[other]
+        if statement in (f'i prefer {a}', f'i prefer {a} over {b}', f'use {a}', f'use {a} instead of {b}'):
+            return 'chat', arm
+        if statement == f'actually, use {a}':
+            return 'correction', arm
+        if statement == f'always use {a}':
+            return 'rule', arm
+        if statement in (f'just this time, use {a}', f'use {a} this time'):
+            return 'once', arm
+    return None
+
+
 def estimate(labels):
     """Uniform Beta prior, at most 16 recent human observations since a reset."""
-    votes = []
+    votes, judgments, alignments = [], [], {}
     for label in labels:
         if label['source'] == 'rule':
             return dict(preferred=label['choice'], rule=True, observations=1)
         if label['choice']:
             votes.append(label['choice'])
+        if label.get('forecast'):
+            hit = label['forecast'] == label['choice']
+            judgments.append(hit)
+            if label.get('alignment'):
+                alignments.setdefault(label['alignment'], hit)
         if label['restart']:
             break
     counts = Counter(votes)
     best, wins = counts.most_common(1)[0] if votes else (None, 0)
     score = (wins + 1) / (len(votes) + 2)
-    # An opposing recent choice suspends automatic selection, even with a long history.
-    confident = score >= .8 and votes[:3] == [best] * 3
+    # Score the predictions made before each answer, independently of vote share.
+    recent = judgments[:8]
+    accurate = len(recent) >= 2 and sum(recent) / len(recent) >= .8
+    confident = accurate and score >= .8 and votes[:3] == [best] * 3
     return dict(preferred=best if confident else None, rule=False,
+                calibration=dict(judged=len(recent), matched=sum(recent)),
+                confirmed=sorted(key for key, hit in alignments.items() if hit),
                 observations=len(votes), wins=wins, score=score, votes=dict(counts))
 
 
@@ -167,8 +196,15 @@ class Preferences:
         return {arm: self.observe(topic, arm, key, records.get(key, {}).get('receipt'), record=record)
                 for arm, key in zip(options, checks, strict=True)}
 
-    def choose(self, topic, left, right, checks=None, uncertain=False, *, match=None, when=None, preview=False):
+    def choose(self, topic, left, right, checks=None, uncertain=False, *, match=None, when=None, preview=False,
+               signal=None, turn_id=None):
         validate_names(topic, left, right)
+        if signal is not None:
+            if (checks or preview or uncertain or len(signal) != 2 or
+                    signal[0] not in SIGNALS or signal[1] not in (left, right)):
+                raise ValueError('Capture only an explicit user choice, separately from checks and previews')
+            if turn_id is not None:
+                validate_names(turn_id)
         if left == right or (checks and checks[0] == checks[1]):
             raise ValueError('Compare distinct options and distinct checks')
         if when is not None:
@@ -186,12 +222,22 @@ class Preferences:
             self.chat.refresh(checks)
         with self.db:
             self.db.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
+            if signal is not None:
+                # The desktop captures each comparison once before running the worker.
+                turn = turn_id or self.db.execute("SELECT MAX(id) FROM main.events WHERE event='finish'").fetchone()[0]
+                key = json.dumps([self.owner, turn, pair]).encode()
+                token = sha256(key).hexdigest()[:24]
+                if self.db.execute("SELECT 1 FROM prefs.events WHERE kind='decision' AND token=?", (token,)).fetchone():
+                    return dict(reason='duplicate', choice=None)
+            else:
+                token = secrets.token_hex(12)
             scopes = self.scopes(context, *old)
             decision = dict(context=topic)
             if (context, a, b) != (topic, left, right):
                 if not scopes:
                     raise ValueError('Match an existing comparison')
                 decision['match'] = mapping
+                decision['alignment'] = sha256(json.dumps([topic, mapping], sort_keys=True).encode()).hexdigest()[:16]
             if when is not None:
                 decision['when'] = when
             decision['evidence'], decision['revision'], model = self.applicable(pair, decision, scopes)
@@ -203,12 +249,23 @@ class Preferences:
                     self.log(pair, 'clarify', secrets.token_hex(12), card)
                 return dict(reason='clarify', choice=None, card=card)
             results = self.evaluate(topic, options, checks, record=not preview) if checks else {}
-            reason, choice, alternatives = assess(mapping, model, results, uncertain)
+            untested = 'match' in decision and not model['rule'] and decision['alignment'] not in model['confirmed']
+            reason, choice, alternatives = assess(mapping, model, results, uncertain or untested)
+            if signal is not None:
+                reason, choice = 'capture', None
             decision.update(reason=reason, choice=choice, model=model, checks=results)
             output = dict(decision, alternatives=alternatives)
             if not preview:
-                output['id'] = secrets.token_hex(12)
-                self.log(pair, 'decision', output['id'], decision)
+                # Commit the pre-answer majority even when the policy abstains.
+                # It never goes to the card, the worker, or the choice field.
+                if not model['rule'] and reason not in ('blocked', 'verified'):
+                    votes = model['votes']
+                    decision['forecast'] = next((v for v in votes if votes[v] * 2 > model['observations']), None)
+                output['id'] = token
+                self.log(pair, 'decision', token, decision)
+                if signal is not None:
+                    source, actual = signal
+                    return dict(reason='capture', **self._feedback(token, actual, source))
             if reason == 'ask':
                 output['card'] = dict(title=f'Which approach do you prefer for {topic}?',
                                       options=[left, right, 'It depends', 'Neither'])
@@ -233,31 +290,45 @@ class Preferences:
         """Only the desktop can report an actual user response, once per decision."""
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            pair, decision = self.decision(token)
-            abstain = source in ('defer', 'reset')
-            allowed = ('-',) if abstain else decision.get('match', pair[1:])
-            if source not in SOURCES or choice not in allowed:
-                raise ValueError('Use an offered option or - for defer and reset')
-            if decision['reason'] in ('blocked', 'verified'):
-                raise ValueError('A solver outcome is not preference feedback')
-            if source == 'card' and decision['reason'] != 'ask':
-                raise ValueError('No card was requested for this prediction')
-            if self.db.execute("SELECT 1 FROM prefs.events WHERE token=? AND kind IN ('label','once')",
-                               (token,)).fetchone():
-                raise ValueError('Decision already answered')
-            if self.applicable(pair, decision)[1] != decision['revision']:
-                raise ValueError('Stale decision. Compare again.')
-            rule = decision['model']['rule']
-            if decision.get('evidence', pair[0]) != pair[0] and source in ('reset', 'correction'):
-                raise ValueError('Edit the inherited rule with --when default or set a conditional rule.')
-            if rule and source == 'chat':
-                raise ValueError('Explicit rule in force. Clarify a one-off exception or a correction.')
-            restart = source in ('rule', 'correction', 'reset')
-            canonical = decision.get('match', {}).get(choice, choice)
-            answer = dict(choice=None if abstain else canonical, source=source, restart=restart)
-            temporary = source in ('once', 'defer') or (rule and source == 'card')
-            self.log(pair, 'once' if temporary else 'label', token, answer)
-            return dict(id=token, choice=None if abstain else choice, model=self.applicable(pair, decision)[2])
+            return self._feedback(token, choice, source)
+
+    def _feedback(self, token, choice, source):
+        pair, decision = self.decision(token)
+        abstain = source in ('defer', 'reset')
+        allowed = ('-',) if abstain else decision.get('match', pair[1:])
+        if source not in SOURCES or choice not in allowed:
+            raise ValueError('Use an offered option or - for defer and reset')
+        if decision['reason'] in ('blocked', 'verified'):
+            raise ValueError('A solver outcome is not preference feedback')
+        if source == 'card' and decision['reason'] != 'ask':
+            raise ValueError('No card was requested for this prediction')
+        if self.db.execute("SELECT 1 FROM prefs.events WHERE token=? AND kind IN ('label','once')",
+                           (token,)).fetchone():
+            raise ValueError('Decision already answered')
+        if self.applicable(pair, decision)[1] != decision['revision']:
+            raise ValueError('Stale decision. Compare again.')
+        rule = decision['model']['rule']
+        if decision.get('evidence', pair[0]) != pair[0] and source in ('reset', 'correction'):
+            raise ValueError('Edit the inherited rule with --when default or set a conditional rule.')
+        if rule and source == 'chat':
+            raise ValueError('Explicit rule in force. Clarify a one-off exception or a correction.')
+        restart = source in ('rule', 'correction', 'reset')
+        canonical = decision.get('match', {}).get(choice, choice)
+        answer = dict(choice=None if abstain else canonical, source=source, restart=restart)
+        temporary = source in ('once', 'defer') or (rule and source == 'card')
+        conflict = False
+        if not temporary and source in ('card', 'chat', 'correction') and decision.get('forecast'):
+            answer['forecast'] = decision['forecast']
+            if 'alignment' in decision:
+                answer['alignment'] = decision['alignment']
+                # A failed first transfer could mean the options were mapped backwards.
+                # Score it, but keep the answer local to this decision.
+                conflict = (answer['alignment'] not in decision['model']['confirmed']
+                            and canonical != answer['forecast'])
+                temporary = conflict
+        self.log(pair, 'once' if temporary else 'label', token, answer)
+        return dict(id=token, choice=None if abstain else choice, model=self.applicable(pair, decision)[2],
+                    match_conflict=conflict)
 
     def take(self, token):
         with self.db:
@@ -311,11 +382,20 @@ class Preferences:
                 models[pair]['latest_id'] = token
             counts['decisions'] += 1
             answer = json.loads(feedback) if feedback else {}
+            counts['captures'] += decision['reason'] == 'capture'
+            counts['automatic'] += decision['reason'] == 'prediction'
             counts['questions'] += decision['reason'] == 'ask' and (
                 not answer or answer['source'] in ('card', 'once', 'defer'))
-            if decision['reason'] == 'prediction' and (actual := answer.get('choice')):
+            if decision['reason'] in ('ask', 'capture') and answer.get('forecast'):
+                counts['shadow_judged'] += 1
+                counts['shadow_matched'] += answer['forecast'] == answer['choice']
+            if decision['reason'] == 'prediction' and answer.get('source') in ('chat', 'correction'):
                 counts['judged'] += 1
                 choice = decision['choice']
-                counts['matched'] += decision.get('match', {}).get(choice, choice) == actual
+                counts['matched'] += decision.get('match', {}).get(choice, choice) == answer['choice']
+        n = counts['decisions']
         return dict(models=list(models.values()), decisions=counts['decisions'], questions=counts['questions'],
+                    captures=counts['captures'], automatic=counts['automatic'],
+                    shadow=dict(judged=counts['shadow_judged'], matched=counts['shadow_matched']),
+                    confirmed_per_100=round(100 * counts['matched'] / n, 2) if n else None,
                     judged=counts['judged'], matched=counts['matched'])
