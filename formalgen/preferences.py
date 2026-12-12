@@ -268,8 +268,15 @@ class Preferences:
             row = self.db.execute("""SELECT id,kind,data FROM prefs.events
                                      WHERE token=? AND kind IN ('label','once')""", (token,)).fetchone()
             choice = json.loads(row[2])['choice'] if row else decision['choice']
-            revision = row[0] if row and row[1] == 'label' else decision['revision']
-            if not choice or self.applicable(pair, decision)[1] != revision:
+            scope, current, _ = self.applicable(pair, decision)
+            revision = decision['revision']
+            if row and row[1] == 'label':
+                revision = row[0]
+                # Correcting an exception can expose an older default rule.
+                # Apply the user's actual answer once, then inherit that rule.
+                if scope != pair[0]:
+                    current = max(current, self.model(pair)[0])
+            if not choice or current != revision:
                 raise ValueError('Unanswered, blocked or stale decision')
             if row and 'match' in decision:
                 choice = next(k for k, v in decision['match'].items() if v == choice)

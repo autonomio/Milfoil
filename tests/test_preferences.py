@@ -248,6 +248,19 @@ class PreferenceTests(unittest.TestCase):
         p.feedback(p.choose(*PAIR, when='default')['id'], 'local', 'rule')
         self.assertEqual(p.take(explicit['id'])['choice'], 'shared')
 
+    def test_correcting_an_exception_applies_once_then_restores_the_default_rule(self):
+        p = self.policy()
+        p.feedback(p.choose(*PAIR)['id'], 'local', 'rule')
+        p.feedback(p.choose(*PAIR, when='library')['id'], 'shared', 'rule')
+        pending = p.choose(*PAIR, when='library')
+        p.feedback(pending['id'], 'local', 'correction')
+        self.assertEqual(p.take(pending['id'])['choice'], 'local')
+        inherited = p.choose(*PAIR, when='library')
+        self.assertEqual((inherited['reason'], inherited['choice']), ('rule', 'local'))
+        p.feedback(p.choose(*PAIR, when='default')['id'], '-', 'reset')
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            p.take(inherited['id'])
+
     def test_preview_scores_both_options_without_decisions_or_rewards(self):
         p = self.policy()
         self.teach(p)
