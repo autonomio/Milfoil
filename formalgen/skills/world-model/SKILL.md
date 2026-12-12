@@ -44,6 +44,8 @@ Relay the answer concisely. Surface failures and skipped updates. Include the ex
 
 ## Solver evidence
 
+For information theory, use `solvergen equations information/entropy --example` for a numerical example or `solvergen equations information/compression-bound --example` for a symbolic bound. Look up a record without `--example` for inputs, assumptions and sources. Keep finite-table calculations, Shannon deductions and Lean proofs distinct. Report the units and any optimization gap. Inconclusive deductions leave the claim open.
+
 For cross-domain models, list `solvergen phenomena`, then use `solvergen phenomena NAME --check`. Read the units, domain and transfer limits before supplying a complete `--input FILE`. Distinguish the requested prediction, fixed reference checks and observations. A numerical match alone cannot establish a real-world transfer. Use `--verify` only with a SolverGen claim plan.
 
 For relationship research use `solvergen relationships --help` to select packaged observations or a local study. Use `solvergen relationships TOPIC --plan` for reusable claims. The dynamics entries `sampling`, `recall` and `communal-behavior` share one archive. Distinguish the descriptive reanalysis from published model estimates. Keep participant records local and out of worker requests. Treat aggregate comparisons as study-specific evidence and check that any saved summary is safe to retain.

@@ -28,7 +28,7 @@ jobs:
         run: python -m pip install '.[solvergen]'
       - name: Obtain the pinned Mathlib proof modules
         working-directory: lean
-        run: lake exe cache get Mathlib/Data/Real/Basic.lean
+        run: lake exe cache get Mathlib/Analysis/SpecialFunctions/Log/Basic.lean Mathlib/Tactic/Linarith.lean Mathlib/Tactic/Ring.lean
       - name: Test adapters and orchestration
         run: |
           command -v ccx
@@ -40,6 +40,22 @@ jobs:
         run: python -m benchmark.preference_learning
       - name: Compare paired solver evidence across schedules
         run: python -m benchmark.solver_routing
+      - name: Check installed information theory examples and Lean certificates
+        working-directory: ${{ runner.temp }}
+        run: |
+          solvergen equations information/rate-distortion --example > rate.json
+          solvergen "$GITHUB_WORKSPACE/examples/solvergen/information.json" > bounds.json
+          solvergen "$GITHUB_WORKSPACE/examples/equations/information-proofs.json" > proofs.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          rate = json.loads(Path("rate.json").read_text())["calculation"]
+          assert rate["converged"] and abs(rate["lower"] - 0.18872187554) < 1e-8, rate
+          for file, count in (("bounds.json", 2), ("proofs.json", 3)):
+              rows = json.loads(Path(file).read_text())["profiles"]["mathematical_possibility"]
+              assert len(rows) == count and all(r["evidence"][0]["status"] == "supported" for r in rows), rows
+          PY
       - name: Replay installed phenomenon models outside the checkout
         working-directory: ${{ runner.temp }}
         run: |

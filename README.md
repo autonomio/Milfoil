@@ -326,6 +326,58 @@ Provide a closed interval for each variable and a target range. Where SRSD-Feynm
 
 Regenerate the catalog with `scripts/import_srsd_feynman.py` using the pinned source file listed in its metadata.
 
+### Information theory
+
+The `information` catalog contains 45 definitions, identities, bounds and optimization problems.
+Look up a record to see the domain, assumptions, source, related entries and example.
+
+| Record field | Capability | Example |
+|---|---|---|
+| `inputs` | Calculate from a finite law, code lengths or channel | `conditional-entropy`, `kl-divergence`, `channel-capacity` |
+| `binding` | Check a symbolic implication with Z3 | `compression-bound`, `data-processing` |
+| `lean_claim` | Audit the linked theorem under its stated hypotheses | `chain-rule`, `gibbs-inequality`, `data-processing` |
+| Text example only | Consult a reference | `fano`, `differential-entropy`, `information-bottleneck` |
+
+```sh
+solvergen equations information/entropy
+solvergen equations information/conditional-mutual-information --example
+solvergen equations information/compression-bound --example
+solvergen equations information/rate-distortion --example
+solvergen examples/solvergen/information.json
+```
+
+For your own calculation, use `solvergen equations information/cross-entropy --check law.json`
+with `{"p":[0.5,0.5],"q":[0.75,0.25],"unit":"bits"}`. The cost of predicting a fair bit with
+these probabilities is about 1.208 bits per symbol. The excess over one bit is KL divergence.
+The ML catalog's `mean-loss` averages observed log loss in nats. Divide by ln 2 for bits per
+target. A sample average describes the supplied data.
+
+Use `bits` or `nats` as indicated by the record. Joint tables use axis order X,Y or X,Y,Z.
+Use nonnegative probabilities summing to one within 1e-12, per input row for channels.
+Zero-mass terms contribute zero. Impossible predictions with positive target mass give
+`"infinity"`. The Kraft calculation uses exact binary lengths. Capacity and rate–distortion
+use [Blahut–Arimoto iterations](https://doi.org/10.1109/TIT.1972.1054855) and report floating-point
+lower and upper estimates, gap and iteration count. For rate–distortion the upper estimate
+uses a feasible channel and the lower estimate uses the [dual constraint](https://arxiv.org/pdf/1102.3944#page=21).
+Check `converged` before using a point estimate. These calculations are numerical evidence.
+
+The [symbolic plan](examples/solvergen/information.json) checks that at least five bits of
+uncertainty remain when the source has eight bits of entropy and the only message has at most
+three. Use one to six distinct capital letters for finite discrete variables. Write terms
+such as `H(XY)`, `H(X|Y)`, `I(X;Y)` and `I(X;Y|Z)` with rational coefficients and comparisons
+`<=`, `==` or `>=`. Encode independence as zero mutual information and deterministic
+dependence as zero conditional entropy. Only the structured assumptions enter the check.
+The backend expands each term into joint entropies and checks the implication under the
+[elemental Shannon inequalities](https://www.nerini.org/infotheorylib/docs/InfoTheoryLib/Books/Yeung/Chapter14.html).
+They are [incomplete](https://arxiv.org/pdf/1104.3602#page=4). A counterexample requires a
+concrete law. The current witness search tries copies of a fair bit and constants in bit units.
+Unresolved claims return `inconclusive`.
+
+Run `solvergen examples/equations/information-proofs.json` with the pinned Lean project and
+Mathlib cache to audit the [finite proofs](examples/equations/information.lean).
+The entropy chain rule permits zero entries. KL nonnegativity and data processing use
+strictly positive probabilities.
+
 ### ML training
 
 The `ml-training` catalog covers transformer matrix work, training FLOPs, energy, elapsed time, token throughput, mean loss, accuracy and a fitted loss scaling law. Each record gives the source, units and assumptions.
