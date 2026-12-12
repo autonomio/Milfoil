@@ -100,7 +100,7 @@ class Preferences:
         validate_names(topic, arm)
         if not seq:
             raise ValueError(f'{key} needs a current solver receipt')
-        result = self.chat.receipt(seq)['result']
+        result = self.chat.receipt(seq, current=True)['result']
         statuses = {row['status'] for row in result['evidence']}
         reward = 0 if 'counterexample' in statuses else 1 if statuses == {'supported'} else None
         if reward is not None:
@@ -119,6 +119,8 @@ class Preferences:
         validate_names(topic, left, right)
         if left == right or (checks and checks[0] == checks[1]):
             raise ValueError('Compare distinct options and distinct checks')
+        if checks:
+            self.chat.refresh(checks)
         pair = (topic, *sorted((left, right)))
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
@@ -155,7 +157,7 @@ class Preferences:
         for check in decision['checks'].values():
             if records.get(check['key'], {}).get('receipt') != check['receipt']:
                 raise ValueError('Solver evidence changed. Compare again.')
-            self.chat.receipt(check['receipt'])
+            self.chat.receipt(check['receipt'], current=True)
         return row[:3], decision
 
     def feedback(self, token, choice, source):
