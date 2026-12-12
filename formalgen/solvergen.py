@@ -122,8 +122,10 @@ def evaluate_plan(document, *, base=None):
         fields["assumptions"] = _text_list(spec.get("assumptions", []), "assumptions")
         if base is not None and isinstance(fields.get("parameters"), dict):
             parameters = fields["parameters"].get("lean")
-            if isinstance(parameters, dict) and isinstance(parameters.get("lean_certificate"), str):
-                parameters["lean_certificate"] = str(base / parameters["lean_certificate"])
+            if isinstance(parameters, dict):
+                for key in ("lean_certificate", "lean_project"):
+                    if isinstance(parameters.get(key), str) and parameters[key].strip():
+                        parameters[key] = str(base / parameters[key])
         claim = Claim(**fields)
         _validate_plan(claim, stages)
         if claim.id in claims:
@@ -144,6 +146,10 @@ def main(argv=None):
         from .equation_catalog import main as equations
 
         return equations(argv[1:])
+    if argv[:1] == ["units"]:
+        from .unit_catalog import main as units
+
+        return units(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
                                      epilog="Run 'solvergen compose --help' or 'solvergen equations --help'.")
     parser.add_argument("plan", type=Path)

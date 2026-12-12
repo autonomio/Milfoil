@@ -83,6 +83,20 @@ Provide a closed interval for each variable and a target range. Where SRSD-Feynm
 
 Regenerate the catalog with `scripts/import_srsd_feynman.py` using the pinned source file listed in its metadata.
 
+The dimension index covers 2,945 QUDT unit entries. SolverGen checks seven SI base dimensions and reports whether the declared output matches the expression. Inputs for numerical checks still use the units declared in the equation. The index was adapted from QUDT 3.5.4 by [QUDT.org](https://qudt.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The generator `scripts/import_qudt_units.py` reads the pinned Turtle files with RDFLib and extracts the unit-to-vector links and exponents.
+
+```sh
+solvergen units N
+solvergen equations modelica-standard-library/thermal-conductor-heat-flow --dimensions
+```
+
+The Mathlib examples use the repository's existing Lean 4.12 pin to prove nonnegative heat flow and resistor dissipation under declared assumptions.
+
+```sh
+(cd lean && lake exe cache get Mathlib/Data/Real/Basic.lean)
+solvergen examples/equations/mathlib-modelica.json
+```
+
 ## PDF collection
 
 ```python

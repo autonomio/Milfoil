@@ -161,13 +161,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="solvergen equations", description=__doc__)
     parser.add_argument("equation", nargs="?", help="Catalog and equation ID, separated by /")
     parser.add_argument("--check", type=Path, help="JSON file containing box and target")
+    parser.add_argument("--dimensions", action="store_true", help="Check the declared units against QUDT")
     args = parser.parse_args(argv)
     try:
         if args.equation:
             record = lookup(args.equation)
             check = json.loads(args.check.read_text(encoding="utf-8")) if args.check else None
             result = check_equation(record, **check) if args.check else record
-        elif args.check:
+            if args.dimensions:
+                from .unit_catalog import check_dimensions
+
+                result = result | {"dimensions": check_dimensions(record)}
+        elif args.check or args.dimensions:
             raise ValueError("Select an equation to run a check")
         else:
             result = [{"id": catalog["id"], "source": catalog["source"],
