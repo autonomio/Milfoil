@@ -36,6 +36,8 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Replay bounded chat memory under pressure
         run: python -m benchmark.chat_memory
+      - name: Compare paired solver evidence across schedules
+        run: python -m benchmark.solver_routing
       - name: Check the installed world model outside the checkout
         working-directory: ${{ runner.temp }}
         run: |

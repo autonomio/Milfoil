@@ -168,6 +168,12 @@ The routing pilot runs interval arithmetic and Z3 serially when a mathematical c
 
 The journal records the scope, read IDs, result digests and evidence behind admission or rejection. Read `events --after SEQUENCE` to follow later decisions. Full solver receipts are returned by `verify`. Save its JSON output alongside the plan when you need to preserve the detailed evidence.
 
+Run `python -m benchmark.solver_routing` to compare parallel, fixed interval-first
+and adaptive execution on 36 synthetic cases. Three passes rotate the execution
+order. The benchmark checks complete evidence equality, including witnesses, and
+requires both adaptive preferences to run. Wall and process CPU timings cover the
+paired evaluation only, excluding journal access. CI checks evidence equality.
+
 ## Equation catalog
 
 SolverGen packages 120 SRSD-Feynman equations, eight Modelica Standard Library component relations, and one fixed-convection relation from the LBNL Modelica Buildings Library. The records include pinned source locations and ship with their upstream licenses. SRSD-Feynman includes published sampling settings. The Modelica relations include variable units and are usable as algebraic equations, with any derivatives supplied as inputs.
