@@ -147,11 +147,25 @@ codex-world lab --verify examples/solvergen/spring.json --claim spring-static-fo
 codex-world lab --receipt 2   # use the returned receipt ID for this chat
 ```
 
-Only the claim ID, individual statuses and receipt ID travel as a fact.
-Support applies to the explicit bindings. Inspect the receipt for assumptions,
-limitations and counterexamples. Run the check again after input changes. A
-recheck replaces the statuses, even when the new result contradicts the old
-one. An ordinary edit drops the link. Historical receipts remain inspectable.
+Only the claim ID, individual statuses and receipt ID travel as a verified fact.
+The receipt keeps the local plan path, claim, evidence and hashes of direct
+Lean certificates and CalculiX decks. Use a distinct file or claim ID for each
+alternative. Editing a shared claim changes the input for every key bound to it.
+
+On access the runtime checks the selected claim against its source. Unrelated
+claims and JSON formatting do not invalidate it. `--state` marks changed or
+missing inputs stale without running solvers. A turn retrieving that key or a
+comparison using `--checks` repeats only stale claims with unchanged numerical
+solver stages. An old decision cannot be reused after its evidence changes.
+Run `--verify` explicitly for changed stages, Lean or CalculiX inputs, or
+receipts from versions without source tracking. Toolchains and transitive
+imports are outside this check. Historical receipts remain inspectable.
+
+The worker lists the input keys for each derived record in `depends_on`.
+The runtime binds these to exact versions. Replacing, removing, invalidating
+or evicting an input drops its dependent conclusions recursively and logs
+`invalidate` events. Unrelated records remain intact. Only declared links
+are tracked. A change to a chat fact does not rewrite a solver plan.
 
 ### Learn which alternatives to use
 

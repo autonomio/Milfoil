@@ -37,7 +37,7 @@ class PreferenceTests(unittest.TestCase):
     def verify(self, policy, key, upper):
         spec = dict(id='range', statement='Check x', stages=[dict(solvers=['interval'])],
                     parameters={'interval': dict(box={'x': [1, 3]}, expression='x', target=[1, upper])})
-        path = self.root / 'plan.json'
+        path = self.root / f'{key}.json'
         path.write_text(json.dumps({'claims': [spec]}))
         return policy.chat.verify(path, 'range', key)
 
@@ -190,9 +190,8 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(p.choose(*PAIR, checks=['a', 'b'])['choice'], 'local')
 
     def test_objective_exploration_deduplication_and_abstention(self):
-        plan = self.root / 'plan.json'
-
         def trial(arm, claim, params):
+            plan = self.root / f'{arm}.json'
             spec = dict(id=claim, statement=claim, stages=[dict(solvers=['interval'])],
                         parameters={'interval': params})
             plan.write_text(json.dumps({'claims': [spec]}))
