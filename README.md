@@ -81,9 +81,19 @@ The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extract
 
 ## Standalone Codex chat
 
-Run `python3 codex_world.py` from this checkout or use `codex-world` after installation.
-The standalone script needs Python 3.11+ and a signed-in Codex CLI. Each chat name
-selects a separate local database. Use the same name to resume.
+Run `python3 codex_world.py` from this checkout with Python 3.11+ and a
+signed-in Codex CLI. To install both commands and the optional desktop skill,
+run the following in a persistent Python environment on your PATH.
+
+```sh
+python -m pip install '.[solvergen]'
+codex-world --install-skill
+```
+
+The second command links the packaged skill into `$CODEX_HOME/skills`
+(default `~/.codex/skills`). It can be repeated and leaves existing local
+copies untouched. Keep the environment available while using the skill.
+Each chat name selects a separate local database. Use the same name to resume.
 
 ```sh
 codex-world cedar "We chose Juniper. Omar owns the release. Next, draft the report."
@@ -107,9 +117,17 @@ chat name for each conversation. This command runs independently of desktop
 threads and the solver pilot below.
 
 Active state is capped at 8 KiB per chat. Standing rules always travel with the
-turn and share a 512-byte budget. Other records are selected by entity, matching
-words in keys and values, then recency. When full, the oldest facts go first,
-then tasks and decisions. The runtime reports rejected updates on stderr.
+turn and share a 512-byte budget. Within the selected entities, explicit keys
+come first, followed by term coverage, field matches and recency. When full,
+the oldest facts go first, then tasks and decisions. If an update targets a
+record outside the view, stderr names the skipped key. Include that exact key
+in a memory-only correction, for example `Set cedar.owner to Omar`. Never rerun
+a project edit to repair memory.
+
+Run `python -m benchmark.chat_memory` from the checkout to reproduce the CI
+memory benchmark. It uses fixed worker replies across 12 scenarios, including
+similar project names and eviction pressure. It measures the selected records
+and committed state independently of the model's extraction accuracy.
 
 The SQLite journal grows separately in `~/.codex-world` (override with
 `CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,
@@ -117,6 +135,23 @@ deletions, evictions, rejections and turn outcomes. It retains past values even
 after a correction or deletion. It is never replayed into the prompt. Keep
 secrets out of chat and protect the database. A failed or stale turn cannot
 commit memory changes. File edits made by project tools can still persist.
+
+### Link a fact to solver evidence
+
+Use a trusted SolverGen plan. This runs the selected claim's backends locally
+without a model call. It stores the claim with its bindings, the plan hash and
+the full solver responses in the chat journal. Keep sensitive data out of plans.
+
+```sh
+codex-world lab --verify examples/solvergen/spring.json --claim spring-static-force --key spring.force
+codex-world lab --receipt 2   # use the returned receipt ID for this chat
+```
+
+Only the claim ID, individual statuses and receipt ID travel as a fact.
+Support applies to the explicit bindings. Inspect the receipt for assumptions,
+limitations and counterexamples. Run the check again after input changes. A
+recheck replaces the statuses, even when the new result contradicts the old
+one. An ordinary edit drops the link. Historical receipts remain inspectable.
 
 ## World model pilot
 
@@ -132,6 +167,12 @@ solvergen world --db ./world.sqlite3 --scope project events
 The routing pilot runs interval arithmetic and Z3 serially when a mathematical claim's first stage contains exactly those two backends. It runs both checks and preserves all evidence and later stage prerequisites. A unique support result against an inconclusive peer contributes routing evidence. A Z3 win opens a trial. Admission requires at least five Z3 wins on the next six distinct comparable cases, which clears the four-bit rule cost for the pilot's fixed forecasts. Ties and backend failures stay in the journal. Both backends remain available after admission and their routing weights react to subsequent results. This pilot measures routing with both checks present, so the first release provides evidence on the policy before using it to save solver work.
 
 The journal records the scope, read IDs, result digests and evidence behind admission or rejection. Read `events --after SEQUENCE` to follow later decisions. Full solver receipts are returned by `verify`. Save its JSON output alongside the plan when you need to preserve the detailed evidence.
+
+Run `python -m benchmark.solver_routing` to compare parallel, fixed interval-first
+and adaptive execution on 36 synthetic cases. Three passes rotate the execution
+order. The benchmark checks complete evidence equality, including witnesses, and
+requires both adaptive preferences to run. Wall and process CPU timings cover the
+paired evaluation only, excluding journal access. CI checks evidence equality.
 
 ## Equation catalog
 

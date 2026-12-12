@@ -34,6 +34,26 @@ jobs:
           command -v ccx
           command -v lake
           python -m unittest discover -s tests -v
+      - name: Replay bounded chat memory under pressure
+        run: python -m benchmark.chat_memory
+      - name: Compare paired solver evidence across schedules
+        run: python -m benchmark.solver_routing
+      - name: Check the installed world model outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          export CODEX_HOME="$RUNNER_TEMP/codex" CODEX_WORLD_HOME="$RUNNER_TEMP/worlds"
+          codex-world --install-skill
+          codex-world --install-skill
+          test -f "$CODEX_HOME/skills/world-model/agents/openai.yaml"
+          codex-world lab --verify "$GITHUB_WORKSPACE/examples/solvergen/spring.json" --claim spring-static-force --key spring.force > fact.json
+          receipt=$(python -c 'import json; print(json.load(open("fact.json"))["receipt"])')
+          codex-world lab --receipt "$receipt" > receipt.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          evidence = json.loads(Path("receipt.json").read_text())["result"]["evidence"]
+          assert {e["solver"]: e["status"] for e in evidence} == dict.fromkeys(("z3", "interval", "lean"), "supported")
+          PY
       - name: Verify the CoolProp water reference values
         run: |
           solvergen examples/equations/coolprop-water.json > "$RUNNER_TEMP/coolprop.json"

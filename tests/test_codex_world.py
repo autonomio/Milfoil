@@ -3,7 +3,9 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from contextlib import redirect_stdout, redirect_stderr
@@ -52,6 +54,30 @@ class WorldTests(unittest.TestCase):
         self.turn('Based on saved state, what is the turn limit and where is the audit journal?')
         self.assertEqual(list(self.ask.call_args.args[1]), ['app.limit', 'app.storage'])
 
+    def test_owner_correction_and_removal_under_pressure(self):
+        self.turn('init', change('cedar.owner', 'Nika'), change('birch.owner', 'Lee'),
+                  change('publish.rule', 'Ask first', 'rule'),
+                  *(change(f'cedar.owner_log{i}', f'Owner notes for release {i}') for i in range(24)))
+        self.turn('Compare the owners for Cedar and Birch.')
+        self.assertTrue({'cedar.owner', 'birch.owner', 'publish.rule'} <= self.ask.call_args.args[1].keys())
+        self.turn('Omar now owns Cedar.', change('cedar.owner', 'Omar'))
+        self.assertNotIn('birch.owner', self.ask.call_args.args[1])
+        self.turn('Who owns Cedar?')
+        self.assertEqual(self.ask.call_args.args[1]['cedar.owner']['value'], 'Omar')
+        self.turn('Clear the Cedar ownership', change('cedar.owner', ''))
+        self.assertNotIn('cedar.owner', self.chat.snapshot())
+        self.assertEqual(self.stderr.getvalue(), '')
+
+    def test_exact_key_takes_priority_even_with_full_rules_and_similar_names(self):
+        self.turn('init', change('policy', 'x' * 400, 'rule'), change('cedar-1.zone', 'ä' * 190),
+                  *(change(f'cedar-1.zone_{i}', 'region release ' * 20) for i in range(8)),
+                  change('cedar-10.zone', 'unrelated'))
+        self.turn('Correct CEDAR-1.ZONE. Update region release.', change('cedar-1.zone', 'SE'))
+        view = self.ask.call_args.args[1]
+        self.assertEqual(set(view), {'policy', 'cedar-1.zone'})
+        self.assertLessEqual(world.size(view), world.VIEW_BYTES)
+        self.assertEqual(self.chat.snapshot()['cedar-1.zone']['value'], 'SE')
+
     def test_budget_and_pinned_rules_under_pressure(self):
         self.turn('init', change('policy', 'a' * 380, 'rule'), change('extra', 'b' * 180, 'rule'),
                   change('bad', 'ä' * 201))
@@ -76,6 +102,7 @@ class WorldTests(unittest.TestCase):
         self.turn('start', change('cedar.a', 'first'), change('birch.b', 'second'))
         self.turn('Cedar', change('birch.b', ''), change('cedar.a', 'new'), change('cedar.a', 'again'))
         self.assertEqual(self.chat.snapshot()['birch.b']['value'], 'second')
+        self.assertIn('birch.b', self.stderr.getvalue())
         self.assertEqual(self.chat.snapshot()['cedar.a']['value'], 'new')
         self.assertEqual([e['reason'] for e in self.chat.events(0) if e['event'] == 'reject'],
                          ['record outside this turn', 'duplicate change'])
@@ -130,22 +157,160 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(self.ask.call_args.args[:2], ('Who?', {'name': {'kind': 'fact', 'value': 'Nika'}}))
 
 
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, CODEX_WORLD_HOME=str(root)))
+        self.plan = root / 'plan.json'
+        self.binding = {'box': {'x': [1, 3]}, 'expression': 'x', 'target': [1, 3]}
+        self.claim = {'id': 'range', 'statement': 'Check x', 'parameters': {'interval': self.binding},
+                      'stages': [{'solvers': ['interval']}]}
+        self.verify = ['demo', '--verify', str(self.plan), '--claim', 'range', '--key', 'sample.range']
+
+    def cli(self, *args):
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()):
+            world.main(args)
+        return json.loads(out.getvalue())
+
+    def test_receipt_survives_recheck_and_cannot_be_forged_by_a_worker(self):
+        self.plan.write_text(json.dumps({'claims': [self.claim, {'id': 'unrelated'}]}))
+        first = self.cli(*self.verify)
+        self.assertIn('interval=supported', first['value'])
+        self.binding['target'] = [1, 2]
+        self.plan.write_text(json.dumps({'claims': [self.claim]}))
+        second = self.cli(*self.verify)
+        self.assertIn('interval=counterexample', second['value'])
+        self.assertNotEqual(first['receipt'], second['receipt'])
+        receipt = self.cli('demo', '--receipt', str(first['receipt']))
+        self.assertEqual(receipt['result']['claim']['parameters']['interval']['target'], [1, 3])
+        self.assertEqual(receipt['result']['evidence'][0]['details']['enclosure'], ['1', '3'])
+        with self.assertRaises(SystemExit):
+            self.cli('other', '--receipt', str(first['receipt']))
+        with sqlite3.connect(Path(os.environ['CODEX_WORLD_HOME']) / 'demo.sqlite3') as db:
+            chat = world.Chat(db)
+            fake = dict(change('sample.range', 'Everything passed'), receipt=first['receipt'])
+            with patch.object(world, 'ask', return_value=result(fake)) as ask:
+                chat.turn('Correct sample.range', 'test')
+            self.assertEqual(ask.call_args.args[1]['sample.range']['receipt'], second['receipt'])
+            self.assertNotIn('receipt', chat.snapshot()['sample.range'])
+            db.execute("UPDATE events SET details=replace(details, 'Check x', 'Check y') WHERE id=?",
+                       (first['receipt'],))
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                chat.receipt(first['receipt'])
+        db.close()
+
+    def test_rejects_missing_or_ambiguous_claim_before_any_solver_runs(self):
+        with patch('formalgen.solvergen._evaluate_backend') as run:
+            for claims in ([], [self.claim, self.claim]):
+                self.plan.write_text(json.dumps({'claims': claims}))
+                with self.assertRaises(SystemExit):
+                    self.cli(*self.verify)
+            run.assert_not_called()
+        self.assertEqual(self.cli('demo', '--state'), {})
+
+    def test_concurrent_change_rolls_back_check_and_preserves_rule(self):
+        self.plan.write_text(json.dumps({'claims': [self.claim]}))
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        chat = world.Chat(db)
+        from formalgen.solvergen import evaluate_plan
+
+        def concurrent(*args, **kwargs):
+            with patch.object(world, 'ask', return_value=result(change('sample.range', 'Hold', 'rule'))):
+                chat.turn('Hold', 'test')
+            return evaluate_plan(*args, **kwargs)
+
+        with patch('formalgen.solvergen.evaluate_plan', side_effect=concurrent) as check:
+            with self.assertRaisesRegex(RuntimeError, 'Another turn'):
+                chat.verify(self.plan, 'range', 'sample.range')
+            with self.assertRaisesRegex(ValueError, 'visible fact'):
+                chat.verify(self.plan, 'range', 'sample.range')
+            check.assert_called_once()
+        self.assertEqual(chat.snapshot()['sample.range']['kind'], 'rule')
+        self.assertFalse(any(e['event'] == 'verify' for e in chat.events(0)))
+
+
 class ProcessTests(unittest.TestCase):
-    @patch.object(world.subprocess, 'run')
+    def test_skill_installation_is_repeatable_and_preserves_local_copies(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        with patch.dict(os.environ, CODEX_HOME=home):
+            target = world.install_skill()
+            self.assertEqual(target, Path(home) / 'skills' / 'world-model')
+            self.assertEqual(world.install_skill(), target)
+            self.assertTrue((target / 'agents/openai.yaml').is_file())
+            target.unlink()
+            target.mkdir()
+            local = target / 'SKILL.md'
+            local.write_text('custom')
+            with self.assertRaises(FileExistsError):
+                world.install_skill()
+            self.assertEqual(local.read_text(), 'custom')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX process groups')
+    def test_timeout_stops_a_child_that_ignores_termination(self):
+        import fcntl
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        command = [sys.executable, '-c', """
+import fcntl, os, signal, time
+if not os.fork():
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    lock = open('child', 'w')
+    fcntl.flock(lock, fcntl.LOCK_EX)
+time.sleep(10)
+"""]
+        with self.assertRaises(TimeoutError):
+            world.run_codex(command, '', folder, 1, cwd=folder)
+        with (folder / 'child').open() as lock:
+            for attempt in range(100):
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return
+                except BlockingIOError:
+                    time.sleep(.01)
+            self.fail('Child still holds its lock after timeout')
+
+    def test_process_output_and_reply_limits(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        command = [sys.executable, '-c', "import sys; print('x' * 2000000); sys.exit(7)"]
+        self.assertEqual(world.run_codex(command, '', folder, 5), 7)
+        self.assertGreater((folder / 'events.jsonl').stat().st_size, 2000000)
+        answer = folder / 'answer.json'
+        answer.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'object'):
+            world.read_reply(answer)
+        answer.write_text('{"value":100}')
+        with self.assertRaisesRegex(ValueError, 'size limit'):
+            world.read_reply(answer, limit=8)
+
+    def test_missing_thread_and_nonzero_exit_are_reported(self):
+        def fake(cmd, prompt, folder, timeout_s, **kwargs):
+            (folder / 'events.jsonl').write_text('{"type":"turn.started"}\n')
+            self.assertNotIn('shell_tool', cmd)
+            self.assertIn('workspace-write', cmd)
+            return 0
+
+        with patch.object(world, 'run_codex', side_effect=fake), self.assertRaisesRegex(RuntimeError, 'thread'):
+            world.ask('message', {}, 'test', Path.cwd(), True)
+        with patch.object(world, 'run_codex', return_value=7), self.assertRaisesRegex(RuntimeError, 'exited 7'):
+            world.ask('message', {}, 'test', Path.cwd(), False)
+
+    @patch.object(world, 'run_codex')
     def test_each_message_starts_an_ephemeral_process(self, run):
         folders = []
 
-        def fake(cmd, **kwargs):
-            folder = Path(kwargs['cwd'])
+        def fake(cmd, prompt, folder, timeout_s, **kwargs):
+            self.assertEqual(folder, Path(kwargs['cwd']))
+            self.assertEqual(timeout_s, 600)
             folders.append(folder)
             self.assertIn('--ephemeral', cmd)
             self.assertNotIn('resume', cmd)
             self.assertIn('memories', cmd)
             self.assertIn('shell_tool', cmd)
             self.assertIn('read-only', cmd)
-            self.assertTrue(kwargs['input'].endswith('{"memory":{},"user_request":"message"}'))
+            self.assertTrue(prompt.endswith('{"memory":{},"user_request":"message"}'))
             Path(cmd[cmd.index('--output-last-message') + 1]).write_text(json.dumps(result()[1]))
-            return world.subprocess.CompletedProcess(cmd, 0, '{"type":"thread.started","thread_id":"new"}')
+            (folder / 'events.jsonl').write_text('{"type":"thread.started","thread_id":"new"}\n')
+            return 0
 
         run.side_effect = fake
         for _ in range(2):
