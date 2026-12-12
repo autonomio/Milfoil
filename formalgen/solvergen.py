@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from .solver_evidence import Claim, Evidence, QUESTIONS, STATUSES
+from .inference import Investigation, investigate
 
 
 BACKENDS = {
@@ -57,6 +58,41 @@ def _validate_plan(claim, stages):
         previous.update(stage.solvers)
 
 
+def _investigation(claim, stages):
+    if "investigation" not in claim.parameters:
+        return None
+    design = claim.parameters["investigation"]
+    if not isinstance(design, dict) or set(design) != {"prior", "tests", "cost_unit"}:
+        raise ValueError("Provide prior, tests and cost_unit for solver routing.")
+    study = Investigation(**design)
+    if set(study.tests) != {name for stage in stages for name in stage.solvers}:
+        raise ValueError("Model every scheduled solver exactly once.")
+    for spec in study.tests.values():
+        if next(iter(spec["likelihoods"].values())).keys() != {"supported", "counterexample"}:
+            raise ValueError("Model supported and counterexample conditional on a decisive check.")
+    return study
+
+
+def _by_information(claim, names, study):
+    """Replan between results without dropping checks or reordering the evidence profile."""
+    remaining = list(names)
+    results = {}
+    while remaining:
+        try:
+            ranked = study.rank(remaining)
+        except ValueError as error:
+            # A probability calculation must never prevent collection of mandatory evidence.
+            study.conflict = str(error)
+            ranked = []
+        name = ranked[0]["test"] if ranked else remaining[0]
+        remaining.remove(name)
+        result = results[name] = _evaluate_backend(name, claim)
+        if not study.conflict:
+            outcome = result.status if result.status in ("supported", "counterexample") else None
+            study.observe(name, outcome)
+    return {name: results[name] for name in names}
+
+
 def _evaluate_backend(name, claim):
     module, kind = BACKENDS[name]
     try:
@@ -80,6 +116,7 @@ def evaluate(claim, stages, *, first=None):
     """Run fixed stages and return an evidence profile without a global verdict."""
     stages = tuple(stages)
     _validate_plan(claim, stages)
+    study = _investigation(claim, stages)
     evidence = {}
     with ThreadPoolExecutor(max_workers=len(BACKENDS)) as executor:
         for stage in stages:
@@ -89,8 +126,12 @@ def evaluate(claim, stages, *, first=None):
                     evidence[name] = Evidence(
                         name, claim.id, BACKENDS[name][1], "skipped", {"requires_support": unmet},
                     )
+                    if study is not None:
+                        del study.tests[name]
                 continue
-            if first in stage.solvers and stage is stages[0] and set(stage.solvers) == {"interval", "z3"}:
+            if study is not None:
+                evidence.update(_by_information(claim, stage.solvers, study))
+            elif first in stage.solvers and stage is stages[0] and set(stage.solvers) == {"interval", "z3"}:
                 ordered = (first, next(name for name in stage.solvers if name != first))
                 results = {name: _evaluate_backend(name, claim) for name in ordered}
                 evidence.update((name, results[name]) for name in stage.solvers)
@@ -100,6 +141,7 @@ def evaluate(claim, stages, *, first=None):
     return {
         "claim": {name: value for name, value in asdict(claim).items() if name != "parameters"},
         "evidence": [asdict(item) for item in evidence.values()],
+        **({"investigation": study.report()} if study is not None else {}),
     }
 
 
@@ -139,6 +181,7 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
                 parameters["calculix_deck_files"] = [str(base / path) for path in paths]
         claim = Claim(**fields)
         _validate_plan(claim, stages)
+        _investigation(claim, stages)
         if claim.id in claims:
             raise ValueError(f"Duplicate claim id {claim.id!r}")
         claims[claim.id] = (claim, stages)
@@ -150,6 +193,17 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["investigate"]:
+        parser = argparse.ArgumentParser(prog="solvergen investigate",
+                                         description="Rank finite tests by expected information per cost.")
+        parser.add_argument("plan", type=Path, help="Prior, cost unit, likelihoods and optional observations")
+        args = parser.parse_args(argv[1:])
+        try:
+            report = investigate(**json.loads(args.plan.read_text()))
+        except (OSError, ValueError, TypeError) as error:
+            parser.exit(2, f"{parser.prog}: {error}\n")
+        print(json.dumps(report, indent=2, allow_nan=False))
+        return
     if argv[:1] == ["phenomena"]:
         from .phenomena import main as phenomena
 
@@ -183,7 +237,8 @@ def main(argv=None):
 
         return world(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="See 'solvergen phenomena --help', 'solvergen compose --help', "
+                                     epilog="See 'solvergen investigate --help', 'solvergen phenomena --help', "
+                                            "'solvergen compose --help', "
                                             "'solvergen equations --help', 'solvergen training --help' "
                                             "or 'solvergen relationships --help'.")
     parser.add_argument("plan", type=Path)

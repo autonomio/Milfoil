@@ -292,6 +292,54 @@ the bindings match the intended choices. Only fully supported options qualify.
 A conflicting rule or no eligible option blocks use. Historical yield only
 affects test order. Objective results never count as user judgments.
 
+## Choosing the next observation
+
+Rank experiments by the expected information about a named hypothesis per unit cost.
+The [experiment plan](examples/solvergen/investigation.json) models two possible rates.
+The long test is more informative on its own. The short test yields more bits per minute.
+
+```sh
+solvergen investigate examples/solvergen/investigation.json
+solvergen examples/solvergen/information-routing.json
+codex-world lab --test-first engineering.fix direct alternative --costs 2 5
+python -m benchmark.information_decisions
+```
+
+Declare a finite prior and a positive cost and outcome distribution per test and
+hypothesis. Use one cost unit. Supply `observations` in order, e.g.
+`[{"test":"short","outcome":"high"}]`. Each test can be consumed once. Use distinct
+IDs for independent repeats. Test outcomes must be independent given each hypothesis.
+A missing outcome (`null`) leaves the posterior unchanged. A zero-probability
+observation stops inference and leaves the posterior undefined.
+
+The [expected gain](https://arxiv.org/pdf/1606.06758#page=17) averages the
+KL divergence from prior to posterior, with the posterior in the numerator.
+The history records the forecast before observing each outcome, surprise in bits,
+posterior KL and signed reduction in entropy. A surprising outcome can increase
+uncertainty. These quantities depend on the supplied probability model.
+
+For [solver plans](examples/solvergen/information-routing.json), include
+`parameters.investigation` to order the checks within each stage sequentially.
+Model the status conditional on a decisive result. Only `supported` and
+`counterexample` update the probabilities. Use this option for comparable
+checks with the stated conditional independence. All required checks still run
+and return evidence in declaration order. The standard parallel schedule,
+prerequisites and proof requirements remain available. The chat receipt keeps
+the calculation separate from solver evidence.
+
+For simulations, pass `design` to `simulation.test` or `simulation.loop`.
+Use the experiment plan plus a `points` object mapping each test ID to an
+admissible `parameters` and `inputs` pair. The highest-ranked informative point
+is fixed before simulation. A restart keeps the saved selection.
+
+The learning phenomenon scores the Bernoulli interpretation of each reward.
+Preference feedback records log loss from the saved forecast before applying
+the answer. `--preferences` reports cumulative bits saved against a fair coin.
+Rules, one-offs, deferrals and solver outcomes do not count as judgments.
+For `--test-first`, specifying two costs selects the highest expected information
+per cost about the corresponding support rate under independent Beta(1,1) priors
+and exchangeable decisive trials. Omitting costs retains UCB1.
+
 ## World model pilot
 
 Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.
