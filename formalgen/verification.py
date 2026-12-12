@@ -1,5 +1,7 @@
 """Generate Lean obligations and check proofs for static maps and finite ODE systems."""
 
+# Modified by SolverGen contributors to support standalone Lean certificate audits.
+
 from copy import deepcopy
 import ast
 import hashlib

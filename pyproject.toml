@@ -1,3 +1,4 @@
+# Modified by SolverGen contributors to add the SolverGen CLI and solver extra.
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

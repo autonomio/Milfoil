@@ -1,6 +1,12 @@
-<img alt="The FormalGen pipeline" width="80%" src="figures/pipeline.png">
+# SolverGen
 
-# FormalGen
+SolverGen evaluates scientific and engineering claims across Lean, Z3, exact intervals, SciPy, CalculiX, and PyMC. [Run the spring evidence example](examples/solvergen/README.md).
+
+This README was modified for SolverGen. The repository derives from [FormalGen](https://github.com/lamm-mit/FormalGen/tree/84c9d2a565a9c4be022d13d3ca33522b044030e4) by Lee Marom and Markus J. Buehler and retains its [Apache 2.0 license](LICENSE).
+
+<img alt="The original FormalGen pipeline" width="80%" src="figures/pipeline.png">
+
+## FormalGen workflow
 
 FormalGen is a Python toolkit that turns the physical mechanisms in papers into compositions of mathematical maps, checks them with Lean, mutates them, and tests their predictions by simulation.
 
@@ -93,7 +99,7 @@ The paper used Python 3.11, Lean 4.12.0 with mathlib, `gpt-6-astra`, CalculiX 2.
 
 [mutation_benchmark.py](benchmark/mutation_benchmark.py) is a fault-detection benchmark for mutated models. For each case it keeps the original, makes an equivalent rewrite, introduces one fault at a time, and reports which checks detect it. Put your cases in `benchmark/cases/`, whose [note](benchmark/cases/README.md) gives the format. [benchmark/example](benchmark/example) holds one complete case, the mutation of the worked example. Run it with `python benchmark/mutation_benchmark.py benchmark/example results/example`.
 
-[connection_screen.py](benchmark/connection_screen.py) builds a knowledge graph, its typed links, and the compositional graph from recorded interfaces. The records in `benchmark/interfaces/` are the two parents of the worked example. It is the only script that uses Z3. Install it with `python -m pip install -e '.[benchmark]'`.
+[connection_screen.py](benchmark/connection_screen.py) builds a knowledge graph, its typed links, and the compositional graph from recorded interfaces. The records in `benchmark/interfaces/` are the two parents of the worked example. Install it with `python -m pip install -e '.[benchmark]'`.
 
 Both follow the paper's Supplementary Methods, section 4.
 
