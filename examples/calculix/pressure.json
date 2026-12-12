@@ -1,0 +1,77 @@
+{
+  "claims": [
+    {
+      "id": "calculix-uniform-pressure-resultants",
+      "question": "physical_feasibility",
+      "statement": "A uniform 100 Pa pressure on a 1 m² face produces a 100 N resultant balanced by a 100 N support reaction.",
+      "parameters": {
+        "calculix": {
+          "calculix_model": {
+            "width_m": 1,
+            "length_m": 1,
+            "thickness_m": 0.1,
+            "pressure_pa": 100,
+            "youngs_modulus_pa": 100000,
+            "poisson_ratio": 0.3,
+            "source": "https://github.com/calculix/CalculiX-Examples/tree/316273e9105e44ce7e3ee05059dac1bc3f256a69/Test/NodalForces"
+          },
+          "calculix_protocol": {
+            "model_sha256": "5d21b7b21b9dc73145e4c129a7a262397861e1c802e610be295b64a78d8f22ae",
+            "scope": "Integrate a uniform pressure over a single 1 m² face and compare applied and support resultants.",
+            "assumptions": [
+              "Linear elasticity and static equilibrium",
+              "Bottom fully constrained"
+            ],
+            "meshes": [
+              {
+                "element": "C3D8",
+                "elements": 1
+              },
+              {
+                "element": "C3D8",
+                "elements": 4
+              }
+            ],
+            "observations": [
+              {
+                "name": "support_reaction_n",
+                "set": "BOTTOM",
+                "variable": "RF",
+                "component": 3,
+                "reduction": "sum",
+                "expected": 100,
+                "atol": 0.0005,
+                "rtol": 0,
+                "mesh_atol": 0.0005,
+                "mesh_rtol": 0
+              },
+              {
+                "name": "applied_force_n",
+                "set": "TOP",
+                "variable": "RF",
+                "component": 3,
+                "reduction": "sum",
+                "expected": -100,
+                "atol": 0.0005,
+                "rtol": 0,
+                "mesh_atol": 0.0005,
+                "mesh_rtol": 0
+              }
+            ]
+          },
+          "calculix_deck_files": [
+            "pressure-coarse.inp",
+            "pressure-fine.inp"
+          ]
+        }
+      },
+      "stages": [
+        {
+          "solvers": [
+            "calculix"
+          ]
+        }
+      ]
+    }
+  ]
+}

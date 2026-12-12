@@ -127,6 +127,10 @@ def evaluate_plan(document, *, base=None):
                 for key in ("lean_certificate", "lean_project"):
                     if isinstance(parameters.get(key), str) and parameters[key].strip():
                         parameters[key] = str(base / parameters[key])
+            parameters = fields["parameters"].get("calculix")
+            if isinstance(parameters, dict) and "calculix_deck_files" in parameters:
+                paths = _text_list(parameters["calculix_deck_files"], "calculix_deck_files")
+                parameters["calculix_deck_files"] = [str(base / path) for path in paths]
         claim = Claim(**fields)
         _validate_plan(claim, stages)
         if claim.id in claims:
