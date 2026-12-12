@@ -149,12 +149,11 @@ class World:
 
     def observe(self, fingerprint, statuses, read_event, revision):
         details = {'read': read_event, 'statuses': statuses, 'case': fingerprint}
-        winners = [name for name in PAIR if statuses[name] == 'supported']
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             state = self._state()
             router = state['router']
-            if len(winners) != 1 or 'inconclusive' not in statuses.values():
+            if {statuses[name] for name in PAIR} != {'supported', 'inconclusive'} or 'counterexample' in statuses.values():
                 return self._log('skip', {**details, 'reason': 'no comparable unique support'})
             if router.get('version') != revision:
                 return self._log('skip', {**details, 'reason': 'routing changed during the check'})
@@ -162,8 +161,9 @@ class World:
                                    (self.scope, fingerprint)).fetchone()
             if seen:
                 return self._log('skip', {**details, 'reason': 'evidence already observed'})
-            kind, receipt = route(router, winners[0])
-            event = self._log(kind, {**details, **receipt, 'winner': winners[0]}, fingerprint)
+            winner = next(name for name in PAIR if statuses[name] == 'supported')
+            kind, receipt = route(router, winner)
+            event = self._log(kind, {**details, **receipt, 'winner': winner}, fingerprint)
             router['version'] = event
             if kind == 'admit':
                 router['admission'] = event
@@ -179,25 +179,31 @@ class World:
                 return evaluate(claim, stages)
             view, event, revision = self.read('route', claim.id)
             result = evaluate(claim, stages, first=view['preferred_backend'])
-            statuses = {row['solver']: row['status'] for row in result['evidence'] if row['solver'] in PAIR}
+            statuses = {row['solver']: row['status'] for row in result['evidence']}
             fingerprint = digest({name: claim.parameters[name] for name in PAIR})
             self.observe(fingerprint, statuses, event, revision)
             return result
 
         source = path.read_bytes()
         result = evaluate_plan(json.loads(source), base=path.parent, evaluate_claim=checked)
-        supported = [profile['claim']['id'] for profiles in result['profiles'].values() for profile in profiles
-                     if any(row['status'] == 'supported' for row in profile['evidence'])]
+        supported, counterexamples = [], 0
+        for profiles in result['profiles'].values():
+            for profile in profiles:
+                statuses = {row['status'] for row in profile['evidence']}
+                if 'counterexample' in statuses:
+                    counterexamples += 1
+                elif 'supported' in statuses:
+                    supported.append(profile['claim']['id'])
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             state = self._state()
             receipt = {'plan': path.name[:120], 'plan_sha256': digest(source), 'result_sha256': digest(result),
-                       'supported_claims': len(supported), 'claims': [name[:60] for name in supported[:3]]}
+                       'supported_claims': len(supported), 'counterexample_claims': counterexamples,
+                       'claims': [name[:60] for name in supported[:3]]}
             receipt['evidence'] = self._log('verify', receipt)
-            if supported:
-                state['latest'] = receipt
-                if not self._save(state):
-                    self._log('capacity', {'verify_event': receipt['evidence']})
+            state['latest'] = receipt
+            if not self._save(state):
+                self._log('capacity', {'verify_event': receipt['evidence']})
         return result
 
     def events(self, after):

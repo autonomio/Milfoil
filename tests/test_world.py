@@ -109,3 +109,16 @@ class WorldPilotTests(unittest.TestCase):
         self.assertNotIn('SINGLE_TURN_MARKER', json.dumps(second[2]))
         self.assertEqual(second[2]['project_state']['notes']['next'], 'Verify the threshold')
         self.assertEqual([event['event'] for event in self.world.events(0)], ['note', 'read', 'read'])
+
+    def test_conflicting_evidence_does_not_open_a_trial_or_count_as_support(self):
+        plan = self.root / 'contradicted.json'
+        plan.write_text(json.dumps({'claims': [{'id': 'case', 'statement': 'Check x',
+                                               'parameters': {'interval': {}, 'z3': {}, 'scipy': {}},
+                                               'stages': [{'solvers': ['interval', 'z3']}, {'solvers': ['scipy']}]}]}))
+        statuses = {'interval': 'inconclusive', 'z3': 'supported', 'scipy': 'counterexample'}
+        with patch('formalgen.solvergen._evaluate_backend',
+                   side_effect=lambda name, claim: Evidence(name, claim.id, 'constraint', statuses[name], {})):
+            self.world.verify(plan)
+        self.assertEqual([event['event'] for event in self.world.events(0)], ['read', 'skip', 'verify'])
+        latest = self.world.read('turn')[0]['latest']
+        self.assertEqual((latest['supported_claims'], latest['counterexample_claims']), (0, 1))
