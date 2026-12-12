@@ -2,7 +2,7 @@
 
 from math import cos, tau
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -25,6 +25,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(amplitude, frequency, delay, time):
     cycles = frequency * (time - delay)
     lag = frequency * delay

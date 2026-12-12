@@ -2,7 +2,7 @@
 
 from math import exp, log
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -26,6 +26,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(fast_weight, fast_s, slow_s, time_s):
     if not 0 <= fast_weight <= 1 or not 0 < fast_s <= slow_s or time_s < 0:
         raise ValueError(SPEC["domain"])

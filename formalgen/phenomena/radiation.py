@@ -2,7 +2,7 @@
 
 from math import exp, expm1, log
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -27,6 +27,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(incident, source, absorption, length):
     if min(incident, source, absorption, length) < 0:
         raise ValueError(SPEC["domain"])

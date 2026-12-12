@@ -2,7 +2,7 @@
 
 from math import comb
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -35,6 +35,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(singles, pairs, join, split):
     if min(join, split) < 0 or any(int(n) != n or not 0 <= n <= 1_000_000 for n in (singles, pairs)):
         raise ValueError(SPEC["domain"])

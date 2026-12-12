@@ -1,6 +1,6 @@
 """Inertia and motion."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -23,6 +23,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(mass, velocity, force, time):
     if mass <= 0 or time < 0:
         raise ValueError(SPEC["domain"])

@@ -2,7 +2,7 @@
 
 from math import expm1, log1p
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -27,6 +27,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(p, length, paths):
     if not 0 <= p <= 1 or any(int(v) != v or not 1 <= v <= 1_000_000 for v in (length, paths)):
         raise ValueError(SPEC["domain"])

@@ -2,7 +2,7 @@
 
 from math import log
 
-from . import compare
+from . import compare, finite_inputs
 
 
 FILM = "https://doi.org/10.1038/s41598-018-23412-4"
@@ -27,6 +27,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(signal, lower, upper, previous):
     if lower >= upper or previous not in (0, 1):
         raise ValueError(SPEC["domain"])

@@ -1,6 +1,6 @@
 """Accumulation and conservation."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -24,6 +24,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial, inflow, outflow, duration, capacity):
     if min(initial, inflow, outflow, duration) < 0 or capacity <= 0 or initial > capacity:
         raise ValueError(SPEC["domain"])

@@ -2,7 +2,7 @@
 
 from math import cos, remainder, tau
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -26,6 +26,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(frequency, sample_rate, index):
     if (frequency < 0 or sample_rate <= 0 or frequency / sample_rate > 1e6
             or not 0 <= index <= 1_000_000 or int(index) != index):

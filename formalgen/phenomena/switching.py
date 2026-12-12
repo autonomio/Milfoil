@@ -1,6 +1,6 @@
 """Stochastic switching."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -28,6 +28,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial, enter, leave, steps):
     if not (0 <= initial <= 1 and 0 <= enter <= 1 and 0 <= leave <= 1
             and int(steps) == steps and 0 <= steps <= 10000):

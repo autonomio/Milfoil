@@ -2,7 +2,7 @@
 
 from math import sqrt
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -41,6 +41,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(a, b, c, d, diff_a, diff_b, wave_number):
     if min(diff_a, diff_b, wave_number) < 0:
         raise ValueError(SPEC["domain"])

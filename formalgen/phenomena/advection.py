@@ -2,7 +2,7 @@
 
 from math import exp
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -26,6 +26,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(center, velocity, time, sigma, peak, x):
     if sigma <= 0 or min(time, peak) < 0:
         raise ValueError(SPEC["domain"])

@@ -1,6 +1,6 @@
 """Signaling and strategic disclosure."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -33,6 +33,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(premium, high_cost, low_cost):
     if min(premium, high_cost, low_cost) < 0:
         raise ValueError(SPEC["domain"])

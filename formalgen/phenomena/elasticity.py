@@ -2,7 +2,7 @@
 
 from math import isfinite
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -33,6 +33,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(modulus_a, area_a, modulus_b, area_b, length, load):
     if min(modulus_a, area_a, modulus_b, area_b, length) <= 0:
         raise ValueError(SPEC["domain"])

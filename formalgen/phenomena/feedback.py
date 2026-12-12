@@ -2,7 +2,7 @@
 
 from math import log
 
-from . import compare, heat
+from . import compare, finite_inputs, heat
 
 
 SPEC = {
@@ -24,6 +24,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(target_K, measured_K, gain_W_per_K, max_power_W):
     if min(target_K, measured_K, gain_W_per_K, max_power_W) < 0:
         raise ValueError(SPEC["domain"])

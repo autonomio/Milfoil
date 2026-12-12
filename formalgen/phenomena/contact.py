@@ -1,6 +1,6 @@
 """Contact, exclusion and collisions."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -30,6 +30,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(left_mass, right_mass, left_speed, right_speed, restitution):
     if min(left_mass, right_mass) <= 0 or left_speed < right_speed or not 0 <= restitution <= 1:
         raise ValueError(SPEC["domain"])

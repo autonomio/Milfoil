@@ -6,7 +6,7 @@ from importlib.resources import files
 from math import exp, expm1
 from statistics import mean
 
-from . import compare
+from . import compare, finite_inputs
 from ..equation_catalog import check_equation, lookup
 from ..unit_catalog import check_dimensions
 
@@ -33,6 +33,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial_K, bath_K, G, C, power_W, time_s):
     if min(initial_K, bath_K, G, power_W, time_s) < 0 or C <= 0:
         raise ValueError(SPEC["domain"])

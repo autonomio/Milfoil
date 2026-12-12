@@ -2,7 +2,7 @@
 
 from math import exp, pi, sqrt
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -25,6 +25,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(mass, sigma, D, time, x):
     if min(mass, D, time) < 0 or sigma <= 0:
         raise ValueError(SPEC["domain"])

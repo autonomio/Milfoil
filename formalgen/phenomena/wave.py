@@ -2,7 +2,7 @@
 
 from math import cos, pi
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -25,6 +25,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(wavelength, difference):
     if wavelength <= 0 or abs(difference / wavelength) > 1e6:
         raise ValueError(SPEC["domain"])

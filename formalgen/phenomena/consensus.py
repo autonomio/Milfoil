@@ -1,6 +1,6 @@
 """Consensus, polarization and alignment."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -31,6 +31,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(left, right, a, b, rounds):
     if not (0 <= a <= 1 and 0 <= b <= 1 and 0 <= rounds <= 10000 and int(rounds) == rounds):
         raise ValueError(SPEC["domain"])

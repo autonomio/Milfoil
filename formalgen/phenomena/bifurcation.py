@@ -2,7 +2,7 @@
 
 from math import sqrt
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -30,6 +30,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(mu, state):
     return dict(drift=state * (mu - state * state), stable_amplitude=sqrt(max(mu, 0)),
                 equilibria=3 if mu > 0 else 1)
