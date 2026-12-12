@@ -1,0 +1,85 @@
+{
+  "all_rows": 73619,
+  "complete_items": {
+    "n": 64182,
+    "mean": "7.8545",
+    "sd": "1.6355"
+  },
+  "completed_prompts": {
+    "n": 63603,
+    "mean": "7.8565",
+    "sd": "1.6346",
+    "couples": 280
+  },
+  "person_means": {
+    "n": 557,
+    "mean": "7.8162",
+    "sd": "1.1497"
+  },
+  "time_of_day": {
+    "Morning": {
+      "n": 12343,
+      "mean": "7.8420",
+      "sd": "1.6039"
+    },
+    "Day": {
+      "n": 37746,
+      "mean": "7.8746",
+      "sd": "1.5974"
+    },
+    "Evening": {
+      "n": 13514,
+      "mean": "7.8195",
+      "sd": "1.7596"
+    }
+  },
+  "weeks": [
+    {
+      "n": 16811,
+      "mean": "7.8104",
+      "sd": "1.6259"
+    },
+    {
+      "n": 15842,
+      "mean": "7.8170",
+      "sd": "1.6665"
+    },
+    {
+      "n": 15597,
+      "mean": "7.9142",
+      "sd": "1.6280"
+    },
+    {
+      "n": 15353,
+      "mean": "7.8893",
+      "sd": "1.6151"
+    }
+  ],
+  "matched": {
+    "couples": 277,
+    "occasions": 28747,
+    "pooled": {
+      "other": "0.5342"
+    },
+    "within_person": {
+      "other": "0.4318"
+    }
+  },
+  "behavior_ratings": {
+    "observations": 53620,
+    "people": 556,
+    "pooled": {
+      "own": "0.6596",
+      "partner": "0.7582"
+    },
+    "within_person": {
+      "own": "0.5122",
+      "partner": "0.6500"
+    }
+  },
+  "retrospective": {
+    "people": 513,
+    "mean": "0.7251",
+    "median": "0.6941"
+  }
+}
