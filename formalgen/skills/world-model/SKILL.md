@@ -42,6 +42,8 @@ For project work pass `-C DIRECTORY` before the ID. Use `--write` only with an a
 
 Relay the answer concisely. Surface failures and skipped updates. Include the exact key in a memory-only correction if needed. Never repeat a project write to repair memory or silently substitute desktop history.
 
+For retrieval diagnostics, check `--events` locally. Read coverage counts repeated and missing query terms. Finish events compare earlier explicit demand with the next named live keys. A hit measures availability only. Keep the journal out of the worker prompt.
+
 ## Solver evidence
 
 Use `solvergen investigate PLAN` to compare proposed observations when the prior, likelihoods, conditional independence and costs are justified. Report the assumptions, expected bits per cost and any conflict. For a solver plan, `parameters.investigation` orders checks within stages. All required evidence still applies. With comparable costs, `--test-first CONTEXT A B --costs COST_A COST_B` prioritizes learning about support rates. Keep forecast scores separate from user judgments and permissions.
@@ -49,6 +51,10 @@ Use `solvergen investigate PLAN` to compare proposed observations when the prior
 For information theory, use `solvergen equations information/entropy --example` for a numerical example or `solvergen equations information/compression-bound --example` for a symbolic bound. Look up a record without `--example` for inputs, assumptions and sources. Keep finite-table calculations, Shannon deductions and Lean proofs distinct. Report the units and any optimization gap. Inconclusive deductions leave the claim open.
 
 For cross-domain models, list `solvergen phenomena`, then use `solvergen phenomena NAME --check`. Read the units, domain and transfer limits before supplying a complete `--input FILE`. Distinguish the requested prediction, fixed reference checks and observations. A numerical match alone cannot establish a real-world transfer. Use `--verify` only with a SolverGen claim plan.
+
+For paired growth or heat forecasts use `--discriminate SIGMA` with a justified noise scale in percentage points or W/m². Report the equal priors, midpoint threshold and assumed Gaussian noise. This is a retrospective comparison.
+
+Use `--generalize SIGMA` to check a model chosen by description length on separate years or temperature groups. Report held-out bit savings, including losses. With matched independent trials, `solvergen investigate PLAN` can compare first-test strategies using a separate validation measurement. Report the adaptive score against the fixed strategies. Never infer that a policy change proves a claim.
 
 For relationship research use `solvergen relationships --help` to select packaged observations or a local study. Use `solvergen relationships TOPIC --plan` for reusable claims. The dynamics entries `sampling`, `recall` and `communal-behavior` share one archive. Distinguish the descriptive reanalysis from published model estimates. Keep participant records local and out of worker requests. Treat aggregate comparisons as study-specific evidence and check that any saved summary is safe to retain.
 

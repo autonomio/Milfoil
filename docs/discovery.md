@@ -28,3 +28,33 @@ result = supervise(client, papers, goal, Path("results/mutation"))
 | `discovery.compare_outputs(values, pairs)` | Differences and ratios between selected outputs at fixed inputs |
 
 The [Discovery notebook](../Discovery.ipynb) holds the request cell and compares the two fiber states of the worked example.
+
+## Compare a fixed parent and mutation
+
+Use trusted static candidates with matching interfaces. Declare admissible
+points, units, noise scale and a prefix-free binary codebook before collecting
+outcomes. Codes identify fully specified candidates shared by both parties.
+Include the cost of any extra choices or fitted parameters in the codebook.
+
+```python
+from formalgen import discovery
+
+design = discovery.composition_design(
+    {"parent": parent, "mutant": mutant}, points, {"parent": .5, "mutant": .5},
+    readout="y", sigma=1, costs=costs, cost_unit="minutes",
+)
+comparison = discovery.compare_models(
+    design, calibration, holdout, unit="m", baseline="parent",
+    codes={"parent": "0", "mutant": "10"},
+)
+```
+
+Each point maps an ID to `inputs` and `parameters`. The two disjoint observation
+maps take point IDs to measured readouts. Keep whole related groups on one side
+of the split. Choose the codebook and predictions independently of holdout
+values. Negative savings mean the selected candidate did worse on the holdout.
+The result informs further testing. Source review and Lean still decide acceptance.
+
+Run `python -m benchmark.information_decisions` for a simulated transfer from
+omitted rewards to cooling. It compares two decay rules using normalized excess
+temperature. This checks a mathematical mapping under the declared assumptions.

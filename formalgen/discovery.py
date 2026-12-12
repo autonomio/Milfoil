@@ -1,5 +1,175 @@
 """Edit a mechanism diagram and check which parent maps and domains changed."""
 from copy import deepcopy
+from math import erfc, fsum, isfinite, sqrt
+
+from .inference import Investigation, distribution, score
+
+
+def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_unit):
+    """Design a binary measurement before seeing any observations. Assume additive Gaussian noise."""
+    prior = distribution(prior)
+    if (sum(p > 0 for p in prior.values()) < 2 or not isinstance(predictions, dict)
+            or not isinstance(costs, dict) or predictions.keys() != costs.keys()):
+        raise ValueError("Provide competing models and a cost for each measurement.")
+    if not all(isinstance(s, str) and s.strip() for s in (readout, unit)):
+        raise ValueError("Declare the common readout and unit.")
+    if type(sigma) not in (int, float) or not isfinite(sigma) or sigma <= 0:
+        raise ValueError("Use a positive finite standard deviation in the readout unit.")
+    thresholds, tests = {}, {}
+    for name, means in predictions.items():
+        if (not isinstance(means, dict) or means.keys() != prior.keys()
+                or not all(type(x) in (int, float) and isfinite(x) for x in means.values())):
+            raise ValueError("Supply a finite prediction from every model at every point.")
+        values = [x for model, x in means.items() if prior[model]]
+        threshold = thresholds[name] = min(values) / 2 + max(values) / 2
+        laws = {}
+        for model, value in means.items():
+            z = (threshold - value) / sigma / sqrt(2)
+            # Evaluate both tails directly. A rounded 1 minus a tiny probability would lose it.
+            laws[model] = dict(below=erfc(-z) / 2, at_or_above=erfc(z) / 2)
+            if not all(laws[model].values()):
+                raise ValueError("Measurement tail underflow. Review the unit and noise model.")
+        tests[name] = dict(cost=costs[name], likelihoods=laws)
+    study = Investigation(prior, tests, cost_unit)
+    measurement = dict(readout=readout, unit=unit, sigma=sigma, noise="additive Gaussian",
+                       predictions=deepcopy(predictions), thresholds=thresholds)
+    return dict(prior=study.prior, tests=study.tests, cost_unit=cost_unit, measurement=measurement)
+
+
+def composition_design(candidates, points, prior, *, readout, sigma, costs, cost_unit):
+    """Evaluate trusted static candidates on shared points, including a parent and its mutations."""
+    from .composition import digest, evaluate_path
+
+    if not isinstance(candidates, dict) or candidates.keys() != distribution(prior).keys():
+        raise ValueError("Each hypothesis must have a candidate.")
+    if not isinstance(points, dict) or not points:
+        raise ValueError("Supply nonempty design points.")
+    predictions = {name: {} for name in points}
+    interface = None
+    for model, candidate in candidates.items():
+        maps = {m["name"]: m for m in candidate["maps"]}
+        fields = {o["name"]: o["fields"] for o in candidate["objects"]}
+        inputs = fields[maps[candidate["path"][0]]["src"]]
+        outputs = fields[maps[candidate["path"][-1]]["dst"]]
+        parameters = {k: v["unit"] for k, v in candidate["params"].items()}
+        current = inputs, parameters, outputs.get(readout)
+        if readout not in outputs or (interface is not None and current != interface):
+            raise ValueError("Align input, parameter and readout names and units across candidates.")
+        interface = current
+        for name, point in points.items():
+            if (not isinstance(point, dict) or point.keys() != {"inputs", "parameters"} or
+                    not isinstance(point["inputs"], dict) or not isinstance(point["parameters"], dict) or
+                    point["inputs"].keys() != inputs.keys() or point["parameters"].keys() != parameters.keys() or
+                    not all(type(v) in (int, float) and isfinite(v) for v in [*point["inputs"].values(),
+                                                                              *point["parameters"].values()])):
+                raise ValueError("Supply the same complete design point for each candidate.")
+            predictions[name][model] = evaluate_path(candidate, point["parameters"], point["inputs"])[readout]
+    if interface is None:
+        raise ValueError("No candidates to compare.")
+    design = measurement_design(predictions, prior, readout=readout, unit=interface[2],
+                                sigma=sigma, costs=costs, cost_unit=cost_unit)
+    design["measurement"]["candidate_hashes"] = {name: digest(c) for name, c in candidates.items()}
+    design["points"] = deepcopy(points)
+    design["measurement"]["points_sha256"] = digest(points)
+    return design
+
+
+def measured_outcome(measurement, name, value):
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not isfinite(value):
+        raise ValueError("A measurement must be finite or missing.")
+    return "below" if value < measurement["thresholds"][name] else "at_or_above"
+
+
+def paired_design(observations, sigma):
+    """Construct a study from paired predictions without consulting outcomes."""
+    if "comparison" not in observations:
+        raise ValueError("This phenomenon has no paired predictions for discrimination.")
+    spec = observations["comparison"]
+    models = spec["models"]
+    rows = {str(r[spec["index"]]): r for r in observations["cases"]}
+    if len(rows) != len(observations["cases"]):
+        raise ValueError("Measurement identifiers must be unique.")
+    predictions = {k: {m: row[field] for m, field in models.items()} for k, row in rows.items()}
+    design = measurement_design(predictions, dict.fromkeys(models, 1 / len(models)),
+                                readout=spec["observed"], unit=spec["unit"], sigma=sigma,
+                                costs=dict.fromkeys(rows, 1), cost_unit="observation")
+    return design, rows
+
+
+def discriminate(observations, sigma):
+    """Choose one retrospective comparison before consulting its measured value."""
+    design, rows = paired_design(observations, sigma)
+    measurement = design.pop("measurement")
+    study = Investigation(**design)
+    ranking = study.rank()
+    result = dict(measurement=measurement, ranking=ranking, prior=study.prior, selected=None,
+                  scope="Retrospective single measurement with equal priors and assumed noise.")
+    if ranking[0]["expected_bits"] > 0:
+        selected = ranking[0]["test"]
+        value = rows[selected][measurement["readout"]]
+        outcome = measured_outcome(measurement, selected, value)
+        result.update(selected=selected, observed=value, update=study.observe(selected, outcome))
+    return result
+
+
+def compare_models(design, calibration, holdout, *, codes, baseline, unit):
+    """Two-part MDL over fixed candidates, followed by a separate score on unseen binary measurements."""
+    measurement = design["measurement"]
+    models = design["prior"]
+    if unit != measurement["unit"]:
+        raise ValueError("Observations must use the design unit.")
+    if (not isinstance(codes, dict) or codes.keys() != models.keys() or baseline not in models
+            or any(not isinstance(c, str) or not c or set(c) - set("01") for c in codes.values())
+            or any(codes[a].startswith(codes[b]) for a in codes for b in codes if a != b)):
+        raise ValueError("Specify a baseline and a prefix-free binary code for every candidate.")
+    if (not all(isinstance(part, dict) and part and part.keys() <= design["tests"].keys()
+                for part in (calibration, holdout)) or calibration.keys() & holdout.keys()):
+        raise ValueError("Use disjoint nonempty calibration and holdout sets from this design.")
+    if "points" in design:
+        from .composition import digest
+
+        points = design["points"]
+        if digest(points) != measurement["points_sha256"]:
+            raise ValueError("Recompute the experimental design for the revised points.")
+        if any(points[a] == points[b] for a in calibration for b in holdout):
+            raise ValueError("The same input cannot appear on both sides of the split.")
+
+    def losses(part):
+        losses = {m: [] for m in models}
+        for name, value in part.items():
+            outcome = measured_outcome(measurement, name, value)
+            if outcome is None:
+                raise ValueError("Use complete paired measurements to compare models.")
+            for m, law in design["tests"][name]["likelihoods"].items():
+                losses[m].append(score(law, outcome)["surprise_bits"])
+        return {m: fsum(bits) for m, bits in losses.items()}
+
+    fit = losses(calibration)
+    total = {m: len(codes[m]) + fit[m] for m in models}
+    # Freeze the choice before reading a single target value. Keep the baseline on a tie.
+    selected = min(models, key=lambda m: (total[m], m != baseline, m))
+    unseen = losses(holdout)
+    return dict(baseline=baseline, selected=selected, codes=codes, calibration=list(calibration),
+                holdout=list(holdout), calibration_bits=fit, total_bits=total, holdout_bits=unseen,
+                held_out_savings_bits=unseen[baseline] - unseen[selected],
+                improves_baseline=unseen[selected] < unseen[baseline], measurement=measurement,
+                scope="Fixed codebook and predictions. Scores cover the thresholded observations only.")
+
+
+def generalize(observations, sigma):
+    """Retrospective selection and validation on predeclared groups of paired predictions."""
+    design, rows = paired_design(observations, sigma)
+    split = observations["comparison"]["split"]
+    spec = observations["comparison"]
+    calibration, holdout = {}, {}
+    for name, row in rows.items():
+        part = holdout if row[split["field"]] >= split["from"] else calibration
+        part[name] = row[spec["observed"]]
+    codes = {name: str(i) for i, name in enumerate(spec["models"])}
+    return compare_models(design, calibration, holdout, codes=codes, baseline=spec["baseline"],
+                          unit=spec["unit"]) | dict(split=split)
 
 
 def compare_outputs(values, pairs):

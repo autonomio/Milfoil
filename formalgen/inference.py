@@ -151,8 +151,16 @@ class Investigation:
                     assumption="Test outcomes are independent conditional on the hypothesis.")
 
 
-def investigate(prior, tests, cost_unit, observations=()):
+def investigate(prior, tests, cost_unit, observations=(), *, policy=None):
     study = Investigation(prior, tests, cost_unit)
+    if policy is not None:
+        from .policy import replay
+
+        if observations:
+            raise ValueError("Use policy replay for the first decision of an independent study.")
+        if not isinstance(policy, dict):
+            raise ValueError("Supply validation likelihoods and matched episodes for policy replay.")
+        return study.report() | {"policy": replay(study, **policy)}
     if not isinstance(observations, (list, tuple)):
         raise ValueError("Provide an ordered list of observations.")
     for observation in observations:

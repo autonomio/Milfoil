@@ -74,6 +74,8 @@ List the models, run their built-in examples or supply a complete set of numeric
 ```sh
 solvergen phenomena
 solvergen phenomena heat --check
+solvergen phenomena growth --discriminate 2
+solvergen phenomena heat --discriminate 10
 echo '{"initial_K":320,"bath_K":300,"G":2,"C":20,"power_W":0,"time_s":10}' > body.json
 solvergen phenomena heat --input body.json
 solvergen phenomena --check
@@ -132,8 +134,11 @@ threads and the solver pilot below.
 
 Active state is capped at 8 KiB per chat. Standing rules always travel with the
 turn and share a 512-byte budget. Within the selected entities, explicit keys
-come first, followed by term coverage, field matches and recency. When full,
-the oldest facts go first, then tasks and decisions. If an update targets a
+come first. The selector favors new terms, exact fields and rare matches per
+byte. Recurring demand breaks relevance ties before recency. At capacity,
+facts go first, then tasks and decisions. Within a tier, eviction favors
+keeping frequently requested versions and their dependencies per byte.
+If an update targets a
 record outside the view, stderr names the skipped key. Include that exact key
 in a memory-only correction, for example `Set cedar.owner to Omar`. Never rerun
 a project edit to repair memory.
@@ -142,6 +147,16 @@ Run `python -m benchmark.chat_memory` from the checkout to reproduce the CI
 memory benchmark. It uses fixed worker replies across 12 scenarios, including
 similar project names and eviction pressure. It measures the selected records
 and committed state independently of the model's extraction accuracy.
+
+The journal reports repeated and omitted query terms under `read.coverage`.
+Each `finish.memory` predicts which live key a user might name from explicit
+requests in the preceding 64 completed turns, with one pseudocount per
+current version. It scores those predictions in bits against uniform and counts
+hits in the previous view. `omitted_mass` estimates the share of that demand
+outside the current view. `lost_key_bits` measures residual uncertainty about
+key identity when every omitted key yields the same miss. These are retrieval
+proxies. Merely showing a record
+earns no credit. Replacement, deletion and stale evidence retire a version.
 
 The SQLite journal grows separately in `~/.codex-world` (override with
 `CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,
@@ -298,6 +313,9 @@ The long test is more informative on its own. The short test yields more bits pe
 
 ```sh
 solvergen investigate examples/solvergen/investigation.json
+solvergen investigate examples/solvergen/adaptive-investigation.json
+solvergen phenomena growth --generalize 2
+solvergen phenomena heat --generalize 10
 solvergen examples/solvergen/information-routing.json
 codex-world lab --test-first engineering.fix direct alternative --costs 2 5
 python -m benchmark.information_decisions
@@ -329,6 +347,46 @@ For simulations, pass `design` to `simulation.test` or `simulation.loop`.
 Use the experiment plan plus a `points` object mapping each test ID to an
 admissible `parameters` and `inputs` pair. The highest-ranked informative point
 is fixed before simulation. A restart keeps the saved selection.
+
+For competing models use `discovery.composition_design(candidates, points, prior,
+readout="y", sigma=1, costs=costs, cost_unit="minutes")` with trusted static
+compositions sharing an interface. Pass the result as `design`. The binary
+measurement tests whether the common readout reaches the midpoint of the
+extreme active predictions, assuming additive Gaussian noise of standard
+deviation `sigma`. Only a mesh-stable readout with matching units updates the
+comparison. This leaves the numerical verdict and proof obligations unchanged.
+Rebuild the design when revising a candidate or point.
+
+`phenomena --discriminate` replays one such decision on paired forecasts with
+equal priors and costs. Noise in the examples is illustrative, in percentage
+points for growth and W/m² for heat. Ranking uses predictions alone. The
+selected measurement is then revealed for a retrospective update.
+
+`--generalize SIGMA` selects a fixed forecast using
+[two-part minimum description length](https://homepages.cwi.nl/~pdg/presentations/MDLtutorial.PDF#page=14).
+It adds the model code length to calibration log loss. The two predefined
+forecasts each cost one bit. It then scores the frozen choice against the
+baseline on 2014–15 for growth or all 140 °C and 160 °C groups for heat.
+The result measures threshold prediction under the stated assumptions.
+For mutations and transfers, use [custom codes and splits](docs/discovery.md).
+
+The [adaptive example](examples/solvergen/adaptive-investigation.json) compares
+three ways to pick a first test. Each earlier episode must be an independent
+repeat with the same prior, menu, likelihoods and costs. Record every outcome
+and a separate later validation measurement, conditionally independent given
+the hypothesis. Use a unique episode ID and positive validation probabilities.
+Use `null` for missing results. Incomplete episodes earn no credit.
+
+For each strategy the runtime compares validation log loss before and after
+only its chosen probe. It divides bits saved by probe cost, excluding the common
+cost of validation. Two complete episodes are required to depart from the
+default of expected bits per cost. A positive leader over the last `window`
+complete episodes can change the next choice. The report scores each decision
+using only earlier episodes and retains the original information ranking.
+Past trials never update the new subject's posterior. The simulation supervisor
+checks the selected point against its frozen decision before accepting a result.
+This replay needs matched trials. Selectively collected single-probe histories
+cannot support that comparison.
 
 The learning phenomenon scores the Bernoulli interpretation of each reward.
 Preference feedback records log loss from the saved forecast before applying

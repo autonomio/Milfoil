@@ -71,6 +71,9 @@ def observations():
         cases.append(dict(year=2010 + years, observed_pct=observed, predicted_pct=predicted,
                           linear_pct=linear, error_pp=predicted - observed, linear_error_pp=linear - observed))
     return dict(kind="comparison", source=ONS, locator="ONS Table 24, households with internet access in Great Britain",
+                comparison=dict(index="year", unit="percentage points", observed="observed_pct",
+                                baseline="linear", split={"field": "year", "from": 2014},
+                                models=dict(logistic="predicted_pct", linear="linear_pct")),
                 scope="Retrospective fit to 2006 and 2010 shares with a 100% ceiling. Linear trend uses the same years.",
                 rate_per_year=rate, mean_absolute_pp=mean(abs(c["error_pp"]) for c in cases),
                 linear_mean_absolute_pp=mean(abs(c["linear_error_pp"]) for c in cases), cases=cases)
