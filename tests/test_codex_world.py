@@ -54,6 +54,53 @@ class WorldTests(unittest.TestCase):
         self.turn('Based on saved state, what is the turn limit and where is the audit journal?')
         self.assertEqual(list(self.ask.call_args.args[1]), ['app.limit', 'app.storage'])
 
+    def test_memory_predictions_require_successful_explicit_requests_for_this_version(self):
+        self.turn('init', change('app.a', 'a'), change('app.b', 'b'), change('policy', 'rule', 'rule'))
+        self.turn('app.a app.a')
+        first = list(self.chat.events(0))[-1]['memory']
+        self.assertEqual(first['surprise_bits'], 1)
+        self.assertEqual(first['previous_hits'], 0)
+        self.assertEqual(first['lost_key_bits'], 0)
+        self.chat.read()
+        with self.assertRaises(RuntimeError), patch.object(world, 'ask', side_effect=RuntimeError):
+            self.chat.turn('app.b', 'test')
+        self.turn('app')
+        self.assertEqual(sum(self.chat.demand()[0].values()), 1)
+        self.turn('app.a', change('app.a', 'corrected'))
+        again = list(self.chat.events(0))[-1]['memory']
+        self.assertEqual(again['previous_hits'], 1)
+        self.assertAlmostEqual(again['surprise_bits'], .5849625)
+        self.turn('app.a')
+        self.assertEqual(list(self.chat.events(0))[-1]['memory']['surprise_bits'], 1)
+        for _ in range(64):
+            self.turn('app')
+        self.assertFalse(self.chat.demand()[0])
+
+    def test_coverage_under_pressure(self):
+        self.turn('init', change('app.a', 'deadline ' + 'x' * 340),
+                  *(change(f'app.item{i}', 'review ' + 'x' * 345) for i in range(4)))
+        self.turn('app review deadline')
+        self.assertIn('app.a', self.ask.call_args.args[1])
+        read, finish = list(self.chat.events(0))[-2:]
+        self.assertEqual(read['coverage'], dict(covered_terms=3, omitted_terms=0, repeated_terms=1))
+        self.assertAlmostEqual(finish['memory']['omitted_mass'], .6)
+        self.assertAlmostEqual(finish['memory']['lost_key_bits'], .95097750)
+        self.turn('app.item0')
+        self.turn('app')
+        self.assertIn('app.item0', self.ask.call_args.args[1])
+        self.turn('app.a')
+        self.assertIn('app.a', self.ask.call_args.args[1])
+
+    def test_demand_preserves_upstream_facts_until_invalidated(self):
+        self.turn('init', change('app.parent', 'fact'),
+                  dict(change('app.child', 'derived'), depends_on=['app.parent']))
+        self.turn('app.child')
+        for i in range(25):
+            self.turn('app', change(f'app.item{i}', 'x' * 370))
+        self.assertTrue({'app.parent', 'app.child'} <= self.chat.snapshot().keys())
+        self.turn('app.parent', change('app.parent', 'new'))
+        self.assertNotIn('app.child', self.chat.snapshot())
+
     def test_owner_correction_and_removal_under_pressure(self):
         self.turn('init', change('cedar.owner', 'Nika'), change('birch.owner', 'Lee'),
                   change('publish.rule', 'Ask first', 'rule'),

@@ -67,7 +67,29 @@ def benchmark():
                     peak = max(e.get(field, 0) for e in events)
                     peaks[field] = max(peaks[field], peak)
                     check(field, peak <= cap)
-    return dict(checks=checks, peaks=peaks, failures=failures)
+    # All keys tie on the entity-only prompt. The previous selector took newest first.
+    # Fix the subsequent requests in advance, including a change of interest.
+    hits = Counter(previous=0, adaptive=0)
+    savings = 0.
+    with closing(sqlite3.connect(':memory:')) as db:
+        chat = world.Chat(db)
+        turn('init', *(change(f'lab.item{i}', 'x' * 360) for i in range(6)))
+        for index in (0, 0, 0, 0, 1, 1, 1, 1, 5, 5, 5, 5):
+            baseline = {}
+            for key, row in reversed(list(chat.snapshot().items())):
+                baseline[key] = dict(kind=row['kind'], value=row['value'])
+                if world.size(baseline) > world.VIEW_BYTES:
+                    del baseline[key]
+            view = turn('lab')
+            query = f'lab.item{index}'
+            turn(query)
+            metrics = list(chat.events(0))[-1]['memory']
+            hits['previous'] += query in baseline
+            hits['adaptive'] += metrics['previous_hits']
+            savings += metrics['uniform_bits'] - metrics['surprise_bits']
+            check('held_out_key', (query in view) == metrics['previous_hits'] and world.size(view) <= 1024)
+        check('prediction', hits['adaptive'] > hits['previous'] and savings > 0)
+    return dict(checks=checks, peaks=peaks, next_key_hits=hits, bits_saved_vs_uniform=savings, failures=failures)
 
 
 if __name__ == '__main__':

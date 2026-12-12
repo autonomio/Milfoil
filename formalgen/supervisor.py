@@ -13,7 +13,7 @@ from formalgen.composition import MODEL, ROOT, ask, case_path, digest, result_re
 from formalgen.codex_client import backend_name, client_options
 from formalgen.papers import paper_paths
 from formalgen import verification  # loaded before any edit, so acceptance uses the original checks
-from formalgen.simulation import judge
+from formalgen.simulation import design_point, judge
 
 EDITABLE = {'formalgen/composition.py', 'formalgen/prompts.py', 'formalgen/diagram.py', 'formalgen/simulation.py'}
 FIXED = {'audit_errors', 'audit_passed', 'evidence_errors', 'align_reviewed_provenance',
@@ -185,11 +185,29 @@ def supervise(api, papers, goal, study, llm_model=MODEL, max_actions=40):
 def supervise_test(api, candidate, output, llm_model=MODEL, max_actions=20, **options):
     """Run the simulation test under supervision. The plan, its criteria, and a completed result stay as they are."""
     output = Path(output).resolve()
+    design = options.get('design') or {}
+    saved = load(output/'input.json') or {}
+    previous = saved.get('design') or {}
+    adaptive = 'policy' in design or 'policy' in previous
+    if adaptive:
+        if saved and (digest(previous) != digest(design) or digest(saved['candidate']) != digest(candidate)):
+            raise ValueError('Start a new test folder when the adaptive design or candidate changes.')
+        if options.get('point') is not None:
+            raise ValueError('Specify a fixed point or an experimental design.')
+        # Decide in the supervisor before the editable child workflow starts.
+        point, selection = design_point(**design)
     save(output/'input.json', dict(candidate=candidate, output=str(output), llm_model=llm_model, **options))
     actions = load(output/'supervisor/actions.json') or []
     while True:
         process = start_test(output, api)
         report = load(output/'report.json') if process['returncode'] == 0 else None
+        if adaptive and report:
+            plan = load(output/'plan.json')
+            actual = report.get('investigation', {})
+            if (not plan or any(plan.get(k) != v for k, v in point.items())
+                    or any(actual.get(k) != selection[k] for k in ('selected', 'design_sha256', 'policy'))
+                    or report.get('model_sha256') != digest(candidate)):
+                raise ValueError('Simulation differs from the frozen adaptive decision.')
         if report and report['status'] in ('passed', 'numerical_mismatch'):
             rows = judge(load(output/'plan.json'), load(output/'expected.json'), [m['readouts'] for m in report['meshes']])
             assert all(row['passed'] for row in rows.values()) == (report['status'] == 'passed'), 'Verdict differs from the saved criteria'

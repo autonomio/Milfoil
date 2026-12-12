@@ -71,9 +71,15 @@ class CanonTests(TestCase):
                 run(slug, **change)
         with self.assertRaises(ValueError):
             run(1, capacity=10**400)
-        for args in [["00"], ["57"], ["--canon", "02"], ["--canon", "--check"]]:
+        for args in [["00"], ["57"], ["--canon", "02"], ["--canon", "--check"],
+                     ["--canon", "--discriminate", "2"], ["--canon", "--generalize", "10"]]:
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 main(["phenomena", *args])
+
+    def test_numbered_models_retain_evidence_options(self):
+        self.assertIn("information", report("49"))
+        self.assertEqual(report("40", discriminate=2)["discrimination"]["selected"], "2015")
+        self.assertTrue(report("02", generalize=10)["generalization"]["improves_baseline"])
 
     def test_failed_checks_set_exit_status(self):
         with patch.object(model(1), "checks", return_value=[{"passed": False}]):

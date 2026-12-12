@@ -44,6 +44,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           solvergen investigate "$GITHUB_WORKSPACE/examples/solvergen/investigation.json" > design.json
+          solvergen investigate "$GITHUB_WORKSPACE/examples/solvergen/adaptive-investigation.json" > adaptive.json
           solvergen "$GITHUB_WORKSPACE/examples/solvergen/information-routing.json" > routed.json
           solvergen equations information/rate-distortion --example > rate.json
           solvergen "$GITHUB_WORKSPACE/examples/solvergen/information.json" > bounds.json
@@ -54,6 +55,8 @@ jobs:
 
           rate = json.loads(Path("rate.json").read_text())["calculation"]
           assert json.loads(Path("design.json").read_text())["ranking"][0]["test"] == "short"
+          policy = json.loads(Path("adaptive.json").read_text())["policy"]
+          assert policy["next_test"] == "precise" and policy["adaptive"]["saved_bits"] > 0
           routed = json.loads(Path("routed.json").read_text())["profiles"]["mathematical_possibility"][0]
           assert [e["solver"] for e in routed["evidence"]] == ["z3", "interval"]
           assert [r["test"] for r in routed["investigation"]["history"]] == ["interval", "z3"]
@@ -68,6 +71,8 @@ jobs:
           solvergen phenomena --canon > canon.json
           solvergen phenomena 01 --check > balance.json
           solvergen phenomena --check > phenomena.json
+          solvergen phenomena growth --discriminate 2 > discrimination.json
+          solvergen phenomena heat --generalize 10 > generalization.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -79,9 +84,13 @@ jobs:
           assert {r["family"]["number"] for r in reports} == {f"{i:02}" for i in range(1, 57)}
           assert {r["id"]: r["family"] for r in reports} == canon["families"]
           assert json.loads(Path("balance.json").read_text())["id"] == "balance"
+          comparison = json.loads(Path("discrimination.json").read_text())["discrimination"]
+          assert comparison["selected"] == "2015" and comparison["update"]["posterior"]["logistic"] > .9
           assert all(r["reference_checks"] for r in reports)
           heat = next(r for r in reports if r["id"] == "heat")
           assert len(heat["observations"]["cases"]) == 15
+          held_out = json.loads(Path("generalization.json").read_text())["generalization"]
+          assert held_out["selected"] == "variable" and held_out["improves_baseline"]
           PY
       - name: Check installed relationship references outside the checkout
         working-directory: ${{ runner.temp }}
