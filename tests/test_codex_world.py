@@ -1,0 +1,154 @@
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+from contextlib import redirect_stdout, redirect_stderr
+
+import codex_world as world
+
+
+def change(key, value, kind='fact'):
+    return dict(key=key, kind=kind, value=value)
+
+
+def result(*changes):
+    return 'thread', {'answer': 'OK', 'changes': list(changes)}
+
+
+class WorldTests(unittest.TestCase):
+    def setUp(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        self.chat = world.Chat(db)
+        self.stderr = io.StringIO()
+        self.enterContext(redirect_stderr(self.stderr))
+        self.ask = self.enterContext(patch.object(world, 'ask'))
+
+    def turn(self, message, *changes):
+        self.ask.return_value = result(*changes)
+        self.assertEqual(self.chat.turn(message, 'test'), 'OK')
+
+    def test_scoped_retrieval_correction_and_removal(self):
+        self.turn('start', change('cedar.owner', 'Nika'), change('birch.owner', 'Lee'),
+                  change('publish.rule', 'Ask first', 'rule'), change('cedar.todo', 'Draft', 'task'))
+        self.turn('Change Cedar owner', change('cedar.owner', 'Omar'), change('cedar.todo', '', 'task'))
+        self.turn('Omar')
+        self.assertEqual(list(self.ask.call_args.args[1]), ['cedar.owner', 'publish.rule'])
+        self.assertEqual(self.ask.call_args.args[1]['cedar.owner']['value'], 'Omar')
+        events = list(self.chat.events(0))
+        self.assertEqual(events[6]['versions'], {'cedar.owner': 2, 'publish.rule': 4, 'cedar.todo': 5})
+        self.assertEqual((events[7]['read'], events[7]['replaces']), (7, 2))
+        self.assertEqual((events[8]['event'], events[8]['replaces']), ('delete', 5))
+        self.assertEqual(events[10]['versions'], {'cedar.owner': 8, 'publish.rule': 4})
+        self.assertEqual(list(self.chat.events(10)), events[10:])
+
+    def test_matching_values_compete_with_generic_key_matches(self):
+        self.turn('init', change('app.state', 'state ' * 60), change('app.storage', 'audit journal ' + 'x' * 340),
+                  change('app.limit', 'per turn ' + 'y' * 340))
+        self.turn('Based on saved state, what is the turn limit and where is the audit journal?')
+        self.assertEqual(list(self.ask.call_args.args[1]), ['app.limit', 'app.storage'])
+
+    def test_budget_and_pinned_rules_under_pressure(self):
+        self.turn('init', change('policy', 'a' * 380, 'rule'), change('extra', 'b' * 180, 'rule'),
+                  change('bad', 'ä' * 201))
+        for i in range(120):
+            self.turn('continue', change(f'item{i}.note', 'ä' * 170))
+        events = list(self.chat.events(0))
+        self.assertEqual(sum(e['event'] == 'reject' for e in events), 2)
+        self.assertTrue(any(e['event'] == 'evict' for e in events))
+        self.assertIn('Memory update skipped', self.stderr.getvalue())
+        for event in events:
+            if event['event'] == 'read' and event['id'] > 1:
+                self.assertIn('policy', event['versions'])
+                self.assertLessEqual(event['view_bytes'], 1024)
+            if event['event'] == 'finish':
+                self.assertLessEqual(event['world_bytes'], 8192)
+        records = self.chat.snapshot()
+        self.assertNotIn('item0.note', records)
+        self.assertIn('item119.note', records)
+        self.assertEqual(set(world.select(records, 'item115')), {'policy', 'item115.note'})
+
+    def test_cannot_overwrite_unseen_or_duplicate_keys(self):
+        self.turn('start', change('cedar.a', 'first'), change('birch.b', 'second'))
+        self.turn('Cedar', change('birch.b', ''), change('cedar.a', 'new'), change('cedar.a', 'again'))
+        self.assertEqual(self.chat.snapshot()['birch.b']['value'], 'second')
+        self.assertEqual(self.chat.snapshot()['cedar.a']['value'], 'new')
+        self.assertEqual([e['reason'] for e in self.chat.events(0) if e['event'] == 'reject'],
+                         ['record outside this turn', 'duplicate change'])
+
+    def test_stale_reply_and_failed_updates_are_audited(self):
+        def concurrent(*args):
+            self.ask.side_effect = None
+            self.turn('concurrent', change('owner', 'new'))
+            return result(change('owner', 'stale'))
+
+        self.ask.side_effect = concurrent
+        with self.assertRaisesRegex(RuntimeError, 'Another turn'):
+            self.chat.turn('initial', 'test')
+        self.ask.return_value = result(change('owner', 'partial'), {})
+        with self.assertRaises(KeyError):
+            self.chat.turn('malformed', 'test')
+        self.ask.side_effect = RuntimeError('secret')
+        with self.assertRaises(RuntimeError):
+            self.chat.turn('secret', 'test')
+        self.assertEqual(self.chat.snapshot()['owner']['value'], 'new')
+        events = list(self.chat.events(0))
+        self.assertEqual(sum(e['event'] == 'failed' for e in events), 3)
+        self.assertNotIn('secret', str(events))
+        self.assertNotIn('partial', str(events))
+
+    def test_cli_separate_chats_restart_and_journal(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, CODEX_WORLD_HOME=home):
+            self.ask.side_effect = [result(change('name', 'Nika')), result(), result()]
+            output = io.StringIO()
+            with redirect_stdout(output):
+                world.main(['first', 'Remember Nika'])
+                world.main(['second', 'Who?'])
+                world.main(['first', 'Who?'])
+                world.main(['first', '--state'])
+                world.main(['first', '--events', '--after', '5'])
+            self.assertEqual(self.ask.call_args_list[1].args[1], {})
+            self.assertEqual(self.ask.call_args_list[2].args[1]['name']['value'], 'Nika')
+            state, event = map(json.loads, output.getvalue().splitlines()[-2:])
+            self.assertEqual(state['name']['value'], 'Nika')
+            self.assertEqual((event['chat'], event['purpose'], event['versions']),
+                             ('first', 'inspect', {'name': 2}))
+            for args in [['../other'], ['test', '--write']]:
+                with self.assertRaises(SystemExit):
+                    world.main(args)
+
+    def test_piped_lines_are_independent_turns(self):
+        self.ask.side_effect = [result(change('name', 'Nika')), result()]
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, CODEX_WORLD_HOME=home):
+            with patch('sys.stdin', io.StringIO('First scratch text\n\nWho?\n')), redirect_stdout(io.StringIO()):
+                world.main(['chat'])
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual(self.ask.call_args.args[:2], ('Who?', {'name': {'kind': 'fact', 'value': 'Nika'}}))
+
+
+class ProcessTests(unittest.TestCase):
+    @patch.object(world.subprocess, 'run')
+    def test_each_message_starts_an_ephemeral_process(self, run):
+        folders = []
+
+        def fake(cmd, **kwargs):
+            folder = Path(kwargs['cwd'])
+            folders.append(folder)
+            self.assertIn('--ephemeral', cmd)
+            self.assertNotIn('resume', cmd)
+            self.assertIn('memories', cmd)
+            self.assertIn('shell_tool', cmd)
+            self.assertIn('read-only', cmd)
+            self.assertTrue(kwargs['input'].endswith('{"memory":{},"user_request":"message"}'))
+            Path(cmd[cmd.index('--output-last-message') + 1]).write_text(json.dumps(result()[1]))
+            return world.subprocess.CompletedProcess(cmd, 0, '{"type":"thread.started","thread_id":"new"}')
+
+        run.side_effect = fake
+        for _ in range(2):
+            self.assertEqual(world.ask('message', {}, 'test', None, False)[0], 'new')
+        self.assertNotEqual(*folders)
+        self.assertFalse(any(folder.exists() for folder in folders))
