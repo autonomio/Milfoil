@@ -46,6 +46,8 @@ For relationship research use `solvergen relationships --help` to select package
 
 Use the installed `solvergen` for equation checks. To retain a specific check from a trusted SolverGen plan, run `codex-world "$CODEX_THREAD_ID" --verify PLAN --claim ID --key entity.field` in the desktop session. This runs the selected claim without starting a worker. It records the binding and solver outputs in the journal. Keep sensitive inputs out of plans. When asked for evidence, inspect `--receipt NUMBER` in the same chat. Report the individual statuses and relevant assumptions. Recheck changed inputs before relying on old evidence.
 
+Keep separate alternatives in distinct plan files or use distinct claim IDs. When a conclusion depends on a remembered result, have the worker include its exact key in `depends_on`. Changed inputs invalidate linked conclusions on access. Inspect with `--state`. Turns and `--choose --checks` refresh selected stale numerical claims. A `--preview` rejects stale checks without refreshing them. For a missing source, changed stages, Lean, CalculiX or a legacy receipt, check the trusted source and run `--verify` explicitly before relying on the result. Compare again if an earlier decision is stale.
+
 ## Inspect
 
 Use the same ID with `--state` or `--events` (optionally `--after ID`) in place of the message. The runtime manages up to 8 KiB of active state and sends at most 1 KiB of it per turn. The local SQLite journal retains old admissions even when a value changes. Keep secrets out of durable memory. Stopping the mode leaves the saved world intact.

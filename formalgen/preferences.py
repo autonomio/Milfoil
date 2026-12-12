@@ -155,7 +155,7 @@ class Preferences:
         validate_names(topic, arm)
         if not seq:
             raise ValueError(f'{key} needs a current solver receipt')
-        result = self.chat.receipt(seq)['result']
+        result = self.chat.receipt(seq, current=True)['result']
         statuses = {row['status'] for row in result['evidence']}
         reward = 0 if 'counterexample' in statuses else 1 if statuses == {'supported'} else None
         if record and reward is not None:
@@ -185,6 +185,8 @@ class Preferences:
         old = tuple(sorted((a, b)))
         scoped = context if when in (None, 'default') else f'{context}@{when}'
         pair = (scoped, *old)
+        if checks and not preview:
+            self.chat.refresh(checks)
         with self.db:
             self.db.execute('BEGIN' if preview else 'BEGIN IMMEDIATE')
             scopes = self.scopes(context, *old)
@@ -228,7 +230,7 @@ class Preferences:
         for check in decision['checks'].values():
             if records.get(check['key'], {}).get('receipt') != check['receipt']:
                 raise ValueError('Solver evidence changed. Compare again.')
-            self.chat.receipt(check['receipt'])
+            self.chat.receipt(check['receipt'], current=True)
         return row[:3], decision
 
     def feedback(self, token, choice, source):

@@ -37,7 +37,7 @@ class PreferenceTests(unittest.TestCase):
     def verify(self, policy, key, upper):
         spec = dict(id='range', statement='Check x', stages=[dict(solvers=['interval'])],
                     parameters={'interval': dict(box={'x': [1, 3]}, expression='x', target=[1, upper])})
-        path = self.root / 'plan.json'
+        path = self.root / f'{key}.json'
         path.write_text(json.dumps({'claims': [spec]}))
         return policy.chat.verify(path, 'range', key)
 
@@ -247,6 +247,20 @@ class PreferenceTests(unittest.TestCase):
         recorded.pop('id')
         self.assertEqual(preview, recorded)
 
+    def test_preview_rejects_stale_evidence_without_refreshing(self):
+        p = self.policy()
+        self.verify(p, 'a', 2)
+        self.verify(p, 'b', 3)
+        path = self.root / 'b.json'
+        plan = json.loads(path.read_text())
+        plan['claims'][0]['parameters']['interval']['target'][1] = 2
+        path.write_text(json.dumps(plan))
+        before = p.db.total_changes
+        with self.assertRaisesRegex(ValueError, 'evidence changed'):
+            p.choose(*PAIR, checks=['a', 'b'], preview=True)
+        self.assertEqual(p.db.total_changes, before)
+        self.assertEqual(p.choose(*PAIR, checks=['a', 'b'])['reason'], 'blocked')
+
     def test_rejects_repeated_or_malformed_labels(self):
         policy = self.policy()
         decision = policy.choose(*PAIR)
@@ -300,9 +314,8 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(p.choose(*PAIR, checks=['a', 'b'])['choice'], 'local')
 
     def test_objective_exploration_deduplication_and_abstention(self):
-        plan = self.root / 'plan.json'
-
         def trial(arm, claim, params):
+            plan = self.root / f'{arm}.json'
             spec = dict(id=claim, statement=claim, stages=[dict(solvers=['interval'])],
                         parameters={'interval': params})
             plan.write_text(json.dumps({'claims': [spec]}))
