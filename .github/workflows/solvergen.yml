@@ -34,6 +34,8 @@ jobs:
           command -v ccx
           command -v lake
           python -m unittest discover -s tests -v
+      - name: Replay bounded chat memory under pressure
+        run: python -m benchmark.chat_memory
       - name: Verify the CoolProp water reference values
         run: |
           solvergen examples/equations/coolprop-water.json > "$RUNNER_TEMP/coolprop.json"

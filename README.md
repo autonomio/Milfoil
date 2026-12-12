@@ -114,6 +114,11 @@ record outside the view, stderr names the skipped key. Include that exact key
 in a memory-only correction, for example `Set cedar.owner to Omar`. Never rerun
 a project edit to repair memory.
 
+Run `python -m benchmark.chat_memory` from the checkout to reproduce the CI
+memory benchmark. It uses fixed worker replies across 12 scenarios, including
+similar project names and eviction pressure. It measures the selected records
+and committed state independently of the model's extraction accuracy.
+
 The SQLite journal grows separately in `~/.codex-world` (override with
 `CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,
 deletions, evictions, rejections and turn outcomes. It retains past values even
