@@ -79,11 +79,11 @@ class LegacySolverTests(unittest.TestCase):
     def test_fake_lean_process_requires_named_theorem_receipt(self):
         def fake_lean(command, **_):
             source = Path(command[-1]).read_text()
-            self.assertIn("exact _root_.Fixture.checked", source)
+            self.assertIn('getConstInfo "Fixture.checked".toName', source)
+            self.assertIn('Parser.runParserCategory (← getEnv) `term "True"', source)
             self.assertIn("#print axioms Fixture.checked", source)
-            binding = "'formalgen_claim_binding' does not depend on any axioms"
             target = "'Fixture.checked' does not depend on any axioms"
-            return CompletedProcess(command, 0, target + "\n" + binding, "")
+            return CompletedProcess(command, 0, target + "\n", "")
 
         with patch("shutil.which", return_value="/test/lake"), patch("subprocess.run", side_effect=fake_lean):
             result = lean(_lean_claim(self.directory))
@@ -92,10 +92,7 @@ class LegacySolverTests(unittest.TestCase):
         self.assertEqual(result.details["certificate_sha256"], digest(_LEAN_SOURCE))
 
     def test_fake_lean_process_rejects_transitive_axiom(self):
-        stdout = "\n".join(
-            f"'{name}' depends on axioms: [exampleAxiom]"
-            for name in ("Fixture.checked", "formalgen_claim_binding")
-        )
+        stdout = "'Fixture.checked' depends on axioms: [exampleAxiom]"
         with patch("shutil.which", return_value="/test/lake"), patch(
             "subprocess.run", return_value=CompletedProcess([], 0, stdout, "")
         ):
@@ -121,9 +118,11 @@ class LegacySolverTests(unittest.TestCase):
             proved = lean(_lean_claim(self.directory))
             different_proposition = lean(_lean_claim(self.directory, proposition="False"))
             different_theorem = lean(_lean_claim(self.directory, theorem="True.intro"))
+            trailing_command = lean(_lean_claim(self.directory, proposition="True\n#check True"))
         self.assertEqual(proved.status, "supported", proved.details)
         self.assertEqual(different_proposition.status, "inconclusive", different_proposition.details)
         self.assertEqual(different_theorem.status, "inconclusive", different_theorem.details)
+        self.assertEqual(trailing_command.status, "inconclusive", trailing_command.details)
 
     def test_fake_calculix_process_reports_only_simulation_evidence(self):
         executable = self.directory / "ccx"

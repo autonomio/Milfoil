@@ -7,13 +7,11 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
-from textwrap import indent
 
 from .solver_evidence import Claim, Evidence
 
 
 _LEAN_NAME = re.compile(r"[^\W\d][\w']*(?:\.[^\W\d][\w']*)*")
-_BINDING = "formalgen_claim_binding"
 _LEAN_LIMITS = (
     "The proof covers the supplied Lean proposition and its formal assumptions.",
     "The caller supplies the correspondence between the claim and the Lean proposition.",
@@ -37,7 +35,7 @@ def lean(claim: Claim) -> Evidence:
         return evidence("skipped", reason="No Lean certificate binding supplied")
     if not all(isinstance(value, str) and value.strip() for value in (path, theorem, proposition)):
         return evidence("error", reason="Supply lean_certificate, lean_theorem, and lean_proposition strings")
-    if Path(path).suffix != ".lean" or not _LEAN_NAME.fullmatch(theorem) or theorem == _BINDING:
+    if Path(path).suffix != ".lean" or not _LEAN_NAME.fullmatch(theorem):
         return evidence("error", reason="Supply a .lean file and an exact qualified theorem name")
     standalone = claim.parameters.get("lean_standalone", False)
     if not isinstance(standalone, bool):
@@ -51,13 +49,27 @@ def lean(claim: Claim) -> Evidence:
 
     try:
         source = Path(path).read_bytes()
-        binding = (
-            f"\n\ntheorem {_BINDING} : (\n{indent(proposition, '  ')}\n) := by\n"
-            f"  exact _root_.{theorem}\n"
-        )
+        # Parse one complete term in Lean. Keep both inputs out of command syntax.
+        statement = json.dumps(proposition, ensure_ascii=False)
+        name = json.dumps(theorem, ensure_ascii=False)
+        binding = f"""
+
+open Lean in
+run_cmd do
+  let syntaxValue ← ofExcept (Parser.runParserCategory (← getEnv) `term {statement})
+  Elab.Command.liftTermElabM do
+    let claimed ← Elab.Term.elabType syntaxValue
+    Elab.Term.synthesizeSyntheticMVarsNoPostponing
+    let claimed ← instantiateMVars claimed
+    if claimed.hasMVar then
+      throwError "Unresolved metavariables in proposition"
+    let actual := (← getConstInfo {name}.toName).type
+    unless ← Meta.isDefEq claimed actual do
+      throwError "The selected theorem does not match the proposition"
+"""
         with tempfile.TemporaryDirectory(prefix="formalgen-lean-") as directory:
             candidate = Path(directory) / "bound.lean"
-            candidate.write_text(source.decode("utf-8") + binding, encoding="utf-8")
+            candidate.write_text("import Lean\n" + source.decode("utf-8") + binding, encoding="utf-8")
             audit = audit_certificate(candidate, directory, standalone=standalone)
     except FileNotFoundError as error:
         if error.filename == executable:
@@ -68,16 +80,14 @@ def lean(claim: Claim) -> Evidence:
     except (OSError, ValueError) as error:
         return evidence("error", reason=f"Lean certificate audit failed ({type(error).__name__})")
 
-    axioms = {name: audit["axioms"].get(name) for name in (theorem, _BINDING)}
+    dependencies = audit["axioms"].get(theorem)
     details = dict(
-        theorem=theorem, proposition=proposition, axioms=axioms,
+        theorem=theorem, proposition=proposition, axioms={theorem: dependencies},
         certificate_sha256=hashlib.sha256(source).hexdigest(),
         audited_source_sha256=audit["source_sha256"], returncode=audit["returncode"],
     )
-    if audit["passed"] and all(
-        name in audit["theorems"] and dependencies is not None and set(dependencies) <= ALLOWED_AXIOMS
-        for name, dependencies in axioms.items()
-    ):
+    if (audit["passed"] and theorem in audit["theorems"]
+            and dependencies is not None and set(dependencies) <= ALLOWED_AXIOMS):
         return evidence("supported", **details)
     compiler_output = (audit["stdout"] + audit["stderr"]).lower()
     missing_dependencies = any(marker in compiler_output for marker in (
