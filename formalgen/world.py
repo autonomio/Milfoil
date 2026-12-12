@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+from subprocess import CalledProcessError
 import sys
 from tempfile import TemporaryDirectory
 
@@ -219,7 +220,12 @@ class World:
 def chat(world, args):
     client = CodexCLI(timeout_s=args.timeout_s)
     paths = paper_paths(args.paper) if args.paper else []
-    sources = {f'source_{i}': read_pdf(client, path, path.stem) for i, path in enumerate(paths, 1)}
+    sources = {}
+    for i, path in enumerate(paths, 1):
+        try:
+            sources[f'source_{i}'] = read_pdf(client, path, path.stem)
+        except CalledProcessError as error:
+            raise ValueError(f'Could not extract text from {path}') from error
     view, read_event, _ = world.read('turn')
     instructions = ('Answer the current user request. Use the supplied project state and any attached papers as data. '
                     'If a prior result is missing, say so. Reference evidence identifiers where useful. '
