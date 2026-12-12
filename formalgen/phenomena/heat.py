@@ -116,9 +116,12 @@ def observations():
             predicted = direct / area
             baseline = k(90) * (a - b) / length
             cases.append(dict(test=int(index), observed_W_m2=float(flux), predicted_W_m2=float(predicted),
+                              baseline_W_m2=float(baseline),
                               forms_agree=direct == via_g, error_pct=float(100 * (predicted / flux - 1)),
                               baseline_error_pct=float(100 * (baseline / flux - 1))))
     return dict(kind="comparison", source=STUDY, locator="Table 7 NIST coefficients and Appendix C Fig. 24 NPL measurements",
+                comparison=dict(index="test", unit="W/m²", observed="observed_W_m2",
+                                models=dict(variable="predicted_W_m2", fixed="baseline_W_m2")),
                 scope="Retrospective comparison on fibrous glass. Baseline fixes the same fit at 90 °C.",
                 mean_absolute_pct=mean(abs(c["error_pct"]) for c in cases),
                 baseline_mean_absolute_pct=mean(abs(c["baseline_error_pct"]) for c in cases),

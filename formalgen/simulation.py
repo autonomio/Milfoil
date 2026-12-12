@@ -15,7 +15,7 @@ import sys
 import sympy as sp
 
 from formalgen import composition as c
-from formalgen.inference import investigate
+from formalgen.inference import Investigation, investigate
 
 PLAN = """Plan a numerical test of the accepted mechanism model. State the question the test answers.
 Choose one simulator from the available list. Follow the supplied question and suggestions when they are
@@ -57,7 +57,7 @@ def judge(plan, expected, readouts):
     return rows
 
 
-def design_point(points, **study):
+def design_point(points, measurement=None, **study):
     """Choose one supplied design point using predictions available before simulation."""
     if not isinstance(points, dict) or points.keys() != study["tests"].keys():
         raise ValueError("Supply a design point for each test.")
@@ -69,7 +69,30 @@ def design_point(points, **study):
     if not report["ranking"] or report["ranking"][0]["expected_bits"] <= 0:
         raise ValueError("No informative unobserved design point.")
     selected = report["ranking"][0]["test"]
-    return points[selected], dict(report, selected=selected, design_sha256=c.digest(dict(study, points=points)))
+    if measurement is not None:
+        if measurement.get("points_sha256", c.digest(points)) != c.digest(points):
+            raise ValueError("Recompute the experimental design for the revised points.")
+        report["measurement"] = dict(measurement, test=study["tests"][selected])
+    return points[selected], dict(report, selected=selected,
+                                  design_sha256=c.digest(dict(study, points=points, measurement=measurement)))
+
+
+def _update_design(report, rows, mesh_rtol):
+    """Score only the frozen measurement when the numerical meshes agree."""
+    from .discovery import measured_outcome
+
+    selection = report.get("investigation", {})
+    measurement = selection.get("measurement")
+    if not measurement:
+        return
+    name = selection["selected"]
+    row = rows.get(measurement["readout"])
+    if not row or row["unit"] != measurement["unit"] or not abs(row["mesh_change"]) <= mesh_rtol:
+        selection["update"] = dict(status="missing", reason="No matching mesh-stable readout.")
+        return
+    outcome = measured_outcome(measurement, name, row["observed"])
+    study = Investigation(selection["posterior"], {name: measurement["test"]}, selection["cost_unit"])
+    selection["update"] = study.observe(name, outcome)
 
 
 def test(api, candidate, output, *, point=None, design=None, question=None, suggestions=None, ccx='ccx',
@@ -79,6 +102,8 @@ def test(api, candidate, output, *, point=None, design=None, question=None, sugg
     if (output/'report.json').exists():
         # A restart continues the saved test. The plan, the predictions, and the earlier attempts stay as they are.
         plan, expected, report = (json.loads((output/name).read_text()) for name in ('plan.json', 'expected.json', 'report.json'))
+        if "investigation" in report and report["model_sha256"] != c.digest(candidate):
+            raise ValueError("Use a new test folder for a revised candidate.")
         if report['status'] != 'test_failed':
             return report
     else:
@@ -86,6 +111,12 @@ def test(api, candidate, output, *, point=None, design=None, question=None, sugg
             if point is not None:
                 raise ValueError("Specify a fixed point or an experimental design.")
             point, selection = design_point(**design)
+            if "measurement" in selection:
+                measure = selection["measurement"]
+                hashes = measure.get("candidate_hashes")
+                if hashes and c.digest(candidate) not in hashes.values():
+                    raise ValueError("Recompute the experimental design for the revised candidate.")
+                question = (question or "") + f" Include readout {measure['readout']} in {measure['unit']}."
         available = simulators(ccx)
         plan = c.ask(api, {}, 'simulation_plan', dict(model=candidate, point=point, question=question,
                      suggestions=suggestions, available_simulators=available), PLAN, output,
@@ -140,6 +171,7 @@ def test(api, candidate, output, *, point=None, design=None, question=None, sugg
             passed = all(row['passed'] for row in rows.values())
             report.update(status='passed' if passed else 'numerical_mismatch', target_stage='evidence' if passed else 'composition',
                           comparisons=rows, meshes=meshes)
+            _update_design(report, rows, plan["mesh_rtol"])
             break
         feedback = dict(previous_script=answer['script'], error=error)
         c.save(output/'report.json', report)

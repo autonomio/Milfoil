@@ -74,6 +74,8 @@ List the models, run their built-in examples or supply a complete set of numeric
 ```sh
 solvergen phenomena
 solvergen phenomena heat --check
+solvergen phenomena growth --discriminate 2
+solvergen phenomena heat --discriminate 10
 echo '{"initial_K":320,"bath_K":300,"G":2,"C":20,"power_W":0,"time_s":10}' > body.json
 solvergen phenomena heat --input body.json
 solvergen phenomena --check
@@ -132,8 +134,11 @@ threads and the solver pilot below.
 
 Active state is capped at 8 KiB per chat. Standing rules always travel with the
 turn and share a 512-byte budget. Within the selected entities, explicit keys
-come first, followed by term coverage, field matches and recency. When full,
-the oldest facts go first, then tasks and decisions. If an update targets a
+come first. The selector favors new terms, exact fields and rare matches per
+byte. Recurring demand breaks relevance ties before recency. At capacity,
+facts go first, then tasks and decisions. Within a tier, eviction favors
+keeping frequently requested versions and their dependencies per byte.
+If an update targets a
 record outside the view, stderr names the skipped key. Include that exact key
 in a memory-only correction, for example `Set cedar.owner to Omar`. Never rerun
 a project edit to repair memory.
@@ -142,6 +147,14 @@ Run `python -m benchmark.chat_memory` from the checkout to reproduce the CI
 memory benchmark. It uses fixed worker replies across 12 scenarios, including
 similar project names and eviction pressure. It measures the selected records
 and committed state independently of the model's extraction accuracy.
+
+The journal reports repeated and omitted query terms under `read.coverage`.
+Each `finish.memory` predicts which live key a user might name from explicit
+requests in the preceding 64 completed turns, with one pseudocount per
+current version. It scores those predictions in bits against uniform and counts
+hits in the previous view. `omitted_mass` estimates the share of that demand
+outside the current view. These are retrieval proxies. Merely showing a record
+earns no credit. Replacement, deletion and stale evidence retire a version.
 
 The SQLite journal grows separately in `~/.codex-world` (override with
 `CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,
@@ -329,6 +342,20 @@ For simulations, pass `design` to `simulation.test` or `simulation.loop`.
 Use the experiment plan plus a `points` object mapping each test ID to an
 admissible `parameters` and `inputs` pair. The highest-ranked informative point
 is fixed before simulation. A restart keeps the saved selection.
+
+For competing models use `discovery.composition_design(candidates, points, prior,
+readout="y", sigma=1, costs=costs, cost_unit="minutes")` with trusted static
+compositions sharing an interface. Pass the result as `design`. The binary
+measurement tests whether the common readout reaches the midpoint of the
+extreme active predictions, assuming additive Gaussian noise of standard
+deviation `sigma`. Only a mesh-stable readout with matching units updates the
+comparison. This leaves the numerical verdict and proof obligations unchanged.
+Rebuild the design when revising a candidate or point.
+
+`phenomena --discriminate` replays one such decision on paired forecasts with
+equal priors and costs. Noise in the examples is illustrative, in percentage
+points for growth and W/m² for heat. Ranking uses predictions alone. The
+selected measurement is then revealed for a retrospective update.
 
 The learning phenomenon scores the Bernoulli interpretation of each reward.
 Preference feedback records log loss from the saved forecast before applying

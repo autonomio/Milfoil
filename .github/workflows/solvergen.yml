@@ -66,11 +66,14 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           solvergen phenomena --check > phenomena.json
+          solvergen phenomena growth --discriminate 2 > discrimination.json
           python - <<'PY'
           import json
           from pathlib import Path
 
           reports = json.loads(Path("phenomena.json").read_text())
+          comparison = json.loads(Path("discrimination.json").read_text())["discrimination"]
+          assert comparison["selected"] == "2015" and comparison["update"]["posterior"]["logistic"] > .9
           assert len({r["id"] for r in reports}) == 10
           assert all(r["reference_checks"] for r in reports)
           heat = next(r for r in reports if r["id"] == "heat")

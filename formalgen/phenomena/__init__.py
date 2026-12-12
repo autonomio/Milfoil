@@ -39,17 +39,21 @@ def predict(name, inputs):
     return result
 
 
-def report(name, inputs=None, check=False):
+def report(name, inputs=None, check=False, *, discriminate=None):
     module = model(name)
     spec = deepcopy(module.SPEC)
     values = dict(spec["example"]) if inputs is None else inputs
     result = dict(id=name, version=1, **spec, prediction={"inputs": values, "outputs": predict(name, values)})
     if hasattr(module, "information"):
         result["information"] = module.information(values, result["prediction"]["outputs"])
-    if check:
+    if check or discriminate is not None:
         result["reference_checks"] = module.checks()
         if hasattr(module, "observations"):
             result["observations"] = module.observations()
+    if discriminate is not None:
+        from .. import discovery
+
+        result["discrimination"] = discovery.discriminate(result.get("observations", {}), discriminate)
     return result
 
 
@@ -58,9 +62,15 @@ def main(argv=None):
     parser.add_argument("name", nargs="?", choices=MODELS)
     parser.add_argument("--input", type=Path, help="Complete JSON object of model inputs in the listed units")
     parser.add_argument("--check", action="store_true", help="Replay fixed checks and available observations")
+    parser.add_argument("--discriminate", type=float, metavar="SIGMA",
+                        help="Rank paired growth or heat forecasts with assumed Gaussian measurement noise")
     args = parser.parse_args(argv)
     if args.input and not args.name:
         parser.error("--input needs a phenomenon name")
+    if args.discriminate is not None:
+        if not args.name or args.input:
+            parser.error("--discriminate needs one phenomenon and its packaged observations")
+        args.check = True
     try:
         if not args.name and not args.check:
             data = {n: model(n).SPEC["title"] for n in MODELS}
@@ -68,7 +78,7 @@ def main(argv=None):
             values = json.loads(args.input.read_text()) if args.input else None
             if args.input and not isinstance(values, dict):
                 raise ValueError("Expected a JSON input object")
-            data = report(args.name, values, args.check)
+            data = report(args.name, values, args.check, discriminate=args.discriminate)
         else:
             data = [report(n, check=True) for n in MODELS]
         print(json.dumps(data, indent=2, allow_nan=False))

@@ -2,9 +2,11 @@
 """A fresh Codex process per message, with bounded memory per named chat."""
 
 import argparse
+from collections import Counter
 from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
+from math import log2
 import os
 from pathlib import Path
 import re
@@ -14,6 +16,7 @@ import tempfile
 
 from formalgen import world_sources
 from formalgen.codex_client import read_reply, run_codex
+from formalgen.inference import entropy_bits, score
 from formalgen.preferences import Preferences, SOURCES, extract, validate_names
 
 
@@ -71,16 +74,34 @@ def words(text):
         'a', 'an', 'and', 'for', 'in', 'is', 'it', 'of', 'on', 'the', 'to', 'what', 'which', 'who', 's'}
 
 
-def select(records, request, limit=VIEW_BYTES, *, for_refresh=False):
-    """Pin rules, prefer explicit keys, then use term coverage and field matches."""
+def explicit_keys(records, request):
+    names = set(re.findall(r'[\w.-]+', request.casefold()))
+    names |= {name.rstrip('.') for name in names}
+    return records.keys() & names, names
+
+
+def memory_score(records, request, view, demand, previous):
+    """Predict an explicit key from earlier completed turns only, with one pseudocount per live version."""
+    live = {k: r['version'] for k, r in records.items() if r['kind'] != 'rule' and 'stale' not in r}
+    if not live:
+        return dict(requested=[])
+    total = sum(1 + demand[v] for v in live.values())
+    law = {k: (1 + demand[v]) / total for k, v in live.items()}
+    asked = sorted(explicit_keys(live, request)[0])
+    return dict(requested=[live[k] for k in asked], previous_hits=sum(live[k] in previous for k in asked),
+                surprise_bits=sum(score(law, k)['surprise_bits'] for k in asked),
+                uniform_bits=len(asked) * log2(len(live)), entropy_bits=entropy_bits(law),
+                omitted_mass=sum(p for k, p in law.items() if k not in view))
+
+
+def select(records, request, limit=VIEW_BYTES, *, for_refresh=False, demand=None, coverage=None):
+    """Pin rules and explicit keys. Spend remaining bytes on new query terms and recurring demand."""
     query = words(request)
     # Expand field names only. Entity names and literal values must stay distinct.
     fields = query | {word[:-1] for word in query if len(word) > 3 and word.endswith('s')}
     if fields & {'own', 'owned', 'ownership'}:
         fields.add('owner')
-    names = set(re.findall(r'[\w.-]+', request.casefold()))
-    names |= {name.rstrip('.') for name in names}
-    explicit = records.keys() & names
+    explicit, names = explicit_keys(records, request)
     keys = [k for k, row in records.items() if row['kind'] != 'rule']
     entities = {k.partition('.')[0] for k in keys}
     field_names = {k.partition('.')[2] for k in keys} - {''}
@@ -90,29 +111,46 @@ def select(records, request, limit=VIEW_BYTES, *, for_refresh=False):
         # A known field on an unknown entity must not pull in the same field elsewhere.
         if dot and (entity in entities or field in field_names):
             matches.add(entity)
-    scores = {}
+    scores, tokens = {}, {}
     for key, row in records.items():
         field = key.partition('.')[2]
         hits = words(field) & fields
         terms = query & (words(key) | words(row['value']))
+        tokens[key] = terms | hits
         scores[key] = (len(terms | hits), field in fields, len(hits))
     if not matches:
         matches = {k.partition('.')[0] for k in keys if scores[k][0]}
     if for_refresh and not matches:
         return {}
 
+    remaining = [k for k in keys if not matches or k.partition('.')[0] in matches]
+    frequency = Counter(t for k in remaining for t in tokens[k])
+    weights = {t: log2(len(remaining) / n) for t, n in frequency.items()}
+    remaining.extend(k for k in records if records[k]['kind'] == 'rule')
+    entries = {k: {a: b for a, b in records[k].items() if a != 'version'} for k in remaining}
+    costs = {k: size({k: row}) - 1 for k, row in entries.items()}
+    covered = set()
+
     def rank(key):
         row = records[key]
-        return (row['kind'] == 'rule', key in explicit, scores[key], row['version'])
+        novel = tokens[key] - covered
+        new = sum(weights[t] for t in sorted(novel) if t in weights)
+        used = demand.get(row['version'], 0) if demand else 0
+        return (row['kind'] == 'rule', key in explicit, len(novel), scores[key][1], new / costs[key],
+                scores[key], used / costs[key], row['version'])
 
     view = {}
-    for key in sorted(records, key=rank, reverse=True):
-        row = records[key]
-        if matches and row['kind'] != 'rule' and key.partition('.')[0] not in matches:
-            continue
-        view[key] = {k: v for k, v in row.items() if k != 'version'}
+    while remaining:
+        key = max(remaining, key=rank)
+        remaining.remove(key)
+        view[key] = entries[key]
         if size(view) > limit:
             del view[key]
+        elif records[key]['kind'] != 'rule':
+            covered.update(tokens[key])
+    if coverage is not None:
+        coverage.update(covered_terms=len(covered), omitted_terms=len(frequency) - len(covered),
+                        repeated_terms=sum(len(tokens[k]) for k in view if records[k]['kind'] != 'rule') - len(covered))
     if for_refresh and explicit:
         return {k: v for k, v in view.items() if k in explicit}
     return dict(sorted(view.items(), key=lambda item: records[item[0]]['version'], reverse=True))
@@ -165,6 +203,7 @@ class Chat:
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY, at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                 event TEXT NOT NULL, details TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS finished_turns ON events(id) WHERE event='finish';
         """)
 
     def log(self, event, **details):
@@ -179,6 +218,17 @@ class Chat:
     def snapshot(self):
         row = self.db.execute('SELECT snapshot FROM world WHERE id=1').fetchone()
         return json.loads(row[0]) if row else {}
+
+    def demand(self, before=None):
+        """Bound history and never reward a record for merely appearing in the view."""
+        cursor = self.db.execute("SELECT details FROM events WHERE event='finish' AND id < ? "
+                                 "ORDER BY id DESC LIMIT 64", (before or 2**63 - 1,))
+        history = [json.loads(row[0]) for row in cursor]
+        versions = Counter(v for e in history for v in e.get('memory', {}).get('requested', []))
+        if not history:
+            return versions, set()
+        last = self.db.execute("SELECT details FROM events WHERE id=?", (history[0]['read'],)).fetchone()
+        return versions, set(json.loads(last[0])['versions'].values())
 
     def prune(self, records):
         # A dependency always points to an earlier admission, so one pass cascades.
@@ -213,7 +263,7 @@ class Chat:
         with self.current() as records:
             if keys is None:
                 # Recency alone is useful for follow-ups, but should not start a solver.
-                keys = select(records, request, limit, for_refresh=True)
+                keys = select(records, request, limit, for_refresh=True, demand=self.demand()[0])
             pending = {k: records[k]['stale'] for k in keys if 'stale' in records.get(k, {})}
         for key, seq in pending.items():
             saved = self.receipt(seq)['result']
@@ -230,8 +280,11 @@ class Chat:
         if purpose == 'turn' and request is not None:
             self.refresh(request=request, limit=VIEW_BYTES - extra)
         with self.current() as records:
-            view = records if request is None else select(records, request, VIEW_BYTES - extra)
+            coverage = {}
+            view = records if request is None else select(records, request, VIEW_BYTES - extra,
+                                                         demand=self.demand()[0], coverage=coverage)
             seq = self.log('read', purpose='inspect' if request is None else purpose,
+                           coverage=coverage,
                            versions={k: records[k]['version'] for k in view}, view_bytes=size(view) + extra)
             return seq, records, view
 
@@ -296,7 +349,19 @@ class Chat:
 
         self.prune(records)
         while size(records) > WORLD_BYTES:
-            key = min(records, key=lambda k: (PRIORITY[records[k]['kind']], records[k]['version']))
+            demand, _ = self.demand()
+            # Evicting a parent also loses every descendant. Count each demanded version once.
+            affected = {r['version']: {r['version']} for r in records.values()}
+            for row in sorted(records.values(), key=lambda r: -r['version']):
+                for parent in row.get('depends_on', {}).values():
+                    affected[parent].update(affected[row['version']])
+
+            def loss(k):
+                row = records[k]
+                count = sum(demand[v] for v in affected[row['version']])
+                return PRIORITY[row['kind']], count / size({k: row}), row['version']
+
+            key = min(records, key=loss)
             row = records.pop(key)
             self.log('evict', read=read, key=key, replaces=row['version'])
             self.prune(records)
@@ -378,8 +443,9 @@ class Chat:
                     needed.update(row.get('depends_on', {}))
                     if 'receipt' in row:
                         self.receipt(row['receipt'], current=True)
+                memory = memory_score(records, request, view, *self.demand(before=read))
                 rejected = self.apply(records, view.copy(), reply['changes'], read)
-                self.log('finish', read=read, thread=thread, model=model, world_bytes=size(records))
+                self.log('finish', read=read, thread=thread, model=model, world_bytes=size(records), memory=memory)
         for reason in rejected:
             print(f'Memory update skipped: {reason}', file=sys.stderr)
         return reply['answer']
