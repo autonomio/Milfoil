@@ -4,6 +4,7 @@ import argparse
 from copy import deepcopy
 from functools import wraps
 from importlib import import_module
+from inspect import signature
 import json
 from math import isclose, isfinite
 from pathlib import Path
@@ -35,10 +36,13 @@ def compare(name, actual, expected, *, method, atol=1e-9):
 def finite_inputs(spec):
     """Check direct calls before comparisons or integer conversions can mask bad values."""
     def decorate(function):
+        bind = signature(function).bind
+
         @wraps(function)
         def checked(*args, **kwargs):
+            arguments = bind(*args, **kwargs).arguments
             try:
-                finite = all(map(isfinite, (*args, *kwargs.values())))
+                finite = all(map(isfinite, arguments.values()))
             except (TypeError, OverflowError) as error:
                 raise ValueError(spec["domain"]) from error
             if not finite:
