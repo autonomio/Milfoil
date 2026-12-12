@@ -61,17 +61,29 @@ def words(text):
 
 
 def select(records, request):
-    """Pin rules, then rank by distinct query terms across key and value, then recency."""
+    """Pin rules, prefer explicit keys, then use term coverage and field matches."""
     query = words(request)
-    scores = {k: len(query & (words(k) | words(row['value']))) for k, row in records.items()}
+    # Expand field names only. Entity names and literal values must stay distinct.
+    fields = query | {word[:-1] for word in query if len(word) > 3 and word.endswith('s')}
+    if fields & {'own', 'owned', 'ownership'}:
+        fields.add('owner')
+    names = set(re.findall(r'[\w.-]+', request.casefold()))
+    names |= {name.rstrip('.') for name in names}
+    explicit = records.keys() & names
     entities = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule'}
-    matches = entities & query
+    matches = entities & (names | {name.partition('.')[0] for name in explicit})
+    scores = {}
+    for key, row in records.items():
+        field = key.partition('.')[2]
+        hits = words(field) & fields
+        terms = query & (words(key) | words(row['value']))
+        scores[key] = (len(terms | hits), field in fields, len(hits))
     if not matches:
-        matches = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule' and scores[k]}
+        matches = {k.partition('.')[0] for k, row in records.items() if row['kind'] != 'rule' and scores[k][0]}
 
     def rank(key):
         row = records[key]
-        return (row['kind'] == 'rule', scores[key], row['version'])
+        return (row['kind'] == 'rule', key in explicit, scores[key], row['version'])
 
     view = {}
     for key in sorted(records, key=rank, reverse=True):
@@ -167,7 +179,7 @@ class Chat:
                     reason = 'record or pinned rules exceed the view budget'
             if reason:
                 self.log('reject', read=read, key=key[:60], reason=reason)
-                rejected.append(reason)
+                rejected.append(f'{key}: {reason}' if prev and key not in view else reason)
                 continue
             seen.add(key)
             if not value:

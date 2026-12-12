@@ -107,9 +107,12 @@ chat name for each conversation. This command runs independently of desktop
 threads and the solver pilot below.
 
 Active state is capped at 8 KiB per chat. Standing rules always travel with the
-turn and share a 512-byte budget. Other records are selected by entity, matching
-words in keys and values, then recency. When full, the oldest facts go first,
-then tasks and decisions. The runtime reports rejected updates on stderr.
+turn and share a 512-byte budget. Within the selected entities, explicit keys
+come first, followed by term coverage, field matches and recency. When full,
+the oldest facts go first, then tasks and decisions. If an update targets a
+record outside the view, stderr names the skipped key. Include that exact key
+in a memory-only correction, for example `Set cedar.owner to Omar`. Never rerun
+a project edit to repair memory.
 
 The SQLite journal grows separately in `~/.codex-world` (override with
 `CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,

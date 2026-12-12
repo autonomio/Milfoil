@@ -52,6 +52,30 @@ class WorldTests(unittest.TestCase):
         self.turn('Based on saved state, what is the turn limit and where is the audit journal?')
         self.assertEqual(list(self.ask.call_args.args[1]), ['app.limit', 'app.storage'])
 
+    def test_owner_correction_and_removal_under_pressure(self):
+        self.turn('init', change('cedar.owner', 'Nika'), change('birch.owner', 'Lee'),
+                  change('publish.rule', 'Ask first', 'rule'),
+                  *(change(f'cedar.owner_log{i}', f'Owner notes for release {i}') for i in range(24)))
+        self.turn('Compare the owners for Cedar and Birch.')
+        self.assertTrue({'cedar.owner', 'birch.owner', 'publish.rule'} <= self.ask.call_args.args[1].keys())
+        self.turn('Omar now owns Cedar.', change('cedar.owner', 'Omar'))
+        self.assertNotIn('birch.owner', self.ask.call_args.args[1])
+        self.turn('Who owns Cedar?')
+        self.assertEqual(self.ask.call_args.args[1]['cedar.owner']['value'], 'Omar')
+        self.turn('Clear the Cedar ownership', change('cedar.owner', ''))
+        self.assertNotIn('cedar.owner', self.chat.snapshot())
+        self.assertEqual(self.stderr.getvalue(), '')
+
+    def test_exact_key_takes_priority_even_with_full_rules_and_similar_names(self):
+        self.turn('init', change('policy', 'x' * 400, 'rule'), change('cedar-1.zone', 'ä' * 190),
+                  *(change(f'cedar-1.zone_{i}', 'region release ' * 20) for i in range(8)),
+                  change('cedar-10.zone', 'unrelated'))
+        self.turn('Correct CEDAR-1.ZONE. Update region release.', change('cedar-1.zone', 'SE'))
+        view = self.ask.call_args.args[1]
+        self.assertEqual(set(view), {'policy', 'cedar-1.zone'})
+        self.assertLessEqual(world.size(view), world.VIEW_BYTES)
+        self.assertEqual(self.chat.snapshot()['cedar-1.zone']['value'], 'SE')
+
     def test_budget_and_pinned_rules_under_pressure(self):
         self.turn('init', change('policy', 'a' * 380, 'rule'), change('extra', 'b' * 180, 'rule'),
                   change('bad', 'ä' * 201))
@@ -76,6 +100,7 @@ class WorldTests(unittest.TestCase):
         self.turn('start', change('cedar.a', 'first'), change('birch.b', 'second'))
         self.turn('Cedar', change('birch.b', ''), change('cedar.a', 'new'), change('cedar.a', 'again'))
         self.assertEqual(self.chat.snapshot()['birch.b']['value'], 'second')
+        self.assertIn('birch.b', self.stderr.getvalue())
         self.assertEqual(self.chat.snapshot()['cedar.a']['value'], 'new')
         self.assertEqual([e['reason'] for e in self.chat.events(0) if e['event'] == 'reject'],
                          ['record outside this turn', 'duplicate change'])
