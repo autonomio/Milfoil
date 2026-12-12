@@ -33,6 +33,7 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Verify the packaged CLI example
         run: |
+          solvergen compose --help
           solvergen examples/solvergen/spring.json > "$RUNNER_TEMP/evidence.json"
           python - "$RUNNER_TEMP/evidence.json" <<'PY'
           import json

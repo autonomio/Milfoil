@@ -1,5 +1,7 @@
 """Supervise a composition run or a simulation test: restart it, repair workflow code or prompts, or correct a model record."""
 
+# Modified by SolverGen contributors to preserve the selected model backend on restart.
+
 import ast
 import difflib
 import json
@@ -8,6 +10,8 @@ import subprocess
 import sys
 
 from formalgen.composition import MODEL, ROOT, ask, case_path, digest, result_records, save
+from formalgen.codex_client import backend_name, client_options
+from formalgen.papers import paper_paths
 from formalgen import verification  # loaded before any edit, so acceptance uses the original checks
 from formalgen.simulation import judge
 
@@ -29,11 +33,13 @@ def fixed_parts(code):
     return parts
 
 
-def start(papers, goal, study, llm_model):
+def start(papers, goal, study, llm_model, api=None):
     """Run in a new process, so repaired code and prompts take effect."""
-    code = ('import json,sys; from openai import OpenAI; from formalgen.composition import run; '
-            'papers,goal,study,model=json.loads(sys.argv[1]); run(OpenAI(),papers,goal,study,llm_model=model)')
-    process = subprocess.run([sys.executable, '-c', code, json.dumps([papers, goal, study, llm_model])],
+    code = ('import json,sys; from formalgen.codex_client import make_client; from formalgen.composition import run; '
+            'papers,goal,study,model,backend=json.loads(sys.argv[1]); '
+            'run(make_client(**backend),papers,goal,study,llm_model=model)')
+    process = subprocess.run([sys.executable, '-c', code,
+                              json.dumps([papers, goal, study, llm_model, client_options(api)])],
                              cwd=ROOT, capture_output=True, text=True)
     return dict(returncode=process.returncode, output=(process.stdout + process.stderr)[-6000:])
 
@@ -113,12 +119,13 @@ def return_miss(api, case, goal, study, report, llm_model=MODEL, max_actions=40)
     return advise(api, load(case/'sources.json') or {}, state, study, actions, ['read', 'revisit', 'stop'], llm_model, max_actions, case)
 
 
-def start_test(output):
+def start_test(output, api=None):
     """Run the simulation test in a new process, so repaired code and prompts take effect."""
-    code = ('import json,sys; from openai import OpenAI; from formalgen.simulation import test; '
+    code = ('import json,sys; from formalgen.codex_client import make_client; from formalgen.simulation import test; '
             'options=json.load(open(sys.argv[1])); '
-            'test(OpenAI(), options.pop("candidate"), options.pop("output"), **options)')
-    process = subprocess.run([sys.executable, '-c', code, str(output/'input.json')], cwd=ROOT, capture_output=True, text=True)
+            'test(make_client(**json.loads(sys.argv[2])), options.pop("candidate"), options.pop("output"), **options)')
+    process = subprocess.run([sys.executable, '-c', code, str(output/'input.json'), json.dumps(client_options(api))],
+                             cwd=ROOT, capture_output=True, text=True)
     return dict(returncode=process.returncode, output=(process.stdout + process.stderr)[-6000:])
 
 
@@ -157,10 +164,11 @@ def advise(api, sources, state, study, actions, allowed, llm_model, max_actions,
 def supervise(api, papers, goal, study, llm_model=MODEL, max_actions=40):
     """Return the accepted result, or the last result with the reason the supervisor stopped."""
     study = Path(study).resolve()
-    papers = [str(Path(p).resolve()) for p in ([papers] if isinstance(papers, (str, Path)) else papers)]
-    case, actions = case_path(papers, goal, study, llm_model=llm_model), load(study/'supervisor/actions.json') or []
+    papers = list(map(str, paper_paths(papers)))
+    case = case_path(papers, goal, study, llm_model=llm_model, backend=backend_name(api))
+    actions = load(study/'supervisor/actions.json') or []
     while True:
-        process = start(papers, goal, str(study), llm_model)
+        process = start(papers, goal, str(study), llm_model, api)
         result = load(case/'result.json')
         if result and result['accepted']:
             result_records(result)
@@ -180,7 +188,7 @@ def supervise_test(api, candidate, output, llm_model=MODEL, max_actions=20, **op
     save(output/'input.json', dict(candidate=candidate, output=str(output), llm_model=llm_model, **options))
     actions = load(output/'supervisor/actions.json') or []
     while True:
-        process = start_test(output)
+        process = start_test(output, api)
         report = load(output/'report.json') if process['returncode'] == 0 else None
         if report and report['status'] in ('passed', 'numerical_mismatch'):
             rows = judge(load(output/'plan.json'), load(output/'expected.json'), [m['readouts'] for m in report['meshes']])

@@ -1,5 +1,7 @@
 """Test an accepted composition by simulation. The agent plans the test, writes Python for a solver, and a miss returns to compose."""
 
+# Modified by SolverGen contributors to route feedback to the selected backend's case.
+
 from importlib.util import find_spec
 import json
 import math
@@ -131,6 +133,7 @@ def loop(api, papers, goal, study, *, question=None, suggestions=None, ccx='ccx'
     the compose loop, chosen by the supervisory agent, and source review and Lean run again on the revision.
     """
     from formalgen import library, supervisor
+    papers = c.paper_paths(papers)
     compose, run_test = (supervisor.supervise, supervisor.supervise_test) if supervised else (c.run, test)
     study = Path(study)
     for number in range(1, rounds + 1):
@@ -148,7 +151,7 @@ def loop(api, papers, goal, study, *, question=None, suggestions=None, ccx='ccx'
         if report['status'] != 'numerical_mismatch' or number == rounds:
             return result
         miss = {k: report[k] for k in ('question', 'simulator', 'comparisons', 'assumptions', 'scope')}
-        case = c.case_path(papers, goal, study, llm_model=llm_model)
+        case = c.case_path(papers, goal, study, llm_model=llm_model, backend=c.backend_name(api))
         if supervised:
             reason = supervisor.return_miss(api, case, goal, study, miss, llm_model=llm_model)
             if reason:

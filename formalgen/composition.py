@@ -1,4 +1,6 @@
-"""Derive and verify a composition from source PDFs, saving each model call."""
+"""Derive and verify a composition from local papers, saving each model call."""
+
+# Modified by SolverGen contributors to support local corpora and model backends.
 
 from pathlib import Path
 from functools import lru_cache
@@ -10,6 +12,8 @@ import time
 from uuid import uuid4
 
 from formalgen.prompts import EXPERT
+from formalgen.codex_client import backend_name
+from formalgen.papers import paper_paths
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,13 +61,15 @@ def evaluate_reference(reference, parameters, inputs):
     return {k: float(v) for k, v in zip(outputs, values)}
 
 
-def case_path(pdf, goal, study, llm_model=MODEL, required_representation=None):
-    """Identify a scientific case by its goal and complete input PDFs."""
-    pdfs = [Path(pdf)] if isinstance(pdf, (str, Path)) else list(map(Path, pdf))
+def case_path(pdf, goal, study, llm_model=MODEL, required_representation=None, *, backend="api"):
+    """Identify a scientific case by its goal, local sources and selected model."""
+    pdfs = paper_paths(pdf)
     hashes = [digest(path.read_bytes()) for path in pdfs]
     fingerprint = hashes[0] if len(hashes) == 1 else digest(hashes)
     identity = dict(goal=goal, pdf=fingerprint, llm_model=llm_model,
                     required_representation=required_representation)
+    if backend != "api":
+        identity["backend"] = backend
     return Path(study)/'runs'/digest(identity)[:12]
 
 
@@ -80,11 +86,14 @@ def pdf_text(pdf):
 
 
 def read_pdf(api, path, paper_id):
-    """Upload a complete PDF and retain hashes of the file and extracted text."""
+    """Read a local paper and upload original PDFs only for the API backend."""
     path = Path(path).resolve()
-    text = pdf_text(path)
-    with path.open("rb") as stream:
-        file_id = api.files.create(file=stream, purpose="user_data").id
+    pdf = path.suffix.lower() == ".pdf"
+    text = pdf_text(path) if pdf else path.read_text(encoding="utf-8")
+    file_id = None
+    if pdf and backend_name(api) == "api":
+        with path.open("rb") as stream:
+            file_id = api.files.create(file=stream, purpose="user_data").id
     return {
         "paper_id": paper_id,
         "pdf_path": str(path),
@@ -97,37 +106,42 @@ def read_pdf(api, path, paper_id):
 
 def ask(api, sources, stage, payload, instructions, out, llm_model=MODEL,
         allow_empty_sources=False):
-    """Run one full-PDF request, or reuse the saved answer to the same request."""
+    """Run a stage through the selected backend or reuse its saved answer."""
+    if not sources and not allow_empty_sources:
+        raise ValueError("At least one paper source is required for a composition request")
+    if backend_name(api) == "cli":
+        return api.generate(sources, stage, payload, EXPERT + "\n\n" + instructions, out, llm_model)
     from openai import APIConnectionError
 
+    llm_model = llm_model or MODEL
     out = Path(out)
     receipts = {
         path: json.loads(path.read_text()) for path in sorted((out / "calls").glob("*.json"))
     }
     documents = []
     for paper_id, source in sources.items():
-        documents.extend(
-            [
+        file_id = source.get("file_id")
+        if file_id:
+            documents.extend([
                 {"type": "input_text", "text": "PDF source_id " + paper_id},
-                {"type": "input_file", "file_id": source["file_id"], "detail": "high"},
-                {"type": "input_text", "text": "Exact quotation index for " + paper_id + "\n" + source["excerpt"]},
-            ]
+                {"type": "input_file", "file_id": file_id, "detail": "high"},
+            ])
+        documents.append(
+            {"type": "input_text", "text": "Exact quotation index for " + paper_id + "\n" + source["excerpt"]}
         )
-    if documents:
+    if documents and llm_model == MODEL:
         documents[-1]["prompt_cache_breakpoint"] = {"mode": "explicit"}
-    elif not allow_empty_sources:
-        raise ValueError("At least one PDF source is required for a composition request")
     call = dict(
         model=llm_model,
         instructions=EXPERT,
         service_tier='default',
-        max_output_tokens=128000,
         text={'format': {'type': 'json_object'}},
-        reasoning={"effort": "max"},
         background=True,
         store=True,
-        prompt_cache_options={"mode": "explicit", "ttl": "30m"},
     )
+    if llm_model == MODEL:
+        call.update(max_output_tokens=128000, reasoning={"effort": "max"},
+                    prompt_cache_options={"mode": "explicit", "ttl": "30m"})
     request = {
         "role": "user",
         "content": [
@@ -309,15 +323,18 @@ def repair_proof_failure(api, candidate, reference, source, verification, folder
 
 
 
-def run(api, pdf, goal, study, max_attempts=None, llm_model=MODEL,
+def run(api, pdf, goal, study, max_attempts=None, llm_model=None,
         required_representation=None, saved_result=None):
-    """Construct a composition from the source PDFs and save each proposal and review."""
+    """Construct a composition from local papers and save each proposal and review."""
     from formalgen import prompts
     from formalgen.verification import SCHEMA, verify, accepted as accept_mathematics
     study = Path(study)
-    pdfs = [Path(pdf)] if isinstance(pdf, (str, Path)) else list(map(Path, pdf))
+    backend = backend_name(api)
+    if llm_model is None and backend == "api":
+        llm_model = MODEL
+    pdfs = paper_paths(pdf)
     case = case_path(pdfs, goal, study, llm_model=llm_model,
-                     required_representation=required_representation)
+                     required_representation=required_representation, backend=backend)
     case.mkdir(parents=True, exist_ok=True)
     load = lambda name: json.loads((case/(name+'.json')).read_text()) if (case/(name+'.json')).exists() else None
     if saved_result is not None and load('sources') is None:
@@ -330,7 +347,7 @@ def run(api, pdf, goal, study, max_attempts=None, llm_model=MODEL,
                 and prior.get('engine') == 'Lean 4 plus mathlib only' and prior.get('categorical')):
             result_records(original)
             records['verification'] = prior
-        assert {p.resolve() for p in pdfs} == {Path(s['pdf_path']).resolve() for s in records['sources'].values()}, 'Saved composition uses different PDFs'
+        assert set(pdfs) == {Path(s['pdf_path']).resolve() for s in records['sources'].values()}, 'Saved composition uses different papers'
         for name in ('reference', 'mathematical_reference', 'sources'):
             save(case/(name+'.json'), records[name])
         reviewed = all(records['audit'].get(name+'_sha256') == digest(records[name])
@@ -339,7 +356,7 @@ def run(api, pdf, goal, study, max_attempts=None, llm_model=MODEL,
         save(case/'seed.json', dict(origin=str(Path(saved_result).resolve()), **records))
     seed = load('seed')
     inputs = [dict(pdf=str(path.resolve()), pdf_sha256=digest(path.read_bytes())) for path in pdfs]
-    save(case/'input.json', dict(goal=goal, llm_model=llm_model,
+    save(case/'input.json', dict(goal=goal, llm_model=llm_model, backend=backend,
          required_representation=required_representation,
          **(inputs[0] if len(inputs) == 1 else dict(pdfs=inputs))))
     sources = load('sources') or {
@@ -415,7 +432,7 @@ def run(api, pdf, goal, study, max_attempts=None, llm_model=MODEL,
             save(case/'progress.json', dict(previous=previous, feedback=feedback))
         alignments = []
         for key, row in reference['evidence'].items():
-            if row['source_id'] is None or not row['quote']:
+            if row['source_id'] not in sources or not row['quote']:
                 continue
             text = ' '.join(sources[row['source_id']]['excerpt'].split())
             if ' '.join(row['quote'].split()) in text:
