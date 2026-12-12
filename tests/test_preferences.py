@@ -138,6 +138,94 @@ class PreferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stale'):
             first.take(pending['id'])
 
+    def test_capture_scores_before_learning_and_never_asks_an_answered_question(self):
+        pair = ('engineering.fix', 'local-patch', 'shared-helper')
+        with patch.object(world, 'ask') as worker:
+            for i, words in enumerate(('I prefer local patch over shared helper.', 'Use local patch.',
+                                       'I prefer local patch.')):
+                with patch('sys.stdin', io.StringIO(words)):
+                    result = self.cli('demo', '--capture', *pair, '--turn-id', str(i))
+                self.assertEqual(result['reason'], 'capture')
+                self.assertEqual(result['choice'], 'local-patch')
+                self.assertNotIn('card', result)
+            worker.assert_not_called()
+        p = self.policy()
+        self.assertEqual(p.take(result['id'])['choice'], 'local-patch')
+        stats = p.report(pair[0])
+        self.assertEqual((stats['captures'], stats['questions'], stats['judged']), (3, 0, 0))
+        self.assertEqual(stats['shadow'], dict(judged=2, matched=2))
+        self.assertEqual(stats['confirmed_per_100'], 0)
+        d = p.choose(*pair)
+        self.assertEqual((d['reason'], d['choice']), ('prediction', 'local-patch'))
+        self.assertEqual(p.report(pair[0])['confirmed_per_100'], 0)
+        p.feedback(d['id'], 'local-patch', 'chat')
+        self.assertEqual(p.report(pair[0])['confirmed_per_100'], 25)
+        rows = p.db.execute('SELECT data FROM prefs.events').fetchall()
+        self.assertNotIn('I prefer', str(rows))
+
+    def test_capture_is_atomic_and_deduplicated_per_chat_turn_and_scope(self):
+        p = self.policy()
+        args = ('demo', '--capture', *PAIR, '--signal', 'chat', 'local')
+        first = self.cli(*args)
+        retry = self.cli('demo', '--capture', PAIR[0], 'shared', 'local', '--signal', 'chat', 'local')
+        self.assertEqual(retry['reason'], 'duplicate')
+        self.assertEqual(p.report(PAIR[0])['decisions'], 1)
+        with patch.object(world, 'ask', return_value=('fixture', dict(answer='ok', changes=[]))):
+            p.chat.turn('continue', 'fixture', preference=p.take(first['id']))
+        self.assertEqual(self.cli(*args)['model']['observations'], 2)
+        self.assertEqual(self.cli(*args, '--when', 'library')['model']['observations'], 1)
+        self.assertEqual(self.cli(*args, '--profile', 'shared')['model']['observations'], 1)
+        self.assertEqual(self.cli('other', '--contexts'), [])
+        p.choose(*PAIR, when='default', signal=('rule', 'shared'), turn_id='new')
+        before = p.report(PAIR[0])
+        with self.assertRaisesRegex(ValueError, 'Explicit rule'):
+            p.choose(*PAIR, when='default', signal=('chat', 'local'), turn_id='conflict')
+        self.assertEqual(p.report(PAIR[0]), before)
+        self.assertEqual(p.choose(*PAIR, when='default', signal=('once', 'local'),
+                                  turn_id='conflict')['choice'], 'local')
+
+    def test_capture_rejects_non_signals_and_excludes_rules_and_one_offs_from_scores(self):
+        for text in ('go', 'I might prefer local.', 'Do I prefer local?', '"I prefer local."',
+                     'I prefer local if it is faster.', 'Use local. Use shared.', 'They prefer local.'):
+            with patch('sys.stdin', io.StringIO(text)):
+                self.assertEqual(self.cli('demo', '--capture', *PAIR)['reason'], 'unrecognized')
+        self.assertEqual(self.cli('demo', '--contexts'), [])
+        for args in [('--capture', *PAIR, '--signal', 'worker', 'local'),
+                     ('--capture', *PAIR, '--signal', 'chat', 'unknown'),
+                     ('--capture', *PAIR, '--preview'), ('--choose', *PAIR, '--signal', 'chat', 'local')]:
+            with self.assertRaises(SystemExit):
+                self.cli('demo', *args)
+        p = self.policy()
+        self.teach(p)
+        for turn, words in enumerate(('Use shared this time.', 'Always use shared.')):
+            with patch('sys.stdin', io.StringIO(words)):
+                result = self.cli('demo', '--capture', *PAIR, '--turn-id', str(turn))
+            self.assertEqual(p.take(result['id'])['choice'], 'shared')
+            self.assertEqual(p.choose(*PAIR, preview=True)['choice'], 'local' if not turn else 'shared')
+        self.assertEqual(p.report(PAIR[0])['shadow'], dict(judged=2, matched=2))
+
+    def test_miss_suspends_auto_choice_only_for_its_scope_until_recalibrated(self):
+        p = self.policy()
+        self.teach(p)
+        for _ in range(3):
+            p.feedback(p.choose(*PAIR, when='library')['id'], 'local', 'card')
+        with patch('sys.stdin', io.StringIO('Actually, use shared.')):
+            self.cli('demo', '--capture', *PAIR, '--when', 'library')
+        self.assertEqual(p.report(PAIR[0])['shadow'], dict(judged=5, matched=4))
+        self.assertEqual(p.choose(*PAIR, when='default')['choice'], 'local')
+        for i in range(4):
+            d = p.choose(*PAIR, when='library')
+            self.assertEqual(d['reason'], 'ask')
+            if i == 2:
+                self.assertEqual(d['model']['score'], .8)
+                self.assertEqual(d['model']['calibration'], dict(judged=3, matched=2))
+            p.feedback(d['id'], 'shared', 'card')
+        recovered = p.choose(*PAIR, when='library')
+        self.assertEqual(recovered['choice'], 'shared')
+        self.assertEqual(recovered['model']['calibration'], dict(judged=5, matched=4))
+        p.feedback(recovered['id'], '-', 'reset')
+        self.assertEqual(p.choose(*PAIR, when='library')['model']['calibration'], dict(judged=0, matched=0))
+
     def test_match_preserves_display_order_feedback_and_correction(self):
         p = self.policy()
         self.teach(p)
@@ -146,10 +234,25 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(self.cli('another', '--contexts'), [])
         current = ('engineering.bugfix', 'reusable-helper', 'minimal-fix')
         prior = (PAIR[0], 'shared', 'local')
+        first = self.cli('demo', '--choose', *current, '--match', *prior)
+        self.assertEqual(first['reason'], 'ask')
+        self.assertIsNone(first['choice'])
+        self.assertNotIn('forecast', first)
+        p.feedback(first['id'], 'minimal-fix', 'card')
+        # A reversed display order preserves the mapping. A swapped meaning does not.
+        reverse = p.choose(current[0], current[2], current[1], match=PAIR, preview=True)
+        self.assertEqual(reverse['choice'], 'minimal-fix')
+        inverted = p.choose(*current, match=PAIR)
+        self.assertEqual(inverted['reason'], 'ask')
+        response = p.feedback(inverted['id'], 'minimal-fix', 'card')
+        self.assertTrue(response['match_conflict'])
+        self.assertEqual(p.take(inverted['id'])['choice'], 'minimal-fix')
+        self.assertEqual(p.report(PAIR[0])['shadow'], dict(judged=4, matched=3))
+        self.assertEqual(p.choose(*current, match=PAIR, preview=True)['reason'], 'ask')
         chosen = self.cli('demo', '--choose', *current, '--match', *prior)
         self.assertEqual(chosen['choice'], 'minimal-fix')
-        self.assertEqual(chosen['alternatives']['minimal-fix']['score'], .8)
-        self.assertIn('chose local in 3 of 3', chosen['explanation'])
+        self.assertEqual(chosen['alternatives']['minimal-fix']['score'], 5/6)
+        self.assertIn('chose local in 4 of 4', chosen['explanation'])
         self.assertEqual(p.take(chosen['id']), dict(context=current[0], choice='minimal-fix',
                                                   explanation=chosen['explanation']))
         with self.assertRaises(ValueError):
@@ -200,6 +303,10 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(p.report(PAIR[0])['questions'], 7)
         self.assertEqual(p.choose(*PAIR, when='default')['choice'], 'local')
         self.assertEqual(p.choose(*PAIR, when='new')['reason'], 'ask')
+        p.choose('engineering.bugfix', 'patch', 'helper', match=PAIR, when='multiple-callers',
+                 signal=('chat', 'helper'))
+        self.assertEqual(p.choose('engineering.bugfix', 'patch', 'helper', match=PAIR,
+                                  when='default', preview=True)['reason'], 'ask')
         d = p.choose('engineering.bugfix', 'patch', 'helper', match=PAIR, when='multiple-callers')
         self.assertIn('when multiple-callers', d['explanation'])
         self.assertEqual(p.take(d['id']), dict(context='engineering.bugfix', choice='helper',

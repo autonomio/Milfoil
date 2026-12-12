@@ -192,6 +192,26 @@ silence or the worker's own output. A prediction can receive later feedback
 using its original ID, even after use. A consumed ID cannot start another worker.
 Feedback and preferences cannot grant permission.
 
+In opted-in chats the desktop checks each new user message for a clear choice,
+correction, rule or exception. When the user has already answered a pending
+decision, record feedback against that ID. For a new signal, `--capture`
+scores the prior model and records the answer in one transaction. It starts
+no worker. Never use both paths for the same statement.
+
+```sh
+codex-world cedar --capture engineering.fix local-patch shared-helper --signal chat local-patch
+printf '%s\n' 'I prefer local patch over shared helper.' | codex-world standalone --capture engineering.fix local-patch shared-helper --turn-id msg-7
+```
+
+The desktop interprets free-form language and passes only identifiers.
+The stdin fallback accepts a single explicit statement with literal option
+names, such as “Use local patch”, “Actually, use local patch”, “Always use
+local patch” or “Use local patch this time”. Unrecognized text supplies no
+vote. The preference store never retains the statement. Capture deduplicates
+each scoped comparison per chat between successful worker turns. Standalone
+callers without worker turns should supply a stable, distinct `--turn-id` for
+each user event and reuse that ID on retries.
+
 Run `--contexts` to see the last 100 labeled comparisons in this chat or
 profile without revealing their winners. The desktop agent matches meanings.
 When the same tradeoff is rephrased, it can supply the original context and
@@ -203,7 +223,10 @@ codex-world cedar --choose engineering.bugfix reusable-helper minimal-fix \
 ```
 
 The match applies to this decision. Use the displayed name for feedback.
-Its vote, if given, updates the original comparison. Direct history prevents
+Before transferring a learned preference automatically, the same mapping
+must have a correct forecast in the active history. The first conflicting
+answer applies once and sets `match_conflict`, leaving the original votes
+intact. Reconsider the mapping before reuse. Direct history prevents
 remapping. If the meaning is ambiguous, omit the match and use `--uncertain`.
 The alternatives show each option's eligibility and estimated preference
 separately. Explicit rules have no estimated score. A preview creates no
@@ -217,12 +240,23 @@ Each condition learns independently. An explicit default rule remains in
 force until the user sets a more specific rule. Reset a conditional rule in
 its own scope to restore the default rule.
 
-Each context and unordered pair has a separate Beta(1,1) estimate. The winning
-option needs a posterior mean of at least 0.8 and the last three votes in
-agreement, using at most 16 recent human labels. The threshold is a starting
-policy. Use `--uncertain` when the context is unclear. The report shows the
-latest revisions, question count and agreement on predictions with an actual
-user judgment. Unjudged predictions never count as wins. Run
+Each context, condition and unordered pair has its own Beta(1,1) estimate.
+Before an answer arrives, the policy records the current majority as a private
+forecast, abstaining on ties and empty histories. A real answer scores that
+forecast before training. Standing rules, one-offs, deferrals and solver
+results earn no credit. Old votes remain usable without fabricating past scores.
+
+Automatic selection requires a posterior mean of at least 0.8, three matching
+recent votes and at least 80% agreement on the last eight scored forecasts
+with a minimum of two judgments. These initial thresholds use at most 16
+recent labels. Corrections restart learning and count any miss. Explicit
+rules take effect immediately. Use `--uncertain` whenever meaning is unclear.
+
+`--preferences` separates unsolicited captures, shadow forecasts during
+capture or questioning, and automatic predictions. `confirmed_per_100`
+counts automatic predictions later confirmed by real feedback per 100
+preference decisions, including unanswered decisions in the denominator.
+Unjudged predictions never count as wins. Run
 `python -m benchmark.preference_learning` for the synthetic replay.
 
 Learning is chat-local by default. Pass the same `--profile NAME` to each
