@@ -16,6 +16,14 @@ SOURCE_SHA256 = "fd8fee3280a2a53143d892fbcdd3044cf2b4a04485c82aa2e80f76f44fdd437
 OPERATORS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "^"}
 FUNCTIONS = {"cos", "exp", "log", "sin", "sqrt", "tanh"}
 SAMPLERS = {"DefaultSampling", "IntegerSampling", "SimpleSampling"}
+DOCSTRING_CORRECTIONS = {
+    "feynman-i.32.5": ({}, [], "The pinned equation uses two inputs and fixed, nonzero radiation constants."),
+    "feynman-bonus.5": (
+        {"1": "m1 (float, positive)", "2": "m2 (float, positive)"},
+        ["x[0] > 0", "x[1] + x[2] > 0"],
+        "The executable equation uses x[0] for distance and x[1] and x[2] for the two masses.",
+    ),
+}
 
 
 def number(node, source):
@@ -75,17 +83,33 @@ def extract(raw):
             continue
         setup = next(node for node in model.body if isinstance(node, ast.FunctionDef) and node.name == "__init__")
         samplers = assigned(ast.walk(setup), "sampling_objs").elts
+        identifier = ast.literal_eval(assigned(model.body, "_eq_name"))
         doc = ast.get_docstring(model)
         variables = dict(re.findall(r"^\s*- x\[(\d+)\]: (.*)$", doc, re.M))
-        constraints = doc.split("- Constraints:", 1)[1]
+        conditions = re.findall(r"^\s*- (.+)$", doc.split("- Constraints:", 1)[1], re.M)
+        location = {"symbol": model.name, "line": model.lineno}
+        declared = {str(i) for i in range(len(samplers))}
+        if identifier in DOCSTRING_CORRECTIONS:
+            descriptions, corrected_conditions, reason = DOCSTRING_CORRECTIONS[identifier]
+            location["errata"] = {"reason": reason, "original_conditions": conditions,
+                                  "original_variable_descriptions": variables}
+            variables = {name: desc for name, desc in (variables | descriptions).items() if name in declared}
+            conditions = corrected_conditions
+        references = set(re.findall(r"\bx\[(\d+)\]", "\n".join(conditions)))
+        if variables.keys() != declared or not references <= declared:
+            raise ValueError(f"Source docstring disagrees with the executable inputs in {identifier}")
+        inputs = {}
+        for i, sampler in enumerate(samplers):
+            settings = sampling(sampler, source)
+            inputs[f"x{i}"] = {"description": variables[str(i)], "sampling": settings}
+            if settings["type"] == "IntegerSampling":
+                inputs[f"x{i}"]["sort"] = "int"
         yield {
-            "id": ast.literal_eval(assigned(model.body, "_eq_name")),
+            "id": identifier,
             "expression": expression(assigned(ast.walk(setup), "self.sympy_eq"), source, constants, len(samplers)),
-            "variables": {f"x{i}": {"description": variables.get(str(i), ""),
-                                   "sampling": sampling(call, source)}
-                          for i, call in enumerate(samplers)},
-            "source": {"symbol": model.name, "line": model.lineno},
-            "conditions": re.findall(r"^\s*- (.+)$", constraints, re.M),
+            "variables": inputs,
+            "source": location,
+            "conditions": conditions,
         }
 
 

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from fractions import Fraction
 from importlib import import_module
+from math import floor
 from operator import eq, ge, gt, le, lt, ne
 import re
 
@@ -175,15 +176,27 @@ def interval(claim: Claim) -> Evidence:
     Parameters contain a box mapping names to endpoint pairs, an expression,
     and a target endpoint pair. An expression node is a declared name, an
     integer or decimal/fraction string, or a binary [op, lhs, rhs] list with
-    op from +, -, *. Expressions contain at most 63 nodes.
+    op from +, -, *. Expressions contain at most 63 nodes. Optional
+    integer_variables name coordinates with integer endpoints and witnesses.
     """
     if not claim.parameters:
         return Evidence(
             "interval", claim.id, "bound", "skipped", {"reason": "No interval binding."}
         )
     try:
-        raw_box, expression, target = _fields(claim.parameters, "box", "expression", "target")
+        parameters = claim.parameters
+        integers = ()
+        if isinstance(parameters, Mapping) and "integer_variables" in parameters:
+            parameters = dict(parameters)
+            integers = parameters.pop("integer_variables")
+        raw_box, expression, target = _fields(parameters, "box", "expression", "target")
         box = {name: _closed_interval(bounds) for name, bounds in _variables(raw_box)}
+        if not isinstance(integers, (list, tuple)) or any(
+            not isinstance(name, str) or name not in box
+            or any(endpoint.denominator != 1 for endpoint in box[name]) for name in integers
+        ):
+            raise ValueError("Integer variables require declared names and integer endpoints.")
+        integers = set(integers)
         lower, upper = _closed_interval(target)
         start, end = _enclose(expression, box)
     except ValueError as exc:
@@ -196,10 +209,13 @@ def interval(claim: Claim) -> Evidence:
     # Overestimation from repeated variables is possible. Only a concrete
     # value at a feasible point can establish a counterexample.
     for direction in (0, 1, None):
-        point = {
-            name: (lo + hi) / 2 if direction is None else (lo, hi)[direction]
-            for name, (lo, hi) in box.items()
-        }
+        point = {}
+        for name, endpoints in box.items():
+            if direction is None:
+                midpoint = sum(endpoints) / 2
+                point[name] = Fraction(floor(midpoint)) if name in integers else midpoint
+            else:
+                point[name] = endpoints[direction]
         value, _ = _enclose(expression, {name: (x, x) for name, x in point.items()})
         if value < lower or value > upper:
             return Evidence(
