@@ -35,7 +35,17 @@ jobs:
         run: |
           solvergen compose --help
           solvergen equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json > "$RUNNER_TEMP/friction.json"
-          python -c 'import json, sys; assert [row["status"] for row in json.load(open(sys.argv[1]))["checks"]] == ["supported"] * 3' "$RUNNER_TEMP/friction.json"
+          solvergen equations modelica-standard-library/thermal-conductor-heat-flow --check examples/equations/modelica-heat-flow.json > "$RUNNER_TEMP/conductor.json"
+          solvergen equations modelica-buildings/interior-fixed-convection-heat-flow --check examples/equations/buildings-convection.json > "$RUNNER_TEMP/convection.json"
+          python - "$RUNNER_TEMP/friction.json" "$RUNNER_TEMP/conductor.json" "$RUNNER_TEMP/convection.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          for fixture in sys.argv[1:]:
+              checks = json.loads(Path(fixture).read_text())["checks"]
+              assert [row["status"] for row in checks] == ["supported"] * 3, fixture
+          PY
           solvergen examples/solvergen/spring.json > "$RUNNER_TEMP/evidence.json"
           python - "$RUNNER_TEMP/evidence.json" <<'PY'
           import json

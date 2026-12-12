@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "modelica-buildings",
+  "source": {
+    "url": "https://github.com/lbl-srg/modelica-buildings/tree/4aa975ce468b1e48991c07936945d19c72e6a849",
+    "revision": "4aa975ce468b1e48991c07936945d19c72e6a849",
+    "version": "12.1.2",
+    "license": "Modified 3-clause BSD",
+    "license_file": "Modelica-Buildings-License.txt"
+  },
+  "equations": [
+    {"id": "interior-fixed-convection-heat-flow", "output": {"symbol": "Q_flow", "unit": "W"}, "expression": ["*", "A", ["*", "hFixed", ["-", "T_solid", "T_fluid"]]], "variables": {"A": {"unit": "m2", "description": "Heat transfer surface area"}, "hFixed": {"unit": "W/(m2.K)", "description": "Fixed convective heat transfer coefficient"}, "T_solid": {"unit": "K", "description": "Temperature at the solid port"}, "T_fluid": {"unit": "K", "description": "Temperature at the fluid port"}}, "conditions": ["Requires InteriorConvection.Fixed. Positive Q_flow enters the solid port."], "source": {"symbol": "Buildings.HeatTransfer.Convection.Interior", "path": "Buildings/HeatTransfer/Convection/Interior.mo", "line": 38, "relations": [{"path": "Buildings/HeatTransfer/Convection/Interior.mo", "line": 38, "sha256": "7856c1ca5434d1c19dafede9505189e32c797e489fa08340ea18af7a5160eac7", "equation": "q_flow = hFixed * dT;"}, {"path": "Buildings/HeatTransfer/Convection/BaseClasses/PartialConvection.mo", "line": 20, "sha256": "28a85c5793daba7870e7053aa51143f8d90f1a37ec9a86d6fdcfe49f475a3931", "equation": "Q_flow = A*q_flow;"}, {"path": "Buildings/HeatTransfer/Convection/BaseClasses/PartialConvection.mo", "line": 17, "sha256": "28a85c5793daba7870e7053aa51143f8d90f1a37ec9a86d6fdcfe49f475a3931", "equation": "dT = solid.T - fluid.T;"}, {"path": "Buildings/HeatTransfer/Convection/BaseClasses/PartialConvection.mo", "line": 18, "sha256": "28a85c5793daba7870e7053aa51143f8d90f1a37ec9a86d6fdcfe49f475a3931", "equation": "solid.Q_flow = Q_flow;"}]}}
+  ]
+}
