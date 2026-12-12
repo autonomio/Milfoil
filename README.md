@@ -81,9 +81,19 @@ The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extract
 
 ## Standalone Codex chat
 
-Run `python3 codex_world.py` from this checkout or use `codex-world` after installation.
-The standalone script needs Python 3.11+ and a signed-in Codex CLI. Each chat name
-selects a separate local database. Use the same name to resume.
+Run `python3 codex_world.py` from this checkout with Python 3.11+ and a
+signed-in Codex CLI. To install both commands and the optional desktop skill,
+run the following in a persistent Python environment on your PATH.
+
+```sh
+python -m pip install '.[solvergen]'
+codex-world --install-skill
+```
+
+The second command links the packaged skill into `$CODEX_HOME/skills`
+(default `~/.codex/skills`). It can be repeated and leaves existing local
+copies untouched. Keep the environment available while using the skill.
+Each chat name selects a separate local database. Use the same name to resume.
 
 ```sh
 codex-world cedar "We chose Juniper. Omar owns the release. Next, draft the report."

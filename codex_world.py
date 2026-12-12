@@ -287,8 +287,30 @@ class Chat:
         return reply['answer']
 
 
+def install_skill():
+    """Keep the skill tied to this installation without replacing local edits."""
+    import formalgen
+
+    source = Path(formalgen.__file__).resolve().parent / 'skills' / 'world-model'
+    if not (source / 'SKILL.md').is_file() or not (source / 'agents/openai.yaml').is_file():
+        raise ValueError('This SolverGen installation is missing the world-model skill')
+    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+    target = home / 'skills' / 'world-model'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.resolve() != source:
+        target.symlink_to(source, target_is_directory=True)
+    return target
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='codex-world', description=__doc__)
+    parser = argparse.ArgumentParser(prog='codex-world', description=__doc__,
+                                     epilog='Run codex-world --install-skill to link the bundled Codex skill.')
+    if (sys.argv[1:] if argv is None else list(argv)) == ['--install-skill']:
+        try:
+            print(install_skill())
+        except (OSError, ValueError) as error:
+            parser.exit(1, f'codex-world: {error}\n')
+        return
     parser.add_argument('chat', help='Stable, unique chat name')
     parser.add_argument('message', nargs='?', help='Omit for interactive chat')
     parser.add_argument('--model', default='gpt-6.1-sol')

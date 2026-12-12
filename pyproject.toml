@@ -33,5 +33,6 @@ packages = ["formalgen"]
 py-modules = ["codex_world"]
 
 [tool.setuptools.package-data]
-formalgen = ["units.json", "scales.json", "supervisor.md", "data/equations/*.json", "data/equations/*.txt",
+formalgen = ["units.json", "scales.json", "supervisor.md", "skills/world-model/SKILL.md",
+             "skills/world-model/agents/openai.yaml", "data/equations/*.json", "data/equations/*.txt",
              "data/units/*.json", "data/units/*.txt", "data/posteriors/*.json", "data/posteriors/*.txt"]

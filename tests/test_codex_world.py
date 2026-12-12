@@ -231,6 +231,21 @@ class ReceiptTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def test_skill_installation_is_repeatable_and_preserves_local_copies(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        with patch.dict(os.environ, CODEX_HOME=home):
+            target = world.install_skill()
+            self.assertEqual(target, Path(home) / 'skills' / 'world-model')
+            self.assertEqual(world.install_skill(), target)
+            self.assertTrue((target / 'agents/openai.yaml').is_file())
+            target.unlink()
+            target.mkdir()
+            local = target / 'SKILL.md'
+            local.write_text('custom')
+            with self.assertRaises(FileExistsError):
+                world.install_skill()
+            self.assertEqual(local.read_text(), 'custom')
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX process groups')
     def test_timeout_stops_a_child_that_ignores_termination(self):
         import fcntl
