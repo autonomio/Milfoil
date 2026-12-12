@@ -97,6 +97,19 @@ class CanonTests(TestCase):
         with self.assertRaises(ValueError):
             model("voting").predict(1, 0, 0, 0, 0, float("inf"))
 
+    def test_bad_arguments_take_precedence_over_nonfinite_values(self):
+        field = model("field").predict
+        with self.assertRaises(TypeError):
+            field(float("nan"))
+        with self.assertRaises(TypeError):
+            field(1, 2, float("inf"))
+        with self.assertRaises(TypeError):
+            field(1, 2, extra=float("nan"))
+        with self.assertRaises(TypeError):
+            field(1, radius=2, mu=-float("inf"))
+        with self.assertRaises(ValueError):
+            field(1, radius=float("inf"))
+
     def test_failed_checks_set_exit_status(self):
         with patch.object(model(1), "checks", return_value=[{"passed": False}]):
             with contextlib.redirect_stdout(io.StringIO()):
