@@ -1,6 +1,6 @@
 """Network formation and rewiring."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -33,6 +33,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(degree, edges, nodes, offset):
     if (any(int(x) != x for x in (nodes, edges, degree)) or not 1 <= nodes <= 1_000_000
             or not 0 <= degree < nodes or not 0 <= offset <= 1_000_000

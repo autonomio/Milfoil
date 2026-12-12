@@ -81,6 +81,22 @@ class CanonTests(TestCase):
         self.assertEqual(report("40", discriminate=2)["discrimination"]["selected"], "2015")
         self.assertTrue(report("02", generalize=10)["generalization"]["improves_baseline"])
 
+    def test_direct_calls_reject_nonfinite_inputs_before_computation(self):
+        for name in MODELS:
+            module = model(name)
+            example = module.SPEC["example"]
+            for key in example:
+                for value in (float("nan"), float("inf"), -float("inf")):
+                    with self.subTest(name=name, key=key, value=value):
+                        inputs = example | {key: value}
+                        with self.assertRaises(ValueError) as caught:
+                            module.predict(**inputs)
+                        self.assertEqual(str(caught.exception), module.SPEC["domain"])
+        with self.assertRaises(ValueError):
+            model("field").predict(float("nan"), 2)
+        with self.assertRaises(ValueError):
+            model("voting").predict(1, 0, 0, 0, 0, float("inf"))
+
     def test_failed_checks_set_exit_status(self):
         with patch.object(model(1), "checks", return_value=[{"passed": False}]):
             with contextlib.redirect_stdout(io.StringIO()):

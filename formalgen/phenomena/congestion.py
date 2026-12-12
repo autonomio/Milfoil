@@ -2,7 +2,7 @@
 
 from math import fsum, isfinite
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -25,6 +25,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(arrival_rate, service_rate):
     if not 0 <= arrival_rate < service_rate:
         raise ValueError(SPEC["domain"])

@@ -2,7 +2,7 @@
 
 from math import ceil, exp, log
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -26,6 +26,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial_A, gap_vs_A, gap_vs_B, generations):
     a, b = gap_vs_A * generations, gap_vs_B * generations
     scale = max(abs(a), abs(b))

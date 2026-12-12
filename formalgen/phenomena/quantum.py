@@ -2,7 +2,7 @@
 
 from math import sin, cos, pi
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -27,6 +27,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(phase, visibility):
     if abs(phase) > 1e6 or not 0 <= visibility <= 1:
         raise ValueError(SPEC["domain"])

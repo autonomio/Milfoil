@@ -1,6 +1,6 @@
 """Allocation under scarcity."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -36,6 +36,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(budget, weight_a, weight_b, cap_a):
     if min(budget, weight_a, weight_b, cap_a) <= 0:
         raise ValueError(SPEC["domain"])

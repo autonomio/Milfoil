@@ -1,6 +1,6 @@
 """Computation and state transitions."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -29,6 +29,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(word, width, modulus, initial):
     if any(int(v) != v for v in (word, width, modulus, initial)):
         raise ValueError(SPEC["domain"])

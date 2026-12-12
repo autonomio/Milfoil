@@ -2,7 +2,7 @@
 
 from math import atan2, cos, hypot, isfinite, sin, sqrt, tau
 
-from . import compare
+from . import compare, finite_inputs
 
 
 STUDY = "https://arxiv.org/pdf/1908.01891#page=6"
@@ -23,6 +23,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(mass_kg, damping, stiffness, force_N, drive):
     if min(mass_kg, damping, stiffness, force_N) <= 0 or drive < 0:
         raise ValueError(SPEC["domain"])

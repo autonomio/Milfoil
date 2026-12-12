@@ -2,7 +2,7 @@
 
 from math import expm1, log1p
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -32,6 +32,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(age, horizon, scale, shape):
     if scale <= 0 or min(age, horizon) < 0 or max(age, horizon) / scale > 1e6 or not 0.1 <= shape <= 10:
         raise ValueError(SPEC["domain"])

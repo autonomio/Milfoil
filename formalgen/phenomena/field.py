@@ -1,6 +1,6 @@
 """Fields and long-range interaction."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -26,6 +26,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(mu, radius):
     if mu < 0 or radius <= 0:
         raise ValueError(SPEC["domain"])

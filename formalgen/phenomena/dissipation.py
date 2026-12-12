@@ -1,6 +1,6 @@
 """Friction and dissipation."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -24,6 +24,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(drag, velocity, time):
     if min(drag, time) < 0:
         raise ValueError(SPEC["domain"])

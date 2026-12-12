@@ -2,6 +2,7 @@
 
 import argparse
 from copy import deepcopy
+from functools import wraps
 from importlib import import_module
 import json
 from math import isclose, isfinite
@@ -29,6 +30,22 @@ def compare(name, actual, expected, *, method, atol=1e-9):
     """Report one scalar reference check using absolute tolerance in the stated units."""
     return dict(name=name, actual=actual, expected=expected, method=method, atol=atol,
                 passed=isclose(actual, expected, rel_tol=0, abs_tol=atol))
+
+
+def finite_inputs(spec):
+    """Check direct calls before comparisons or integer conversions can mask bad values."""
+    def decorate(function):
+        @wraps(function)
+        def checked(*args, **kwargs):
+            try:
+                finite = all(map(isfinite, (*args, *kwargs.values())))
+            except (TypeError, OverflowError) as error:
+                raise ValueError(spec["domain"]) from error
+            if not finite:
+                raise ValueError(spec["domain"])
+            return function(*args, **kwargs)
+        return checked
+    return decorate
 
 
 def model(name):

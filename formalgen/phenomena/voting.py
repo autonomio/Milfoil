@@ -1,6 +1,6 @@
 """Collective choice and institutional rules."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -40,6 +40,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(abc, acb, bac, bca, cab, cba):
     counts = (abc, acb, bac, bca, cab, cba)
     if any(int(n) != n or not 0 <= n <= 1_000_000 for n in counts) or not any(counts):

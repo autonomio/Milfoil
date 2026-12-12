@@ -3,7 +3,7 @@
 from math import exp, log
 from statistics import mean
 
-from . import compare
+from . import compare, finite_inputs
 
 
 ONS = ("https://www.ons.gov.uk/peoplepopulationandcommunity/householdcharacteristics/"
@@ -26,6 +26,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial, capacity, rate_per_year, years):
     if capacity <= 0 or not 0 <= initial <= capacity or min(rate_per_year, years) < 0:
         raise ValueError(SPEC["domain"])

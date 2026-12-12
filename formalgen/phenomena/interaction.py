@@ -1,6 +1,6 @@
 """Interdependence and resource coupling."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -33,6 +33,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(resource, consumers, growth, contact, yield_factor, loss):
     if min(resource, consumers, growth, contact, yield_factor, loss) < 0:
         raise ValueError(SPEC["domain"])

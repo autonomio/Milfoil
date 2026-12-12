@@ -1,6 +1,6 @@
 """Routing and flow bottlenecks."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -31,6 +31,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(top_in, top_out, bottom_in, bottom_out, bridge):
     if min(top_in, top_out, bottom_in, bottom_out, bridge) < 0:
         raise ValueError(SPEC["domain"])

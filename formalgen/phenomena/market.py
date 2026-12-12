@@ -1,6 +1,6 @@
 """Exchange and price formation."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -28,6 +28,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(supply_base, supply_slope, demand_base, demand_slope):
     if not 0 <= supply_base <= demand_base or min(supply_slope, demand_slope) <= 0:
         raise ValueError(SPEC["domain"])

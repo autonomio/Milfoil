@@ -1,6 +1,6 @@
 """Replication, inheritance and variation."""
 
-from . import compare, switching
+from . import compare, finite_inputs, switching
 
 
 SPEC = {
@@ -31,6 +31,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial, loss, gain, generations):
     if (not 0 <= initial <= 1 or not 0 <= loss <= 1 or not 0 <= gain <= 1
             or int(generations) != generations or not 0 <= generations <= 10000):

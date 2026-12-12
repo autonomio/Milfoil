@@ -2,7 +2,7 @@
 
 from math import isfinite
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -38,6 +38,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(temptation, reward, punishment, sucker, discount):
     if not temptation > reward > punishment > sucker or not 0 <= discount < 1:
         raise ValueError(SPEC["domain"])

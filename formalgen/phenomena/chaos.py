@@ -1,6 +1,6 @@
 """Deterministic chaos."""
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -30,6 +30,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(initial, other, rate, steps):
     if not (0 <= initial <= 1 and 0 <= other <= 1 and 0 <= rate <= 4
             and int(steps) == steps and 0 <= steps <= 10000):

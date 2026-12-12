@@ -2,7 +2,7 @@
 
 from math import log2
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -28,6 +28,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(distortion, symbol_rate):
     if not 0 <= distortion <= 1 or symbol_rate < 0:
         raise ValueError(SPEC["domain"])

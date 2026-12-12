@@ -2,7 +2,7 @@
 
 from math import sqrt
 
-from . import compare
+from . import compare, finite_inputs
 
 
 SPEC = {
@@ -28,6 +28,7 @@ SPEC = {
 }
 
 
+@finite_inputs(SPEC)
 def predict(detuning, coupling):
     if coupling < 0:
         raise ValueError(SPEC["domain"])
