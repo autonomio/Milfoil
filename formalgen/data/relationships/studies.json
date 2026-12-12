@@ -1,0 +1,110 @@
+{
+  "trust-learning": {
+    "topic": "trust",
+    "source": "https://doi.org/10.1111/desc.70205",
+    "locator": "Wang and Warneken, computational modeling results and Table S2",
+    "scope": "96 children played 20 trials per programmed partner. Group estimates for the initial update only. Learning rates decayed over trials.",
+    "equations": ["trust-update"],
+    "observations": [
+      {"ages": "6-7", "n": 30, "rate": "0.07", "se": "0.05"},
+      {"ages": "8-9", "n": 38, "rate": "0.12", "se": "0.03"},
+      {"ages": "10-11", "n": 28, "rate": "0.31", "se": "0.05"}
+    ]
+  },
+  "trust-meta": {
+    "topic": "trust",
+    "source": "https://doi.org/10.1111/bjop.70045",
+    "data": "https://osf.io/nemq3/",
+    "locator": "Table 1, full features meta-analysis, RR row",
+    "scope": "Review of 404 effect sizes from 68 studies. The slope relates reciprocation rate to standardized change in trust. It is not a trial learning rate.",
+    "observations": {"slope": "2.954", "se": "0.200", "ci95": ["2.560", "3.348"]}
+  },
+  "reciprocity": {
+    "topic": "reciprocity",
+    "source": "https://doi.org/10.1038/s41598-022-11654-2",
+    "data": "https://github.com/eladiomontero/PairwiseStrategies/tree/56bdef8518532b5f3602ead19c83a322edced8e6",
+    "locator": "Montero-Porras et al., fix.csv and rand.csv, action_player by session and prev",
+    "scope": "92 fixed and 96 shuffled players, 100 rounds each. Fractions count individual cooperative choices over eligible decisions. Previous round codes give player then opponent (C cooperated, D defected), excluding round one. A shuffled opponent may change. Repeated decisions are dependent.",
+    "equations": ["cooperation-rate"]
+  },
+  "conversation": {
+    "topic": "responsiveness",
+    "source": "https://doi.org/10.1073/pnas.2116915119",
+    "data": "https://github.com/emtempleton/GapPaper",
+    "locator": "Templeton et al., Self and Partner Effects, Figure 4B-C",
+    "scope": "Standardized slopes and standard errors for self-rated connection in spoken conversations. 322 stranger and 65 friend conversations recorded. Timing is in standardized model units here. A reported SE of 0.00 is rounded.",
+    "equations": ["response-time", "actor-partner"],
+    "observations": {
+      "across_strangers": {"actor": "-0.08", "actor_se": "0.05", "partner": "-0.22", "partner_se": "0.05"},
+      "within_strangers": {"actor": "-0.01", "actor_se": "0.01", "partner": "-0.03", "partner_se": "0.00"},
+      "within_friends": {"actor": "-0.04", "actor_se": "0.01", "partner": "-0.06", "partner_se": "0.01"}
+    }
+  },
+  "couples": {
+    "topic": "dynamics",
+    "source": "https://doi.org/10.5964/ps.8007",
+    "data": "https://doi.org/10.23668/psycharchives.7048",
+    "locator": "Rentzsch et al., Study 2 results and Table 4",
+    "scope": "1,696 matched situations in 131 couples. Standardized slopes of relationship satisfaction against similarity in situation perception. Distinctive scoring removes sample-average ratings before correlating profiles. Within-couple and between-couple slopes answer different questions.",
+    "equations": ["within-couple-deviation"],
+    "observations": {
+      "overall": {
+        "within": {"male": "0.04", "female": "0.05"},
+        "within_ci95": {"male": ["0.01", "0.08"], "female": ["0.01", "0.08"]},
+        "between": {"male": "0.20", "female": "0.19"}
+      },
+      "distinctive": {
+        "within": {"male": "-0.05", "female": "-0.04"},
+        "within_ci95": {"male": ["-0.08", "-0.01"], "female": ["-0.08", "0.00"]},
+        "between": {"male": "0.06", "female": "0.02"}
+      }
+    }
+  },
+  "recall": {
+    "topic": "dynamics",
+    "source": "https://doi.org/10.1525/collabra.278",
+    "data": "https://doi.org/10.5160/psychdata.zrce18mo99_v20000",
+    "locator": "Zygar-Hoffmann and Schönbrodt, Study 2, Tables 3 and 4, scale column",
+    "scope": "Four weeks of sampling. Table 3 gives standardized slopes in separate models (475-510 people). CSI is the pre-study Couples Satisfaction Index. Table 4 adds a predictor to the mean and reports changes in explained variance in percentage points.",
+    "equations": ["relationship-satisfaction"],
+    "protocol": {"couples": 293, "baseline_n": 576, "sampling_n": 510, "prompts_per_day": 5, "post_n": 508, "one_year_n": 390},
+    "materials": "https://osf.io/psqx8/",
+    "observations": {
+      "retrospective": {"mean": "0.75", "last_week_mean": "0.72", "p10": "0.71", "median": "0.70", "first_week_mean": "0.65", "last_day_mean": "0.59", "p90": "0.60"},
+      "csi": {"mean": "0.59", "p10": "0.55", "median": "0.54", "p90": "0.55"},
+      "retrospective_baseline_r2_percent": "56.65",
+      "delta_r2_points": {"median": "0.86", "p10": "1.01", "p90": "0.30", "last_day_mean": "0.87", "last_week_mean": "0.86", "first_week_mean": "-0.06"}
+    }
+  },
+  "communal-behavior": {
+    "topic": "dynamics",
+    "source": "https://doi.org/10.3389/fpsyg.2022.827746",
+    "data": "https://doi.org/10.5160/psychdata.zrce18mo99_v20000",
+    "locator": "Pusch et al., Tables 2, 4 and 5",
+    "scope": "Same archive as the recall study. Up to 60,779 surveys from 508 people in 258 couples. Unstandardized response surface estimates for own and perceived partner behavior. Published curvature may differ slightly from arithmetic on rounded coefficients.",
+    "equations": ["communal-response"],
+    "person_mean_satisfaction": {"men": "7.87", "women": "7.84"},
+    "observations": {
+      "need_global": {"surveys": 21892, "male": "4.330", "female": "4.230", "b1": "0.171", "b2": "0.233", "b3": "-0.011", "b4": "0.033", "b5": "-0.016", "a4": "-0.060", "a4_ci95": ["-0.071", "-0.049"]},
+      "need_specific": {"surveys": 21892, "male": "4.389", "female": "4.291", "b1": "0.196", "b2": "0.338", "b3": "-0.077", "b4": "0.144", "b5": "-0.107", "a4": "-0.328", "a4_ci95": ["-0.386", "-0.271"]},
+      "satisfaction_global": {"surveys": 51009, "male": "8.030", "female": "8.027", "b1": "0.165", "b2": "0.248", "b3": "-0.038", "b4": "0.046", "b5": "-0.054", "a4": "-0.139", "a4_ci95": ["-0.146", "-0.132"]},
+      "satisfaction_specific": {"surveys": 50949, "male": "8.019", "female": "8.001", "b1": "0.107", "b2": "0.365", "b3": "-0.112", "b4": "0.213", "b5": "-0.200", "a4": "-0.525", "a4_ci95": ["-0.564", "-0.486"]}
+    }
+  },
+  "friendship": {
+    "topic": "neuroscience",
+    "source": "https://doi.org/10.1038/s41562-025-02266-7",
+    "data": "https://github.com/lisashen-syx/Neural-Similarity-Predicts-Whether-Strangers-Become-Friends/tree/cc831559826fa7899ca7f81bf41fe9e99c73e11e",
+    "locator": "Shen et al., source_data.csv, all five Limbic_OFC columns grouped by the sign of soc_dist2 minus soc_dist1",
+    "scope": "Pre-existing fMRI similarity scores summed by orbitofrontal region and friendship distance change. Divide each sum by pairs for its mean. The 820 pairs share 41 people. Descriptive contrasts omit the paper's adjustment and permutation tests.",
+    "equations": ["social-distance-change", "neural-contrast"]
+  },
+  "social-touch": {
+    "topic": "neuroscience",
+    "source": "https://doi.org/10.1038/s41597-025-06233-9",
+    "data": "https://doi.org/10.17605/OSF.IO/SM7YT",
+    "locator": "Chen et al., participants, fNIRS acquisition, preprocessing and technical validation",
+    "scope": "Female friend and stranger pairs viewing images together. Authors report greater prefrontal synchrony with hand-holding. No numerical effect size is assumed or tested.",
+    "observations": {"friend_pairs": 24, "stranger_pairs": 23, "channels_per_person": 20, "sampling_hz": "7.8125", "passband_hz": ["0.01", "0.2"]}
+  }
+}

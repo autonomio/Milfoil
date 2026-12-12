@@ -269,6 +269,66 @@ To collect fresh pairs on Apple silicon, install `torch` and `zeus-apple-silicon
 OMP_WAIT_POLICY=PASSIVE VECLIB_MAXIMUM_THREADS=6 PYTORCH_ENABLE_MPS_FALLBACK=0 python scripts/measure_ml_training.py input.txt > pairs.json
 ```
 
+### Human relationships
+
+The `relationships` catalog covers expectation updates, conditional cooperation,
+turn timing, actor and partner effects, within-couple deviations, friendship
+distance and regional neural contrasts. The studies and checks run offline.
+
+```sh
+solvergen relationships
+solvergen relationships reciprocity --check
+solvergen relationships dynamics --plan > dynamics.json
+solvergen dynamics.json
+solvergen equations relationships/trust-update --dimensions --check examples/equations/relationships-trust.json
+solvergen equations relationships/actor-partner --check examples/equations/relationships-conversation.json
+```
+
+Select `trust`, `reciprocity`, `responsiveness`, `dynamics` or `neuroscience`.
+Omit the topic for all nine study summaries. The trust example uses an
+illustrative learning rate of 0.2. The conversation example uses the reported
+friend slopes and varies partner response time by up to one standard deviation
+with all other contributions held at zero.
+
+`--check` asks Z3 whether each comparison holds for every weighting of the
+listed differences. Counterexamples are expected. For example, fixed partners
+cooperated more often overall, but less often after both players defected.
+These checks cover the sampled observations and rounded estimates. They do
+not refit models, establish causality or predict an individual's behavior.
+The fMRI contrasts use separate observational data. The fNIRS study supplies
+protocol details and a reported direction only.
+
+To reproduce the aggregates, put [fix.csv and rand.csv](https://github.com/eladiomontero/PairwiseStrategies/tree/56bdef8518532b5f3602ead19c83a322edced8e6)
+and [source_data.csv](https://github.com/lisashen-syx/Neural-Similarity-Predicts-Whether-Strangers-Become-Friends/tree/cc831559826fa7899ca7f81bf41fe9e99c73e11e)
+in one directory. Run `python scripts/import_relationships.py DIRECTORY` and
+compare its output with [aggregates.json](formalgen/data/relationships/aggregates.json).
+The importer verifies all three digests. [Study records](formalgen/data/relationships/studies.json)
+give publication and table locations. The [four-week couples study](https://rdc-psychology.org/en/zygar-hoffmann_2020)
+provides individual records separately through its scientific-use process.
+
+#### Local study data
+
+Keep the scientific-use archive outside the checkout. Use the complete ZIP
+directly or an extracted table. These commands read local files without
+uploading them or extracting the archive to disk.
+
+```sh
+solvergen relationships --local ~/Downloads/zygar_0078.zip
+solvergen relationships --local ~/Downloads/zygar_0078.zip --column RS3 --target 5 10 --check
+solvergen relationships --local ./flags_data.tsv --column flag.sums
+```
+
+By default SolverGen reads `zrce18mo99_fd4.tsv` and applies the
+[authors' scoring formula](https://osf.io/psqx8/files/osfstorage/5f8807ab37b6bb0178309382)
+`(RS1 + RS3 + 10 - RS4) / 3` to complete 0–10 ratings. This is a raw
+observation-weighted mean. It does not reproduce the study's exclusions,
+person-level averaging or fitted models. Use `--member NAME` for another
+table in a ZIP and `--column NAME` for one numeric field in a UTF-8 TSV or
+CSV. Blank and `NA` values count as missing. With `--target LOW HIGH`,
+`--check` checks the mean against inclusive bounds and `--plan` exports
+only the measure name, counts, mean and arithmetic check. Review aggregates
+for sensitivity before sharing or journaling them.
+
 ### Units and proofs
 
 The dimension index covers 2,945 QUDT unit entries. SolverGen checks seven SI base dimensions and reports whether the declared output matches the expression. Inputs for numerical checks still use the units declared in the equation. The index was adapted from QUDT 3.5.4 by [QUDT.org](https://qudt.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The generator `scripts/import_qudt_units.py` reads the pinned Turtle files with RDFLib and extracts the unit-to-vector links and exponents.

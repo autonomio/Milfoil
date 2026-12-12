@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "id": "relationships",
+  "source": {
+    "description": "Dyadic measurements, model components and descriptive contrasts. Unit 1 denotes dimensionless counts, scores or fractions."
+  },
+  "equations": [
+    {
+      "id": "trust-update",
+      "output": {"symbol": "next_expectation", "unit": "1"},
+      "expression": ["+", ["*", ["-", "1", "rate"], "prior"], ["*", "rate", "reciprocated"]],
+      "variables": {
+        "prior": {"unit": "1", "description": "Expected probability that this partner reciprocates before the trial"},
+        "rate": {"unit": "1", "description": "Learning rate for this trial"},
+        "reciprocated": {"unit": "1", "sort": "int", "description": "Observed return (1) or non-return (0)"}
+      },
+      "conditions": [
+        "Use prior and rate in [0,1] and a binary observed outcome. An unobserved outcome is not zero.",
+        "One prediction-error update for one partner. The learning rate may change across trials. This models an expectation, not a person's trustworthiness."
+      ],
+      "source": {"url": "https://doi.org/10.1111/desc.70205", "revision": "10.1111/desc.70205", "locator": "Wang and Warneken, computational modeling, prediction-error update expanded as a weighted mean"}
+    },
+    {
+      "id": "cooperation-rate",
+      "output": {"symbol": "rate", "unit": "1"},
+      "expression": ["/", "cooperations", "choices"],
+      "variables": {
+        "cooperations": {"unit": "1", "sort": "int", "description": "Individual cooperative choices in the selected context"},
+        "choices": {"unit": "1", "sort": "int", "description": "Eligible individual choices in that context"}
+      },
+      "conditions": [
+        "Require 0 <= cooperations <= choices and a fixed positive denominator. For previous-round contexts, omit the first round and preserve player then opponent order."
+      ],
+      "source": {"url": "https://doi.org/10.1038/s41598-022-11654-2", "revision": "10.1038/s41598-022-11654-2", "locator": "Montero-Porras et al., Figure 2, conditional fraction of cooperative actions"}
+    },
+    {
+      "id": "response-time",
+      "output": {"symbol": "gap", "unit": "s"},
+      "expression": ["-", "next_start", "previous_end"],
+      "variables": {
+        "next_start": {"unit": "s", "description": "Next speaker's turn start"},
+        "previous_end": {"unit": "s", "description": "Previous speaker's turn end"}
+      },
+      "conditions": [
+        "Adjacent turns by different speakers on the same clock. A negative gap means overlapping speech."
+      ],
+      "source": {"url": "https://doi.org/10.1073/pnas.2116915119", "revision": "10.1073/pnas.2116915119", "locator": "Templeton et al., Study 1 methods, response time calculation"}
+    },
+    {
+      "id": "actor-partner",
+      "output": {"symbol": "expected_outcome", "unit": "1"},
+      "expression": ["+", "intercept", ["+", ["*", "actor_slope", "actor"], ["*", "partner_slope", "partner"]]],
+      "variables": {
+        "intercept": {"unit": "1", "description": "Expected score at zero on both predictors"},
+        "actor_slope": {"unit": "1", "description": "Coefficient for the focal person's predictor"},
+        "actor": {"unit": "1", "description": "Focal person's score"},
+        "partner_slope": {"unit": "1", "description": "Coefficient for the other person's predictor"},
+        "partner": {"unit": "1", "description": "Other person's score"}
+      },
+      "conditions": [
+        "Fixed part of one actor-partner equation with dimensionless scores. Use the same fit, role, scale and centering for all inputs. Hold other terms fixed.",
+        "For standardized conversation slopes, use standardized inputs, not seconds. This does not fit correlated errors or establish causality."
+      ],
+      "source": {"url": "https://doi.org/10.3758/s13428-023-02233-y", "revision": "10.3758/s13428-023-02233-y", "locator": "Actor-partner interdependence model, Figure 1, incoming paths for one member of a dyad"}
+    },
+    {
+      "id": "within-couple-deviation",
+      "output": {"symbol": "deviation", "unit": "1"},
+      "expression": ["-", "similarity", "couple_mean"],
+      "variables": {
+        "similarity": {"unit": "1", "description": "Similarity of partners' ratings on one occasion"},
+        "couple_mean": {"unit": "1", "description": "Mean similarity for that couple across eligible occasions"}
+      },
+      "conditions": [
+        "Center within the same couple and scoring method. Standardize separately before applying a standardized coefficient."
+      ],
+      "source": {"url": "https://doi.org/10.5964/ps.8007", "revision": "10.5964/ps.8007", "locator": "Rentzsch et al., daily multilevel analysis and Table 4, within-couple component expressed by mean centering"}
+    },
+    {
+      "id": "relationship-satisfaction",
+      "output": {"symbol": "RS", "unit": "1"},
+      "expression": ["/", ["+", ["+", "RS1", "RS3"], ["-", "10", "RS4"]], "3"],
+      "variables": {
+        "RS1": {"unit": "1", "description": "Momentary need satisfaction"},
+        "RS3": {"unit": "1", "description": "Momentary relationship mood"},
+        "RS4": {"unit": "1", "description": "Momentary annoyance, before reversal"}
+      },
+      "conditions": ["Three complete 0 to 10 ratings from the same observation in the four-week experience sampling study. The post-study questionnaire uses different scales."],
+      "source": {"url": "https://osf.io/psqx8/files/osfstorage/5f8807ab37b6bb0178309382", "revision": "sha256:3e055a4ae4c23f42a831e2be278be7ab8a1f67315c98c3a6476e00fcf5f4963a", "locator": "Zygar-Hoffmann et al., 3b-data-prep-esm.R, lines 863-864"}
+    },
+    {
+      "id": "communal-response",
+      "output": {"symbol": "expected_score", "unit": "1"},
+      "expression": ["+", "intercept", ["+", ["+", ["*", "b1", "x"], ["*", "b2", "y"]], ["+", ["*", "b3", ["^", "x", "2"]], ["+", ["*", "b4", ["*", "x", "y"]], ["*", "b5", ["^", "y", "2"]]]]]],
+      "variables": {
+        "intercept": {"unit": "1", "description": "Reported role intercept for this outcome"},
+        "x": {"unit": "1", "description": "Own communal behavior, centered"},
+        "y": {"unit": "1", "description": "Perceived partner communal behavior, centered"},
+        "b1": {"unit": "1", "description": "Own linear coefficient"},
+        "b2": {"unit": "1", "description": "Perceived partner linear coefficient"},
+        "b3": {"unit": "1", "description": "Own quadratic coefficient"},
+        "b4": {"unit": "1", "description": "Interaction coefficient"},
+        "b5": {"unit": "1", "description": "Perceived partner quadratic coefficient"}
+      },
+      "conditions": ["Use pooled person-mean centering and coefficients from a single outcome and behavior measure. Both ratings come from one respondent. Hold time, weekend and random contributions at zero. Stay within observed predictor support."],
+      "source": {"url": "https://doi.org/10.3389/fpsyg.2022.827746", "revision": "10.3389/fpsyg.2022.827746", "locator": "Pusch et al., multilevel response surface analyses, Tables 4 and 5"}
+    },
+    {
+      "id": "social-distance-change",
+      "output": {"symbol": "change", "unit": "1"},
+      "expression": ["-", "later", "earlier"],
+      "variables": {
+        "later": {"unit": "1", "sort": "int", "description": "Later shortest-path distance"},
+        "earlier": {"unit": "1", "sort": "int", "description": "Earlier shortest-path distance"}
+      },
+      "conditions": [
+        "Use finite positive distances for the same pair in both friendship surveys. A negative change denotes a shorter path."
+      ],
+      "source": {"url": "https://doi.org/10.1038/s41562-025-02266-7", "revision": "10.1038/s41562-025-02266-7", "locator": "Shen et al., change in social distance between Times 2 and 3"}
+    },
+    {
+      "id": "neural-contrast",
+      "output": {"symbol": "difference", "unit": "1"},
+      "expression": ["-", ["/", "sum_a", "pairs_a"], ["/", "sum_b", "pairs_b"]],
+      "variables": {
+        "sum_a": {"unit": "1", "description": "Sum of neural similarity scores in group A"},
+        "pairs_a": {"unit": "1", "sort": "int", "description": "Number of observed dyads in group A"},
+        "sum_b": {"unit": "1", "description": "Sum of neural similarity scores in group B"},
+        "pairs_b": {"unit": "1", "sort": "int", "description": "Number of observed dyads in group B"}
+      },
+      "conditions": [
+        "Use the same region and preprocessing with positive fixed group sizes. Pairs can share participants. This raw mean difference excludes covariate adjustment and inference."
+      ],
+      "source": {"url": "https://doi.org/10.1038/s41562-025-02266-7", "revision": "10.1038/s41562-025-02266-7", "locator": "Shen et al., group contrasts by change in social distance, descriptive difference of exported scores"}
+    }
+  ]
+}
