@@ -1,0 +1,4 @@
+{
+  "bounds": {"average_power": [180, 220], "elapsed_time": [600, 600]},
+  "target": [108000, 132000]
+}

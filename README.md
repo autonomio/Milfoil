@@ -109,6 +109,20 @@ Provide a closed interval for each variable and a target range. Where SRSD-Feynm
 
 Regenerate the catalog with `scripts/import_srsd_feynman.py` using the pinned source file listed in its metadata.
 
+### ML training
+
+The `ml-training` catalog covers transformer matrix work, training FLOPs, energy, elapsed time, token throughput, mean loss, accuracy and a fitted loss scaling law. Each record gives the source, units and assumptions.
+
+```sh
+solvergen equations ml-training/training-energy --dimensions --check examples/equations/ml-training-energy.json
+solvergen equations ml-training/block-attention-macs --check examples/equations/ml-block-attention.json
+solvergen equations ml-training/scaling-loss --check examples/equations/ml-scaling-loss.json
+```
+
+Compare `causal-attention-macs` and `block-attention-macs` at the same context length. Add `shared-macs` to each before comparing total matrix work. Energy requires average power and elapsed time over the same measurement boundary. Compare loss and accuracy on identical targets. The scaling example checks the arithmetic of [Hoffmann et al., equation (10)](https://arxiv.org/pdf/2203.15556v1#page=25) using bounded inverse powers. Its interval excludes uncertainty in the fit and transfer to another architecture.
+
+### Units and proofs
+
 The dimension index covers 2,945 QUDT unit entries. SolverGen checks seven SI base dimensions and reports whether the declared output matches the expression. Inputs for numerical checks still use the units declared in the equation. The index was adapted from QUDT 3.5.4 by [QUDT.org](https://qudt.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The generator `scripts/import_qudt_units.py` reads the pinned Turtle files with RDFLib and extracts the unit-to-vector links and exponents.
 
 ```sh
