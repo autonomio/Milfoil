@@ -153,6 +153,55 @@ limitations and counterexamples. Run the check again after input changes. A
 recheck replaces the statuses, even when the new result contradicts the old
 one. An ordinary edit drops the link. Historical receipts remain inspectable.
 
+### Learn which alternatives to use
+
+The desktop skill compares recurring choices before invoking a worker. For a
+new or ambiguous tradeoff it presents a question card. A confident choice
+includes a short reason so the user can correct it in chat. Direct CLI callers
+receive the card as JSON. Both use the same local policy.
+
+```sh
+codex-world cedar --choose engineering.fix local-patch shared-helper
+# After a real answer, replace ID with the decision ID returned above.
+codex-world cedar --feedback ID local-patch --source card
+codex-world cedar --use ID -- "Explain the selected approach"
+codex-world cedar --preferences engineering.fix
+```
+
+The trusted desktop maps explicit user statements to stable identifiers. Use
+`chat` for a clear choice, `card` for an answer, `rule` for an explicit standing
+instruction, `correction` to restart with a new choice and `once` for an exception.
+When a rule is active, a clarification card applies only to this decision.
+Use `--feedback ID - --source defer` for an unresolved answer or `reset` for an
+explicit retraction. Only one response is accepted per decision. Never label
+silence or the worker's own output. A prediction can receive later feedback
+using its original ID, even after use. A consumed ID cannot start another worker.
+Feedback and preferences cannot grant permission.
+
+Each context and unordered pair has a separate Beta(1,1) estimate. The winning
+option needs a posterior mean of at least 0.8 and the last three votes in
+agreement, using at most 16 recent human labels. The threshold is a starting
+policy. Use `--uncertain` when the context is unclear. The report shows the
+latest revisions, question count and agreement on predictions with an actual
+user judgment. Unjudged predictions never count as wins. Run
+`python -m benchmark.preference_learning` for the synthetic replay.
+
+Learning is chat-local by default. Pass the same `--profile NAME` to each
+preference command to share learning across explicitly opted-in chats. The
+separate SQLite files in `$CODEX_WORLD_HOME/preferences` retain identifiers,
+outcomes and revisions after reset. Use non-sensitive identifiers. The worker
+receives only the selected context and option within the existing memory budget.
+
+For objective learning, `--test-first CONTEXT A B` uses UCB1 to prioritize
+which alternative to check. Add `--trial CONTEXT OPTION` to a trusted
+`--verify` command to record a result. Full support scores 1, any counterexample
+scores 0 and inconclusive or incomplete evidence earns no observation.
+Repeated bindings count once per context and option. Use `--checks KEY_A KEY_B`
+with `--choose` to require current receipts for both alternatives. Verify that
+the bindings match the intended choices. Only fully supported options qualify.
+A conflicting rule or no eligible option blocks use. Historical yield only
+affects test order. Objective results never count as user judgments.
+
 ## World model pilot
 
 Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.

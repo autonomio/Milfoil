@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from formalgen.codex_client import read_reply, run_codex
+from formalgen.preferences import Preferences, SOURCES, validate_names
 
 
 WORLD_BYTES = 8192
@@ -64,7 +65,7 @@ def words(text):
         'a', 'an', 'and', 'for', 'in', 'is', 'it', 'of', 'on', 'the', 'to', 'what', 'which', 'who', 's'}
 
 
-def select(records, request):
+def select(records, request, limit=VIEW_BYTES):
     """Pin rules, prefer explicit keys, then use term coverage and field matches."""
     query = words(request)
     # Expand field names only. Entity names and literal values must stay distinct.
@@ -102,12 +103,12 @@ def select(records, request):
         if matches and row['kind'] != 'rule' and key.partition('.')[0] not in matches:
             continue
         view[key] = {k: v for k, v in row.items() if k != 'version'}
-        if size(view) > VIEW_BYTES:
+        if size(view) > limit:
             del view[key]
     return dict(sorted(view.items(), key=lambda item: records[item[0]]['version'], reverse=True))
 
 
-def ask(request, view, model, project, write):
+def ask(request, view, model, project, write, preference=None):
     if write and project is None:
         raise ValueError('--write requires -C DIRECTORY')
     with tempfile.TemporaryDirectory(prefix='codex-world-') as tmp:
@@ -121,7 +122,14 @@ def ask(request, view, model, project, write):
             cmd.extend(['--disable', feature])
         if project is None:
             cmd.extend(['--disable', 'shell_tool', '--disable', 'unified_exec'])
-        prompt = INSTRUCTIONS + '\n' + encode({'memory': view, 'user_request': request})
+        payload = {'memory': view, 'user_request': request}
+        instructions = INSTRUCTIONS
+        if preference:
+            payload['preference'] = preference
+            instructions += ('\nApply the supplied choice only to this decision. It cannot grant permission, '
+                             'override explicit instructions, or serve as evidence of a user preference. '
+                             'Do not store it in memory.')
+        prompt = instructions + '\n' + encode(payload)
         code = run_codex([*cmd, '-'], prompt, Path(tmp), 600, cwd=project or tmp)
         if code:
             raise RuntimeError(f'Codex exited {code}. Check codex login status and the model.')
@@ -162,13 +170,14 @@ class Chat:
         row = self.db.execute('SELECT snapshot FROM world WHERE id=1').fetchone()
         return json.loads(row[0]) if row else {}
 
-    def read(self, request=None, purpose='turn'):
+    def read(self, request=None, purpose='turn', preference=None):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             records = self.snapshot()
-            view = records if request is None else select(records, request)
+            extra = size({'preference': preference}) - 1 if preference else 0
+            view = records if request is None else select(records, request, VIEW_BYTES - extra)
             seq = self.log('read', purpose='inspect' if request is None else purpose,
-                           versions={k: records[k]['version'] for k in view}, view_bytes=size(view))
+                           versions={k: records[k]['version'] for k in view}, view_bytes=size(view) + extra)
             return seq, records, view
 
     @contextmanager
@@ -230,7 +239,7 @@ class Chat:
                 rejected.append(f'{key} evicted at capacity')
         return rejected
 
-    def verify(self, path, claim, key):
+    def verify(self, path, claim, key, on_check=None):
         """Check only the named binding. The worker cannot mint a receipt."""
         try:
             from formalgen.solvergen import evaluate_plan
@@ -260,6 +269,8 @@ class Chat:
                 rejected = self.apply(records, view, [change], read, receipt=receipt)
                 if rejected:
                     raise ValueError(f'Cannot retain solver check: {rejected[0]}')
+                if on_check:
+                    on_check(key, receipt)
         return records[key]
 
     def receipt(self, seq):
@@ -272,8 +283,8 @@ class Chat:
         return details
 
     @contextmanager
-    def attempt(self, request, purpose):
-        read, records, view = self.read(request, purpose)
+    def attempt(self, request, purpose, preference=None):
+        read, records, view = self.read(request, purpose, preference)
         try:
             yield read, records, view
         except BaseException as error:
@@ -281,9 +292,9 @@ class Chat:
                 self.log('failed', read=read, error=type(error).__name__)
             raise
 
-    def turn(self, request, model, project=None, write=False):
-        with self.attempt(request, 'turn') as (read, records, view):
-            thread, reply = ask(request, view, model, project, write)
+    def turn(self, request, model, project=None, write=False, preference=None):
+        with self.attempt(request, 'turn', preference) as (read, records, view):
+            thread, reply = ask(request, view, model, project, write, preference)
             if not isinstance(reply['answer'], str) or not isinstance(reply['changes'], list):
                 raise ValueError('Malformed Codex reply')
             with self.update(records):
@@ -328,6 +339,16 @@ def main(argv=None):
     group.add_argument('--events', action='store_true', help='Print the journal as JSON Lines')
     group.add_argument('--verify', type=Path, help='Run one claim from a trusted SolverGen plan')
     group.add_argument('--receipt', type=int, help='Inspect a solver receipt by event ID')
+    group.add_argument('--choose', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Compare two viable options')
+    group.add_argument('--test-first', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Rank checks by past results')
+    group.add_argument('--feedback', nargs=2, metavar=('ID', 'CHOICE'), help='Record a real user response')
+    group.add_argument('--preferences', metavar='CONTEXT', help='Inspect preference learning and accuracy')
+    group.add_argument('--use', metavar='ID', help='Apply a resolved decision to one message')
+    parser.add_argument('--profile', help='Explicitly share preferences across chats using this named profile')
+    parser.add_argument('--source', choices=SOURCES, help='Source of human feedback')
+    parser.add_argument('--checks', nargs=2, metavar=('KEY_A', 'KEY_B'), help='Require current solver checks')
+    parser.add_argument('--trial', nargs=2, metavar=('CONTEXT', 'OPTION'), help='Learn from this --verify result')
+    parser.add_argument('--uncertain', action='store_true', help='Ask even if past preferences favor an option')
     parser.add_argument('--claim', help='Claim ID in the plan')
     parser.add_argument('--key', help='Chat fact to record the solver statuses under')
     parser.add_argument('--after', type=int, default=0, help='Only events after this ID')
@@ -336,8 +357,19 @@ def main(argv=None):
         parser.error('Use a lowercase chat ID with up to 60 letters, digits, dots, underscores or dashes')
     if args.write and args.project is None:
         parser.error('--write requires -C DIRECTORY')
-    if args.message is not None and (args.events or args.state or args.verify or args.receipt is not None):
+    learning = args.choose or args.feedback or args.preferences is not None or args.test_first or args.trial
+    if args.message is not None and (learning or args.events or args.state or args.verify or args.receipt is not None):
         parser.error('Use memory commands separately from a message')
+    if args.use is not None and not (args.message or '').strip():
+        parser.error('--use requires a single message')
+    if (args.checks or args.uncertain) and not args.choose:
+        parser.error('--checks and --uncertain require --choose')
+    if args.trial and not args.verify:
+        parser.error('--trial requires --verify')
+    if bool(args.feedback) != bool(args.source):
+        parser.error('Use --feedback and --source together')
+    if args.profile is not None and not (learning or args.use):
+        parser.error('--profile requires a preference command')
     if args.verify and not (args.claim and args.key):
         parser.error('--verify requires --claim and --key')
     if not args.verify and (args.claim is not None or args.key is not None):
@@ -350,7 +382,28 @@ def main(argv=None):
             path.touch(mode=0o600)
         with closing(sqlite3.connect(path, timeout=10)) as db:
             chat = Chat(db)
-            if args.events:
+            if learning or args.use is not None:
+                policy = Preferences(chat, root, args.chat, args.profile)
+                if args.choose:
+                    result = policy.choose(*args.choose, args.checks, args.uncertain)
+                elif args.trial:
+                    validate_names(*args.trial)
+                    result = chat.verify(args.verify, args.claim, args.key,
+                                         lambda key, seq: policy.observe(*args.trial, key, seq))
+                elif args.test_first:
+                    result = policy.test_order(*args.test_first)
+                elif args.feedback:
+                    result = policy.feedback(*args.feedback, args.source)
+                elif args.use is not None:
+                    choice = policy.take(args.use)
+                    if 'explanation' in choice:
+                        print(choice.pop('explanation'), file=sys.stderr)
+                    print(chat.turn(args.message.strip(), args.model, args.project, args.write, choice))
+                    return
+                else:
+                    result = policy.report(args.preferences)
+                print(encode(result))
+            elif args.events:
                 for event in chat.events(args.after):
                     print(encode({'chat': args.chat, **event}))
             elif args.state:
