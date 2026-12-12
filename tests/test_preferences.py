@@ -138,6 +138,115 @@ class PreferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stale'):
             first.take(pending['id'])
 
+    def test_match_preserves_display_order_feedback_and_correction(self):
+        p = self.policy()
+        self.teach(p)
+        self.assertEqual(self.cli('demo', '--contexts'),
+                         [dict(context=PAIR[0], options=['local', 'shared'], when='default')])
+        self.assertEqual(self.cli('another', '--contexts'), [])
+        current = ('engineering.bugfix', 'reusable-helper', 'minimal-fix')
+        prior = (PAIR[0], 'shared', 'local')
+        chosen = self.cli('demo', '--choose', *current, '--match', *prior)
+        self.assertEqual(chosen['choice'], 'minimal-fix')
+        self.assertEqual(chosen['alternatives']['minimal-fix']['score'], .8)
+        self.assertIn('chose local in 3 of 3', chosen['explanation'])
+        self.assertEqual(p.take(chosen['id']), dict(context=current[0], choice='minimal-fix',
+                                                  explanation=chosen['explanation']))
+        with self.assertRaises(ValueError):
+            p.feedback(chosen['id'], 'local', 'chat')
+        p.feedback(chosen['id'], 'minimal-fix', 'chat')
+        changed = p.choose(*current, match=prior)
+        p.feedback(changed['id'], 'reusable-helper', 'correction')
+        self.assertEqual(p.take(changed['id']), dict(context=current[0], choice='reusable-helper'))
+        self.assertEqual(p.choose(*PAIR)['reason'], 'ask')
+        stats = p.report(PAIR[0])
+        self.assertEqual((stats['matched'], stats['judged']), (1, 2))
+        self.assertEqual(stats['models'][0]['history'][0]['choice'], 'shared')
+
+    def test_match_cannot_override_direct_evidence_or_mix_uncertain_feedback(self):
+        p = self.policy()
+        self.teach(p)
+        other = ('engineering.bugfix', 'patch', 'helper')
+        for invalid in [('unknown', 'a', 'b'), (PAIR[0], 'local', 'local'), (PAIR[0], 'helper', 'patch')]:
+            with self.assertRaises(ValueError):
+                p.choose(*other, match=invalid)
+        old = p.choose(*other, match=PAIR)
+        unclear = p.choose(*other, match=PAIR, uncertain=True)
+        self.assertEqual(unclear['card']['options'][:2], list(other[1:]))
+        self.assertNotIn('match', unclear)
+        p.feedback(unclear['id'], 'helper', 'card')
+        with self.assertRaisesRegex(ValueError, 'direct feedback'):
+            p.choose(*other, match=PAIR)
+        with self.assertRaisesRegex(ValueError, 'Stale'):
+            p.take(old['id'])
+        with self.assertRaisesRegex(ValueError, 'Stale'):
+            p.feedback(old['id'], 'patch', 'chat')
+        self.assertEqual(p.choose(*PAIR)['model']['observations'], 3)
+
+    def test_conditions_ask_before_reuse_and_reset_independently(self):
+        p = self.policy()
+        self.teach(p)
+        pending = p.choose(*PAIR)
+        for _ in range(3):
+            d = self.cli('demo', '--choose', *PAIR, '--when', 'multiple-callers')
+            self.assertEqual(d['reason'], 'ask')
+            p.feedback(d['id'], 'shared', 'card')
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            p.take(pending['id'])
+        question = p.choose(*PAIR)
+        self.assertEqual(question['reason'], 'clarify')
+        self.assertIn('multiple-callers', question['card']['options'])
+        self.assertNotIn('id', question)
+        self.assertEqual(p.report(PAIR[0])['questions'], 7)
+        self.assertEqual(p.choose(*PAIR, when='default')['choice'], 'local')
+        self.assertEqual(p.choose(*PAIR, when='new')['reason'], 'ask')
+        d = p.choose('engineering.bugfix', 'patch', 'helper', match=PAIR, when='multiple-callers')
+        self.assertIn('when multiple-callers', d['explanation'])
+        self.assertEqual(p.take(d['id']), dict(context='engineering.bugfix', choice='helper',
+                                              when='multiple-callers', explanation=d['explanation']))
+        p.feedback(d['id'], '-', 'reset')
+        self.assertEqual(p.choose(*PAIR)['choice'], 'local')
+        self.assertEqual(p.choose(*PAIR, when='multiple-callers')['reason'], 'ask')
+
+    def test_rule_carries_over_until_an_explicit_conditional_exception(self):
+        p = self.policy()
+        p.feedback(p.choose(*PAIR)['id'], 'local', 'rule')
+        scoped = p.choose(*PAIR, when='library')
+        self.assertEqual(scoped['choice'], 'local')
+        with self.assertRaisesRegex(ValueError, 'inherited'):
+            p.feedback(scoped['id'], '-', 'reset')
+        self.verify(p, 'a', 2)
+        self.verify(p, 'b', 3)
+        self.assertEqual(p.choose(*PAIR, when='library', checks=['a', 'b'])['reason'], 'blocked')
+        separate = p.choose(*PAIR, when='default')
+        p.feedback(scoped['id'], 'shared', 'rule')
+        self.assertEqual(p.take(separate['id'])['choice'], 'local')
+        exception = p.choose(*PAIR, when='library')
+        self.assertEqual(exception['choice'], 'shared')
+        self.assertIn('when library', exception['explanation'])
+        self.assertEqual(p.choose(*PAIR, when='default')['choice'], 'local')
+        p.feedback(exception['id'], '-', 'reset')
+        self.assertEqual(p.choose(*PAIR, when='library')['choice'], 'local')
+
+    def test_preview_scores_both_options_without_decisions_or_rewards(self):
+        p = self.policy()
+        self.teach(p)
+        self.verify(p, 'a', 2)
+        self.verify(p, 'b', 3)
+        before = p.report(PAIR[0])
+        order = p.test_order(*PAIR)
+        preview = self.cli('demo', '--choose', *PAIR, '--checks', 'a', 'b', '--preview')
+        self.assertEqual(preview['alternatives'], {'local': dict(eligible=False, score=.8),
+                                                   'shared': dict(eligible=True, score=.2)})
+        self.assertEqual(preview['choice'], 'shared')
+        self.assertNotIn('id', preview)
+        self.assertEqual(p.choose(*PAIR, uncertain=True, preview=True)['reason'], 'ask')
+        self.assertEqual(p.report(PAIR[0]), before)
+        self.assertEqual(p.test_order(*PAIR), order)
+        recorded = p.choose(*PAIR, checks=['a', 'b'])
+        recorded.pop('id')
+        self.assertEqual(preview, recorded)
+
     def test_rejects_repeated_or_malformed_labels(self):
         policy = self.policy()
         decision = policy.choose(*PAIR)
@@ -151,7 +260,8 @@ class PreferenceTests(unittest.TestCase):
             self.cli('demo', '--verify', 'test.json', '--key', 'abc', '--claim', 'abc', '--trial', 'bad context', 'abc')
         verify.assert_not_called()
         for args in [('--choose', 'scope', 'same', 'same'), ('--choose', *PAIR, '--profile', '../other'),
-                     ('--source', 'rule'), ('--checks', 'one', 'two'), ('--use', 'x')]:
+                     ('--source', 'rule'), ('--checks', 'one', 'two'), ('--use', 'x'), ('--preview',),
+                     ('--match', *PAIR), ('--when', 'condition'), ('--choose', *PAIR, '--when', 'a@b')]:
             with self.assertRaises(SystemExit):
                 self.cli('demo', *args)
 

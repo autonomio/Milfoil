@@ -178,6 +178,31 @@ silence or the worker's own output. A prediction can receive later feedback
 using its original ID, even after use. A consumed ID cannot start another worker.
 Feedback and preferences cannot grant permission.
 
+Run `--contexts` to see the last 100 labeled comparisons in this chat or
+profile without revealing their winners. The desktop agent matches meanings.
+When the same tradeoff is rephrased, it can supply the original context and
+the equivalent of each option in **current order**, even if reversed.
+
+```sh
+codex-world cedar --choose engineering.bugfix reusable-helper minimal-fix \
+  --match engineering.fix shared-helper local-patch --preview
+```
+
+The match applies to this decision. Use the displayed name for feedback.
+Its vote, if given, updates the original comparison. Direct history prevents
+remapping. If the meaning is ambiguous, omit the match and use `--uncertain`.
+The alternatives show each option's eligibility and estimated preference
+separately. Explicit rules have no estimated score. A preview creates no
+decision ID, question, vote or solver reward. Repeat without `--preview`
+before acting.
+
+Use `--when multiple-callers` to learn a specific exception. When a condition
+is known but omitted, a clarification card asks which situation applies.
+Compare again with that condition or `--when default` for the general case.
+Each condition learns independently. An explicit default rule remains in
+force until the user sets a more specific rule. Reset a conditional rule in
+its own scope to restore the default rule.
+
 Each context and unordered pair has a separate Beta(1,1) estimate. The winning
 option needs a posterior mean of at least 0.8 and the last three votes in
 agreement, using at most 16 recent human labels. The threshold is a starting
@@ -190,7 +215,8 @@ Learning is chat-local by default. Pass the same `--profile NAME` to each
 preference command to share learning across explicitly opted-in chats. The
 separate SQLite files in `$CODEX_WORLD_HOME/preferences` retain identifiers,
 outcomes and revisions after reset. Use non-sensitive identifiers. The worker
-receives only the selected context and option within the existing memory budget.
+receives only the selected context, option and any condition within the existing
+memory budget.
 
 For objective learning, `--test-first CONTEXT A B` uses UCB1 to prioritize
 which alternative to check. Add `--trial CONTEXT OPTION` to a trusted

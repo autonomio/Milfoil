@@ -25,6 +25,29 @@ def replay(policy, topic, choices):
     return {key: stats[key] for key in ('decisions', 'questions', 'matched', 'judged')}
 
 
+def contextual_replay(policy, *, conditions, matching):
+    """Same 40 cases in each run. Equivalences are supplied, not inferred by this benchmark."""
+    variants = [
+        ('engineering.fix', 'local-patch', 'shared-helper'),
+        ('engineering.bugfix', 'local-patch', 'shared-helper'),
+        ('engineering.fix', 'minimal-fix', 'reusable-helper'),
+        ('engineering.bugfix', 'minimal-fix', 'reusable-helper'),
+    ]
+    context, *prior = variants[0]
+    for i in range(40):
+        j = i // 2 % len(variants)
+        topic, *options = variants[j]
+        order = -1 if (i // 8 + j) % 2 else 1
+        match = (context, *prior[::order]) if matching and j else None
+        when = ('single-caller', 'multiple-callers')[i % 2] if conditions else None
+        decision = policy.choose(topic, *options[::order], match=match, when=when)
+        actual = options[i % 2]
+        source = 'card' if decision['reason'] == 'ask' else 'chat'
+        policy.feedback(decision['id'], actual, source)
+    stats = [policy.report(topic) for topic in {v[0] for v in variants}]
+    return {key: sum(row[key] for row in stats) for key in ('decisions', 'questions', 'matched', 'judged')}
+
+
 def benchmark():
     cases = {
         'stable': (['local'] * 20, (3, 17, 17)),
@@ -38,6 +61,13 @@ def benchmark():
             row = results[topic] = replay(policy, topic, choices)
             if (row['questions'], row['matched'], row['judged']) != expected:
                 raise ValueError(f'Unexpected behavior for {topic}: {row}')
+    for name, conditions, matching, expected in [('exact', False, False, 40), ('conditional', True, False, 24),
+                                                  ('conditional_matched', True, True, 6)]:
+        with tempfile.TemporaryDirectory() as root, closing(sqlite3.connect(':memory:')) as db:
+            policy = Preferences(Chat(db), Path(root), 'replay')
+            row = results[name] = contextual_replay(policy, conditions=conditions, matching=matching)
+            if row != dict(decisions=40, questions=expected, matched=40 - expected, judged=40 - expected):
+                raise ValueError(f'Unexpected behavior for {name}: {row}')
     return results
 
 

@@ -343,12 +343,17 @@ def main(argv=None):
     group.add_argument('--test-first', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Rank checks by past results')
     group.add_argument('--feedback', nargs=2, metavar=('ID', 'CHOICE'), help='Record a real user response')
     group.add_argument('--preferences', metavar='CONTEXT', help='Inspect preference learning and accuracy')
+    group.add_argument('--contexts', action='store_true', help='List recent comparison identifiers without votes')
     group.add_argument('--use', metavar='ID', help='Apply a resolved decision to one message')
     parser.add_argument('--profile', help='Explicitly share preferences across chats using this named profile')
     parser.add_argument('--source', choices=SOURCES, help='Source of human feedback')
     parser.add_argument('--checks', nargs=2, metavar=('KEY_A', 'KEY_B'), help='Require current solver checks')
     parser.add_argument('--trial', nargs=2, metavar=('CONTEXT', 'OPTION'), help='Learn from this --verify result')
     parser.add_argument('--uncertain', action='store_true', help='Ask even if past preferences favor an option')
+    parser.add_argument('--match', nargs=3, metavar=('CONTEXT', 'FOR_A', 'FOR_B'),
+                        help='Use an equivalent comparison in the current option order')
+    parser.add_argument('--when', help='Apply a named condition or explicitly select default')
+    parser.add_argument('--preview', action='store_true', help='Compare without recording a decision or outcomes')
     parser.add_argument('--claim', help='Claim ID in the plan')
     parser.add_argument('--key', help='Chat fact to record the solver statuses under')
     parser.add_argument('--after', type=int, default=0, help='Only events after this ID')
@@ -357,13 +362,13 @@ def main(argv=None):
         parser.error('Use a lowercase chat ID with up to 60 letters, digits, dots, underscores or dashes')
     if args.write and args.project is None:
         parser.error('--write requires -C DIRECTORY')
-    learning = args.choose or args.feedback or args.preferences is not None or args.test_first or args.trial
+    learning = args.choose or args.feedback or args.preferences is not None or args.contexts or args.test_first or args.trial
     if args.message is not None and (learning or args.events or args.state or args.verify or args.receipt is not None):
         parser.error('Use memory commands separately from a message')
     if args.use is not None and not (args.message or '').strip():
         parser.error('--use requires a single message')
-    if (args.checks or args.uncertain) and not args.choose:
-        parser.error('--checks and --uncertain require --choose')
+    if (args.checks or args.uncertain or args.match or args.when is not None or args.preview) and not args.choose:
+        parser.error('Comparison options require --choose')
     if args.trial and not args.verify:
         parser.error('--trial requires --verify')
     if bool(args.feedback) != bool(args.source):
@@ -385,7 +390,10 @@ def main(argv=None):
             if learning or args.use is not None:
                 policy = Preferences(chat, root, args.chat, args.profile)
                 if args.choose:
-                    result = policy.choose(*args.choose, args.checks, args.uncertain)
+                    result = policy.choose(*args.choose, args.checks, args.uncertain,
+                                           match=args.match, when=args.when, preview=args.preview)
+                elif args.contexts:
+                    result = policy.contexts()
                 elif args.trial:
                     validate_names(*args.trial)
                     result = chat.verify(args.verify, args.claim, args.key,
