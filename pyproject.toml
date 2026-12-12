@@ -20,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 solvergen = "formalgen.solvergen:main"
+codex-world = "codex_world:main"
 
 [project.optional-dependencies]
 notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
@@ -29,6 +30,7 @@ solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "
 
 [tool.setuptools]
 packages = ["formalgen"]
+py-modules = ["codex_world"]
 
 [tool.setuptools.package-data]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/equations/*.json", "data/equations/*.txt",

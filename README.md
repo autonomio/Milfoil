@@ -79,6 +79,45 @@ solvergen compose ./papers --backend api --goal 'Model the reported mechanism' -
 
 The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extracted paper text to the model. Select `--backend api` to use `OPENAI_API_KEY` and upload PDFs with their local quotation index. Pass `--model MODEL_ID` to select another model supported by the backend and your account. The quotation check and Lean acceptance criteria apply to both backends.
 
+## Standalone Codex chat
+
+Run `python3 codex_world.py` from this checkout or use `codex-world` after installation.
+The standalone script needs Python 3.11+ and a signed-in Codex CLI. Each chat name
+selects a separate local database. Use the same name to resume.
+
+```sh
+codex-world cedar "We chose Juniper. Omar owns the release. Next, draft the report."
+codex-world cedar "Correction, Nika owns this release."
+codex-world cedar "Who owns the release and what's next?"
+codex-world cedar --state
+codex-world cedar --events --after 0
+codex-world cedar
+```
+
+With no message, enter one turn per line until EOF. Each message starts a fresh
+ephemeral Codex process. It receives the request and up to 1 KiB of selected
+memory. It returns an answer and proposed changes. The runtime applies them
+automatically. Check `--state` for missed or mistaken decisions. Use `--model`
+to change the default `gpt-6.1-sol`.
+
+By default, the process runs in a temporary directory with shell tools off.
+Use `-C path/to/project` for read-only project work or add `--write` for workspace
+edits. Project tools can access local files. Use trusted projects and a separate
+chat name for each conversation. This command runs independently of desktop
+threads and the solver pilot below.
+
+Active state is capped at 8 KiB per chat. Standing rules always travel with the
+turn and share a 512-byte budget. Other records are selected by entity, matching
+words in keys and values, then recency. When full, the oldest facts go first,
+then tasks and decisions. The runtime reports rejected updates on stderr.
+
+The SQLite journal grows separately in `~/.codex-world` (override with
+`CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,
+deletions, evictions, rejections and turn outcomes. It retains past values even
+after a correction or deletion. It is never replayed into the prompt. Keep
+secrets out of chat and protect the database. A failed or stale turn cannot
+commit memory changes. File edits made by project tools can still persist.
+
 ## World model pilot
 
 Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.
