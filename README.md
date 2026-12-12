@@ -69,10 +69,12 @@ solvergen examples/solvergen/posteriordb-eight-schools.json
 
 ## Phenomena
 
-List the models, run their built-in examples or supply a complete set of numeric inputs in the units shown by the selected model. Use the SolverGen extra for the reference checks.
+Explore 56 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the SolverGen extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
 
 ```sh
 solvergen phenomena
+solvergen phenomena --canon
+solvergen phenomena 03 --check
 solvergen phenomena heat --check
 echo '{"initial_K":320,"bath_K":300,"G":2,"C":20,"power_W":0,"time_s":10}' > body.json
 solvergen phenomena heat --input body.json
