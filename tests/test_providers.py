@@ -172,6 +172,16 @@ class ProviderTests(unittest.TestCase):
             self.wait(status="error", url="", code="")
         self.assertFalse(self.p.accounts()["codex"]["connected"])
 
+    def test_connecting_another_account_does_not_interrupt_the_active_model(self):
+        self.p.key("codex", OPENAI)
+        self.p.start("claude")
+        self.wait(needs_input=True)
+        reply = self.p.turn("codex", "test-model", {"input": "synthetic input"})
+        self.assertEqual(reply.answer.elements[0].form, "balance")
+        with self.assertRaises(ValueError):
+            self.p.turn("claude", "", {})
+        self.assertTrue(self.p.login()["needs_input"])
+
     def test_api_keys_stay_private_and_tool_free(self):
         self.p.key("codex", OPENAI)
         self.p.key("claude", ANTHROPIC)

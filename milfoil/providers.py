@@ -182,11 +182,11 @@ class Providers:
         with self._lock:
             return self._login.copy() if self._login else None
 
-    def _check_idle(self, provider):
+    def _check_idle(self, provider, *, answering=False):
         self._root(provider)
         if provider in self._active:
             raise ValueError("Wait for the current response to finish.")
-        if self._process:
+        if self._process and (not answering or self._login["provider"] == provider):
             raise ValueError("Finish or cancel the current sign-in.")
 
     def start(self, provider):
@@ -302,7 +302,7 @@ class Providers:
 
     def turn(self, provider, model, context) -> Reply:
         with self._lock:
-            self._check_idle(provider)
+            self._check_idle(provider, answering=True)
             if not isinstance(model, str) or (model and not re.fullmatch(
                     r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(?:\[1m\])?", model)):
                 raise ValueError("Choose a supported model name.")
