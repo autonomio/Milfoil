@@ -199,7 +199,10 @@ class ProviderTests(unittest.TestCase):
     def test_refuse_untrusted_urls_and_leaked_tokens(self):
         challenge = _challenge("codex", (DEVICE + "\nABCD-EFGH\n").encode())
         self.assertEqual(challenge["code"], "ABCD-EFGH")
-        for url in (CLAUDE_URL.replace("claude.com", "claude.com.evil.example"),
+        short = "https://claude.ai/oauth/authorize?" + "a" * 45
+        self.assertEqual(_challenge("claude", (short + "\n").encode())["url"], short)
+        for url in (short + "&extra=1", short[:-1], short.replace(".ai", ".ai.evil.example"),
+                    CLAUDE_URL.replace("claude.com", "claude.com.evil.example"),
                     CLAUDE_URL.replace("https:", "http:"),
                     CLAUDE_URL + "&token=Secret", CLAUDE_URL + "&code=Secret",
                     CLAUDE_URL.replace("platform.claude.com", "bad.example")):

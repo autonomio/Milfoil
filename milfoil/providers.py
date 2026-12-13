@@ -30,7 +30,9 @@ _AUTHORIZE = {
 
 
 def _authorize(url):
-    """Allow only the CLI's public PKCE request, never links from arbitrary output."""
+    """Accept the pinned CLI's short sign-in link or the full PKCE request."""
+    if re.fullmatch(r"https://claude\.ai/oauth/authorize\?[A-Za-z0-9_-]{45}", url):
+        return True
     if len(url) > 4096 or url.partition("?")[0] not in _AUTHORIZE or "#" in url:
         return False
     pairs = parse_qsl(urlsplit(url).query, keep_blank_values=True)
