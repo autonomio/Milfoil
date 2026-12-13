@@ -1,0 +1,67 @@
+# Direct agent interface
+
+Use `solvergen agent` for one stateless calculation. It reads a JSON object from standard input and writes a JSON response to standard output. It does not start a language model, create a chat, request credentials or write a memory journal. An agent can also call `solvergen.agent.run` in the same Python process.
+
+## First call
+
+```sh
+solvergen agent < examples/solvergen/agent.json
+```
+
+The [request](../examples/solvergen/agent.json) predicts a tank volume from five quantities. Inspect `result.prediction.outputs.volume` for **16** and `result.outputs.volume` for **L**. The `reference_checks` array separately describes fixed cases run by the model.
+
+## Discover the contract
+
+```sh
+solvergen agent --schema
+echo '{"version":"solvergen/v1","operation":"catalog"}' | solvergen agent
+```
+
+Use the `request` and `response` values printed by `--schema` as separate JSON Schema documents. Each resolves its own local references. Register the request schema as the input to one tool and pass the resulting object to `run`. Alternatively, start the fixed command `["solvergen", "agent"]` with JSON on stdin. Keep tool arguments out of shell syntax.
+
+Every request requires `"version": "solvergen/v1"` and an `operation`. The protocol version is independent of the installed package version. Unknown operations, unknown top-level fields, nonfinite numbers and invalid request shapes produce errors. The CLI also rejects duplicate JSON keys. Model domains, stage dependencies and solver parameters have additional runtime checks.
+
+| Operation | Request fields | Result |
+| --- | --- | --- |
+| `catalog` | No other fields | Package version, equation IDs grouped by catalog, phenomenon names, backends, questions and evidence statuses. Registry entries can require optional dependencies. |
+| `equation` | `reference` as `catalog/id`. Optional `dimensions`, `check` object or `example` flag. | Source record, [range checks](equations.md) or an information calculation. Read the record first to determine the accepted inputs. |
+| `phenomenon` | `name` as an ID or number string. Optional `inputs` and boolean `check`. | Model specification, [prediction](phenomena.md), limits and optional reference checks. Without inputs the prediction uses the packaged example. |
+| `evaluate` | A nonempty `claims` array at the top level, using the [plan format](plans.md). | Profiles by question with each solver's status, limitations and any witness. |
+| `investigate` | `prior`, `tests`, `cost_unit` and optional `observations` or `policy` from an [investigation](investigation.md). | Ranked tests, expected information, posterior history and any conflict or policy comparison. |
+
+## Use an existing plan
+
+```python
+import json
+from pathlib import Path
+from solvergen.agent import run
+
+plan = json.loads(Path("examples/solvergen/tank.json").read_text())
+response = run({"version": "solvergen/v1", "operation": "evaluate", "claims": plan["claims"]})
+if not response["ok"]:
+    raise ValueError(response["message"])
+for group in response["result"]["profiles"].values():
+    for profile in group:
+        for row in profile["evidence"]:
+            print(row["claim_id"], row["solver"], row["status"], row["details"])
+```
+
+A host can explicitly enable Lean and CalculiX for a reviewed plan by passing `trusted_base=plan_path.parent` to `run` or `--trusted-base DIRECTORY` to the CLI. This permits native execution and sets the base for relative paths. It offers no filesystem isolation. Keep this option under host control and never enable it for arbitrary generated inputs. For other workflows involving files, credentials, workers or persistent state use the [named commands](reference.md#command-line) with the appropriate permissions.
+
+## Results and errors
+
+| Exit | Response | Host action |
+| --- | --- | --- |
+| 0 | `{"version":"solvergen/v1","ok":true,"result":{...}}` | Read the operation's evidence. A counterexample or an unavailable solver can appear in a successful response. |
+| 2 | `ok: false`, `error: "invalid_request"`, `message` | Correct the input using the schema and model constraints. |
+| 1 | `ok: false`, `error: "execution_error"`, `message` | Check the environment or dependency named in the message. |
+
+These codes apply to requests. Invalid CLI flags are handled by the argument parser. Treat a missing or malformed response as a failed invocation. Preserve the request and response for replay. Report which inputs were supplied and which were examples. Keep a prediction, a proof and a measured observation separate.
+
+## Codex
+
+Run `solvergen --install-skill` once from a persistent installation. This links the [bundled skill](../formalgen/skills/solvergen/SKILL.md) into `$CODEX_HOME/skills/solvergen` or `~/.codex/skills/solvergen`. Repeating the command for the same environment is safe. An existing different skill is preserved. Refresh skill discovery or open a new chat after linking.
+
+> Use $solvergen to check whether a tank starting at 12 L can exceed 19 L in four seconds with a constant inflow from 3 to 4 L/s and outflow of 2 L/s. Give a counterexample if one exists.
+
+The expected witness is 4 L/s with final volume 20 L. For continuity between turns, install [world-model](world-model.md) separately with `codex-world --install-skill` and explicitly select it for that chat.

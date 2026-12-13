@@ -1,0 +1,198 @@
+"""Stateless, versioned JSON access to SolverGen. Read one request from stdin."""
+
+import argparse
+import json
+from pathlib import Path
+import sys
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from formalgen.equation_catalog import catalogs
+from formalgen.phenomena import FAMILIES
+from formalgen.solvergen import BACKENDS
+
+from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
+
+
+class _Object(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False,
+                              json_schema_serialization_defaults_required=True)
+
+
+class _Request(_Object):
+    version: Literal["solvergen/v1"]
+
+
+class Catalog(_Request):
+    """Discover references, model IDs and the evidence vocabulary."""
+
+    operation: Literal["catalog"]
+
+
+class Equation(_Request):
+    """Look up a catalog/id. Supply a check object or request a built-in information example."""
+
+    operation: Literal["equation"]
+    reference: str
+    check: dict | None = None
+    dimensions: bool = False
+    example: bool = False
+
+
+class Phenomenon(_Request):
+    """Predict in declared units. Omitting inputs runs the packaged example."""
+
+    operation: Literal["phenomenon"]
+    name: str
+    inputs: dict[str, int | float] | None = None
+    check: bool = False
+
+
+Solver = Literal[*BACKENDS]
+
+
+class _Stage(_Object):
+    solvers: list[Solver] = Field(min_length=1)
+    requires_support: list[Solver] = []
+
+
+class _Claim(_Object):
+    id: str
+    statement: str
+    question: Literal[*QUESTIONS] = "mathematical_possibility"
+    assumptions: list[str] = []
+    domain: dict = {}
+    units: dict = {}
+    parameters: dict[Literal[*BACKENDS, "investigation"], dict]
+    stages: list[_Stage] = Field(min_length=1)
+
+
+class Evaluate(_Request):
+    """Run an inline plan. Lean and CalculiX require an explicit trusted base from the host."""
+
+    operation: Literal["evaluate"]
+    claims: list[_Claim] = Field(min_length=1)
+
+
+class _Test(_Object):
+    cost: float = Field(gt=0)
+    likelihoods: dict[str, dict[str, float]]
+
+
+class _Observation(_Object):
+    test: str
+    outcome: str | None
+
+
+class Investigate(_Request):
+    """Rank finite tests by expected information per unit cost."""
+
+    operation: Literal["investigate"]
+    prior: dict[str, float]
+    cost_unit: str
+    tests: dict[str, _Test]
+    observations: list[_Observation] = []
+    policy: dict | None = None
+
+
+class Success(_Object):
+    version: Literal["solvergen/v1"] = "solvergen/v1"
+    ok: Literal[True] = True
+    result: dict
+
+
+class Failure(_Object):
+    version: Literal["solvergen/v1"] = "solvergen/v1"
+    ok: Literal[False] = False
+    error: Literal["invalid_request", "execution_error"]
+    message: str
+
+
+_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate,
+                                 Field(discriminator="operation")])
+
+
+def schema():
+    """Return two independent JSON Schema documents for tool registration."""
+    return {"request": _REQUEST.json_schema(),
+            "response": TypeAdapter(Success | Failure).json_schema(mode="serialization")}
+
+
+def _execute(request, trusted_base):
+    if isinstance(request, Catalog):
+        return {
+            "package_version": __version__,
+            "equations": {item["id"]: item["equations"] for item in catalogs()},
+            "phenomena": {key: family["name"] for key, family in FAMILIES.items()},
+            "backends": {key: kind for key, (_, kind) in BACKENDS.items()},
+            "questions": QUESTIONS, "statuses": STATUSES,
+        }
+    args = request.model_dump(exclude={"operation", "version"})
+    if isinstance(request, Equation):
+        return equation(**args)
+    if isinstance(request, Phenomenon):
+        return report(**args)
+    if isinstance(request, Investigate):
+        return investigate(**args)
+    if trusted_base is None and any(
+        name in ("lean", "calculix")
+        for claim in request.claims for stage in claim.stages for name in stage.solvers
+    ):
+        raise ValueError("Lean and CalculiX require a trusted plan and a host-supplied --trusted-base")
+    return evaluate_plan(args, base=trusted_base)
+
+
+def _failure(error, message):
+    return Failure(error=error, message=message).model_dump()
+
+
+def run(document, *, trusted_base: Path | None = None):
+    """Dispatch one JSON object. Success describes execution, never the truth of a claim."""
+    try:
+        json.dumps(document, allow_nan=False)
+        request = _REQUEST.validate_python(document)
+        result = _execute(request, trusted_base)
+    except ValidationError as error:
+        issue = error.errors(include_input=False, include_url=False)[0]
+        field = ".".join(map(str, issue["loc"])) or "request"
+        return _failure("invalid_request", f"{field}: {issue['msg']}")
+    except (ValueError, TypeError, ArithmeticError, KeyError, RecursionError) as error:
+        return _failure("invalid_request", str(error))
+    except (OSError, ImportError, RuntimeError) as error:
+        return _failure("execution_error", str(error))
+    try:
+        json.dumps(result, allow_nan=False)
+        return Success(result=result).model_dump(mode="json")
+    except (ValueError, TypeError) as error:
+        return _failure("execution_error", str(error))
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="solvergen agent", description=__doc__)
+    parser.add_argument("--schema", action="store_true", help="Print request and response schemas")
+    parser.add_argument("--trusted-base", type=Path,
+                        help="Enable native tools on trusted plans and resolve paths relative to this directory")
+    args = parser.parse_args(argv)
+    if args.schema:
+        print(json.dumps(schema(), indent=2))
+        return 0
+    try:
+        document = json.load(sys.stdin, object_pairs_hook=_unique)
+    except (ValueError, RecursionError) as error:
+        response = _failure("invalid_request", str(error))
+    else:
+        response = run(document, trusted_base=args.trusted_base)
+    print(json.dumps(response, allow_nan=False))
+    if response["ok"]:
+        return 0
+    return 2 if response["error"] == "invalid_request" else 1

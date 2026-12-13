@@ -1,4 +1,4 @@
-This example mutation from the FormalGen paper combines a sunflower phototropism model with bamboo-inspired radial grading. It compares aligned and diagonal reinforcement in a bonded laminate. `manifest.json` identifies the accepted model and records the hash of each input file.
+This example mutation from the [original study](../../docs/provenance.md) combines a sunflower phototropism model with bamboo-inspired radial grading. It compares aligned and diagonal reinforcement in a bonded laminate. `manifest.json` identifies the accepted model and records the hash of each input file.
 
 | File | Content |
 |---|---|

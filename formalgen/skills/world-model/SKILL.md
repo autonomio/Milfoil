@@ -46,6 +46,8 @@ For retrieval diagnostics, check `--events` locally. Read coverage counts repeat
 
 ## Solver evidence
 
+For a direct SolverGen check use `solvergen agent --schema` and send one `solvergen/v1` request to `solvergen agent` on stdin. It returns evidence without creating a worker or storing a fact. Inspect the result even when `ok` is true. Use the verification command below to retain a trusted claim in this chat.
+
 Use `solvergen investigate PLAN` to compare proposed observations when the prior, likelihoods, conditional independence and costs are justified. Report the assumptions, expected bits per cost and any conflict. For a solver plan, `parameters.investigation` orders checks within stages. All required evidence still applies. With comparable costs, `--test-first CONTEXT A B --costs COST_A COST_B` prioritizes learning about support rates. Keep forecast scores separate from user judgments and permissions.
 
 For information theory, use `solvergen equations information/entropy --example` for a numerical example or `solvergen equations information/compression-bound --example` for a symbolic bound. Look up a record without `--example` for inputs, assumptions and sources. Keep finite-table calculations, Shannon deductions and Lean proofs distinct. Report the units and any optimization gap. Inconclusive deductions leave the claim open.

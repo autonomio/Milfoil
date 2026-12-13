@@ -1,0 +1,56 @@
+# Interface reference
+
+Use the Python API for values already in memory. Use the CLI to run saved files or pipe a report into another process. Use [the versioned JSON interface](agents.md) for a tool that needs discovery, validation and structured errors.
+
+## Python
+
+Import these names from `solvergen`. The [quickstart](quickstart.md) shows a prediction and a plan from end to end.
+
+| Call | Return value |
+| --- | --- |
+| `predict(name, inputs)` | Output quantities for one named or numbered phenomenon. Supply **all** inputs in the declared units. |
+| `report(name, inputs=None, check=False, *, discriminate=None, generalize=None)` | Specification, example or supplied prediction, family descriptors and optional reference comparisons. The two comparison arguments take a positive noise scale for supported models. |
+| `lookup(reference)` | One equation and its source metadata for a `catalog/id` string. |
+| `equation(reference, *, check=None, example=False, dimensions=False)` | Record or calculation using the same options as `solvergen equations`. Supply a check object or request an information example. |
+| `check_equation(record, bounds, target)` | Exact range checks for an algebraic record from `lookup`. |
+| `evaluate_plan(document, *, base=None)` | Five question groups containing the [evidence profiles](plans.md). Use a `pathlib.Path` for the directory of a trusted plan with relative file references. |
+| `evaluate(claim, stages)` | One profile for a `Claim` and a sequence of `Stage` objects. |
+| `investigate(prior, tests, cost_unit, observations=(), *, policy=None)` | [Information ranking](investigation.md), posterior history and any conflict or policy replay. |
+
+Use `QUESTIONS` and `STATUSES` for the supported vocabulary. `Evidence` is the record type used by backends. Profiles expose its fields as dictionaries. The scientific workflow modules and `supervise` are available from `solvergen.research`.
+
+```python
+from solvergen import Claim, Stage, evaluate
+
+claim = Claim(
+    id="square",
+    statement="The square of x lies in [1, 9] for x in [1, 3].",
+    parameters={"interval": {"box": {"x": [1, 3]}, "expression": ["*", "x", "x"], "target": [1, 9]}},
+)
+row = evaluate(claim, [Stage(("interval",))])["evidence"][0]
+print(row["status"], row["details"]["enclosure"])
+```
+
+This prints `supported ['1', '9']`. Invalid plan structure raises an exception before any solver runs. A solver-specific error appears on that solver's evidence row.
+
+## Command line
+
+`solvergen` and `python -m solvergen` take the same arguments. Use `--help` after a command to see its complete options. The paths in these examples start at the checkout root.
+
+| Command | Purpose |
+| --- | --- |
+| `solvergen examples/solvergen/tank.json` | Evaluate a trusted [plan](plans.md). |
+| `solvergen agent --schema` | Print [request and response schemas](agents.md). |
+| `solvergen phenomena heat --check` | Run an example and replay [model checks](phenomena.md). |
+| `solvergen equations information/entropy --example` | Calculate entropy from the packaged [equation](equations.md). |
+| `solvergen units N` | Inspect the QUDT dimensions of a newton. |
+| `solvergen fluids` | List fluids and the installed CoolProp revision. |
+| `solvergen investigate examples/solvergen/investigation.json` | [Rank tests](investigation.md) by expected bits per cost. |
+| `solvergen training --device cpu --check` | Compare [training runs](training.md). |
+| `solvergen relationships --plan` | Generate a plan from [packaged evidence](relationships.md). |
+| `solvergen compose --help` | See options for a [model-backed study](research.md). |
+| `solvergen world --help` | Inspect the [scoped routing pilot](world-model.md#world-model-pilot). |
+| `codex-world --help` | Manage an [opt-in chat](world-model.md), decisions and solver receipts. |
+| `solvergen --install-skill` | Link the direct Codex skill into the current Codex home. |
+
+Save JSON from stdout separately from diagnostics. For a plan, exit 0 means a report was written. Inspect every status. Invalid plan input exits 2. `phenomena --check` exits 1 for a failed reference check. The agent's exit codes and error body are [specified separately](agents.md#results-and-errors).

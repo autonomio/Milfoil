@@ -1,6 +1,8 @@
+# Change and compare models
+
 <img alt="New and transferred maps join two compositions into a mutation, and Lean accepts it" width="80%" src="../figures/mutation.gif">
 
-A mutation edits the maps or the connections of an accepted composition. Green maps are kept from a parent, gold maps are new, and pale yellow maps come from a donor. The three operators are those of Fig. 3a of the paper.
+A mutation edits the maps or the connections of an accepted composition. Green maps are kept from a parent, gold maps are new, and pale yellow maps come from a donor. The three operators are those of Fig. 3a of the [original study](provenance.md).
 
 | Operator | Diagram | Change |
 |---|---|---|
@@ -13,7 +15,7 @@ A mutation request goes through the same loop as a composition, with the accepte
 ```python
 import json
 from pathlib import Path
-from formalgen.supervisor import supervise
+from solvergen.research import supervise
 
 goal = request + "\nAccepted parent compositions\n" + json.dumps(parents)
 result = supervise(client, papers, goal, Path("results/mutation"))
@@ -37,7 +39,7 @@ outcomes. Codes identify fully specified candidates shared by both parties.
 Include the cost of any extra choices or fitted parameters in the codebook.
 
 ```python
-from formalgen import discovery
+from solvergen.research import discovery
 
 design = discovery.composition_design(
     {"parent": parent, "mutant": mutant}, points, {"parent": .5, "mutant": .5},

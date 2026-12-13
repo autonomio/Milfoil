@@ -456,18 +456,9 @@ class Chat:
 
 
 def install_skill():
-    """Keep the skill tied to this installation without replacing local edits."""
-    import formalgen
+    from solvergen.skills import install_skill as link
 
-    source = Path(formalgen.__file__).resolve().parent / 'skills' / 'world-model'
-    if not (source / 'SKILL.md').is_file() or not (source / 'agents/openai.yaml').is_file():
-        raise ValueError('This SolverGen installation is missing the world-model skill')
-    home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
-    target = home / 'skills' / 'world-model'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.resolve() != source:
-        target.symlink_to(source, target_is_directory=True)
-    return target
+    return link('world-model')
 
 
 def main(argv=None):

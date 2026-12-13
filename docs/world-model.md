@@ -1,0 +1,234 @@
+# Codex chat and memory
+
+Use [the direct agent interface](agents.md) for a single calculation. Choose this workflow when you want facts, solver receipts and decisions to persist between turns. The scoped pilot at the end of this guide uses its own database.
+
+## Standalone Codex chat
+
+Run `python3 codex_world.py` from this checkout with Python 3.11+ and a
+signed-in Codex CLI. To install both commands and the optional desktop skill,
+run the following in a persistent Python environment on your PATH.
+
+```sh
+python -m pip install '.[solvers]'
+codex-world --install-skill
+```
+
+The second command links the packaged skill into `$CODEX_HOME/skills`
+(default `~/.codex/skills`). It can be repeated and leaves existing local
+copies untouched. Keep the environment available while using the skill.
+Each chat name selects a separate local database. Use the same name to resume.
+
+```sh
+codex-world cedar "We chose Juniper. Omar owns the release. Next, draft the report."
+codex-world cedar "Correction, Nika owns this release."
+codex-world cedar "Who owns the release and what's next?"
+codex-world cedar --state
+codex-world cedar --events --after 0
+codex-world cedar
+```
+
+With no message, enter one turn per line until EOF. Each message starts a fresh
+ephemeral Codex process. It receives the request and up to 1 KiB of selected
+memory. It returns an answer and proposed changes. The runtime applies them
+automatically. Check `--state` for missed or mistaken decisions. Use `--model`
+to change the default `gpt-6.1-sol`.
+
+By default, the process runs in a temporary directory with shell tools off.
+Use `-C path/to/project` for read-only project work or add `--write` for workspace
+edits. Project tools can access local files. Use trusted projects and a separate
+chat name for each conversation. This command runs independently of desktop
+threads and the solver pilot below.
+
+Active state is capped at 8 KiB per chat. Standing rules always travel with the
+turn and share a 512-byte budget. Within the selected entities, explicit keys
+come first. The selector favors new terms, exact fields and rare matches per
+byte. Recurring demand breaks relevance ties before recency. At capacity,
+facts go first, then tasks and decisions. Within a tier, eviction favors
+keeping frequently requested versions and their dependencies per byte.
+If an update targets a
+record outside the view, stderr names the skipped key. Include that exact key
+in a memory-only correction, for example `Set cedar.owner to Omar`. Never rerun
+a project edit to repair memory.
+
+Run `python -m benchmark.chat_memory` from the checkout to reproduce the CI
+memory benchmark. It uses fixed worker replies across 12 scenarios, including
+similar project names and eviction pressure. It measures the selected records
+and committed state independently of the model's extraction accuracy.
+
+The journal reports repeated and omitted query terms under `read.coverage`.
+Each `finish.memory` predicts which live key a user might name from explicit
+requests in the preceding 64 completed turns, with one pseudocount per
+current version. It scores those predictions in bits against uniform and counts
+hits in the previous view. `omitted_mass` estimates the share of that demand
+outside the current view. `lost_key_bits` measures residual uncertainty about
+key identity when every omitted key yields the same miss. These are retrieval
+proxies. Merely showing a record
+earns no credit. Replacement, deletion and stale evidence retire a version.
+
+The SQLite journal grows separately in `~/.codex-world` (override with
+`CODEX_WORLD_HOME`). It records the versions read, admissions, replacements,
+deletions, evictions, rejections and turn outcomes. It retains past values even
+after a correction or deletion. It is never replayed into the prompt. Keep
+secrets out of chat and protect the database. A failed or stale turn cannot
+commit memory changes. File edits made by project tools can still persist.
+
+### Link a fact to solver evidence
+
+Use a trusted SolverGen plan. This runs the selected claim's backends locally
+without a model call. It stores the claim with its bindings, the plan hash and
+the full solver responses in the chat journal. Keep sensitive data out of plans.
+
+```sh
+codex-world lab --verify examples/solvergen/spring.json --claim spring-static-force --key spring.force
+codex-world lab --receipt 2   # use the returned receipt ID for this chat
+```
+
+Only the claim ID, individual statuses and receipt ID travel as a verified fact.
+The receipt keeps the local plan path, claim, evidence and hashes of direct
+Lean certificates and CalculiX decks. Use a distinct file or claim ID for each
+alternative. Editing a shared claim changes the input for every key bound to it.
+
+On access the runtime checks the selected claim against its source. Unrelated
+claims and JSON formatting do not invalidate it. `--state` marks changed or
+missing inputs stale without running solvers. A turn retrieving that key or a
+comparison using `--checks` repeats only stale claims with unchanged numerical
+solver stages. An old decision cannot be reused after its evidence changes.
+Run `--verify` explicitly for changed stages, Lean or CalculiX inputs, or
+receipts from versions without source tracking. Toolchains and transitive
+imports are outside this check. Historical receipts remain inspectable.
+
+The worker lists the input keys for each derived record in `depends_on`.
+The runtime binds these to exact versions. Replacing, removing, invalidating
+or evicting an input drops its dependent conclusions recursively and logs
+`invalidate` events. Unrelated records remain intact. Only declared links
+are tracked. A change to a chat fact does not rewrite a solver plan.
+
+### Learn which alternatives to use
+
+The desktop skill compares recurring choices before invoking a worker. For a
+new or ambiguous tradeoff it presents a question card. A confident choice
+includes a short reason so the user can correct it in chat. Direct CLI callers
+receive the card as JSON. Both use the same local policy.
+
+```sh
+codex-world cedar --choose engineering.fix local-patch shared-helper
+# After a real answer, replace ID with the decision ID returned above.
+codex-world cedar --feedback ID local-patch --source card
+codex-world cedar --use ID -- "Explain the selected approach"
+codex-world cedar --preferences engineering.fix
+```
+
+The trusted desktop maps explicit user statements to stable identifiers. Use
+`chat` for a clear choice, `card` for an answer, `rule` for an explicit standing
+instruction, `correction` to restart with a new choice and `once` for an exception.
+When a rule is active, a clarification card applies only to this decision.
+Use `--feedback ID - --source defer` for an unresolved answer or `reset` for an
+explicit retraction. Only one response is accepted per decision. Never label
+silence or the worker's own output. A prediction can receive later feedback
+using its original ID, even after use. A consumed ID cannot start another worker.
+Feedback and preferences cannot grant permission.
+
+In opted-in chats the desktop checks each new user message for a clear choice,
+correction, rule or exception. When the user has already answered a pending
+decision, record feedback against that ID. For a new signal, `--capture`
+scores the prior model and records the answer in one transaction. It starts
+no worker. Never use both paths for the same statement.
+
+```sh
+codex-world cedar --capture engineering.fix local-patch shared-helper --signal chat local-patch
+printf '%s\n' 'I prefer local patch over shared helper.' | codex-world standalone --capture engineering.fix local-patch shared-helper --turn-id msg-7
+```
+
+The desktop interprets free-form language and passes only identifiers.
+The stdin fallback accepts a single explicit statement with literal option
+names, such as “Use local patch”, “Actually, use local patch”, “Always use
+local patch” or “Use local patch this time”. Unrecognized text supplies no
+vote. The preference store never retains the statement. Capture deduplicates
+each scoped comparison per chat between successful worker turns. Standalone
+callers without worker turns should supply a stable, distinct `--turn-id` for
+each user event and reuse that ID on retries.
+
+Run `--contexts` to see the last 100 labeled comparisons in this chat or
+profile without revealing their winners. The desktop agent matches meanings.
+When the same tradeoff is rephrased, it can supply the original context and
+the equivalent of each option in **current order**, even if reversed.
+
+```sh
+codex-world cedar --choose engineering.bugfix reusable-helper minimal-fix \
+  --match engineering.fix shared-helper local-patch --preview
+```
+
+The match applies to this decision. Use the displayed name for feedback.
+Before transferring a learned preference automatically, the same mapping
+must have a correct forecast in the active history. The first conflicting
+answer applies once and sets `match_conflict`, leaving the original votes
+intact. Reconsider the mapping before reuse. Direct history prevents
+remapping. If the meaning is ambiguous, omit the match and use `--uncertain`.
+The alternatives show each option's eligibility and estimated preference
+separately. Explicit rules have no estimated score. A preview creates no
+decision ID, question, vote or solver reward. It rejects stale evidence
+without running any solver. Repeat without `--preview` before acting.
+
+Use `--when multiple-callers` to learn a specific exception. When a condition
+is known but omitted, a clarification card asks which situation applies.
+Compare again with that condition or `--when default` for the general case.
+Each condition learns independently. An explicit default rule remains in
+force until the user sets a more specific rule. Reset a conditional rule in
+its own scope to restore the default rule.
+
+Each context, condition and unordered pair has its own Beta(1,1) estimate.
+Before an answer arrives, the policy records the current majority as a private
+forecast, abstaining on ties and empty histories. A real answer scores that
+forecast before training. Standing rules, one-offs, deferrals and solver
+results earn no credit. Old votes remain usable without fabricating past scores.
+
+Automatic selection requires a posterior mean of at least 0.8, three matching
+recent votes and at least 80% agreement on the last eight scored forecasts
+with a minimum of two judgments. These initial thresholds use at most 16
+recent labels. Corrections restart learning and count any miss. Explicit
+rules take effect immediately. Use `--uncertain` whenever meaning is unclear.
+
+`--preferences` separates unsolicited captures, shadow forecasts during
+capture or questioning, and automatic predictions. `confirmed_per_100`
+counts automatic predictions later confirmed by real feedback per 100
+preference decisions, including unanswered decisions in the denominator.
+Unjudged predictions never count as wins. Run
+`python -m benchmark.preference_learning` for the synthetic replay.
+
+Learning is chat-local by default. Pass the same `--profile NAME` to each
+preference command to share learning across explicitly opted-in chats. The
+separate SQLite files in `$CODEX_WORLD_HOME/preferences` retain identifiers,
+outcomes and revisions after reset. Use non-sensitive identifiers. The worker
+receives only the selected context, option and any condition within the existing
+memory budget.
+
+For objective learning, `--test-first CONTEXT A B` uses UCB1 to prioritize
+which alternative to check. Add `--trial CONTEXT OPTION` to a trusted
+`--verify` command to record a result. Full support scores 1, any counterexample
+scores 0 and inconclusive or incomplete evidence earns no observation.
+Repeated bindings count once per context and option. Use `--checks KEY_A KEY_B`
+with `--choose` to require current receipts for both alternatives. Verify that
+the bindings match the intended choices. Only fully supported options qualify.
+A conflicting rule or no eligible option blocks use. Historical yield only
+affects test order. Objective results never count as user judgments.
+
+## World model pilot
+
+Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.
+
+```sh
+solvergen world --db ./world.sqlite3 --scope project note next 'Verify the spring model'
+solvergen world --db ./world.sqlite3 --scope project verify examples/solvergen/spring.json
+solvergen world --db ./world.sqlite3 --scope project turn 'What did the last verification establish?'
+solvergen world --db ./world.sqlite3 --scope project events
+```
+
+The routing pilot runs interval arithmetic and Z3 serially when a mathematical claim's first stage contains exactly those two backends. It runs both checks and preserves all evidence and later stage prerequisites. A unique support result against an inconclusive peer contributes routing evidence. A Z3 win opens a trial. Admission requires at least five Z3 wins on the next six distinct comparable cases, which clears the four-bit rule cost for the pilot's fixed forecasts. Ties and backend failures stay in the journal. Both backends remain available after admission and their routing weights react to subsequent results. This pilot measures routing with both checks present, so the first release provides evidence on the policy before using it to save solver work.
+
+The journal records the scope, read IDs, result digests and evidence behind admission or rejection. Read `events --after SEQUENCE` to follow later decisions. Full solver receipts are returned by `verify`. Save its JSON output alongside the plan when you need to preserve the detailed evidence.
+
+Run `python -m benchmark.solver_routing` to compare parallel, fixed interval-first
+and adaptive execution on 36 synthetic cases. Three passes rotate the execution
+order. The benchmark checks complete evidence equality, including witnesses, and
+requires both adaptive preferences to run. Wall and process CPU timings cover the
+paired evaluation only, excluding journal access. CI checks evidence equality.

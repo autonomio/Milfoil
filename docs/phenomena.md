@@ -8,6 +8,22 @@ Run `solvergen phenomena NAME` to see the domain, input and output quantities, r
 
 The reports are ordinary JSON. Existing SolverGen claim plans and their solver receipts remain separate.
 
+Explore 56 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the `solvers` extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
+
+```sh
+solvergen phenomena
+solvergen phenomena --canon
+solvergen phenomena 03 --check
+solvergen phenomena heat --check
+solvergen phenomena growth --discriminate 2
+solvergen phenomena heat --discriminate 10
+echo '{"initial_K":320,"bath_K":300,"G":2,"C":20,"power_W":0,"time_s":10}' > body.json
+solvergen phenomena heat --input body.json
+solvergen phenomena --check
+```
+
+A report separates the prediction for your inputs, fixed reference cases and any empirical comparisons. Failed reference checks return exit code 1. Each transfer records the proposed mapping and where it stops applying.
+
 ## Canon and model scope
 
 `solvergen phenomena --canon` returns the 56 families by model name and a guide to their twelve descriptors. `solvergen phenomena 03` and `solvergen phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. Only `reference_checks` lists comparisons actually run by `--check`.
@@ -33,7 +49,7 @@ First identify the observable and the system boundary. Match state, units, clock
 For example, use 04 to move a pulse and 03 to spread it. In this example the initial mass is 1 kg, the center travels at 2 m/s, and the density is evaluated at 6 m after 3 s. Constant drift translates the Gaussian without changing its variance. Diffusion increases variance from 4 to 7 m² without moving its center.
 
 ```python
-from formalgen.phenomena import predict
+from solvergen import predict
 
 motion = predict("04", dict(center=0, velocity=2, time=3, sigma=2, peak=1, x=6))
 pulse = predict("03", dict(mass=1, sigma=2, D=0.5, time=3, x=6-motion["position"]))
@@ -69,14 +85,14 @@ To add an area, start with one bounded problem and its assumptions. Supply the s
 At each time step a controller sets heater power, a relay can interrupt it, and heat transfer determines the next measurement. Carry the state forward. This is a calculation with synthetic parameters.
 
 ```python
-from formalgen.phenomena import feedback, heat, hysteresis
+from solvergen import predict
 
 temperature, cutoff = 290, 0
 for step in range(12):
-    cutoff = hysteresis.predict(temperature, 292, 295, cutoff)["state"]
-    command = feedback.predict(298, temperature, 2, 8)["power_W"]
+    cutoff = predict("hysteresis", dict(signal=temperature, lower=292, upper=295, previous=cutoff))["state"]
+    command = predict("feedback", dict(target_K=298, measured_K=temperature, gain_W_per_K=2, max_power_W=8))["power_W"]
     power = command * (1 - cutoff)
-    temperature = heat.predict(temperature, 290, 1, 10, power, 5)["temperature_K"]
+    temperature = predict("heat", dict(initial_K=temperature, bath_K=290, G=1, C=10, power_W=power, time_s=5))["temperature_K"]
     print(step + 1, power, temperature)
 ```
 

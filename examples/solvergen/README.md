@@ -1,23 +1,30 @@
-# SolverGen
+# Check a spring with five solvers
 
-Run the spring evidence profile from a checkout.
+Run from the checkout root with [the solver dependencies](../../docs/install.md) and Lean 4.12 on PATH.
 
 ```sh
-python -m pip install '.[solvergen]'
+python -m pip install '.[solvers]'
 solvergen examples/solvergen/spring.json
 ```
 
-Install Lean 4.12 on PATH to audit the example's core Lean theorem. Install CalculiX on PATH to run the axial-tension integration test with `python -m unittest discover -s tests -v`.
+The [plan](spring.json) poses two questions. Each has a separate evidence profile.
 
-A plan defines claims with a statement, question, assumptions, domain, units, solver parameters, and a sequence of stages. Solvers within a stage run independently. A later stage can name earlier solvers in `requires_support`. The output preserves each solver's verdict and any witness, error, limitation, or missing dependency.
+| Claim | What to look for |
+| --- | --- |
+| `spring-static-force` | At 4 N/m stiffness, extensions of 80–120 mm give 320–480 mN. Z3 checks the upper limit and interval arithmetic bounds the continuous range. If Z3 supports the claim, Lean audits [the integer-millimetre theorem](spring_bound.lean). |
+| `spring-displacement` | With a 1 kg mass starting at 0.1 m and zero velocity, SciPy compares displacement at 0.25 s with the reference of about 0.08776 m. PyMC samples initial displacement with a standard deviation of 0.001 m and checks the predictive interval. |
 
-| Backend | Binding | Evidence |
-| --- | --- | --- |
-| Lean | `lean_certificate`, `lean_theorem`, and `lean_proposition`. Set `lean_standalone` for certificates that only use the standalone toolchain. | The kernel checks the named theorem against the supplied proposition and audits its axioms. |
-| Z3 | `variables`, linear `assumptions`, and a linear `target`. | Exact satisfiability checks and an assignment when the target can be violated. |
-| Interval | `box`, arithmetic `expression`, and the inclusive `target` range. | An exact rational enclosure, with a concrete witness when one is found. |
-| SciPy | The oscillator's mass, stiffness, time, initial displacement, reference displacement, and tolerance. | Agreement for one modeled trajectory. |
-| CalculiX | `calculix_model`, `calculix_protocol`, and `calculix_decks` for at least two meshes. | Finite-element readouts and convergence against the supplied tolerances. |
-| PyMC | The oscillator binding with initial-displacement standard deviation. | A seeded prior-predictive interval under the supplied distribution. |
+Inspect `profiles.mathematical_possibility` and `profiles.physical_feasibility`. All five checks can report support while the behavior of a real spring remains unmeasured. An absent native tool leaves its evidence unavailable. [Read the plan and status reference](../../docs/plans.md).
 
-Use trusted local Lean certificates and CalculiX inputs. The caller supplies the correspondence between the scientific claim and its solver encoding. Simulation and prior uncertainty quantify behavior under assumptions. Practical feasibility and empirical validity require their own evidence.
+## Additional reference cases
+
+The [pressure plan](../calculix/pressure.json) adapts Martin Kraska's Nodal Forces example to two solid meshes. With `ccx` on PATH, compare top-face force and support reaction with the 100 N pressure resultant.
+
+The [eight-schools plan](posteriordb-eight-schools.json) fits a noncentered model and compares ten parameters with the means and central 90% intervals from 10,000 pinned PosteriorDB draws. Inspect chain diagnostics and the source revision alongside the comparison.
+
+```sh
+solvergen examples/calculix/pressure.json
+solvergen examples/solvergen/posteriordb-eight-schools.json
+```
+
+Only run trusted local Lean certificates, projects and CalculiX inputs. The caller is responsible for matching each encoding to its scientific claim.

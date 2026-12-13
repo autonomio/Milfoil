@@ -157,17 +157,37 @@ def check_equation(record, bounds, target):
     return result
 
 
-def _information(record, args, check):
-    if args.dimensions:
+def catalogs():
+    """List packaged sources and their equation IDs."""
+    return [{"id": catalog["id"], "source": catalog["source"],
+             "equations": [record["id"] for record in catalog["equations"]]}
+            for catalog in map(_load, _catalog_files())]
+
+
+def equation(reference, *, check=None, example=False, dimensions=False):
+    """Load one record, optionally evaluating it with the same inputs as the CLI."""
+    if check is not None and (example or not isinstance(check, dict)):
+        raise ValueError("Supply a check object or select the built-in example")
+    record = lookup(reference)
+    if record["catalog"] != "information":
+        if example:
+            raise ValueError("--example requires an information record")
+        result = check_equation(record, **check) if check is not None else record
+        if dimensions:
+            from .unit_catalog import check_dimensions
+
+            result = result | {"dimensions": check_dimensions(record)}
+        return result
+    if dimensions:
         raise ValueError("Information records specify the log base and units directly.")
-    if not (args.check or args.example):
+    if check is None and not example:
         return record
     if "inputs" in record:
         from .information import calculate
 
-        inputs = record["example"] if args.example else check
+        inputs = record["example"] if example else check
         return {"equation": record, "inputs": inputs, "calculation": calculate(record, inputs)}
-    if args.example and "binding" in record:
+    if example and "binding" in record:
         claim = Claim("information/" + record["id"], record["formula"],
                       parameters={"information": record["binding"]})
         return {"equation": record, "checks": evaluate(claim, (Stage(("information",)),))["evidence"]}
@@ -184,24 +204,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.equation:
-            record = lookup(args.equation)
-            check = json.loads(args.check.read_text(encoding="utf-8")) if args.check else None
-            if record["catalog"] == "information":
-                result = _information(record, args, check)
-            elif args.example:
-                raise ValueError("--example requires an information record")
-            else:
-                result = check_equation(record, **check) if args.check else record
-                if args.dimensions:
-                    from .unit_catalog import check_dimensions
-
-                    result = result | {"dimensions": check_dimensions(record)}
+            check = None
+            if args.check is not None:
+                check = json.loads(args.check.read_text(encoding="utf-8"))
+                if check is None:
+                    raise ValueError("Supply a check object")
+            result = equation(args.equation, check=check, example=args.example, dimensions=args.dimensions)
         elif args.check or args.dimensions or args.example:
             raise ValueError("Select an equation to run a check")
         else:
-            result = [{"id": catalog["id"], "source": catalog["source"],
-                       "equations": [record["id"] for record in catalog["equations"]]}
-                      for catalog in map(_load, _catalog_files())]
+            result = catalogs()
     except (OSError, ValueError, TypeError, OverflowError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
     print(json.dumps(result, indent=2, allow_nan=False))

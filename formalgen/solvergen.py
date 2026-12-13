@@ -193,6 +193,10 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["agent"]:
+        from solvergen.agent import main as agent
+
+        return agent(argv[1:])
     if argv[:1] == ["investigate"]:
         parser = argparse.ArgumentParser(prog="solvergen investigate",
                                          description="Rank finite tests by expected information per cost.")
@@ -236,14 +240,24 @@ def main(argv=None):
         from .world import main as world
 
         return world(argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog="See 'solvergen investigate --help', 'solvergen phenomena --help', "
-                                            "'solvergen compose --help', "
-                                            "'solvergen equations --help', 'solvergen training --help' "
-                                            "or 'solvergen relationships --help'.")
-    parser.add_argument("plan", type=Path)
+    from solvergen import __version__
+
+    parser = argparse.ArgumentParser(
+        prog="solvergen", description=__doc__,
+        epilog="Commands: agent, compose, equations, fluids, investigate, phenomena, "
+               "relationships, training, units, world. Use solvergen COMMAND --help for details.",
+    )
+    parser.add_argument("--version", action="version", version=f"SolverGen {__version__}")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("plan", type=Path, nargs="?", help="JSON file of claims and solver stages")
+    mode.add_argument("--install-skill", action="store_true", help="Link the direct SolverGen Codex skill")
     args = parser.parse_args(argv)
     try:
+        if args.install_skill:
+            from solvergen.skills import install_skill
+
+            print(install_skill("solvergen"))
+            return
         plan = args.plan.resolve()
         result = evaluate_plan(json.loads(plan.read_text()), base=plan.parent)
     except (OSError, ValueError, TypeError) as error:
