@@ -1,5 +1,7 @@
 # Codex chat and memory
 
+For explicit run memory and preference export, see [experiment receipts and tie-breaking](experiments.md#world-model).
+
 Use [the direct agent interface](agents.md) for a single calculation. Choose this workflow when you want facts, solver receipts and decisions to persist between turns. The scoped pilot at the end of this guide uses its own database.
 
 ## Standalone Codex chat

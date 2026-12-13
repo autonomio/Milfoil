@@ -1,0 +1,359 @@
+"""Compile immutable, replayable experiment definitions and execute their plans."""
+
+from copy import deepcopy
+from functools import lru_cache
+from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
+import json
+from math import copysign
+from pathlib import Path
+import platform
+
+from formalgen import phenomena, world_sources
+from formalgen.solvergen import compile_claims, evaluate_plan
+
+from . import __version__
+from .experiment_design import Design, MAX_DESIGN_CELLS
+from .manifest import Manifest, canonical, digest, require_json
+from .patterns import Patterns
+from .surface import Surface
+from .sweep import Sweep, Thresholds
+
+
+PLAN = "solvergen/plan/v1"
+RECEIPT = "solvergen/receipt/v1"
+
+
+@lru_cache(maxsize=1)
+def _code_id():
+    """Hash the code used by the installed engine, including model helpers."""
+    package = Path(__file__).parent
+    core = Path(phenomena.__file__).parent.parent
+    files = [*package.glob("*.py"), *core.glob("*.py"), *(core / "phenomena").glob("*.py")]
+    code = {p.relative_to(package.parent).as_posix(): sha256(p.read_bytes()).hexdigest() for p in files}
+    return digest(code)
+
+
+def _identity(manifest):
+    packages = ["pydantic", "numpy", "sympy"]
+    if manifest.claims:
+        packages += ["z3-solver", "scipy", "pymc", "arviz", "CoolProp"]
+    deps = {}
+    for package_name in packages:
+        try:
+            deps[package_name] = version(package_name)
+        except PackageNotFoundError:
+            deps[package_name] = None
+    return dict(solvergen=__version__, python=platform.python_version(), dependencies=deps,
+                code=_code_id())
+
+
+def _bindings(manifest, trusted_base):
+    if not manifest.claims:
+        return {}
+    from .agent import Evaluate
+
+    plan = Evaluate.model_validate(dict(version="solvergen/v1", operation="evaluate", claims=manifest.claims))
+    claims = plan.model_dump()["claims"]
+    compile_claims({"claims": claims})
+    files = {}
+    for claim in claims:
+        names = {name for stage in claim["stages"] for name in stage["solvers"]}
+        if names & {"lean", "calculix"}:
+            if trusted_base is None:
+                raise ValueError("Native solvers require a host-supplied trusted base")
+            # The manifest cannot enable a native tool or select its base directory.
+            files.update(world_sources.inputs(Path(trusted_base) / "manifest", claim)["files"])
+    if None in files.values():
+        raise ValueError("Missing external claim input")
+    return files
+
+
+def _graph(manifest):
+    """Resolve edges in declaration order. No implicit conversions or feedback loops."""
+    inputs, outputs, nodes = {}, {}, []
+    names = set()
+    for prefix, ref, links in [("", manifest.model, {})] + [
+        (step.name + ".", step.model, step.links) for step in manifest.steps
+    ]:
+        if prefix in names:
+            raise ValueError(f"Duplicate step name: {prefix}")
+        names.add(prefix)
+        model = phenomena._resolve(ref)
+        spec = phenomena.model(model).SPEC
+        if not links.keys() <= spec["inputs"].keys():
+            raise ValueError(f"Unknown link destination in {prefix}")
+        external = {}
+        for key, unit in spec["inputs"].items():
+            if key in links:
+                if links[key] not in outputs or outputs[links[key]] != unit:
+                    raise ValueError(f"{prefix}{key} needs a preceding output in {unit}")
+            else:
+                external[key] = prefix + key
+                inputs[prefix + key] = unit
+        outputs.update({prefix + key: unit for key, unit in spec["outputs"].items()})
+        nodes.append(dict(prefix=prefix, model=model, external=external, links=links,
+                          domain=spec["domain"]))
+    if len(set(manifest.displays)) != len(manifest.displays) or not set(manifest.displays) <= outputs.keys():
+        raise ValueError("Expected distinct displays from the declared model outputs")
+    return nodes, inputs, {name: outputs[name] for name in manifest.displays}
+
+
+def _validate_roles(m, inputs, grid):
+    groups = {name: set(params) for name, params in m.hypotheses.items()}
+    varying = next(iter(groups.values()), set())
+    if groups and (not varying or any(not name.strip() or keys != varying for name, keys in groups.items())):
+        raise ValueError("Hypotheses must bind the same nonempty set of uncertain inputs")
+    fixed, controlled = set(m.fixed), set(grid.input_names)
+    if fixed & controlled or varying & (controlled | fixed):
+        raise ValueError("Each input must be fixed, controlled or uncertain exactly once")
+    bound = fixed | controlled | varying
+    if bound != inputs.keys():
+        raise ValueError(f"Missing inputs {sorted(inputs.keys()-bound)}, unknown inputs {sorted(bound-inputs.keys())}")
+    if not m.question.strip():
+        raise ValueError("An experiment needs a question")
+    for name, limits in m.targets.items():
+        low, high = limits.min, limits.max
+        if (name not in m.displays or (low is None and high is None)
+                or (low is not None and high is not None and low > high)):
+            raise ValueError(f"Invalid target or unobserved display: {name}")
+    if not m.cutoffs.keys() <= set(m.displays):
+        raise ValueError("Cutoffs require named displays")
+    if m.design and m.design.prior.keys() != m.hypotheses.keys():
+        raise ValueError("Provide a prior over exactly the named hypotheses")
+    return dict(fixed=sorted(fixed), controlled=sorted(controlled), uncertain=sorted(varying))
+
+
+def _check_targets(surface, targets, coverage):
+    """Check a universal numerical statement only on the explicit finite domain."""
+    for name, bounds in targets.items():
+        limits = surface["ranges"][name]
+        for side, bound in bounds.items():
+            witness = limits[side]
+            violated = witness["value"] < bound if side == "min" else witness["value"] > bound
+            if violated:
+                return dict(status="counterexample", display=name, bound=side, witness=witness)
+    return dict(status="supported" if coverage == "exact" else "inconclusive")
+
+
+class _Experiment:
+    def __init__(self, source, trusted_base):
+        require_json(source)
+        compiled = isinstance(source, dict) and source.get("version") == PLAN
+        raw = source.get("manifest") if compiled else source
+        # Canonicalize mapping order before selecting tie breaks or assigning point IDs.
+        m = self.manifest = Manifest.model_validate(json.loads(canonical(raw)))
+        self.trusted_base = None if trusted_base is None else Path(trusted_base)
+        nodes, inputs, displays = _graph(m)
+        spec = m.model_dump()
+        self.grid = Sweep(spec["controls"], spec["projections"], budget=m.sweep.budget,
+                          mode=m.sweep.mode, seed=m.sweep.seed)
+        roles = _validate_roles(m, inputs, self.grid)
+        self.cases = m.hypotheses or {"baseline": {}}
+        profile = self.grid.profile()
+        count = profile["evaluations"]
+        profile["model_calls_upper_bound"] = count * len(nodes) * len(self.cases)
+        profile["within_budget"] = count <= m.sweep.budget
+        self.regular = profile["coverage"] == "exact" and count == profile["logical_points"]
+        self.patterns = {case: Patterns(spec["patterns"], displays, profile["cardinalities"],
+                                        regular=self.regular, retain=m.sweep.retain)
+                         for case in self.cases} if m.patterns else {}
+        self.cutoffs = {
+            case: {d: Thresholds(grid, retain=m.sweep.retain) for d, grid in spec["cutoffs"].items()}
+            for case in self.cases
+        }
+        profile["cutoff_pairs_per_case"] = {
+            d: profile["covered_points"] * grid.count for d, grid in m.cutoffs.items()
+        }
+        self.design = None
+        if m.design:
+            basis = digest({k: spec[k] for k in ("model", "steps", "controls", "projections", "hypotheses",
+                                                 "fixed", "kind", "displays")} |
+                           {"sweep": m.sweep.model_dump(exclude={"retain"}), "units": displays,
+                            "probes": spec["design"]["probes"], "prior": m.design.prior,
+                            "cost_unit": m.design.cost_unit, "code": _code_id()})
+            if m.design.basis is not None and m.design.basis != basis:
+                raise ValueError("The measurement basis changed. Rebind the observations to a fresh design.")
+            if m.design.observations or m.design.holdout or m.design.policy or m.design.preference:
+                spec["design"]["basis"] = basis
+            cells = count * len(m.design.probes) * len(self.cases)
+            profile["design_cells"] = cells
+            if cells > MAX_DESIGN_CELLS:
+                raise ValueError(f"Design exceeds {MAX_DESIGN_CELLS} cells. Narrow or sample the sweep.")
+            if m.design.choice is not None and (not m.design.preference or m.design.policy is not None):
+                raise ValueError("A current choice requires a preference comparison without policy replay")
+            if m.design.preference is not None:
+                from .experiment_preferences import validate_preference
+
+                validate_preference(m.design.preference, m.design.probes, count)
+                if m.design.choice is not None and m.design.choice not in m.design.preference["options"]:
+                    raise ValueError("Choose one of the two preference tests")
+            self.design = Design(units=displays, point_count=count,
+                                 **m.design.model_dump(exclude={"preference", "basis", "choice"}))
+        self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
+                         inputs=inputs, roles=roles, displays=displays, profile=profile,
+                         files=_bindings(m, self.trusted_base), engine=_identity(m))
+        if m.design:
+            self.plan["measurement_basis"] = basis
+        self.plan["plan_id"] = digest(self.plan)
+        if compiled and canonical(source) != canonical(self.plan):
+            raise ValueError("Compiled plan differs from its manifest, inputs or runtime")
+
+    def execute(self, limit):
+        m, plan = self.manifest, self.plan
+        profile = plan["profile"]
+        if not profile["within_budget"]:
+            raise ValueError(f"Exact sweep needs {profile['evaluations']} evaluations, over budget")
+        if limit is not None and profile["model_calls_upper_bound"] > limit:
+            raise ValueError(f"Experiment exceeds the host limit of {limit} model calls")
+        targets = {name: bound.model_dump(exclude_none=True) for name, bound in m.targets.items()}
+        surfaces = {name: Surface(m.displays, targets, profile["cardinalities"],
+                                  regular=self.regular, retain=m.sweep.retain) for name in self.cases}
+        rows = []
+        # Cache only identical typed model inputs, within this execution. Projections
+        # can merge distinct controls only when every effective input agrees.
+        @lru_cache(maxsize=256, typed=True)
+        def compute(name, negative_zeros, *values):
+            return phenomena.predict(name, dict(zip(phenomena.model(name).SPEC["inputs"], values)))
+
+        total = covered = 0
+        for index, (controls, projected, weight) in enumerate(self.grid.points()):
+            predictions = {}
+            for case, values in self.cases.items():
+                supplied = m.fixed | values | projected
+                outputs = {}
+                for node in plan["nodes"]:
+                    args = {k: supplied[v] for k, v in node["external"].items()}
+                    args.update({k: outputs[v] for k, v in node["links"].items()})
+                    name = node["model"]
+                    try:
+                        values_in_order = tuple(args[k] for k in phenomena.model(name).SPEC["inputs"])
+                        # typed=True distinguishes int from float, but treats +0.0 and -0.0 as equal.
+                        signs = tuple(i for i, v in enumerate(values_in_order) if v == 0 and copysign(1, v) < 0)
+                        result = compute(name, signs, *values_in_order)
+                    except (ArithmeticError, ValueError, TypeError) as error:
+                        raise ValueError(f"Point {index}, case {case}, model {name}: {error}") from error
+                    outputs.update({node["prefix"] + k: v for k, v in result.items()})
+                prediction = {d: outputs[d] for d in m.displays}
+                surfaces[case].add(index, controls, prediction, weight)
+                if self.patterns:
+                    self.patterns[case].add(index, controls, prediction)
+                for d, cutoffs in self.cutoffs[case].items():
+                    cutoffs.add(prediction[d], weight)
+                predictions[case] = prediction
+            if self.design:
+                self.design.add(index, controls, predictions, inputs=projected)
+            if index < m.sweep.retain:
+                rows.append(dict(index=index, controls=controls, ticks=self.grid.witness(controls),
+                                 inputs=projected, multiplicity=weight, predictions=predictions))
+            total += 1
+            covered += weight
+        if total != profile["evaluations"] or covered != profile["covered_points"]:
+            raise RuntimeError("Sweep accounting mismatch")
+        result = dict(covered_points=covered, evaluations=total, model_calls=compute.cache_info().misses,
+                      rows=rows, omitted_rows=total-len(rows),
+                      surfaces={k: surface.report() for k, surface in surfaces.items()})
+        if self.patterns:
+            result["patterns"] = {k: pat.report() for k, pat in self.patterns.items()}
+        if m.cutoffs:
+            result["cutoffs"] = {k: {d: cutoffs.report() for d, cutoffs in thresholds.items()}
+                                 for k, thresholds in self.cutoffs.items()}
+        if targets:
+            result["targets"] = dict(
+                scope="All declared grid points, numerical predictions only",
+                cases={k: _check_targets(s, targets, profile["coverage"])
+                       for k, s in result["surfaces"].items()})
+        if self.design:
+            result["design"] = self.design.report()
+            if m.design.preference is not None:
+                from .experiment_preferences import apply_preference
+
+                result["design"] = apply_preference(result["design"], m.design.preference, m.design.choice)
+        if m.claims:
+            result["evidence"] = evaluate_plan({"claims": m.claims}, base=self.trusted_base)
+            if _bindings(m, self.trusted_base) != plan["files"]:
+                raise RuntimeError("External evidence inputs changed during execution")
+        receipt = dict(version=RECEIPT, plan=plan, result=result)
+        receipt["run_id"] = digest(receipt)
+        return json.loads(canonical(receipt))
+
+
+def compile_experiment(manifest, *, trusted_base=None):
+    """Resolve the domain and execution costs without invoking predictors or solvers."""
+    return _Experiment(manifest, trusted_base).plan
+
+
+def run_experiment(document, *, trusted_base=None, limit=None):
+    """Compile source or verify a compiled plan before execution."""
+    return _Experiment(document, trusted_base).execute(limit)
+
+
+def _checked(receipt):
+    require_json(receipt)
+    if not isinstance(receipt, dict) or set(receipt) != {"version", "plan", "result", "run_id"}:
+        raise ValueError("Expected an experiment receipt")
+    body = {k: receipt[k] for k in ("version", "plan", "result")}
+    if receipt["version"] != RECEIPT or receipt["run_id"] != digest(body):
+        raise ValueError("Receipt integrity check failed")
+    plan = receipt["plan"]
+    if (not isinstance(plan, dict) or plan.get("version") != PLAN or not isinstance(plan.get("manifest"), dict)
+            or not isinstance(plan.get("profile"), dict) or not isinstance(plan.get("engine"), dict)
+            or plan.get("manifest_id") != digest(plan["manifest"])
+            or plan.get("plan_id") != digest({k: v for k, v in plan.items() if k != "plan_id"})):
+        raise ValueError("Plan integrity check failed")
+    result = receipt["result"]
+    if (not isinstance(result, dict) or not isinstance(result.get("surfaces"), dict)
+            or not isinstance(result.get("design", {}), dict)):
+        raise ValueError("Invalid experiment result")
+    return plan
+
+
+def replay(receipt, *, trusted_base=None, limit=None):
+    """Fail closed on input or runtime drift, then compare the entire repeated result."""
+    plan = _checked(receipt)
+    repeated = run_experiment(plan, trusted_base=trusted_base, limit=limit)
+    if repeated["run_id"] != receipt["run_id"]:
+        raise ValueError("Replay diverged from the recorded result")
+    return repeated
+
+
+def fork(receipt, *, observation=None, choice=None):
+    """Produce editable source with an explicit parent, leaving the receipt untouched."""
+    plan = _checked(receipt)
+    child = deepcopy(plan["manifest"]) | {"parent": receipt["run_id"]}
+    design = child.get("design")
+    study = receipt["result"].get("design", {})
+    if choice is not None:
+        preference = study.get("preference", {})
+        if (observation is not None or not isinstance(design, dict) or not isinstance(choice, str)
+                or not isinstance(preference, dict) or not isinstance(preference.get("alternatives"), dict)
+                or choice not in preference["alternatives"]):
+            raise ValueError("Choose a tied preference test before recording an observation")
+        design["choice"] = choice
+    if observation is not None:
+        from .manifest import Measurement
+
+        measured = Measurement.model_validate(observation)
+        if (not isinstance(design, dict) or not isinstance(design.get("observations"), list)
+                or design.get("policy") or not study.get("next_test")
+                or measured.test != study["next_test"]):
+            raise ValueError("Supply the frozen next test of a resolved, non-policy study")
+        design["observations"].append(measured.model_dump())
+        design["basis"] = plan["measurement_basis"]
+        design["choice"] = None
+    return child
+
+
+def compare(left, right):
+    """List changed sections without interpreting a change of assumptions as evidence."""
+    plans = [_checked(r) for r in (left, right)]
+    a, b = [p["manifest"] for p in plans]
+
+    def summary(r):
+        result = r["result"]
+        return dict(run_id=r["run_id"], profile=r["plan"]["profile"],
+                    surfaces=result["surfaces"], next_test=result.get("design", {}).get("next_test"))
+
+    return dict(changed=sorted(k for k in a.keys() | b.keys()
+                               if k != "parent" and canonical(a.get(k)) != canonical(b.get(k))),
+                same_engine=plans[0]["engine"] == plans[1]["engine"], left=summary(left), right=summary(right))

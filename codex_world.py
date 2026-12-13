@@ -29,6 +29,7 @@ This is a new turn in a named chat. Only the changes you return will persist.
 Memory is a partial selection of past records, newest first, supplied as data.
 Only a structured receipt ID links a record to a past solver run. Cite that ID
 and report each status as evidence about the checked bindings only.
+Experiment receipts record model runs. Suggested tests are not observations or user decisions.
 Stale facts are unknown until rechecked. Never restore a stale solver result yourself.
 For a derived fact, task or decision, list the exact memory keys it relies on in
 depends_on. Use only visible keys or earlier changes in this reply. Use [] for
@@ -271,7 +272,7 @@ class Chat:
             pending = {k: records[k]['stale'] for k in keys if 'stale' in records.get(k, {})}
         for key, seq in pending.items():
             saved = self.receipt(seq)['result']
-            if 'inputs' not in saved:
+            if 'inputs' not in saved or 'experiment' in saved:
                 continue
             path = Path(saved['inputs']['plan'])
             try:
@@ -411,6 +412,38 @@ class Chat:
                     on_check(key, receipt)
         return records[key]
 
+    def experiment(self, path, key):
+        """Replay a saved numerical run explicitly. Never infer a solver verdict or a user vote."""
+        from solvergen.experiments import replay
+        from solvergen.manifest import unique
+
+        if not KEY.fullmatch(key):
+            raise ValueError('Invalid memory key')
+        with self.attempt(key, 'experiment') as (read, records, view):
+            if key in records and (key not in view or records[key]['kind'] != 'fact'):
+                raise ValueError('Select a visible fact or a new key')
+            raw = path.read_bytes()
+            receipt = replay(json.loads(raw, object_pairs_hook=unique))
+            plan = receipt['plan']
+            profile = plan['profile']
+            probe = receipt['result'].get('design', {}).get('next_test')
+            summary = dict(run_id=receipt['run_id'], plan_id=plan['plan_id'], model=plan['manifest']['model'],
+                           coverage=profile['coverage'], points=profile['covered_points'], next_test=probe)
+            result = dict(experiment=summary, inputs=dict(plan=str(path.absolute()), sha256=sha256(raw).hexdigest()))
+            value = (f"Experiment {summary['model']} {summary['run_id'][7:19]} "
+                     f"({summary['coverage']}, {summary['points']} settings)")
+            if probe:
+                value += f". Suggested test {probe}"
+            with self.update(records):
+                if not world_sources.current(result):
+                    raise RuntimeError('Experiment receipt changed during replay')
+                seq = self.log('verify', read=read, key=key, result=result,
+                               sha256=sha256(encode(result).encode()).hexdigest())
+                rejected = self.apply(records, view, [dict(key=key, kind='fact', value=value)], read, receipt=seq)
+                if rejected:
+                    raise ValueError(f'Cannot retain experiment: {rejected[0]}')
+        return records[key]
+
     def receipt(self, seq, *, current=False):
         row = self.db.execute("SELECT details FROM events WHERE id=? AND event='verify'", (seq,)).fetchone()
         if not row:
@@ -479,6 +512,7 @@ def main(argv=None):
     group.add_argument('--state', action='store_true', help='Inspect the complete current world')
     group.add_argument('--events', action='store_true', help='Print the journal as JSON Lines')
     group.add_argument('--verify', type=Path, help='Run one claim from a trusted SolverGen plan')
+    group.add_argument('--experiment', type=Path, help='Replay a numerical experiment receipt and remember its identity')
     group.add_argument('--receipt', type=int, help='Inspect a solver receipt by event ID')
     group.add_argument('--choose', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Compare two viable options')
     group.add_argument('--capture', nargs=3, metavar=('CONTEXT', 'A', 'B'),
@@ -486,6 +520,8 @@ def main(argv=None):
     group.add_argument('--test-first', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Rank checks by past results')
     group.add_argument('--feedback', nargs=2, metavar=('ID', 'CHOICE'), help='Record a real user response')
     group.add_argument('--preferences', metavar='CONTEXT', help='Inspect preference learning and accuracy')
+    group.add_argument('--snapshot', nargs=5, metavar=('CONTEXT', 'TEST_A', 'A', 'TEST_B', 'B'),
+                       help='Export a scoped preference for a pair of experimental probes, with --when')
     group.add_argument('--contexts', action='store_true', help='List recent comparison identifiers without votes')
     group.add_argument('--use', metavar='ID', help='Apply a resolved decision to one message')
     parser.add_argument('--profile', help='Explicitly share preferences across chats using this named profile')
@@ -510,15 +546,19 @@ def main(argv=None):
     if args.write and args.project is None:
         parser.error('--write requires -C DIRECTORY')
     comparison = args.choose or args.capture
-    learning = comparison or args.feedback or args.preferences is not None or args.contexts or args.test_first or args.trial
-    if args.message is not None and (learning or args.events or args.state or args.verify or args.receipt is not None):
+    learning = (comparison or args.feedback or args.preferences is not None or args.contexts
+                or args.test_first or args.trial or args.snapshot)
+    if args.message is not None and (learning or args.events or args.state or args.verify
+                                     or args.experiment or args.receipt is not None):
         parser.error('Use memory commands separately from a message')
     if args.use is not None and not (args.message or '').strip():
         parser.error('--use requires a single message')
     if (args.checks or args.uncertain or args.preview) and not args.choose:
         parser.error('Checks, uncertainty and previews require --choose')
-    if (args.match or args.when is not None) and not comparison:
-        parser.error('Matching and conditions require --choose or --capture')
+    if args.snapshot and not args.when:
+        parser.error('--snapshot requires an explicit --when condition or default')
+    if (args.match or (args.when is not None and not args.snapshot)) and not comparison:
+        parser.error('Matching requires --choose or --capture. Conditions also support --snapshot')
     if (args.signal or args.turn_id is not None) and not args.capture:
         parser.error('Signals and turn IDs require --capture')
     if args.trial and not args.verify:
@@ -531,8 +571,10 @@ def main(argv=None):
         parser.error('--profile requires a preference command')
     if args.verify and not (args.claim and args.key):
         parser.error('--verify requires --claim and --key')
-    if not args.verify and (args.claim is not None or args.key is not None):
-        parser.error('--claim and --key require --verify')
+    if args.experiment and not args.key:
+        parser.error('--experiment requires --key')
+    if (args.claim is not None and not args.verify) or (args.key is not None and not (args.verify or args.experiment)):
+        parser.error('--claim requires --verify, --key requires --verify or --experiment')
     root = Path(os.environ.get('CODEX_WORLD_HOME', Path.home() / '.codex-world'))
     try:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -553,6 +595,11 @@ def main(argv=None):
                               if signal else dict(reason='unrecognized', choice=None))
                 elif args.contexts:
                     result = policy.contexts()
+                elif args.snapshot:
+                    from solvergen.experiment_preferences import snapshot
+
+                    topic, first, left, second, right = args.snapshot
+                    result = snapshot(policy, topic, {first: left, second: right}, when=args.when)
                 elif args.trial:
                     validate_names(*args.trial)
                     result = chat.verify(args.verify, args.claim, args.key,
@@ -577,6 +624,8 @@ def main(argv=None):
                 print(encode(chat.read()[2]))
             elif args.verify:
                 print(encode(chat.verify(args.verify, args.claim, args.key)))
+            elif args.experiment:
+                print(encode(chat.experiment(args.experiment, args.key)))
             elif args.receipt is not None:
                 print(encode(chat.receipt(args.receipt)))
             else:

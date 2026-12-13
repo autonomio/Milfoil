@@ -36,7 +36,7 @@ class AgentTests(unittest.TestCase):
         code, schema = cli("", "--schema")
         self.assertEqual(code, 0)
         self.assertEqual(set(schema["request"]["discriminator"]["mapping"]),
-                         {"catalog", "equation", "phenomenon", "investigate", "evaluate", "symbolic"})
+                         {"catalog", "equation", "phenomenon", "investigate", "evaluate", "symbolic", "experiment"})
         for variant in ("Success", "Failure"):
             self.assertTrue({"version", "ok"} <= set(schema["response"]["$defs"][variant]["required"]))
         catalog = agent.run(request("catalog"))["result"]

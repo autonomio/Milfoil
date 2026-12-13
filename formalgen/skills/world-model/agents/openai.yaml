@@ -1,4 +1,4 @@
 interface:
   display_name: "World Model"
-  short_description: "Use fresh turns, learned preferences and solver evidence"
+  short_description: "Use fresh turns, scoped preferences and run receipts"
   default_prompt: "Use $world-model for this chat. Keep each worker fresh and use SolverGen when a claim can be checked."

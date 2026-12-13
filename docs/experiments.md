@@ -1,0 +1,112 @@
+# Compiled experiments
+
+A manifest describes a question, what can change, competing assumptions, and the quantities to observe. Every experiment enters the same compiler through Python, the CLI or the stateless agent. Existing claim files and single predictions remain usable independently.
+
+## Run and replay
+
+Start with any of the [56 families](phenomena.md). The description shows the proposed contrast, roles, units and domain. The template supplies explicit inputs for a standalone experiment.
+
+```sh
+solvergen experiment 19 --describe
+solvergen experiment 19 > study.json
+solvergen experiment --schema > schema.json
+solvergen validate study.json
+solvergen profile study.json
+solvergen compile study.json > plan.json
+solvergen run plan.json > receipt.json
+solvergen replay receipt.json > repeated.json
+solvergen fork receipt.json > child.json
+solvergen run child.json > child-receipt.json
+solvergen compare receipt.json child-receipt.json
+```
+
+Edit the child before running it to test a change. Source files can be JSON or safe YAML with unique text keys, JSON-compatible values and no aliases. The compiler canonicalizes mapping order and makes defaults explicit. Use quoted decimals or rational strings for fine grid ticks. Quote YAML identifiers such as `"on"` and `"yes"`.
+
+- **Validate** checks structure, roles, output names, units at connections, grid construction and the measurement design. The numerical model checks its physical domain at each evaluated point. An invalid point fails the run with its index. A successful validation can still describe a run larger than the budget.
+- **Profile** reports grid cardinalities, logical settings, planned evaluations, upper bounds on model calls, cutoff pairs and declared coverage. These are counts, without wall-clock predictions. `run --dry-run` returns the complete compiled plan.
+- **Run** accepts source or checks a compiled plan against the current compiler. The receipt contains the plan, source, result, representative settings and three SHA-256 identities. `manifest_id` covers the expanded source, `plan_id` also covers execution details and runtime identity, and `run_id` includes the result.
+- **Replay** verifies the recorded identities, recompiles and executes, then requires the same result digest. Keep original inputs available. Engine identity includes package code, Python and selected dependency versions. Direct native files are hashed. Native toolchains, transitive external imports and hardware can also affect results. Digests detect change and do not authenticate the author.
+- **Fork** copies source and records the parent run ID. **Compare** verifies the receipt digests and presents changed sections and results. Use replay to independently rerun either side.
+
+## Declare the experiment
+
+| Field | Contract |
+| --- | --- |
+| `version`, `question`, `model` | `solvergen/experiment/v1`, a nonempty question, and a family name or number string |
+| `kind` | `simulation` by default, `observation` for sampling contexts or `control` for a prescribed intervention. A sweep alone establishes no real-world agency or causation. |
+| `fixed` | Unchanged numeric inputs in model units |
+| `controls` | Named axes. Each is a list of distinct numbers or a grid with `start`, nonzero `step` and positive integer `count`. An empty mapping gives one setting. |
+| `projections` | Optional affine input mappings with an offset and control coefficients. Each term consumes its control. Remaining controls bind by name. Coefficients and offsets must produce the destination units. |
+| `hypotheses` | Named alternatives binding the same uncertain inputs to different values. Only explicit probabilities in `design.prior` carry probability mass. |
+| `displays` | Distinct outputs to retain, in their declared units |
+| `steps` | Optional ordered downstream models. A link connects an earlier output to an input of the same unit. Other downstream inputs and outputs use `step.field` names. |
+| `sweep` | `mode` defaults to `exact`, `budget` to 10,000 representative evaluations, `seed` to 0 and `retain` to 64 records per collection. Use zero retention for aggregates alone. |
+| `targets` | Inclusive minima or maxima on displays, combined by conjunction |
+| `cutoffs` | Ascending grids of thresholds per display. Counts use the inclusive comparison display ≥ threshold. |
+| `patterns` | Named ordinal queries on a display within each ordered row |
+| `design` | Optional prior, probes, cost unit, measurements, held-out tests, policy or preference snapshot |
+| `claims` | Optional independent [solver bindings](plans.md) for the stated question |
+
+Each free input has exactly one source. The compiler rejects missing inputs, overlapping roles, unknown fields and links that would require implicit unit conversion. The [controller example](../examples/experiments/controller.yaml) connects a command to a thermal store and looks for a rise followed by a plateau. Each setting starts fresh. Time evolution needs explicit state inputs or a model that implements it.
+
+## Read the surface
+
+The [tank](../examples/experiments/tank.yaml) crosses its 19 L limit at the first sampled inflow above 3.75 L/s. The reported grid witness and the separate interval counterexample concern different domains. A finite check covers only evaluated numerical predictions. A sample can disprove a universal claim with a witness, while all passing samples leave it inconclusive. The `claims` bindings must independently express the intended assumptions. The compiler never infers a proof from a display. For reviewed Lean or CalculiX bindings, supply `--trusted-base DIRECTORY` from the host at each compile, run or replay. Native execution has no filesystem isolation.
+
+Axes use sorted names and the last varying axis changes fastest. Regions and crossings follow the declared order within a row. A region can contain one setting. Sensitivities compare first and last levels at the reference corner. Pair interactions report the difference of those effects at the other axis's two endpoints, for up to 64 pairs. These local contrasts can miss interior effects. Samples and compressed representatives have no implied adjacency.
+
+Ordinal ranks start at zero. Equal ranks require exact ties, and `null` leaves a slot free. Up to 32 patterns can each span 2–32 settings. Matches can overlap but cannot cross rows. Apply the same query to recorded values with `solvergen.patterns.match_series(values, [0, 1, 1])`. Keep amplitude, time and units when deciding whether two matching shapes share a mechanism.
+
+## Explore large spaces
+
+```sh
+solvergen profile examples/experiments/resonance.yaml
+solvergen run examples/experiments/resonance.yaml > resonance.json
+```
+
+The [differential adjustment example](../examples/experiments/resonance.yaml) defines 1,000,001 values for each of two knobs. Only their difference changes stiffness. The compiler groups equal complete projected inputs and preserves integer multiplicities. This reduces 1,000,002,000,001 settings to 2,000,001 evaluations. The expected count above or at 0.5 m is 34,982,535. The count applies to this discrete synthetic model. It does not certify the continuum between settings.
+
+The planner handles constant columns, proportional pairs and groups of up to eight equal-magnitude signed steps at a time. More complex grids may require full enumeration. Exact arithmetic determines tick positions before conversion to model numbers. The runtime also shares identical model inputs within a run. Reuse never depends solely on matching a single observed output.
+
+If an exact run exceeds budget, explicitly choose a coarser study or `mode: sample`. Sampling uses the declared seed and draws logical coordinates without replacement. When exact evaluation fits the budget it takes precedence. Check `coverage`, `covered_points` and `omitted_rows`. A representative includes its zero-based ticks and multiplicity. For a compressed plan, effects and ordinal queries requiring adjacency are unavailable.
+
+Cutoffs vary the question asked of a display. Each observation contributes to a prefix of thresholds. The report merges adjacent tick indices with equal hit counts and records the total passing pairs. The [oscillation example](../examples/experiments/oscillation.yaml) asks about a trillion thresholds from four model predictions. Up to 100,000 distinct interior breaks per case and display are supported.
+
+## Learn which measurement to make
+
+```sh
+solvergen run examples/experiments/heat.yaml > heat.json
+solvergen fork heat.json --observe 0:outflow_W 25 > observed.json
+solvergen run observed.json > updated.json
+solvergen compare heat.json updated.json
+```
+
+Here 25 W is an illustrative reading. The two hypothetical stores have identical cooling times, so temperature alone gives zero information. Heat flow at five seconds gives about 0.935 expected bits under the declared noise model. In the oscillator, the most informative probe is phase lag at 1 rad/s. These predictions depend on the assumed priors, costs and noise scales.
+
+Each probe supplies a positive standard deviation in the output unit and a positive cost. The binary comparison uses a midpoint between extreme active predictions with additive Gaussian noise. Tests are conditionally independent given the hypothesis. IDs take the form `zero-based-point:display`. Use the selected test ID with an actual reading or `null` for a missing reading. Forecasts alone never update a posterior. A recorded measurement basis guards against silently reinterpreting earlier observations when changing grids, priors, probes or models.
+
+Supply independent `design.holdout` measurements as a list of `{test, value}` objects. Reserved settings stay outside the next decision and their measurements score the frozen posterior against the prior. Alternatively, `design.policy` can replay [matched trials](investigation.md) to select a first measurement using realized validation bits saved per cost. This requires complete independent comparisons with separate validation. The design matrix is limited to 100,000 point–probe–hypothesis combinations. Profile a broad search first, then design the measurement on a smaller declared set.
+
+## Agent and Python
+
+```python
+from solvergen import compile_experiment, run_experiment, replay, fork, compare
+from solvergen.manifest import template
+
+plan = compile_experiment(template("heat"))
+receipt = run_experiment(plan)
+assert replay(receipt) == receipt
+child = fork(receipt)
+child["controls"]["C"].append(60)
+print(compare(receipt, run_experiment(child))["changed"])
+```
+
+Use `solvergen agent` with `{"version":"solvergen/v1","operation":"experiment","action":"template","name":"heat"}`. Actions `describe` and `template` take a name, `schema` takes no additional fields. Other actions accept inline `document` values. Compare uses `other` for the second receipt. Fork optionally takes `observation` with `test` and `value`. Execution through the agent allows up to 100,000 potential model calls. The agent has no default access to memory or native tools.
+
+## World model
+
+Only in an opted-in chat, use `codex-world lab --experiment heat.json --key heat.study` to replay a numerical receipt and remember its identity, coverage and proposed next test. The chat journal stores a compact summary and tracks the file digest. A changed or missing file invalidates the fact and its dependents. Fresh execution is explicit. Experiment summaries cannot contribute solver rewards or count as human choices.
+
+For two equally informative tests, map their IDs to existing option names with `codex-world lab --snapshot lab.timing 0:temperature_K early 1:temperature_K late --when default`. Use the relevant explicit condition. Put that JSON in `design.preference` only when the options mean the same thing. Review the exported labels before sharing. A snapshot is supplied input, with no live journal reads during replay. It can resolve an exact positive top-rate tie involving the original recommendation. Ambiguity produces a neutral card. Learned choices include a brief reason and keep the original scientific ranking. Only actual feedback updates the preference history.
+
+An answer to a card resolves the current decision immediately. For example, if the user picks the later of two tied readings, run `solvergen fork pending.json --choose 1:temperature_K > chosen.json`, then `solvergen run chosen.json > decided.json`. Python and agent forks accept `choice` with that test ID. This also allows correcting an inferred choice. A deferral leaves the card open. Recording the measurement with `fork decided.json --observe` consumes the choice. Record the human feedback separately in World Model. Forks and replays never train the preference model.

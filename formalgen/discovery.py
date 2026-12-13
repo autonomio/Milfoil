@@ -1,5 +1,6 @@
 """Edit a mechanism diagram and check which parent maps and domains changed."""
 from copy import deepcopy
+from fractions import Fraction
 from math import erfc, fsum, isfinite, sqrt
 
 from .inference import Investigation, distribution, score
@@ -21,10 +22,14 @@ def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_
                 or not all(type(x) in (int, float) and isfinite(x) for x in means.values())):
             raise ValueError("Supply a finite prediction from every model at every point.")
         values = [x for model, x in means.items() if prior[model]]
-        threshold = thresholds[name] = min(values) / 2 + max(values) / 2
+        low, high = min(values), max(values)
+        threshold = thresholds[name] = low / 2 + high / 2
+        if low != high and not low < threshold < high:
+            raise ValueError("The measurement midpoint loses precision. Recenter or rescale the readout.")
         laws = {}
         for model, value in means.items():
-            z = (threshold - value) / sigma / sqrt(2)
+            gap = float(Fraction(threshold) - value) if type(value) is int else threshold - value
+            z = gap / sigma / sqrt(2)
             # Evaluate both tails directly. A rounded 1 minus a tiny probability would lose it.
             laws[model] = dict(below=erfc(-z) / 2, at_or_above=erfc(z) / 2)
             if not all(laws[model].values()):

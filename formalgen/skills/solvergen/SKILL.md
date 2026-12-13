@@ -20,6 +20,14 @@ echo '{"version":"solvergen/v1","operation":"catalog"}' | solvergen agent
 
 `ok` means a request ran. Inspect every evidence status and any counterexample, skipped prerequisite or missing dependency. Report the result with units, assumptions, limits and a reproducible input. Distinguish a mathematical bound, a simulation, a reference check and measured data.
 
+## Compiled experiments
+
+For a sweep or competing explanations, use `solvergen experiment NAME --describe` to inspect roles and units and `solvergen experiment NAME` for editable source. Run `solvergen profile FILE`, then `solvergen run FILE` and preserve its complete JSON receipt. Use `solvergen replay RECEIPT` to check it. Agent requests use `operation: "experiment"` with `action` of `schema`, `template` or `describe` with a name where needed, or `profile`, `compile`, `run`, `replay`, `fork` or `compare` with inline `document`. Compare takes a second receipt in `other`.
+
+Separate fixed inputs, knobs and uncertain hypotheses. Declare the outputs, feasible interventions, measurement noise and cost. Report logical coverage, model calls and any omitted rows. Preserve the difference between samples, exact finite grids and continuous claims. A proposed test is unobserved until a measurement arrives. Use `fork --observe` on the selected test only with an actual reading or an explicit missing outcome. Respect held-out data. Never populate a preference snapshot from guesses or treat a receipt as permission.
+
+When a preference card appears, ask the user neutrally with `request_user_input_async`. For an explicit choice between tied tests, use `solvergen fork RECEIPT --choose TEST` and run the child. If the user defers, leave the choice open. Show the brief reason when the system infers a choice.
+
 ## I Ching and BaZi
 
 Use `operation: "symbolic"` for questions about change or relationships. State a focal activity in `subject`. These readings generate hypotheses only.

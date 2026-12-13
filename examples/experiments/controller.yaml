@@ -1,0 +1,24 @@
+version: solvergen/experiment/v1
+question: How does a single thermostat command change the temperature after five seconds?
+kind: simulation
+model: feedback
+fixed:
+  measured_K: 300
+  max_power_W: 12
+  room.initial_K: 300
+  room.bath_K: 290
+  room.G: 1
+  room.C: 10
+  room.time_s: 5
+controls:
+  gain_W_per_K: [1, 2, 4]
+  target_K: [300, 302, 304, 306, 308]
+steps:
+  - name: room
+    model: heat
+    links: {power_W: power_W}
+displays: [power_W, room.temperature_K]
+patterns:
+  reached_limit: {display: power_W, ranks: [0, 1, 1]}
+targets:
+  room.temperature_K: {min: 300}

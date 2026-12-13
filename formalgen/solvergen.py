@@ -151,10 +151,10 @@ def _text_list(value, field):
     return tuple(value)
 
 
-def evaluate_plan(document, *, base=None, evaluate_claim=None):
+def compile_claims(document, *, base=None):
+    """Resolve and validate every claim before any evidence backend runs."""
     if not isinstance(document, dict) or not isinstance(document.get("claims"), list):
         raise ValueError("A plan needs a claims array")
-    profiles = {question: [] for question in QUESTIONS}
     claims = {}
     for spec in document["claims"]:
         if not isinstance(spec, dict) or not isinstance(spec.get("stages"), list):
@@ -185,6 +185,12 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
         if claim.id in claims:
             raise ValueError(f"Duplicate claim id {claim.id!r}")
         claims[claim.id] = (claim, stages)
+    return claims
+
+
+def evaluate_plan(document, *, base=None, evaluate_claim=None):
+    claims = compile_claims(document, base=base)
+    profiles = {question: [] for question in QUESTIONS}
     evaluator = evaluate_claim or evaluate
     for claim, stages in claims.values():
         profiles[claim.question].append(evaluator(claim, stages))
@@ -193,6 +199,12 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    from solvergen.experiment_cli import COMMANDS
+
+    if argv and argv[0] in COMMANDS:
+        from solvergen.experiment_cli import main as experiments
+
+        return experiments(argv)
     if argv[:1] == ["texts"]:
         from solvergen.texts import main as texts
 
@@ -248,7 +260,7 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(
         prog="solvergen", description=__doc__,
-        epilog="Commands: agent, compose, equations, fluids, investigate, phenomena, "
+        epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, compose, equations, fluids, investigate, phenomena, "
                "relationships, texts, training, units, world. Use solvergen COMMAND --help for details.",
     )
     parser.add_argument("--version", action="version", version=f"SolverGen {__version__}")

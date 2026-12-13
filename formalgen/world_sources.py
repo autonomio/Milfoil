@@ -1,6 +1,6 @@
 """Input identity for a single verified claim. Never execute a changed external binding."""
 
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 
@@ -50,6 +50,12 @@ def current(result):
         return False
     saved = result['inputs']
     path = Path(saved['plan'])
+    if 'experiment' in result:
+        try:
+            with path.open('rb') as stream:
+                return file_digest(stream, "sha256").hexdigest() == saved['sha256']
+        except OSError:
+            return False
     old = result['claim']
     try:
         claim, _ = load_claim(path, old['id'])

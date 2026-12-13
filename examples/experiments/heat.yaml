@@ -1,0 +1,17 @@
+version: solvergen/experiment/v1
+question: Can temperature distinguish two stores with the same relaxation time?
+kind: observation
+model: heat
+fixed: {initial_K: 320, bath_K: 300, power_W: 0}
+controls:
+  time_s: [5, 10, 20]
+hypotheses:
+  small: {G: 2, C: 20}
+  large: {G: 4, C: 40}
+displays: [temperature_K, outflow_W]
+design:
+  prior: {small: 0.5, large: 0.5}
+  cost_unit: probe
+  probes:
+    temperature_K: {sigma: 1, cost: 1}
+    outflow_W: {sigma: 5, cost: 1}
