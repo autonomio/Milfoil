@@ -1,16 +1,17 @@
-# Modified by SolverGen contributors to add the SolverGen CLI and solver extra.
+# Modified by SolverGen contributors for the Python, CLI and agent interfaces.
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "formalgen"
-version = "0.1.0.dev0"
-description = "Source-grounded compositions of physical mechanisms checked with Lean"
+name = "solvergen"
+dynamic = ["version"]
+description = "Check scientific claims with independent solvers and inspect their evidence"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 dependencies = [
+  "pydantic>=2.7,<3",
   "openai==3.13.0",
   "sympy==1.14.0",
   "numpy==2.4.6",
@@ -18,23 +19,33 @@ dependencies = [
   "networkx==3.6.1",
 ]
 
+[project.urls]
+Repository = "https://github.com/autonomio/SolverGen"
+Documentation = "https://github.com/autonomio/SolverGen/tree/main/docs"
+Issues = "https://github.com/autonomio/SolverGen/issues"
+
 [project.scripts]
-solvergen = "formalgen.solvergen:main"
+solvergen = "solvergen.__main__:main"
 codex-world = "codex_world:main"
 
 [project.optional-dependencies]
 notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
             "nbconvert==7.17.1", "beautifulsoup4==4.15.0", "Pillow"]
 benchmark = ["z3-solver==5.1.0.0"]
-solvergen = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0"]
+solvers = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0"]
+solvergen = ["solvergen[solvers]"]
 
 [tool.setuptools]
-packages = ["formalgen", "formalgen.phenomena"]
+include-package-data = false
+packages = ["solvergen", "formalgen", "formalgen.phenomena"]
 py-modules = ["codex_world"]
+
+[tool.setuptools.dynamic]
+version = {attr = "solvergen.__version__"}
 
 [tool.setuptools.package-data]
 "formalgen.phenomena" = ["npl.csv"]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/relationships/*.json", "data/training/*.json",
              "data/equations/*.json", "data/equations/*.txt",
-             "skills/world-model/SKILL.md", "skills/world-model/agents/openai.yaml",
+             "skills/*/SKILL.md", "skills/*/agents/openai.yaml",
              "data/units/*.json", "data/units/*.txt", "data/posteriors/*.json", "data/posteriors/*.txt"]

@@ -1,3 +1,5 @@
+# Audit a composition proof
+
 `verification.verify` generates Lean statements for a candidate and compiles their proofs against an independently derived reference. It writes `certificate.lean` and a verification record in `verification.json`. `verification.accepted` checks that this record reports success for the same candidate, reference, source record, and proof file before later stages reuse it.
 
 | Check | Required evidence |
@@ -9,7 +11,7 @@
 | Dynamics | Derivative, domain, and vector-field obligations for a `continuous_chain` |
 | Kernel audit | Successful compilation and allowed axiom dependencies for generated declarations and required foundations |
 
-The axiom audit permits `propext`, `Classical.choice`, and `Quot.sound`. Dependencies on `sorryAx` or other unapproved axioms fail acceptance. The checker derives the required categorical declarations from the candidate, then compares them with the compiled proof. Supplementary Methods, section 5, of the paper defines the propositions and their quantifiers.
+The axiom audit permits `propext`, `Classical.choice`, and `Quot.sound`. Dependencies on `sorryAx` or other unapproved axioms fail acceptance. The checker derives the required categorical declarations from the candidate, then compares them with the compiled proof. Supplementary Methods, section 5, of the [original study](provenance.md) defines the propositions and their quantifiers.
 
 `lean/Static.lean` holds the parameter-indexed families of the algebraic route, and `lean/Dyn.lean` holds the dynamical morphisms. `formalgen/lean_static.py` generates expression and domain obligations. `formalgen/leangen.py` instantiates dynamic morphisms. `formalgen/verification.py` generates categorical declarations for the selected maps.
 

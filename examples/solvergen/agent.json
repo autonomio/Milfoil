@@ -1,0 +1,7 @@
+{
+  "version": "solvergen/v1",
+  "operation": "phenomenon",
+  "name": "balance",
+  "inputs": {"initial": 12, "inflow": 3, "outflow": 2, "duration": 4, "capacity": 20},
+  "check": true
+}

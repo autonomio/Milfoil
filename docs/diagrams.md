@@ -1,3 +1,5 @@
+# Draw a model
+
 <img alt="A paper becomes a composition of maps, and Lean accepts it" width="80%" src="../figures/compose.gif">
 
 `scripts.draw_diagram.draw` computes the diagram layout, wires, and variable labels from the model's maps and connections. Parent records identify retained and transferred laws; a `provenance` record can assign colours explicitly. The renderer uses Matplotlib and NetworkX.

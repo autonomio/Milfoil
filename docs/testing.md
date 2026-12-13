@@ -1,3 +1,5 @@
+# Test an accepted model
+
 <img alt="Simulation of the worked example: light bends the tip, a side force bends the stem, and the wall fibers switch" width="80%" src="../figures/simulation.gif">
 
 The animation shows the whole-member CalculiX run of the worked example. Light bends the gold tip, at true scale. A side force of 100 N then bends the stem, and the wall fibers switch from 53° to 0°. The deflection under the force is magnified 30 times, and its color runs from 0 to 6 mm. Each key state is a solved step, and the frames between two key states are blends.
@@ -6,7 +8,7 @@ The animation shows the whole-member CalculiX run of the worked example. Light b
 
 ```python
 from pathlib import Path
-from formalgen import simulation
+from solvergen.research import simulation
 
 report = simulation.test(client, candidate, Path("results/test"), point=point, question=None, suggestions=None, ccx="ccx")
 ```

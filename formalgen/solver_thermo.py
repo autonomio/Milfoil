@@ -87,5 +87,5 @@ def main(argv=None):
     try:
         backend = import_module("CoolProp.CoolProp")
     except ImportError:
-        parser.exit(2, "solvergen fluids: install the SolverGen extra to use CoolProp\n")
+        parser.exit(2, "solvergen fluids: install the solvers extra to use CoolProp\n")
     print(json.dumps({"source": _source(backend), "fluids": _fluids(backend)}, indent=2))

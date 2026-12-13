@@ -1,0 +1,16 @@
+{
+  "claims": [{
+    "id": "tank-volume",
+    "statement": "After four seconds the tank holds between 16 and 20 liters.",
+    "assumptions": ["The rates are constant. The initial volume is 12 L. The outflow is 2 L/s."],
+    "units": {"inflow": "L/s", "volume": "L"},
+    "parameters": {
+      "interval": {
+        "box": {"inflow": [3, 4]},
+        "expression": ["+", 12, ["*", 4, ["-", "inflow", 2]]],
+        "target": [16, 20]
+      }
+    },
+    "stages": [{"solvers": ["interval"]}]
+  }]
+}

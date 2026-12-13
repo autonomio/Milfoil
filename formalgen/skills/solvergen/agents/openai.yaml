@@ -1,0 +1,4 @@
+interface:
+  display_name: "SolverGen"
+  short_description: "Check scientific claims and inspect solver evidence"
+  default_prompt: "Use $solvergen to test this claim and report assumptions, evidence and limits."

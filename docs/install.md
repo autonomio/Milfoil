@@ -1,0 +1,43 @@
+# Install and upgrade
+
+Use Python 3.11 or later in a fresh virtual environment. The full CI workflow runs on CPython 3.13 and Ubuntu. From a [checkout](https://github.com/autonomio/SolverGen) run
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install '.[solvers]'
+solvergen --version
+python -c 'from solvergen import report; print(report("balance")["prediction"]["outputs"])'
+```
+
+On Windows use `.venv\Scripts\Activate.ps1` in PowerShell. The prediction should give a final volume of 16 L and an increase of 4 L. Use `python -m solvergen` if the console script is outside your PATH. Keep the environment available to processes that invoke it.
+
+## Choose a setup
+
+| Install from the checkout | Use it for |
+| --- | --- |
+| `python -m pip install .` | Python API, CLI, JSON agent, catalogs, exact intervals and basic predictions |
+| `python -m pip install '.[solvers]'` | Also install Z3, SciPy, PyMC, ArviZ and CoolProp for solver plans and model checks |
+| `python -m pip install -e '.[solvers,notebook]'` | Develop in place and run the [three research notebooks](research.md) |
+| `python -m pip install -e '.[benchmark]'` | Reproduce the pinned Z3 connection benchmark |
+
+A wheel contains the Python modules, catalogs, data tables, notices and two Codex skills. Keep a checkout for the examples, notebooks, benchmarks, import scripts and Lean project. Use `pip install '.[solvers]'` again after updating a non-editable checkout. Reinstall after changing metadata or dependencies even for an editable install.
+
+## External tools
+
+- **Lean.** Use [elan](https://lean-lang.org/install/manual/) with the [pinned 4.12.0 toolchain](../lean/lean-toolchain). Check `lean --version` for standalone certificates. For Mathlib and composition work run `cd lean`, `lake exe cache get` and `lake build`, then return to the repository root.
+- **CalculiX.** Put `ccx` on PATH. On Ubuntu the CI package is `calculix-ccx`. Test with `solvergen examples/calculix/pressure.json` and inspect the physical feasibility evidence.
+- **Documents and models.** [Composition](research.md) reads PDF text with Poppler's `pdftotext`. Only model-backed operations require a signed-in Codex CLI or an API client. Calculations, catalog lookups and the JSON agent work without credentials.
+- **Codex.** Link the [direct skill](agents.md#codex) or opt in to [chat memory](world-model.md). On systems with restricted symbolic links, run the CLI directly if linking is unavailable.
+
+## Upgrade from an earlier checkout
+
+The distribution is now `solvergen`. Use a fresh environment when moving from the old `formalgen` distribution. The two distributions share files and console commands. Existing `formalgen` imports and the earlier `.[solvergen]` extra remain supported. New programs should use the [public imports](reference.md). The names in saved certificates and the existing chat database format are unchanged.
+
+If a skill still points to an old environment, inspect its link under `$CODEX_HOME/skills` (default `~/.codex/skills`). Move the old link aside before installing again. Installers leave existing local copies untouched.
+
+## Diagnose an installation
+
+Run `python -m pip check`, `python -m solvergen --version` and `solvergen --version` in the same shell. Different versions usually indicate a PATH mismatch. Inspect the solver's `details` for a missing import, native executable, project or input file. A successful process can contain `unavailable` or `skipped` results.
+
+For the repository test suite install the solvers and native tools above. Run `python -m unittest discover -s tests -v` and review any skips. The [CI workflow](../.github/workflows/solvergen.yml) also runs installed commands outside the checkout and replays the reference fixtures.
