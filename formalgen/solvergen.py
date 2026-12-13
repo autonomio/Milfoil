@@ -193,6 +193,10 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["texts"]:
+        from solvergen.texts import main as texts
+
+        return texts(argv[1:])
     if argv[:1] == ["agent"]:
         from solvergen.agent import main as agent
 
@@ -245,7 +249,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="solvergen", description=__doc__,
         epilog="Commands: agent, compose, equations, fluids, investigate, phenomena, "
-               "relationships, training, units, world. Use solvergen COMMAND --help for details.",
+               "relationships, texts, training, units, world. Use solvergen COMMAND --help for details.",
     )
     parser.add_argument("--version", action="version", version=f"SolverGen {__version__}")
     mode = parser.add_mutually_exclusive_group(required=True)

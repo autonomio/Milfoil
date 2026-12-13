@@ -13,6 +13,7 @@ from formalgen.phenomena import FAMILIES
 from formalgen.solvergen import BACKENDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
+from .symbolic import Reading
 
 
 class _Object(BaseModel):
@@ -96,6 +97,12 @@ class Investigate(_Request):
     policy: dict | None = None
 
 
+class Symbolic(_Request, Reading):
+    """I Ching and BaZi hypotheses for a named subject, outside the evidence profiles."""
+
+    operation: Literal["symbolic"]
+
+
 class Success(_Object):
     version: Literal["solvergen/v1"] = "solvergen/v1"
     ok: Literal[True] = True
@@ -109,7 +116,7 @@ class Failure(_Object):
     message: str
 
 
-_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate,
+_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate | Symbolic,
                                  Field(discriminator="operation")])
 
 
@@ -127,7 +134,11 @@ def _execute(request, trusted_base):
             "phenomena": {key: family["name"] for key, family in FAMILIES.items()},
             "backends": {key: kind for key, (_, kind) in BACKENDS.items()},
             "questions": QUESTIONS, "statuses": STATUSES,
+            "symbolic": {"iching": ["hexagram", "lines", "positions"],
+                         "bazi": [["year", "month", "day", "hour"], ["factors"]]},
         }
+    if isinstance(request, Symbolic):
+        return request.analyze()
     args = request.model_dump(exclude={"operation", "version"})
     if isinstance(request, Equation):
         return equation(**args)

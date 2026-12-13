@@ -41,6 +41,9 @@ This prints `supported ['1', '9']`. Invalid plan structure raises an exception b
 | --- | --- |
 | `solvergen examples/solvergen/tank.json` | Evaluate a trusted [plan](plans.md). |
 | `solvergen agent --schema` | Print [request and response schemas](agents.md). |
+| `solvergen agent < examples/solvergen/changes.json` | Apply [I Ching and BaZi](symbolic.md) to a queue model. |
+| `solvergen texts install` | Download and verify the three pinned sources for local reading. |
+| `solvergen texts find "overreaching dragon" --work iching` | Search installed texts for a phrase. |
 | `solvergen phenomena heat --check` | Run an example and replay [model checks](phenomena.md). |
 | `solvergen equations information/entropy --example` | Calculate entropy from the packaged [equation](equations.md). |
 | `solvergen units N` | Inspect the QUDT dimensions of a newton. |

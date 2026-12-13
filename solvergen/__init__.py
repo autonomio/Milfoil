@@ -6,7 +6,7 @@ from formalgen.phenomena import predict, report
 from formalgen.solver_evidence import Claim, Evidence, QUESTIONS, STATUSES
 from formalgen.solvergen import Stage, evaluate, evaluate_plan
 
-__version__ = "0.1.0.dev1"
+__version__ = "0.1.0.dev2"
 
 __all__ = [
     "Claim", "Evidence", "QUESTIONS", "STATUSES", "Stage", "check_equation",

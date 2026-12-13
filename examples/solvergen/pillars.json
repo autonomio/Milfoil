@@ -1,0 +1,6 @@
+{
+  "version": "solvergen/v1",
+  "operation": "symbolic",
+  "subject": "Which relationships change when the period is added?",
+  "bazi": {"year": "己卯", "month": "丙子", "day": "戊午", "hour": "戊午", "period": "甲子"}
+}

@@ -14,6 +14,7 @@ Start with the [tank example](quickstart.md). It takes a single prediction throu
 
 ## Work with models and observations
 
+- [I Ching and BaZi](symbolic.md) shows how to derive testable questions from changing conditions and relationships.
 - [Phenomena](phenomena.md) covers the 56 families, prediction inputs, combining models, reference checks and transfers.
 - [Equations](equations.md) covers exact ranges, dimensions, thermophysical properties and information theory.
 - [Investigation](investigation.md) covers experiment selection, adaptive routing, validation and the cost of information.
