@@ -56,14 +56,24 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(all(c["passed"] for c in result["reference_checks"]))
         self.assertEqual(document, example("agent"))
 
-    def test_equation_and_investigation(self):
+    def test_equation_cli_and_agent_agree_with_and_without_a_check_file(self):
+        ref = "modelica-standard-library/thermal-conductor-heat-flow"
+        fixture = EXAMPLES.parent / "equations/modelica-heat-flow.json"
+        for args, fields in [([], {}), (["--check", str(fixture)], {"check": json.loads(fixture.read_text())})]:
+            with self.subTest(args=args), redirect_stdout(io.StringIO()) as output:
+                main(["equations", ref, "--dimensions", *args])
+                actual = json.loads(output.getvalue())
+                result = agent.run(request("equation", reference=ref, dimensions=True, **fields))["result"]
+                self.assertEqual(actual, result)
+                self.assertEqual(actual["dimensions"]["status"], "supported")
+                if args:
+                    self.assertEqual(actual["checks"][0]["details"]["enclosure"], ["20", "50"])
+                else:
+                    self.assertNotIn("checks", actual)
+
+    def test_information_example_and_investigation(self):
         entropy = agent.run(request("equation", reference="information/entropy", example=True))
         self.assertEqual(entropy["result"]["calculation"], {"unit": "bits", "value": 1.0})
-        ref = "modelica-standard-library/thermal-conductor-heat-flow"
-        bounds = json.loads((EXAMPLES.parent / "equations/modelica-heat-flow.json").read_text())
-        result = agent.run(request("equation", reference=ref, check=bounds, dimensions=True))["result"]
-        self.assertEqual(result["checks"][0]["details"]["enclosure"], ["20", "50"])
-        self.assertEqual(result["dimensions"]["status"], "supported")
         plan = example("investigation")
         design = agent.run(request("investigate", **plan))
         self.assertEqual(design["result"]["ranking"][0]["test"], "short")

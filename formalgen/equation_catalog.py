@@ -204,9 +204,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.equation:
-            check = json.loads(args.check.read_text(encoding="utf-8")) if args.check else None
-            if args.check and check is None:
-                raise ValueError("Supply a check object")
+            check = None
+            if args.check is not None:
+                check = json.loads(args.check.read_text(encoding="utf-8"))
+                if check is None:
+                    raise ValueError("Supply a check object")
             result = equation(args.equation, check=check, example=args.example, dimensions=args.dimensions)
         elif args.check or args.dimensions or args.example:
             raise ValueError("Select an equation to run a check")
