@@ -1,4 +1,4 @@
 interface:
   display_name: "SolverGen"
-  short_description: "Check scientific claims and inspect solver evidence"
+  short_description: "Check claims or explore change with I Ching and BaZi"
   default_prompt: "Use $solvergen to test this claim and report assumptions, evidence and limits."

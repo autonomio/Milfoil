@@ -19,6 +19,7 @@ Use [Python or the command line](docs/reference.md) for individual calculations,
 - **Predict** with [56 executable models](docs/phenomena.md), from diffusion and feedback to queues and learning. Each specifies its units, domain and limits of transfer.
 - **Check equations** against input ranges and [trace them to their sources](docs/equations.md). Inspect dimensions, numerical examples and symbolic deductions.
 - **Test claims** with Lean, Z3, exact intervals, Shannon inequalities, SciPy, CalculiX, PyMC and CoolProp. Keep proofs, simulations and measured observations distinct.
+- **Generate hypotheses** with [I Ching and BaZi](docs/symbolic.md). Map a change and its relationships, consult the source passages and design a test against a rival explanation.
 - **Choose the next observation** by comparing [expected information per unit cost](docs/investigation.md).
 - **Build from papers** with a [research workflow](docs/research.md) for composing, verifying and testing mathematical models.
 

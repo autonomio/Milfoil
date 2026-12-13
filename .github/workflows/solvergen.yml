@@ -33,6 +33,7 @@ jobs:
           solvergen --install-skill
           test -f "$CODEX_HOME/skills/solvergen/agents/openai.yaml"
           solvergen agent --schema > schema.json
+          python -m solvergen agent < "$GITHUB_WORKSPACE/examples/solvergen/changes.json" > changes.json
           python -m solvergen agent < "$GITHUB_WORKSPACE/examples/solvergen/agent.json" > agent.json
           python - <<'PY'
           import json
@@ -41,6 +42,8 @@ jobs:
           import solvergen
           assert version("solvergen") == solvergen.__version__
           assert set(json.loads(Path("schema.json").read_text())) == {"request", "response"}
+          reading = json.loads(Path("changes.json").read_text())["result"]
+          assert reading["iching"]["moving"] == [2, 4] and reading["bazi"]["selected_tests"]
           response = json.loads(Path("agent.json").read_text())
           assert response["ok"] and response["result"]["prediction"]["outputs"]["volume"] == 16
           PY

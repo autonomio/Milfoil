@@ -1,6 +1,6 @@
 ---
 name: solvergen
-description: Use SolverGen directly to check scientific claims, calculate equations, run phenomenon models or compare proposed observations. Use for explicit SolverGen requests and evidence checks that fit its models. Keeps chat memory off.
+description: Use SolverGen directly to check scientific claims, calculate equations, run phenomenon models or compare proposed observations. Apply I Ching or BaZi to generate testable hypotheses about change and relationships. Use for explicit SolverGen requests and evidence checks that fit its models. Keeps chat memory off.
 ---
 
 # SolverGen
@@ -19,3 +19,16 @@ echo '{"version":"solvergen/v1","operation":"catalog"}' | solvergen agent
 - **Next observation.** Use `investigate` with justified prior probabilities, conditional likelihoods and comparable costs. Report expected bits per cost and any conflict.
 
 `ok` means a request ran. Inspect every evidence status and any counterexample, skipped prerequisite or missing dependency. Report the result with units, assumptions, limits and a reproducible input. Distinguish a mathematical bound, a simulation, a reference check and measured data.
+
+## I Ching and BaZi
+
+Use `operation: "symbolic"` for questions about change or relationships. State a focal activity in `subject`. These readings generate hypotheses only.
+
+- For I Ching use `"iching":{"hexagram":63,"moving":[2,4]}` or six bottom-up `lines` (6–9). For a real comparison, fix six meaningful bottom-up `positions` before inspecting the result. Each needs a unique `name` and boolean `before` and `after`. For a model threshold use `model`, `output`, `at_least` and complete input objects in place of the two booleans. Explain the order and test sensitivity. Never fill gaps just to make six.
+- For BaZi use normalized `year`, `month`, `day`, `hour` pairs with optional `period`, or describe the focal activity's peers, outputs, controlled assets, constraints and supports. Omit uncertain polarity. Example for a service desk
+
+```sh
+echo '{"version":"solvergen/v1","operation":"symbolic","subject":"Service desk","bazi":{"factors":[{"name":"exception reports","role":"output"},{"name":"backlog","role":"constraint"}]}}' | solvergen agent
+```
+
+Combine both objects in one request. A factor with `"when":"indicator"` follows the identically named position. Inspect `priority` and use `selected_tests` as zero-based indices into `bazi.tests`. With installed texts, set top-level `"excerpts":true` for the edition's passages. Use `solvergen texts find "phrase" --work iching` or `--work sanming` for context. Cite the passage separately from your mapping. Choose one proposed mechanism, a rival and a measurement that would discriminate. Check independently before drawing conclusions. Do not infer personal outcomes.

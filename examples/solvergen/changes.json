@@ -1,0 +1,23 @@
+{
+  "version": "solvergen/v1",
+  "operation": "symbolic",
+  "subject": "Will the order desk still meet delivery promises under higher load?",
+  "iching": {
+    "positions": [
+      {"name": "incoming orders", "before": true, "after": true},
+      {"name": "queue pressure", "model": "congestion", "output": "mean_wait_s", "at_least": 3,
+       "before": {"arrival_rate": 0.6, "service_rate": 1}, "after": {"arrival_rate": 0.8, "service_rate": 1}},
+      {"name": "staff coverage", "before": true, "after": true},
+      {"name": "exception reports", "before": false, "after": true},
+      {"name": "supervisor available", "before": true, "after": true},
+      {"name": "missed deliveries", "before": false, "after": false}
+    ]
+  },
+  "bazi": {
+    "factors": [
+      {"name": "staff coverage", "role": "support", "when": "indicator"},
+      {"name": "exception reports", "role": "output", "when": "indicator"},
+      {"name": "queue pressure", "role": "constraint", "when": "indicator"}
+    ]
+  }
+}
