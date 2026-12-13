@@ -6,7 +6,7 @@ import json
 from threading import Thread
 import unittest
 
-from milfoil import agent
+from milfoil import agent, fork, run_experiment
 from milfoil.manifest import template
 from milfoil.workbench import API, Conflict, FAMILIES, Workbench, experiments, serve
 
@@ -42,6 +42,20 @@ class SheetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "integrity"):
                 Workbench(bad)
         self.assertIs(bench.state, new)
+
+    def test_setup_edits_preserve_measurement_basis(self):
+        heat = experiments()["Heat transfer"]
+        heat["fixed"]["bath_K"] = 300.0
+        receipt = run_experiment(heat)
+        child = fork(receipt, observation={"test": receipt["result"]["design"]["next_test"], "value": 25})
+        bench = Workbench(child)
+        updated = bench.update(dict(revision=bench.state["revision"], question="How much heat escapes?",
+                                    targets={"outflow_W": {"min": 20}}))
+        self.assertEqual(updated["receipt"]["plan"]["measurement_basis"], child["design"]["basis"])
+        self.assertIsInstance(updated["receipt"]["plan"]["manifest"]["fixed"]["bath_K"], float)
+        with self.assertRaisesRegex(ValueError, "measurement basis"):
+            bench.update(dict(revision=updated["revision"], controls={"time_s": [3, 10, 20]}))
+        self.assertIs(bench.state, updated)
 
     def test_bad_changes_do_not_replace_the_current_run(self):
         bench = Workbench()
@@ -100,6 +114,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(set(self.request(API + "/catalog")["lenses"]), set(FAMILIES))
         initial = self.request()
         revision = initial["revision"]
+        self.assertEqual(self.request(API + "/manifest"), initial["receipt"]["plan"]["manifest"])
         self.assertFalse(initial["view"]["left"] or initial["view"]["right"])
         self.request(status=304, **{"If-None-Match": f'"{revision}"'})
         edited = self.request(body=dict(revision=revision, request="Try less damping"))

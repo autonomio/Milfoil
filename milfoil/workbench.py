@@ -83,6 +83,9 @@ class Change(Record):
     view: dict = {}
     scene: Scene | None = None
     fixed: dict[str, int | float] = {}
+    controls: dict = {}
+    question: str | None = None
+    targets: dict | None = None
     request: str | None = Field(default=None, max_length=2000)
     replay: bool = False
 
@@ -197,18 +200,27 @@ class Workbench:
                 raise Conflict("The sheet changed. Read the current revision and retry.")
             pending = old.get("request", "") if change.request is None else change.request
             doc = change.document
-            if sum([doc is not None, change.lens is not None, change.replay,
-                    bool(change.fixed)]) > 1:
+            edit = bool(change.fixed or change.controls) or change.question is not None or change.targets is not None
+            if sum([doc is not None, change.lens is not None, change.replay, edit]) > 1:
                 raise ValueError("Use one experiment source per update")
             if change.lens is not None:
                 doc = template(change.lens)
             if change.replay:
                 doc = old["receipt"]
-            if change.fixed:
+            if edit:
+                # Preserve the exact measurement basis, including integer vs float
+                # and the original rational grid spelling, for every unedited field.
                 source = old["receipt"]["plan"]["manifest"]
-                if change.fixed.keys() - source["fixed"].keys():
-                    raise ValueError("Only existing fixed inputs can be edited in place")
-                doc = source | {"fixed": source["fixed"] | change.fixed}
+                doc = source.copy()
+                for key in ("fixed", "controls"):
+                    patch = getattr(change, key)
+                    if patch.keys() - source[key].keys():
+                        raise ValueError(f"Only existing {key} can be edited in place")
+                    doc[key] = source[key] | patch
+                if change.question is not None:
+                    doc["question"] = change.question
+                if change.targets is not None:
+                    doc["targets"] = change.targets
             view, scene = old["view"], Scene.model_validate(old["scene"])
             if doc is not None:
                 sheet = doc.get("version") == SHEET
@@ -227,6 +239,8 @@ class Workbench:
                     raise ValueError("Expected an experiment document")
                 action = "replay" if doc.get("version") == RECEIPT else "run"
                 receipt = dispatch(action, doc, limit=100_000)
+                if change.controls and view["index"] >= len(receipt["result"]["rows"]):
+                    view = view | dict(index=0)
                 if not sheet and (change.document is not None or change.lens is not None):
                     cases = list(receipt["result"]["surfaces"])
                     case = cases[len(cases)//2]
@@ -265,7 +279,10 @@ class Handler(BaseHTTPRequestHandler):
         if revision:
             self.send_header("ETag", f'"{revision}"')
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The tab closed while a refresh was in flight.
 
     def local(self):
         host = self.headers.get("Host")
@@ -284,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(state, revision=state["revision"])
         if self.path == API + "/export":
             return self.send(self.server.workbench.export())
+        if self.path == API + "/manifest":
+            state = self.server.workbench.state
+            return self.send(json.dumps(state["receipt"]["plan"]["manifest"], indent=2).encode(),
+                             revision=state["revision"])
         if self.path == API + "/catalog":
             lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
                       for k, v in FAMILIES.items()}

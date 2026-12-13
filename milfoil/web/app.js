@@ -54,6 +54,7 @@ async function change(data,revision=sheet.revision) {
   $("connection").textContent="Updating";
   try {
     // Preserve numeric spelling in uploaded, hashed Python receipts.
+    if(typeof data==="string") JSON.parse(data); // Verify exactly one JSON document.
     const body=typeof data==="string" ? '{"revision":'+JSON.stringify(revision)+',"document":'+data+'}' :
       JSON.stringify({...data,revision});
     const response=await fetch(api,{method:"POST",headers:{"Content-Type":"application/json"},body});
@@ -131,7 +132,7 @@ function setup(plan) {
   $("edit-question").value=doc.question;
   for(const id of ["quick","inputs","controls","targets"]) $(id).replaceChildren();
   function field(parent,title,value,attrs) {
-    return add(add($(parent),"label",title),"input",undefined,{value,...attrs});
+    return add(add($(parent),"label",title),"input",undefined,{...attrs,defaultValue:value});
   }
   Object.entries(doc.fixed).forEach(([key,v],i)=>{
     const title=name(key)+" · "+plan.inputs[key];
@@ -172,22 +173,27 @@ function setup(plan) {
 }
 $("form").onsubmit=event=>{
   event.preventDefault();
-  const doc=structuredClone(sheet.receipt.plan.manifest);
-  doc.question=$("edit-question").value;
-  try {
-    for(const field of all("#inputs input")) doc.fixed[field.name]=field.valueAsNumber;
-    for(const field of all("#controls input")) {
-      const part=field.dataset.part;
-      if(part) doc.controls[field.name][part]=part==="count"?Number(field.value):field.value.trim();
-      else doc.controls[field.name]=field.value.split(",").map(value=>value.trim());
-    }
-    doc.targets={};
+  const doc=sheet.receipt.plan.manifest;
+  const patch={question:$("edit-question").value, fixed:{}, controls:{}};
+  const changed=field=>field.value!==field.defaultValue;
+  for(const field of all("#inputs input")) {
+    if(changed(field)) patch.fixed[field.name]=field.valueAsNumber;
+  }
+  for(const field of all("#controls input")) {
+    if(!changed(field)) continue;
+    const {name:key,value,dataset:{part}}=field;
+    if(part) {
+      const grid=patch.controls[key]??={...doc.controls[key]};
+      grid[part]=part==="count"?Number(value):value.trim();
+    } else patch.controls[key]=value.split(",").map(s=>s.trim());
+  }
+  if([...all("#targets input")].some(changed)) {
+    patch.targets={};
     for(const field of all("#targets input")) {
-      if(field.value!=="") (doc.targets[field.name]??={})[field.dataset.side]=field.valueAsNumber;
+      if(field.value!=="") (patch.targets[field.name]??={})[field.dataset.side]=field.valueAsNumber;
     }
-    const v=sheet.view;
-    change({document:doc,view:{display:v.display,case:v.case}});
-  } catch(error) { report(error); }
+  }
+  change(patch);
 };
 function table(plan,result,view) {
   const parent=$("data");
@@ -343,18 +349,23 @@ $("file").onchange=async()=>{
 const dialog=document.querySelector("dialog");
 dialog.querySelector("button").onclick=()=>dialog.close();
 dialog.onclose=()=>{ editing=null; };
-for(const key of ["manifest","scene"]) $(key).onclick=()=>{
-  editing={key,revision:sheet.revision};
-  $("source-name").textContent=key==="manifest"?"Experiment manifest":"Drawing and narrative";
-  $("editor").value=JSON.stringify(key==="manifest"?sheet.receipt.plan.manifest:sheet.scene,null,2);
-  $("editor-error").textContent="";
-  dialog.showModal();
+for(const key of ["manifest","scene"]) $(key).onclick=async()=>{
+  try {
+    const revision=sheet.revision;
+    const source=key==="manifest" ? await fetch(api+"/manifest") : null;
+    if(source && source.headers.get("ETag")!=='"'+revision+'"') throw new Error("Sheet changed. Open the editor again.");
+    $("editor").value=source ? await source.text() : JSON.stringify(sheet.scene,null,2);
+    editing={key,revision};
+    $("source-name").textContent=key==="manifest"?"Experiment manifest":"Drawing and narrative";
+    $("editor-error").textContent="";
+    dialog.showModal();
+  } catch(error) { report(error); }
 };
 $("source").onsubmit=async event=>{
   event.preventDefault();
   try {
-    const data=JSON.parse($("editor").value);
-    if(await change(editing.key==="manifest"?{document:data}:{scene:data},editing.revision)) dialog.close();
+    const data=$("editor").value;
+    if(await change(editing.key==="manifest"?data:{scene:JSON.parse(data)},editing.revision)) dialog.close();
   } catch(error) { report(error); }
 };
 document.addEventListener("keydown",event=>{
