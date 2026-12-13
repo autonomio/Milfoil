@@ -1,0 +1,148 @@
+"""Exercise the private GitHub transport exclusively against synthetic API responses."""
+
+from base64 import b64decode, b64encode
+from contextlib import closing
+import json
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from milfoil import repository
+from milfoil.artifacts import build_folder
+from milfoil.inquiry import Inquiry
+from milfoil.portable import pack
+
+
+NAME = "research/desk"
+REPO = dict(full_name=NAME, private=True, visibility="private", id=17,
+            permissions=dict(push=True), default_branch="main")
+TIP, BASE, TREE, COMMIT = (c * 40 for c in "abcd")
+
+
+class RepositoryTests(unittest.TestCase):
+    def setUp(self):
+        desk = Inquiry()
+        self.enterContext(closing(desk.db))
+        desk.update(dict(revision=desk.revision, action="turn", text="A private question"))
+        self.key = desk.book["id"]
+        self.prefix = f"threads/{self.key}/"
+        self.waiting = build_folder(pack(desk.book, desk.layout))
+        answer = dict(title="Example", insight="Inspect the file", question="Next?", choices=["Go"],
+                      proposal=desk.book["design"], context="Context",
+                      elements=[dict(kind="text", title="Program", text="~~~python\nprint('ä')\n~~~")])
+        desk.update(dict(revision=desk.revision, action="respond", reply=dict(checks=[], answer=answer)))
+        self.saved = build_folder(pack(desk.book, desk.layout))
+        desk.update(dict(revision=desk.revision, action="turn", text="Continue"))
+        self.longer = build_folder(pack(desk.book, desk.layout))
+        self.repos = [REPO, REPO, REPO, REPO]
+        self.remote, self.writes = {}, []
+        self.tree_sha = TREE
+        self.enterContext(patch.object(repository.subprocess, "run", side_effect=self.request))
+
+    def request(self, args, *, input, stdout, stderr, timeout, check):
+        self.assertEqual(args[:5], ["gh", "api", "--hostname", "github.com", "--method"])
+        self.assertEqual(stderr, subprocess.DEVNULL)
+        method, path = args[5:7]
+        if method != "GET":
+            self.assertEqual(args[7:], ["--input", "-"])
+            body = json.loads(input)
+            self.writes.append((method, path, body))
+        if path == "repos/" + NAME:
+            response = self.repos.pop(0)
+        else:
+            self.assertTrue(path.startswith("repositories/17/"))
+            route = path.removeprefix("repositories/17/")
+            if route == "branches/main":
+                response = dict(commit=dict(sha=TIP, commit=dict(tree=dict(sha=BASE))))
+            elif route == f"git/trees/{BASE}?recursive=1":
+                rows = [dict(path=self.prefix + key, type="blob", mode="100644", sha=repository._blob_id(data))
+                        for key, data in self.remote.items()]
+                response = dict(tree=rows, truncated=False)
+            elif route.startswith("git/blobs/"):
+                response = dict(encoding="base64", content=b64encode(self.remote["inquiry.milfoil"]).decode())
+            elif route == "git/blobs":
+                response = dict(sha=repository._blob_id(b64decode(body["content"])))
+            elif route == "git/trees":
+                response = dict(sha=self.tree_sha)
+            elif route == "git/commits":
+                response = dict(sha=COMMIT)
+            elif route == "git/refs/heads/main":
+                response = dict(object=dict(sha=COMMIT))
+            else:
+                self.fail(route)
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(response).encode())
+
+    def publish(self, files=None):
+        return repository.publish(NAME, 17, {self.key: files or self.saved})
+
+    def test_atomically_extends_pending_turn_and_preserves_unrelated_files(self):
+        self.remote = self.waiting | {"notes.txt": b"Mine"}
+        self.assertEqual(self.publish(), COMMIT)
+        tree, commit, ref = self.writes
+        self.assertEqual(tree[2]["base_tree"], BASE)
+        changed = {item["path"]: item["content"].encode() for item in tree[2]["tree"]}
+        self.assertEqual(changed, {self.prefix + path: data for path, data in self.saved.items()
+                                   if data != self.remote.get(path)})
+        self.assertIn(b"print('\xc3\xa4')\n", changed.values())
+        self.assertEqual(commit[2]["parents"], [TIP])
+        self.assertEqual(commit[2]["tree"], TREE)
+        self.assertEqual(ref, ("PATCH", "repositories/17/git/refs/heads/main", dict(sha=COMMIT, force=False)))
+
+    def test_no_op_never_creates_a_commit(self):
+        self.remote = self.saved
+        self.assertEqual(self.publish(), TIP)
+        self.assertFalse(self.writes)
+        self.remote = {}
+        self.tree_sha = BASE
+        self.assertEqual(self.publish(), TIP)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_rejects_replaced_or_public_repository_before_write_and_before_ref_update(self):
+        for changed in [dict(id=18), dict(visibility="internal"), dict(private=False), dict(permissions={}),
+                        dict(full_name="another/desk"), dict(archived=True)]:
+            for ordinal in range(3):
+                with self.subTest(change=changed, ordinal=ordinal):
+                    self.repos = [REPO] * ordinal + [REPO | changed]
+                    self.writes = []
+                    with self.assertRaises(RuntimeError):
+                        self.publish()
+                    self.assertEqual(len(self.writes), 2 if ordinal == 2 else 0)
+
+    def test_older_divergent_or_corrupt_history_never_overwrites_github(self):
+        for remote, local in [(self.longer, self.saved), (self.saved, self.waiting),
+                              (self.saved | {"inquiry.milfoil": b"broken"}, self.saved),
+                              (self.waiting | {"README.md": b"Preserve me"}, self.longer)]:
+            self.remote = remote
+            with self.assertRaises(RuntimeError):
+                self.publish(local)
+            self.assertFalse(self.writes)
+
+    def test_large_files_use_verified_blobs(self):
+        payload = b"X" * (7 * 1024**2)
+        self.assertEqual(self.publish(self.saved | {"turns/0001/files/large.txt": payload}), COMMIT)
+        (method, url, body), tree, _, _ = self.writes
+        self.assertEqual((method, url), ("POST", "repositories/17/git/blobs"))
+        self.assertEqual(b64decode(body["content"]), payload)
+        entry = tree[2]["tree"][-1]
+        self.assertEqual(entry["sha"], repository._blob_id(payload))
+        self.assertNotIn("content", entry)
+
+    def test_bad_blob_or_cli_failure_stops_without_a_ref_change(self):
+        with patch.object(repository, "_api", return_value={"sha": "0" * 40}) as api:
+            with self.assertRaisesRegex(RuntimeError, "intact"):
+                repository._tree("repositories/17", BASE, [dict(content=b"x" * (7 * 1024**2))], lambda: None)
+            api.assert_called_once()
+        with patch.object(repository.subprocess, "run", side_effect=OSError("sensitive output")):
+            with self.assertRaises(RuntimeError) as caught:
+                self.publish()
+            self.assertNotIn("sensitive", str(caught.exception))
+        self.assertFalse(self.writes)
+
+    def test_invalid_destinations_and_paths_never_write(self):
+        for name in ("https://github.com/x/y", "x/y/..", "x/foo?bar", "org/name#ref"):
+            with self.assertRaises(RuntimeError):
+                repository.resolve(name)
+        self.assertEqual(repository.resolve(NAME), 17)
+        with self.assertRaises(RuntimeError):
+            self.publish(self.saved | {"../../.github/workflows/test.yml": b"blocked"})
+        self.assertFalse(self.writes)

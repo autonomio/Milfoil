@@ -15,6 +15,7 @@ const icons = {
   left:"M3 4h18v16H3zM9 4v16", right:"M3 4h18v16H3zM15 4v16", bar:"M3 4h18v16H3zM3 15h18",
   folder:"M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8z",
   fork:"M6 4v13m0-4c0-6 12 0 12-7M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M14 7l4-4 4 4",
+  repo:"M5 18V6a3 3 0 0 1 3-3h11v18H8a3 3 0 0 1 0-6h11M10 3v6l2-1 2 1V3",
   download:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6",
   lens:"M17 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0M19 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0",
@@ -76,8 +77,9 @@ async function send(action, data={}) {
   writing=true;
   notice("");
   try {
-    const res=await fetch(api,{method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({revision:state.revision,action,...data})});
+    const sync=action==="sync";
+    const res=await fetch(sync?api+"/sync":api,{method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({revision:state.revision,action:sync?undefined:action,...data})});
     const result=await res.json();
     if (!res.ok) throw new Error(result.error);
     if (action==="turn") {
@@ -99,7 +101,10 @@ for (const el of document.querySelectorAll("[data-icon]")) {
 $("setup").append(icon("right"));
 $("setup").title="Research setup";
 $("current").onclick=()=>show(null);
-$("path").onclick=()=>view({page:"path",focus:null});
+$("path").onclick=()=>{
+  const {origin,turns}=state.thread;
+  view({page:"path",focus:state.layout.focus??forkStart(origin,turns.length)});
+};
 $("new").onclick=()=>send("new");
 $("theme").onclick=()=>view({theme:state.layout.theme==="dark"?"light":"dark"});
 $("status").onclick=()=>view({status:!state.layout.status});
@@ -109,6 +114,7 @@ $("close-left").onclick=()=>view({left:false});
 $("close-right").onclick=()=>view({right:false});
 $("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
 $("retry").onclick=()=>send("retry");
+$("retry-sync").onclick=()=>send("sync");
 const lensTip=add(document.body,"div","lens-tip");
 lensTip.role="tooltip";
 lensTip.hidden=true;
@@ -165,6 +171,13 @@ for(const b of document.querySelectorAll("[data-setup]")) b.onclick=()=>setup(b.
 for(const b of document.querySelectorAll("[data-section]")) b.onclick=()=>setup(b.dataset.section);
 
 // Keep the original bytes intact. Parsing files in JavaScript can round saved numbers.
+function downloadBlob(name,blob) {
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(blob);
+  link.download=name;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
 $("download").onclick=async ev=>{
   ev.preventDefault();
   notice("");
@@ -172,11 +185,7 @@ $("download").onclick=async ev=>{
   try {
     const response=await fetch(href);
     if (!response.ok) throw new Error((await response.json()).error);
-    const link=document.createElement("a");
-    link.href=URL.createObjectURL(await response.blob());
-    link.download=download;
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    downloadBlob(download,await response.blob());
   } catch (error) { notice(error.message); }
 };
 
@@ -249,16 +258,37 @@ function originLabel(origin) {
   return origin.kind==="fork" ? "Fork from turn "+origin.turn : "Imported";
 }
 
+const isFork=entry=>entry.origin?.kind==="fork";
+const threadName=entry=>isFork(entry) ? entry.first_step||"Awaiting first step" : entry.title;
+const forkStart=(origin,count)=>origin?.kind==="fork"?Math.min(origin.turn,count-1):null;
+const openPath=(entry,focus=forkStart(entry.origin,entry.turns))=>send("open",{thread:entry.id,layout:{page:"path",focus}});
+
 function library() {
-  const root=$("questions");
+  const root=$("questions"), query=$("find").value.trim().toLowerCase();
   root.replaceChildren();
-  for(const entry of state.library) {
-    if (!entry.title.toLowerCase().includes($("find").value.toLowerCase())) continue;
-    const b=button(root,entry.title,()=>send("open",{thread:entry.id}));
-    add(b,"small","",originLabel(entry.origin)+" · "+plural(entry.turns,"turn"));
+  const ids=new Set(state.library.map(item=>item.id)), children=new Map();
+  for (const entry of state.library) {
+    const id=isFork(entry)&&ids.has(entry.origin.thread) ? entry.origin.thread : null;
+    if (!children.has(id)) children.set(id,[]);
+    children.get(id).push(entry);
+  }
+  function branch(parent,entry,matched=false) {
+    const group=add(parent,"div","branch"), name=threadName(entry);
+    const b=button(group,"",()=>state.layout.page==="path"?openPath(entry):send("open",{thread:entry.id}));
+    add(b,"span","",name);
+    b.title=name;
+    const forks=children.get(entry.id);
+    const kind=forks&&!entry.origin ? "Main thread" : originLabel(entry.origin);
+    const meta=add(b,"small","",kind+" · "+plural(entry.turns,"turn"));
+    if (isFork(entry)) meta.prepend(icon("fork"));
     b.ariaPressed=entry.id===state.thread.id;
     b.disabled=pending();
+    matched=matched||name.toLowerCase().includes(query);
+    for (const child of forks||[]) branch(group,child,matched);
+    // Keep the ancestry visible when only a descendant matches the search.
+    if (!matched && group.childElementCount===1) group.remove();
   }
+  for (const entry of children.get(null)||[]) branch(root,entry);
   if (!root.childElementCount) add(root,"p","muted",state.library.length ? "No matches" : "Your first question will appear here.");
 }
 $("find").oninput=library;
@@ -361,6 +391,22 @@ function details(parent, name) {
   add(node,"summary","",name);
   return node;
 }
+function files(parent,answer,index) {
+  const items=answer.files?.length?answer.files:state.artifacts?.[index];
+  if (!items?.length) return;
+  const block=add(parent,"section","files");
+  label(block,plural(items.length,"file"));
+  for (const {path,content} of items) {
+    const row=add(block,"div","file");
+    const preview=details(row,path);
+    preview.ontoggle=()=>{
+      if (preview.open && !preview.querySelector("pre")) add(preview,"pre","",content);
+    };
+    const save=button(row,"",()=>downloadBlob(path.split("/").pop(),new Blob([content],{type:"text/plain;charset=utf-8"})));
+    save.ariaLabel=save.title="Download "+path;
+    save.append(icon("download"));
+  }
+}
 function evidence(parent, checks) {
   if (!checks.length) return;
   const block=add(parent,"section","evidence");
@@ -379,6 +425,14 @@ function evidence(parent, checks) {
     add(proof,"pre","",JSON.stringify({request,response},null,2));
   }
 }
+function forkButton(parent,index) {
+  const fork=button(parent,"Fork here",()=>send("fork",index==null?{}:{layout:{focus:index}}),"link fork");
+  const number=(index??state.layout.focus??state.thread.turns.length-1)+1;
+  fork.title="Continue in a separate inquiry from turn "+number;
+  fork.prepend(icon("fork"));
+  fork.disabled=pending();
+  return fork;
+}
 function canvas(parent,turn,index) {
   const {thread,layout,drawings}=state, answer=turn.answer;
   const past=layout.focus!==null;
@@ -389,13 +443,10 @@ function canvas(parent,turn,index) {
   label(top,"Turn "+(index+1));
   if(past) button(top,"Return to latest",()=>show(null),"link").append(icon("arrow"));
   else button(top,"View thread",()=>$("path").click(),"link").append(icon("path"));
-  const fork=button(top,"Fork here",()=>send("fork"),"link");
-  fork.id="fork";
-  fork.title="Continue in a separate inquiry from turn "+(index+1);
-  fork.prepend(icon("fork"));
-  fork.disabled=pending();
+  forkButton(top).id="fork";
   add(intro,"h1","",answer.title);
   add(intro,"p","insight",answer.insight);
+  files(parent,answer,index);
   const elements=add(parent,"div","elements");
   answer.elements.forEach((item,i)=>{
     if (item.kind==="text") {
@@ -439,10 +490,22 @@ function canvas(parent,turn,index) {
   }
 }
 
-// Each turn is a point on one continuous path. The smaller branches preserve
-// the directions offered, with the chosen route joined to the following turn.
+function forkLink(step,entry,text,focus) {
+  const link=button(step,"",()=>openPath(entry,focus),"fork-link"), name=threadName(entry);
+  link.append(icon("fork"));
+  const info=add(link,"span");
+  add(info,"small","",text);
+  add(info,"span","",name);
+  link.title=name;
+  link.append(icon("arrow"));
+  link.disabled=pending();
+}
+
+// Linked threads stay separate. Each branch points at its first new turn.
 function thread(parent) {
-  const turns=state.thread.turns;
+  const {thread:book,library}=state, {origin,turns}=book;
+  const source=isFork(book)&&library.find(entry=>entry.id===origin.thread);
+  const forks=library.filter(entry=>isFork(entry)&&entry.origin.thread===book.id);
   const heading=add(parent,"div","overline");
   label(heading,plural(turns.length,"turn"));
   const jump=add(heading,"select");
@@ -470,6 +533,10 @@ function thread(parent) {
     const meta=add(step,"div","overline");
     label(meta,"Turn "+(i+1));
     add(meta,"time","",time.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}));
+    if (answer) forkButton(meta,i);
+    if (source && i===forkStart(origin,turns.length)) {
+      forkLink(step,source,"Parent thread · Turn "+origin.turn,origin.turn-1);
+    }
     if(turn.selected) add(step,"div","route",turn.selected).prepend(icon("check"));
     if(turn.inspected) {
       const ref=turn.inspected;
@@ -480,6 +547,7 @@ function thread(parent) {
     if(answer) {
       button(step,answer.title,()=>show(next?i:null),"finding").append(icon("arrow"));
       add(step,"p","",answer.insight);
+      files(step,answer,i);
       if(turn.design.rubric||turn.design.lenses.length||turn.design.solvers.length) {
         const d=details(step,[plural(turn.design.lenses.length,"lens"),plural(turn.design.solvers.length,"solver"),
           plural(turn.checks.length,"check")].join(" · "));
@@ -494,9 +562,43 @@ function thread(parent) {
           row.prepend(icon(chosen?"check":"arrow"));
         }
       }
+      for (const child of forks) {
+        if (child.origin.turn===i+1) {
+          forkLink(step,child,"Open fork · "+plural(child.turns,"turn"));
+        }
+      }
       if(!next) button(step,"Return to canvas",()=>show(null),"link").append(icon("arrow"));
     } else add(step,"p","muted",phaseText[state.thread.phase]);
   });
+}
+
+let repositoryTimer;
+function repositoryStatus(repo) {
+  clearTimeout(repositoryTimer);
+  $("repository").hidden=!repo;
+  if (!repo) return;
+  const link=$("repo-link"), failed=repo.status==="error";
+  const status={synced:"Synced",syncing:"Syncing…",error:"Sync failed"}[repo.status];
+  if (repo.url?.startsWith("https://github.com/")) link.href=repo.url;
+  else link.removeAttribute("href");
+  link.title=[repo.name,status,repo.error].filter(Boolean).join(" · ");
+  $("repo-name").textContent=repo.name;
+  $("repo-status").textContent=status;
+  $("retry-sync").hidden=!failed;
+  $("retry-sync").title=repo.error||"Retry sync";
+  repositoryTimer=setTimeout(refreshRepository,repo.status==="syncing"?3000:15000);
+}
+async function refreshRepository() {
+  const current=state;
+  if (!current?.repository || document.hidden) return;
+  try {
+    const res=await fetch(api+"/repository");
+    if (!res.ok) throw new Error();
+    const repo=await res.json();
+    if (state===current) repositoryStatus(repo);
+  } catch {
+    if (state===current) repositoryTimer=setTimeout(refreshRepository,15000);
+  }
 }
 
 function render(next) {
@@ -514,7 +616,8 @@ function render(next) {
   const surface=$("surface"), page=$("page");
   document.documentElement.dataset.theme=l.theme;
   document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
-  $("title").textContent=empty?"New inquiry":(book.origin?originLabel(book.origin)+" · ":"")+book.title;
+  const active=next.library.find(entry=>entry.id===book.id);
+  $("title").textContent=empty?"New inquiry":(book.origin?originLabel(book.origin)+" · ":"")+threadName(active||book);
   $("title").title=book.title;
   $("current").ariaPressed=!path;
   $("path").ariaPressed=path;
@@ -527,6 +630,7 @@ function render(next) {
   $("meta").hidden=!l.status;
   $("agent").textContent=next.agent;
   $("phase").textContent=phaseText[phase];
+  repositoryStatus(next.repository);
   $("summary").textContent=[plural(book.design.lenses.length,"lens"), plural(book.design.solvers.length,"solver")].join(" · ");
   $("turns").textContent=plural(turns.length,"turn");
   $("open-file").disabled=pending();
@@ -538,7 +642,10 @@ function render(next) {
   $("left").hidden=!l.left;
   $("right").hidden=!l.right;
   if (!l.right) hideLensTip();
-  if (l.left) library();
+  if (l.left) {
+    library();
+    if (!old?.layout.left) $("questions").querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest"});
+  }
   if (l.right) {
     if (!old?.layout.right || changed || !same(old.thread.design,book.design)) design=structuredClone(book.design);
     if (old?.layout.setup!==l.setup || !old.layout.right) $("filter").value="";
@@ -579,6 +686,7 @@ function render(next) {
     if(path) thread(page);
     else if(!starting) canvas(page,turn,index);
     surface.scrollTop=pageChanged||old?.thread.phase!==phase?0:top;
+    if (path && pageChanged && !latest) page.querySelector(".rail").children[index].scrollIntoView({block:"start"});
     if (control && selected!==undefined) {
       page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
     }
@@ -587,5 +695,6 @@ function render(next) {
   document.body.inert=false;
 }
 document.addEventListener("visibilitychange",read);
+document.addEventListener("visibilitychange",refreshRepository);
 setInterval(read,950);
 read();

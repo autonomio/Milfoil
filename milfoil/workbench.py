@@ -16,6 +16,7 @@ from pydantic import Field
 from formalgen.phenomena import FAMILIES
 from formalgen.milfoil import BACKENDS
 from . import __version__
+from .artifacts import build_folder, files_for
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn
@@ -23,6 +24,7 @@ from .manifest import Manifest, Record, VERSION, canonical, digest, read_documen
 
 API = "/api/v1"
 INQUIRY = API + "/inquiry"
+SYNC = INQUIRY + "/sync"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
@@ -292,7 +294,10 @@ def inquiry_view(state):
                 drawings[str(i)] = dict(case=case, index=index, figure=_figure(receipt, view, Scene()))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
-    return state | dict(drawings=drawings)
+    # Derive older code files without changing any turn digest.
+    artifacts = {str(i): files for i, t in enumerate(turns)
+                 if t["answer"] and not t["answer"].get("files") and (files := files_for(t["answer"]))}
+    return state | dict(drawings=drawings, artifacts=artifacts)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -322,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "Local requests only"}, 403)
         if self.path == INQUIRY + "/export":
             return self.send(self.server.inquiry.state()["thread"])
+        if self.path == INQUIRY + "/repository":
+            return self.send(self.server.inquiry.repository())
         path, _, query = self.path.partition("?")
         if path == INQUIRY + "/file":
             from .portable import pack
@@ -369,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send({"error": "Local requests only"}, 403)
-        if self.path not in (API, INQUIRY, *FILE_ACTIONS):
+        if self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
@@ -379,7 +386,17 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= limit * 1024**2:
                 return self.send({"error": f"Expected 1 byte to {limit} MiB"}, 413)
             request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
-            if self.path == INQUIRY + "/import":
+            if self.path == SYNC:
+                desk = self.server.inquiry
+                with desk.lock:
+                    if request != {"revision": desk.revision}:
+                        raise Conflict("Sync requires the current inquiry revision.")
+                    if not desk.mirror:
+                        raise ValueError("This desk has no connected repository.")
+                    desk.mirror.queue()
+                    state = desk.state()
+                state = inquiry_view(state)
+            elif self.path == INQUIRY + "/import":
                 desk = self.server.inquiry
                 revision = desk.revision
                 if self.headers.get("If-Match") != f'"{revision}"':
@@ -407,6 +424,8 @@ class Server(ThreadingHTTPServer):
     def server_close(self):
         super().server_close()
         if hasattr(self, "inquiry"):
+            if self.inquiry.mirror:
+                self.inquiry.mirror.close()
             self.inquiry.db.close()
 
 
@@ -434,13 +453,27 @@ def verify(document, *, replay=False):
     return report
 
 
+def _read_saved(path):
+    if not path.is_dir():
+        return read_document(path)
+    from .portable import unpack
+
+    document = read_document(path / "inquiry.milfoil")
+    if unpack(document)[2]["legacy"]:
+        raise ValueError("Expected a portable Milfoil thread folder")
+    for relative, expected in build_folder(document).items():
+        if (path / relative).read_bytes() != expected:
+            raise ValueError(f"Thread folder integrity check failed for {relative}")
+    return document
+
+
 def verify_main(argv):
     parser = argparse.ArgumentParser(prog="milfoil verify", description="Verify a saved inquiry without importing it.")
-    parser.add_argument("file", type=Path, help="Milfoil inquiry or legacy inquiry JSON")
+    parser.add_argument("file", type=Path, help="Milfoil inquiry, repository thread folder or legacy inquiry JSON")
     parser.add_argument("--replay", action="store_true", help="Rerun the recorded local calculations and compare receipts")
     args = parser.parse_args(argv)
     try:
-        report = verify(read_document(args.file), replay=args.replay)
+        report = verify(_read_saved(args.file), replay=args.replay)
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RecursionError) as error:
         parser.exit(2, f"{parser.prog}: {str(error)[:800]}\n")
     print(json.dumps(report, indent=2))
@@ -453,12 +486,19 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--attached", action="store_true", help="Leave turns for an attached agent instead of Codex")
     parser.add_argument("--database", type=Path, help="Local SQLite inquiry history")
+    sync = parser.add_mutually_exclusive_group()
+    sync.add_argument("--repository", metavar="OWNER/REPO", help="Connect this desk to a private GitHub repository")
+    sync.add_argument("--no-sync", action="store_true", help="Keep this session local even on a connected desk")
     args = parser.parse_args(argv)
     try:
         db = args.database or Path.home() / ".local" / "share" / "milfoil" / f"desk-{args.port}.sqlite"
         db.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
-        with serve(args.port, read_document(args.document) if args.document else None,
+        with serve(args.port, _read_saved(args.document) if args.document else None,
                    database=db, responder=None if args.attached else codex_turn) as server:
+            if not args.no_sync:
+                from .sync import connect
+
+                connect(server.inquiry, db, args.repository)
             print(f"Milfoil · http://127.0.0.1:{server.server_port}/", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:
