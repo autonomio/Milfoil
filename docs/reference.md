@@ -40,7 +40,8 @@ This prints `supported ['1', '9']`. Invalid plan structure raises an exception b
 | Command | Purpose |
 | --- | --- |
 | `milfoil examples/milfoil/tank.json` | Evaluate a trusted [plan](plans.md). |
-| `milfoil workbench [FILE]` | Serve the [shared local canvas](workbench.md) with an optional experiment or saved sheet. |
+| `milfoil workbench [FILE]` | Serve the [shared local canvas](workbench.md) with an optional saved inquiry, experiment or sheet. |
+| `milfoil verify FILE [--replay]` | Check a [portable inquiry](workbench.md#save-reopen-and-branch) offline and optionally compare its calculations. |
 | `milfoil agent --schema` | Print [request and response schemas](agents.md). |
 | `milfoil experiment 19` | Generate a [runnable experiment](experiments.md) for a family by name or number. |
 | `milfoil run examples/experiments/heat.yaml` | Compile, run and record a measurement design. See [the full lifecycle](experiments.md#run-and-replay). |

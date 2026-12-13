@@ -34,7 +34,9 @@
     <button id="library" data-icon="left" aria-label="Inquiries" aria-controls="left"><span>Inquiries</span></button>
     <i></i><div id="title"></div>
     <button id="finish" hidden></button>
-    <a id="download" href="/api/v1/inquiry/export" download="milfoil.json" data-icon="download" aria-label="Export inquiry"></a>
+    <button id="open-file" data-icon="folder" aria-label="Open inquiry file" aria-haspopup="dialog"></button>
+    <input id="file" type="file" accept=".milfoil,.json" hidden>
+    <a id="download" data-icon="download" aria-label="Download inquiry" title="Download .milfoil · Saved turns, setup and canvas" hidden></a>
     <i></i>
     <button id="setup" aria-label="Research setup" aria-controls="right"><span>Setup</span></button>
   </section>
@@ -86,6 +88,23 @@
     </aside>
     <button id="notice" role="alert" hidden></button>
   </div>
+  <dialog id="preview" aria-labelledby="file-heading">
+    <div class="heading">
+      <h2 id="file-heading">Open inquiry file</h2>
+      <button id="cancel-file" data-icon="close" aria-label="Close preview"></button>
+    </div>
+    <div class="list">
+      <p id="file-name"></p>
+      <h3 id="file-title"></h3>
+      <p id="file-info"></p>
+      <div id="verification" role="status"></div>
+      <p id="file-note" hidden></p>
+    </div>
+    <div id="file-actions">
+      <button id="replay-checks" title="Run local checks again without regenerating agent answers" hidden>Recheck calculations</button>
+      <button id="import-file" class="primary" data-icon="plus" hidden>Open as copy</button>
+    </div>
+  </dialog>
   <footer id="meta">
     <span id="agent"></span><i></i><span id="phase" aria-live="polite"></span>
     <span id="summary"></span><span id="turns"></span>
