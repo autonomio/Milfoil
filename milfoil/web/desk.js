@@ -1,3 +1,4 @@
+import {mountSettings} from "./settings.js";
 import {caption, svg} from "./plot.js";
 import {field} from "./field.js";
 import {figure, disposeFigures} from "./figures.js";
@@ -58,27 +59,76 @@ function notice(message) {
   $("notice").hidden=!message;
 }
 $("notice").onclick=()=>notice("");
+let settings, openSettings, user;
+async function request(path, options) {
+  const response=await fetch(path,options);
+  const identity=response.headers.get("X-Milfoil-User");
+  if (user && (response.status===401 || response.status===403 || identity && identity!==user)) {
+    // A previous member's workspace must never survive a sign-in change.
+    location.replace("/");
+    throw new Error("Portal sign-in changed");
+  }
+  user??=identity;
+  return response;
+}
+function applySettings(next) {
+  settings=next;
+  document.documentElement.dataset.motion=next.motion;
+  document.documentElement.dataset.theme=next.theme;
+  if (state) read();
+}
+async function toggleTheme() {
+  const theme=state.layout.theme==="dark"?"light":"dark";
+  if (!settings) return view({theme});
+  try {
+    const response=await request("/api/v1/settings",{method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({revision:settings.revision,action:"save",changes:{theme}})});
+    if (!response.ok) return openSettings("appearance");
+    applySettings(await response.json());
+    openSettings.update(settings);
+  } catch { notice("Could not save your theme."); }
+}
+function canAnswer() {
+  if (!settings || settings.accounts[settings.provider].connected) return true;
+  openSettings(Object.values(settings.accounts).some(a=>a.connected)?"models":"accounts");
+  return false;
+}
 async function read() {
   if (reading || writing || document.hidden) return;
   reading=true;
   const before=state?.revision;
   try {
-    catalog ??= await (await fetch(api+"/catalog")).json();
-    const res=await fetch(api,{headers:before ? {"If-None-Match":'"'+before+'"'} : {}});
+    if (!catalog) {
+      const response=await request(api+"/catalog");
+      if (!response.ok) throw new Error("Cannot open Milfoil");
+      catalog=await response.json();
+    }
+    let first=false;
+    if (catalog.hosted && !settings) {
+      const response=await request("/api/v1/settings");
+      if (!response.ok) throw new Error("Cannot load settings");
+      applySettings(await response.json());
+      openSettings=mountSettings(settings,applySettings);
+      first=true;
+    }
+    const res=await request(api,{headers:before ? {"If-None-Match":'"'+before+'"'} : {}});
     if (res.status===304) return;
-    if (!res.ok) throw new Error("Cannot open the local inquiry");
+    if (!res.ok) throw new Error("Cannot open the inquiry");
     const next=await res.json();
-    if (!writing && state?.revision===before) render(next);
+    if (!writing && state?.revision===before) {
+      render(next);
+      if (first && !next.library.length) canAnswer();
+    }
   } catch (error) { notice(error.message+" · Retrying"); }
   finally { reading=false; }
 }
 async function send(action, data={}) {
-  if (writing || !state) return;
+  if (writing || !state || (action==="turn" || action==="retry") && !canAnswer()) return;
   writing=true;
   notice("");
   try {
     const sync=action==="sync";
-    const res=await fetch(sync?api+"/sync":api,{method:"POST", headers:{"Content-Type":"application/json"},
+    const res=await request(sync?api+"/sync":api,{method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({revision:state.revision,action:sync?undefined:action,...data})});
     const result=await res.json();
     if (!res.ok) throw new Error(result.error);
@@ -106,7 +156,7 @@ $("path").onclick=()=>{
   view({page:"path",focus:state.layout.focus??forkStart(origin,turns.length)});
 };
 $("new").onclick=()=>send("new");
-$("theme").onclick=()=>view({theme:state.layout.theme==="dark"?"light":"dark"});
+$("theme").onclick=toggleTheme;
 $("status").onclick=()=>view({status:!state.layout.status});
 $("library").onclick=()=>view({left:!state.layout.left,right:false});
 $("setup").onclick=()=>view({right:!state.layout.right,left:false});
@@ -183,7 +233,7 @@ $("download").onclick=async ev=>{
   notice("");
   const {href,download}=ev.currentTarget;
   try {
-    const response=await fetch(href);
+    const response=await request(href);
     if (!response.ok) throw new Error((await response.json()).error);
     downloadBlob(download,await response.blob());
   } catch (error) { notice(error.message); }
@@ -221,10 +271,10 @@ async function fileAction(action) {
   }
   $("cancel-file").disabled=importing;
   open.disabled=replay.disabled=true;
-  status.textContent={verify:"Checking file integrity…",replay:"Rechecking calculations locally…",import:"Opening a copy…"}[action];
+  status.textContent={verify:"Checking file integrity…",replay:"Rechecking calculations…",import:"Opening a copy…"}[action];
   try {
     if (file.size>128*1024**2) throw new Error("Use the Milfoil command line for files larger than 128 MiB.");
-    const response=await fetch(api+"/"+action,{method:"POST",headers,body:file});
+    const response=await request(api+"/"+action,{method:"POST",headers,body:file});
     const result=await response.json();
     if (file!==selectedFile || !preview.open) return;
     if (!response.ok) throw new Error(result.error);
@@ -455,9 +505,14 @@ function canvas(parent,turn,index) {
       add(section,"p","",item.text);
     } else {
       const selected=layout.inspect.element===i?layout.inspect:{};
-      const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}));
+      const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}),catalog.visuals);
       drawing.dataset.element=i;
       (i===first?hero:elements).append(drawing);
+      const controls=drawing.querySelector(".mf-controls");
+      if (i===first && controls) {
+        controls.dataset.element=i;
+        hero.append(controls);
+      }
     }
   });
   if (first>=0 && (turn.checks.length || elements.childElementCount)) {
@@ -540,7 +595,9 @@ function thread(parent) {
     if(turn.selected) add(step,"div","route",turn.selected).prepend(icon("check"));
     if(turn.inspected) {
       const ref=turn.inspected;
-      const at=ref.node?.name ?? (ref.case!=null ? ref.case+" · "+ref.value+" "+ref.unit : ref.progress+"%");
+      const at=ref.form ? [ref.item?.label,...Object.entries(ref.settings).map(([k,v])=>k+" "+v),
+        ref.progress<100?ref.progress+"%":""].filter(Boolean).join(" · ") :
+        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+ref.value+" "+ref.unit : ref.progress+"%");
       add(step,"div","reference",ref.title+" · "+at);
     }
     if(turn.input) add(step,"p","input",turn.input);
@@ -574,6 +631,7 @@ function thread(parent) {
 
 let repositoryTimer;
 function repositoryStatus(repo) {
+  openSettings?.repository(repo);
   clearTimeout(repositoryTimer);
   $("repository").hidden=!repo;
   if (!repo) return;
@@ -592,7 +650,7 @@ async function refreshRepository() {
   const current=state;
   if (!current?.repository || document.hidden) return;
   try {
-    const res=await fetch(api+"/repository");
+    const res=await request(api+"/repository");
     if (!res.ok) throw new Error();
     const repo=await res.json();
     if (state===current) repositoryStatus(repo);

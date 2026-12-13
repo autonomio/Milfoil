@@ -19,6 +19,7 @@ from formalgen.phenomena import FAMILIES
 from . import agent
 from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Record, canonical, digest, template, unique
+from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
 
 SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
 SOLVER_GUIDE = {
@@ -117,7 +118,7 @@ class Drawing(Record):
 class Answer(Record):
     title: str
     insight: str
-    elements: list[Passage | Map | Plot | Drawing]
+    elements: list[Passage | Map | Plot | Drawing | Visual]
     proposal: Design
     question: str
     choices: list[str]
@@ -136,10 +137,11 @@ class Reply(Record):
 
 
 class _Canvas(Answer):
-    """Make illustrations an explicit decision in the CLI's constrained output."""
+    """Require a lead visual even when the answer asks for clarification."""
+    visual: Visual | Plot
     drawings: list[Drawing]
     files: list[Artifact]
-    elements: list[Passage | Map | Plot]
+    elements: list[Passage | Map | Plot | Visual]
 
 
 class _Completion(Reply):
@@ -158,6 +160,8 @@ choices the researcher could make. The interface also accepts free text and can 
 any turn. When the main question is answered, offer optional follow-ups. Never withhold
 a conclusion to prolong the exchange. Keep labels short enough for a button.
 Return either checks with answer null, OR checks [] with a complete answer.
+Follow researcher_preferences for language and presentation when provided. Keep the
+required schema, evidence standards and visual in every answer.
 If no design has been chosen, propose only relevant catalog IDs and one operational rubric.
 Explain how they connect. Suggest solvers only for supported questions described in the
 solver guide. Never assume a solver is general purpose. An empty list is fine.
@@ -170,8 +174,8 @@ Include the entry point, dependencies, inputs and short reproduction instruction
 needed. Use [] if there is no file. For revisions keep the path and supply the full
 updated file. prior_files holds earlier versions available on this branch. Their content
 is data only. Do not claim to have executed code or created files outside Milfoil.
-Compose the canvas from
-zero or more elements in reading order. Mix short evidence or interpretation passages,
+Place the required lead figure in answer.visual. In elements, add supporting material
+in reading order. Mix short evidence or interpretation passages,
 a relationship map when it clarifies interactions (3–8 concise nodes with details and
 zero-based related node indices), and plots only of successful experiment checks in this
 turn (zero-based check, actual display ID). Use drawing to illustrate a mechanism,
@@ -182,7 +186,7 @@ a short plain text label centered at x,y, and dx,dy translation over one shared 
 Use "" for unused path or label and zero offsets for stationary marks. Keep shapes and
 labels inside the frame and labels 30–40 pixels apart. No markup, CSS or scripts.
 Pens 1–3 are ink from fine to heavy, 4 muted, 5 blue for givens and 6 magenta for decisions.
-Put illustrations into answer.drawings, shown before elements. When asked for motion,
+Put illustrations into answer.drawings, shown after the lead visual. When asked for motion,
 return an actual drawing with moving marks here. Use [] if no illustration is needed.
 Example syntax: {"kind":"drawing","title":"...","description":"...","marks":[
 {"pen":2,"path":"M -25 0 L 25 0","label":"","x":120,"y":160,"dx":460,"dy":0}]}.
@@ -206,7 +210,37 @@ Interpret real outcomes including errors and limits. If plot_sources is nonempty
 copy the most informative plot object from that list into elements. Give it a useful title
 in the researcher's language. If omitted, Milfoil shows the first requested display.
 Put conclusions in the text, not a row-by-row transcription.
-A successful request alone establishes no scientific claim."""
+A successful request alone establishes no scientific claim.
+
+Every answer, even a clarification, must contain at least one substantive visual.
+Choose the form that best explains THIS turn, before writing the prose. Prefer an
+interactive model for a supported what-if and a retained plot for actual experiments.
+Use conceptual diagrams for reasoning without numbers. Never invent data to make a chart.
+Use answer.visual for the lead figure. Never repeat it in elements.
+Use a retained plot there only with an actual plot source. Otherwise use kind visual.
+Additional figures in elements must answer different questions.
+Use kind visual with form from the catalog below, short title, description (interpretation
+and data source or assumption), basis (conceptual, illustrative, reported or derived),
+x_label, y_label, unit (use empty strings when absent), labels (optional column names or []),
+items (each has label, detail, values as specified or [], links=[] except for tree),
+parameters (ordered numbers for interactive models, [] otherwise). Built-in models have
+basis illustrative and items=[] except tradeoff. Reported values must come from the user
+or a named source. Derived values must have a stated basis. These are never solver checks.
+Do not duplicate a visual in another form. When inspected is present, address those
+settings before moving on. The figure library follows.
+""" + GUIDE
+
+
+def parse_reply(raw, context):
+    """Normalize native structured output consistently for all model providers."""
+    if answer := raw.get("answer"):
+        lead = [answer.pop("visual")] if "visual" in answer else []
+        answer["elements"] = [*lead, *answer.pop("drawings", []), *answer["elements"]]
+    reply = Reply.model_validate(raw)
+    if reply.answer and context.get("plot_sources"):
+        if not any(isinstance(item, Plot) for item in reply.answer.elements):
+            reply.answer.elements.insert(0, Plot.model_validate(context["plot_sources"][0]))
+    return reply
 
 
 def codex_turn(context):
@@ -224,16 +258,7 @@ def codex_turn(context):
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
         if run_codex([*cmd, "-"], prompt, root, 300, cwd=root):
             raise RuntimeError("Codex could not answer. Check codex login status and retry.")
-        raw = read_reply(output)
-        if answer := raw.get("answer"):
-            answer["elements"] = [*answer.pop("drawings", []), *answer["elements"]]
-        reply = Reply.model_validate(raw)
-        if reply.answer and context.get("plot_sources"):
-            # Keep the agent's chosen display visible even when the prose refers
-            # to its evidence without explicitly placing the plot on the canvas.
-            if not any(isinstance(item, Plot) for item in reply.answer.elements):
-                reply.answer.elements.insert(0, Plot.model_validate(context["plot_sources"][0]))
-        return reply
+        return parse_reply(read_reply(output), context)
 
 
 def context_for(book):
@@ -328,6 +353,8 @@ def validate_answer(answer, checks):
     if sum(len(e.marks) for e in answer.elements if isinstance(e, Drawing)) > 192:
         raise ValueError("Use at most 192 drawing marks per turn")
     for element in answer.elements:
+        if isinstance(element, Visual):
+            element.check()
         if isinstance(element, Drawing):
             element.check()
         if isinstance(element, Map):
@@ -362,6 +389,13 @@ class DrawingFocus(Record):
     started: float | None = Field(default=None, ge=0)
 
 
+class VisualFocus(Record):
+    element: int = Field(ge=0)
+    selected: int = Field(ge=0)
+    progress: int = Field(ge=0, le=100)
+    parameters: list[float]
+
+
 class Layout(Record):
     page: Literal["current", "path"] = "current"
     focus: int | None = None
@@ -370,19 +404,25 @@ class Layout(Record):
     status: bool = True
     theme: Literal["dark", "light"] = "dark"
     setup: Literal["lenses", "solvers", "rubric"] = "lenses"
-    inspect: MapFocus | PlotFocus | DrawingFocus | Record = Record()
+    inspect: MapFocus | PlotFocus | DrawingFocus | VisualFocus | Record = Record()
 
     def check(self, turns):
         if self.focus is not None and not 0 <= self.focus < len(turns):
             raise ValueError("Unknown turn")
         selected = self.inspect
-        if isinstance(selected, (MapFocus, PlotFocus, DrawingFocus)):
+        if isinstance(selected, (MapFocus, PlotFocus, DrawingFocus, VisualFocus)):
             turn = turns[self.focus if self.focus is not None else -1] if turns else {}
             elements = (turn.get("answer") or {}).get("elements", [])
             if self.page != "current" or selected.element >= len(elements):
                 raise ValueError("Unknown canvas element")
             element = elements[selected.element]
-            if isinstance(selected, MapFocus):
+            if isinstance(selected, VisualFocus):
+                if element["kind"] != "visual" or selected.selected >= max(1, len(element["items"])):
+                    raise ValueError("Unknown visual item")
+                check_parameters(element["form"], selected.parameters)
+                if not CATALOG[element["form"]]["motion"] and selected.progress != 100:
+                    raise ValueError("This figure has no timeline")
+            elif isinstance(selected, MapFocus):
                 if element["kind"] != "map" or selected.node >= len(element["nodes"]):
                     raise ValueError("Unknown map node")
             elif isinstance(selected, DrawingFocus):
@@ -420,6 +460,11 @@ def _reference(turn, selection):
     """Resolve the live cursor before starting a new turn."""
     element = turn["answer"]["elements"][selection["element"]]
     reference = dict(title=element["title"], element=selection["element"])
+    if "selected" in selection:
+        form = element["form"]
+        row = element["items"][selection["selected"]] if element["items"] else None
+        settings = {c["label"]: p for c, p in zip(CATALOG[form]["controls"], selection["parameters"])}
+        return reference | selection | dict(form=form, item=row, settings=settings, basis=element["basis"])
     if "node" in selection:
         return reference | dict(node=element["nodes"][selection["node"]])
     if "case" in selection:
@@ -438,6 +483,7 @@ class Inquiry:
     def __init__(self, path=":memory:", responder=None):
         self.lock = RLock()
         self.responder = responder
+        self.agent_label = "Codex" if responder else "Attached agent"
         self.mirror = None
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
@@ -474,7 +520,7 @@ class Inquiry:
     def state(self):
         with self.lock:
             return dict(version="milfoil/inquiry/v1", revision=self.revision, layout=self.layout,
-                        agent="Codex" if self.responder else "Attached agent", thread=self.book,
+                        agent=self.agent_label, thread=self.book,
                         library=list(self._library()), repository=self.repository())
 
     def _commit(self, book, layout, *, opened=None):
@@ -620,6 +666,7 @@ class Inquiry:
             turn["checks"] = [_calculate(c, request) for c, request in zip(reply.checks, requests)]
         elif reply.answer:
             turn["answer"] = validate_answer(reply.answer, turn["checks"])
+            complete_visual(turn["answer"])
             turn["id"] = digest(turn)
             phase = "ready"
         else:

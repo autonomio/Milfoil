@@ -1,0 +1,12 @@
+**
+!README.md
+!pyproject.toml
+!codex_world.py
+!milfoil/**
+!formalgen/**
+!examples/experiments/**
+**/__pycache__
+**/*.pyc
+**/.env*
+**/*.sqlite*
+**/.git

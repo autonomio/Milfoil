@@ -17,6 +17,7 @@ from formalgen.phenomena import FAMILIES
 from formalgen.milfoil import BACKENDS
 from . import __version__
 from .artifacts import build_folder, files_for
+from .visuals import CATALOG
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn
@@ -29,6 +30,9 @@ FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
+          "settings.js": "text/javascript", "settings.css": "text/css",
+          "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
+          "visual-diagrams.js": "text/javascript", "visual-lab.js": "text/javascript",
           "figures.css": "text/css", "figures.js": "text/javascript",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
           "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain"}
@@ -318,30 +322,33 @@ class Handler(BaseHTTPRequestHandler):
             pass  # The tab closed while a refresh was in flight.
 
     def local(self):
+        self.workspace = self.server
         host = self.headers.get("Host")
         return (host in (f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost"))
                 and self.headers.get("Origin", f"http://{host}") == f"http://{host}")
 
     def do_GET(self):
         if not self.local():
-            return self.send({"error": "Local requests only"}, 403)
+            return self.send({"error": "Access denied"}, 403)
+        if self.path == API + "/settings" and getattr(self.workspace, "hosted", False):
+            return self.send(self.workspace.settings())
         if self.path == INQUIRY + "/export":
-            return self.send(self.server.inquiry.state()["thread"])
+            return self.send(self.workspace.inquiry.state()["thread"])
         if self.path == INQUIRY + "/repository":
-            return self.send(self.server.inquiry.repository())
+            return self.send(self.workspace.inquiry.repository())
         path, _, query = self.path.partition("?")
         if path == INQUIRY + "/file":
             from .portable import pack
 
-            state = self.server.inquiry.state()
+            state = self.workspace.inquiry.state()
             if query and query != "revision=" + state["revision"]:
                 return self.send({"error": "The inquiry changed. Download again."}, 409)
             if not state["thread"]["turns"]:
                 return self.send({"error": "Ask a question before downloading."}, 400)
             return self.send(pack(state["thread"], state["layout"]), revision=state["revision"])
         if self.path in (API, INQUIRY):
-            desk = self.server.inquiry
-            state = self.server.workbench.state
+            desk = self.workspace.inquiry
+            state = self.workspace.workbench.state
             revision = desk.revision if self.path == INQUIRY else state["revision"]
             if self.headers.get("If-None-Match") == f'"{revision}"':
                 self.send_response(304)
@@ -351,14 +358,15 @@ class Handler(BaseHTTPRequestHandler):
                 state = inquiry_view(desk.state())
             return self.send(state, revision=state["revision"])
         if self.path == API + "/export":
-            return self.send(self.server.workbench.export())
+            return self.send(self.workspace.workbench.export())
         if self.path == API + "/manifest":
-            state = self.server.workbench.state
+            state = self.workspace.workbench.state
             return self.send(json.dumps(state["receipt"]["plan"]["manifest"], indent=2).encode(),
                              revision=state["revision"])
         if self.path == API + "/inquiry/catalog":
             return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"])
-                                          for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE))
+                                          for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE,
+                                  visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False)))
         if self.path == API + "/catalog":
             lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
                       for k, v in FAMILIES.items()}
@@ -368,26 +376,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(dict(inquiry=Action.model_json_schema(), layout=Layout.model_json_schema(),
                                   change=Change.model_json_schema(), view=View.model_json_schema(),
                                   manifest=Manifest.model_json_schema()))
-        name = self.server.home if self.path == "/" else self.path[1:]
+        name = self.workspace.home if self.path == "/" else self.path[1:]
         if name in ASSETS:
             return self.send((WEB / name).read_bytes(), mime=ASSETS[name])
         self.send({"error": "Unknown resource"}, 404)
 
     def do_POST(self):
         if not self.local():
-            return self.send({"error": "Local requests only"}, 403)
-        if self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
+            return self.send({"error": "Access denied"}, 403)
+        settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
+        if not settings and self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
         try:
             length = int(self.headers.get("Content-Length", "0"))
             limit = 128 if self.path in FILE_ACTIONS else 16
+            if settings and not 0 < length <= 32768:
+                return self.send({"error": "Expected up to 32 KiB of settings."}, 413)
             if not 0 < length <= limit * 1024**2:
                 return self.send({"error": f"Expected 1 byte to {limit} MiB"}, 413)
             request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
+            if settings:
+                return self.send(self.workspace.apply(request))
             if self.path == SYNC:
-                desk = self.server.inquiry
+                desk = self.workspace.inquiry
                 with desk.lock:
                     if request != {"revision": desk.revision}:
                         raise Conflict("Sync requires the current inquiry revision.")
@@ -397,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
                     state = desk.state()
                 state = inquiry_view(state)
             elif self.path == INQUIRY + "/import":
-                desk = self.server.inquiry
+                desk = self.workspace.inquiry
                 revision = desk.revision
                 if self.headers.get("If-Match") != f'"{revision}"':
                     raise Conflict("Import requires the latest quoted inquiry revision in If-Match.")
@@ -405,15 +418,16 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path in FILE_ACTIONS:
                 return self.send(verify(request, replay=self.path.endswith("/replay")))
             elif self.path == INQUIRY:
-                state = inquiry_view(self.server.inquiry.update(request))
+                state = inquiry_view(self.workspace.inquiry.update(request))
             else:
-                state = self.server.workbench.update(request)
+                state = self.workspace.workbench.update(request)
         except Conflict as error:
             return self.send({"error": str(error)}, 409)
         except sqlite3.Error:
             return self.send({"error": "Could not save this inquiry. Check local storage."}, 500)
         except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError, RuntimeError) as error:
-            return self.send({"error": str(error)[:800]}, 400)
+            message = "Check your settings and connection, then try again." if settings else str(error)[:800]
+            return self.send({"error": message}, 400)
         self.send(state, revision=state["revision"])
 
     def log_message(self, *args):

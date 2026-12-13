@@ -9,7 +9,8 @@ export function field(canvas) {
     cancelAnimationFrame(frame);
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h || document.hidden) return;
-    if (!motion.matches) frame = requestAnimationFrame(paint);
+    const reduced=motion.matches || document.documentElement.dataset.motion==="reduced";
+    if (!reduced) frame = requestAnimationFrame(paint);
     if (time && time - last < 40) return;
     last = time;
     const dpr = Math.min(2, devicePixelRatio);
@@ -20,7 +21,7 @@ export function field(canvas) {
     }
     const styles = getComputedStyle(canvas), ink = styles.getPropertyValue("--ink");
     const blue = styles.getPropertyValue("--blue"), line = styles.getPropertyValue("--line");
-    const t = motion.matches ? 0 : (time || performance.now()) * (active ? .00055 : .00018);
+    const t = reduced ? 0 : (time || performance.now()) * (active ? .00055 : .00018);
     ctx.setTransform(dpr,0,0,dpr,w*dpr/2,h*dpr/2);
     ctx.clearRect(-w/2,-h/2,w,h);
     ctx.scale(scale,scale);
@@ -91,6 +92,7 @@ export function field(canvas) {
   }
   new ResizeObserver(() => paint()).observe(canvas);
   document.addEventListener("visibilitychange", () => paint());
+  new MutationObserver(() => paint()).observe(document.documentElement,{attributeFilter:["data-motion","data-theme"]});
   motion.addEventListener("change", () => paint());
   return (input, count, pending) => {
     phase = (input.length%160)*.028;
