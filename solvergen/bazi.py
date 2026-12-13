@@ -73,9 +73,8 @@ def _interactions(pairs):
 
 def chart(pillars, period):
     """Start from normalized symbols. Calendar decisions stay with the upstream engine."""
-    pairs = {key: pillars[key] for key in POSITIONS}
-    if period is not None:
-        pairs["period"] = period
+    natal = {key: pillars[key] for key in POSITIONS}
+    pairs = natal if period is None else {**natal, "period": period}
     for name, pair in pairs.items():
         if (len(pair) != 2 or pair[0] not in STEMS or pair[1] not in BRANCHES or
                 STEMS.index(pair[0]) % 2 != BRANCHES.index(pair[1]) % 2):
@@ -92,7 +91,7 @@ def chart(pillars, period):
                                                                 phase=TABLES["stems"][center][0])
         result[name] = dict(pair=stem+branch, visible=visible,
                             hidden=[_stem(center, s) for s in TABLES["hidden"][branch]])
-    baseline = _interactions(pillars)
+    baseline = _interactions(natal)
     report = dict(day_master=center, pillars=result, interactions=baseline,
                   rules=link("eight", "eight_characters/interactions.py", 94),
                   convention=link("eight", "eight_characters/sexagenary.py", 14),

@@ -1,7 +1,7 @@
 """Traditional rule calculations, cross-domain mappings and separation from evidence."""
 
 from hashlib import sha256
-from itertools import product
+from itertools import permutations, product
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -96,6 +96,15 @@ class ChangesTests(TestCase):
         self.assertEqual(chart["pillars"]["day"]["visible"]["role"], "day_master")
         self.assertEqual([s["stem"] for s in chart["pillars"]["month"]["hidden"]], ["癸"])
         self.assertIn("self_punishment", [r["kind"] for r in chart["interactions"]])
+
+    def test_period_is_independent_of_pillar_input_order(self):
+        pillars = example("pillars")["bazi"]
+        period = pillars.pop("period")
+        expected = bazi.chart(pillars, period)
+        self.assertTrue(expected["interactions"])
+        self.assertEqual(expected["period_effect"]["absorbed"], [])
+        for order in permutations(pillars.items()):
+            self.assertEqual(bazi.chart(dict(order), period), expected)
 
     def test_period_completes_two_distinct_halves(self):
         data = dict(year="甲申", month="丙寅", day="甲子", hour="甲子", period="戊辰")
