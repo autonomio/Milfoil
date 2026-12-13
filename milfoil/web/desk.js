@@ -1,0 +1,447 @@
+import {caption, svg} from "./plot.js";
+import {field} from "./field.js";
+import {figure, disposeFigures} from "./figures.js";
+
+const $ = id => document.getElementById(id);
+const api = "/api/v1/inquiry";
+const animate = field(document.querySelector("canvas"));
+const icons = {
+  canvas:"M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M7 12l5-5 5 5-5 5z",
+  path:"M7 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9",
+  plus:"M12 4v16M4 12h16", close:"M6 6l12 12M6 18 18 6", check:"M4 12l5 5L20 6",
+  up:"M12 20V4m-7 7 7-7 7 7", arrow:"M4 12h16m-7-7 7 7-7 7",
+  sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.2 2.2m11.6 11.6L20 20M4 20l2.2-2.2M17.8 6.2 20 4",
+  moon:"M19.5 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z",
+  left:"M3 4h18v16H3zM9 4v16", right:"M3 4h18v16H3zM15 4v16", bar:"M3 4h18v16H3zM3 15h18",
+  download:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6",
+  lens:"M17 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0M19 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0",
+  solver:"M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
+  rubric:"M3 6l1.5 1.5L8 4m3 2h10M3 12l1.5 1.5L8 10m3 2h10M3 18l1.5 1.5L8 16m3 2h10",
+  down:"M6 9l6 6 6-6"
+};
+function icon(key) {
+  const shape = svg("svg", {viewBox:"0 0 24 24", width:19, height:19, "aria-hidden":true, class:"icon"});
+  svg("path",{d:icons[key]},shape);
+  return shape;
+}
+function add(parent, tag, cls="", text="") {
+  const node=document.createElement(tag);
+  node.className=cls;
+  node.textContent=text;
+  parent.append(node);
+  return node;
+}
+function button(parent, text, run, cls="") {
+  const b=add(parent,"button",cls,text);
+  b.type="button";
+  b.onclick=run;
+  return b;
+}
+function label(parent, text) {
+  caption(add(parent,"span","caption"), text);
+}
+const plural=(n,name) => n+" "+name+(n===1 ? "" : name==="lens" ? "es" : "s");
+const same=(a,b) => JSON.stringify(a)===JSON.stringify(b);
+const solverNames={z3:"Z3",information:"Information",interval:"Interval",pymc:"PyMC",scipy:"SciPy",coolprop:"CoolProp"};
+const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking:"Interpreting results",
+  waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
+const drafts=new Map();
+let state, catalog, design, choice=null, writing=false, reading=false;
+
+function notice(message) {
+  $("notice").textContent=message;
+  $("notice").hidden=!message;
+}
+$("notice").onclick=()=>notice("");
+async function read() {
+  if (reading || writing || document.hidden) return;
+  reading=true;
+  const before=state?.revision;
+  try {
+    catalog ??= await (await fetch(api+"/catalog")).json();
+    const res=await fetch(api,{headers:before ? {"If-None-Match":'"'+before+'"'} : {}});
+    if (res.status===304) return;
+    if (!res.ok) throw new Error("Cannot open the local inquiry");
+    const next=await res.json();
+    if (!writing && state?.revision===before) render(next);
+  } catch (error) { notice(error.message+" · Retrying"); }
+  finally { reading=false; }
+}
+async function send(action, data={}) {
+  if (writing || !state) return;
+  writing=true;
+  notice("");
+  try {
+    const res=await fetch(api,{method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({revision:state.revision,action,...data})});
+    const result=await res.json();
+    if (!res.ok) throw new Error(result.error);
+    if (action==="turn") {
+      drafts.delete(state.thread.id);
+      $("input").value="";
+    }
+    render(result);
+  } catch (error) { notice(error.message); }
+  finally { writing=false; }
+}
+const view=layout => send("view",{layout});
+const show=focus => view({page:"current",focus});
+const setup=setup => view({setup,right:true,left:false});
+const pending=() => ["thinking","waiting","checking"].includes(state.thread.phase);
+for (const el of document.querySelectorAll("[data-icon]")) {
+  el.prepend(icon(el.dataset.icon));
+  if (!el.title && el.ariaLabel) el.title=el.ariaLabel;
+}
+$("setup").append(icon("right"));
+$("setup").title="Research setup";
+$("current").onclick=()=>show(null);
+$("path").onclick=()=>view({page:"path",focus:null});
+$("new").onclick=()=>send("new");
+$("theme").onclick=()=>view({theme:state.layout.theme==="dark"?"light":"dark"});
+$("status").onclick=()=>view({status:!state.layout.status});
+$("library").onclick=()=>view({left:!state.layout.left,right:false});
+$("setup").onclick=()=>view({right:!state.layout.right,left:false});
+$("close-left").onclick=()=>view({left:false});
+$("close-right").onclick=()=>view({right:false});
+$("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
+$("retry").onclick=()=>send("retry");
+document.addEventListener("keydown",ev=>{
+  if (ev.key==="Escape" && state && (state.layout.left || state.layout.right)) view({left:false,right:false});
+});
+
+function resizeInput() {
+  const input=$("input");
+  input.style.height="auto";
+  input.style.height=input.scrollHeight+"px";
+  input.required=choice===null;
+  $("send").disabled=choice===null && !input.value.trim();
+  if (!state.thread.turns.length) animate(input.value, state.thread.design.lenses.length, false);
+}
+$("input").oninput=resizeInput;
+$("input").onkeydown=e=>{
+  if(e.key==="Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("composer").requestSubmit();
+  }
+};
+$("composer").onsubmit=e=>{
+  e.preventDefault();
+  if (!$("send").disabled) send("turn",{text:$("input").value, choice});
+};
+for(const b of document.querySelectorAll("[data-setup]")) b.onclick=()=>setup(b.dataset.setup);
+for(const b of document.querySelectorAll("[data-section]")) b.onclick=()=>setup(b.dataset.section);
+
+function library() {
+  const root=$("questions");
+  root.replaceChildren();
+  for(const entry of state.library) {
+    if (!entry.title.toLowerCase().includes($("find").value.toLowerCase())) continue;
+    const b=button(root,entry.title,()=>send("open",{thread:entry.id}));
+    b.ariaPressed=entry.id===state.thread.id;
+    b.disabled=pending();
+  }
+  if (!root.childElementCount) add(root,"p","muted",state.library.length ? "No matches" : "Your first question will appear here.");
+}
+$("find").oninput=library;
+function options() {
+  const section=state.layout.setup, rubric=section==="rubric", list=$("options");
+  $("criterion").hidden=!rubric;
+  $("rubric").value=design.rubric;
+  list.hidden=$("filter").hidden=rubric;
+  $("filter").placeholder="Filter "+section;
+  for(const b of document.querySelectorAll("[data-section]")) b.ariaPressed=b.dataset.section===section;
+  list.replaceChildren();
+  if (rubric) return;
+  const query=$("filter").value.trim().toLowerCase();
+  const names=Object.keys(catalog[section]).sort((a,b)=>a.localeCompare(b));
+  for (const id of names) {
+    const name=section==="lenses"?catalog.lenses[id].name:solverNames[id]||id;
+    const detail=section==="lenses"?catalog.lenses[id].question:catalog.guide[id];
+    if (!(id+" "+name+" "+detail).toLowerCase().includes(query)) continue;
+    const item=add(list,"label","item");
+    const box=add(item,"input");
+    box.type="checkbox";
+    box.checked=design[section].includes(id);
+    box.onchange=()=>{
+      if (box.checked) design[section].push(id);
+      else design[section]=design[section].filter(v=>v!==id);
+      countSetup();
+    };
+    const copy=add(item,"div","",name);
+    add(copy,"p","",detail);
+  }
+  if (!list.childElementCount) add(list,"p","muted","No matches");
+}
+function countSetup() {
+  for (const b of document.querySelectorAll("[data-section]")) {
+    const key=b.dataset.section, value=design[key];
+    b.textContent=key[0].toUpperCase()+key.slice(1)+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
+  }
+}
+$("filter").oninput=options;
+$("rubric").oninput=()=>{ design.rubric=$("rubric").value; countSetup(); };
+$("clear").onclick=()=>{
+  const key=state.layout.setup;
+  design[key]=key==="rubric"?"":[];
+  countSetup();
+  options();
+};
+$("save").onclick=()=>send("configure",{design,layout:{right:false}});
+
+function decision(answer) {
+  const box=$("decision");
+  box.replaceChildren();
+  if (answer?.question) add(box,"div","",answer.question);
+  if(answer?.choices.length) {
+    const choices=add(box,"div","choices");
+    answer.choices.forEach((value,i)=>{
+      const b=button(choices,value,()=>{
+        choice=choice===i ? null : i;
+        decision(answer);
+        resizeInput();
+        $("input").focus();
+      });
+      b.ariaPressed=choice===i;
+      if (choice===i) b.prepend(icon("check"));
+    });
+  }
+  $("input").placeholder=!answer?"Ask a question…":choice===null?"Reply or take this in a different direction…":"Add details if you like…";
+  $("input").rows=answer?1:2;
+  for(const b of document.querySelectorAll("[data-setup]")) {
+    const k=b.dataset.setup, value=state.thread.design[k];
+    b.replaceChildren(icon(b.dataset.icon),k[0].toUpperCase()+k.slice(1));
+    if (value.length) add(b,"span","count",k==="rubric"?"✓":value.length);
+    else b.append(icon("down"));
+  }
+  resizeInput();
+}
+function approach(parent, spec) {
+  if (spec.lenses.length) add(parent,"p","",spec.lenses.map(id=>catalog.lenses[id].name).join(" · "));
+  if (spec.solvers.length) add(parent,"p","",spec.solvers.map(id=>solverNames[id]||id).join(" · "));
+  if (spec.rubric) add(parent,"p","",spec.rubric);
+}
+function details(parent, name) {
+  const node=add(parent,"details");
+  add(node,"summary","",name);
+  return node;
+}
+function evidence(parent, checks) {
+  if (!checks.length) return;
+  const block=add(parent,"section","evidence");
+  label(block,plural(checks.length,"check"));
+  for (const {purpose,response,request} of checks) {
+    const row=add(block,"div","result");
+    add(row,"h3","",purpose);
+    const result=response.result, values=result?.result;
+    if(!response.ok) add(row,"p","",response.message || "Check did not run");
+    else if (values?.rows) add(row,"p","",plural(values.rows.length,"retained row")+" · "+result.plan.profile.coverage+" coverage");
+    const profiles=values?.evidence?.profiles || result?.profiles || {};
+    for (const group of Object.values(profiles)) for(const claim of group) {
+      for(const check of claim.evidence) add(row,"p","",(solverNames[check.solver]||check.solver)+" · "+check.status);
+    }
+    const proof=details(row,"Inspect inputs and results");
+    add(proof,"pre","",JSON.stringify({request,response},null,2));
+  }
+}
+function canvas(parent,turn,index) {
+  const {thread,layout,drawings}=state, answer=turn.answer;
+  const past=layout.focus!==null;
+  const first=answer.elements.findIndex(item=>item.kind!=="text");
+  const hero=add(parent,"div",first>=0?"hero split":"hero");
+  const intro=add(hero,"div","intro");
+  const top=add(intro,"div","overline");
+  label(top,"Turn "+(index+1));
+  if(past) button(top,"Return to latest",()=>show(null),"link").append(icon("arrow"));
+  else button(top,"View thread",()=>$("path").click(),"link").append(icon("path"));
+  add(intro,"h1","",answer.title);
+  add(intro,"p","insight",answer.insight);
+  const elements=add(parent,"div","elements");
+  answer.elements.forEach((item,i)=>{
+    if (item.kind==="text") {
+      const section=add(elements,"section","passage");
+      add(section,"h2","",item.title);
+      add(section,"p","",item.text);
+    } else {
+      const selected=layout.inspect.element===i?layout.inspect:{};
+      const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}));
+      drawing.dataset.element=i;
+      (i===first?hero:elements).append(drawing);
+    }
+  });
+  if (first>=0 && (turn.checks.length || elements.childElementCount)) {
+    button(intro,turn.checks.length?"See evidence":"Read findings",
+      ()=> (turn.checks.length?parent.querySelector(".evidence"):elements).scrollIntoView(),
+      "proposal-link").append(icon("down"));
+  }
+  evidence(parent,turn.checks);
+  const plan=answer.proposal;
+  const suggested=plan.rubric||plan.lenses.length||plan.solvers.length;
+  if (suggested) {
+    const applied=same(plan,thread.design);
+    const section=add(parent,"section","approach");
+    label(section,!past&&applied?"Active setup":"Proposed setup");
+    approach(section,plan);
+    if (!past && !applied && thread.phase==="ready") {
+      const suggested=[plural(plan.lenses.length,"lens"),plural(plan.solvers.length,"solver")].join(" · ");
+      button(intro,"Review proposal · "+suggested,()=>section.scrollIntoView({block:"start"}),"proposal-link").append(icon("down"));
+      button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
+    }
+  }
+  if (past || thread.phase==="finished") {
+    const review=add(parent,"div","review");
+    add(review,"h2","","Your input");
+    add(review,"p","",[turn.selected,turn.input].filter(Boolean).join(" · "));
+    approach(review,turn.design);
+    if(answer.question) add(review,"h2","",answer.question);
+    if(answer.choices.length) add(review,"p","",answer.choices.join(" · "));
+    if(past) button(review,"Return to latest",()=>show(null),"link").append(icon("arrow"));
+  }
+}
+
+// Each turn is a point on one continuous path. The smaller branches preserve
+// the directions offered, with the chosen route joined to the following turn.
+function thread(parent) {
+  const turns=state.thread.turns;
+  const heading=add(parent,"div","overline");
+  label(heading,plural(turns.length,"turn"));
+  const jump=add(heading,"select");
+  jump.ariaLabel="Jump to turn";
+  jump.add(new Option("Jump to turn",""));
+  turns.forEach((turn,i)=>jump.add(new Option((i+1)+" · "+(turn.answer?.title||phaseText[state.thread.phase]),i)));
+  jump.onchange=()=>{
+    if(jump.value) rail.children[+jump.value].scrollIntoView({block:"start"});
+    jump.value="";
+  };
+  add(parent,"h1","","Thread");
+  const rail=add(parent,"div","rail");
+  turns.forEach((turn,i)=>{
+    const step=add(rail,"article","step");
+    const next=turns[i+1], answer=turn.answer;
+    const curve=svg("svg",{class:"curve",viewBox:"0 0 90 200",preserveAspectRatio:"none","aria-hidden":true},step);
+    const x=i%2 ? 56:26, y=82-x;
+    if(next) {
+      for (let k=0;k<8;k++) svg("path",{d:"M"+x+" 0C"+x+" "+(100+k*9)+" "+y+" "+(130-k*11)+" "+y+" 200"},curve);
+    }
+    const marker=svg("svg",{class:"marker",width:90,height:34,"aria-hidden":true},step);
+    svg("circle",{cx:x,cy:17,r:next?8:14},marker);
+    svg("circle",{cx:x,cy:17,r:3,fill:"currentColor"},marker);
+    const time=new Date(turn.at*1000);
+    const meta=add(step,"div","overline");
+    label(meta,"Turn "+(i+1));
+    add(meta,"time","",time.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}));
+    if(turn.selected) add(step,"div","route",turn.selected).prepend(icon("check"));
+    if(turn.inspected) {
+      const ref=turn.inspected;
+      const at=ref.node?.name ?? (ref.case!=null ? ref.case+" · "+ref.value+" "+ref.unit : ref.progress+"%");
+      add(step,"div","reference",ref.title+" · "+at);
+    }
+    if(turn.input) add(step,"p","input",turn.input);
+    if(answer) {
+      button(step,answer.title,()=>show(next?i:null),"finding").append(icon("arrow"));
+      add(step,"p","",answer.insight);
+      if(turn.design.rubric||turn.design.lenses.length||turn.design.solvers.length) {
+        const d=details(step,[plural(turn.design.lenses.length,"lens"),plural(turn.design.solvers.length,"solver"),
+          plural(turn.checks.length,"check")].join(" · "));
+        approach(d,turn.design);
+        evidence(d,turn.checks);
+      } else if (turn.checks.length) evidence(step,turn.checks);
+      if(answer.question) add(step,"div","ask",answer.question);
+      if(answer.choices.length) {
+        const routes=add(step,"div","routes");
+        for(const c of answer.choices) {
+          const chosen=next?.selected===c, row=add(routes,"span",chosen?"chosen":"",c);
+          row.prepend(icon(chosen?"check":"arrow"));
+        }
+      }
+      if(!next) button(step,"Return to canvas",()=>show(null),"link").append(icon("arrow"));
+    } else add(step,"p","muted",phaseText[state.thread.phase]);
+  });
+}
+
+function render(next) {
+  const old=state;
+  state=next;
+  const {thread:book,layout:l}=next, {turns,phase}=book;
+  const changed=old?.thread.id!==book.id;
+  const fresh=changed || old.thread.turns.length!==turns.length;
+  const pageChanged=fresh || old.layout.page!==l.page || old.layout.focus!==l.focus;
+  const empty=!turns.length, latest=l.focus===null, path=l.page==="path"&&!empty;
+  const index=l.focus??turns.length-1, turn=turns[index];
+  const pendingTurn=!turn?.answer && !empty;
+  const editable=phase==="ready"||phase==="empty";
+  const starting=!path&&(empty||pendingTurn);
+  const surface=$("surface"), page=$("page");
+  document.documentElement.dataset.theme=l.theme;
+  document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
+  $("title").textContent=empty?"New inquiry":book.title;
+  $("title").title=book.title;
+  $("current").ariaPressed=!path;
+  $("path").ariaPressed=path;
+  $("path").disabled=empty;
+  $("new").disabled=pending();
+  $("library").ariaExpanded=l.left;
+  $("setup").ariaExpanded=l.right;
+  $("theme").replaceChildren(icon(l.theme==="dark"?"sun":"moon"));
+  $("status").ariaPressed=l.status;
+  $("meta").hidden=!l.status;
+  $("agent").textContent=next.agent;
+  $("phase").textContent=phaseText[phase];
+  $("summary").textContent=[plural(book.design.lenses.length,"lens"), plural(book.design.solvers.length,"solver")].join(" · ");
+  $("turns").textContent=plural(turns.length,"turn");
+  $("download").hidden=empty;
+  $("finish").hidden=phase!=="finished" && phase!=="ready";
+  $("finish").textContent=phase==="finished"?"Resume":"Finish";
+  $("left").hidden=!l.left;
+  $("right").hidden=!l.right;
+  if (l.left) library();
+  if (l.right) {
+    if (!old?.layout.right || changed || !same(old.thread.design,book.design)) design=structuredClone(book.design);
+    if (old?.layout.setup!==l.setup || !old.layout.right) $("filter").value="";
+    countSetup();
+    options();
+    for(const input of $("right").querySelectorAll('input[type="checkbox"],textarea,#save,#clear')) input.disabled=!editable;
+  }
+
+  if (fresh) {
+    if (old && changed) drafts.set(old.thread.id,{text:$("input").value,choice});
+    const draft=changed?drafts.get(book.id):null;
+    $("input").value=draft?.text??"";
+    choice=draft?.choice??null;
+  }
+  $("start").hidden=!starting;
+  $("start").classList.toggle("pending",pendingTurn);
+  document.querySelector("main").classList.toggle("opening",starting);
+  page.hidden=starting;
+  $("composer").hidden=path||!latest||!editable;
+  if (!$("composer").hidden) decision(turn?.answer);
+  if (starting) {
+    $("prompt").textContent=empty?"What do you want to find out?":phase==="interrupted"?"This turn paused":
+      phase==="waiting"?"Waiting for your agent":phase==="checking"?"Interpreting the results…":
+      turns.length>1?"Following your lead…":"Exploring your question…";
+    $("activity").textContent=book.error||[turn?.selected,turn?.input].filter(Boolean).join(" · ");
+    $("retry").hidden=phase!=="interrupted";
+    animate($("input").value||book.title,book.design.lenses.length,pending());
+  }
+  const redraw=pageChanged || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+    || !same(old.thread.design,book.design) || turn?.checks.length!==old.thread.turns[index]?.checks.length;
+  if (redraw) {
+    const top=surface.scrollTop;
+    const control=document.activeElement.dataset.figureControl;
+    const selected=document.activeElement.closest("[data-element]")?.dataset.element;
+    disposeFigures();
+    page.replaceChildren();
+    page.className=path?"timeline":"answer";
+    if(path) thread(page);
+    else if(!starting) canvas(page,turn,index);
+    surface.scrollTop=pageChanged||old?.thread.phase!==phase?0:top;
+    if (control && selected!==undefined) {
+      page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
+    }
+  }
+  if (!old || $("notice").textContent.endsWith("Retrying")) notice("");
+  document.body.inert=false;
+}
+document.addEventListener("visibilitychange",read);
+setInterval(read,950);
+read();

@@ -1,53 +1,78 @@
 # Milfoil workbench
 
-Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). To begin with your own [experiment](experiments.md), use `milfoil workbench study.yaml`. The process holds one sheet in memory. All tabs and local agents on that port share it. Use `--port` for a separate session.
+Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question in your own words. For example, “How could I use less water on tomatoes without reducing the harvest?”
 
-Select a curve or scrub through the evaluated settings. **Peak** jumps to a retained maximum. The values along the foot of the drawing are editable. **Setup** exposes the remaining inputs, targets, control levels and full manifest, including solver bindings. Independent claims have their own parameters. Check that they still express the question after editing a model.
+1. Choose lenses and solvers in **Setup**, or ask for a proposal. Give the lenses one shared rubric, such as “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** changes the design for subsequent turns.
+2. On **Canvas**, explore the answer, select a suggestion, add free text or do both. A relationship map expresses the agent’s interpretation. Plots use retained experiment results. Inspect the checks for what each solver established.
+3. Open **Thread** to revisit earlier decisions, inputs and findings. **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
 
-**Ask** saves a follow-up for an agent reading this workspace. The server runs calculations locally. It does not start a language model or send the question anywhere. An agent can replace the experiment, narrative and drawing in a single update. **Save** downloads the receipt, scene, view and request. **Open** accepts a JSON manifest, plan, receipt or sheet and verifies saved runs by replay. Keep the original runtime for replay. Switching experiments replaces the current sheet.
+## Storage and Codex
+
+Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
+
+Automatic replies use the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Web search and shell tools are disabled. **Retry turn** continues an interrupted turn with any saved checks.
+
+Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic Codex calls.
 
 ## Shared API
 
-The browser uses these endpoints directly. The server binds to loopback. Any local process with access to the port can read and modify this session. Keep it local.
+People and agents use the same endpoints. Read the current state, then POST `application/json` to the same URL with its `revision`. On 409, reread before acting. For polling, send the quoted ETag as `If-None-Match` on a state GET. An unchanged revision returns 304.
 
-| Method and path | Result |
+| Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1` | Sheet with revision, receipt, pending request, view, scene, generated figure and playback start time. Use the ETag with `If-None-Match` to check for changes. |
-| `GET /api/v1/catalog` | Lenses, runnable templates, examples and solver names |
-| `GET /api/v1/manifest` | Editable source with original numeric types and a revision ETag |
-| `GET /api/v1/schema` | JSON Schemas for changes, view fields, drawing primitives and manifests |
-| `POST /api/v1` | Send `application/json` with the current revision. A stale change returns 409. Invalid changes leave the previous result intact. |
-| `GET /api/v1/export` | Save these bytes unchanged for replay. Reformatting numbers can change the digest. |
+| `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings` and `revision`. |
+| `GET /api/v1/inquiry/catalog` | Discover lens IDs, solver IDs and their supported uses. |
+| `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
+| `POST /api/v1/inquiry` | Apply an action and return the new state. |
+| `GET /api/v1/inquiry/export` | Download the active thread with linked turns, answers, check requests and results. The session layout and derived drawings stay out of the export. |
 
-For example, the following agent action changes the open sheet and draws a path with a moving label.
+For a fresh inquiry, replace the revision in this example with the current value.
 
-```python
-import json
-from urllib.request import Request, urlopen
-
-api = "http://127.0.0.1:8766/api/v1"
-state = json.load(urlopen(api))
-update = {
-    "revision": state["revision"],
-    "lens": "heat",
-    "view": {"display": "outflow_W", "playing": True},
-    "scene": {
-        "note": "Compare heat flow at the two heat capacities.",
-        "marks": [
-            {"kind": "path", "at": "series", "pen": 5, "points": [["x", "y"]]},
-            {"kind": "label", "points": [["x", "y"]], "text": "{y} W"},
-        ],
-    },
+```json
+{
+  "revision": "CURRENT_REVISION",
+  "action": "turn",
+  "text": "A 20 L tank starts at 12 L. Inflow is 3–4 L/s and outflow is 2 L/s. Test the final volume after four seconds.",
+  "design": {"lenses": ["balance"], "solvers": ["interval"], "rubric": "At most 19 L"}
 }
-response = urlopen(Request(api, json.dumps(update).encode(), {"Content-Type": "application/json"}))
-print(json.load(response)["receipt"]["run_id"])
 ```
+
+- `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
+- `view` patches `layout`. Set `page` to `current` or `path`, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
+- Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
+
+### Attached agent
+
+When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `design` and `checks`. Set `action` to `respond` and supply a `reply` matching the schema.
+
+1. Optionally submit one batch of up to 12 checks with `answer: null`. Each check gives a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md) for `experiment` with `action: "run"` or `evaluate`. Use only the selected lenses and solvers.
+2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Offer a specific next decision. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
+
+### Generating a canvas
+
+Compose `answer.elements` from text, relationship maps, illustrations and plots. A `map` connects named nodes with zero-based `related` indices. A `plot` names a retained display and check. If Codex omits a plot after an experiment, Milfoil draws the first requested display with retained data.
+
+Use a `drawing` for a question-specific illustration. Supply a title, description and up to 96 marks on an 800 × 440 frame. Each mark has a pen number from 1 to 6, local SVG path data, plain label text, origin (`x`, `y`) and displacement (`dx`, `dy`). The path or label can be empty. A shared timeline linearly interpolates the marks. For example, `{"action":"view","revision":"CURRENT_REVISION","layout":{"inspect":{"element":0,"progress":50}}}` shows the midpoint of a drawing at element zero. Illustrations explain ideas. Only checks carry calculation receipts.
+
+For shared playback, include `started` (Unix seconds) alongside `progress`. Each client advances from that position at 25 percentage points per second and stops at 100. To pause, send the new position without `started`.
+
+## Experiment sheets
+
+Run `milfoil workbench study.yaml` to open an [experiment](experiments.md) directly. The process holds one sheet in memory. Scrub the curve, jump to a retained maximum with **Peak**, or edit controls and targets in **Setup**. Check that independent solver bindings still express the claim after an edit. **Ask** records a request for a connected agent. It does not invoke Codex. **Save** downloads the sheet for replay. **Open** replaces it with a JSON manifest, plan, receipt or sheet and verifies saved runs by replay.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1` | Sheet revision, receipt, pending request, view, scene, expanded figure and playback time |
+| `GET /api/v1/catalog` | Templates, experiments and solver names |
+| `GET /api/v1/manifest` | Editable source with original numeric types and revision ETag |
+| `POST /api/v1` | Change the sheet using its own revision |
+| `GET /api/v1/export` | Save these bytes unchanged for replay in the original runtime. Reformatting numbers can change the digest. |
 
 Choose at most one experiment action per change. Use `lens` for a family name or number string, `document` for a complete manifest, plan, receipt or exported sheet, or `replay: true` to verify the current receipt. For an in-place edit, combine `fixed` and `controls` patches with optional replacements for `question` and `targets`. Untouched inputs keep their exact numeric types. The workbench shares the agent limit of 100,000 potential model calls. Lean and CalculiX require the trusted CLI. Retain at least one row. The status bar reports omitted rows.
 
 Send any subset of `view` fields. The selected `index` is zero-based. Playback starts there at `started` (Unix seconds), advances at the lower of 30 rows per second or one pass per eight seconds, and loops over retained rows. Stop on a specific row with `{"view":{"playing":false,"index":0}}`. Set `request` to an empty string to clear an answered question.
 
-## Drawing contract
+### Sheet drawings
 
 A scene replaces the previous drawing instructions. An empty object restores automatic generation. Inspect `figure` to see the expanded marks and the current narrative. A new experiment starts with an automatic scene unless you include one. A custom note is authored text. Revise it when its assumptions change.
 

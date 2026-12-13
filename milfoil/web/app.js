@@ -48,8 +48,8 @@ function report(error) {
   if(editing) $("editor-error").textContent=error.message;
   else flash(error.message);
 }
-async function change(data,revision=sheet.revision) {
-  if(busy) return false;
+async function change(data,revision=sheet?.revision) {
+  if(!sheet || busy) return false;
   busy=true;
   $("connection").textContent="Updating";
   try {
@@ -242,6 +242,7 @@ function evidence(plan,result,view) {
   detail("Complete receipt",sheet.receipt);
 }
 function render(next) {
+  document.body.inert=false;
   const previous=sheet;
   sheet=next;
   const {view:v,receipt:{plan,result,run_id}}=sheet;
@@ -371,6 +372,7 @@ $("source").onsubmit=async event=>{
 document.addEventListener("keydown",event=>{
   if(event.key==="Escape" && !editing && (sheet.view.left || sheet.view.right)) view({left:false,right:false});
 });
+document.body.inert=true;
 try {
   catalog=await (await fetch(api+"/catalog")).json();
   library();
