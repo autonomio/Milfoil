@@ -1,14 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Milfoil</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="preload" href="/finlandica.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/desk.css">
+  <link rel="stylesheet" href="/figures.css">
+  <script type="module" src="/desk.js"></script>
 </head>
-<body>
+<body inert>
   <header>
     <div class="brand">
       <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
@@ -18,105 +20,75 @@
       </svg>MILFOIL
     </div>
     <nav aria-label="View">
-      <button data-page="canvas" data-icon="canvas">Canvas</button>
-      <button data-page="data" data-icon="data">Data</button>
-      <button data-page="evidence" data-icon="evidence">Evidence</button>
+      <button id="current" data-icon="canvas">Canvas</button>
+      <button id="path" data-icon="path" title="Trace the decisions behind this answer">Thread</button>
     </nav>
     <div class="tools">
-      <button id="open" data-icon="open" aria-label="Open experiment or sheet"></button>
-      <input type="file" id="file" accept=".json" hidden>
-      <a href="/api/v1/export" download="milfoil.json" data-icon="save" aria-label="Save sheet"></a>
+      <button id="new" data-icon="plus" aria-label="New inquiry"><span>New inquiry</span></button>
       <i></i>
-      <button data-toggle="theme" data-icon="theme" aria-label="Switch theme"></button>
-      <button data-toggle="status" data-icon="status" aria-label="Toggle status bar"></button>
+      <button id="theme" data-icon="sun" aria-label="Switch theme"></button>
+      <button id="status" data-icon="bar" aria-label="Toggle status bar" aria-controls="meta"></button>
     </div>
   </header>
-  <section class="bar" aria-label="Experiment">
-    <button id="library" data-icon="left" data-toggle="left" aria-label="Browse lenses" aria-controls="left">
-      <span id="lens"></span>
-    </button>
-    <div id="options">
-      <label><span>Output</span><select id="display" aria-label="Output"></select></label>
-      <label id="cases"><span>Case</span><select id="case" aria-label="Case"></select></label>
-    </div>
-    <div class="tools">
-      <button id="ask" data-icon="ask" aria-label="Question for an agent"><span>Ask</span></button>
-      <button id="replay" data-icon="replay" aria-label="Replay and verify"><span>Replay</span></button>
-      <i></i>
-      <button id="setup" data-icon="right" data-toggle="right" aria-controls="right" aria-label="Edit setup"><span>Setup</span></button>
-    </div>
+  <section id="bar" aria-label="Inquiry controls">
+    <button id="library" data-icon="left" aria-label="Inquiries" aria-controls="left"><span>Inquiries</span></button>
+    <i></i><div id="title"></div>
+    <button id="finish" hidden></button>
+    <a id="download" href="/api/v1/inquiry/export" download="milfoil.json" data-icon="download" aria-label="Export inquiry"></a>
+    <i></i>
+    <button id="setup" aria-label="Research setup" aria-controls="right"><span>Setup</span></button>
   </section>
-  <form id="follow" hidden>
-    <label for="request">For an agent</label>
-    <input id="request" maxlength="2000" placeholder="Leave a follow-up on this sheet" required>
-    <button id="post">Save</button>
-    <button id="clear" type="button" data-icon="close" aria-label="Clear question"></button>
-  </form>
-  <main>
-    <aside id="left" aria-label="Lens library" hidden>
-      <h2>Lenses <button data-toggle="left" data-icon="close" aria-label="Close lenses"></button></h2>
-      <input id="filter" type="search" placeholder="Find a lens" aria-label="Find a lens">
-      <div id="lenses"></div>
+  <div id="work">
+    <aside id="left" aria-label="Inquiries" hidden>
+      <div class="heading">Inquiries<button data-icon="close" id="close-left" aria-label="Close inquiries"></button></div>
+      <input id="find" type="search" aria-label="Search inquiries" placeholder="Search questions">
+      <div class="list" id="questions"></div>
     </aside>
-    <article>
-      <section id="canvas" aria-label="Experiment canvas">
-        <div class="heading">
-          <div>
-            <h1 id="question"></h1>
-            <p id="note"></p>
+    <main>
+      <div id="surface">
+        <div id="start" hidden>
+          <div id="art"><canvas aria-hidden="true"></canvas></div>
+          <h1 id="prompt"></h1>
+          <p id="activity" role="status"></p>
+          <button id="retry" data-icon="retry" hidden>Retry turn</button>
+        </div>
+        <div id="page"></div>
+      </div>
+      <form id="composer" hidden>
+        <div id="decision"></div>
+        <div class="entry">
+          <textarea id="input" rows="2" maxlength="16000" aria-label="Research question or reply" placeholder="Ask a question…" required></textarea>
+          <div class="actions">
+            <button type="button" data-setup="lenses" data-icon="lens">Lenses</button>
+            <button type="button" data-setup="solvers" data-icon="solver">Solvers</button>
+            <button type="button" data-setup="rubric" data-icon="rubric">Rubric</button>
+            <button type="submit" id="send" data-icon="up" aria-label="Send" title="Send · Enter"></button>
           </div>
-          <div id="reading"><span id="measure"></span><strong id="value"></strong></div>
         </div>
-        <svg id="plot" role="img"></svg>
-        <div id="transport">
-          <button id="play" data-icon="play" aria-label="Play sweep"></button>
-          <label for="cursor" id="position"></label>
-          <input type="range" id="cursor" min="0" step="1" aria-label="Selected row">
-          <button id="peak" data-icon="peak" aria-label="Go to maximum"><span>Peak</span></button>
-        </div>
-        <div class="titleblock">
-          <span id="plate"></span>
-          <div id="quick"></div>
-          <span id="pens"></span>
-        </div>
-      </section>
-      <section id="data" class="scroll" aria-label="Retained rows" hidden></section>
-      <section id="evidence" class="scroll" aria-label="Evidence" hidden></section>
-    </article>
-    <aside id="right" aria-label="Setup" hidden>
-      <h2>Setup <button data-toggle="right" data-icon="close" aria-label="Close setup"></button></h2>
-      <form id="form">
-        <label>Question<textarea id="edit-question" rows="3" required></textarea></label>
-        <h3>Fixed inputs</h3>
-        <div id="inputs"></div>
-        <h3>Controls</h3>
-        <div id="controls"></div>
-        <h3>Targets</h3>
-        <div id="targets"></div>
-        <button class="primary">Run experiment</button>
       </form>
-      <h3>Source</h3>
-      <p id="domain"></p>
-      <details><summary>Solvers</summary><div id="solvers"></div></details>
-      <button class="link" id="manifest">Edit manifest and solver bindings</button>
-      <button class="link" id="scene">Edit drawing and narrative</button>
-      <a class="link" href="/api/v1/schema" target="_blank" rel="noopener">API schema ↗</a>
+    </main>
+    <aside id="right" aria-label="Research setup" hidden>
+      <div class="heading">Research setup<button data-icon="close" id="close-right" aria-label="Close setup"></button></div>
+      <div id="sections">
+        <button data-section="lenses">Lenses</button>
+        <button data-section="solvers">Solvers</button>
+        <button data-section="rubric">Rubric</button>
+      </div>
+      <input id="filter" type="search" aria-label="Filter lenses and solvers">
+      <div id="options" class="list"></div>
+      <label id="criterion">How will you judge the answer?
+        <textarea id="rubric" rows="7" placeholder="Describe what a good outcome looks like across all lenses…"></textarea>
+      </label>
+      <div id="apply">
+        <button id="clear">Clear</button>
+        <button id="save" class="primary" data-icon="check">Apply setup</button>
+      </div>
     </aside>
-  </main>
-  <footer>
-    <span id="connection" role="status">Connecting</span>
-    <span id="coverage"></span><span id="count"></span>
-    <span id="identity"></span>
-    <span id="version"></span>
+    <button id="notice" role="alert" hidden></button>
+  </div>
+  <footer id="meta">
+    <span id="agent"></span><i></i><span id="phase" aria-live="polite"></span>
+    <span id="summary"></span><span id="turns"></span>
   </footer>
-  <dialog>
-    <form method="dialog" id="source">
-      <h2><span id="source-name"></span><button type="button" data-icon="close" aria-label="Close editor"></button></h2>
-      <textarea id="editor" spellcheck="false" aria-label="JSON source"></textarea>
-      <p id="editor-error" role="alert"></p>
-      <button class="primary">Apply</button>
-    </form>
-  </dialog>
-  <div id="message" role="alert" hidden></div>
 </body>
 </html>

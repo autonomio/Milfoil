@@ -1,4 +1,4 @@
 interface:
   display_name: "Milfoil"
-  short_description: "Control a live canvas, run experiments and check evidence"
-  default_prompt: "Use $milfoil to test this claim and report assumptions, evidence and limits."
+  short_description: "Explore a research question and trace the evidence"
+  default_prompt: "Use $milfoil to explore my question on the workbench. Suggest lenses, solvers and a shared rubric, then let me choose what to pursue."

@@ -1,4 +1,4 @@
-"""One loopback workspace. Browsers and agents read and replace the same sheet."""
+"""A shared local research workspace for people and agents."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,12 +17,15 @@ from formalgen.milfoil import BACKENDS
 from . import __version__
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
+from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
 API = "/api/v1"
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
-ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "plot.js": "text/javascript",
+ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
+          "figures.css": "text/css", "figures.js": "text/javascript",
+          "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
           "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain"}
 
 
@@ -267,6 +270,28 @@ class Workbench:
         return sheet | dict(sheet_id=digest(sheet))
 
 
+def inquiry_view(state):
+    """Derive the visible plots without modifying the saved turns."""
+    turns, layout = state["thread"]["turns"], state["layout"]
+    drawings = {}
+    if turns and layout["page"] == "current":
+        turn = turns[layout["focus"] if layout["focus"] is not None else -1]
+        for i, element in enumerate((turn["answer"] or {}).get("elements", [])):
+            if element["kind"] != "plot":
+                continue
+            receipt = turn["checks"][element["check"]]["response"]["result"]
+            values = receipt["result"]
+            selected = layout["inspect"] if layout["inspect"].get("element") == i else {}
+            case = selected.get("case", next(iter(values["surfaces"])))
+            index = selected.get("index", 0)
+            view = View(case=case, display=element["display"], index=index)
+            try:
+                drawings[str(i)] = dict(case=case, index=index, figure=_figure(receipt, view, Scene()))
+            except ValueError as error:
+                drawings[str(i)] = dict(error=str(error))
+    return state | dict(drawings=drawings)
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, value, status=200, *, mime="application/json", revision=None):
         data = value if isinstance(value, bytes) else canonical(value).encode()
@@ -292,12 +317,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send({"error": "Local requests only"}, 403)
-        if self.path == API:
-            state = self.server.workbench.state
+        if self.path == API + "/inquiry/export":
+            return self.send(self.server.inquiry.state()["thread"])
+        if self.path in (API, API + "/inquiry"):
+            state = self.server.inquiry.state() if self.path.endswith("/inquiry") else self.server.workbench.state
             if self.headers.get("If-None-Match") == f'"{state["revision"]}"':
                 self.send_response(304)
                 self.end_headers()
                 return
+            if self.path.endswith("/inquiry"):
+                state = inquiry_view(state)
             return self.send(state, revision=state["revision"])
         if self.path == API + "/export":
             return self.send(self.server.workbench.export())
@@ -305,15 +334,19 @@ class Handler(BaseHTTPRequestHandler):
             state = self.server.workbench.state
             return self.send(json.dumps(state["receipt"]["plan"]["manifest"], indent=2).encode(),
                              revision=state["revision"])
+        if self.path == API + "/inquiry/catalog":
+            return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"])
+                                          for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE))
         if self.path == API + "/catalog":
             lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
                       for k, v in FAMILIES.items()}
             return self.send(dict(version=__version__, lenses=lenses, experiments=experiments(),
                                   solvers={k: kind for k, (_, kind) in BACKENDS.items()}))
         if self.path == API + "/schema":
-            return self.send(dict(change=Change.model_json_schema(), view=View.model_json_schema(),
+            return self.send(dict(inquiry=Action.model_json_schema(), layout=Layout.model_json_schema(),
+                                  change=Change.model_json_schema(), view=View.model_json_schema(),
                                   manifest=Manifest.model_json_schema()))
-        name = "index.html" if self.path == "/" else self.path[1:]
+        name = self.server.home if self.path == "/" else self.path[1:]
         if name in ASSETS:
             return self.send((WEB / name).read_bytes(), mime=ASSETS[name])
         self.send({"error": "Unknown resource"}, 404)
@@ -321,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send({"error": "Local requests only"}, 403)
-        if self.path != API:
+        if self.path not in (API, API + "/inquiry"):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
@@ -330,7 +363,10 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 16_777_216:
                 return self.send({"error": "Expected 1 byte to 16 MiB"}, 413)
             request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
-            state = self.server.workbench.update(request)
+            workspace = self.server.inquiry if self.path.endswith("/inquiry") else self.server.workbench
+            state = workspace.update(request)
+            if workspace is self.server.inquiry:
+                state = inquiry_view(state)
         except Conflict as error:
             return self.send({"error": str(error)}, 409)
         except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError, RuntimeError) as error:
@@ -341,10 +377,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def serve(port, document=None):
-    workspace = Workbench(document)
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.workbench = workspace
+class Server(ThreadingHTTPServer):
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "inquiry"):
+            self.inquiry.db.close()
+
+
+def serve(port, document=None, *, database=":memory:", responder=None):
+    server = Server(("127.0.0.1", port), Handler)
+    server.inquiry = Inquiry(database, responder)
+    server.workbench = Workbench(document)
+    server.home = "index.html" if document is None else "experiment.html"
     return server
 
 
@@ -352,9 +396,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="milfoil workbench", description=__doc__)
     parser.add_argument("document", nargs="?", type=Path, help="Manifest, receipt or saved sheet")
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--attached", action="store_true", help="Leave turns for an attached agent instead of Codex")
+    parser.add_argument("--database", type=Path, help="Local SQLite inquiry history")
     args = parser.parse_args(argv)
     try:
-        with serve(args.port, read_document(args.document) if args.document else None) as server:
+        db = args.database or Path.home() / ".local" / "share" / "milfoil" / f"desk-{args.port}.sqlite"
+        db.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
+        with serve(args.port, read_document(args.document) if args.document else None,
+                   database=db, responder=None if args.attached else codex_turn) as server:
             print(f"Milfoil · http://127.0.0.1:{server.server_port}/", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:

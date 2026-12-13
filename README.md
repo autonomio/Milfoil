@@ -16,7 +16,7 @@ Use [Python or the command line](docs/reference.md) for individual calculations,
 
 ## Workbench
 
-After [installation](#install), run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Select a resonance curve, change the damping or open a lens. Save the sheet to replay the experiment and its drawing. People and agents share [one workbench API](docs/workbench.md).
+After [installation](#install), run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question. Choose lenses and solvers under one rubric, or let your signed-in Codex CLI propose a setup. Follow a suggestion, add your own observations or change direction. **Canvas** shows the current answer. **Thread** traces how you reached it. Inquiries are saved locally. See [the shared API and what goes to Codex](docs/workbench.md).
 
 ## Key features
 
