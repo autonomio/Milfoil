@@ -42,7 +42,7 @@ nav button[aria-pressed=true] { border-color:var(--blue); color:var(--ink) }
 i { flex:none; width:1px; height:17px; background:var(--line); margin:0 6px }
 #new { color:var(--ink) }
 #bar { height:48px; font-size:15px; gap:6px }
-#title { flex:auto; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding:0 6px }
+#title { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding:0 6px }
 #library { padding-left:5px }
 #setup { padding-right:5px }
 #finish { flex:none; border:1px solid var(--edge); min-height:28px; color:var(--ink) }
@@ -51,6 +51,20 @@ footer { height:36px; border-top:1px solid var(--line); font-size:14px; gap:10px
 #agent::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--blue) }
 #summary { margin-left:auto }
 #turns { border-left:1px solid var(--line); padding-left:16px; margin-left:6px }
+#preview {
+  width:min(440px,100% - 24px); max-height:calc(100dvh - 24px); padding:20px; color:var(--ink);
+  background:var(--paper); border:1px solid var(--edge); border-radius:14px
+}
+#preview[open] { display:flex; flex-direction:column }
+#preview::backdrop { background:#10141bad }
+#file-name, #file-info, #file-note { color:var(--muted); font-size:15px; margin-top:6px }
+#file-title { margin-top:16px; max-height:4.05em; overflow:auto }
+#file-title:empty { display:none }
+#verification { color:var(--blue); margin-top:16px; border-top:1px solid var(--line); padding-top:14px; overflow-wrap:anywhere }
+#verification p { margin-top:4px; color:var(--ink) }
+#file-actions { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px }
+#file-actions:has(button:not([hidden])) { margin-top:16px }
+#import-file { margin-top:0 }
 #work { flex:1; display:flex; position:relative; min-height:0 }
 main { flex:1; min-width:0; display:flex; flex-direction:column; container-type:inline-size }
 #surface { flex:1; overflow:auto; overscroll-behavior:contain; overflow-anchor:none }
@@ -94,7 +108,8 @@ aside { display:flex; flex:none; flex-direction:column; width:min(355px,100%); b
 .heading { justify-content:space-between; font-size:23px; letter-spacing:-.02em }
 .heading button { color:var(--muted) }
 .list { flex:1; overflow:auto; min-height:0 }
-#questions button { width:100%; padding:16px 9px; text-align:left; justify-content:flex-start; overflow-wrap:anywhere }
+#questions button { display:grid; gap:4px; width:100%; padding:12px 9px; text-align:left; justify-content:start; overflow-wrap:anywhere }
+#questions small { color:var(--muted); font-size:14px }
 #questions button[aria-pressed=true] { background:var(--panel) }
 #sections { justify-content:space-between; padding-bottom:9px; border-bottom:1px solid var(--line) }
 #sections button { padding:0 6px }
@@ -119,6 +134,7 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
   border:1px solid var(--edge); color:var(--ink); padding:12px; width:max-content; max-width:90%; z-index:5; overflow-wrap:anywhere }
 #page { width:min(820px,100% - 48px); margin:40px auto 80px; overflow-wrap:anywhere; font-size:18px; line-height:1.46 }
 .overline { justify-content:space-between; margin-bottom:15px; color:var(--muted); min-height:34px; font-size:15px }
+.intro .overline { flex-wrap:wrap }
 .overline select { background:var(--paper); color:var(--muted); max-width:52%; width:124px; font:inherit; border:0 }
 .proposal-link { margin:19px 16px 0 0; color:var(--blue); font-size:16px; padding:0; text-align:left }
 .proposal-link svg { width:14px }
@@ -196,10 +212,13 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   nav button { padding-inline:6px; font-size:15px }
   nav svg { display:none }
   #bar { height:42px; gap:0 }
+  #bar button:not(#finish),#bar a { padding-inline:5px }
   #title { font-size:14px }
   footer { font-size:13px; gap:6px }
 }
 @media(max-width:540px) {
+  #preview { padding:14px }
+  #file-actions button { padding-inline:7px; gap:5px }
   header { padding-inline:9px; gap:2px; grid-template-columns:auto 1fr auto }
   nav { justify-content:center }
   .brand { font-size:16px; gap:5px; letter-spacing:.15em }
@@ -212,6 +231,7 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   .elements { grid-template-columns:minmax(0,1fr) }
   #page,#page.timeline,#composer,.opening #composer { width:calc(100% - 32px) }
   #page { margin-top:24px; font-size:17px }
+  .intro .overline button { padding:0; gap:4px }
   #composer { margin-bottom:14px }
   .step { padding-left:46px }
   .marker,.curve { width:45px }

@@ -14,6 +14,18 @@ Automatic replies use the signed-in Codex CLI (`codex login status`). Codex rece
 
 Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic Codex calls.
 
+## Save, reopen and branch
+
+**Download inquiry** saves one inquiry as a `.milfoil` JSON file. It includes the submitted questions, choices, answers, setups, canvas elements, calculation requests and results, and the selected turn and point or frame. Keep it private. Unsent drafts and other inquiries stay outside the file.
+
+- Use **Open inquiry file** to check the file, then **Open as copy** to continue under a new ID. Earlier JSON downloads also open. Opening makes no Codex call and runs no saved calculations. Use **Retry turn** for an unfinished reply.
+- Choose a completed turn in **Thread** and select **Fork here** on its canvas to try another direction. The fork contains the history through that turn. Both inquiries remain under **Inquiries**.
+- **Recheck calculations** reruns the recorded requests locally. Only use this on files you trust. Exact matches can depend on the original engine, runtime and installed solvers. The saved answers remain readable even when a calculation differs. A new Codex response can vary.
+
+To check a file without opening a workbench, run `milfoil verify study.milfoil`. This checks the file digest, linked turns and calculation receipts. Earlier JSON files lack the outer digest. These checks detect changes and cannot establish authorship or scientific validity. Add `--replay` to compare calculations. Exit codes are 0 for success, 1 for a replay mismatch or unavailable calculation and 2 for invalid input.
+
+To open a copy on a separate desk, run `milfoil workbench study.milfoil --port 8767`.
+
 ## Shared API
 
 People and agents use the same endpoints. Read the current state, then POST `application/json` to the same URL with its `revision`. On 409, reread before acting. For polling, send the quoted ETag as `If-None-Match` on a state GET. An unchanged revision returns 304.
@@ -24,7 +36,13 @@ People and agents use the same endpoints. Read the current state, then POST `app
 | `GET /api/v1/inquiry/catalog` | Discover lens IDs, solver IDs and their supported uses. |
 | `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
 | `POST /api/v1/inquiry` | Apply an action and return the new state. |
-| `GET /api/v1/inquiry/export` | Download the active thread with linked turns, answers, check requests and results. The session layout and derived drawings stay out of the export. |
+| `GET /api/v1/inquiry/file` | Save the portable file. Append `?revision=REVISION` to reject a changed snapshot. |
+| `GET /api/v1/inquiry/export` | Read the original thread JSON without the view or file digest. |
+| `POST /api/v1/inquiry/verify` | Validate a portable or older file and return its summary without importing it. |
+| `POST /api/v1/inquiry/replay` | Verify and compare local calculations. Each result names the one-based turn and check, whether it matched and why. |
+| `POST /api/v1/inquiry/import` | Open a new copy. Supply the latest quoted inquiry ETag in `If-Match`. |
+
+For these three file POSTs, send the original file bytes as `application/json` to preserve numeric precision. The HTTP limit is 128 MiB. Use the CLI for larger files.
 
 For a fresh inquiry, replace the revision in this example with the current value.
 
@@ -40,6 +58,7 @@ For a fresh inquiry, replace the revision in this example with the current value
 - `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
 - `view` patches `layout`. Set `page` to `current` or `path`, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
 - Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
+- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. The copy records its source ID and turn count in `origin`.
 
 ### Attached agent
 

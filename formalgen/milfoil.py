@@ -252,6 +252,10 @@ def main(argv=None):
         from .unit_catalog import main as units
 
         return units(argv[1:])
+    if argv[:1] == ["verify"]:
+        from milfoil.workbench import verify_main
+
+        return verify_main(argv[1:])
     if argv[:1] == ["workbench"]:
         from milfoil.workbench import main as workbench
 
@@ -265,7 +269,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="milfoil", description=__doc__,
         epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, compose, equations, fluids, investigate, phenomena, "
-               "relationships, texts, training, units, workbench, world. Use milfoil COMMAND --help for details.",
+               "relationships, texts, training, units, verify, workbench, world. Use milfoil COMMAND --help for details.",
     )
     parser.add_argument("--version", action="version", version=f"Milfoil {__version__}")
     mode = parser.add_mutually_exclusive_group(required=True)

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 from secrets import token_hex
+import sqlite3
 from threading import Lock
 from time import time
 from typing import Literal
@@ -21,6 +22,8 @@ from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
 API = "/api/v1"
+INQUIRY = API + "/inquiry"
+FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
@@ -317,16 +320,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send({"error": "Local requests only"}, 403)
-        if self.path == API + "/inquiry/export":
+        if self.path == INQUIRY + "/export":
             return self.send(self.server.inquiry.state()["thread"])
-        if self.path in (API, API + "/inquiry"):
-            state = self.server.inquiry.state() if self.path.endswith("/inquiry") else self.server.workbench.state
-            if self.headers.get("If-None-Match") == f'"{state["revision"]}"':
+        path, _, query = self.path.partition("?")
+        if path == INQUIRY + "/file":
+            from .portable import pack
+
+            state = self.server.inquiry.state()
+            if query and query != "revision=" + state["revision"]:
+                return self.send({"error": "The inquiry changed. Download again."}, 409)
+            if not state["thread"]["turns"]:
+                return self.send({"error": "Ask a question before downloading."}, 400)
+            return self.send(pack(state["thread"], state["layout"]), revision=state["revision"])
+        if self.path in (API, INQUIRY):
+            desk = self.server.inquiry
+            state = self.server.workbench.state
+            revision = desk.revision if self.path == INQUIRY else state["revision"]
+            if self.headers.get("If-None-Match") == f'"{revision}"':
                 self.send_response(304)
                 self.end_headers()
                 return
-            if self.path.endswith("/inquiry"):
-                state = inquiry_view(state)
+            if self.path == INQUIRY:
+                state = inquiry_view(desk.state())
             return self.send(state, revision=state["revision"])
         if self.path == API + "/export":
             return self.send(self.server.workbench.export())
@@ -354,21 +369,32 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send({"error": "Local requests only"}, 403)
-        if self.path not in (API, API + "/inquiry"):
+        if self.path not in (API, INQUIRY, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 16_777_216:
-                return self.send({"error": "Expected 1 byte to 16 MiB"}, 413)
+            limit = 128 if self.path in FILE_ACTIONS else 16
+            if not 0 < length <= limit * 1024**2:
+                return self.send({"error": f"Expected 1 byte to {limit} MiB"}, 413)
             request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
-            workspace = self.server.inquiry if self.path.endswith("/inquiry") else self.server.workbench
-            state = workspace.update(request)
-            if workspace is self.server.inquiry:
-                state = inquiry_view(state)
+            if self.path == INQUIRY + "/import":
+                desk = self.server.inquiry
+                revision = desk.revision
+                if self.headers.get("If-Match") != f'"{revision}"':
+                    raise Conflict("Import requires the latest quoted inquiry revision in If-Match.")
+                state = inquiry_view(desk.import_file(request, revision))
+            elif self.path in FILE_ACTIONS:
+                return self.send(verify(request, replay=self.path.endswith("/replay")))
+            elif self.path == INQUIRY:
+                state = inquiry_view(self.server.inquiry.update(request))
+            else:
+                state = self.server.workbench.update(request)
         except Conflict as error:
             return self.send({"error": str(error)}, 409)
+        except sqlite3.Error:
+            return self.send({"error": "Could not save this inquiry. Check local storage."}, 500)
         except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError, RuntimeError) as error:
             return self.send({"error": str(error)[:800]}, 400)
         self.send(state, revision=state["revision"])
@@ -386,15 +412,44 @@ class Server(ThreadingHTTPServer):
 
 def serve(port, document=None, *, database=":memory:", responder=None):
     server = Server(("127.0.0.1", port), Handler)
-    server.inquiry = Inquiry(database, responder)
-    server.workbench = Workbench(document)
-    server.home = "index.html" if document is None else "experiment.html"
-    return server
+    try:
+        server.inquiry = Inquiry(database, responder)
+        if isinstance(document, dict) and ("thread" in document or "turns" in document):
+            server.inquiry.import_file(document, server.inquiry.revision)
+            document = None
+        server.workbench = Workbench(document)
+        server.home = "index.html" if document is None else "experiment.html"
+        return server
+    except Exception:
+        server.server_close()
+        raise
+
+
+def verify(document, *, replay=False):
+    from . import portable
+
+    thread, _, report = portable.unpack(document)
+    if replay:
+        report["replay"] = portable.replay(thread)
+    return report
+
+
+def verify_main(argv):
+    parser = argparse.ArgumentParser(prog="milfoil verify", description="Verify a saved inquiry without importing it.")
+    parser.add_argument("file", type=Path, help="Milfoil inquiry or legacy inquiry JSON")
+    parser.add_argument("--replay", action="store_true", help="Rerun the recorded local calculations and compare receipts")
+    args = parser.parse_args(argv)
+    try:
+        report = verify(read_document(args.file), replay=args.replay)
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RecursionError) as error:
+        parser.exit(2, f"{parser.prog}: {str(error)[:800]}\n")
+    print(json.dumps(report, indent=2))
+    return 0 if all(row["matched"] for row in report.get("replay", [])) else 1
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="milfoil workbench", description=__doc__)
-    parser.add_argument("document", nargs="?", type=Path, help="Manifest, receipt or saved sheet")
+    parser.add_argument("document", nargs="?", type=Path, help="Saved inquiry, manifest, receipt or sheet")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--attached", action="store_true", help="Leave turns for an attached agent instead of Codex")
     parser.add_argument("--database", type=Path, help="Local SQLite inquiry history")
@@ -408,5 +463,5 @@ def main(argv=None):
             server.serve_forever()
     except KeyboardInterrupt:
         pass
-    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RuntimeError) as error:
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, ArithmeticError, RuntimeError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")

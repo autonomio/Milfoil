@@ -1,0 +1,258 @@
+"""Portable Milfoil inquiries. Opening validates recorded data without executing it."""
+
+from time import time
+from typing import Literal
+
+from pydantic import Field, ValidationError
+
+from formalgen.solver_evidence import STATUSES
+from . import __version__, agent
+from .experiments import _checked
+from .inquiry import Answer, Calculation, Design, Layout, _reference, _request, validate_answer
+from .manifest import Manifest, Record, canonical, digest, require_json
+
+VERSION = "milfoil/inquiry-file/v1"
+
+
+class _Origin(Record):
+    kind: Literal["import", "fork"]
+    thread: str = Field(pattern=r"^[a-f0-9]{24}$")
+    turn: int = Field(ge=1)
+    file_id: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+
+
+class _Check(Record):
+    purpose: str
+    request: dict
+    response: agent.Success | agent.Failure
+    receipt_id: str
+
+
+class _Turn(Record):
+    input: str = Field(max_length=16000)
+    selected: str
+    design: Design
+    at: float
+    previous: str | None
+    checks: list[_Check] = Field(max_length=12)
+    inspected: dict | None = None
+    answer: Answer | None
+    id: str | None = None
+
+
+class _Thread(Record):
+    id: str = Field(pattern=r"^[a-f0-9]{24}$")
+    title: str = Field(min_length=1)
+    phase: Literal["ready", "finished", "thinking", "checking", "waiting", "interrupted"]
+    design: Design
+    error: str
+    turns: list[_Turn] = Field(min_length=1)
+    origin: _Origin | None = None
+
+
+def pack(thread, layout):
+    """Snapshot the shared canvas at its current position, without local UI preferences."""
+    if not thread["turns"]:
+        raise ValueError("Ask a question before downloading an inquiry")
+    view = {key: layout[key] for key in ("page", "focus", "inspect")}
+    inspected = view["inspect"]
+    if "started" in inspected:
+        elapsed = max(0, time() - inspected["started"])
+        view["inspect"] = dict(element=inspected["element"],
+                               progress=min(100, inspected["progress"] + int(elapsed * 25)))
+    body = dict(version=VERSION, milfoil_version=__version__, thread=thread, view=view)
+    return body | dict(file_id=digest(body))
+
+
+def _evidence(result):
+    profiles = result["result"].get("evidence", {"profiles": {}}) if "plan" in result else result
+    for question, group in profiles["profiles"].items():
+        for claim in group:
+            for item in claim["evidence"]:
+                if (item["status"] not in STATUSES or not isinstance(item["details"], dict)
+                        or item["claim_id"] != claim["claim"]["id"] or question != claim["claim"]["question"]):
+                    raise ValueError("Invalid recorded evidence")
+                yield item
+
+
+def _check_rows(plan, data):
+    """Validate all selectable surfaces before saving, even if a different turn is open."""
+    manifest = plan["manifest"]
+    hypotheses = manifest["hypotheses"] or {"baseline": {}}
+    varying = next(iter(hypotheses.values())).keys()
+    displays = set(manifest["displays"])
+    rows = data["rows"]
+    if (any(h.keys() != varying for h in hypotheses.values()) or not varying <= plan["inputs"].keys()
+            or data["surfaces"].keys() != hypotheses.keys() or plan["displays"].keys() != displays
+            or not all(isinstance(unit, str) for unit in plan["displays"].values())
+            or plan["profile"]["coverage"] not in ("exact", "sampled")
+            or data["evaluations"] != plan["profile"]["evaluations"]
+            or data["covered_points"] != plan["profile"]["covered_points"]
+            or not isinstance(rows, list) or len(rows) != min(data["evaluations"], manifest["sweep"]["retain"])):
+        raise ValueError("Invalid experiment results")
+
+    def numeric(values, keys):
+        return values.keys() == keys and all(type(v) in (int, float) for v in values.values())
+
+    def valid_index(index):
+        return type(index) is int and 0 <= index < data["evaluations"]
+
+    controls = manifest["controls"].keys()
+    design = data.get("design", {})
+    if design.get("next_test"):
+        test = design["tests"][design["next_test"]]
+        if test["readout"] not in displays or not numeric(test["controls"], controls):
+            raise ValueError("Invalid next measurement")
+    for case, surface in data["surfaces"].items():
+        if "targets" in data:
+            verdict = data["targets"]["cases"][case]
+            if (not isinstance(verdict, dict) or type(surface["hits"]) is not int
+                    or not 0 <= surface["hits"] <= surface["count"]
+                    or ("display" in verdict and not valid_index(verdict["witness"]["index"]))):
+                raise ValueError("Invalid target result")
+        for display in displays:
+            for side in ("min", "max"):
+                point = surface["ranges"][display][side]
+                if (type(point["value"]) not in (int, float) or not valid_index(point["index"])
+                        or not numeric(point["controls"], controls)):
+                    raise ValueError("Invalid experiment range")
+    for i, row in enumerate(rows):
+        if (type(row["index"]) is not int or row["index"] != i or not numeric(row["controls"], controls)
+                or row["predictions"].keys() != hypotheses.keys()):
+            raise ValueError("Invalid retained experiment row")
+        for values in row["predictions"].values():
+            if not numeric(values, displays):
+                raise ValueError("Invalid experiment prediction")
+
+
+def _check_receipt(check, design):
+    request, response = check["request"], check["response"]
+    if "version" not in response or check["receipt_id"] != digest([request, response]):
+        raise ValueError("Check receipt integrity failed")
+    # Apply the same lens and solver limits as a live turn. No dispatch on open.
+    _request(Calculation(purpose=check["purpose"], request_json=canonical(request)), design)
+    if not response["ok"]:
+        return
+    result = response["result"]
+    if request["operation"] == "experiment":
+        agent.Experiment.model_validate(request)
+        plan = _checked(result)
+        manifest = Manifest.model_validate(request["document"]).model_dump()
+        study = manifest["design"]
+        if study and not study["basis"] and any(study[k] for k in ("observations", "holdout", "policy", "preference")):
+            study["basis"] = plan["measurement_basis"]
+        if digest(manifest) != plan["manifest_id"]:
+            raise ValueError("Experiment receipt belongs to a different request")
+        _check_rows(plan, result["result"])
+        claims = manifest["claims"]
+    else:
+        agent.Evaluate.model_validate(request)
+        if set(result) != {"profiles"}:
+            raise ValueError("Expected an evaluation result")
+        claims = request["claims"]
+    expected = [(c["id"], s) for c in claims for stage in c["stages"] for s in stage["solvers"]]
+    if (len({c["id"] for c in claims}) != len(claims)
+            or sorted(expected) != sorted((e["claim_id"], e["solver"]) for e in _evidence(result))):
+        raise ValueError("Evidence does not match the requested claims and solvers")
+
+
+def _check_reference(previous, ref):
+    """An inspected point, concept or frame must exist on the preceding canvas."""
+    selection = {k: ref[k] for k in ("element", "progress", "case", "index") if k in ref}
+    if "node" in ref:
+        element = previous["answer"]["elements"][ref["element"]]
+        selection["node"] = element["nodes"].index(ref["node"])
+    Layout(inspect=selection).check([previous])
+    if canonical(_reference(previous, selection)) != canonical(ref):
+        raise ValueError("Invalid reference to the previous canvas")
+
+
+def _check_thread(thread):
+    book = _Thread.model_validate(thread)
+    book.design.check()
+    if book.origin and (book.origin.thread == book.id or book.origin.turn > len(book.turns)):
+        raise ValueError("Invalid inquiry origin")
+    if book.title != book.turns[0].input:
+        raise ValueError("The opening question does not match the inquiry")
+    previous = None
+    for n, (turn, raw) in enumerate(zip(book.turns, thread["turns"]), 1):
+        if turn.previous != (previous["id"] if previous else None):
+            raise ValueError(f"Broken turn link at turn {n}")
+        if not (turn.input.strip() or turn.selected) or (turn.selected and
+                (not previous or turn.selected not in previous["answer"]["choices"])):
+            raise ValueError(f"Invalid input or selection at turn {n}")
+        if "inspected" in raw:
+            _check_reference(previous, turn.inspected)
+        turn.design.check()
+        for check in raw["checks"]:
+            _check_receipt(check, raw["design"])
+        if turn.answer is None:
+            if n != len(book.turns) or book.phase in ("ready", "finished") or "id" in raw:
+                raise ValueError(f"Incomplete turn {n}")
+        else:
+            if turn.id != digest({k: v for k, v in raw.items() if k != "id"}):
+                raise ValueError(f"Turn {n} integrity check failed")
+            validate_answer(turn.answer, raw["checks"])
+        previous = raw
+    if previous["answer"] is not None and book.phase not in ("ready", "finished"):
+        raise ValueError("Inconsistent inquiry phase")
+
+
+def unpack(document):
+    """Validate original JSON values, retaining their exact types and recorded IDs."""
+    try:
+        require_json(document)
+        if not isinstance(document, dict):
+            raise ValueError("Expected a Milfoil inquiry file")
+        legacy = "version" not in document
+        if legacy:
+            thread = document
+            view = dict(page="current", focus=None, inspect={})
+        else:
+            if document["version"] != VERSION or set(document) != {
+                    "version", "milfoil_version", "thread", "view", "file_id"}:
+                raise ValueError("Unsupported inquiry file format")
+            if document["file_id"] != digest({k: v for k, v in document.items() if k != "file_id"}):
+                raise ValueError("Inquiry file integrity check failed")
+            if not isinstance(document["milfoil_version"], str) or not document["milfoil_version"]:
+                raise ValueError("Missing Milfoil version")
+            thread, view = document["thread"], document["view"]
+        _check_thread(thread)
+        if set(view) != {"page", "focus", "inspect"} or "started" in view["inspect"]:
+            raise ValueError("Invalid saved canvas view")
+        Layout.model_validate(view).check(thread["turns"])
+        report = dict(valid=True, legacy=legacy, turns=len(thread["turns"]), title=thread["title"],
+                      checks=sum(len(t["checks"]) for t in thread["turns"]),
+                      file_id=document.get("file_id"), milfoil_version=document.get("milfoil_version"))
+        return thread, view, report
+    except ValidationError as error:
+        issue = error.errors(include_input=False, include_url=False)[0]
+        field = ".".join(map(str, issue["loc"]))
+        raise ValueError(f"Invalid inquiry field {field}: {issue['msg']}") from error
+    except (TypeError, KeyError, IndexError, AttributeError, ArithmeticError, RecursionError) as error:
+        raise ValueError("Invalid inquiry data") from error
+
+
+def replay(thread):
+    """Explicit local verification of check receipts. Never call the language model."""
+    unpack(thread)
+    reports = []
+    for n, turn in enumerate(thread["turns"], 1):
+        for i, check in enumerate(turn["checks"], 1):
+            request = check["request"]
+            response = agent.run(request)
+            matched = False
+            if not response["ok"]:
+                reason = response["message"]
+            elif failures := [e for e in _evidence(response["result"])
+                              if e["status"] in ("error", "unavailable", "skipped")]:
+                reason = ", ".join(f"{e['solver']} {e['status']}" for e in failures)
+            elif digest([request, response]) != check["receipt_id"]:
+                old = check["response"].get("result", {}).get("plan", {})
+                new = response["result"].get("plan", {})
+                reason = ("Experiment runtime changed" if old.get("engine") != new.get("engine")
+                          else "Recorded response differs")
+            else:
+                matched, reason = True, "Exact receipt match"
+            reports.append(dict(turn=n, check=i, matched=matched, reason=reason))
+    return reports

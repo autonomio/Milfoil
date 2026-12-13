@@ -371,7 +371,7 @@ class Layout(Record):
 
 class Action(Record):
     revision: str
-    action: Literal["turn", "configure", "view", "new", "open", "finish", "resume", "retry", "respond"]
+    action: Literal["turn", "configure", "view", "new", "open", "fork", "finish", "resume", "retry", "respond"]
     text: str = Field(default="", max_length=16000)
     choice: int | None = None
     design: Design | None = None
@@ -411,6 +411,7 @@ class Inquiry:
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
         row = self.db.execute("SELECT body FROM inquiries ORDER BY updated DESC LIMIT 1").fetchone()
         self.book = self._restore(row) if row else blank()
+        self._stored = row[0] if row else None
         self.layout = Layout().model_dump()
         self.revision = token_hex(12)
 
@@ -422,17 +423,60 @@ class Inquiry:
 
     def state(self):
         with self.lock:
-            library = [dict(id=i, title=t) for i, t in self.db.execute(
-                "SELECT id, title FROM inquiries ORDER BY updated DESC")]
+            library = [dict(id=i, title=t, turns=n, origin=json.loads(origin) if origin else None)
+                       for i, t, n, origin in self.db.execute(
+                           "SELECT id, title, json_array_length(body, '$.turns'), json_extract(body, '$.origin') "
+                           "FROM inquiries ORDER BY updated DESC")]
             return dict(version="milfoil/inquiry/v1", revision=self.revision, layout=self.layout,
                         agent="Codex" if self.responder else "Attached agent", thread=self.book, library=library)
 
-    def _commit(self, book, layout):
-        if book is not self.book and book["turns"]:
-            with self.db:
-                self.db.execute("INSERT OR REPLACE INTO inquiries VALUES (?, ?, ?, ?)",
-                                (book["id"], time(), book["title"], canonical(book)))
+    def _commit(self, book, layout, *, opened=None):
+        from .workbench import Conflict
+
+        if book is not self.book:
+            # Opening can display an interrupted turn locally while another
+            # process is still answering it. Leave its stored bytes alone.
+            body = opened if opened is not None else (canonical(book) if book["turns"] else None)
+            if body is not None:
+                # Never replace an unrelated row, or silently undo a newer save
+                # from another process sharing this database.
+                prior = opened
+                if prior is None and book["id"] == self.book["id"]:
+                    prior = self._stored
+                with self.db:
+                    if prior is None:
+                        saved = self.db.execute("INSERT INTO inquiries VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+                                                (book["id"], time(), book["title"], body))
+                    else:
+                        saved = self.db.execute("UPDATE inquiries SET updated=?, body=? WHERE id=? AND body=?",
+                                                (time(), body, book["id"], prior))
+                    if not saved.rowcount:
+                        raise Conflict("The saved inquiry changed. Reopen it before continuing.")
+            self._stored = body
         self.book, self.layout, self.revision = book, layout, token_hex(12)
+
+    def _copy(self, source, kind, layout, *, file_id=None):
+        origin = dict(kind=kind, thread=source["id"], turn=len(source["turns"]), file_id=file_id)
+        book = source | dict(id=token_hex(12), origin=origin)
+        if book["id"] in (self.book["id"], source["id"]):
+            raise ValueError("Could not allocate a new inquiry ID. Try again.")
+        if book["phase"] in ("thinking", "checking", "waiting"):
+            book.update(phase="interrupted", error="This turn was in progress when saved. Retry to continue.")
+        self._commit(book, Layout.model_validate(layout).check(book["turns"]))
+        return self.state()
+
+    def import_file(self, document, revision):
+        from .portable import unpack
+        from .workbench import Conflict
+
+        source, view, report = unpack(document)
+        with self.lock:
+            if revision != self.revision:
+                raise Conflict("The inquiry changed. Review the current turn before importing.")
+            if self.book["phase"] in ("thinking", "checking", "waiting"):
+                raise ValueError("Wait for the current turn to finish")
+            layout = self.layout | dict(left=False, right=False) | view
+            return self._copy(source, "import", layout, file_id=report["file_id"])
 
     def update(self, payload):
         from .workbench import Conflict
@@ -446,6 +490,7 @@ class Inquiry:
             if any(layout[k] != self.layout[k] for k in ("page", "focus")) and "inspect" not in event.layout:
                 layout["inspect"] = {}
             launch = False
+            opened = None
             if action == "view":
                 pass
             elif book["phase"] in ("thinking", "checking", "waiting"):
@@ -457,10 +502,21 @@ class Inquiry:
                     row = self.db.execute("SELECT body FROM inquiries WHERE id=?", (event.thread,)).fetchone()
                     if not row:
                         raise ValueError("Unknown inquiry")
+                    opened = row[0]
                     book = self._restore(row)
                 else:
                     book = blank()
                 layout.update(page="current", focus=None, left=False, right=False, inspect={})
+            elif action == "fork":
+                layout = Layout.model_validate(layout).check(book["turns"])
+                focus = layout["focus"]
+                turns = book["turns"] if focus is None else book["turns"][:focus + 1]
+                if not turns or turns[-1]["answer"] is None:
+                    raise ValueError("Choose a completed turn to fork")
+                design = book["design"] if focus is None else turns[-1]["design"]
+                source = book | dict(turns=turns, design=design, phase="ready", error="")
+                layout.update(page="current", focus=None, left=False, right=False)
+                return self._copy(source, "fork", layout)
             elif action == "finish" and book["phase"] == "ready":
                 book = book | dict(phase="finished")
             elif action == "resume" and book["phase"] == "finished":
@@ -492,7 +548,7 @@ class Inquiry:
                     launch = True
             else:
                 raise ValueError("That action does not apply to the current inquiry")
-            self._commit(book, Layout.model_validate(layout).check(book["turns"]))
+            self._commit(book, Layout.model_validate(layout).check(book["turns"]), opened=opened)
             if launch and self.responder:
                 Thread(target=self._advance, daemon=True).start()
             return self.state()
@@ -522,6 +578,8 @@ class Inquiry:
             return self.state()
 
     def _advance(self):
+        from .workbench import Conflict
+
         try:
             correction = None
             while True:
@@ -537,4 +595,10 @@ class Inquiry:
                     correction = f"Your previous reply was rejected. Correct this issue: {str(error)[:400]}"
         except Exception as error:
             with self.lock:
-                self._commit(self.book | dict(phase="interrupted", error=str(error)[:400]), self.layout)
+                interrupted = self.book | dict(phase="interrupted", error=str(error)[:400])
+                try:
+                    self._commit(interrupted, self.layout)
+                except (Conflict, sqlite3.Error) as failure:
+                    # Preserve the last confirmed save and leave the UI usable.
+                    self.book = interrupted | dict(error=f"Could not save this reply. {failure}"[:400])
+                    self.revision = token_hex(12)

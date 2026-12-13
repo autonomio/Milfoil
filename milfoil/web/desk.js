@@ -13,6 +13,8 @@ const icons = {
   sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.2 2.2m11.6 11.6L20 20M4 20l2.2-2.2M17.8 6.2 20 4",
   moon:"M19.5 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11Z",
   left:"M3 4h18v16H3zM9 4v16", right:"M3 4h18v16H3zM15 4v16", bar:"M3 4h18v16H3zM3 15h18",
+  folder:"M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8z",
+  fork:"M6 4v13m0-4c0-6 12 0 12-7M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M14 7l4-4 4 4",
   download:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6",
   lens:"M17 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0M19 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0",
@@ -47,6 +49,7 @@ const solverNames={z3:"Z3",information:"Information",interval:"Interval",pymc:"P
 const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking:"Interpreting results",
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
+const draftKey=book=>book.turns.length ? book.id : "untitled";
 let state, catalog, design, choice=null, writing=false, reading=false;
 
 function notice(message) {
@@ -78,7 +81,7 @@ async function send(action, data={}) {
     const result=await res.json();
     if (!res.ok) throw new Error(result.error);
     if (action==="turn") {
-      drafts.delete(state.thread.id);
+      drafts.delete(draftKey(state.thread));
       $("input").value="";
     }
     render(result);
@@ -134,6 +137,7 @@ function showLensTip(item,detail) {
 $("options").onscroll=hideLensTip;
 window.addEventListener("resize",hideLensTip);
 document.addEventListener("keydown",ev=>{
+  if ($("preview").open) return;
   if (ev.key==="Escape" && !lensTip.hidden) return hideLensTip();
   if (ev.key==="Escape" && state && (state.layout.left || state.layout.right)) view({left:false,right:false});
 });
@@ -160,12 +164,98 @@ $("composer").onsubmit=e=>{
 for(const b of document.querySelectorAll("[data-setup]")) b.onclick=()=>setup(b.dataset.setup);
 for(const b of document.querySelectorAll("[data-section]")) b.onclick=()=>setup(b.dataset.section);
 
+// Keep the original bytes intact. Parsing files in JavaScript can round saved numbers.
+$("download").onclick=async ev=>{
+  ev.preventDefault();
+  notice("");
+  const {href,download}=ev.currentTarget;
+  try {
+    const response=await fetch(href);
+    if (!response.ok) throw new Error((await response.json()).error);
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(await response.blob());
+    link.download=download;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  } catch (error) { notice(error.message); }
+};
+
+const preview=$("preview");
+let selectedFile;
+$("open-file").onclick=()=>$("file").click();
+$("cancel-file").onclick=()=>preview.close();
+preview.oncancel=ev=>{ if ($("cancel-file").disabled) ev.preventDefault(); };
+preview.onclose=()=>{ if (!preview.open) selectedFile=null; };
+$("file").onchange=()=>{
+  const [file]=$("file").files;
+  if (!file) return;
+  $("file").value="";
+  notice("");
+  selectedFile=file;
+  $("file-name").textContent=file.name;
+  $("file-title").textContent=$("file-info").textContent="";
+  $("import-file").hidden=$("replay-checks").hidden=$("file-note").hidden=true;
+  preview.showModal();
+  fileAction("verify");
+};
+$("replay-checks").onclick=()=>fileAction("replay");
+$("import-file").onclick=()=>fileAction("import");
+
+async function fileAction(action) {
+  const file=selectedFile, importing=action==="import";
+  const status=$("verification"), open=$("import-file"), replay=$("replay-checks");
+  const headers={"Content-Type":"application/json"};
+  if (importing) {
+    if (writing) return;
+    writing=true;
+    headers["If-Match"]='"'+state.revision+'"';
+  }
+  $("cancel-file").disabled=importing;
+  open.disabled=replay.disabled=true;
+  status.textContent={verify:"Checking file integrity…",replay:"Rechecking calculations locally…",import:"Opening a copy…"}[action];
+  try {
+    if (file.size>128*1024**2) throw new Error("Use the Milfoil command line for files larger than 128 MiB.");
+    const response=await fetch(api+"/"+action,{method:"POST",headers,body:file});
+    const result=await response.json();
+    if (file!==selectedFile || !preview.open) return;
+    if (!response.ok) throw new Error(result.error);
+    if (importing) {
+      preview.close();
+      render(result);
+      return;
+    }
+    $("file-title").textContent=result.title;
+    $("file-info").textContent=[plural(result.turns,"turn"),plural(result.checks,"check"),
+      result.legacy?"Earlier JSON":"Milfoil "+result.milfoil_version].join(" · ");
+    status.textContent=result.legacy?"Turn history checked. This file has no whole-file checksum.":"File integrity verified.";
+    if (result.replay) {
+      const failed=result.replay.filter(item=>!item.matched);
+      add(status,"p","",(result.replay.length-failed.length)+" of "+plural(result.replay.length,"calculation")+" matched.");
+      for (const item of failed) add(status,"p","", "Turn "+item.turn+" · Check "+item.check+" · "+item.reason);
+    }
+    replay.hidden=!result.checks;
+    open.hidden=$("file-note").hidden=false;
+    $("file-note").textContent="Opening creates a separate copy."+(result.checks?" Only recheck calculations from files you trust.":"");
+  } catch (error) {
+    if (file===selectedFile) status.textContent=error.message;
+  } finally {
+    if (importing) writing=false;
+    if (file===selectedFile) $("cancel-file").disabled=open.disabled=replay.disabled=false;
+  }
+}
+
+function originLabel(origin) {
+  if (!origin) return "Original";
+  return origin.kind==="fork" ? "Fork from turn "+origin.turn : "Imported";
+}
+
 function library() {
   const root=$("questions");
   root.replaceChildren();
   for(const entry of state.library) {
     if (!entry.title.toLowerCase().includes($("find").value.toLowerCase())) continue;
     const b=button(root,entry.title,()=>send("open",{thread:entry.id}));
+    add(b,"small","",originLabel(entry.origin)+" · "+plural(entry.turns,"turn"));
     b.ariaPressed=entry.id===state.thread.id;
     b.disabled=pending();
   }
@@ -299,6 +389,11 @@ function canvas(parent,turn,index) {
   label(top,"Turn "+(index+1));
   if(past) button(top,"Return to latest",()=>show(null),"link").append(icon("arrow"));
   else button(top,"View thread",()=>$("path").click(),"link").append(icon("path"));
+  const fork=button(top,"Fork here",()=>send("fork"),"link");
+  fork.id="fork";
+  fork.title="Continue in a separate inquiry from turn "+(index+1);
+  fork.prepend(icon("fork"));
+  fork.disabled=pending();
   add(intro,"h1","",answer.title);
   add(intro,"p","insight",answer.insight);
   const elements=add(parent,"div","elements");
@@ -419,7 +514,7 @@ function render(next) {
   const surface=$("surface"), page=$("page");
   document.documentElement.dataset.theme=l.theme;
   document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
-  $("title").textContent=empty?"New inquiry":book.title;
+  $("title").textContent=empty?"New inquiry":(book.origin?originLabel(book.origin)+" · ":"")+book.title;
   $("title").title=book.title;
   $("current").ariaPressed=!path;
   $("path").ariaPressed=path;
@@ -434,7 +529,10 @@ function render(next) {
   $("phase").textContent=phaseText[phase];
   $("summary").textContent=[plural(book.design.lenses.length,"lens"), plural(book.design.solvers.length,"solver")].join(" · ");
   $("turns").textContent=plural(turns.length,"turn");
+  $("open-file").disabled=pending();
   $("download").hidden=empty;
+  $("download").href=api+"/file?revision="+encodeURIComponent(next.revision);
+  $("download").download="milfoil-"+book.id.slice(0,8)+"-"+turns.length+".milfoil";
   $("finish").hidden=phase!=="finished" && phase!=="ready";
   $("finish").textContent=phase==="finished"?"Resume":"Finish";
   $("left").hidden=!l.left;
@@ -450,8 +548,8 @@ function render(next) {
   }
 
   if (fresh) {
-    if (old && changed) drafts.set(old.thread.id,{text:$("input").value,choice});
-    const draft=changed?drafts.get(book.id):null;
+    if (old && changed) drafts.set(draftKey(old.thread),{text:$("input").value,choice});
+    const draft=changed?drafts.get(draftKey(book)):null;
     $("input").value=draft?.text??"";
     choice=draft?.choice??null;
   }
