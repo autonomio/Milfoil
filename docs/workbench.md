@@ -10,7 +10,7 @@ Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
 
-Automatic replies use the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Web search and shell tools are disabled. **Retry turn** continues an interrupted turn with any saved checks.
+Automatic replies use the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. It also receives the latest versions of files on this branch, newest first, up to 64 files and 48,000 characters in total. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Web search and shell tools are disabled. **Retry turn** continues an interrupted turn with any saved checks.
 
 Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic Codex calls.
 
@@ -19,12 +19,29 @@ Use `milfoil workbench --attached` to leave replies to an agent using the API. T
 **Download inquiry** saves one inquiry as a `.milfoil` JSON file. It includes the submitted questions, choices, answers, setups, canvas elements, calculation requests and results, and the selected turn and point or frame. Keep it private. Unsent drafts and other inquiries stay outside the file.
 
 - Use **Open inquiry file** to check the file, then **Open as copy** to continue under a new ID. Earlier JSON downloads also open. Opening makes no Codex call and runs no saved calculations. Use **Retry turn** for an unfinished reply.
-- Choose a completed turn in **Thread** and select **Fork here** on its canvas to try another direction. The fork contains the history through that turn. Both inquiries remain under **Inquiries**.
+- Choose **Fork here** on a completed turn in **Thread** or **Canvas**. The new inquiry inherits the answers, choices, setup, files and receipts through that turn. Later changes stay on their respective branches.
+- **Inquiries** groups forks under their parent. **Thread** shows one branch at a time. Follow **Open fork** at the point of departure to see the first new step. Use **Parent thread** to return.
 - **Recheck calculations** reruns the recorded requests locally. Only use this on files you trust. Exact matches can depend on the original engine, runtime and installed solvers. The saved answers remain readable even when a calculation differs. A new Codex response can vary.
 
 To check a file without opening a workbench, run `milfoil verify study.milfoil`. This checks the file digest, linked turns and calculation receipts. Earlier JSON files lack the outer digest. These checks detect changes and cannot establish authorship or scientific validity. Add `--replay` to compare calculations. Exit codes are 0 for success, 1 for a replay mismatch or unavailable calculation and 2 for invalid input.
 
 To open a copy on a separate desk, run `milfoil workbench study.milfoil --port 8767`.
+
+## Generated files and private GitHub storage
+
+Expand a file in **Canvas** or **Thread** to inspect or download it. Milfoil stores the exact generated text with the answer. It can also recover complete fenced code blocks and consecutive Python definitions from earlier text answers. It never executes generated files. Review code and its dependencies before using it.
+
+To connect a desk, use the signed-in GitHub CLI with write access to an initialized private repository on GitHub.com.
+
+```sh
+milfoil workbench --repository OWNER/REPO
+```
+
+This sends **every saved inquiry in that database**, including future imports and forks, to the private repository. Everyone with repository access can read the research and its Git history. Milfoil remembers the repository ID for that database path under `~/.local/share/milfoil/repositories`. A later `milfoil workbench` resumes sync. Use `--no-sync` to pause for one session or a separate `--database` for permanently local work.
+
+Local saves complete first. The footer links to GitHub and shows sync status. Failures retry automatically. A changed repository ID, public visibility or conflicting remote history stops the upload. Milfoil never pulls remote edits into an active thread.
+
+Each `threads/<id>/` contains the complete `inquiry.milfoil`, a README, a checksum manifest and generated files under `turns/0001/files/`, `turns/0002/files/` and so on. The archive opens on the latest turn. Git records successive snapshots. Forks include inherited files and their parent ID. To check a downloaded folder, run `milfoil verify threads/<id>`. Add `--replay` for trusted solver calculations. Open a copy with `milfoil workbench threads/<id> --port 8767`. Generated code can still require external inputs and a compatible runtime.
 
 ## Shared API
 
@@ -41,6 +58,8 @@ People and agents use the same endpoints. Read the current state, then POST `app
 | `POST /api/v1/inquiry/verify` | Validate a portable or older file and return its summary without importing it. |
 | `POST /api/v1/inquiry/replay` | Verify and compare local calculations. Each result names the one-based turn and check, whether it matched and why. |
 | `POST /api/v1/inquiry/import` | Open a new copy. Supply the latest quoted inquiry ETag in `If-Match`. |
+| `GET /api/v1/inquiry/repository` | Read sync status, repository name, commit and URL, or `null` on a local desk. Sync status changes independently of the inquiry revision. |
+| `POST /api/v1/inquiry/sync` | Retry the configured destination with `{"revision":"CURRENT_REVISION"}`. Only the host CLI can configure a destination. |
 
 For these three file POSTs, send the original file bytes as `application/json` to preserve numeric precision. The HTTP limit is 128 MiB. Use the CLI for larger files.
 
@@ -58,7 +77,7 @@ For a fresh inquiry, replace the revision in this example with the current value
 - `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
 - `view` patches `layout`. Set `page` to `current` or `path`, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
 - Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
-- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. The copy records its source ID and turn count in `origin`.
+- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
 
 ### Attached agent
 
@@ -66,6 +85,7 @@ When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `d
 
 1. Optionally submit one batch of up to 12 checks with `answer: null`. Each check gives a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md) for `experiment` with `action: "run"` or `evaluate`. Use only the selected lenses and solvers.
 2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Offer a specific next decision. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
+3. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Older text answers may also yield derived files in `artifacts` keyed by zero-based turn index.
 
 ### Generating a canvas
 

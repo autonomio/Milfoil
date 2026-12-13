@@ -43,7 +43,7 @@
   <div id="work">
     <aside id="left" aria-label="Inquiries" hidden>
       <div class="heading">Inquiries<button data-icon="close" id="close-left" aria-label="Close inquiries"></button></div>
-      <input id="find" type="search" aria-label="Search inquiries" placeholder="Search questions">
+      <input id="find" type="search" aria-label="Search inquiries" placeholder="Search questions and forks">
       <div class="list" id="questions"></div>
     </aside>
     <main>
@@ -107,6 +107,12 @@
   </dialog>
   <footer id="meta">
     <span id="agent"></span><i></i><span id="phase" aria-live="polite"></span>
+    <span id="repository" hidden>
+      <a id="repo-link" data-icon="repo" target="_blank" rel="noopener noreferrer">
+        <span id="repo-name"></span><span id="repo-status" aria-live="polite"></span>
+      </a>
+      <button id="retry-sync" data-icon="retry" aria-label="Retry sync" hidden></button>
+    </span>
     <span id="summary"></span><span id="turns"></span>
   </footer>
 </body>
