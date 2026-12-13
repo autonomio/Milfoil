@@ -86,11 +86,11 @@ def _python_source(text):
         return False
 
 
-def files_for(answer: dict | None) -> list[dict]:
+def files_for(answer: dict | None, *, legacy_empty=False) -> list[dict]:
     """Recover older answers without changing the saved turn or its digest."""
     if not answer:
         return []
-    if answer.get("files"):
+    if "files" in answer and not (legacy_empty and answer["files"] == []):
         files = [Artifact.model_validate(item) for item in answer["files"]]
         validate_files(files)
         return [file.model_dump() for file in files]
@@ -132,7 +132,8 @@ def build_folder(document: dict) -> dict[str, bytes]:
               "For trusted calculations, add `--replay` with the recorded version and solvers installed.",
               "", "## Generated files", ""]
     for number, turn in enumerate(thread["turns"], 1):
-        for file in files_for(turn["answer"]):
+        # Reconstruct the original folder bytes when verifying a dev7 archive.
+        for file in files_for(turn["answer"], legacy_empty=version == "0.1.0.dev7"):
             path = f"turns/{number:04}/files/{file['path']}"
             folder[path] = file["content"].encode()
             lines.append(f"- Turn {number} · [`{file['path']}`]({path})")

@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Event, Thread
 
 from . import repository
@@ -21,20 +22,25 @@ def connect(desk, database, name=None):
     directory = Path.home() / ".local/share/milfoil/repositories"
     key = sha256(str(Path(database).resolve()).encode()).hexdigest()
     pin = directory / (key + ".json")
-    if pin.exists():
-        target = json.loads(pin.read_bytes(), object_pairs_hook=unique)
-        if (not isinstance(target, dict) or type(target.get("id")) is not int
-                or not isinstance(target.get("name"), str)):
-            raise ValueError("Invalid local repository binding. Start with --no-sync to work locally.")
-        if name and name.lower() != target["name"].lower():
-            raise ValueError("This desk already has a repository. Use a separate database.")
-    elif name:
+    if not pin.exists():
+        if not name:
+            return
         target = dict(name=name, id=repository.resolve(name))
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with pin.open("x", encoding="utf-8") as file:
+        # Publish only a complete file. Concurrent starters must read the winner.
+        with NamedTemporaryFile(dir=directory, mode="w", encoding="utf-8") as file:
             file.write(canonical(target))
-    else:
-        return
+            file.flush()
+            try:
+                pin.hardlink_to(file.name)
+            except FileExistsError:
+                pass
+    target = json.loads(pin.read_bytes(), object_pairs_hook=unique)
+    if (not isinstance(target, dict) or type(target.get("id")) is not int
+            or not isinstance(target.get("name"), str)):
+        raise ValueError("Invalid local repository binding. Start with --no-sync to work locally.")
+    if name and name.lower() != target["name"].lower():
+        raise ValueError("This desk already has a repository. Use a separate database.")
     desk.mirror = Mirror(desk, target["name"], target["id"])
     desk.mirror.start()
 
