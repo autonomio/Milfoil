@@ -74,6 +74,7 @@ class Study(Record):
     holdout: list[Measurement] = []
     policy: dict | None = None
     preference: dict | None = None
+    choice: str | None = None
 
 
 class Manifest(Record):

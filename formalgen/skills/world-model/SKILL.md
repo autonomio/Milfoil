@@ -48,7 +48,9 @@ For retrieval diagnostics, check `--events` locally. Read coverage counts repeat
 
 For an experiment run, keep the full JSON receipt local. On explicit retention use `codex-world "$CODEX_THREAD_ID" --experiment RECEIPT --key lab.run`. This replays the experiment and remembers a compact summary. If stale, replay the reviewed source explicitly. Use independent claim checks for solver rewards.
 
-Only when the user has selected this workflow and two top probes are genuinely interchangeable, export the scoped choice with `--snapshot CONTEXT TEST_A OPTION_A TEST_B OPTION_B --when CONDITION`. Place the result in `design.preference` in the experiment manifest. If the experiment returns a preference card, ask the human neutrally with `request_user_input_async`. Record only their actual answer using the existing preference commands and show the brief reason for an inferred choice.
+Only when the user has selected this workflow and two top probes are genuinely interchangeable, export the scoped choice with `--snapshot CONTEXT TEST_A OPTION_A TEST_B OPTION_B --when CONDITION`. Place the result in `design.preference` in the experiment manifest. Show the brief reason for an inferred choice.
+
+If a preference card appears, ask neutrally with `request_user_input_async`. Describe the tests in the user's terms. Apply an explicit answer or correction with `solvergen fork RECEIPT --choose TEST` and run the child before requesting a measurement. Leave a deferral unresolved. Separately record the actual feedback once using the existing preference commands.
 
 For a direct SolverGen check use `solvergen agent --schema` and send one `solvergen/v1` request to `solvergen agent` on stdin. It returns evidence without creating a worker or storing a fact. Inspect the result even when `ok` is true. Use the verification command below to retain a trusted claim in this chat.
 

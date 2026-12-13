@@ -87,7 +87,7 @@ def validate_preference(data, probes, point_count):
             raise ValueError(f"Unknown preference test {test!r}.")
 
 
-def apply_preference(report, data):
+def apply_preference(report, data, current=None):
     """Resolve an exact top-rate tie without changing the scientific ranking or replay."""
     labels = _labels(data)
     context, when, options = data["context"], data["when"], data["options"]
@@ -99,12 +99,20 @@ def apply_preference(report, data):
     decision = dict(context=context, when=when, reason="ineligible", choice=None)
     result = dict(report, scientific_next_test=scientific, preference=decision)
     if "policy" in report or report["conflict"] or scientific not in options or not options.keys() <= tied:
+        if current is not None:
+            raise ValueError("The chosen tests must still tie at the top of the scientific ranking")
         return result
 
     model = estimate(labels)
     reason, choice, alternatives = assess(options, model, {}, False)
     decision.update(reason=reason, choice=choice, alternatives=alternatives)
-    if reason == "ask":
+    if current is not None:
+        if current not in options:
+            raise ValueError("Choose one of the two preference tests")
+        choice = current
+        decision.update(reason="explicit", choice=choice,
+                        explanation=f"Selected {choice} for this decision from two tied tests.")
+    elif reason == "ask":
         decision["card"] = dict(title=f"Which approach do you prefer for {context}?",
                                 options=[*sorted(options), "It depends", "Neither"])
     else:

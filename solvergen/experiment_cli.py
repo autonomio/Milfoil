@@ -12,9 +12,10 @@ from .manifest import Manifest, read_document, template
 COMMANDS = ("experiment", "validate", "profile", "compile", "run", "replay", "fork", "compare")
 
 
-def dispatch(action, document=None, *, name=None, other=None, observation=None, trusted_base=None, limit=None):
-    if observation is not None and action != "fork":
-        raise ValueError("Only fork accepts an observation")
+def dispatch(action, document=None, *, name=None, other=None, observation=None, choice=None,
+             trusted_base=None, limit=None):
+    if (observation is not None or choice is not None) and action != "fork":
+        raise ValueError("Only fork accepts an observation or a choice")
     if action in ("template", "schema", "describe"):
         if document is not None or other is not None or (action == "schema") != (name is None):
             raise ValueError("Provide only a model name for template or describe, no arguments for schema")
@@ -30,7 +31,7 @@ def dispatch(action, document=None, *, name=None, other=None, observation=None, 
     if action == "replay":
         return replay(document, trusted_base=trusted_base, limit=limit)
     if action == "fork":
-        return fork(document, observation=observation)
+        return fork(document, observation=observation, choice=choice)
     if action == "compare":
         return compare(document, other)
     if action not in ("compile", "validate", "profile"):
@@ -56,8 +57,10 @@ def main(argv):
         if action == "compare":
             parser.add_argument("other", type=Path, help="Second receipt")
         if action == "fork":
-            parser.add_argument("--observe", nargs=2, metavar=("TEST", "VALUE"),
-                                help="Append the selected measurement in its output unit, or null")
+            edit = parser.add_mutually_exclusive_group()
+            edit.add_argument("--observe", nargs=2, metavar=("TEST", "VALUE"),
+                              help="Append the selected measurement in its output unit, or null")
+            edit.add_argument("--choose", metavar="TEST", help="Resolve a tied preference for this decision")
         if action == "run":
             parser.add_argument("--dry-run", action="store_true", help="Compile without execution")
         if action not in ("compare", "fork"):
@@ -74,7 +77,7 @@ def main(argv):
                 observation = dict(test=test, value=json.loads(value))
             result = dispatch("compile" if getattr(args, "dry_run", False) else action,
                               read_document(args.document),
-                              observation=observation,
+                              observation=observation, choice=getattr(args, "choose", None),
                               other=read_document(args.other) if action == "compare" else None,
                               trusted_base=getattr(args, "trusted_base", None))
         print(json.dumps(result, indent=2, allow_nan=False))

@@ -180,12 +180,16 @@ class _Experiment:
             profile["design_cells"] = cells
             if cells > MAX_DESIGN_CELLS:
                 raise ValueError(f"Design exceeds {MAX_DESIGN_CELLS} cells. Narrow or sample the sweep.")
+            if m.design.choice is not None and (not m.design.preference or m.design.policy is not None):
+                raise ValueError("A current choice requires a preference comparison without policy replay")
             if m.design.preference is not None:
                 from .experiment_preferences import validate_preference
 
                 validate_preference(m.design.preference, m.design.probes, count)
+                if m.design.choice is not None and m.design.choice not in m.design.preference["options"]:
+                    raise ValueError("Choose one of the two preference tests")
             self.design = Design(units=displays, point_count=count,
-                                 **m.design.model_dump(exclude={"preference", "basis"}))
+                                 **m.design.model_dump(exclude={"preference", "basis", "choice"}))
         self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
                          inputs=inputs, roles=roles, displays=displays, profile=profile,
                          files=_bindings(m, self.trusted_base), engine=_identity(m))
@@ -264,7 +268,7 @@ class _Experiment:
             if m.design.preference is not None:
                 from .experiment_preferences import apply_preference
 
-                result["design"] = apply_preference(result["design"], m.design.preference)
+                result["design"] = apply_preference(result["design"], m.design.preference, m.design.choice)
         if m.claims:
             result["evidence"] = evaluate_plan({"claims": m.claims}, base=self.trusted_base)
             if _bindings(m, self.trusted_base) != plan["files"]:
@@ -313,22 +317,30 @@ def replay(receipt, *, trusted_base=None, limit=None):
     return repeated
 
 
-def fork(receipt, *, observation=None):
+def fork(receipt, *, observation=None, choice=None):
     """Produce editable source with an explicit parent, leaving the receipt untouched."""
     plan = _checked(receipt)
     child = deepcopy(plan["manifest"]) | {"parent": receipt["run_id"]}
+    design = child.get("design")
+    study = receipt["result"].get("design", {})
+    if choice is not None:
+        preference = study.get("preference", {})
+        if (observation is not None or not isinstance(design, dict) or not isinstance(choice, str)
+                or not isinstance(preference, dict) or not isinstance(preference.get("alternatives"), dict)
+                or choice not in preference["alternatives"]):
+            raise ValueError("Choose a tied preference test before recording an observation")
+        design["choice"] = choice
     if observation is not None:
         from .manifest import Measurement
 
         measured = Measurement.model_validate(observation)
-        design = child.get("design")
-        study = receipt["result"].get("design", {})
         if (not isinstance(design, dict) or not isinstance(design.get("observations"), list)
                 or design.get("policy") or not study.get("next_test")
                 or measured.test != study["next_test"]):
             raise ValueError("Supply the frozen next test of a resolved, non-policy study")
         design["observations"].append(measured.model_dump())
         design["basis"] = plan["measurement_basis"]
+        design["choice"] = None
     return child
 
 

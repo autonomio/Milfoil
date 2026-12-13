@@ -11,8 +11,10 @@ from unittest.mock import patch
 
 from codex_world import Chat, main
 from formalgen.preferences import Preferences
+from solvergen.agent import run
+from solvergen.experiment_cli import main as experiment_cli
 from solvergen.experiment_preferences import apply_preference, snapshot, validate_preference
-from solvergen.experiments import replay, run_experiment
+from solvergen.experiments import fork, replay, run_experiment
 
 
 PAIR = ("experiment.timing", "early", "late")
@@ -58,6 +60,50 @@ class ExperimentPreferenceTests(unittest.TestCase):
         self.assertIsNone(report["next_test"])
         self.assertEqual(report["preference"]["reason"], "ask")
         self.assertEqual(report["preference"]["card"]["options"], [*OPTIONS, "It depends", "Neither"])
+
+    def test_first_card_answer_resolves_one_decision_without_training_on_replay(self):
+        pending = run_experiment(study(preference=self.export()))
+        before = pending["result"]["design"]
+        self.assertIsNone(before["next_test"])
+        self.answer(source="card")
+        selected = "1:temperature_K"
+        child = fork(pending, choice=selected)
+        path = Path(os.environ["CODEX_WORLD_HOME"]) / "pending.json"
+        path.write_text(json.dumps(pending))
+        with redirect_stdout(StringIO()) as out:
+            experiment_cli(["fork", str(path), "--choose", selected])
+        self.assertEqual(child, json.loads(out.getvalue()))
+        args = dict(version="solvergen/v1", operation="experiment", action="fork",
+                    document=pending, choice=selected)
+        self.assertEqual(run(args)["result"], child)
+        self.assertFalse(run(args | dict(action="run"))["ok"])
+        decided = run_experiment(child)
+        self.assertEqual(replay(decided), decided)
+        after = decided["result"]["design"]
+        self.assertEqual(after["next_test"], selected)
+        self.assertEqual(after["preference"]["reason"], "explicit")
+        for field in ("ranking", "posterior", "tests", "history", "scientific_next_test"):
+            self.assertEqual(before[field], after[field])
+        observed = fork(decided, observation=dict(test=selected, value=302))
+        self.assertIsNone(observed["design"]["choice"])
+        self.assertGreater(run_experiment(observed)["result"]["design"]["posterior"]["hot"], .5)
+        fresh = self.export()
+        self.assertEqual(len(fresh["labels"]), 1)
+        self.assertIsNone(run_experiment(study(preference=fresh))["result"]["design"]["next_test"])
+
+    def test_explicit_choice_cannot_bypass_measurement_eligibility(self):
+        pending = run_experiment(study(preference=self.export()))
+        test = "1:temperature_K"
+        with self.assertRaises(ValueError):
+            fork(pending, choice=test, observation=dict(test=test, value=302))
+        with self.assertRaises(ValueError):
+            fork(pending, choice="3:temperature_K")
+        with self.assertRaises(ValueError):
+            run_experiment(study(choice=test))
+        child = fork(pending, choice=test)
+        child["design"]["holdout"] = [dict(test=test, value=301)]
+        with self.assertRaisesRegex(ValueError, "tie"):
+            run_experiment(child)
 
     def test_learned_choice_replays_without_a_store_or_changes_to_scientific_evidence(self):
         for _ in range(3):
