@@ -58,7 +58,8 @@ function plate({width:w,chart,element:e,height},h) {
   return {w,h,path,circle,label,result,ruler,probe,unit:v=>number(v)+(e.unit?" "+e.unit:"")};
 }
 
-function balance(ctx,p,[initial,inlet,outlet,duration]) {
+function balance(ctx, p, parameters) {
+  const [initial, inlet, outlet, duration] = parameters;
   const {w,path,circle,label,result,unit}=plate(ctx,260);
   const volume=t=>Math.max(0,initial+(inlet-outlet)*t);
   const t=p*duration, now=volume(t), delivered=now?outlet:Math.min(inlet,outlet);

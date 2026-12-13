@@ -2,8 +2,13 @@
 !README.md
 !pyproject.toml
 !codex_world.py
+!milfoil/
 !milfoil/**
+!formalgen/
 !formalgen/**
+!examples/
+examples/*
+!examples/experiments/
 !examples/experiments/**
 **/__pycache__
 **/*.pyc
