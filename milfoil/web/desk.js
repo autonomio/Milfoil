@@ -106,7 +106,35 @@ $("close-left").onclick=()=>view({left:false});
 $("close-right").onclick=()=>view({right:false});
 $("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
 $("retry").onclick=()=>send("retry");
+const lensTip=add(document.body,"div","lens-tip");
+lensTip.role="tooltip";
+lensTip.hidden=true;
+let lensTimer, lensTarget;
+function hideLensTip() {
+  clearTimeout(lensTimer);
+  lensTarget=null;
+  lensTip.hidden=true;
+}
+function showLensTip(item,detail) {
+  hideLensTip();
+  lensTarget=item;
+  lensTimer=setTimeout(()=>{
+    const row=item.getBoundingClientRect();
+    if (!row.height) return;
+    lensTip.textContent=detail;
+    lensTip.hidden=false;
+    const {width,height}=lensTip.getBoundingClientRect();
+    const beside=row.left>width+20;
+    const top=beside ? row.top+(row.height-height)/2 :
+      row.bottom+height+14<innerHeight ? row.bottom+6 : row.top-height-6;
+    lensTip.style.left=(beside ? row.left-width-12 : Math.min(row.left,innerWidth-width-8))+"px";
+    lensTip.style.top=Math.max(8,Math.min(top,innerHeight-height-8))+"px";
+  },500);
+}
+$("options").onscroll=hideLensTip;
+window.addEventListener("resize",hideLensTip);
 document.addEventListener("keydown",ev=>{
+  if (ev.key==="Escape" && !lensTip.hidden) return hideLensTip();
   if (ev.key==="Escape" && state && (state.layout.left || state.layout.right)) view({left:false,right:false});
 });
 
@@ -149,6 +177,8 @@ function options() {
   $("criterion").hidden=!rubric;
   $("rubric").value=design.rubric;
   list.hidden=$("filter").hidden=rubric;
+  list.classList.toggle("lenses",section==="lenses");
+  hideLensTip();
   $("filter").placeholder="Filter "+section;
   for(const b of document.querySelectorAll("[data-section]")) b.ariaPressed=b.dataset.section===section;
   list.replaceChildren();
@@ -169,7 +199,22 @@ function options() {
       countSetup();
     };
     const copy=add(item,"div","",name);
-    add(copy,"p","",detail);
+    if (section==="lenses") {
+      box.setAttribute("aria-description",detail);
+      item.onpointerenter=()=>showLensTip(item,detail);
+      item.onpointerleave=box.onblur=ev=>{
+        if (lensTarget===item && ev.pointerType!=="touch") hideLensTip();
+      };
+      item.ontouchend=ev=>{
+        if (lensTarget===item && !lensTip.hidden) ev.preventDefault();
+        hideLensTip();
+      };
+      item.onpointercancel=hideLensTip;
+      // Tab may scroll the row into view before the next frame.
+      box.onfocus=()=>requestAnimationFrame(()=>{
+        if (box.matches(":focus-visible")) showLensTip(item,detail);
+      });
+    } else add(copy,"p","",detail);
   }
   if (!list.childElementCount) add(list,"p","muted","No matches");
 }
@@ -394,6 +439,7 @@ function render(next) {
   $("finish").textContent=phase==="finished"?"Resume":"Finish";
   $("left").hidden=!l.left;
   $("right").hidden=!l.right;
+  if (!l.right) hideLensTip();
   if (l.left) library();
   if (l.right) {
     if (!old?.layout.right || changed || !same(old.thread.design,book.design)) design=structuredClone(book.design);
