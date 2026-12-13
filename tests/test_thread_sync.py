@@ -1,17 +1,19 @@
 """Integration boundaries for a local desk, generated files and its private mirror."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stdout
 from http.client import HTTPConnection
 from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
 from milfoil.artifacts import build_folder
 from milfoil.inquiry import Inquiry, context_for
+from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.sync import connect
 from milfoil.workbench import INQUIRY, _read_saved, inquiry_view, serve, verify_main
@@ -21,11 +23,13 @@ def send(desk, action, **data):
     return desk.update(dict(action=action, revision=desk.revision, **data))
 
 
-def answer(desk, code=None, elements=None):
+def answer(desk, code=None, elements=None, *, legacy=False):
     files = [dict(path="src/main.py", content=code)] if code else []
     reply = dict(title="Finding", insight="Summary", elements=elements or [], files=files,
                  question="What next?", choices=["Test", "Revise"], proposal=desk.book["design"],
                  context="Test data")
+    if legacy:
+        del reply["files"]
     return send(desk, "respond", reply=dict(checks=[], answer=reply))
 
 
@@ -81,7 +85,7 @@ class ThreadTests(unittest.TestCase):
         desk = self.desk
         send(desk, "turn", text="Code in an older response")
         passage = dict(kind="text", title="Code", text="def example():\n    return 42")
-        answer(desk, elements=[passage])
+        answer(desk, elements=[passage], legacy=True)
         data = pack(desk.book, desk.layout)
         self.assertEqual(inquiry_view(desk.state())["artifacts"]["1"][0]["content"], passage["text"])
         for path, content in build_folder(data).items():
@@ -97,6 +101,45 @@ class ThreadTests(unittest.TestCase):
         data["thread"]["turns"][0]["answer"]["files"][0]["content"] = "x = 5"
         with self.assertRaisesRegex(ValueError, "integrity"):
             unpack(data["thread"])
+
+    def test_empty_files_skip_inference_and_old_folder_bytes_remain_verifiable(self):
+        desk = self.desk
+        send(desk, "turn", text="Show an example only")
+        passage = dict(kind="text", title="Example", text="def example():\n    return 42")
+        answer(desk, elements=[passage])
+        data = pack(desk.book, desk.layout)
+        path = "turns/0002/files/generated.py"
+        self.assertNotIn(path, build_folder(data))
+        self.assertEqual(inquiry_view(desk.state())["artifacts"], {})
+        send(desk, "turn", text="Continue")
+        self.assertEqual([item["path"] for item in context_for(desk.book)["prior_files"]], ["src/main.py"])
+        data["milfoil_version"] = "0.1.0.dev7"
+        data["file_id"] = digest({k: v for k, v in data.items() if k != "file_id"})
+        old = build_folder(data)
+        self.assertEqual(old[path], passage["text"].encode())
+        for name, content in old.items():
+            file = self.home / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(content)
+        self.assertEqual(_read_saved(self.home), data)
+
+    def test_simultaneous_first_connections_read_the_same_complete_pin(self):
+        barrier = Barrier(2, timeout=5)
+
+        def resolve(name):
+            barrier.wait()
+            return 123
+
+        other = Inquiry(self.path)
+        self.enterContext(closing(other.db))
+        with patch("milfoil.repository.resolve", side_effect=resolve), patch("milfoil.sync.Mirror.start"):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tasks = [pool.submit(connect, desk, self.path, "example/private") for desk in (self.desk, other)]
+                for task in tasks:
+                    task.result()
+            for desk in (self.desk, other):
+                self.assertEqual((desk.mirror.name, desk.mirror.repo_id), ("example/private", 123))
+            self.assertEqual(len(list((self.home / ".local/share/milfoil/repositories").iterdir())), 1)
 
     def test_private_binding_recovers_offline_saves_on_restart(self):
         desk = self.desk

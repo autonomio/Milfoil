@@ -296,7 +296,7 @@ def inquiry_view(state):
                 drawings[str(i)] = dict(error=str(error))
     # Derive older code files without changing any turn digest.
     artifacts = {str(i): files for i, t in enumerate(turns)
-                 if t["answer"] and not t["answer"].get("files") and (files := files_for(t["answer"]))}
+                 if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
     return state | dict(drawings=drawings, artifacts=artifacts)
 
 

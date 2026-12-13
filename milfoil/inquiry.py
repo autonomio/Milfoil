@@ -341,7 +341,8 @@ def validate_answer(answer, checks):
             receipt = checks[element.check]["response"].get("result", {})
             if element.display not in receipt.get("plan", {}).get("displays", {}) or not receipt["result"]["rows"]:
                 raise ValueError("Plots require a retained experiment output")
-    return answer.model_dump()
+    # Keep an omitted legacy files field distinct from an explicit empty list.
+    return answer.model_dump(exclude_unset=True)
 
 
 class MapFocus(Record):

@@ -85,7 +85,7 @@ When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `d
 
 1. Optionally submit one batch of up to 12 checks with `answer: null`. Each check gives a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md) for `experiment` with `action: "run"` or `evaluate`. Use only the selected lenses and solvers.
 2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Offer a specific next decision. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
-3. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Older text answers may also yield derived files in `artifacts` keyed by zero-based turn index.
+3. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 
 ### Generating a canvas
 
