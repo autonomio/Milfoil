@@ -3,7 +3,7 @@ import math
 import unittest
 
 from formalgen.phenomena import heat, oscillation
-from solvergen.experiment_design import Design, MAX_DESIGN_CELLS
+from milfoil.experiment_design import Design, MAX_DESIGN_CELLS
 
 
 PRIOR = {"slow": .5, "fast": .5}

@@ -3,7 +3,7 @@ import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Ring
 
 noncomputable section
-namespace SolverGen
+namespace Milfoil
 open Real
 
 -- All logs are natural. Rows of a joint law are indexed by the first variable.
@@ -89,4 +89,4 @@ theorem data_processing {l m n : ℕ} [NeZero l] [NeZero m]
   exact Finset.sum_le_sum (fun i _ =>
     mul_le_mul_of_nonneg_left (kl_contraction _ _ w (hp i) hq hw sw) (ha i).le)
 
-end SolverGen
+end Milfoil

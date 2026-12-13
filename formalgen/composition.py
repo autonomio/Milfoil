@@ -1,6 +1,6 @@
 """Derive and verify a composition from local papers, saving each model call."""
 
-# Modified by SolverGen contributors to support local corpora and model backends.
+# Modified by Milfoil contributors to support local corpora and model backends.
 
 from pathlib import Path
 from functools import lru_cache

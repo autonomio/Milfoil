@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 from codex_world import Chat, main
 from formalgen.preferences import Preferences
-from solvergen.agent import run
-from solvergen.experiment_cli import main as experiment_cli
-from solvergen.experiment_preferences import apply_preference, snapshot, validate_preference
-from solvergen.experiments import fork, replay, run_experiment
+from milfoil.agent import run
+from milfoil.experiment_cli import main as experiment_cli
+from milfoil.experiment_preferences import apply_preference, snapshot, validate_preference
+from milfoil.experiments import fork, replay, run_experiment
 
 
 PAIR = ("experiment.timing", "early", "late")
@@ -24,7 +24,7 @@ PROBES = {"temperature_K": dict(sigma=1, cost=1)}
 
 def study(**design):
     # An insulated body at zero power yields equally informative early and late readings.
-    return dict(version="solvergen/experiment/v1", question="When should we measure?", model="heat",
+    return dict(version="milfoil/experiment/v1", question="When should we measure?", model="heat",
                 fixed=dict(G=0, C=20, power_W=0, bath_K=300), controls=dict(time_s=[1, 2]),
                 hypotheses=dict(cold=dict(initial_K=300), hot=dict(initial_K=302)),
                 displays=["temperature_K"], design=dict(probes=PROBES, cost_unit="probe",
@@ -73,7 +73,7 @@ class ExperimentPreferenceTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as out:
             experiment_cli(["fork", str(path), "--choose", selected])
         self.assertEqual(child, json.loads(out.getvalue()))
-        args = dict(version="solvergen/v1", operation="experiment", action="fork",
+        args = dict(version="milfoil/v1", operation="experiment", action="fork",
                     document=pending, choice=selected)
         self.assertEqual(run(args)["result"], child)
         self.assertFalse(run(args | dict(action="run"))["ok"])

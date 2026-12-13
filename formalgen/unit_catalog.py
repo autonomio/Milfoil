@@ -108,7 +108,7 @@ def check_dimensions(record):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="solvergen units", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil units", description=__doc__)
     parser.add_argument("unit", help="QUDT unit identifier, for example N or KiloGM")
     args = parser.parse_args(argv)
     identifier = args.unit.removeprefix("qudt:")

@@ -16,9 +16,9 @@ from formalgen.inference import Investigation, change, entropy_bits, investigate
 from formalgen.phenomena import report
 from formalgen.preferences import Preferences
 from formalgen.solver_evidence import Evidence
-from formalgen.solvergen import evaluate_plan, main
+from formalgen.milfoil import evaluate_plan, main
 
-EXAMPLES = Path(__file__).parents[1] / "examples/solvergen"
+EXAMPLES = Path(__file__).parents[1] / "examples/milfoil"
 PLAN = EXAMPLES / "information-routing.json"
 DESIGN = EXAMPLES / "investigation.json"
 
@@ -140,7 +140,7 @@ class WorkflowTests(unittest.TestCase):
         plan["claims"][0]["stages"] = [dict(solvers=["interval"]),
                                       dict(solvers=["z3"], requires_support=["interval"])]
         missing = Evidence("interval", "range", "bound", "unavailable", {})
-        with patch("formalgen.solvergen._evaluate_backend", return_value=missing) as run:
+        with patch("formalgen.milfoil._evaluate_backend", return_value=missing) as run:
             profile = evaluate_plan(plan)["profiles"]["mathematical_possibility"][0]
         self.assertEqual(run.call_count, 1)
         self.assertEqual([x["status"] for x in profile["evidence"]], ["unavailable", "skipped"])

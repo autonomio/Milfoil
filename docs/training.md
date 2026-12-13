@@ -3,9 +3,9 @@
 The `ml-training` catalog covers transformer matrix work, training FLOPs, energy, elapsed time, token throughput, mean loss, accuracy and a fitted loss scaling law. Each record gives the source, units and assumptions.
 
 ```sh
-solvergen equations ml-training/training-energy --dimensions --check examples/equations/ml-training-energy.json
-solvergen equations ml-training/block-attention-macs --check examples/equations/ml-block-attention.json
-solvergen equations ml-training/scaling-loss --check examples/equations/ml-scaling-loss.json
+milfoil equations ml-training/training-energy --dimensions --check examples/equations/ml-training-energy.json
+milfoil equations ml-training/block-attention-macs --check examples/equations/ml-block-attention.json
+milfoil equations ml-training/scaling-loss --check examples/equations/ml-scaling-loss.json
 ```
 
 Compare `causal-attention-macs` and `block-attention-macs` at the same context length. Add `shared-macs` to each before comparing total matrix work. Energy requires average power and elapsed time over the same measurement boundary. Compare loss and accuracy on identical targets. The scaling example checks the arithmetic of [Hoffmann et al., equation (10)](https://arxiv.org/pdf/2203.15556v1#page=25) using bounded inverse powers. Its interval excludes uncertainty in the fit and transfer to another architecture.
@@ -13,8 +13,8 @@ Compare `causal-attention-macs` and `block-attention-macs` at the same context l
 ## CPU and GPU training observations
 
 ```sh
-solvergen training --device cpu --check
-solvergen training --device gpu --check
+milfoil training --device cpu --check
+milfoil training --device gpu --check
 ```
 
 Omit `--device` for both. The packaged M1 Max measurements pair dense causal attention with local attention plus one summary per 128-token block in the second layer. Each device covers three widths (64, 128, 256) and three seeds. Each pair uses the same initial weights, 192 updates of 2,048 characters and 110,592 held-out next-character targets. Divide `nll_micronats` by one million and the target count for mean loss, and `correct` by the target count for accuracy.

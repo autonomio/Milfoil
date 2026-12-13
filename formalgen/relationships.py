@@ -10,7 +10,7 @@ from zipfile import BadZipFile
 
 from .relationship_data import mean_plan, summarize
 from .solver_bounds import _closed_interval
-from .solvergen import evaluate_plan
+from .milfoil import evaluate_plan
 
 
 def references():
@@ -117,7 +117,7 @@ def _claims(name, study):
 
 def main(argv=None):
     studies = references()
-    parser = argparse.ArgumentParser(prog="solvergen relationships", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil relationships", description=__doc__)
     parser.add_argument("topic", nargs="?", choices=sorted({s["topic"] for s in studies.values()}))
     parser.add_argument("--local", type=Path, help="Local CSV, TSV or study ZIP, scored on this machine")
     parser.add_argument("--member", help="Table basename inside a ZIP (default zrce18mo99_fd4.tsv)")
@@ -125,7 +125,7 @@ def main(argv=None):
     parser.add_argument("--target", nargs=2, metavar=("LOW", "HIGH"), help="Bounds for the local mean")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Check packaged comparisons or a local mean")
-    mode.add_argument("--plan", action="store_true", help="Print a reusable SolverGen plan")
+    mode.add_argument("--plan", action="store_true", help="Print a reusable Milfoil plan")
     args = parser.parse_args(argv)
     if args.local:
         if args.topic or bool(args.target) != (args.check or args.plan):

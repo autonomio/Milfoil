@@ -7,7 +7,7 @@ import json
 import unittest
 
 from formalgen.equation_catalog import check_equation, lookup
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 from formalgen.training import _comparisons
 
 

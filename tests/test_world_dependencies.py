@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import codex_world as world
 from formalgen.preferences import Preferences
-from formalgen.solvergen import evaluate_plan
+from formalgen.milfoil import evaluate_plan
 
 
 KEYS = ['spring.k4', 'spring.k5']
@@ -65,7 +65,7 @@ class DependencyTests(unittest.TestCase):
         self.write()
         with self.assertRaisesRegex(ValueError, 'evidence changed'):
             self.policy.take(original['id'])
-        with patch('formalgen.solvergen.evaluate_plan', wraps=evaluate_plan) as run:
+        with patch('formalgen.milfoil.evaluate_plan', wraps=evaluate_plan) as run:
             inspected = self.chat.read()[2]
             self.assertEqual(inspected[KEYS[0]]['stale'], first)
             self.assertNotIn('receipt', inspected[KEYS[0]])
@@ -85,7 +85,7 @@ class DependencyTests(unittest.TestCase):
         other = self.chat.verify(self.plan, 'k5', 'other.force')
         self.specs[0]['assumptions'].append('New assumption')
         self.write()
-        with patch('formalgen.solvergen.evaluate_plan', wraps=evaluate_plan) as run:
+        with patch('formalgen.milfoil.evaluate_plan', wraps=evaluate_plan) as run:
             self.turn('Hello')
             self.assertEqual(self.turn('other.force')['other.force']['receipt'], other['receipt'])
             run.assert_not_called()
@@ -99,7 +99,7 @@ class DependencyTests(unittest.TestCase):
     def test_missing_ambiguous_and_external_replacements_cannot_run(self):
         first = self.verify()
         self.plan.unlink()
-        with patch('formalgen.solvergen.evaluate_plan') as run:
+        with patch('formalgen.milfoil.evaluate_plan') as run:
             self.assertEqual(self.turn('spring.k4')['spring.k4']['stale'], first)
             self.specs.append(self.specs[0])
             self.write()
@@ -119,7 +119,7 @@ class DependencyTests(unittest.TestCase):
         other = self.verify(1)
         self.specs = [spring(4, 140), spring(5, 140)]
         self.write()
-        with patch('formalgen.solvergen.evaluate_plan', wraps=evaluate_plan) as run:
+        with patch('formalgen.milfoil.evaluate_plan', wraps=evaluate_plan) as run:
             view = self.turn('Check spring.k4')
             self.assertIn('counterexample', view['spring.k4']['value'])
             self.assertEqual(view['spring.k5']['stale'], other)
@@ -133,7 +133,7 @@ class DependencyTests(unittest.TestCase):
             self.specs[i].update(stages=[dict(solvers=[solver])], parameters={solver: params})
             self.write()
             fixture = {'profiles': {'example': [{'evidence': [dict(solver=solver, status='supported')]}]}}
-            with patch('formalgen.solvergen.evaluate_plan', return_value=fixture) as run:
+            with patch('formalgen.milfoil.evaluate_plan', return_value=fixture) as run:
                 seq = self.verify(i)
                 source.write_text('v2')
                 self.assertEqual(self.turn(KEYS[i])[KEYS[i]]['stale'], seq)
@@ -144,7 +144,7 @@ class DependencyTests(unittest.TestCase):
             self.specs[0] = spring(4, 140)
             self.write()
             return evaluate_plan(*args, **kwargs)
-        with patch('formalgen.solvergen.evaluate_plan', side_effect=move):
+        with patch('formalgen.milfoil.evaluate_plan', side_effect=move):
             with self.assertRaisesRegex(RuntimeError, 'inputs changed'):
                 self.verify()
         self.assertEqual(self.chat.snapshot(), {})

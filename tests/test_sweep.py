@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from formalgen.phenomena import predict
-from solvergen.sweep import Sweep, Thresholds
+from milfoil.sweep import Sweep, Thresholds
 
 
 class SweepTests(unittest.TestCase):
@@ -210,7 +210,7 @@ class ThresholdTests(unittest.TestCase):
         for args in [(inf, 1), (float("nan"), 1), (True, 1), (2, 0), (3, True)]:
             with self.assertRaises(ValueError):
                 cutoffs.add(*args)
-        with patch("solvergen.sweep._MAX_BREAKS", 1):
+        with patch("milfoil.sweep._MAX_BREAKS", 1):
             cutoffs.add(1, 1)
             cutoffs.add(1, 2)
             with self.assertRaisesRegex(ValueError, "breaks"):

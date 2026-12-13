@@ -1,4 +1,4 @@
-# SolverGen documentation
+# Milfoil documentation
 
 Start with the [tank example](quickstart.md). It takes a single prediction through a range check and shows how to reproduce a counterexample. Every command using a repository path assumes the checkout root as the working directory.
 
@@ -7,6 +7,7 @@ Start with the [tank example](quickstart.md). It takes a single prediction throu
 | Goal | Guide |
 | --- | --- |
 | Choose an environment, install native tools or upgrade | [Installation](install.md) |
+| Control the live canvas from a browser or agent | [Workbench and HTTP API](workbench.md) |
 | Use Python, the CLI or a notebook | [Interface reference](reference.md) |
 | Integrate a tool or use Codex directly | [Agent contract and skill](agents.md) |
 | Express a claim and interpret every status | [Plans and evidence](plans.md) |

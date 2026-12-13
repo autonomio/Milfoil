@@ -6,7 +6,7 @@ from importlib.resources import files
 import json
 
 from .solver_evidence import Claim
-from .solvergen import Stage, evaluate
+from .milfoil import Stage, evaluate
 
 
 def _metrics(row):
@@ -47,7 +47,7 @@ def _comparisons(rows):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="solvergen training", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil training", description=__doc__)
     parser.add_argument("--device", choices=("cpu", "gpu"))
     parser.add_argument("--check", action="store_true", help="Check the matched dense and sparse runs with Z3")
     args = parser.parse_args(argv)

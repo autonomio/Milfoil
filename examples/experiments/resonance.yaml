@@ -1,4 +1,4 @@
-version: solvergen/experiment/v1
+version: milfoil/experiment/v1
 question: Which differential adjustments produce at least half a metre of motion?
 kind: simulation
 model: oscillation

@@ -81,7 +81,7 @@
     "source": "https://doi.org/10.5160/psychdata.zrce18mo99_v20000",
     "citation": "Zygar, C., Hagemeyer, B., Pusch, S. & Schönbrodt, F. D. (2020). Eine große Längsschnittstudie zu Motivation, Verhalten und Zufriedenheit von Paaren: Forschungsdaten einer vierwöchigen Experience-Sampling-Studie mit einer Vor-, Nach- und einjährigen Follow-up-Befragung. (Version 2.0.0) [Daten und Dokumentation]. Trier: Forschungsdatenzentrum am ZPID. https://doi.org/10.5160/psychdata.zrce18mo99_v20000",
     "license_for_input": "https://doi.org/10.23668/psycharchives.4988",
-    "locator": "SolverGen descriptive reanalysis of fd4 and fd5 using kb4 and kb5, scripts/summarize_couples.py",
+    "locator": "Milfoil descriptive reanalysis of fd4 and fd5 using kb4 and kb5, scripts/summarize_couples.py",
     "scope": "Same archive as recall and communal-behavior. Complete scheduled prompts marked Ok, without the papers' additional exclusions. Repeated measures are dependent. Pearson correlations describe associations only.",
     "equations": ["relationship-satisfaction"],
     "methods": {

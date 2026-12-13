@@ -5,7 +5,7 @@ import re
 from formalgen.preferences import assess, estimate, explanation, validate_names
 
 
-VERSION = "solvergen/preference/v1"
+VERSION = "milfoil/preference/v1"
 
 
 def _names(context, when, options):

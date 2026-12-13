@@ -15,7 +15,7 @@ A mutation request goes through the same loop as a composition, with the accepte
 ```python
 import json
 from pathlib import Path
-from solvergen.research import supervise
+from milfoil.research import supervise
 
 goal = request + "\nAccepted parent compositions\n" + json.dumps(parents)
 result = supervise(client, papers, goal, Path("results/mutation"))
@@ -39,7 +39,7 @@ outcomes. Codes identify fully specified candidates shared by both parties.
 Include the cost of any extra choices or fitted parameters in the codebook.
 
 ```python
-from solvergen.research import discovery
+from milfoil.research import discovery
 
 design = discovery.composition_design(
     {"parent": parent, "mutant": mutant}, points, {"parent": .5, "mutant": .5},

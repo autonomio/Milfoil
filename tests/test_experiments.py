@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 import codex_world
 from formalgen.phenomena import MODELS, model, predict
-from solvergen.__main__ import main
-from solvergen.agent import run
-from solvergen.experiments import compare, compile_experiment, fork, replay, run_experiment
-from solvergen.manifest import Manifest, digest, read_document, template
+from milfoil.__main__ import main
+from milfoil.agent import run
+from milfoil.experiments import compare, compile_experiment, fork, replay, run_experiment
+from milfoil.manifest import Manifest, digest, read_document, template
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -34,7 +34,7 @@ def cli(*args):
 
 
 def agent(action, **kw):
-    return run(dict(version="solvergen/v1", operation="experiment", action=action, **kw))
+    return run(dict(version="milfoil/v1", operation="experiment", action=action, **kw))
 
 
 class CompiledExperiments(unittest.TestCase):
@@ -187,11 +187,11 @@ class CompiledExperiments(unittest.TestCase):
 
     def test_host_authority_and_external_binding_identity(self):
         d = example("tank")
-        d["claims"] = read_document(EXAMPLES / "solvergen/spring.json")["claims"]
+        d["claims"] = read_document(EXAMPLES / "milfoil/spring.json")["claims"]
         with self.assertRaisesRegex(ValueError, "trusted base"):
             compile_experiment(d)
         self.assertFalse(agent("compile", document=d)["ok"])
-        base = EXAMPLES / "solvergen"
+        base = EXAMPLES / "milfoil"
         with tempfile.TemporaryDirectory() as temp:
             certificate = Path(temp) / "spring_bound.lean"
             certificate.write_bytes((base / certificate.name).read_bytes())

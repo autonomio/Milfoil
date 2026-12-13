@@ -70,7 +70,7 @@ def transfer():
 
 def matched_trials():
     """Replay the complete joint frequency table of the example, including misleading probes."""
-    plan = Path(__file__).parents[1] / "examples/solvergen/adaptive-investigation.json"
+    plan = Path(__file__).parents[1] / "examples/milfoil/adaptive-investigation.json"
     study = json.loads(plan.read_text())
     episodes = []
     for quick, precise, later in product(("low", "high"), repeat=3):

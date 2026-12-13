@@ -1,4 +1,4 @@
-"""Evaluate explicit claims with SolverGen's registered evidence backends."""
+"""Evaluate explicit claims with Milfoil's registered evidence backends."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -199,22 +199,22 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    from solvergen.experiment_cli import COMMANDS
+    from milfoil.experiment_cli import COMMANDS
 
     if argv and argv[0] in COMMANDS:
-        from solvergen.experiment_cli import main as experiments
+        from milfoil.experiment_cli import main as experiments
 
         return experiments(argv)
     if argv[:1] == ["texts"]:
-        from solvergen.texts import main as texts
+        from milfoil.texts import main as texts
 
         return texts(argv[1:])
     if argv[:1] == ["agent"]:
-        from solvergen.agent import main as agent
+        from milfoil.agent import main as agent
 
         return agent(argv[1:])
     if argv[:1] == ["investigate"]:
-        parser = argparse.ArgumentParser(prog="solvergen investigate",
+        parser = argparse.ArgumentParser(prog="milfoil investigate",
                                          description="Rank finite tests by expected information per cost.")
         parser.add_argument("plan", type=Path, help="Prior, cost unit, likelihoods and optional observations")
         args = parser.parse_args(argv[1:])
@@ -252,27 +252,31 @@ def main(argv=None):
         from .unit_catalog import main as units
 
         return units(argv[1:])
+    if argv[:1] == ["workbench"]:
+        from milfoil.workbench import main as workbench
+
+        return workbench(argv[1:])
     if argv[:1] == ["world"]:
         from .world import main as world
 
         return world(argv[1:])
-    from solvergen import __version__
+    from milfoil import __version__
 
     parser = argparse.ArgumentParser(
-        prog="solvergen", description=__doc__,
+        prog="milfoil", description=__doc__,
         epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, compose, equations, fluids, investigate, phenomena, "
-               "relationships, texts, training, units, world. Use solvergen COMMAND --help for details.",
+               "relationships, texts, training, units, workbench, world. Use milfoil COMMAND --help for details.",
     )
-    parser.add_argument("--version", action="version", version=f"SolverGen {__version__}")
+    parser.add_argument("--version", action="version", version=f"Milfoil {__version__}")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("plan", type=Path, nargs="?", help="JSON file of claims and solver stages")
-    mode.add_argument("--install-skill", action="store_true", help="Link the direct SolverGen Codex skill")
+    mode.add_argument("--install-skill", action="store_true", help="Link the direct Milfoil Codex skill")
     args = parser.parse_args(argv)
     try:
         if args.install_skill:
-            from solvergen.skills import install_skill
+            from milfoil.skills import install_skill
 
-            print(install_skill("solvergen"))
+            print(install_skill("milfoil"))
             return
         plan = args.plan.resolve()
         result = evaluate_plan(json.loads(plan.read_text()), base=plan.parent)

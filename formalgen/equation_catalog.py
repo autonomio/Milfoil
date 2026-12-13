@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .solver_bounds import _closed_interval, _rational
 from .solver_evidence import Claim
-from .solvergen import Stage, evaluate
+from .milfoil import Stage, evaluate
 
 
 class UnsupportedExpression(ValueError):
@@ -195,7 +195,7 @@ def equation(reference, *, check=None, example=False, dimensions=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="solvergen equations", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil equations", description=__doc__)
     parser.add_argument("equation", nargs="?", help="Catalog and equation ID, separated by /")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", type=Path, help="JSON file containing bounds and target or information inputs")

@@ -9,7 +9,7 @@ import unittest
 from zipfile import ZipFile
 
 from formalgen.equation_catalog import check_equation, lookup
-from formalgen.solvergen import evaluate_plan, main
+from formalgen.milfoil import evaluate_plan, main
 from formalgen.unit_catalog import check_dimensions
 from scripts.import_relationships import cooperation, friendship
 

@@ -7,8 +7,8 @@
         "lean": {
           "lean_certificate": "information.lean",
           "lean_project": "../../lean",
-          "lean_theorem": "SolverGen.entropy_chain",
-          "lean_proposition": "∀ {m n : ℕ} (p : Fin m → Fin n → ℝ), (∀ i j, 0 ≤ p i j) → (∑ i, SolverGen.entropy (p i)) = SolverGen.entropy (fun i => ∑ j, p i j) - ∑ i, ∑ j, p i j * Real.log (p i j / ∑ k, p i k)"
+          "lean_theorem": "Milfoil.entropy_chain",
+          "lean_proposition": "∀ {m n : ℕ} (p : Fin m → Fin n → ℝ), (∀ i j, 0 ≤ p i j) → (∑ i, Milfoil.entropy (p i)) = Milfoil.entropy (fun i => ∑ j, p i j) - ∑ i, ∑ j, p i j * Real.log (p i j / ∑ k, p i k)"
         }
       },
       "stages": [
@@ -26,8 +26,8 @@
         "lean": {
           "lean_certificate": "information.lean",
           "lean_project": "../../lean",
-          "lean_theorem": "SolverGen.kl_nonneg",
-          "lean_proposition": "∀ {n : ℕ} (p q : Fin n → ℝ), (∀ i, 0 < p i) → (∀ i, 0 < q i) → (∑ i, p i = 1) → (∑ i, q i = 1) → 0 ≤ SolverGen.kl p q"
+          "lean_theorem": "Milfoil.kl_nonneg",
+          "lean_proposition": "∀ {n : ℕ} (p q : Fin n → ℝ), (∀ i, 0 < p i) → (∀ i, 0 < q i) → (∑ i, p i = 1) → (∑ i, q i = 1) → 0 ≤ Milfoil.kl p q"
         }
       },
       "stages": [
@@ -45,8 +45,8 @@
         "lean": {
           "lean_certificate": "information.lean",
           "lean_project": "../../lean",
-          "lean_theorem": "SolverGen.data_processing",
-          "lean_proposition": "∀ {l m n : ℕ} [NeZero l] [NeZero m] (a : Fin l → ℝ) (p : Fin l → Fin m → ℝ) (w : Fin m → Fin n → ℝ), (∀ i, 0 < a i) → (∀ i j, 0 < p i j) → (∀ i j, 0 < w i j) → (∀ i, ∑ j, w i j = 1) → (∑ i, a i * SolverGen.kl (SolverGen.through (p i) w) (SolverGen.through (SolverGen.through a p) w)) ≤ ∑ i, a i * SolverGen.kl (p i) (SolverGen.through a p)"
+          "lean_theorem": "Milfoil.data_processing",
+          "lean_proposition": "∀ {l m n : ℕ} [NeZero l] [NeZero m] (a : Fin l → ℝ) (p : Fin l → Fin m → ℝ) (w : Fin m → Fin n → ℝ), (∀ i, 0 < a i) → (∀ i j, 0 < p i j) → (∀ i j, 0 < w i j) → (∀ i, ∑ j, w i j = 1) → (∑ i, a i * Milfoil.kl (Milfoil.through (p i) w) (Milfoil.through (Milfoil.through a p) w)) ≤ ∑ i, a i * Milfoil.kl (p i) (Milfoil.through a p)"
         }
       },
       "stages": [

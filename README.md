@@ -1,18 +1,22 @@
-# SolverGen
+# Milfoil
 
-Check scientific claims with independent solvers and inspect the evidence behind each result.
+A programmable laboratory for scientific discovery. Explore a question on a live canvas, run experiments and inspect the evidence behind each result.
 
-[Key features](#key-features) · [Examples](#examples) · [Install](#install) · [Documentation](docs/README.md) · [Agents](docs/agents.md) · [Support](#how-to-get-support) · [Cite](#citations) · [License](#license) · [Download](https://github.com/autonomio/SolverGen/archive/refs/heads/main.zip)
+[Key features](#key-features) · [Examples](#examples) · [Install](#install) · [Documentation](docs/README.md) · [Agents](docs/agents.md) · [Support](#how-to-get-support) · [Cite](#citations) · [License](#license) · [Download](https://github.com/autonomio/Milfoil/archive/refs/heads/main.zip)
 
-[![CI](https://github.com/autonomio/SolverGen/actions/workflows/solvergen.yml/badge.svg?branch=main)](https://github.com/autonomio/SolverGen/actions/workflows/solvergen.yml)
+[![CI](https://github.com/autonomio/Milfoil/actions/workflows/milfoil.yml/badge.svg?branch=main)](https://github.com/autonomio/Milfoil/actions/workflows/milfoil.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 A simulation can predict how much water a tank will hold. Can you guarantee it will stay within capacity if the inflow varies? Which measurement would most reduce the uncertainty?
 
-SolverGen lets you ask these questions separately. Start with a model, define the range of inputs and test a claim. Each solver reports what it checked, which assumptions it used and where the result stops applying. If a bound fails, you can often inspect the exact inputs that break it.
+Milfoil lets you ask these questions separately. Start with a model, define the range of inputs and test a claim. Each solver reports what it checked, which assumptions it used and where the result stops applying. If a bound fails, you can often inspect the exact inputs that break it.
 
 Use [Python or the command line](docs/reference.md) for individual calculations, a [JSON plan](docs/plans.md) for repeatable checks, or the [agent interface](docs/agents.md) from another program.
+
+## Workbench
+
+After [installation](#install), run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Select a resonance curve, change the damping or open a lens. Save the sheet to replay the experiment and its drawing. People and agents share [one workbench API](docs/workbench.md).
 
 ## Key features
 
@@ -29,24 +33,24 @@ Use [Python or the command line](docs/reference.md) for individual calculations,
 A 20 L tank starts with 12 L. Water flows in at 3 L/s and out at 2 L/s. After four seconds it contains 16 L.
 
 ```python
-from solvergen import predict
+from milfoil import predict
 
 tank = {"initial": 12, "inflow": 3, "outflow": 2, "duration": 4, "capacity": 20}
 print(predict("balance", tank))
 # {'volume': 16, 'change': 4}
 ```
 
-Now let the constant inflow be anywhere between 3 and 4 L/s. The [tank plan](examples/solvergen/tank.json) uses exact interval arithmetic to bound the final volume.
+Now let the constant inflow be anywhere between 3 and 4 L/s. The [tank plan](examples/milfoil/tank.json) uses exact interval arithmetic to bound the final volume.
 
 ```sh
-solvergen examples/solvergen/tank.json
+milfoil examples/milfoil/tank.json
 ```
 
 The solver returns `supported` with an enclosure of **16–20 L**. Tighten the upper limit to 19 L and it returns a counterexample at 4 L/s. [Reproduce both results](docs/quickstart.md).
 
 | Try this next | What to inspect |
 | --- | --- |
-| [Check a spring](examples/solvergen/README.md) | Which parts of the model are proved, simulated or sampled? |
+| [Check a spring](examples/milfoil/README.md) | Which parts of the model are proved, simulated or sampled? |
 | [Calculate information loss](docs/equations.md#information-theory) | Which bounds follow from the supplied assumptions? |
 | [Compare experiments](docs/investigation.md) | When is a shorter, less informative test worth running first? |
 | [Ask an agent](docs/agents.md) | Can it reproduce the prediction and report the limits without saving chat state? |
@@ -56,25 +60,25 @@ The solver returns `supported` with an enclosure of **16–20 L**. Tighten the u
 Use Python 3.11 or later. Python 3.13 is used in CI. From a terminal with Git installed, run
 
 ```sh
-git clone https://github.com/autonomio/SolverGen.git
-cd SolverGen
+git clone https://github.com/autonomio/Milfoil.git
+cd Milfoil
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install '.[solvers]'
-solvergen --version
+milfoil --version
 ```
 
 The tank example also works with `python -m pip install .`. Both examples run locally without model credentials. Lean and CalculiX use separate native tools. See [installation and upgrades](docs/install.md) for optional dependencies and checkout-based workflows.
 
-For direct use in Codex, run `solvergen --install-skill` from a persistent environment on your PATH. Ask `$solvergen` to check a claim. The separate [world-model skill](docs/world-model.md) adds opt-in memory and preference learning.
+For direct use in Codex, run `milfoil --install-skill` from a persistent environment on your PATH. Ask `$milfoil` to check a claim. The separate [world-model skill](docs/world-model.md) adds opt-in memory and preference learning.
 
 ## How to get support
 
-[Open an issue](https://github.com/autonomio/SolverGen/issues) with the smallest reproducible input, the expected result, the command you ran, `solvergen --version`, Python version and relevant solver versions. Redact private data, credentials and chat journals.
+[Open an issue](https://github.com/autonomio/Milfoil/issues) with the smallest reproducible input, the expected result, the command you ran, `milfoil --version`, Python version and relevant solver versions. Redact private data, credentials and chat journals.
 
 ## Citations
 
-Cite SolverGen with the Git commit used for the run and the sources of any equations or measurements. See [citation and provenance](docs/provenance.md).
+Cite Milfoil with the Git commit used for the run and the sources of any equations or measurements. See [citation and provenance](docs/provenance.md).
 
 ## License
 

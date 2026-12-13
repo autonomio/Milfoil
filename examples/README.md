@@ -1,9 +1,9 @@
-# SolverGen examples
+# Milfoil examples
 
 - [Compile, run and replay a study](../docs/experiments.md) with the [experiment manifests](experiments/).
-- [Predict a volume](solvergen/agent.json) or [check the entire range](solvergen/tank.json) in the [first example](../docs/quickstart.md).
-- [Evaluate a spring with several solvers](solvergen/README.md) or inspect the [pressure fixture](calculix/pressure.json).
-- [Compare experiments](solvergen/investigation.json) and [replay a selection policy](solvergen/adaptive-investigation.json).
+- [Predict a volume](milfoil/agent.json) or [check the entire range](milfoil/tank.json) in the [first example](../docs/quickstart.md).
+- [Evaluate a spring with several solvers](milfoil/README.md) or inspect the [pressure fixture](calculix/pressure.json).
+- [Compare experiments](milfoil/investigation.json) and [replay a selection policy](milfoil/adaptive-investigation.json).
 - [Check catalog equations](../docs/equations.md) using the [example inputs](equations/).
 
 ## Compose a model from two sources

@@ -1,4 +1,4 @@
-"""Stateless, versioned JSON access to SolverGen. Read one request from stdin."""
+"""Stateless, versioned JSON access to Milfoil. Read one request from stdin."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from formalgen.equation_catalog import catalogs
 from formalgen.phenomena import FAMILIES
-from formalgen.solvergen import BACKENDS
+from formalgen.milfoil import BACKENDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
 from .symbolic import Reading
@@ -22,7 +22,7 @@ class _Object(BaseModel):
 
 
 class _Request(_Object):
-    version: Literal["solvergen/v1"]
+    version: Literal["milfoil/v1"]
 
 
 class Catalog(_Request):
@@ -117,13 +117,13 @@ class Symbolic(_Request, Reading):
 
 
 class Success(_Object):
-    version: Literal["solvergen/v1"] = "solvergen/v1"
+    version: Literal["milfoil/v1"] = "milfoil/v1"
     ok: Literal[True] = True
     result: dict
 
 
 class Failure(_Object):
-    version: Literal["solvergen/v1"] = "solvergen/v1"
+    version: Literal["milfoil/v1"] = "milfoil/v1"
     ok: Literal[False] = False
     error: Literal["invalid_request", "execution_error"]
     message: str
@@ -206,7 +206,7 @@ def _unique(pairs):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="solvergen agent", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil agent", description=__doc__)
     parser.add_argument("--schema", action="store_true", help="Print request and response schemas")
     parser.add_argument("--trusted-base", type=Path,
                         help="Enable native tools on trusted plans and resolve paths relative to this directory")

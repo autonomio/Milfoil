@@ -10,7 +10,7 @@ from .papers import paper_paths
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="solvergen compose", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil compose", description=__doc__)
     parser.add_argument("papers", nargs="+", type=Path, help="Local PDF or text files and corpus directories")
     goal = parser.add_mutually_exclusive_group(required=True)
     goal.add_argument("--goal")
