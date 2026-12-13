@@ -1,0 +1,17 @@
+version: solvergen/experiment/v1
+question: Which differential adjustments produce at least half a metre of motion?
+kind: simulation
+model: oscillation
+fixed: {mass_kg: 1.5, force_N: 0.00001, damping: 0.00001, drive: 1}
+# Two adjustments in N/m. Equal net stiffness gives the same complete model input.
+controls:
+  increase: {start: 0, step: "0.000001", count: 1000001}
+  decrease: {start: 0, step: "0.000001", count: 1000001}
+projections:
+  stiffness:
+    offset: "1.5005"
+    terms: {increase: 1, decrease: -1}
+displays: [amplitude_m, lag_rad]
+targets:
+  amplitude_m: {min: 0.5}
+sweep: {mode: exact, budget: 2000001, retain: 2}

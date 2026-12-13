@@ -46,6 +46,10 @@ For retrieval diagnostics, check `--events` locally. Read coverage counts repeat
 
 ## Solver evidence
 
+For an experiment run, keep the full JSON receipt local. On explicit retention use `codex-world "$CODEX_THREAD_ID" --experiment RECEIPT --key lab.run`. This replays the experiment and remembers a compact summary. If stale, replay the reviewed source explicitly. Use independent claim checks for solver rewards.
+
+Only when the user has selected this workflow and two top probes are genuinely interchangeable, export the scoped choice with `--snapshot CONTEXT TEST_A OPTION_A TEST_B OPTION_B --when CONDITION`. Place the result in `design.preference` in the experiment manifest. If the experiment returns a preference card, ask the human neutrally with `request_user_input_async`. Record only their actual answer using the existing preference commands and show the brief reason for an inferred choice.
+
 For a direct SolverGen check use `solvergen agent --schema` and send one `solvergen/v1` request to `solvergen agent` on stdin. It returns evidence without creating a worker or storing a fact. Inspect the result even when `ok` is true. Use the verification command below to retain a trusted claim in this chat.
 
 Use `solvergen investigate PLAN` to compare proposed observations when the prior, likelihoods, conditional independence and costs are justified. Report the assumptions, expected bits per cost and any conflict. For a solver plan, `parameters.investigation` orders checks within stages. All required evidence still applies. With comparable costs, `--test-first CONTEXT A B --costs COST_A COST_B` prioritizes learning about support rates. Keep forecast scores separate from user judgments and permissions.

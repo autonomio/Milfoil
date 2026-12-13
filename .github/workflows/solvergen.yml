@@ -47,6 +47,30 @@ jobs:
           response = json.loads(Path("agent.json").read_text())
           assert response["ok"] and response["result"]["prediction"]["outputs"]["volume"] == 16
           PY
+      - name: Compile and replay experiments outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          solvergen compile "$GITHUB_WORKSPACE/examples/experiments/oscillation.yaml" > compiled.json
+          solvergen run compiled.json > run.json
+          solvergen replay run.json > replay.json
+          cmp run.json replay.json
+          solvergen profile "$GITHUB_WORKSPACE/examples/experiments/resonance.yaml" > profile.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from solvergen import run_experiment
+          from solvergen.agent import run
+          from solvergen.manifest import template
+
+          profile = json.loads(Path("profile.json").read_text())
+          assert profile["logical_points"] == 1_000_002_000_001 and profile["evaluations"] == 2_000_001
+          plan = json.loads(Path("compiled.json").read_text())
+          receipt = json.loads(Path("run.json").read_text())
+          assert receipt["result"]["design"]["next_test"] == "0:lag_rad"
+          assert run(dict(version="solvergen/v1", operation="experiment", action="run", document=plan))["result"] == receipt
+          for number in range(1, 57):
+              assert run_experiment(template(number))["result"]["evaluations"] >= 2
+          PY
       - name: Obtain the pinned Mathlib proof modules
         working-directory: lean
         run: lake exe cache get Mathlib/Analysis/SpecialFunctions/Log/Basic.lean Mathlib/Tactic/Linarith.lean Mathlib/Tactic/Ring.lean

@@ -97,6 +97,18 @@ class Investigate(_Request):
     policy: dict | None = None
 
 
+class Experiment(_Request):
+    """Compile and run the same inline documents as the experiment CLI."""
+
+    operation: Literal["experiment"]
+    action: Literal["template", "describe", "schema", "validate", "profile", "compile",
+                    "run", "replay", "fork", "compare"]
+    name: str | None = None
+    document: dict | None = None
+    other: dict | None = None
+    observation: dict | None = None
+
+
 class Symbolic(_Request, Reading):
     """I Ching and BaZi hypotheses for a named subject, outside the evidence profiles."""
 
@@ -116,7 +128,7 @@ class Failure(_Object):
     message: str
 
 
-_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate | Symbolic,
+_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate | Symbolic | Experiment,
                                  Field(discriminator="operation")])
 
 
@@ -140,6 +152,10 @@ def _execute(request, trusted_base):
     if isinstance(request, Symbolic):
         return request.analyze()
     args = request.model_dump(exclude={"operation", "version"})
+    if isinstance(request, Experiment):
+        from .experiment_cli import dispatch
+
+        return dispatch(**args, trusted_base=trusted_base, limit=100_000)
     if isinstance(request, Equation):
         return equation(**args)
     if isinstance(request, Phenomenon):

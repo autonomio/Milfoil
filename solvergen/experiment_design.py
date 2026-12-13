@@ -1,0 +1,215 @@
+"""Choose measurements from model predictions, independently of solver verdicts."""
+
+from copy import deepcopy
+from math import fsum
+from sys import float_info, maxsize
+
+from formalgen.discovery import measured_outcome, measurement_design
+from formalgen.inference import Investigation, distribution, score
+from formalgen.policy import replay
+
+
+MAX_DESIGN_CELLS = 100_000
+
+
+def _name(value):
+    return isinstance(value, str) and value.strip()
+
+
+def _number(value):
+    return type(value) in (float, int) and -float_info.max <= value <= float_info.max
+
+
+def _measurements(rows, label):
+    if rows is None:
+        return {}
+    if not isinstance(rows, list):
+        raise ValueError(f"Supply {label} as an ordered list.")
+    values = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"test", "value"}:
+            raise ValueError(f"Each entry in {label} needs a test and a value.")
+        name, value = row["test"], row["value"]
+        if not _name(name) or name in values or (value is not None and not _number(value)):
+            raise ValueError(f"Use unique tests and finite measurements or null in {label}.")
+        values[name] = value
+    return values
+
+
+def _validate_policy(policy, prior, check_test, test_count):
+    """Check the menu and episode schema before evaluating any of the hypotheses."""
+    required = {"validation", "episodes"}
+    if not isinstance(policy, dict) or not required <= policy.keys() <= required | {"window"}:
+        raise ValueError("Supply validation likelihoods, matched episodes and an optional window.")
+    window = policy.get("window")
+    if window is not None and (type(window) is not int or not 2 <= window <= maxsize):
+        raise ValueError("The policy window must cover at least two completed episodes.")
+    validation, episodes = policy["validation"], policy["episodes"]
+    if not isinstance(validation, dict) or validation.keys() != prior.keys() or not isinstance(episodes, list):
+        raise ValueError("Supply validation laws for the same hypotheses and a list of episodes.")
+    labels = distribution(next(iter(validation.values()))).keys()
+    for law in validation.values():
+        if distribution(law).keys() != labels or not all(law.values()):
+            raise ValueError("Use common validation outcomes with full support.")
+    seen = set()
+    cells = 0
+    for episode in episodes:
+        if not isinstance(episode, dict) or episode.keys() != {"id", "outcomes", "validation"}:
+            raise ValueError("Each episode needs a unique id, matched outcomes and later validation.")
+        name, outcomes, actual = episode["id"], episode["outcomes"], episode["validation"]
+        if not _name(name) or name in seen:
+            raise ValueError("Use a unique id for each independent episode.")
+        seen.add(name)
+        if not isinstance(outcomes, dict) or not outcomes or (test_count is not None and len(outcomes) != test_count):
+            raise ValueError("Match each experiment menu exactly. Use null for missing results.")
+        cells += len(outcomes) * len(prior) * len(labels)
+        if cells > MAX_DESIGN_CELLS:
+            raise ValueError(f"Policy replay exceeds {MAX_DESIGN_CELLS} validation forecast cells.")
+        for test, outcome in outcomes.items():
+            check_test(test)
+            if outcome not in ("below", "at_or_above", None):
+                raise ValueError("Use below, at_or_above or null for each matched measurement.")
+        if actual is not None and (not _name(actual) or actual not in labels):
+            raise ValueError("Use a declared validation outcome or null.")
+
+
+def _held_out(study, baseline, values, outcomes):
+    """Score each reserved test under the same frozen posterior and prior."""
+    history = []
+    for name, value in values.items():
+        forecast = study.estimate(name)["forecast"]
+        row = dict(test=name, value=value, outcome=outcomes[name], prior_forecast=baseline[name],
+                   forecast=forecast, status="missing")
+        if value is not None:
+            row.update(status="scored", prior_loss_bits=score(baseline[name], outcomes[name])["surprise_bits"],
+                       loss_bits=score(forecast, outcomes[name])["surprise_bits"])
+        history.append(row)
+    scored = [row for row in history if row["status"] == "scored"]
+    before = fsum(row["prior_loss_bits"] for row in scored)
+    after = fsum(row["loss_bits"] for row in scored)
+    return dict(history=history, scored=len(scored), prior_loss_bits=before if scored else None,
+                loss_bits=after if scored else None, saved_bits=before - after if scored else None)
+
+
+class Design:
+    """One binary Gaussian measurement per (zero-based sweep point, probe).
+
+    Construct before running the sweep. Only supplied observations update beliefs.
+    A held-out score compares forecasts at unseen controls against the original
+    prior. Matched policy replay instead chooses a first test for a new subject.
+    """
+
+    def __init__(self, prior, probes, units, *, cost_unit="measurement", observations=None,
+                 holdout=None, policy=None, point_count=None):
+        self._prior = distribution(prior)
+        if sum(p > 0 for p in self._prior.values()) < 2:
+            raise ValueError("Provide at least two hypotheses with positive prior probability.")
+        if not isinstance(probes, dict) or not probes or not isinstance(units, dict) or not _name(cost_unit):
+            raise ValueError("Declare measurement probes, readout units and one common cost unit.")
+        self._cost_unit = cost_unit
+        self._probes = {}
+        for readout, spec in probes.items():
+            if not _name(readout) or not _name(units.get(readout)):
+                raise ValueError(f"Unknown probe or missing unit for {readout!r}.")
+            if (not isinstance(spec, dict) or spec.keys() != {"sigma", "cost"}
+                    or not all(_number(x) and x > 0 for x in spec.values())):
+                raise ValueError("Each probe needs positive finite sigma and cost.")
+            self._probes[readout] = dict(spec, unit=units[readout])
+        self._point_count = point_count
+        limit = MAX_DESIGN_CELLS // (len(prior) * len(probes))
+        if not limit or (point_count is not None and (type(point_count) is not int or not 1 <= point_count <= limit)):
+            raise ValueError(f"Use positive point counts and at most {MAX_DESIGN_CELLS} design cells.")
+        self._limit = point_count or limit
+        self._observations = _measurements(observations, "observations")
+        self._holdout = _measurements(holdout, "holdout")
+        self._observed = {self._point(name) for name in self._observations}
+        self._reserved = {self._point(name) for name in self._holdout}
+        if self._observed & self._reserved:
+            raise ValueError("Use disjoint points for observations and holdout.")
+        if policy is not None:
+            if self._observations or self._holdout:
+                raise ValueError("Use policy replay for the first decision of an independent study.")
+            test_count = point_count * len(probes) if point_count is not None else None
+            _validate_policy(policy, self._prior, self._point, test_count)
+        self._policy = deepcopy(policy)
+        self._controls = {}
+        self._settings = {}
+        self._means = {k: {} for k in self._probes}
+
+    def _point(self, name):
+        point, _, readout = name.partition(":") if isinstance(name, str) else ("", "", "")
+        if (readout not in self._probes or not point.isdecimal() or len(point) > len(str(self._limit))
+                or int(point) >= self._limit or point != str(int(point))):
+            raise ValueError(f"Unknown measurement test {name!r}. Use 'point:readout'.")
+        return int(point)
+
+    def add(self, index, controls, predictions, *, inputs=None):
+        """Snapshot a point. Pass projected inputs to group equivalent settings for holdout."""
+        if type(index) is not int or not 0 <= index < self._limit or index in self._controls:
+            raise ValueError("Use a unique zero-based point index within the design.")
+        for values in (controls,) if inputs is None else (controls, inputs):
+            if not isinstance(values, dict) or not all(_name(k) and _number(v) for k, v in values.items()):
+                raise ValueError("Supply named finite controls and projected inputs.")
+        if (not isinstance(predictions, dict) or predictions.keys() != self._prior.keys()
+                or not all(isinstance(row, dict) and all(_number(row.get(k)) for k in self._probes)
+                           for row in predictions.values())):
+            raise ValueError("Supply a finite prediction for every hypothesis and probe.")
+        self._controls[index] = controls.copy()
+        if self._holdout:
+            self._settings[index] = frozenset((controls if inputs is None else inputs).items())
+        for key in self._means:
+            self._means[key][index] = {h: predictions[h][key] for h in self._prior}
+
+    def _tests(self, count):
+        values = self._observations | self._holdout
+        tests, outcomes = {}, {}
+        for readout, spec in sorted(self._probes.items()):
+            predictions = {f"{i}:{readout}": self._means[readout][i] for i in range(count)}
+            design = measurement_design(predictions, self._prior, readout=readout, unit=spec["unit"],
+                                        sigma=spec["sigma"], costs=dict.fromkeys(predictions, spec["cost"]),
+                                        cost_unit=self._cost_unit)
+            measurement = design["measurement"]
+            for i, (name, test) in enumerate(design["tests"].items()):
+                tests[name] = dict(test, point=i, controls=self._controls[i].copy(), readout=readout,
+                                   unit=spec["unit"], sigma=spec["sigma"], noise=measurement["noise"],
+                                   predictions=measurement["predictions"][name],
+                                   threshold=measurement["thresholds"][name])
+                if name in values:
+                    outcomes[name] = measured_outcome(measurement, name, values[name])
+        return tests, outcomes
+
+    def report(self):
+        count = self._point_count or len(self._controls)
+        if not count or self._controls.keys() != set(range(count)):
+            raise ValueError("Supply every point in the design before requesting a report.")
+        if not self._observed | self._reserved <= self._controls.keys():
+            raise ValueError("An observation or holdout references a point outside the sweep.")
+        settings = {self._settings[i] for i in self._reserved}
+        reserved = {i for i, setting in self._settings.items() if setting in settings}
+        if self._observed & reserved:
+            raise ValueError("Use disjoint model inputs for observations and holdout.")
+
+        # Investigation preserves insertion order on ties. Use numeric point order.
+        tests, outcomes = self._tests(count)
+        menu = {name: dict(cost=test["cost"], likelihoods=test["likelihoods"])
+                for name, test in sorted(tests.items(), key=lambda item: item[1]["point"])}
+        study = Investigation(self._prior, menu, self._cost_unit)
+        baseline = {name: study.estimate(name)["forecast"] for name in self._holdout}
+        for name, value in self._observations.items():
+            event = study.observe(name, outcomes[name])
+            event["value"] = value
+            if study.conflict:
+                break
+        result = study.report()
+        if self._holdout:
+            result["ranking"] = [row for row in result["ranking"] if tests[row["test"]]["point"] not in reserved]
+            result["holdout"] = None if study.conflict else _held_out(study, baseline, self._holdout, outcomes)
+        ranking = result["ranking"]
+        next_test = ranking[0]["test"] if ranking and ranking[0]["expected_bits"] > 0 else None
+        basis = "expected_bits_per_cost"
+        if self._policy is not None:
+            result["policy"] = replay(study, **self._policy)
+            next_test = result["policy"]["next_test"]
+            if result["policy"]["strategy"] != "per_cost":
+                basis = "matched_validation"
+        return dict(result, tests=tests, next_test=next_test, decision_basis=basis)

@@ -1,0 +1,21 @@
+version: solvergen/experiment/v1
+question: Which drive and measurement distinguish two nearby stiffness values?
+kind: control
+model: oscillation
+fixed: {mass_kg: 1.5, damping: 0.00001, force_N: 0.00001}
+controls:
+  drive: [1, 1.00001]
+hypotheses:
+  soft: {stiffness: 1.49999}
+  stiff: {stiffness: 1.50001}
+displays: [amplitude_m, lag_rad]
+targets:
+  amplitude_m: {min: 0.5}
+cutoffs:
+  amplitude_m: {start: 0, step: "0.000000000001", count: 1000000000001}
+design:
+  prior: {soft: 0.5, stiff: 0.5}
+  cost_unit: probe
+  probes:
+    amplitude_m: {sigma: 0.05, cost: 1}
+    lag_rad: {sigma: 0.2617993877991494, cost: 1}

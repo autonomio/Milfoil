@@ -1,0 +1,21 @@
+version: solvergen/experiment/v1
+question: Does the tank stay below or at 19 L after four seconds?
+kind: control
+model: balance
+fixed: {initial: 12, outflow: 2, duration: 4, capacity: 20}
+controls:
+  inflow: {start: 3, step: "1/8", count: 9}
+displays: [volume]
+targets:
+  volume: {max: 19}
+claims:
+  - id: tank-limit
+    statement: The final volume is at most 19 L for every inflow between 3 and 4 L/s.
+    units: {inflow: L/s, volume: L}
+    parameters:
+      interval:
+        box: {inflow: [3, 4]}
+        expression: ["+", 12, ["*", 4, ["-", inflow, 2]]]
+        target: [0, 19]
+    stages:
+      - solvers: [interval]

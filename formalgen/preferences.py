@@ -196,6 +196,8 @@ class Preferences:
         if not seq:
             raise ValueError(f'{key} needs a current solver receipt')
         result = self.chat.receipt(seq, current=True)['result']
+        if 'experiment' in result:
+            raise ValueError('An experiment summary cannot replace an independent claim check')
         statuses = {row['status'] for row in result['evidence']}
         reward = 0 if 'counterexample' in statuses else 1 if statuses == {'supported'} else None
         if record and reward is not None:

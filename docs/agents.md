@@ -24,6 +24,7 @@ Every request requires `"version": "solvergen/v1"` and an `operation`. The proto
 | Operation | Request fields | Result |
 | --- | --- | --- |
 | `catalog` | No other fields | Package version, equation IDs grouped by catalog, phenomenon names, backends, questions and evidence statuses. Registry entries can require optional dependencies. |
+| `experiment` | `action` and an inline `document` or model `name`, as described in [compiled experiments](experiments.md#agent-and-python). | Manifest, compiled plan, cost profile, run receipt or comparison. The agent accepts plans with at most 100,000 potential model calls for execution. |
 | `equation` | `reference` as `catalog/id`. Optional `dimensions`, `check` object or `example` flag. | Source record, [range checks](equations.md) or an information calculation. Read the record first to determine the accepted inputs. |
 | `phenomenon` | `name` as an ID or number string. Optional `inputs` and boolean `check`. | Model specification, [prediction](phenomena.md), limits and optional reference checks. Without inputs the prediction uses the packaged example. |
 | `symbolic` | A `subject` and either or both of `iching`, `bazi`. Optional `excerpts` reads installed texts. | [Changes and relationships](symbolic.md), source references and hypotheses to test independently. |

@@ -16,6 +16,7 @@ Use [Python or the command line](docs/reference.md) for individual calculations,
 
 ## Key features
 
+- **[Compile experiments](docs/experiments.md)** across all 56 families. Sweep controls, compare hypotheses, locate threshold crossings, select the next measurement and replay a saved run.
 - **Predict** with [56 executable models](docs/phenomena.md), from diffusion and feedback to queues and learning. Each specifies its units, domain and limits of transfer.
 - **Check equations** against input ranges and [trace them to their sources](docs/equations.md). Inspect dimensions, numerical examples and symbolic deductions.
 - **Test claims** with Lean, Z3, exact intervals, Shannon inequalities, SciPy, CalculiX, PyMC and CoolProp. Keep proofs, simulations and measured observations distinct.

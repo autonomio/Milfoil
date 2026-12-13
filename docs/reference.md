@@ -41,6 +41,8 @@ This prints `supported ['1', '9']`. Invalid plan structure raises an exception b
 | --- | --- |
 | `solvergen examples/solvergen/tank.json` | Evaluate a trusted [plan](plans.md). |
 | `solvergen agent --schema` | Print [request and response schemas](agents.md). |
+| `solvergen experiment 19` | Generate a [runnable experiment](experiments.md) for a family by name or number. |
+| `solvergen run examples/experiments/heat.yaml` | Compile, run and record a measurement design. See [the full lifecycle](experiments.md#run-and-replay). |
 | `solvergen agent < examples/solvergen/changes.json` | Apply [I Ching and BaZi](symbolic.md) to a queue model. |
 | `solvergen texts install` | Download and verify the three pinned sources for local reading. |
 | `solvergen texts find "overreaching dragon" --work iching` | Search installed texts for a phrase. |
