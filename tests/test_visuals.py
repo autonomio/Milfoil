@@ -1,0 +1,100 @@
+"""Portable figures, agent selections and deterministic branch replay."""
+from contextlib import closing
+from copy import deepcopy
+import unittest
+
+from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
+from milfoil.manifest import canonical, digest
+from milfoil.portable import pack, unpack
+from milfoil.visuals import CATALOG, Visual
+
+
+ROWS = {
+    "bars": [[-5], [12], [8]], "slope": [[30, 52], [40, 35], [15, 30]],
+    "waterfall": [[10], [-3], [8]], "interval": [[2, 4, 7], [5, 6, 9], [0, 3, 5]],
+    "box": [[1, 3, 5, 7, 9], [3, 5, 6, 8, 12]], "scatter": [[1, 3], [2, 5], [4, 8]],
+    "line": [[1, 4, 3, 7, 5], [2, 3, 6, 4, 8]], "heatmap": [[1, 4, 7], [3, 2, 6], [8, 5, 9]],
+    "histogram": [[0, 1, 4], [1, 2, 8], [2, 3, 6]], "pareto": [[1, 5], [3, 4], [5, 8]],
+    "calibration": [[.1, .2], [.4, .45], [.9, .8]], "band": [[1, 2, 4], [2, 5, 7], [3, 4, 8]],
+    "dots": [[73, 100]], "treemap": [[45], [34], [21]], "funnel": [[100], [72], [56]],
+    "allocation": [[34], [41], [25]], "tradeoff": [[25, 85], [54, 60], [80, 31]],
+}
+
+
+def example(form):
+    info = CATALOG[form]
+    rows = ROWS.get(form, [[], [], []] if info["max_items"] else [])
+    return dict(kind="visual", form=form, title="What changes?", description="An illustrative comparison.",
+                basis="illustrative", x_label="", y_label="", unit="", labels=[],
+                items=[dict(label=["Baseline", "Revision", "Alternative"][i], detail="Inspect this setting.",
+                            links=[0] if form == "tree" and i else [], values=row) for i, row in enumerate(rows)],
+                parameters=[c["initial"] for c in info["controls"]])
+
+
+def send(desk, action, **args):
+    return desk.update(dict(action=action, revision=desk.revision, **args))
+
+
+def answer(desk, elements):
+    return dict(title="Observation", insight="Inspect the options.", elements=elements,
+                proposal=desk.book["design"], question="Which direction?", choices=["A", "B"], context="Example")
+
+
+class VisualTests(unittest.TestCase):
+    def test_all_forms_survive_selection_portability_and_fork(self):
+        self.assertEqual(len(CATALOG), 32)
+        for form, info in CATALOG.items():
+            desk = Inquiry()
+            with self.subTest(form=form), closing(desk.db):
+                send(desk, "turn", text="What changes?")
+                lead = example(form)
+                reply = parse_reply(dict(checks=[], answer=answer(desk, []) | dict(visual=lead)), {})
+                desk._respond(reply)
+                params = [c["max"] for c in info["controls"]]
+                selection = dict(element=0, selected=max(0, len(lead["items"])-1),
+                                 progress=35 if info["motion"] else 100, parameters=params)
+                send(desk, "view", layout={"inspect": selection})
+                original = deepcopy(desk.book)
+                doc = pack(original, desk.layout)
+                self.assertEqual(unpack(doc)[1]["inspect"], selection)
+                send(desk, "fork")
+                send(desk, "turn", text="Explain this setting")
+                ref = context_for(desk.book)["inspected"]
+                self.assertEqual((ref["form"], ref["parameters"]), (form, params))
+                send(desk, "respond", reply=dict(checks=[], answer=answer(desk, [])))
+                self.assertEqual(desk.book["turns"][-1]["answer"]["elements"][0]["form"], "decision")
+                unpack(pack(desk.book, desk.layout))
+                self.assertEqual(send(desk, "open", thread=original["id"])["thread"], original)
+
+    def test_invalid_visuals_and_settings_cannot_mutate_the_desk(self):
+        desk = Inquiry()
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text="Show evidence")
+        for form, row in [("dots", [9, 8]), ("dots", [1.5, 5]), ("interval", [2, 0, 1]),
+                          ("slope", [0]), ("calibration", [0, 3]), ("box", [1, 5, 3, 4, 9]),
+                          ("tradeoff", [-1, 3]), ("line", [3]), ("histogram", [5, 4, 3])]:
+            visual = example(form)
+            visual["items"][0]["values"] = row
+            with self.assertRaises(ValueError):
+                send(desk, "respond", reply=dict(checks=[], answer=answer(desk, [visual])))
+        self.assertEqual(desk.book["phase"], "waiting")
+        send(desk, "respond", reply=dict(checks=[], answer=answer(desk, [example("bayes")])))
+        for p in ([1, 2, 3], [], [0, 1, float("inf")]):
+            with self.assertRaises(ValueError):
+                send(desk, "view", layout=dict(inspect=dict(element=0, selected=0, progress=100, parameters=p)))
+        self.assertEqual(desk.layout["inspect"], {})
+
+    def test_lead_visual_required_in_model_schema_but_old_turns_are_immutable(self):
+        schema = _Completion.model_json_schema()
+        self.assertIn("visual", schema["$defs"]["_Canvas"]["required"])
+        desk = Inquiry()
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text="Hello")
+        desk._respond(Reply(checks=[], answer=answer(desk, [])))
+        legacy = deepcopy(desk.book)
+        turn, = legacy["turns"]
+        turn["answer"]["elements"] = []
+        del turn["id"]
+        turn["id"] = digest(turn)
+        before = canonical(legacy)
+        self.assertEqual(canonical(unpack(legacy)[0]), before)

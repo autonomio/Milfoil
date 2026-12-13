@@ -6,6 +6,16 @@ Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask
 2. On **Canvas**, explore the answer, select a suggestion, add free text or do both. A relationship map expresses the agent’s interpretation. Plots use retained experiment results. Inspect the checks for what each solver established.
 3. Open **Thread** to revisit earlier decisions, inputs and findings. **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
 
+## Portal access
+
+Open [Milfoil](https://milfoil.autonom.io/) through [Autonomio Portal](https://portal.autonom.io/). Sign in with an allowed GitHub account. In **Settings → Accounts**, connect a ChatGPT or Claude subscription or enter the corresponding API key. Only authorize your own sign-in. Under **Models**, choose a provider and use its default, a suggested model or a custom model ID. Availability and charges depend on your account. **Research** sets the answer language and standing instructions. **Appearance** controls theme and motion.
+
+The host keeps each member’s credentials, preferences and SQLite library in separate private directories on a persistent server volume. The selected provider receives your research context and instructions. Disconnect in **Accounts** to remove a connection. Local and hosted libraries are independent. Use a private download to move a thread between desks. Local GitHub sync and CLI logins stay on the original machine.
+
+For a hosted client, use the same authenticated session on all API calls. Read `GET /api/v1/settings` for the member’s accounts, sign-in state, models, preferences and settings revision. POST JSON with that revision, `action: "save"` and a `changes` object containing any of `provider`, `model`, `instructions`, `language`, `theme` or `motion`. For account actions send `provider` (`codex` or `claude`) and `action` (`connect`, `cancel`, `submit`, `key` or `disconnect`). Only `submit` and `key` take a secret `value`. While sign-in is pending, poll settings. Reread on 409. Never include these values in a question or file.
+
+The hosted entry point, `python -m milfoil.hosted`, trusts the Portal edge on a dedicated internal network. Never publish its port directly. Terminate TLS at the edge, authenticate every request, discard client identity headers and set `X-Portal-User-ID` from Portal’s verified GitHub ID. Mount a writable private volume at `/data` for UID 10001.
+
 ## Storage and Codex
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
@@ -89,7 +99,21 @@ When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `d
 
 ### Generating a canvas
 
-Compose `answer.elements` from text, relationship maps, illustrations and plots. A `map` connects named nodes with zero-based `related` indices. A `plot` names a retained display and check. If Codex omits a plot after an experiment, Milfoil draws the first requested display with retained data.
+## Visual answers
+
+Give each answer a lead figure. Automatic replies have a required visual field. Attached agents put the figure in `answer.elements`. The catalog at `GET /api/v1/inquiry/catalog` describes 32 forms under `visuals`, with item limits, parameter order, ranges and defaults. Use measured or derived quantities only when supported. A diagram can trace a choice or explain a process when quantities would be misleading. A text-only attached answer receives a diagram of its own choices or argument. Earlier answers keep their original content.
+
+For example, if the researcher observed that 73 of 100 seeds sprouted, the following element shows the fraction directly.
+
+```json
+{"kind":"visual","form":"dots","title":"Germination","description":"Counted seven days after sowing.",
+ "basis":"reported","x_label":"","y_label":"","unit":"seeds","labels":[],"parameters":[],
+ "items":[{"label":"Sprouted","detail":"One mark per seed","values":[73,100],"links":[]}]}
+```
+
+For a live model use `basis: "illustrative"`. A `balance` model with `items: []` and `parameters: [12,4,2,4]` starts with 12 units and adds four while removing two per second for four seconds. Moving a control redraws immediately. The corresponding `view` action can set `layout.inspect` to `{"element":0,"selected":0,"progress":100,"parameters":[12,5,2,4]}`. The next turn records the inspected values. Changing the view leaves the original answer intact.
+
+Compose supporting elements from text, relationship maps, illustrations and plots. A `map` connects named nodes with zero-based `related` indices. A `plot` names a retained display and check. If Codex omits a plot after an experiment, Milfoil draws the first requested display with retained data.
 
 Use a `drawing` for a question-specific illustration. Supply a title, description and up to 96 marks on an 800 × 440 frame. Each mark has a pen number from 1 to 6, local SVG path data, plain label text, origin (`x`, `y`) and displacement (`dx`, `dy`). The path or label can be empty. A shared timeline linearly interpolates the marks. For example, `{"action":"view","revision":"CURRENT_REVISION","layout":{"inspect":{"element":0,"progress":50}}}` shows the midpoint of a drawing at element zero. Illustrations explain ideas. Only checks carry calculation receipts.
 

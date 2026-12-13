@@ -1,4 +1,5 @@
 import {axis, caption, draw, name, number, svg} from "./plot.js";
+import {visual} from "./visuals.js";
 
 const observers = new Set();
 
@@ -299,11 +300,12 @@ function experiment(root, element, turn, inspect) {
   });
 }
 
-export function figure(element, turn, selection = {}, onInspect = () => {}) {
+export function figure(element, turn, selection = {}, onInspect = () => {}, catalog = {}) {
   const root = document.createElement("figure");
   root.className = "mf-figure";
   add(root, "figcaption", "", element.title);
-  if (element.kind === "map") network(root, element, selection, onInspect);
+  if (element.kind === "visual") observers.add(visual(root,element,selection,onInspect,catalog[element.form]));
+  else if (element.kind === "map") network(root, element, selection, onInspect);
   else if (element.kind === "drawing") drawing(root, element, selection, onInspect);
   else if (element.error) add(root, "p", "mf-note", "Plot unavailable. " + element.error);
   else experiment(root, element, turn, onInspect);

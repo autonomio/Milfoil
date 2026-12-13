@@ -9,6 +9,21 @@ permissions:
   contents: read
 
 jobs:
+  hosted-workbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the hosted image
+        run: docker build -t milfoil:test .
+      - name: Verify the installed experiments and parse every workbench module
+        run: |
+          docker run --rm milfoil:test sh -ec '
+            python -c "from milfoil.workbench import experiments; assert experiments()"
+            for module in /app/milfoil/web/*.js; do
+              node --input-type=module --check < "$module"
+            done
+          '
   solver-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 12

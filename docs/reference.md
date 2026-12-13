@@ -61,3 +61,5 @@ This prints `supported ['1', '9']`. Invalid plan structure raises an exception b
 | `milfoil --install-skill` | Link the direct Codex skill into the current Codex home. |
 
 Save JSON from stdout separately from diagnostics. For a plan, exit 0 means a report was written. Inspect every status. Invalid plan input exits 2. `phenomena --check` exits 1 for a failed reference check. The agent's exit codes and error body are [specified separately](agents.md#results-and-errors).
+
+See [visual answers](workbench.md#visual-answers) for the figure schema and [Portal access](workbench.md#portal-access) for hosted account and model settings.

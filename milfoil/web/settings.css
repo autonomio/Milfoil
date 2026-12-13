@@ -1,0 +1,75 @@
+#settings {
+  --pad:26px;
+  width:min(620px,100% - 24px); max-width:none; max-height:calc(100dvh - 24px);
+  padding:0; color:var(--ink); background:var(--paper); overflow:hidden;
+  border:1px solid var(--edge); border-radius:14px; overflow-wrap:anywhere
+}
+#settings[open] { display:flex; flex-direction:column }
+#settings::backdrop { background:#10141bad }
+.settings-head, .settings-tabs, .settings-actions, .settings-row {
+  display:flex; align-items:center; gap:10px; flex:none
+}
+.settings-head { padding:18px calc(var(--pad) - 8px) 7px var(--pad) }
+.settings-head span {
+  margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px
+}
+.settings-head :is(button,a) { padding-inline:5px }
+.settings-head :is(h2,a,button) { white-space:nowrap; flex:none }
+.settings-tabs {
+  padding:0 calc(var(--pad) - 7px); gap:18px; border-bottom:1px solid var(--line); color:var(--muted)
+}
+.settings-tabs button {
+  padding:2px 7px 0; height:45px; border-radius:0; border-bottom:2px solid transparent
+}
+.settings-tabs [aria-selected=true] { border-color:var(--blue); color:var(--ink) }
+.settings-pane {
+  display:flex; flex-direction:column; gap:18px; min-height:0; overflow:auto;
+  overscroll-behavior:contain; padding:24px var(--pad) 28px
+}
+.settings-pane > * { flex:none }
+.settings-pane > button { align-self:flex-start; margin-left:-9px }
+#settings h3 { font-size:18px; letter-spacing:-.01em }
+#settings p, #settings summary { font-size:15px }
+.settings-account, .settings-repo, .settings-flow { display:grid; gap:9px; grid-template-columns:minmax(0,1fr) }
+.settings-account + .settings-account, .settings-repo {
+  padding-top:18px; border-top:1px solid var(--line)
+}
+.settings-row { flex-wrap:wrap }
+.settings-row > button { white-space:nowrap }
+.settings-detail, .settings-row p, .settings-row input { flex:1; min-width:0 }
+.settings-detail p { margin-top:3px }
+.settings-connect { border:1px solid var(--edge); color:var(--blue); padding-inline:14px }
+#settings .primary { margin:0 }
+.settings-pane details { margin:0 }
+.settings-pane summary { width:fit-content; padding-block:4px }
+.settings-pane details form { margin-top:8px }
+.settings-flow { border-left:1px solid var(--blue); padding:3px 0 3px 14px }
+.settings-token { user-select:all; font-size:20px; letter-spacing:.075em }
+.settings-pane a { padding-inline:0; justify-content:start; text-align:left }
+.settings-pane a:hover { background:none }
+.settings-field { display:grid; gap:7px; grid-template-columns:minmax(0,1fr) }
+#settings :is(select,input,textarea) {
+  display:block; font:inherit; width:100%; min-width:0; padding:9px 11px;
+  color:var(--ink); background:var(--panel); border:1px solid var(--edge); border-radius:8px
+}
+#settings :is(select,input,textarea):focus { border-color:var(--blue) }
+.settings-actions {
+  border-top:1px solid var(--line); padding:14px var(--pad); justify-content:flex-end;
+  max-height:35dvh; overflow:auto
+}
+.settings-actions p { flex:1; margin-block:auto }
+@media(max-width:580px) {
+  #settings { --pad:16px }
+  .settings-head { gap:3px; padding-top:10px }
+  .settings-head h2 { font-size:20px; margin-right:6px }
+  .settings-tabs { justify-content:space-between; gap:0 }
+  .settings-tabs button { font-size:15px; padding-inline:4px }
+  .settings-pane { padding-block:17px }
+  .settings-actions { padding-block:10px; gap:5px; flex-wrap:wrap }
+  .settings-actions p:not(:empty) { flex-basis:100% }
+}
+@media(max-width:385px) {
+  .tools:has(#open-settings) #theme { display:none }
+  #settings { width:calc(100% - 12px); --pad:13px }
+  .settings-tabs button { font-size:14px; padding-inline:3px }
+}

@@ -306,3 +306,5 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   #bar { height:40px }
   footer { height:28px }
 }
+
+:root[data-motion=reduced] * { animation:none!important; transition:none!important; scroll-behavior:auto!important }

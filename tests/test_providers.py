@@ -1,0 +1,227 @@
+"""Private provider homes, constrained login challenges and tool-free inference."""
+
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+import unittest
+from unittest.mock import patch
+
+from milfoil.providers import Providers, _challenge
+
+DEVICE = "https://auth.openai.com/codex/device"
+CLAUDE_URL = ("https://claude.com/cai/oauth/authorize?code=true&client_id=dummy&response_type=code"
+              "&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
+              "&scope=user%3Aprofile&code_challenge=test&code_challenge_method=S256&state=fake")
+OPENAI = "sk-" + "x" * 24
+ANTHROPIC = "sk-ant-" + "y" * 24
+CLI = r'''
+import json, os, sys, time
+from pathlib import Path
+
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+root = Path(os.environ["HOME"])
+assert root.name == name and Path.cwd().is_relative_to(root)
+config = "CODEX_HOME" if name == "codex" else "CLAUDE_CONFIG_DIR"
+assert Path(os.environ[config]) == root / ("." + name)
+assert not {"OPENAI_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "SERVER_SECRET"} & os.environ.keys()
+assert OPENAI not in str(args) and ANTHROPIC not in str(args) and "synthetic input" not in str(args)
+state = root / "state"
+login = state.read_text() if state.exists() else ""
+if args == ["--version"]:
+    print("0.177.3 Secret")
+elif args == ["login", "status"]:
+    print("Logged in using " + login if login else "Not logged in", file=sys.stderr)
+    sys.exit(0 if login else 1)
+elif args == ["auth", "status", "--json"]:
+    print(json.dumps(dict(loggedIn=bool(login), authMethod=login, apiProvider="firstParty",
+                          email="researcher@example.org", token="Secret")))
+    sys.exit(0 if login else 1)
+elif args == ["login", "--device-auth"]:
+    print("Secret\n\x1b[34m" + DEVICE + "\x1b[0m\n   ABCD-EFGHJ", file=sys.stderr, flush=True)
+    while not (root / "authorized").exists():
+        time.sleep(0.01)
+    state.write_text("ChatGPT")
+elif args == ["auth", "login", "--claudeai"]:
+    print("Secret\n" + CLAUDE_URL + "\nPaste code here if prompted:", flush=True)
+    if input() != "provided#state":
+        print("Secret")
+        sys.exit(1)
+    state.write_text("claude.ai")
+elif args in (["auth", "logout"], ["logout"]):
+    state.unlink(missing_ok=True)
+elif args == ["login", "--with-api-key"]:
+    assert sys.stdin.read().strip() == OPENAI
+    state.write_text("an API key - " + OPENAI)
+else:
+    def option(key):
+        return args[args.index(key)+1]
+    prompt = sys.stdin.read()
+    assert "synthetic input" in prompt and "answer.visual" in prompt
+    assert "--model" not in args or option("--model") == "test-model"
+    if "fail" in prompt.splitlines()[-1]:
+        print("Secret", file=sys.stderr)
+        sys.exit(1)
+    if "timeout" in prompt.splitlines()[-1]:
+        time.sleep(30)
+    visual = dict(kind="visual", title="Tank", description="Illustration", basis="illustrative",
+                  form="balance", unit="L", x_label="", y_label="", labels=[], items=[],
+                  parameters=[5, 2, 1, 10])
+    reply = dict(checks=[], answer=dict(title="A", insight="B", elements=[], drawings=[], files=[],
+                question="Continue?", choices=[], context="C", visual=visual,
+                proposal=dict(lenses=[], solvers=[], rubric="")))
+    if "malformed" in prompt.splitlines()[-1]:
+        reply = dict(answer="Secret")
+    if name == "codex":
+        assert args[-1] == "-" and "--ephemeral" in args and "--ignore-user-config" in args
+        assert option("--ask-for-approval") == "never" and option("--sandbox") == "read-only"
+        assert "mcp_servers={}" in args and 'web_search="disabled"' in args
+        assert [args[i+1] for i, a in enumerate(args) if a == "--disable"] == [
+            "multi_agent", "apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"]
+        assert "ANTHROPIC_API_KEY" not in os.environ
+        schema = json.loads(Path(option("--output-schema")).read_text())
+        assert "answer" in schema["required"]
+        Path(option("--output-last-message")).write_text(json.dumps(reply))
+    else:
+        assert option("--tools") == "" and option("--permission-mode") == "dontAsk"
+        assert "--no-session-persistence" in args and "--strict-mcp-config" in args
+        assert "--disable-slash-commands" in args and option("--setting-sources") == ""
+        assert "answer" in json.loads(option("--json-schema"))["required"]
+        if "--bare" in args:
+            assert os.environ["ANTHROPIC_API_KEY"] == ANTHROPIC
+        else:
+            assert "--safe-mode" in args and "ANTHROPIC_API_KEY" not in os.environ
+        print(json.dumps(dict(structured_output=reply, result="Secret")))
+'''
+
+
+class ProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
+        for provider in ("codex", "claude"):
+            executable = self.home / provider
+            executable.write_text(f"#!{sys.executable}\nDEVICE={DEVICE!r}\nCLAUDE_URL={CLAUDE_URL!r}\n"
+                                  f"OPENAI={OPENAI!r}\nANTHROPIC={ANTHROPIC!r}\n" + CLI)
+            executable.chmod(0o700)
+        self.enterContext(patch.dict(os.environ, PATH=str(self.home), SERVER_SECRET="Secret",
+                                     OPENAI_API_KEY="Secret", ANTHROPIC_API_KEY="Secret",
+                                     CLAUDE_CODE_OAUTH_TOKEN="Secret"))
+        self.p = Providers(self.home / "alice")
+        self.addCleanup(self.p.cancel)
+
+    def wait(self, **expected):
+        deadline = monotonic() + 5
+        while monotonic() < deadline:
+            value = self.p.login()
+            self.assertNotIn("Secret", json.dumps(value))
+            if value and expected.items() <= value.items():
+                return value
+            sleep(.01)
+        self.fail(f"Expected {expected}, got {value}")
+
+    def test_device_sign_in_is_private_and_persistent(self):
+        self.assertFalse(any(a["connected"] for a in self.p.accounts().values()))
+        self.p.start("codex")
+        self.wait(url=DEVICE, code="ABCD-EFGHJ", needs_input=False)
+        with self.assertRaises(ValueError):
+            self.p.submit("codex", "provided#state")
+        (self.p.home / "codex" / "authorized").touch()
+        self.wait(status="complete", code="", url="")
+        self.assertTrue(self.p.accounts()["codex"]["connected"])
+        self.assertFalse(Providers(self.home / "bob").accounts()["codex"]["connected"])
+        reopened = Providers(self.p.home)
+        reply = reopened.turn("codex", "test-model", {"input": "synthetic input"})
+        self.assertEqual(reply.answer.elements[0].form, "balance")
+        reopened.disconnect("codex")
+        self.assertFalse(reopened.accounts()["codex"]["connected"])
+
+    def test_claude_paste_is_one_shot(self):
+        self.p.start("claude")
+        self.wait(url=CLAUDE_URL, needs_input=True)
+        for value in ("bad\nline", "x" * 2048, ""):
+            with self.assertRaises(ValueError):
+                self.p.submit("claude", value)
+        self.p.submit("claude", "provided#state")
+        with self.assertRaises(ValueError):
+            self.p.submit("claude", "provided#state")
+        self.wait(status="complete", url="", needs_input=False)
+        status = self.p.accounts()["claude"]
+        self.assertEqual(status["identity"], "researcher@example.org")
+        self.assertNotIn("Secret", json.dumps(status))
+        reply = self.p.turn("claude", "", {"input": "synthetic input"})
+        self.assertEqual(reply.answer.elements[0].form, "balance")
+        self.p.disconnect("claude")
+        self.assertFalse(self.p.accounts()["claude"]["connected"])
+
+    def test_rejected_login_cancel_and_expiry(self):
+        self.p.start("claude")
+        self.wait(needs_input=True)
+        self.p.submit("claude", "wrong")
+        self.wait(status="error", url="", code="")
+        self.p.start("codex")
+        self.wait(url=DEVICE)
+        with self.assertRaises(ValueError):
+            self.p.start("claude")
+        self.p.cancel()
+        self.assertIsNone(self.p.login())
+        with patch("milfoil.providers._LOGIN_SECONDS", .05):
+            self.p.start("codex")
+            self.wait(status="error", url="", code="")
+        self.assertFalse(self.p.accounts()["codex"]["connected"])
+
+    def test_connecting_another_account_does_not_interrupt_the_active_model(self):
+        self.p.key("codex", OPENAI)
+        self.p.start("claude")
+        self.wait(needs_input=True)
+        reply = self.p.turn("codex", "test-model", {"input": "synthetic input"})
+        self.assertEqual(reply.answer.elements[0].form, "balance")
+        with self.assertRaises(ValueError):
+            self.p.turn("claude", "", {})
+        self.assertTrue(self.p.login()["needs_input"])
+
+    def test_api_keys_stay_private_and_tool_free(self):
+        self.p.key("codex", OPENAI)
+        self.p.key("claude", ANTHROPIC)
+        key = self.p.home / "claude" / "api-key"
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("sk-", json.dumps(self.p.accounts()))
+        for provider in ("codex", "claude"):
+            self.assertTrue(self.p.accounts()[provider]["connected"])
+            result = self.p.turn(provider, "test-model", dict(input="synthetic input"))
+            self.assertEqual(result.answer.elements[0].kind, "visual")
+            self.p.disconnect(provider)
+            self.assertFalse(self.p.accounts()[provider]["connected"])
+        self.assertFalse(key.exists())
+
+    def test_refuse_untrusted_urls_and_leaked_tokens(self):
+        challenge = _challenge("codex", (DEVICE + "\nABCD-EFGH\n").encode())
+        self.assertEqual(challenge["code"], "ABCD-EFGH")
+        short = "https://claude.ai/oauth/authorize?" + "a" * 45
+        self.assertEqual(_challenge("claude", (short + "\n").encode())["url"], short)
+        for url in (short + "&extra=1", short[:-1], short.replace(".ai", ".ai.evil.example"),
+                    CLAUDE_URL.replace("claude.com", "claude.com.evil.example"),
+                    CLAUDE_URL.replace("https:", "http:"),
+                    CLAUDE_URL + "&token=Secret", CLAUDE_URL + "&code=Secret",
+                    CLAUDE_URL.replace("platform.claude.com", "bad.example")):
+            self.assertFalse(_challenge("claude", (url + "\n").encode()))
+        self.assertFalse(_challenge("codex", (DEVICE + "?token=Secret\nABCD-EFGH\n").encode()))
+
+    def test_turn_errors_redact_output_and_recover(self):
+        with self.assertRaises(ValueError):
+            self.p.start("../codex")
+        with self.assertRaises(RuntimeError):
+            self.p.turn("codex", "", {})
+        with self.assertRaises(ValueError):
+            self.p.key("codex", ANTHROPIC)
+        self.p.key("claude", ANTHROPIC)
+        with self.assertRaises(ValueError):
+            self.p.turn("claude", "--injected", {})
+        for mode, error in (("fail", RuntimeError), ("malformed", ValueError), ("timeout", RuntimeError)):
+            timeout = .2 if mode == "timeout" else 10
+            with patch("milfoil.providers._TURN_SECONDS", timeout), self.assertRaises(error) as failure:
+                self.p.turn("claude", "", dict(input="synthetic input", mode=mode))
+            self.assertNotIn("Secret", str(failure.exception))
+        self.assertTrue(self.p.turn("claude", "", dict(input="synthetic input")).answer)

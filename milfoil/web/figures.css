@@ -57,11 +57,11 @@
 .mf-figure .p4 { stroke:var(--muted) }
 .mf-figure .p5 { stroke:var(--blue) }
 .mf-figure .p6 { stroke:var(--pink); stroke-width:2 }
-.mf-figure input[type=range] {
+:is(.mf-figure,.mf-controls) input[type=range] {
   display:block; appearance:none; width:100%; height:28px; margin:6px 0; cursor:pointer;
   background:linear-gradient(var(--muted),var(--muted)) center / 100% 1px no-repeat; accent-color:var(--pink)
 }
-.mf-figure input[type=range]::-webkit-slider-thumb {
+:is(.mf-figure,.mf-controls) input[type=range]::-webkit-slider-thumb {
   appearance:none; width:14px; height:14px; background:var(--paper); border:2px solid var(--pink); border-radius:50%
 }
 .mf-figure .mf-scope { font-size:14px }
@@ -79,4 +79,32 @@
   .mf-link path { transition:opacity .28s }
   .mf-link.linked path, .mf-enter path { animation:mf-trace .42s ease-out }
   @keyframes mf-trace { from { stroke-dasharray:0 1 } to { stroke-dasharray:1 0 } }
+}
+
+.mf-visual { width:100%; margin:14px 0 8px; --danger:#24324a; font:14px Finlandica,sans-serif }
+:root[data-theme=light] .mf-visual { --danger:#d6e0f5 }
+.mf-visual-note { font-size:15px; color:var(--muted); line-height:1.4 }
+.mf-visual-note span:first-child { color:var(--blue); margin-right:12px }
+.mf-values { display:flex; gap:4px 12px; align-items:center; flex-wrap:wrap; margin-top:12px }
+.mf-values :is(select,span) { min-width:0; max-width:100%; font:inherit; border:0; color:var(--blue); background:var(--paper) }
+.mf-values select { cursor:pointer; padding:4px 0 }
+.mf-values output { margin-left:auto; overflow-wrap:anywhere; color:var(--ink) }
+.mf-figure .mf-detail-text { font-size:16px }
+.mf-controls { margin-top:12px; border-top:1px solid var(--line); padding-top:8px; font-size:16px }
+.mf-controls label { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(75px,2fr) minmax(5ch,auto); gap:14px; align-items:center; min-height:36px }
+.mf-controls label span { color:var(--muted); line-height:1.2 }
+.mf-controls input { min-width:0 }
+.mf-controls output { text-align:end; color:var(--ink); min-width:5ch }
+.mf-controls .link { padding-left:0; font-size:15px }
+.mf-visual ~ .mf-timeline { margin-top:12px; font-size:15px }
+@container (max-width:400px) {
+  .mf-controls label { grid-template-columns:minmax(0,1.1fr) minmax(75px,1fr) minmax(5ch,auto); gap:8px; font-size:14px; min-height:40px }
+  .mf-visual-note { font-size:14px }
+}
+
+@container(min-width:1000px) {
+  .split:has(> .mf-controls) { grid-template-rows:auto 1fr; row-gap:0 }
+  .split:has(> .mf-controls) .mf-figure { grid-column:2; grid-row:1 / 3 }
+  .split > .mf-controls { grid-column:1; margin-top:20px; font-size:15px }
+  .split > .mf-controls label { grid-template-columns:minmax(0,1.3fr) minmax(75px,1.7fr) minmax(5ch,auto); gap:8px }
 }

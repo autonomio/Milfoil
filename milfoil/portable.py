@@ -158,7 +158,7 @@ def _check_receipt(check, design):
 
 def _check_reference(previous, ref):
     """An inspected point, concept or frame must exist on the preceding canvas."""
-    selection = {k: ref[k] for k in ("element", "progress", "case", "index") if k in ref}
+    selection = {k: ref[k] for k in ("element", "progress", "case", "index", "selected", "parameters") if k in ref}
     if "node" in ref:
         element = previous["answer"]["elements"][ref["element"]]
         selection["node"] = element["nodes"].index(ref["node"])
