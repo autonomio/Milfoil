@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from formalgen import composition
 from formalgen.codex_client import CodexCLI
 from formalgen.papers import paper_paths
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 from formalgen.supervisor import start
 
 

@@ -1,4 +1,4 @@
-version: solvergen/experiment/v1
+version: milfoil/experiment/v1
 question: Which drive and measurement distinguish two nearby stiffness values?
 kind: control
 model: oscillation

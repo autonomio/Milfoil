@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from formalgen.solver_evidence import Claim, Evidence, QUESTIONS
-from formalgen.solvergen import Stage, evaluate, evaluate_plan
+from formalgen.milfoil import Stage, evaluate, evaluate_plan
 
 
 class SolverPlanTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class SolverPlanTests(unittest.TestCase):
             interval=lambda claim: Evidence("interval", claim.id, "bound", "inconclusive", {}),
         )
         claim = Claim("demo", "An inequality", parameters={"z3": {}, "interval": {}, "lean": {}})
-        with patch("formalgen.solvergen.import_module", return_value=bounds) as load:
+        with patch("formalgen.milfoil.import_module", return_value=bounds) as load:
             result = evaluate(claim, (Stage(("z3", "interval")), Stage(("lean",), ("z3",))))
         self.assertEqual([item["status"] for item in result["evidence"]],
                          ["counterexample", "inconclusive", "skipped"])
@@ -26,13 +26,13 @@ class SolverPlanTests(unittest.TestCase):
 
     def test_rejects_bad_prerequisites_before_loading_backends(self):
         claim = Claim("early", "Run Lean after Z3", parameters={"lean": {}})
-        with patch("formalgen.solvergen.import_module") as load:
+        with patch("formalgen.milfoil.import_module") as load:
             with self.assertRaisesRegex(ValueError, "earlier stage"):
                 evaluate(claim, (Stage(("lean",), ("z3",)),))
         load.assert_not_called()
 
     def test_example_produces_a_json_evidence_profile(self):
-        path = Path(__file__).parents[1] / "examples/solvergen/spring.json"
+        path = Path(__file__).parents[1] / "examples/milfoil/spring.json"
         profiles = evaluate_plan(json.loads(path.read_text()), base=path.parent)["profiles"]
         self.assertEqual(tuple(profiles), QUESTIONS)
         self.assertEqual(profiles["empirical_validity"], [])

@@ -62,7 +62,7 @@ def coolprop(claim: Claim) -> Evidence:
         fluid, output, state, target = _selection(claim.parameters)
         backend = import_module("CoolProp.CoolProp")
         if fluid not in _fluids(backend):
-            raise ValueError("Unknown CoolProp fluid. Run 'solvergen fluids' for supported names.")
+            raise ValueError("Unknown CoolProp fluid. Run 'milfoil fluids' for supported names.")
         state_keys = [backend.get_parameter_index(key) for key in state]
         if len(set(state_keys)) != 2:
             raise ValueError("The state properties must be distinct")
@@ -82,10 +82,10 @@ def coolprop(claim: Claim) -> Evidence:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="solvergen fluids", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil fluids", description=__doc__)
     parser.parse_args(argv)
     try:
         backend = import_module("CoolProp.CoolProp")
     except ImportError:
-        parser.exit(2, "solvergen fluids: install the solvers extra to use CoolProp\n")
+        parser.exit(2, "milfoil fluids: install the solvers extra to use CoolProp\n")
     print(json.dumps({"source": _source(backend), "fluids": _fluids(backend)}, indent=2))

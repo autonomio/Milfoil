@@ -90,7 +90,7 @@ class WorldPilotTests(unittest.TestCase):
             profile = self.world.verify(plan)['profiles']['mathematical_possibility'][0]
             self.assertEqual([r['solver'] for r in profile['evidence']], ['interval', 'z3'])
 
-        with patch('formalgen.solvergen._evaluate_backend', side_effect=backend):
+        with patch('formalgen.milfoil._evaluate_backend', side_effect=backend):
             for n in range(HOLDOUT + 1):
                 verify(n)
             self.assertEqual(calls[-2:], ['interval', 'z3'])
@@ -118,7 +118,7 @@ class WorldPilotTests(unittest.TestCase):
                                                'parameters': {'interval': {}, 'z3': {}, 'scipy': {}},
                                                'stages': [{'solvers': ['interval', 'z3']}, {'solvers': ['scipy']}]}]}))
         statuses = {'interval': 'inconclusive', 'z3': 'supported', 'scipy': 'counterexample'}
-        with patch('formalgen.solvergen._evaluate_backend',
+        with patch('formalgen.milfoil._evaluate_backend',
                    side_effect=lambda name, claim: Evidence(name, claim.id, 'constraint', statuses[name], {})):
             self.world.verify(plan)
         self.assertEqual([event['event'] for event in self.world.events(0)], ['read', 'skip', 'verify'])

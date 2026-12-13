@@ -1,4 +1,4 @@
-version: solvergen/experiment/v1
+version: milfoil/experiment/v1
 question: Does the tank stay below or at 19 L after four seconds?
 kind: control
 model: balance

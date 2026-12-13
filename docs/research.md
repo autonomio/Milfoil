@@ -43,8 +43,8 @@ Each notebook reads the folder named by `CASE` in its first cells. Run a worked 
 Pass one or more local PDF or UTF-8 `.txt` files, a corpus directory, or a mixture. Directories are searched recursively in path order. Select individual files to use only part of a corpus. PDF text extraction requires `pdftotext` from Poppler.
 
 ```sh
-solvergen compose ./papers --goal 'Model the reported mechanism' --output ./study
-solvergen compose ./papers --backend api --goal 'Model the reported mechanism' --output ./study-api
+milfoil compose ./papers --goal 'Model the reported mechanism' --output ./study
+milfoil compose ./papers --backend api --goal 'Model the reported mechanism' --output ./study-api
 ```
 
 The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extracted paper text to the model. Select `--backend api` to use `OPENAI_API_KEY` and upload PDFs with their local quotation index. Pass `--model MODEL_ID` to select another model supported by the backend and your account. The quotation check and Lean acceptance criteria apply to both backends.
@@ -54,7 +54,7 @@ The default is the signed-in Codex CLI with `gpt-6.1-sol`. The CLI sends extract
 ```python
 from pathlib import Path
 from openai import OpenAI
-from solvergen.research import simulation
+from milfoil.research import simulation
 
 result = simulation.loop(
     OpenAI(),

@@ -377,9 +377,9 @@ class Chat:
     def verify(self, path, claim, key, on_check=None, *, refresh=None):
         """Check only the named binding. The worker cannot mint a receipt."""
         try:
-            from formalgen.solvergen import evaluate_plan
+            from formalgen.milfoil import evaluate_plan
         except ImportError as error:
-            raise RuntimeError('Install SolverGen to use --verify') from error
+            raise RuntimeError('Install Milfoil to use --verify') from error
 
         if not KEY.fullmatch(key):
             raise ValueError('Invalid memory key')
@@ -414,8 +414,8 @@ class Chat:
 
     def experiment(self, path, key):
         """Replay a saved numerical run explicitly. Never infer a solver verdict or a user vote."""
-        from solvergen.experiments import replay
-        from solvergen.manifest import unique
+        from milfoil.experiments import replay
+        from milfoil.manifest import unique
 
         if not KEY.fullmatch(key):
             raise ValueError('Invalid memory key')
@@ -489,7 +489,7 @@ class Chat:
 
 
 def install_skill():
-    from solvergen.skills import install_skill as link
+    from milfoil.skills import install_skill as link
 
     return link('world-model')
 
@@ -511,7 +511,7 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--state', action='store_true', help='Inspect the complete current world')
     group.add_argument('--events', action='store_true', help='Print the journal as JSON Lines')
-    group.add_argument('--verify', type=Path, help='Run one claim from a trusted SolverGen plan')
+    group.add_argument('--verify', type=Path, help='Run one claim from a trusted Milfoil plan')
     group.add_argument('--experiment', type=Path, help='Replay a numerical experiment receipt and remember its identity')
     group.add_argument('--receipt', type=int, help='Inspect a solver receipt by event ID')
     group.add_argument('--choose', nargs=3, metavar=('CONTEXT', 'A', 'B'), help='Compare two viable options')
@@ -596,7 +596,7 @@ def main(argv=None):
                 elif args.contexts:
                     result = policy.contexts()
                 elif args.snapshot:
-                    from solvergen.experiment_preferences import snapshot
+                    from milfoil.experiment_preferences import snapshot
 
                     topic, first, left, second, right = args.snapshot
                     result = snapshot(policy, topic, {first: left, second: right}, when=args.when)

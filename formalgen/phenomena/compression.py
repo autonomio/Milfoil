@@ -45,7 +45,7 @@ def checks():
         compare("Lossless fair bit", predict(0, 10)["rate"], 1,
                 method="two equiprobable messages need one bit"),
         compare("Quarter distortion", predict(0.25, 1)["rate"], 0.18872187554,
-                method="lower endpoint of SolverGen information/rate-distortion numerical example"),
+                method="lower endpoint of Milfoil information/rate-distortion numerical example"),
         compare("Constant recall", predict(0.5, 50)["bit_rate"], 0,
                 method="constant guess attains half error with no stored bits"),
     ]

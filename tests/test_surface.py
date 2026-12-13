@@ -4,8 +4,8 @@ from itertools import product
 import json
 import unittest
 
-from solvergen.surface import Surface
-from solvergen.sweep import Sweep
+from milfoil.surface import Surface
+from milfoil.sweep import Sweep
 
 
 class SurfaceTests(unittest.TestCase):

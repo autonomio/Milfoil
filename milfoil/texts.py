@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
 
-DATA = json.loads(files("solvergen").joinpath("data/symbolic.json").read_text(encoding="utf-8"))
+DATA = json.loads(files("milfoil").joinpath("data/symbolic.json").read_text(encoding="utf-8"))
 SOURCES = DATA["sources"]
 
 
@@ -25,7 +25,7 @@ def link(work, path, line):
 
 
 def _path(digest):
-    return Path.home() / ".local" / "share" / "solvergen" / "texts" / digest
+    return Path.home() / ".local" / "share" / "milfoil" / "texts" / digest
 
 
 def _verify(data, digest, path):
@@ -63,7 +63,7 @@ def _lines(work, path):
     try:
         data = _path(digest).read_bytes()
     except FileNotFoundError as error:
-        raise RuntimeError("Run solvergen texts install for local excerpts and searches") from error
+        raise RuntimeError("Run milfoil texts install for local excerpts and searches") from error
     return _verify(data, digest, path).splitlines()
 
 
@@ -93,7 +93,7 @@ def search(query, work=None, limit=5):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="solvergen texts", description=__doc__)
+    parser = argparse.ArgumentParser(prog="milfoil texts", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     fetch = commands.add_parser("install", help="Download and verify the edition, or import local files")
     fetch.add_argument("--from-dir", type=Path, help="Parent of the three named checkouts")

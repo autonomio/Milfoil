@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 from formalgen import simulation, supervisor
 from formalgen.inference import investigate
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples/solvergen/adaptive-investigation.json"
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples/milfoil/adaptive-investigation.json"
 
 
 class PolicyTests(unittest.TestCase):

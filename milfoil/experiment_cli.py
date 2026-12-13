@@ -46,7 +46,7 @@ def dispatch(action, document=None, *, name=None, other=None, observation=None, 
 
 def main(argv):
     action = argv[0]
-    parser = argparse.ArgumentParser(prog=f"solvergen {action}", description=__doc__)
+    parser = argparse.ArgumentParser(prog=f"milfoil {action}", description=__doc__)
     if action == "experiment":
         parser.add_argument("name", nargs="?", help="Phenomenon ID or number for a runnable template")
         choice = parser.add_mutually_exclusive_group()

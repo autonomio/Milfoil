@@ -4,7 +4,7 @@ Run from the checkout root with [the solver dependencies](../../docs/install.md)
 
 ```sh
 python -m pip install '.[solvers]'
-solvergen examples/solvergen/spring.json
+milfoil examples/milfoil/spring.json
 ```
 
 The [plan](spring.json) poses two questions. Each has a separate evidence profile.
@@ -23,8 +23,8 @@ The [pressure plan](../calculix/pressure.json) adapts Martin Kraska's Nodal Forc
 The [eight-schools plan](posteriordb-eight-schools.json) fits a noncentered model and compares ten parameters with the means and central 90% intervals from 10,000 pinned PosteriorDB draws. Inspect chain diagnostics and the source revision alongside the comparison.
 
 ```sh
-solvergen examples/calculix/pressure.json
-solvergen examples/solvergen/posteriordb-eight-schools.json
+milfoil examples/calculix/pressure.json
+milfoil examples/milfoil/posteriordb-eight-schools.json
 ```
 
 Only run trusted local Lean certificates, projects and CalculiX inputs. The caller is responsible for matching each encoding to its scientific claim.

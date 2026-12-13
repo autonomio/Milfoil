@@ -1,0 +1,117 @@
+"""Public worksheet contract, from compiler to browser and agent."""
+
+from copy import deepcopy
+from http.client import HTTPConnection
+import json
+from threading import Thread
+import unittest
+
+from milfoil import agent
+from milfoil.manifest import template
+from milfoil.workbench import API, Conflict, FAMILIES, Workbench, experiments, serve
+
+
+class SheetTests(unittest.TestCase):
+    def test_all_lenses_use_the_agent_compiler(self):
+        bench = Workbench()
+        for lens in FAMILIES:
+            with self.subTest(lens=lens):
+                state = bench.update(dict(revision=bench.state["revision"], lens=lens))
+                expected = agent.run(dict(version="milfoil/v1", operation="experiment",
+                                          action="run", document=template(lens)))
+                self.assertEqual(expected["result"], state["receipt"])
+                self.assertTrue(state["figure"]["marks"])
+
+    def test_draw_replay_and_reject_stale_writes(self):
+        bench = Workbench()
+        old = bench.state
+        scene = dict(note="Observe the selected prediction", marks=[
+            dict(kind="path", at="series", pen=5, points=[["x", "y"]]),
+            dict(kind="label", points=[["x", "y"]], text="Reading {y}")])
+        new = bench.update(dict(revision=old["revision"], scene=scene,
+                                view=dict(status=False, index=2, left=True, display="lag_rad")))
+        self.assertIs(new["receipt"], old["receipt"])
+        self.assertEqual(new["figure"]["note"], scene["note"])
+        with self.assertRaises(Conflict):
+            bench.update(dict(revision=old["revision"], lens="heat"))
+        saved = bench.export()
+        self.assertEqual(Workbench(json.loads(json.dumps(saved))).export(), saved)
+        for key in ("scene", "receipt", "view"):
+            bad = deepcopy(saved)
+            bad[key] = {}
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                Workbench(bad)
+        self.assertIs(bench.state, new)
+
+    def test_bad_changes_do_not_replace_the_current_run(self):
+        bench = Workbench()
+        old = bench.state
+        for change in ({"view": {"index": 300}}, {"view": {"status": 0}}, {"view": {"display": "bogus"}},
+                       {"scene": {"frame": [0, 0, 0, 1]}}, {"scene": {"marks": [{"kind": "script"}]}},
+                       {"fixed": {"mass_kg": -1}}, {"lens": "heat", "document": {}},
+                       {"document": template("growth") | {"sweep": {"retain": 0}}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bench.update(dict(revision=old["revision"], **change))
+            self.assertIs(bench.state, old)
+
+    def test_examples_are_calculated_and_claims_are_independent(self):
+        for name, source in experiments().items():
+            with self.subTest(name=name):
+                bench = Workbench(source)
+                state = bench.state
+                replayed = bench.update(dict(revision=state["revision"], replay=True))
+                self.assertEqual(state["receipt"], replayed["receipt"])
+        tank = Workbench(experiments()["Tank capacity"])
+        result = tank.state["receipt"]["result"]
+        self.assertEqual(result["surfaces"]["baseline"]["hits"], 7)
+        self.assertEqual(result["evidence"]["profiles"]["mathematical_possibility"][0]
+                         ["evidence"][0]["status"], "counterexample")
+        self.assertTrue(any(m["kind"] == "witness" for m in tank.state["figure"]["marks"]))
+
+
+class HttpTests(unittest.TestCase):
+    def setUp(self):
+        self.server = self.enterContext(serve(0))
+        thread = Thread(target=self.server.serve_forever, kwargs=dict(poll_interval=.01))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path=API, body=None, status=200, **headers):
+        conn = HTTPConnection(*self.server.server_address, timeout=5)
+        try:
+            if body is None:
+                conn.request("GET", path, headers=headers)
+            else:
+                conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"} | headers)
+            response = conn.getresponse()
+            data = response.read()
+            self.assertEqual(response.status, status, data[:400])
+            if response.headers.get_content_type() == "application/json":
+                return json.loads(data)
+            return data
+        finally:
+            conn.close()
+
+    def test_public_session(self):
+        self.assertIn(b"Milfoil", self.request("/"))
+        self.assertIn(b"draw", self.request("/plot.js"))
+        self.assertIn("view", self.request(API + "/schema"))
+        self.assertEqual(set(self.request(API + "/catalog")["lenses"]), set(FAMILIES))
+        initial = self.request()
+        revision = initial["revision"]
+        self.assertFalse(initial["view"]["left"] or initial["view"]["right"])
+        self.request(status=304, **{"If-None-Match": f'"{revision}"'})
+        edited = self.request(body=dict(revision=revision, request="Try less damping"))
+        self.assertEqual(self.request()["request"], "Try less damping")
+        self.request(body=dict(revision=revision, lens="heat"), status=409)
+        answer = self.request(body=dict(revision=edited["revision"], fixed={"damping": .14}, request=""))
+        self.assertNotEqual(answer["receipt"]["run_id"], initial["receipt"]["run_id"])
+        self.assertEqual(self.request(API + "/export")["receipt"], answer["receipt"])
+
+    def test_local_only(self):
+        self.request(Host="unrelated.example", status=403)
+        self.request("/../workbench.py", status=404)
+        self.request(body={}, Origin="https://unrelated.example", status=403)
+        self.request(body={}, status=415, **{"Content-Type": "text/plain"})
+        self.request(body={}, status=400)

@@ -1,32 +1,32 @@
 # Testing a transfer
 
-Run `solvergen phenomena NAME` to see the domain, input and output quantities, relation, example, sources and proposed transfers. A model covers one specified regime. For a new problem use `--input FILE` with exactly those input keys and finite JSON numbers in the listed units. Inputs replace the complete example.
+Run `milfoil phenomena NAME` to see the domain, input and output quantities, relation, example, sources and proposed transfers. A model covers one specified regime. For a new problem use `--input FILE` with exactly those input keys and finite JSON numbers in the listed units. Inputs replace the complete example.
 
 1. **Analogy.** State which quantities correspond, which assumptions transfer and what would break the mapping.
 2. **Model verification.** Run `--check`. Each fixed case reports a method, actual value, expected value and absolute tolerance. These checks are independent of any custom inputs. A successful numerical comparison has the scope of its test cases.
 3. **Empirical validation.** When data are available, `observations.kind` distinguishes a `comparison` against measurements from `calibration` using published parameter estimates. A failed prediction remains visible even if the mathematics checks out. Absence of observations leaves empirical validity open.
 
-The reports are ordinary JSON. Existing SolverGen claim plans and their solver receipts remain separate.
+The reports are ordinary JSON. Existing Milfoil claim plans and their solver receipts remain separate.
 
 Explore 56 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the `solvers` extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
 
 ```sh
-solvergen phenomena
-solvergen phenomena --canon
-solvergen phenomena 03 --check
-solvergen phenomena heat --check
-solvergen phenomena growth --discriminate 2
-solvergen phenomena heat --discriminate 10
+milfoil phenomena
+milfoil phenomena --canon
+milfoil phenomena 03 --check
+milfoil phenomena heat --check
+milfoil phenomena growth --discriminate 2
+milfoil phenomena heat --discriminate 10
 echo '{"initial_K":320,"bath_K":300,"G":2,"C":20,"power_W":0,"time_s":10}' > body.json
-solvergen phenomena heat --input body.json
-solvergen phenomena --check
+milfoil phenomena heat --input body.json
+milfoil phenomena --check
 ```
 
 A report separates the prediction for your inputs, fixed reference cases and any empirical comparisons. Failed reference checks return exit code 1. Each transfer records the proposed mapping and where it stops applying.
 
 ## Canon and model scope
 
-`solvergen phenomena --canon` returns the 56 families by model name and a guide to their twelve descriptors. `solvergen phenomena 03` and `solvergen phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. Only `reference_checks` lists comparisons actually run by `--check`.
+`milfoil phenomena --canon` returns the 56 families by model name and a guide to their twelve descriptors. `milfoil phenomena 03` and `milfoil phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. Only `reference_checks` lists comparisons actually run by `--check`.
 
 | Numbers | Group | Models in number order |
 |---|---|---|
@@ -49,7 +49,7 @@ First identify the observable and the system boundary. Match state, units, clock
 For example, use 04 to move a pulse and 03 to spread it. In this example the initial mass is 1 kg, the center travels at 2 m/s, and the density is evaluated at 6 m after 3 s. Constant drift translates the Gaussian without changing its variance. Diffusion increases variance from 4 to 7 m² without moving its center.
 
 ```python
-from solvergen import predict
+from milfoil import predict
 
 motion = predict("04", dict(center=0, velocity=2, time=3, sigma=2, peak=1, x=6))
 pulse = predict("03", dict(mass=1, sigma=2, D=0.5, time=3, x=6-motion["position"]))
@@ -85,7 +85,7 @@ To add an area, start with one bounded problem and its assumptions. Supply the s
 At each time step a controller sets heater power, a relay can interrupt it, and heat transfer determines the next measurement. Carry the state forward. This is a calculation with synthetic parameters.
 
 ```python
-from solvergen import predict
+from milfoil import predict
 
 temperature, cutoff = 290, 0
 for step in range(12):

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from formalgen.phenomena.interventions import intervention
 
 
-VERSION = "solvergen/experiment/v1"
+VERSION = "milfoil/experiment/v1"
 Number = int | float
 Tick = Number | str
 
@@ -78,7 +78,7 @@ class Study(Record):
 
 
 class Manifest(Record):
-    version: Literal["solvergen/experiment/v1"]
+    version: Literal["milfoil/experiment/v1"]
     model: str
     question: str = Field(min_length=1)
     kind: Literal["simulation", "observation", "control"] = "simulation"

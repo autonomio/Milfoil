@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from formalgen import discovery, simulation
 from formalgen.phenomena import model, report
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 
 
 def candidates():

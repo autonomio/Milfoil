@@ -1,6 +1,6 @@
 """Test an accepted composition by simulation. The agent plans the test, writes Python for a solver, and a miss returns to compose."""
 
-# Modified by SolverGen contributors to route feedback to the selected backend's case.
+# Modified by Milfoil contributors to route feedback to the selected backend's case.
 
 from importlib.util import find_spec
 import json

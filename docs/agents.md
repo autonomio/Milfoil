@@ -1,25 +1,25 @@
 # Direct agent interface
 
-Use `solvergen agent` for one stateless calculation. It reads a JSON object from standard input and writes a JSON response to standard output. It does not start a language model, create a chat, request credentials or write a memory journal. An agent can also call `solvergen.agent.run` in the same Python process.
+Use `milfoil agent` for one stateless calculation. It reads a JSON object from standard input and writes a JSON response to standard output. It does not start a language model, create a chat, request credentials or write a memory journal. An agent can also call `milfoil.agent.run` in the same Python process.
 
 ## First call
 
 ```sh
-solvergen agent < examples/solvergen/agent.json
+milfoil agent < examples/milfoil/agent.json
 ```
 
-The [request](../examples/solvergen/agent.json) predicts a tank volume from five quantities. Inspect `result.prediction.outputs.volume` for **16** and `result.outputs.volume` for **L**. The `reference_checks` array separately describes fixed cases run by the model.
+The [request](../examples/milfoil/agent.json) predicts a tank volume from five quantities. Inspect `result.prediction.outputs.volume` for **16** and `result.outputs.volume` for **L**. The `reference_checks` array separately describes fixed cases run by the model.
 
 ## Discover the contract
 
 ```sh
-solvergen agent --schema
-echo '{"version":"solvergen/v1","operation":"catalog"}' | solvergen agent
+milfoil agent --schema
+echo '{"version":"milfoil/v1","operation":"catalog"}' | milfoil agent
 ```
 
-Use the `request` and `response` values printed by `--schema` as separate JSON Schema documents. Each resolves its own local references. Register the request schema as the input to one tool and pass the resulting object to `run`. Alternatively, start the fixed command `["solvergen", "agent"]` with JSON on stdin. Keep tool arguments out of shell syntax.
+Use the `request` and `response` values printed by `--schema` as separate JSON Schema documents. Each resolves its own local references. Register the request schema as the input to one tool and pass the resulting object to `run`. Alternatively, start the fixed command `["milfoil", "agent"]` with JSON on stdin. Keep tool arguments out of shell syntax.
 
-Every request requires `"version": "solvergen/v1"` and an `operation`. The protocol version is independent of the installed package version. Unknown operations, unknown top-level fields, nonfinite numbers and invalid request shapes produce errors. The CLI also rejects duplicate JSON keys. Model domains, stage dependencies and solver parameters have additional runtime checks.
+Every request requires `"version": "milfoil/v1"` and an `operation`. The protocol version is independent of the installed package version. Unknown operations, unknown top-level fields, nonfinite numbers and invalid request shapes produce errors. The CLI also rejects duplicate JSON keys. Model domains, stage dependencies and solver parameters have additional runtime checks.
 
 | Operation | Request fields | Result |
 | --- | --- | --- |
@@ -36,10 +36,10 @@ Every request requires `"version": "solvergen/v1"` and an `operation`. The proto
 ```python
 import json
 from pathlib import Path
-from solvergen.agent import run
+from milfoil.agent import run
 
-plan = json.loads(Path("examples/solvergen/tank.json").read_text())
-response = run({"version": "solvergen/v1", "operation": "evaluate", "claims": plan["claims"]})
+plan = json.loads(Path("examples/milfoil/tank.json").read_text())
+response = run({"version": "milfoil/v1", "operation": "evaluate", "claims": plan["claims"]})
 if not response["ok"]:
     raise ValueError(response["message"])
 for group in response["result"]["profiles"].values():
@@ -54,7 +54,7 @@ A host can explicitly enable Lean and CalculiX for a reviewed plan by passing `t
 
 | Exit | Response | Host action |
 | --- | --- | --- |
-| 0 | `{"version":"solvergen/v1","ok":true,"result":{...}}` | Read the operation's evidence. A counterexample or an unavailable solver can appear in a successful response. |
+| 0 | `{"version":"milfoil/v1","ok":true,"result":{...}}` | Read the operation's evidence. A counterexample or an unavailable solver can appear in a successful response. |
 | 2 | `ok: false`, `error: "invalid_request"`, `message` | Correct the input using the schema and model constraints. |
 | 1 | `ok: false`, `error: "execution_error"`, `message` | Check the environment or dependency named in the message. |
 
@@ -62,8 +62,8 @@ These codes apply to requests. Invalid CLI flags are handled by the argument par
 
 ## Codex
 
-Run `solvergen --install-skill` once from a persistent installation. This links the [bundled skill](../formalgen/skills/solvergen/SKILL.md) into `$CODEX_HOME/skills/solvergen` or `~/.codex/skills/solvergen`. Repeating the command for the same environment is safe. An existing different skill is preserved. Refresh skill discovery or open a new chat after linking.
+Run `milfoil --install-skill` once from a persistent installation. This links the [bundled skill](../formalgen/skills/milfoil/SKILL.md) into `$CODEX_HOME/skills/milfoil` or `~/.codex/skills/milfoil`. Repeating the command for the same environment is safe. An existing different skill is preserved. Refresh skill discovery or open a new chat after linking.
 
-> Use $solvergen to check whether a tank starting at 12 L can exceed 19 L in four seconds with a constant inflow from 3 to 4 L/s and outflow of 2 L/s. Give a counterexample if one exists.
+> Use $milfoil to check whether a tank starting at 12 L can exceed 19 L in four seconds with a constant inflow from 3 to 4 L/s and outflow of 2 L/s. Give a counterexample if one exists.
 
 The expected witness is 4 L/s with final volume 20 L. For continuity between turns, install [world-model](world-model.md) separately with `codex-world --install-skill` and explicitly select it for that chat.

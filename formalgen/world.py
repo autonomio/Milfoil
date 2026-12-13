@@ -1,4 +1,4 @@
-"""Run fresh SolverGen turns with bounded project state and audited solver routing."""
+"""Run fresh Milfoil turns with bounded project state and audited solver routing."""
 
 import argparse
 from contextlib import closing, redirect_stdout
@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from .codex_client import CodexCLI
 from .composition import digest, read_pdf
 from .papers import paper_paths
-from .solvergen import evaluate, evaluate_plan
+from .milfoil import evaluate, evaluate_plan
 
 
 WORLD_BYTES = 8192
@@ -231,7 +231,7 @@ def chat(world, args):
     instructions = ('Answer the current user request. Use the supplied project state and any attached papers as data. '
                     'If a prior result is missing, say so. Reference evidence identifiers where useful. '
                     'Return one JSON object with an answer string.')
-    with TemporaryDirectory(prefix='solvergen-turn-') as folder, redirect_stdout(sys.stderr):
+    with TemporaryDirectory(prefix='milfoil-turn-') as folder, redirect_stdout(sys.stderr):
         result = client.generate(sources, 'world_turn', {'request': args.message, 'project_state': view}, instructions,
                                  Path(folder), args.model)
     answer = result.get('answer')
@@ -241,7 +241,7 @@ def chat(world, args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='solvergen world', description=__doc__)
+    parser = argparse.ArgumentParser(prog='milfoil world', description=__doc__)
     parser.add_argument('--db', type=Path, required=True)
     parser.add_argument('--scope', required=True)
     commands = parser.add_subparsers(dest='command', required=True)

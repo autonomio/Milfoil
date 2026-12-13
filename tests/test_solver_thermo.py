@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from formalgen.solver_evidence import Claim
 from formalgen.solver_thermo import coolprop
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 
 
 class CoolPropTests(unittest.TestCase):

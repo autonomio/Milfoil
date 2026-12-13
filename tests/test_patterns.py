@@ -1,6 +1,6 @@
 import unittest
 
-from solvergen.patterns import Patterns, match_series
+from milfoil.patterns import Patterns, match_series
 
 
 class PatternTests(unittest.TestCase):

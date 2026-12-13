@@ -7,7 +7,7 @@
         "lean": {
           "lean_certificate": "modelica_properties.lean",
           "lean_project": "../../lean",
-          "lean_theorem": "SolverGen.conductor_heat_flow_nonneg",
+          "lean_theorem": "Milfoil.conductor_heat_flow_nonneg",
           "lean_proposition": "∀ G T_a T_b : ℝ, 0 ≤ G → T_b ≤ T_a → 0 ≤ G * (T_a - T_b)"
         }
       },
@@ -20,7 +20,7 @@
         "lean": {
           "lean_certificate": "modelica_properties.lean",
           "lean_project": "../../lean",
-          "lean_theorem": "SolverGen.resistor_power_nonneg",
+          "lean_theorem": "Milfoil.resistor_power_nonneg",
           "lean_proposition": "∀ R α T T_ref i : ℝ, 0 ≤ R → 0 ≤ 1 + α * (T - T_ref) → 0 ≤ (R * (1 + α * (T - T_ref)) * i) * i"
         }
       },

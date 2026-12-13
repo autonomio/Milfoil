@@ -4,7 +4,7 @@ import json
 import unittest
 
 from formalgen.equation_catalog import lookup
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 from formalgen.unit_catalog import check_dimensions
 
 

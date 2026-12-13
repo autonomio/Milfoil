@@ -1,4 +1,4 @@
-name: SolverGen
+name: Milfoil
 
 on:
   pull_request:
@@ -30,17 +30,22 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           export CODEX_HOME="$RUNNER_TEMP/codex"
-          solvergen --install-skill
-          test -f "$CODEX_HOME/skills/solvergen/agents/openai.yaml"
-          solvergen agent --schema > schema.json
-          python -m solvergen agent < "$GITHUB_WORKSPACE/examples/solvergen/changes.json" > changes.json
-          python -m solvergen agent < "$GITHUB_WORKSPACE/examples/solvergen/agent.json" > agent.json
+          milfoil --install-skill
+          test -f "$CODEX_HOME/skills/milfoil/agents/openai.yaml"
+          milfoil agent --schema > schema.json
+          python -m milfoil agent < "$GITHUB_WORKSPACE/examples/milfoil/changes.json" > changes.json
+          python -m milfoil agent < "$GITHUB_WORKSPACE/examples/milfoil/agent.json" > agent.json
           python - <<'PY'
           import json
           from importlib.metadata import version
           from pathlib import Path
-          import solvergen
-          assert version("solvergen") == solvergen.__version__
+          import milfoil
+          from milfoil.workbench import ASSETS, WEB, Workbench, experiments
+          assert all((WEB / asset).is_file() for asset in ASSETS)
+          for source in experiments().values():
+              sheet = Workbench(source).export()
+              assert Workbench(sheet).export() == sheet
+          assert version("milfoil") == milfoil.__version__
           assert set(json.loads(Path("schema.json").read_text())) == {"request", "response"}
           reading = json.loads(Path("changes.json").read_text())["result"]
           assert reading["iching"]["moving"] == [2, 4] and reading["bazi"]["selected_tests"]
@@ -50,24 +55,24 @@ jobs:
       - name: Compile and replay experiments outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
-          solvergen compile "$GITHUB_WORKSPACE/examples/experiments/oscillation.yaml" > compiled.json
-          solvergen run compiled.json > run.json
-          solvergen replay run.json > replay.json
+          milfoil compile "$GITHUB_WORKSPACE/examples/experiments/oscillation.yaml" > compiled.json
+          milfoil run compiled.json > run.json
+          milfoil replay run.json > replay.json
           cmp run.json replay.json
-          solvergen profile "$GITHUB_WORKSPACE/examples/experiments/resonance.yaml" > profile.json
+          milfoil profile "$GITHUB_WORKSPACE/examples/experiments/resonance.yaml" > profile.json
           python - <<'PY'
           import json
           from pathlib import Path
-          from solvergen import run_experiment
-          from solvergen.agent import run
-          from solvergen.manifest import template
+          from milfoil import run_experiment
+          from milfoil.agent import run
+          from milfoil.manifest import template
 
           profile = json.loads(Path("profile.json").read_text())
           assert profile["logical_points"] == 1_000_002_000_001 and profile["evaluations"] == 2_000_001
           plan = json.loads(Path("compiled.json").read_text())
           receipt = json.loads(Path("run.json").read_text())
           assert receipt["result"]["design"]["next_test"] == "0:lag_rad"
-          assert run(dict(version="solvergen/v1", operation="experiment", action="run", document=plan))["result"] == receipt
+          assert run(dict(version="milfoil/v1", operation="experiment", action="run", document=plan))["result"] == receipt
           for number in range(1, 57):
               assert run_experiment(template(number))["result"]["evaluations"] >= 2
           PY
@@ -88,12 +93,12 @@ jobs:
       - name: Check installed information theory examples and Lean certificates
         working-directory: ${{ runner.temp }}
         run: |
-          solvergen investigate "$GITHUB_WORKSPACE/examples/solvergen/investigation.json" > design.json
-          solvergen investigate "$GITHUB_WORKSPACE/examples/solvergen/adaptive-investigation.json" > adaptive.json
-          solvergen "$GITHUB_WORKSPACE/examples/solvergen/information-routing.json" > routed.json
-          solvergen equations information/rate-distortion --example > rate.json
-          solvergen "$GITHUB_WORKSPACE/examples/solvergen/information.json" > bounds.json
-          solvergen "$GITHUB_WORKSPACE/examples/equations/information-proofs.json" > proofs.json
+          milfoil investigate "$GITHUB_WORKSPACE/examples/milfoil/investigation.json" > design.json
+          milfoil investigate "$GITHUB_WORKSPACE/examples/milfoil/adaptive-investigation.json" > adaptive.json
+          milfoil "$GITHUB_WORKSPACE/examples/milfoil/information-routing.json" > routed.json
+          milfoil equations information/rate-distortion --example > rate.json
+          milfoil "$GITHUB_WORKSPACE/examples/milfoil/information.json" > bounds.json
+          milfoil "$GITHUB_WORKSPACE/examples/equations/information-proofs.json" > proofs.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -113,11 +118,11 @@ jobs:
       - name: Replay installed phenomenon models outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
-          solvergen phenomena --canon > canon.json
-          solvergen phenomena 01 --check > balance.json
-          solvergen phenomena --check > phenomena.json
-          solvergen phenomena growth --discriminate 2 > discrimination.json
-          solvergen phenomena heat --generalize 10 > generalization.json
+          milfoil phenomena --canon > canon.json
+          milfoil phenomena 01 --check > balance.json
+          milfoil phenomena --check > phenomena.json
+          milfoil phenomena growth --discriminate 2 > discrimination.json
+          milfoil phenomena heat --generalize 10 > generalization.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -140,9 +145,9 @@ jobs:
       - name: Check installed relationship references outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
-          solvergen relationships --plan > relationships.json
-          solvergen relationships.json > checks.json
-          solvergen equations relationships/trust-update --dimensions --check "$GITHUB_WORKSPACE/examples/equations/relationships-trust.json" > trust.json
+          milfoil relationships --plan > relationships.json
+          milfoil relationships.json > checks.json
+          milfoil equations relationships/trust-update --dimensions --check "$GITHUB_WORKSPACE/examples/equations/relationships-trust.json" > trust.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -160,7 +165,7 @@ jobs:
           codex-world --install-skill
           codex-world --install-skill
           test -f "$CODEX_HOME/skills/world-model/agents/openai.yaml"
-          codex-world lab --verify "$GITHUB_WORKSPACE/examples/solvergen/spring.json" --claim spring-static-force --key spring.force --trial spring direct > fact.json
+          codex-world lab --verify "$GITHUB_WORKSPACE/examples/milfoil/spring.json" --claim spring-static-force --key spring.force --trial spring direct > fact.json
           codex-world lab --test-first spring direct alternative > order.json
           receipt=$(python -c 'import json; print(json.load(open("fact.json"))["receipt"])')
           codex-world lab --receipt "$receipt" > receipt.json
@@ -173,7 +178,7 @@ jobs:
           PY
       - name: Verify the CoolProp water reference values
         run: |
-          solvergen examples/equations/coolprop-water.json > "$RUNNER_TEMP/coolprop.json"
+          milfoil examples/equations/coolprop-water.json > "$RUNNER_TEMP/coolprop.json"
           python - "$RUNNER_TEMP/coolprop.json" <<'PY'
           import json
           import sys
@@ -184,11 +189,11 @@ jobs:
           PY
       - name: Verify the packaged CLI example
         run: |
-          solvergen compose --help
-          solvergen equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json > "$RUNNER_TEMP/friction.json"
-          solvergen equations modelica-standard-library/thermal-conductor-heat-flow --check examples/equations/modelica-heat-flow.json > "$RUNNER_TEMP/conductor.json"
-          solvergen equations modelica-buildings/interior-fixed-convection-heat-flow --check examples/equations/buildings-convection.json > "$RUNNER_TEMP/convection.json"
-          solvergen equations wikidata/ideal-gas-pressure --dimensions --check examples/equations/wikidata-ideal-gas.json > "$RUNNER_TEMP/ideal-gas.json"
+          milfoil compose --help
+          milfoil equations srsd-feynman/feynman-i.12.1 --check examples/equations/feynman-friction.json > "$RUNNER_TEMP/friction.json"
+          milfoil equations modelica-standard-library/thermal-conductor-heat-flow --check examples/equations/modelica-heat-flow.json > "$RUNNER_TEMP/conductor.json"
+          milfoil equations modelica-buildings/interior-fixed-convection-heat-flow --check examples/equations/buildings-convection.json > "$RUNNER_TEMP/convection.json"
+          milfoil equations wikidata/ideal-gas-pressure --dimensions --check examples/equations/wikidata-ideal-gas.json > "$RUNNER_TEMP/ideal-gas.json"
           python - "$RUNNER_TEMP/friction.json" "$RUNNER_TEMP/conductor.json" "$RUNNER_TEMP/convection.json" "$RUNNER_TEMP/ideal-gas.json" <<'PY'
           import json
           import sys
@@ -199,9 +204,9 @@ jobs:
               assert [row["status"] for row in checks] == ["supported"] * 3, fixture
           assert json.loads(Path(sys.argv[-1]).read_text())["dimensions"]["status"] == "supported"
           PY
-          solvergen examples/solvergen/spring.json > "$RUNNER_TEMP/evidence.json"
-          solvergen examples/equations/mathlib-modelica.json > "$RUNNER_TEMP/mathlib.json"
-          solvergen equations modelica-standard-library/thermal-conductor-heat-flow --dimensions > "$RUNNER_TEMP/dimensions.json"
+          milfoil examples/milfoil/spring.json > "$RUNNER_TEMP/evidence.json"
+          milfoil examples/equations/mathlib-modelica.json > "$RUNNER_TEMP/mathlib.json"
+          milfoil equations modelica-standard-library/thermal-conductor-heat-flow --dimensions > "$RUNNER_TEMP/dimensions.json"
           python - "$RUNNER_TEMP/evidence.json" "$RUNNER_TEMP/mathlib.json" "$RUNNER_TEMP/dimensions.json" <<'PY'
           import json
           import sys
@@ -217,8 +222,8 @@ jobs:
           PY
       - name: Verify the native mesh and posterior reference fixtures
         run: |
-          solvergen examples/calculix/pressure.json > "$RUNNER_TEMP/pressure.json"
-          solvergen examples/solvergen/posteriordb-eight-schools.json > "$RUNNER_TEMP/posterior.json"
+          milfoil examples/calculix/pressure.json > "$RUNNER_TEMP/pressure.json"
+          milfoil examples/milfoil/posteriordb-eight-schools.json > "$RUNNER_TEMP/posterior.json"
           python - "$RUNNER_TEMP/pressure.json" "$RUNNER_TEMP/posterior.json" <<'PY'
           import json
           import sys

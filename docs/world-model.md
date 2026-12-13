@@ -76,12 +76,12 @@ commit memory changes. File edits made by project tools can still persist.
 
 ### Link a fact to solver evidence
 
-Use a trusted SolverGen plan. This runs the selected claim's backends locally
+Use a trusted Milfoil plan. This runs the selected claim's backends locally
 without a model call. It stores the claim with its bindings, the plan hash and
 the full solver responses in the chat journal. Keep sensitive data out of plans.
 
 ```sh
-codex-world lab --verify examples/solvergen/spring.json --claim spring-static-force --key spring.force
+codex-world lab --verify examples/milfoil/spring.json --claim spring-static-force --key spring.force
 codex-world lab --receipt 2   # use the returned receipt ID for this chat
 ```
 
@@ -219,10 +219,10 @@ affects test order. Objective results never count as user judgments.
 Use the same database and scope across requests. A `turn` runs a fresh ephemeral Codex invocation with up to 1 KiB of scoped state. The state across all scopes is capped at 8 KiB. Use `note` for explicit project decisions and corrections. An empty note value removes the note. Add `--paper` to a turn to attach a local paper or corpus directory.
 
 ```sh
-solvergen world --db ./world.sqlite3 --scope project note next 'Verify the spring model'
-solvergen world --db ./world.sqlite3 --scope project verify examples/solvergen/spring.json
-solvergen world --db ./world.sqlite3 --scope project turn 'What did the last verification establish?'
-solvergen world --db ./world.sqlite3 --scope project events
+milfoil world --db ./world.sqlite3 --scope project note next 'Verify the spring model'
+milfoil world --db ./world.sqlite3 --scope project verify examples/milfoil/spring.json
+milfoil world --db ./world.sqlite3 --scope project turn 'What did the last verification establish?'
+milfoil world --db ./world.sqlite3 --scope project events
 ```
 
 The routing pilot runs interval arithmetic and Z3 serially when a mathematical claim's first stage contains exactly those two backends. It runs both checks and preserves all evidence and later stage prerequisites. A unique support result against an inconclusive peer contributes routing evidence. A Z3 win opens a trial. Admission requires at least five Z3 wins on the next six distinct comparable cases, which clears the four-bit rule cost for the pilot's fixed forecasts. Ties and backend failures stay in the journal. Both backends remain available after admission and their routing weights react to subsequent results. This pilot measures routing with both checks present, so the first release provides evidence on the policy before using it to save solver work.

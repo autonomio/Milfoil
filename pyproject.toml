@@ -1,10 +1,10 @@
-# Modified by SolverGen contributors for the Python, CLI and agent interfaces.
+# Modified by Milfoil contributors for the Python, CLI and agent interfaces.
 [build-system]
 requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "solvergen"
+name = "milfoil"
 dynamic = ["version"]
 description = "Check scientific claims with independent solvers and inspect their evidence"
 readme = "README.md"
@@ -21,12 +21,12 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/autonomio/SolverGen"
-Documentation = "https://github.com/autonomio/SolverGen/tree/main/docs"
-Issues = "https://github.com/autonomio/SolverGen/issues"
+Repository = "https://github.com/autonomio/Milfoil"
+Documentation = "https://github.com/autonomio/Milfoil/tree/main/docs"
+Issues = "https://github.com/autonomio/Milfoil/issues"
 
 [project.scripts]
-solvergen = "solvergen.__main__:main"
+milfoil = "milfoil.__main__:main"
 codex-world = "codex_world:main"
 
 [project.optional-dependencies]
@@ -34,18 +34,21 @@ notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
             "nbconvert==7.17.1", "beautifulsoup4==4.15.0", "Pillow"]
 benchmark = ["z3-solver==5.1.0.0"]
 solvers = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0"]
-solvergen = ["solvergen[solvers]"]
 
 [tool.setuptools]
 include-package-data = false
-packages = ["solvergen", "formalgen", "formalgen.phenomena"]
+packages = ["milfoil", "milfoil.studies", "formalgen", "formalgen.phenomena"]
 py-modules = ["codex_world"]
 
+[tool.setuptools.package-dir]
+"milfoil.studies" = "examples/experiments"
+
 [tool.setuptools.dynamic]
-version = {attr = "solvergen.__version__"}
+version = {attr = "milfoil.__version__"}
 
 [tool.setuptools.package-data]
-solvergen = ["data/symbolic.json", "data/Eight-Characters-MIT.txt"]
+"milfoil.studies" = ["*.yaml"]
+milfoil = ["web/*.js", "web/*.css", "web/*.html", "web/*.woff2", "web/OFL.txt", "data/symbolic.json", "data/Eight-Characters-MIT.txt"]
 "formalgen.phenomena" = ["npl.csv"]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/relationships/*.json", "data/training/*.json",
              "data/equations/*.json", "data/equations/*.txt",

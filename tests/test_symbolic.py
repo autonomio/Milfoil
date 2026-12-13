@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from solvergen import agent, bazi, iching, texts
-from solvergen.symbolic import Reading
+from milfoil import agent, bazi, iching, texts
+from milfoil.symbolic import Reading
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples/solvergen"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples/milfoil"
 
 
 def example(name):
@@ -19,7 +19,7 @@ def example(name):
 
 
 def ask(**fields):
-    return agent.run(dict(version="solvergen/v1", operation="symbolic", subject="Example", **fields))
+    return agent.run(dict(version="milfoil/v1", operation="symbolic", subject="Example", **fields))
 
 
 class ChangesTests(TestCase):
@@ -131,7 +131,7 @@ class ChangesTests(TestCase):
 
     def test_cache_integrity_and_offline_behavior(self):
         with TemporaryDirectory() as folder, patch("pathlib.Path.home", return_value=Path(folder)), \
-                patch("solvergen.texts.urlopen") as network:
+                patch("milfoil.texts.urlopen") as network:
             self.assertTrue(ask(iching={"hexagram": 1})["ok"])
             self.assertEqual(ask(iching={"hexagram": 1}, excerpts=True)["error"], "execution_error")
             network.assert_not_called()

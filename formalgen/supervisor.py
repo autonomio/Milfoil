@@ -1,6 +1,6 @@
 """Supervise a composition run or a simulation test: restart it, repair workflow code or prompts, or correct a model record."""
 
-# Modified by SolverGen contributors to preserve the selected model backend on restart.
+# Modified by Milfoil contributors to preserve the selected model backend on restart.
 
 import ast
 import difflib

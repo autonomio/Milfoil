@@ -7,17 +7,17 @@ A manifest describes a question, what can change, competing assumptions, and the
 Start with any of the [56 families](phenomena.md). The description shows the proposed contrast, roles, units and domain. The template supplies explicit inputs for a standalone experiment.
 
 ```sh
-solvergen experiment 19 --describe
-solvergen experiment 19 > study.json
-solvergen experiment --schema > schema.json
-solvergen validate study.json
-solvergen profile study.json
-solvergen compile study.json > plan.json
-solvergen run plan.json > receipt.json
-solvergen replay receipt.json > repeated.json
-solvergen fork receipt.json > child.json
-solvergen run child.json > child-receipt.json
-solvergen compare receipt.json child-receipt.json
+milfoil experiment 19 --describe
+milfoil experiment 19 > study.json
+milfoil experiment --schema > schema.json
+milfoil validate study.json
+milfoil profile study.json
+milfoil compile study.json > plan.json
+milfoil run plan.json > receipt.json
+milfoil replay receipt.json > repeated.json
+milfoil fork receipt.json > child.json
+milfoil run child.json > child-receipt.json
+milfoil compare receipt.json child-receipt.json
 ```
 
 Edit the child before running it to test a change. Source files can be JSON or safe YAML with unique text keys, JSON-compatible values and no aliases. The compiler canonicalizes mapping order and makes defaults explicit. Use quoted decimals or rational strings for fine grid ticks. Quote YAML identifiers such as `"on"` and `"yes"`.
@@ -32,7 +32,7 @@ Edit the child before running it to test a change. Source files can be JSON or s
 
 | Field | Contract |
 | --- | --- |
-| `version`, `question`, `model` | `solvergen/experiment/v1`, a nonempty question, and a family name or number string |
+| `version`, `question`, `model` | `milfoil/experiment/v1`, a nonempty question, and a family name or number string |
 | `kind` | `simulation` by default, `observation` for sampling contexts or `control` for a prescribed intervention. A sweep alone establishes no real-world agency or causation. |
 | `fixed` | Unchanged numeric inputs in model units |
 | `controls` | Named axes. Each is a list of distinct numbers or a grid with `start`, nonzero `step` and positive integer `count`. An empty mapping gives one setting. |
@@ -55,13 +55,13 @@ The [tank](../examples/experiments/tank.yaml) crosses its 19 L limit at the firs
 
 Axes use sorted names and the last varying axis changes fastest. Regions and crossings follow the declared order within a row. A region can contain one setting. Sensitivities compare first and last levels at the reference corner. Pair interactions report the difference of those effects at the other axis's two endpoints, for up to 64 pairs. These local contrasts can miss interior effects. Samples and compressed representatives have no implied adjacency.
 
-Ordinal ranks start at zero. Equal ranks require exact ties, and `null` leaves a slot free. Up to 32 patterns can each span 2–32 settings. Matches can overlap but cannot cross rows. Apply the same query to recorded values with `solvergen.patterns.match_series(values, [0, 1, 1])`. Keep amplitude, time and units when deciding whether two matching shapes share a mechanism.
+Ordinal ranks start at zero. Equal ranks require exact ties, and `null` leaves a slot free. Up to 32 patterns can each span 2–32 settings. Matches can overlap but cannot cross rows. Apply the same query to recorded values with `milfoil.patterns.match_series(values, [0, 1, 1])`. Keep amplitude, time and units when deciding whether two matching shapes share a mechanism.
 
 ## Explore large spaces
 
 ```sh
-solvergen profile examples/experiments/resonance.yaml
-solvergen run examples/experiments/resonance.yaml > resonance.json
+milfoil profile examples/experiments/resonance.yaml
+milfoil run examples/experiments/resonance.yaml > resonance.json
 ```
 
 The [differential adjustment example](../examples/experiments/resonance.yaml) defines 1,000,001 values for each of two knobs. Only their difference changes stiffness. The compiler groups equal complete projected inputs and preserves integer multiplicities. This reduces 1,000,002,000,001 settings to 2,000,001 evaluations. The expected count above or at 0.5 m is 34,982,535. The count applies to this discrete synthetic model. It does not certify the continuum between settings.
@@ -75,10 +75,10 @@ Cutoffs vary the question asked of a display. Each observation contributes to a 
 ## Learn which measurement to make
 
 ```sh
-solvergen run examples/experiments/heat.yaml > heat.json
-solvergen fork heat.json --observe 0:outflow_W 25 > observed.json
-solvergen run observed.json > updated.json
-solvergen compare heat.json updated.json
+milfoil run examples/experiments/heat.yaml > heat.json
+milfoil fork heat.json --observe 0:outflow_W 25 > observed.json
+milfoil run observed.json > updated.json
+milfoil compare heat.json updated.json
 ```
 
 Here 25 W is an illustrative reading. The two hypothetical stores have identical cooling times, so temperature alone gives zero information. Heat flow at five seconds gives about 0.935 expected bits under the declared noise model. In the oscillator, the most informative probe is phase lag at 1 rad/s. These predictions depend on the assumed priors, costs and noise scales.
@@ -90,8 +90,8 @@ Supply independent `design.holdout` measurements as a list of `{test, value}` ob
 ## Agent and Python
 
 ```python
-from solvergen import compile_experiment, run_experiment, replay, fork, compare
-from solvergen.manifest import template
+from milfoil import compile_experiment, run_experiment, replay, fork, compare
+from milfoil.manifest import template
 
 plan = compile_experiment(template("heat"))
 receipt = run_experiment(plan)
@@ -101,7 +101,7 @@ child["controls"]["C"].append(60)
 print(compare(receipt, run_experiment(child))["changed"])
 ```
 
-Use `solvergen agent` with `{"version":"solvergen/v1","operation":"experiment","action":"template","name":"heat"}`. Actions `describe` and `template` take a name, `schema` takes no additional fields. Other actions accept inline `document` values. Compare uses `other` for the second receipt. Fork optionally takes `observation` with `test` and `value`. Execution through the agent allows up to 100,000 potential model calls. The agent has no default access to memory or native tools.
+Use `milfoil agent` with `{"version":"milfoil/v1","operation":"experiment","action":"template","name":"heat"}`. Actions `describe` and `template` take a name, `schema` takes no additional fields. Other actions accept inline `document` values. Compare uses `other` for the second receipt. Fork optionally takes `observation` with `test` and `value`. Execution through the agent allows up to 100,000 potential model calls. The agent has no default access to memory or native tools.
 
 ## World model
 
@@ -109,4 +109,4 @@ Only in an opted-in chat, use `codex-world lab --experiment heat.json --key heat
 
 For two equally informative tests, map their IDs to existing option names with `codex-world lab --snapshot lab.timing 0:temperature_K early 1:temperature_K late --when default`. Use the relevant explicit condition. Put that JSON in `design.preference` only when the options mean the same thing. Review the exported labels before sharing. A snapshot is supplied input, with no live journal reads during replay. It can resolve an exact positive top-rate tie involving the original recommendation. Ambiguity produces a neutral card. Learned choices include a brief reason and keep the original scientific ranking. Only actual feedback updates the preference history.
 
-An answer to a card resolves the current decision immediately. For example, if the user picks the later of two tied readings, run `solvergen fork pending.json --choose 1:temperature_K > chosen.json`, then `solvergen run chosen.json > decided.json`. Python and agent forks accept `choice` with that test ID. This also allows correcting an inferred choice. A deferral leaves the card open. Recording the measurement with `fork decided.json --observe` consumes the choice. Record the human feedback separately in World Model. Forks and replays never train the preference model.
+An answer to a card resolves the current decision immediately. For example, if the user picks the later of two tied readings, run `milfoil fork pending.json --choose 1:temperature_K > chosen.json`, then `milfoil run chosen.json > decided.json`. Python and agent forks accept `choice` with that test ID. This also allows correcting an inferred choice. A deferral leaves the card open. Recording the measurement with `fork decided.json --observe` consumes the choice. Record the human feedback separately in World Model. Forks and replays never train the preference model.

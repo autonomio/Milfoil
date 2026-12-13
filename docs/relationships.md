@@ -5,12 +5,12 @@ turn timing, actor and partner effects, within-couple deviations, friendship
 distance and regional neural contrasts. The studies and checks run offline.
 
 ```sh
-solvergen relationships
-solvergen relationships reciprocity --check
-solvergen relationships dynamics --plan > dynamics.json
-solvergen dynamics.json
-solvergen equations relationships/trust-update --dimensions --check examples/equations/relationships-trust.json
-solvergen equations relationships/actor-partner --check examples/equations/relationships-conversation.json
+milfoil relationships
+milfoil relationships reciprocity --check
+milfoil relationships dynamics --plan > dynamics.json
+milfoil dynamics.json
+milfoil equations relationships/trust-update --dimensions --check examples/equations/relationships-trust.json
+milfoil equations relationships/actor-partner --check examples/equations/relationships-conversation.json
 ```
 
 Select `trust`, `reciprocity`, `responsiveness`, `dynamics` or `neuroscience`.
@@ -37,7 +37,7 @@ provides individual records separately through its scientific-use process.
 
 ## Four-week couples study
 
-`solvergen relationships dynamics` includes the published recall and communal
+`milfoil relationships dynamics` includes the published recall and communal
 behavior estimates and a separate descriptive analysis (`sampling`) of the
 same archive. The latter uses 63,603 completed scheduled prompts from 557
 people. It retains respondents excluded by the published models. The mean
@@ -66,12 +66,12 @@ directly or an extracted table. These commands read local files without
 uploading them or extracting the archive to disk.
 
 ```sh
-solvergen relationships --local ~/Downloads/zygar_0078.zip
-solvergen relationships --local ~/Downloads/zygar_0078.zip --column RS3 --target 5 10 --check
-solvergen relationships --local ./flags_data.tsv --column flag.sums
+milfoil relationships --local ~/Downloads/zygar_0078.zip
+milfoil relationships --local ~/Downloads/zygar_0078.zip --column RS3 --target 5 10 --check
+milfoil relationships --local ./flags_data.tsv --column flag.sums
 ```
 
-By default SolverGen reads `zrce18mo99_fd4.tsv` and applies the
+By default Milfoil reads `zrce18mo99_fd4.tsv` and applies the
 [authors' scoring formula](https://osf.io/psqx8/files/osfstorage/5f8807ab37b6bb0178309382)
 `(RS1 + RS3 + 10 - RS4) / 3` to complete 0–10 ratings. This is a raw
 observation-weighted mean including setup and partial surveys with all three

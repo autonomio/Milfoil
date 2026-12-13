@@ -1,6 +1,6 @@
 import Mathlib.Data.Real.Basic
 
-namespace SolverGen
+namespace Milfoil
 
 theorem conductor_heat_flow_nonneg (G T_a T_b : ℝ)
     (hG : 0 ≤ G) (hT : T_b ≤ T_a) : 0 ≤ G * (T_a - T_b) := by
@@ -12,4 +12,4 @@ theorem resistor_power_nonneg (R α T T_ref i : ℝ)
   rw [mul_assoc (R * (1 + α * (T - T_ref))) i i]
   exact mul_nonneg (mul_nonneg hR hT) (mul_self_nonneg i)
 
-end SolverGen
+end Milfoil

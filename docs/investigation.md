@@ -1,15 +1,15 @@
 # Choosing the next observation
 
 Rank experiments by the expected information about a named hypothesis per unit cost.
-The [experiment plan](../examples/solvergen/investigation.json) models two possible rates.
+The [experiment plan](../examples/milfoil/investigation.json) models two possible rates.
 The long test is more informative on its own. The short test yields more bits per minute.
 
 ```sh
-solvergen investigate examples/solvergen/investigation.json
-solvergen investigate examples/solvergen/adaptive-investigation.json
-solvergen phenomena growth --generalize 2
-solvergen phenomena heat --generalize 10
-solvergen examples/solvergen/information-routing.json
+milfoil investigate examples/milfoil/investigation.json
+milfoil investigate examples/milfoil/adaptive-investigation.json
+milfoil phenomena growth --generalize 2
+milfoil phenomena heat --generalize 10
+milfoil examples/milfoil/information-routing.json
 codex-world lab --test-first engineering.fix direct alternative --costs 2 5
 python -m benchmark.information_decisions
 ```
@@ -27,7 +27,7 @@ The history records the forecast before observing each outcome, surprise in bits
 posterior KL and signed reduction in entropy. A surprising outcome can increase
 uncertainty. These quantities depend on the supplied probability model.
 
-For [solver plans](../examples/solvergen/information-routing.json), include
+For [solver plans](../examples/milfoil/information-routing.json), include
 `parameters.investigation` to order the checks within each stage sequentially.
 Model the status conditional on a decisive result. Only `supported` and
 `counterexample` update the probabilities. Use this option for comparable
@@ -63,7 +63,7 @@ baseline on 2014–15 for growth or all 140 °C and 160 °C groups for heat.
 The result measures threshold prediction under the stated assumptions.
 For mutations and transfers, use [custom codes and splits](discovery.md).
 
-The [adaptive example](../examples/solvergen/adaptive-investigation.json) compares
+The [adaptive example](../examples/milfoil/adaptive-investigation.json) compares
 three ways to pick a first test. Each earlier episode must be an independent
 repeat with the same prior, menu, likelihoods and costs. Record every outcome
 and a separate later validation measurement, conditionally independent given

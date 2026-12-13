@@ -8,7 +8,7 @@ import unittest
 
 from formalgen.phenomena import MODELS, model, predict, report
 from formalgen.phenomena.heat import conductance
-from formalgen.solvergen import main
+from formalgen.milfoil import main
 
 
 class PhenomenaTests(unittest.TestCase):

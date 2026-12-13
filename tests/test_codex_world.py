@@ -247,7 +247,7 @@ class ReceiptTests(unittest.TestCase):
         db.close()
 
     def test_rejects_missing_or_ambiguous_claim_before_any_solver_runs(self):
-        with patch('formalgen.solvergen._evaluate_backend') as run:
+        with patch('formalgen.milfoil._evaluate_backend') as run:
             for claims in ([], [self.claim, self.claim]):
                 self.plan.write_text(json.dumps({'claims': claims}))
                 with self.assertRaises(SystemExit):
@@ -260,14 +260,14 @@ class ReceiptTests(unittest.TestCase):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
         chat = world.Chat(db)
-        from formalgen.solvergen import evaluate_plan
+        from formalgen.milfoil import evaluate_plan
 
         def concurrent(*args, **kwargs):
             with patch.object(world, 'ask', return_value=result(change('sample.range', 'Hold', 'rule'))):
                 chat.turn('Hold', 'test')
             return evaluate_plan(*args, **kwargs)
 
-        with patch('formalgen.solvergen.evaluate_plan', side_effect=concurrent) as check:
+        with patch('formalgen.milfoil.evaluate_plan', side_effect=concurrent) as check:
             with self.assertRaisesRegex(RuntimeError, 'Another turn'):
                 chat.verify(self.plan, 'range', 'sample.range')
             with self.assertRaisesRegex(ValueError, 'visible fact'):

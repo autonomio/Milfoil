@@ -1,0 +1,342 @@
+"""One loopback workspace. Browsers and agents read and replace the same sheet."""
+
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+from secrets import token_hex
+from threading import Lock
+from time import time
+from typing import Literal
+
+from pydantic import Field
+
+from formalgen.phenomena import FAMILIES
+from formalgen.milfoil import BACKENDS
+from . import __version__
+from .experiment_cli import dispatch
+from .experiments import RECEIPT
+from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
+
+API = "/api/v1"
+SHEET = "milfoil/sheet/v1"
+WEB = Path(__file__).with_name("web")
+ASSETS = {"index.html": "text/html", "app.js": "text/javascript", "plot.js": "text/javascript",
+          "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain"}
+
+
+def experiments():
+    folder = WEB.with_name("studies")
+    if not folder.is_dir():
+        folder = WEB.parents[1] / "examples" / "experiments"
+    return {"Resonance sweep": opening(), "Tank capacity": read_document(folder / "tank.yaml"),
+            "Heat transfer": read_document(folder / "heat.yaml"),
+            "Thermostat": read_document(folder / "controller.yaml")}
+
+
+def opening():
+    return dict(version=VERSION, model="oscillation", kind="control",
+                question="How does stiffness shift the resonance peak?",
+                fixed=dict(mass_kg=1.5, force_N=1, damping=0.28),
+                controls=dict(drive=dict(start=0.4, step=0.02, count=141)),
+                hypotheses={f"{k/2:g} N/m": dict(stiffness=k/2) for k in range(3, 20)},
+                displays=["amplitude_m", "lag_rad", "speed_m_s"],
+                targets={"amplitude_m": {"min": 1.5}}, sweep={"retain": 141})
+
+
+# Coordinates use model units. Tokens bind to an evaluated row or the edge of the frame.
+class Mark(Record):
+    kind: Literal["path", "points", "label", "witness", "band", "proof", "probability"]
+    points: list[list[float | Literal["x", "y", "min", "max"]]] = Field(min_length=1, max_length=2048)
+    pen: Literal[1, 2, 3, 4, 5, 6] = 2
+    case: str | None = None
+    at: Literal["series", "cursor", "low", "high"] | int = "cursor"
+    text: str = Field(default="", max_length=240)
+    dashed: bool = False
+
+
+class Scene(Record):
+    """Leave marks null for an automatic drawing, or compose a new one in data space."""
+    note: str = Field(default="", max_length=2000)
+    marks: list[Mark] | None = Field(default=None, max_length=256)
+    frame: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    axes: bool = True
+
+
+class View(Record):
+    left: bool = False
+    right: bool = False
+    status: bool = True
+    theme: Literal["dark", "light"] = "dark"
+    page: Literal["canvas", "data", "evidence"] = "canvas"
+    display: str = ""
+    case: str = ""
+    index: int = Field(default=0, ge=0)
+    playing: bool = False
+
+
+class Change(Record):
+    revision: str
+    document: dict | None = None
+    lens: str | None = None
+    view: dict = {}
+    scene: Scene | None = None
+    fixed: dict[str, int | float] = {}
+    request: str | None = Field(default=None, max_length=2000)
+    replay: bool = False
+
+
+def _label(key):
+    return re.sub(r"_(m_s|s|kg|m|K|N|W|rad|Hz)$", "", key).replace("_", " ")
+
+
+def _figure(receipt, view, scene):
+    plan, result = receipt["plan"], receipt["result"]
+    rows, cases = result["rows"], result["surfaces"]
+    if not rows:
+        raise ValueError("The canvas needs retained rows. Set sweep.retain to at least 1.")
+    if view.case not in cases or view.display not in plan["displays"] or view.index >= len(rows):
+        raise ValueError("Select an existing case, display and retained row")
+    axes = list(plan["manifest"]["controls"])
+    x = axes[0] if len(axes) == 1 else None
+    y = view.display
+    surface = cases[view.case]
+    low, high = (surface["ranges"][y][key] for key in ("min", "max"))
+    unit = plan["displays"][y]
+    label = _label(y).capitalize()
+    summary = f"{label} ranges from {low['value']:.5g} to {high['value']:.5g} {unit}."
+    ends = []
+    if x and high["value"] != low["value"]:
+        xunit = plan["inputs"].get(x, "")
+        summary = f"{label} peaks at {high['value']:.5g} {unit} when {_label(x)} is {high['controls'][x]:.5g} {xunit}."
+        hypotheses = plan["manifest"]["hypotheses"]
+        if len(cases) > 1 and len(hypotheses[view.case]) == 1:
+            key = next(iter(hypotheses[view.case]))
+            ordered = sorted(cases, key=lambda k: hypotheses[k][key])
+            first, last = ordered[0], ordered[-1]
+            a, b = (cases[k]["ranges"][y]["max"]["controls"][x] for k in (first, last))
+            if a != b:
+                ends = [first, last]
+                summary = (f"As {_label(key)} rises from {hypotheses[first][key]:g} to "
+                           f"{hypotheses[last][key]:g} {plan['inputs'][key]}, the {_label(y)} peak "
+                           f"moves from {a:.5g} to {b:.5g} {xunit}.")
+    if result.get("targets"):
+        prefix = f"At {view.case}, " if len(cases) > 1 else ""
+        summary += f" {prefix}{surface['hits']:,} of {surface['count']:,} settings meet the targets."
+    design = result.get("design", {})
+    if design.get("next_test"):
+        test = design["tests"][design["next_test"]]
+        setting = ", ".join(f"{_label(k)} {v:g} {plan['inputs'].get(k, '')}" for k, v in test["controls"].items())
+        summary += f" Next measurement · {_label(test['readout'])}" + (f" at {setting}." if setting else ".")
+    if scene.frame:
+        a, b, c, d = scene.frame
+        if not (a < b and c < d):
+            raise ValueError("Expected increasing x and y limits")
+    marks = scene.marks
+    if marks is None:
+        connected = (x and plan["profile"]["coverage"] == "exact"
+                     and result["evaluations"] == result["covered_points"] and len(rows) > 1)
+        marks = []
+        # Draw other cases first and retain an unobstructed view of the selected case.
+        others = [k for k in cases if k != view.case]
+        if len(others) > 48:
+            summary += f" Showing 49 of {len(cases)} cases."
+        for case in others[:48] + [view.case]:
+            pen = 3 if case == view.case else 5
+            if connected:
+                marks.append(Mark(kind="path", at="series", case=case, pen=pen, points=[["x", "y"]]))
+            if not connected or len(rows) <= 24:
+                marks.append(Mark(kind="points", at="series", case=case, pen=pen, points=[["x", "y"]]))
+            if case in ends and connected and cases[case]["ranges"][y]["max"]["index"] < len(rows):
+                marks.append(Mark(kind="label", at="high", case=case, text=case, points=[["x", "y"]]))
+        for side, value in (plan["manifest"]["targets"].get(y) or {}).items():
+            if value is not None:
+                marks += [Mark(kind="path", dashed=True, points=[["min", value], ["max", value]]),
+                          Mark(kind="label", points=[["max", value]], text=f"{side} {value:g} {unit}")]
+        verdict = result.get("targets", {}).get("cases", {}).get(view.case, {})
+        if verdict.get("display") == y and verdict["witness"]["index"] < len(rows):
+            marks.append(Mark(kind="witness", at=verdict["witness"]["index"], points=[["x", "y"]]))
+        marks += [Mark(kind="path", pen=6, points=[["x", "min"], ["x", "y"]]),
+                  Mark(kind="points", pen=6, points=[["x", "y"]]),
+                  Mark(kind="label", points=[["x", "y"]], text="{y} " + unit)]
+    total = 0
+    for mark in marks:
+        if mark.case is not None and mark.case not in cases:
+            raise ValueError("Unknown drawing case")
+        if mark.at in ("low", "high"):
+            side = "min" if mark.at == "low" else "max"
+            if cases[mark.case or view.case]["ranges"][y][side]["index"] >= len(rows):
+                raise ValueError("This extremum was not retained. Increase sweep.retain.")
+        if any(len(pair) != 2 for pair in mark.points):
+            raise ValueError("Marks require coordinate pairs")
+        if isinstance(mark.at, int) and not 0 <= mark.at < len(rows):
+            raise ValueError("Unknown drawing row")
+        total += len(mark.points) * (len(rows) if mark.at == "series" else 1)
+    if total > 200_000:
+        raise ValueError("Reduce the number of drawing points or retained rows")
+    return dict(x=x, y=y, note=scene.note or summary, marks=[mark.model_dump() for mark in marks],
+                frame=scene.frame, axes=scene.axes)
+
+
+class Conflict(Exception):
+    pass
+
+
+class Workbench:
+    def __init__(self, document=None):
+        self.lock = Lock()
+        self.state = dict(revision="", view=View().model_dump(), scene={})
+        self.update(dict(revision="", document=opening() if document is None else document))
+
+    def update(self, payload):
+        change = Change.model_validate(payload)
+        with self.lock:
+            old = self.state
+            if old["revision"] != change.revision:
+                raise Conflict("The sheet changed. Read the current revision and retry.")
+            pending = old.get("request", "") if change.request is None else change.request
+            doc = change.document
+            if sum([doc is not None, change.lens is not None, change.replay,
+                    bool(change.fixed)]) > 1:
+                raise ValueError("Use one experiment source per update")
+            if change.lens is not None:
+                doc = template(change.lens)
+            if change.replay:
+                doc = old["receipt"]
+            if change.fixed:
+                source = old["receipt"]["plan"]["manifest"]
+                if change.fixed.keys() - source["fixed"].keys():
+                    raise ValueError("Only existing fixed inputs can be edited in place")
+                doc = source | {"fixed": source["fixed"] | change.fixed}
+            view, scene = old["view"], Scene.model_validate(old["scene"])
+            if doc is not None:
+                sheet = doc.get("version") == SHEET
+                if sheet:
+                    keys = {"version", "receipt", "scene", "view", "request"}
+                    if set(doc) != keys | {"sheet_id"} or doc["sheet_id"] != digest({k: doc[k] for k in keys}):
+                        raise ValueError("Sheet integrity check failed")
+                    view, scene = View.model_validate(doc["view"]).model_dump(), Scene.model_validate(doc["scene"])
+                    if not isinstance(doc["request"], str) or len(doc["request"]) > 2000:
+                        raise ValueError("Invalid sheet request")
+                    pending = doc["request"]
+                    doc = doc["receipt"]
+                    if not isinstance(doc, dict) or doc.get("version") != RECEIPT:
+                        raise ValueError("Sheets require a receipt")
+                if not isinstance(doc, dict):
+                    raise ValueError("Expected an experiment document")
+                action = "replay" if doc.get("version") == RECEIPT else "run"
+                receipt = dispatch(action, doc, limit=100_000)
+                if not sheet and (change.document is not None or change.lens is not None):
+                    cases = list(receipt["result"]["surfaces"])
+                    case = cases[len(cases)//2]
+                    display = receipt["plan"]["manifest"]["displays"][0]
+                    peak = receipt["result"]["surfaces"][case]["ranges"][display]["max"]["index"]
+                    view = view | dict(case=case, display=display, index=peak if peak < len(receipt["result"]["rows"]) else 0,
+                                       playing=False, page="canvas")
+                    scene = Scene()
+            else:
+                receipt = old["receipt"]
+            view = View.model_validate(view | change.view)
+            scene = change.scene or scene
+            figure = _figure(receipt, view, scene)
+            continuing = old["view"]["playing"] and "index" not in change.view and change.document is None
+            started = old["started"] if continuing else time()
+            state = dict(version=SHEET, request=pending, revision=token_hex(12), view=view.model_dump(), scene=scene.model_dump(),
+                         receipt=receipt, figure=figure, started=started if view.playing else None)
+            self.state = state
+            return state
+
+    def export(self):
+        state = self.state
+        sheet = {k: state[k] for k in ("version", "receipt", "scene", "view", "request")}
+        return sheet | dict(sheet_id=digest(sheet))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, value, status=200, *, mime="application/json", revision=None):
+        data = value if isinstance(value, bytes) else canonical(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        if revision:
+            self.send_header("ETag", f'"{revision}"')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def local(self):
+        host = self.headers.get("Host")
+        return (host in (f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost"))
+                and self.headers.get("Origin", f"http://{host}") == f"http://{host}")
+
+    def do_GET(self):
+        if not self.local():
+            return self.send({"error": "Local requests only"}, 403)
+        if self.path == API:
+            state = self.server.workbench.state
+            if self.headers.get("If-None-Match") == f'"{state["revision"]}"':
+                self.send_response(304)
+                self.end_headers()
+                return
+            return self.send(state, revision=state["revision"])
+        if self.path == API + "/export":
+            return self.send(self.server.workbench.export())
+        if self.path == API + "/catalog":
+            lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
+                      for k, v in FAMILIES.items()}
+            return self.send(dict(version=__version__, lenses=lenses, experiments=experiments(),
+                                  solvers={k: kind for k, (_, kind) in BACKENDS.items()}))
+        if self.path == API + "/schema":
+            return self.send(dict(change=Change.model_json_schema(), view=View.model_json_schema(),
+                                  manifest=Manifest.model_json_schema()))
+        name = "index.html" if self.path == "/" else self.path[1:]
+        if name in ASSETS:
+            return self.send((WEB / name).read_bytes(), mime=ASSETS[name])
+        self.send({"error": "Unknown resource"}, 404)
+
+    def do_POST(self):
+        if not self.local():
+            return self.send({"error": "Local requests only"}, 403)
+        if self.path != API:
+            return self.send({"error": "Unknown endpoint"}, 404)
+        if self.headers.get_content_type() != "application/json":
+            return self.send({"error": "Expected application/json"}, 415)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16_777_216:
+                return self.send({"error": "Expected 1 byte to 16 MiB"}, 413)
+            request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
+            state = self.server.workbench.update(request)
+        except Conflict as error:
+            return self.send({"error": str(error)}, 409)
+        except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError, RuntimeError) as error:
+            return self.send({"error": str(error)[:800]}, 400)
+        self.send(state, revision=state["revision"])
+
+    def log_message(self, *args):
+        pass
+
+
+def serve(port, document=None):
+    workspace = Workbench(document)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.workbench = workspace
+    return server
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="milfoil workbench", description=__doc__)
+    parser.add_argument("document", nargs="?", type=Path, help="Manifest, receipt or saved sheet")
+    parser.add_argument("--port", type=int, default=8766)
+    args = parser.parse_args(argv)
+    try:
+        with serve(args.port, read_document(args.document) if args.document else None) as server:
+            print(f"Milfoil · http://127.0.0.1:{server.server_port}/", flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RuntimeError) as error:
+        parser.exit(2, f"{parser.prog}: {error}\n")

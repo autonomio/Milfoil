@@ -1,4 +1,4 @@
-"""The evidence contract shared by SolverGen's independent backends."""
+"""The evidence contract shared by Milfoil's independent backends."""
 
 from dataclasses import dataclass, field
 

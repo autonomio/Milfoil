@@ -11,7 +11,7 @@ from unittest.mock import patch
 from formalgen.equation_catalog import lookup
 from formalgen.information import calculate
 from formalgen.solver_evidence import Claim
-from formalgen.solvergen import Stage, evaluate, main
+from formalgen.milfoil import Stage, evaluate, main
 
 
 def cli(*args):

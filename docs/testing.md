@@ -8,7 +8,7 @@ The animation shows the whole-member CalculiX run of the worked example. Light b
 
 ```python
 from pathlib import Path
-from solvergen.research import simulation
+from milfoil.research import simulation
 
 report = simulation.test(client, candidate, Path("results/test"), point=point, question=None, suggestions=None, ccx="ccx")
 ```

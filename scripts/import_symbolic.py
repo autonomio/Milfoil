@@ -14,7 +14,7 @@ REVISIONS = {
     "sanming": ("Sanming-Tongshui", "7135c3f6271990830266de2d0c9b80acabdaaeec"),
     "eight": ("Eight-Characters", "36648ebacc8f9e976860e13178825e38f7ebb50b"),
 }
-DATA = Path(__file__).resolve().parents[1] / "solvergen" / "data"
+DATA = Path(__file__).resolve().parents[1] / "milfoil" / "data"
 
 
 def volumes(root):

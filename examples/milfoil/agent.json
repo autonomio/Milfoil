@@ -1,5 +1,5 @@
 {
-  "version": "solvergen/v1",
+  "version": "milfoil/v1",
   "operation": "phenomenon",
   "name": "balance",
   "inputs": {"initial": 12, "inflow": 3, "outflow": 2, "duration": 4, "capacity": 20},

@@ -6,7 +6,7 @@ For a source-based study, supply a configured model `client`, a PDF path or list
 
 ```python
 from pathlib import Path
-from solvergen.research import composition
+from milfoil.research import composition
 
 result = composition.run(client, papers, goal, Path("results/study"))
 ```
@@ -16,7 +16,7 @@ The study folder stores source records, reference equations, proposed compositio
 A supervisory agent can monitor the run. Use `supervise_test` for simulation tests. It follows [supervisor.md](../formalgen/supervisor.md). An API client uses `OPENAI_API_KEY`. A CLI client uses the signed-in Codex installation.
 
 ```python
-from solvergen.research import supervise
+from milfoil.research import supervise
 
 result = supervise(client, papers, goal, Path("results/study"))
 ```
@@ -24,7 +24,7 @@ result = supervise(client, papers, goal, Path("results/study"))
 To check an existing model, supply its `candidate`, the independently derived `reference`, its `source` record, and a `representation` of `static_maps` or `continuous_chain`. This call checks the mathematical claims. Source interpretation is reviewed separately by `composition.run`.
 
 ```python
-from solvergen.research import verification
+from milfoil.research import verification
 
 proof = verification.verify(
     candidate, reference, source, representation, Path("results/proof")

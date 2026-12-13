@@ -1,4 +1,4 @@
-"""Compare paired SolverGen schedules with the same deterministic arithmetic bindings."""
+"""Compare paired Milfoil schedules with the same deterministic arithmetic bindings."""
 
 from collections import Counter, defaultdict
 from contextlib import closing
@@ -8,7 +8,7 @@ from statistics import median
 from time import perf_counter_ns, process_time_ns
 
 from formalgen.composition import digest
-from formalgen.solvergen import Claim, Stage, evaluate
+from formalgen.milfoil import Claim, Stage, evaluate
 from formalgen.world import PAIR, World
 
 

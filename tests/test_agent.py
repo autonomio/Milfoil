@@ -8,13 +8,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import solvergen
-from solvergen import agent
-from solvergen.__main__ import main
-from solvergen.skills import install_skill
+import milfoil
+from milfoil import agent
+from milfoil.__main__ import main
+from milfoil.skills import install_skill
 
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "solvergen"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "milfoil"
 
 
 def example(name):
@@ -22,7 +22,7 @@ def example(name):
 
 
 def request(operation, **fields):
-    return dict(version="solvergen/v1", operation=operation, **fields)
+    return dict(version="milfoil/v1", operation=operation, **fields)
 
 
 def cli(payload, *args):
@@ -40,11 +40,11 @@ class AgentTests(unittest.TestCase):
         for variant in ("Success", "Failure"):
             self.assertTrue({"version", "ok"} <= set(schema["response"]["$defs"][variant]["required"]))
         catalog = agent.run(request("catalog"))["result"]
-        self.assertEqual(catalog["package_version"], solvergen.__version__)
+        self.assertEqual(catalog["package_version"], milfoil.__version__)
         self.assertIn("balance", catalog["phenomena"])
         self.assertIn("entropy", catalog["equations"]["information"])
         self.assertEqual(catalog["backends"]["interval"], "bound")
-        self.assertEqual(catalog["statuses"], list(solvergen.STATUSES))
+        self.assertEqual(catalog["statuses"], list(milfoil.STATUSES))
 
     def test_prediction_in_both_interfaces(self):
         document = example("agent")
@@ -52,7 +52,7 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(cli(json.dumps(document)), (0, response))
         result = response["result"]
         self.assertEqual(result["prediction"]["outputs"], {"volume": 16, "change": 4})
-        self.assertEqual(solvergen.predict("01", document["inputs"]), result["prediction"]["outputs"])
+        self.assertEqual(milfoil.predict("01", document["inputs"]), result["prediction"]["outputs"])
         self.assertTrue(all(c["passed"] for c in result["reference_checks"]))
         self.assertEqual(document, example("agent"))
 
@@ -77,7 +77,7 @@ class AgentTests(unittest.TestCase):
         plan = example("investigation")
         design = agent.run(request("investigate", **plan))
         self.assertEqual(design["result"]["ranking"][0]["test"], "short")
-        self.assertEqual(design["result"], solvergen.investigate(**plan))
+        self.assertEqual(design["result"], milfoil.investigate(**plan))
 
     def test_evidence_keeps_counterexample_and_skipped_prerequisite(self):
         plan = example("tank")
@@ -87,14 +87,14 @@ class AgentTests(unittest.TestCase):
         claim["stages"].append({"solvers": ["z3"], "requires_support": ["interval"]})
         response = agent.run(request("evaluate", **plan))
         self.assertTrue(response["ok"])
-        self.assertEqual(response["result"], json.loads(json.dumps(solvergen.evaluate_plan(plan))))
+        self.assertEqual(response["result"], json.loads(json.dumps(milfoil.evaluate_plan(plan))))
         rows = response["result"]["profiles"]["mathematical_possibility"][0]["evidence"]
         self.assertEqual([row["status"] for row in rows], ["counterexample", "skipped"])
         self.assertEqual(rows[0]["counterexample"]["value"], "20")
 
     def test_native_authorization_is_host_only(self):
         doc = request("evaluate", **example("spring"))
-        with patch("solvergen.agent.evaluate_plan", return_value={"profiles": {}}) as evaluate:
+        with patch("milfoil.agent.evaluate_plan", return_value={"profiles": {}}) as evaluate:
             self.assertFalse(agent.run(doc)["ok"])
             self.assertFalse(agent.run(doc | {"trusted_base": "."})["ok"])
             evaluate.assert_not_called()
@@ -102,31 +102,31 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(evaluate.call_args.kwargs["base"], EXAMPLES)
 
     def test_failure_contract(self):
-        for invalid in ["{", "[]", '{"version":"solvergen/v1","operation":"catalog","operation":"catalog"}',
-                        '{"version":"solvergen/v1","operation":"equation","reference":"x","check":{"x":NaN}}',
+        for invalid in ["{", "[]", '{"version":"milfoil/v1","operation":"catalog","operation":"catalog"}',
+                        '{"version":"milfoil/v1","operation":"equation","reference":"x","check":{"x":NaN}}',
                         json.dumps(request("evaluate", claims=[])),
                         json.dumps(request("phenomenon", name="balance", inputs={"initial": True})),
                         json.dumps(request("equation", reference="unknown")),
                         json.dumps(request("catalog", extra=False)),
-                        json.dumps(request("catalog") | {"version": "solvergen/v2"})]:
+                        json.dumps(request("catalog") | {"version": "milfoil/v2"})]:
             with self.subTest(invalid=invalid):
                 code, response = cli(invalid)
                 self.assertEqual(code, 2)
                 self.assertEqual(response["error"], "invalid_request")
                 self.assertFalse(response["ok"])
                 self.assertNotIn("result", response)
-        with patch("solvergen.agent.report", side_effect=ImportError("optional dependency")):
+        with patch("milfoil.agent.report", side_effect=ImportError("optional dependency")):
             code, response = cli(json.dumps(example("agent")))
             self.assertEqual((code, response["error"]), (1, "execution_error"))
 
     def test_skills_are_separate_and_preserve_local_edits(self):
         with tempfile.TemporaryDirectory() as home, patch.dict("os.environ", CODEX_HOME=home):
-            target = install_skill("solvergen")
-            self.assertEqual(target, Path(home) / "skills/solvergen")
+            target = install_skill("milfoil")
+            self.assertEqual(target, Path(home) / "skills/milfoil")
             self.assertTrue((target / "agents/openai.yaml").is_file())
-            self.assertEqual(install_skill("solvergen"), target)
+            self.assertEqual(install_skill("milfoil"), target)
             self.assertFalse((target.parent / "world-model").exists())
             target.unlink()
             target.mkdir()
             with self.assertRaises(FileExistsError):
-                install_skill("solvergen")
+                install_skill("milfoil")

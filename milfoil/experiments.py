@@ -10,7 +10,7 @@ from pathlib import Path
 import platform
 
 from formalgen import phenomena, world_sources
-from formalgen.solvergen import compile_claims, evaluate_plan
+from formalgen.milfoil import compile_claims, evaluate_plan
 
 from . import __version__
 from .experiment_design import Design, MAX_DESIGN_CELLS
@@ -20,8 +20,8 @@ from .surface import Surface
 from .sweep import Sweep, Thresholds
 
 
-PLAN = "solvergen/plan/v1"
-RECEIPT = "solvergen/receipt/v1"
+PLAN = "milfoil/plan/v1"
+RECEIPT = "milfoil/receipt/v1"
 
 
 @lru_cache(maxsize=1)
@@ -44,7 +44,7 @@ def _identity(manifest):
             deps[package_name] = version(package_name)
         except PackageNotFoundError:
             deps[package_name] = None
-    return dict(solvergen=__version__, python=platform.python_version(), dependencies=deps,
+    return dict(milfoil=__version__, python=platform.python_version(), dependencies=deps,
                 code=_code_id())
 
 
@@ -53,7 +53,7 @@ def _bindings(manifest, trusted_base):
         return {}
     from .agent import Evaluate
 
-    plan = Evaluate.model_validate(dict(version="solvergen/v1", operation="evaluate", claims=manifest.claims))
+    plan = Evaluate.model_validate(dict(version="milfoil/v1", operation="evaluate", claims=manifest.claims))
     claims = plan.model_dump()["claims"]
     compile_claims({"claims": claims})
     files = {}
