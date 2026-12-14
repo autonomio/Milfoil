@@ -325,13 +325,14 @@ class Providers:
             spec.write_text(schema)
             args = ["--ask-for-approval", "never", "exec", "--ephemeral", "--ignore-user-config",
                     "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}",
-                    "-c", 'web_search="disabled"', "--json", "--output-schema", str(spec),
+                    "-c", 'web_search="live"', "--json", "--output-schema", str(spec),
                     "--output-last-message", str(output)]
             rc, _ = self._run(provider, [*args, *options, "-"], prompt, cwd=root, timeout=_TURN_SECONDS)
         else:
             key = self._key.is_file()
             args = ["--print", "--bare" if key else "--safe-mode", "--no-session-persistence",
-                    "--disable-slash-commands", "--tools", "", "--strict-mcp-config",
+                    "--disable-slash-commands", "--tools", "WebSearch", "--allowedTools", "WebSearch",
+                    "--strict-mcp-config",
                     "--permission-mode", "dontAsk", "--setting-sources", "",
                     "--json-schema", schema, "--output-format", "json", *options]
             rc, text = self._run(provider, args, prompt, cwd=root, key=key, timeout=_TURN_SECONDS)

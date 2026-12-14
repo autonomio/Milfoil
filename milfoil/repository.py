@@ -65,6 +65,10 @@ def _previous(root, sha, incoming):
     for prior, current in zip(old["turns"], turns):
         if prior["answer"] is None:
             current = current | dict(answer=None, checks=current["checks"][:len(prior["checks"])])
+            if "sources" in prior:
+                current["sources"] = current.get("sources", [])[:len(prior["sources"])]
+            else:
+                current.pop("sources", None)
             current.pop("id", None)
         if canonical(current) != canonical(prior):
             raise RuntimeError("The repository contains different turns. Its history was preserved.")
