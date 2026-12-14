@@ -45,7 +45,7 @@ function link(parent, text, href) {
 }
 
 export function mountSettings(initial, apply) {
-  let state = initial, edits = {}, tab = "accounts", custom = false, writing = false, timer, request = 0;
+  let state = initial, edits = {}, tab = "accounts", writing = false, timer, request = 0;
   const gear = icon(document.querySelector(".tools"),"Settings",
     "M10 2h4l.5 3L17 6.5l3-1 2 3.5-2.5 2v2l2.5 2-2 3.5-3-1-2.5 1.5-.5 3h-4l-.5-3L7 17.5l-3 1L2 15l2.5-2v-2L2 9l2-3.5 3 1L9.5 5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
     () => open());
@@ -71,7 +71,7 @@ export function mountSettings(initial, apply) {
   const foot = add(dialog,"div","settings-actions");
   const note = add(foot,"p","muted");
   note.role = "status";
-  const reset = button(foot,"Discard",() => { edits = {}; custom = false; note.textContent = ""; render(); });
+  const reset = button(foot,"Discard",() => { edits = {}; note.textContent = ""; render(); });
   const save = button(foot,"Save",() => post("save",{changes:edits}),"primary");
   for (const key of sections) {
     const node = button(tabs,key[0].toUpperCase()+key.slice(1),() => switchTab(key));
@@ -92,7 +92,6 @@ export function mountSettings(initial, apply) {
     if (dialog.open) return;
     pane.replaceChildren();
     edits = {};
-    custom = false;
     note.textContent = "";
   };
   function switchTab(key) {
@@ -116,11 +115,10 @@ export function mountSettings(initial, apply) {
   }
   const value = key => edits[key] ?? state[key];
   const pending = () => state.login?.status === "pending";
-  const invalidModel = () => custom && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(?:\[1m\])?$/.test(value("model"));
   function actions() {
     const dirty = Object.keys(edits).length > 0;
     save.hidden = reset.hidden = !dirty;
-    save.disabled = writing || invalidModel();
+    save.disabled = writing;
     reset.disabled = writing;
     pane.inert = writing;
     tabs.inert = writing;
@@ -129,7 +127,7 @@ export function mountSettings(initial, apply) {
   function edit(key, next) {
     if (next === state[key]) delete edits[key];
     else edits[key] = next;
-    note.textContent = invalidModel() ? "Enter a valid model ID or choose Automatic in Models." : "";
+    note.textContent = "";
     actions();
   }
   function message(text) {
@@ -184,7 +182,7 @@ export function mountSettings(initial, apply) {
   function accounts() {
     const ready = state.accounts[state.provider].connected;
     const connected = Object.values(state.accounts).some(a => a.connected);
-    add(pane,"p","muted",ready ? "Your next turn will use "+(state.model || names[state.provider])+"."
+    add(pane,"p","muted",ready ? "Your next turn will use "+state.model_options[state.model].label+"."
       : connected ? "Choose a connected account in Models before your next turn."
         : "Connect your OpenAI or Anthropic account to start an inquiry.");
     for (const [provider,name] of Object.entries(providers)) {
@@ -233,9 +231,7 @@ export function mountSettings(initial, apply) {
     if (connected && !pending()) {
       button(pane,"Choose model",() => {
         if (!state.accounts[value("provider")].connected) {
-          custom = false;
-          edit("provider",Object.keys(providers).find(id => state.accounts[id].connected));
-          edit("model","");
+          chooseProvider(Object.keys(providers).find(id => state.accounts[id].connected));
         }
         switchTab("models");
       },"link");
@@ -261,28 +257,19 @@ export function mountSettings(initial, apply) {
     field.oninput = () => edit(key,field.value);
     return field;
   }
+  function chooseProvider(provider) {
+    edit("provider",provider);
+    edit("model",provider === state.provider ? state.model : state.models[provider][0]);
+  }
   function models() {
     add(pane,"p","muted","Model changes take effect on your next turn.");
     select("provider","Provider",Object.entries(providers).map(([id,name]) => [id, name+" · "+names[id]]),provider => {
-      custom = false;
-      edit("provider",provider);
-      edit("model",provider === state.provider ? state.model : "");
+      chooseProvider(provider);
       render();
       pane.querySelector("select").focus();
     });
     const provider = value("provider"), ids = state.models[provider];
-    const options = [["","Automatic"],...ids.map(id => [id,id]),["*","Custom model ID"]];
-    const model = select("model","Model",options,id => {
-      custom = id === "*";
-      edit("model",custom ? "" : id);
-      render();
-      pane.querySelector(custom ? "input" : "select[name=model]").focus();
-    });
-    if (custom || (value("model") && !ids.includes(value("model")))) {
-      custom = true;
-      model.value = "*";
-      input(pane,"model","Custom model ID","Enter the provider’s exact model ID",100);
-    }
+    select("model","Model and reasoning effort",ids.map(id => [id,state.model_options[id].label]));
     if (!state.accounts[provider].connected) {
       button(pane,"Connect "+providers[provider],() => {
         switchTab("accounts");
@@ -379,7 +366,7 @@ export function mountSettings(initial, apply) {
           : next.error || "Could not update settings. Please try again.");
         return;
       }
-      if (action === "save") { edits = {}; custom = false; }
+      if (action === "save") edits = {};
       if (!update(next)) return;
       apply(next);
       message(action === "save" ? "Saved" : "");

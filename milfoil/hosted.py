@@ -13,17 +13,16 @@ from pydantic import Field
 from .inquiry import Inquiry
 from .manifest import Record, canonical
 from .providers import Providers
+from .research_models import ASTRA, FABLE, MODELS
 from .sharing import Shares, members
 from .workbench import Conflict, Handler, Workbench
 
 HOST = "milfoil.autonom.io"
-MODELS = {"codex": ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6-luna"],
-          "claude": ["opus", "sonnet", "haiku"]}
 
 
 class Preferences(Record):
     provider: Literal["codex", "claude"] = "codex"
-    model: str = Field(default="", pattern=r"^([a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(\[1m\])?)?$")
+    model: str = Field(default=ASTRA, pattern=r"^([a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(\[1m\])?)?$")
     language: str = Field(default="", max_length=80)
     instructions: str = Field(default="", max_length=4000)
     theme: Literal["light", "dark"] = "dark"
@@ -41,6 +40,12 @@ class Workspace:
         self.providers = Providers(path / "accounts")
         self.file = path / "settings.json"
         self.prefs = Preferences.model_validate_json(self.file.read_bytes()) if self.file.exists() else Preferences()
+        # Resolve legacy aliases and retired IDs only when loading old settings.
+        choices = MODELS[self.prefs.provider]
+        if self.prefs.model not in choices:
+            old = self.prefs.model.lower().removeprefix("claude-")
+            fable = old == "fable" or old.startswith(("fable-", "fable["))
+            self.prefs.model = FABLE if FABLE in choices and fable else next(iter(choices))
         self.revision = token_hex(12)
         self.inquiry = Inquiry(path / "desk.sqlite", responder=self)
         self.inquiry.agent_label = self.label
@@ -49,7 +54,7 @@ class Workspace:
 
     @property
     def label(self):
-        return self.prefs.model or ("Codex" if self.prefs.provider == "codex" else "Claude")
+        return MODELS[self.prefs.provider][self.prefs.model]["label"]
 
     def __call__(self, context):
         prefs = self.prefs
@@ -61,7 +66,10 @@ class Workspace:
         with self.inquiry.lock:
             member = members(self.shares.data).get(self.user)
             label = "@" + member["login"] if member else "GitHub"
-            return dict(revision=self.revision, user=label + " · " + self.user, models=MODELS,
+            return dict(revision=self.revision, user=label + " · " + self.user,
+                        models={k: list(v) for k, v in MODELS.items()},
+                        model_options={k: v for choices in MODELS.values() for k, v in choices.items()},
+                        effort=MODELS[self.prefs.provider][self.prefs.model]["effort"],
                         login=self.providers.login(), accounts=self.providers.accounts(),
                         api_keys=True, repository=self.inquiry.repository(), **self.prefs.model_dump())
 
@@ -75,9 +83,12 @@ class Workspace:
                 if not isinstance(changes, dict):
                     raise ValueError
                 values = self.prefs.model_dump()
-                if changes.get("provider", self.prefs.provider) != self.prefs.provider:
-                    values["model"] = ""
                 prefs = Preferences.model_validate(values | changes)
+                choices = MODELS[prefs.provider]
+                if prefs.provider != self.prefs.provider and "model" not in changes:
+                    prefs.model = next(iter(choices))
+                if prefs.model not in choices:
+                    raise ValueError("Choose a supported model for this provider.")
                 if (self.inquiry.book["phase"] in ("thinking", "checking")
                         and (changes.keys() - {"theme", "motion"})):
                     raise Conflict("Wait for the current response to finish.")

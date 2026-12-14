@@ -1,4 +1,4 @@
-"""One researcher's private, tool-free Codex and Claude CLI connections."""
+"""One researcher's private Codex and Claude CLI connections."""
 
 import json
 import os
@@ -16,6 +16,7 @@ from urllib.parse import parse_qsl, urlsplit
 from formalgen.codex_client import read_reply
 from .inquiry import INSTRUCTIONS, Reply, _Completion, parse_reply
 from .manifest import canonical
+from .research_models import model_args
 
 _LOGIN_SECONDS = 600
 _TURN_SECONDS = 300
@@ -305,23 +306,20 @@ class Providers:
     def turn(self, provider, model, context) -> Reply:
         with self._lock:
             self._check_idle(provider, answering=True)
-            if not isinstance(model, str) or (model and not re.fullmatch(
-                    r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(?:\[1m\])?", model)):
-                raise ValueError("Choose a supported model name.")
+            options = model_args(provider, model)
             if not self._account(provider)["connected"]:
                 raise RuntimeError("Connect your model in Settings and retry.")
             self._active.add(provider)
         try:
             with TemporaryDirectory(dir=self._root(provider)) as tmp:
-                return self._answer(provider, model, context, Path(tmp))
+                return self._answer(provider, options, context, Path(tmp))
         finally:
             with self._lock:
                 self._active.remove(provider)
 
-    def _answer(self, provider, model, context, root):
+    def _answer(self, provider, options, context, root):
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
         schema = canonical(_Completion.model_json_schema())
-        options = ["--model", model] if model else []
         if provider == "codex":
             spec, output = root / "reply.json", root / "answer.json"
             spec.write_text(schema)
@@ -329,8 +327,6 @@ class Providers:
                     "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}",
                     "-c", 'web_search="disabled"', "--json", "--output-schema", str(spec),
                     "--output-last-message", str(output)]
-            for feature in ("multi_agent", "apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"):
-                args.extend(["--disable", feature])
             rc, _ = self._run(provider, [*args, *options, "-"], prompt, cwd=root, timeout=_TURN_SECONDS)
         else:
             key = self._key.is_file()

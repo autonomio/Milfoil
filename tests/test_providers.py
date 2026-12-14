@@ -1,4 +1,4 @@
-"""Private provider homes, constrained login challenges and tool-free inference."""
+"""Private provider homes, constrained login challenges and pinned model settings."""
 
 import json
 import os
@@ -61,7 +61,17 @@ else:
         return args[args.index(key)+1]
     prompt = sys.stdin.read()
     assert "synthetic input" in prompt and "answer.visual" in prompt
-    assert "--model" not in args or option("--model") == "test-model"
+    model = option("--model")
+    assert args.count("--model") == 1
+    expected = json.loads(prompt.splitlines()[-1]).get("expected_model")
+    assert not expected or model == expected
+    if name == "codex":
+        effort = {"gpt-6.3-astra": "ultra", "gpt-6.2-sol": "max"}[model]
+        assert [v for v in args if v.startswith("model_reasoning_effort=")] == [f'model_reasoning_effort="{effort}"']
+        assert args[args.index(f'model_reasoning_effort="{effort}"') - 1] == "-c"
+    else:
+        assert model in ("claude-opus-5-5", "claude-fable-5-2")
+        assert args.count("--effort") == 1 and option("--effort") == "max"
     if "fail" in prompt.splitlines()[-1]:
         print("Secret", file=sys.stderr)
         sys.exit(1)
@@ -79,8 +89,9 @@ else:
         assert args[-1] == "-" and "--ephemeral" in args and "--ignore-user-config" in args
         assert option("--ask-for-approval") == "never" and option("--sandbox") == "read-only"
         assert "mcp_servers={}" in args and 'web_search="disabled"' in args
-        assert [args[i+1] for i, a in enumerate(args) if a == "--disable"] == [
-            "multi_agent", "apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"]
+        disabled = [args[i+1] for i, a in enumerate(args) if a == "--disable"]
+        assert ("multi_agent" in disabled) == (effort != "ultra")
+        assert {"apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"} <= set(disabled)
         assert "ANTHROPIC_API_KEY" not in os.environ
         schema = json.loads(Path(option("--output-schema")).read_text())
         assert "answer" in schema["required"]
@@ -133,7 +144,7 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(self.p.accounts()["codex"]["connected"])
         self.assertFalse(Providers(self.home / "bob").accounts()["codex"]["connected"])
         reopened = Providers(self.p.home)
-        reply = reopened.turn("codex", "test-model", {"input": "synthetic input"})
+        reply = reopened.turn("codex", "gpt-6.3-astra", {"input": "synthetic input"})
         self.assertEqual(reply.answer.elements[0].form, "balance")
         reopened.disconnect("codex")
         self.assertFalse(reopened.accounts()["codex"]["connected"])
@@ -151,7 +162,7 @@ class ProviderTests(unittest.TestCase):
         status = self.p.accounts()["claude"]
         self.assertEqual(status["identity"], "researcher@example.org")
         self.assertNotIn("Secret", json.dumps(status))
-        reply = self.p.turn("claude", "", {"input": "synthetic input"})
+        reply = self.p.turn("claude", "claude-fable-5-2", {"input": "synthetic input"})
         self.assertEqual(reply.answer.elements[0].form, "balance")
         self.p.disconnect("claude")
         self.assertFalse(self.p.accounts()["claude"]["connected"])
@@ -176,22 +187,24 @@ class ProviderTests(unittest.TestCase):
         self.p.key("codex", OPENAI)
         self.p.start("claude")
         self.wait(needs_input=True)
-        reply = self.p.turn("codex", "test-model", {"input": "synthetic input"})
+        reply = self.p.turn("codex", "gpt-6.2-sol", {"input": "synthetic input"})
         self.assertEqual(reply.answer.elements[0].form, "balance")
         with self.assertRaises(ValueError):
-            self.p.turn("claude", "", {})
+            self.p.turn("claude", "claude-opus-5-5", {})
         self.assertTrue(self.p.login()["needs_input"])
 
-    def test_api_keys_stay_private_and_tool_free(self):
+    def test_api_keys_stay_private_with_all_four_model_presets(self):
         self.p.key("codex", OPENAI)
         self.p.key("claude", ANTHROPIC)
         key = self.p.home / "claude" / "api-key"
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("sk-", json.dumps(self.p.accounts()))
-        for provider in ("codex", "claude"):
+        for provider, models in (("codex", ("gpt-6.3-astra", "gpt-6.2-sol")),
+                                 ("claude", ("claude-opus-5-5", "claude-fable-5-2"))):
             self.assertTrue(self.p.accounts()[provider]["connected"])
-            result = self.p.turn(provider, "test-model", dict(input="synthetic input"))
-            self.assertEqual(result.answer.elements[0].kind, "visual")
+            for model in models:
+                result = self.p.turn(provider, model, dict(input="synthetic input", expected_model=model))
+                self.assertEqual(result.answer.elements[0].kind, "visual")
             self.p.disconnect(provider)
             self.assertFalse(self.p.accounts()[provider]["connected"])
         self.assertFalse(key.exists())
@@ -213,7 +226,7 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.p.start("../codex")
         with self.assertRaises(RuntimeError):
-            self.p.turn("codex", "", {})
+            self.p.turn("codex", "gpt-6.3-astra", {})
         with self.assertRaises(ValueError):
             self.p.key("codex", ANTHROPIC)
         self.p.key("claude", ANTHROPIC)
@@ -222,6 +235,6 @@ class ProviderTests(unittest.TestCase):
         for mode, error in (("fail", RuntimeError), ("malformed", ValueError), ("timeout", RuntimeError)):
             timeout = .2 if mode == "timeout" else 10
             with patch("milfoil.providers._TURN_SECONDS", timeout), self.assertRaises(error) as failure:
-                self.p.turn("claude", "", dict(input="synthetic input", mode=mode))
+                self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input", mode=mode))
             self.assertNotIn("Secret", str(failure.exception))
-        self.assertTrue(self.p.turn("claude", "", dict(input="synthetic input")).answer)
+        self.assertTrue(self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input")).answer)

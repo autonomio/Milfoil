@@ -19,6 +19,7 @@ from formalgen.phenomena import FAMILIES
 from . import agent
 from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Record, canonical, digest, template, unique
+from .research_models import ASTRA, MODELS, model_args
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
 
 SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
@@ -244,7 +245,7 @@ def parse_reply(raw, context):
 
 
 def codex_turn(context):
-    """One tool-free structured completion, using the local Codex sign-in."""
+    """Request a structured completion using the local Codex sign-in."""
     with TemporaryDirectory(prefix="milfoil-") as directory:
         root = Path(directory)
         schema, output = root / "reply.json", root / "answer.json"
@@ -252,9 +253,8 @@ def codex_turn(context):
         cmd = [os.environ.get("MILFOIL_CODEX", "codex"), "--ask-for-approval", "never", "exec",
                "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only",
                "-c", "mcp_servers={}", "-c", 'web_search="disabled"', "--json",
-               "--output-schema", str(schema), "--output-last-message", str(output)]
-        for feature in ("multi_agent", "apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"):
-            cmd.extend(["--disable", feature])
+               "--output-schema", str(schema), "--output-last-message", str(output),
+               *model_args("codex", ASTRA)]
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
         if run_codex([*cmd, "-"], prompt, root, 300, cwd=root):
             raise RuntimeError("Codex could not answer. Check codex login status and retry.")
@@ -483,7 +483,8 @@ class Inquiry:
     def __init__(self, path=":memory:", responder=None):
         self.lock = RLock()
         self.responder = responder
-        self.agent_label = "Codex" if responder else "Attached agent"
+        self.agent_label = MODELS["codex"][ASTRA]["label"] if responder is codex_turn else (
+            "Codex" if responder else "Attached agent")
         self.mirror = None
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
