@@ -83,6 +83,9 @@ export function story({surface, page, nav, sections, icon, button, add, bottom, 
       slides[i].style.setProperty("--drift",offset.toFixed(2)+"px");
       slides[i].style.setProperty("--clarity",String(1-.55*Math.pow(Math.abs(offset/h),2)));
     }
+    // The editor can resize in one frame with reduced motion. Wait for measure()
+    // to re-anchor the last section before interpreting that change as scrolling.
+    if (h!==height) return;
     const remaining=surface.scrollHeight-y-h;
     if (remaining<=2 && y>2 && !end) {
       end=true;
