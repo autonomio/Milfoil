@@ -10,6 +10,7 @@ from . import __version__, agent
 from .experiments import _checked
 from .inquiry import Answer, Calculation, Design, Layout, _reference, _request, validate_answer
 from .manifest import Manifest, Record, canonical, digest, require_json
+from .public_data import MAX_SOURCES, Source
 
 VERSION = "milfoil/inquiry-file/v1"
 
@@ -36,6 +37,7 @@ class _Turn(Record):
     at: float
     previous: str | None
     checks: list[_Check] = Field(max_length=12)
+    sources: list[Source] = Field(default_factory=list, max_length=MAX_SOURCES)
     inspected: dict | None = None
     answer: Answer | None
     id: str | None = None
