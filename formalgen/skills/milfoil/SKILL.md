@@ -27,6 +27,8 @@ Read `GET http://127.0.0.1:8766/api/v1/inquiry` for the agent, thread, library, 
 
 On a Portal-hosted desk use the same paths in the authenticated member session. The member chooses their own provider and preferences through `/api/v1/settings`. Never request their tokens in a research turn. Local and hosted desks are separate.
 
+On a hosted desk with sharing enabled, read `GET /api/v1/shares` for the member directory and snapshots. Only share when the researcher requests it and identifies a recipient. Match their handle to the exact numeric member ID. POST `action: "share"`, `revision`, `thread` and `recipient` to that endpoint. This includes the whole saved history and files. Read an incoming snapshot with `GET /api/v1/shares/ID`. To continue a copy, POST `action: "fork"`, `id`, your current inquiry `revision` and the one-based `turn` to include. To revoke access to an outgoing snapshot, POST `action: "revoke"` and `id`. Copies already made remain independent.
+
 ## Individual checks
 
 For standalone calculations, `milfoil agent` needs no model credentials or chat history. Start with the quantity, units, admissible inputs and what would disprove the claim. Check `milfoil agent --schema`. Send one JSON object per call on stdin. Discover IDs with

@@ -550,8 +550,10 @@ class Inquiry:
             self._stored = body
         self.book, self.layout, self.revision = book, layout, token_hex(12)
 
-    def _copy(self, source, kind, layout, *, file_id=None):
+    def _copy(self, source, kind, layout, *, file_id=None, shared_by=None):
         origin = dict(kind=kind, thread=source["id"], turn=len(source["turns"]), file_id=file_id)
+        if shared_by:
+            origin["shared_by"] = shared_by
         book = source | dict(id=token_hex(12), origin=origin)
         if book["id"] in (self.book["id"], source["id"]):
             raise ValueError("Could not allocate a new inquiry ID. Try again.")
@@ -559,6 +561,19 @@ class Inquiry:
             book.update(phase="interrupted", error="This turn was in progress when saved. Retry to continue.")
         self._commit(book, Layout.model_validate(layout).check(book["turns"]))
         return self.state()
+
+    def fork_shared(self, source, turn, sender, file_id):
+        """Continue an authorized snapshot without importing it into the library first."""
+        with self.lock:
+            if self.book["phase"] in ("thinking", "checking", "waiting"):
+                raise ValueError("Wait for your current turn to finish.")
+            if type(turn) is not int or not 1 <= turn <= len(source["turns"]):
+                raise ValueError("Choose a completed turn to fork.")
+            turns = source["turns"][:turn]
+            design = source["design"] if turn == len(source["turns"]) else turns[-1]["design"]
+            branch = source | dict(turns=turns, design=design, phase="ready", error="")
+            layout = self.layout | dict(page="current", focus=None, left=False, right=False, inspect={})
+            return self._copy(branch, "fork", layout, file_id=file_id, shared_by=sender)
 
     def import_file(self, document, revision):
         from .portable import unpack

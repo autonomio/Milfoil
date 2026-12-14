@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from milfoil.hosted import HOST, PortalServer
 from milfoil.inquiry import Reply
-from milfoil.workbench import API, INQUIRY
+from milfoil.workbench import API, INQUIRY, SHARES
 from test_inquiry import answer, wait_for_answer
 
 SETTINGS = API + "/settings"
@@ -55,7 +55,7 @@ class HostedTests(unittest.TestCase):
         self.call(Host="other.autonom.io", status=403)
         self.call(Origin="https://other.autonom.io", status=403)
         self.call(body={}, status=403, **{"Sec-Fetch-Site": "cross-site"})
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual([p for p in self.home.iterdir() if p.is_dir()], [])
         self.assertTrue(self.call(INQUIRY + "/catalog")["hosted"])
 
     def test_accounts_preferences_and_threads_are_private_and_durable(self):
@@ -100,3 +100,100 @@ class HostedTests(unittest.TestCase):
         self.providers.key.side_effect = ValueError(secret)
         error = self.call(body=dict(action="key", provider="codex", revision=result["revision"], value=secret), status=400)
         self.assertNotIn(secret, json.dumps(error))
+
+    def directory(self):
+        path = self.home / "members.json"
+        path.write_text(json.dumps({"123": "alice", "789": "bob", "456": "eve"}))
+        return path
+
+    def turn(self, text, user="123"):
+        state = self.call(INQUIRY, user=user)
+        self.call(INQUIRY, dict(action="turn", revision=state["revision"], text=text), user=user)
+        self.assertEqual(wait_for_answer(self.server.users[user].inquiry)["phase"], "ready")
+        return self.call(INQUIRY, user=user)
+
+    def test_share_is_explicit_recipient_only_and_forks_are_independent(self):
+        from milfoil.portable import unpack
+        self.directory()
+        self.assertTrue(self.call(INQUIRY + "/catalog")["sharing"])
+        self.assertEqual(self.call(SHARES)["members"], [{"id": "789", "login": "bob"}, {"id": "456", "login": "eve"}])
+        self.call(body=dict(action="save", revision=self.call()["revision"], changes={"instructions": "private text"}))
+        with_files = answer()
+        with_files["answer"]["files"] = [dict(path="demo.py", content="print(42)")]
+        self.providers.turn.return_value = Reply.model_validate(with_files)
+        self.turn("A question")
+        second = self.turn("Second turn")
+        self.assertFalse(self.call(SHARES, user="789")["received"])
+        body = dict(action="share", revision=second["revision"], recipient="789", thread=second["thread"]["id"])
+        result = self.call(SHARES, body)
+        self.assertEqual(result, self.call(SHARES, body))
+        self.assertEqual(self.call(INQUIRY), second)
+        item, = result["sent"]
+        self.assertEqual(item["turns"], 2)
+        key = item["id"]
+        self.assertEqual(self.call(SHARES, user="789")["received"], [item])
+        self.assertEqual(self.call(SHARES, user="456")["received"], [])
+        endpoint = SHARES + "/" + key
+        for other in ("456", "123", "999"):
+            self.call(endpoint, user=other, status=404)
+        self.call(SHARES, dict(action="revoke", id=key), user="789", status=404)
+        source = self.turn("This stays private")
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()
+        self.providers.turn.reset_mock()
+        preview = self.call(endpoint, user="789")
+        self.assertEqual(preview["thread"], second["thread"])
+        self.assertNotIn("private text", json.dumps(preview))
+        self.assertNotIn("This stays private", json.dumps(preview))
+        target = self.call(INQUIRY, user="789")
+        self.assertFalse(target["library"])
+        fork = dict(action="fork", revision=target["revision"], id=key, turn=1)
+        self.call(SHARES, fork | {"revision": self.call(INQUIRY, user="456")["revision"]}, user="456", status=404)
+        for turn in (0, 3, 1.5, True):
+            self.call(SHARES, fork | {"turn": turn}, user="789", status=400)
+        child = self.call(SHARES, fork, user="789")
+        self.call(SHARES, fork, user="789", status=409)
+        self.assertEqual(child["thread"]["turns"], second["thread"]["turns"][:1])
+        self.assertEqual(child["thread"]["origin"]["shared_by"], "alice")
+        self.assertEqual(child["thread"]["origin"]["turn"], 1)
+        self.assertNotEqual(child["thread"]["id"], second["thread"]["id"])
+        self.assertEqual(child["thread"]["turns"][0]["answer"]["files"][0]["path"], "demo.py")
+        self.assertEqual(unpack(self.call(INQUIRY + "/file", user="789"))[0], child["thread"])
+        self.providers.turn.assert_not_called()
+        self.call(SHARES, dict(action="revoke",id=key))
+        self.call(endpoint, user="789", status=404)
+        self.assertEqual(self.call(SHARES, user="789")["received"], [])
+        self.call(SHARES, fork | {"revision": child["revision"]}, user="789", status=404)
+        private = self.turn("My own continuation", user="789")
+        self.assertEqual(len(private["thread"]["turns"]), 2)
+        self.assertEqual(self.call(INQUIRY)["thread"], source["thread"])
+        self.assertNotIn("My own continuation", json.dumps(self.call(INQUIRY)))
+        self.assertEqual(len(self.call(INQUIRY,user="789")["library"]),1)
+
+    def test_sharing_requires_the_configured_member_and_exact_active_thread(self):
+        self.assertFalse(self.call(INQUIRY + "/catalog")["sharing"])
+        self.call(SHARES, status=404)
+        path = self.directory()
+        empty = self.call(INQUIRY)
+        def share(state):
+            return dict(action="share", revision=state["revision"], recipient="789",thread=state["thread"]["id"])
+        self.call(SHARES, share(empty),status=400)
+        state = self.turn("Private session")
+        self.call(SHARES, share(empty),status=409)
+        self.call(SHARES, share(state) | {"thread":"unknown"},status=409)
+        for uid in ("123","999","bob",789,None):
+            self.call(SHARES, share(state) | {"recipient":uid},status=404)
+        self.call(SHARES, share(state) | {"sender":"456"},status=400)
+        self.assertFalse(self.call(SHARES)["sent"])
+        finished = self.call(INQUIRY,dict(action="finish",revision=state["revision"]))
+        item, = self.call(SHARES,share(finished))["sent"]
+        path.write_text('{"123":"alice","999":"bob"}')
+        self.call(SHARES + "/" + item["id"],user="789",status=404)
+        self.call(SHARES + "/" + item["id"],user="999",status=404)
+        self.assertFalse(self.call(SHARES,user="999")["received"])
+        self.directory()
+        fork = dict(action="fork",revision=self.call(INQUIRY,user="789")["revision"],id=item["id"],turn=1)
+        child = self.call(SHARES,fork,user="789")
+        self.assertEqual(child["thread"]["phase"],"ready")
+        self.assertEqual(self.call(INQUIRY)["thread"]["phase"],"finished")

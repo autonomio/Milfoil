@@ -16,6 +16,24 @@ For a hosted client, use the same authenticated session on all API calls. Read `
 
 The hosted entry point, `python -m milfoil.hosted`, trusts the Portal edge on a dedicated internal network. Never publish its port directly. Terminate TLS at the edge, authenticate every request, discard client identity headers and set `X-Portal-User-ID` from Portal’s verified GitHub ID. Mount a writable private volume at `/data` for UID 10001.
 
+## Share a thread
+
+On a hosted desk, open a thread and choose **Share**. Select the recipient by GitHub name and confirm **Share privately**. This sends a read-only snapshot of the whole thread, including every completed turn, setup, check, figure and file. Selecting an earlier turn on the canvas does not shorten the snapshot. Other threads, account connections, private settings and future turns stay in your workspace.
+
+In **Inquiries → Shared with me**, the recipient can preview a turn and choose **Fork and continue**. The new thread includes the history through that turn and identifies the sender and branch point. The recipient answers with their own model. Use **Share → Revoke** to remove access to a snapshot. Existing copies remain independent. Sharing again after more turns creates another snapshot.
+
+For agents, use the same signed-in Portal session. Read `GET /api/v1/shares` for `me`, eligible `members`, `received` and `sent`. Use the numeric GitHub ID strings returned by this endpoint. Send JSON to `POST /api/v1/shares` with the fields below.
+
+| Action | Required fields in addition to `action` |
+| --- | --- |
+| `share` | `revision` of the active inquiry, its `thread` ID and the intended `recipient` ID |
+| `fork` | Recipient’s current inquiry `revision`, snapshot `id` and one-based `turn` to include |
+| `revoke` | Sender’s snapshot `id` |
+
+Only the recipient can read `GET /api/v1/shares/ID`. Fork returns the recipient’s updated inquiry. Share and revoke return the private sharing list. A stale revision returns 409. An unavailable share returns 404.
+
+To enable the sharing directory, provision `/data/members.json` privately with the verified mapping of Portal GitHub IDs to login names, for example `{"123":"alice","456":"bob"}`. Keep it aligned with Portal membership. The service reads it on each sharing request. Portal authentication is always required. The local workbench has no sharing endpoints.
+
 ## Storage and Codex
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
