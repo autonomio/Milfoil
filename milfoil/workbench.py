@@ -368,6 +368,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error": "Could not read the shared inquiry."}, 500)
         if self.path == API + "/settings" and getattr(self.workspace, "hosted", False):
             return self.send(self.workspace.settings())
+        if self.path == INQUIRY + "/progress":
+            return self.send(self.workspace.inquiry.progress())
+        if self.path == INQUIRY + "/events" and getattr(self.workspace, "hosted", False):
+            return self.send(dict(events=self.workspace.inquiry.events.read()))
         if self.path == INQUIRY + "/export":
             return self.send(self.workspace.inquiry.state()["thread"])
         if self.path == INQUIRY + "/repository":

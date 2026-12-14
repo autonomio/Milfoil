@@ -13,7 +13,7 @@ from pydantic import Field
 from .inquiry import Inquiry
 from .manifest import Record, canonical
 from .providers import Providers
-from .research_models import ASTRA, FABLE, MODELS
+from .research_models import ASTRA, FABLE, MODELS, label, model_args
 from .sharing import Shares, members
 from .workbench import Conflict, Handler, Workbench
 
@@ -22,6 +22,7 @@ HOST = "milfoil.autonom.io"
 
 class Preferences(Record):
     provider: Literal["codex", "claude"] = "codex"
+    effort: Literal["low", "medium", "high", "xhigh", "max", "ultra"] = "ultra"
     model: str = Field(default=ASTRA, pattern=r"^([a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(\[1m\])?)?$")
     language: str = Field(default="", max_length=80)
     instructions: str = Field(default="", max_length=4000)
@@ -46,21 +47,28 @@ class Workspace:
             old = self.prefs.model.lower().removeprefix("claude-")
             fable = old == "fable" or old.startswith(("fable-", "fable["))
             self.prefs.model = FABLE if FABLE in choices and fable else next(iter(choices))
+        if "effort" not in self.prefs.model_fields_set:
+            self.prefs.effort = choices[self.prefs.model]["effort"]
+        model_args(self.prefs.provider, self.prefs.model, self.prefs.effort)
         self.revision = token_hex(12)
-        self.inquiry = Inquiry(path / "desk.sqlite", responder=self)
+        self.inquiry = Inquiry(path / "desk.sqlite", responder=self, monitored=True)
         self.inquiry.agent_label = self.label
         self.inquiry.layout["theme"] = self.prefs.theme
         self.workbench = Workbench()
 
     @property
     def label(self):
-        return MODELS[self.prefs.provider][self.prefs.model]["label"]
+        return label(MODELS[self.prefs.provider][self.prefs.model]["name"], self.prefs.effort)
+
+    def selection(self):
+        return self.prefs.model_dump(include={"provider", "model", "effort"})
 
     def __call__(self, context):
         prefs = self.prefs
         context = context | {"researcher_preferences": dict(language=prefs.language,
                                                             instructions=prefs.instructions)}
-        return self.providers.turn(prefs.provider, prefs.model, context)
+        return self.providers.turn(prefs.provider, prefs.model, context, effort=prefs.effort,
+                                   activity=self.inquiry.activity)
 
     def settings(self):
         with self.inquiry.lock:
@@ -69,7 +77,7 @@ class Workspace:
             return dict(revision=self.revision, user=label + " · " + self.user,
                         models={k: list(v) for k, v in MODELS.items()},
                         model_options={k: v for choices in MODELS.values() for k, v in choices.items()},
-                        effort=MODELS[self.prefs.provider][self.prefs.model]["effort"],
+                        agent=self.label,
                         login=self.providers.login(), accounts=self.providers.accounts(),
                         api_keys=True, repository=self.inquiry.repository(), **self.prefs.model_dump())
 
@@ -89,6 +97,9 @@ class Workspace:
                     prefs.model = next(iter(choices))
                 if prefs.model not in choices:
                     raise ValueError("Choose a supported model for this provider.")
+                if prefs.model != self.prefs.model and "effort" not in changes:
+                    prefs.effort = choices[prefs.model]["effort"]
+                model_args(prefs.provider, prefs.model, prefs.effort)
                 if (self.inquiry.book["phase"] in ("thinking", "checking")
                         and (changes.keys() - {"theme", "motion"})):
                     raise Conflict("Wait for the current response to finish.")

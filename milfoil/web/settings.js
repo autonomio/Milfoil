@@ -72,7 +72,7 @@ export function mountSettings(initial, apply) {
   const note = add(foot,"p","muted");
   note.role = "status";
   const reset = button(foot,"Discard",() => { edits = {}; note.textContent = ""; render(); });
-  const save = button(foot,"Save",() => post("save",{changes:edits}),"primary");
+  const save = button(foot,"Save",() => post("save",{changes:edits.model ? {...edits,effort:value("effort")} : edits}),"primary");
   for (const key of sections) {
     const node = button(tabs,key[0].toUpperCase()+key.slice(1),() => switchTab(key));
     node.id = "settings-"+key;
@@ -182,7 +182,7 @@ export function mountSettings(initial, apply) {
   function accounts() {
     const ready = state.accounts[state.provider].connected;
     const connected = Object.values(state.accounts).some(a => a.connected);
-    add(pane,"p","muted",ready ? "Your next turn will use "+state.model_options[state.model].label+"."
+    add(pane,"p","muted",ready ? "Your next turn will use "+state.agent+"."
       : connected ? "Choose a connected account in Models before your next turn."
         : "Connect your OpenAI or Anthropic account to start an inquiry.");
     for (const [provider,name] of Object.entries(providers)) {
@@ -259,7 +259,11 @@ export function mountSettings(initial, apply) {
   }
   function chooseProvider(provider) {
     edit("provider",provider);
-    edit("model",provider === state.provider ? state.model : state.models[provider][0]);
+    chooseModel(provider === state.provider ? state.model : state.models[provider][0]);
+  }
+  function chooseModel(model) {
+    edit("model",model);
+    edit("effort",model === state.model ? state.effort : state.model_options[model].effort);
   }
   function models() {
     add(pane,"p","muted","Model changes take effect on your next turn.");
@@ -269,7 +273,18 @@ export function mountSettings(initial, apply) {
       pane.querySelector("select").focus();
     });
     const provider = value("provider"), ids = state.models[provider];
-    select("model","Model and reasoning effort",ids.map(id => [id,state.model_options[id].label]));
+    select("model","Model",ids.map(id => [id,state.model_options[id].name]),model => {
+      chooseModel(model);
+      render();
+      pane.querySelector('[name="model"]').focus();
+    });
+    const option = state.model_options[value("model")];
+    select("effort","Reasoning effort",option.efforts.map(id => {
+      const name = id === "xhigh" ? "Extra high" : id[0].toUpperCase()+id.slice(1);
+      return [id,name+(id === option.effort ? " (default)" : "")];
+    }));
+    add(pane,"p","muted","Lower effort usually answers faster and uses less of your allowance."+
+      (provider === "codex" ? " Ultra allows parallel agents." : ""));
     if (!state.accounts[provider].connected) {
       button(pane,"Connect "+providers[provider],() => {
         switchTab("accounts");
@@ -313,7 +328,7 @@ export function mountSettings(initial, apply) {
       message("Your portal account has changed. Reload Milfoil to continue.");
       return false;
     }
-    const relevant = {accounts:["accounts","login","api_keys","provider","model"], models:["models","provider","model","accounts"],
+    const relevant = {accounts:["accounts","login","api_keys","provider","model","effort"], models:["models","provider","model","effort","accounts"],
       research:["language","instructions"], appearance:["theme","motion"]};
     const changed = relevant[tab].some(key => JSON.stringify(state[key]) !== JSON.stringify(next[key]));
     if (pending() && next.login?.status !== "pending") message("");

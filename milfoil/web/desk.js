@@ -121,6 +121,17 @@ async function read() {
       }
       first=true;
     }
+    if (state?.progress) {
+      const progress=await request(api+"/progress");
+      if (progress.ok) {
+        const next=await progress.json();
+        if (writing || state.revision!==before) return;
+        if (next.revision===before && next.progress) {
+          showProgress(next.progress);
+          return;
+        }
+      }
+    }
     const res=await request(api,{headers:before ? {"If-None-Match":'"'+before+'"'} : {}});
     if (res.status===304) return;
     if (!res.ok) throw new Error("Cannot open the inquiry");
@@ -175,6 +186,7 @@ $("close-left").onclick=()=>view({left:false});
 $("close-right").onclick=()=>view({right:false});
 $("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
 $("retry").onclick=()=>send("retry");
+$("cancel-turn").onclick=()=>send("cancel");
 $("retry-sync").onclick=()=>send("sync");
 const lensTip=add(document.body,"div","lens-tip");
 lensTip.role="tooltip";
@@ -772,6 +784,25 @@ async function refreshRepository() {
   }
 }
 
+const stages={
+  turn:"Starting",retry:"Retrying",connecting:"Checking connection",starting:"Starting the model",
+  verified:"Model confirmed",working:"Working",reasoning:"Reasoning",searching:"Searching the web",
+  fetching:"Reading sources",checking:"Running checks",writing:"Writing the answer",
+  received:"Receiving the answer",validating:"Checking the answer",reply_rejected:"Correcting the answer",
+  provider_warning:"Provider reported an issue",cancelling:"Cancelling"
+};
+function showProgress(progress) {
+  $("running").hidden=!progress;
+  if (!progress) return;
+  const {status,elapsed,idle,cancelling}=progress;
+  const stage=cancelling?"Cancelling":stages[status]||"Working";
+  $("stage").textContent=stage;
+  $("elapsed").textContent=Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0")+
+    (idle>=15&&!cancelling?" · Last activity "+idle+"s ago":"");
+  $("cancel-turn").disabled=cancelling;
+  $("phase").textContent=stage;
+}
+
 function render(next) {
   const old=state;
   state=next;
@@ -804,6 +835,7 @@ function render(next) {
   $("meta").hidden=!l.status;
   $("agent").textContent=next.agent;
   $("phase").textContent=phaseText[phase];
+  showProgress(next.progress);
   repositoryStatus(next.repository);
   $("summary").textContent=[plural(book.design.lenses.length,"lens"), plural(book.design.solvers.length,"solver")].join(" · ");
   $("turns").textContent=plural(turns.length,"turn");

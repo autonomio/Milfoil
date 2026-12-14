@@ -17,6 +17,7 @@ from formalgen.codex_client import read_reply, run_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES
 from . import agent
+from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Record, canonical, digest, template, unique
 from .public_data import MAX_SOURCES, fetch
@@ -502,7 +503,7 @@ class Layout(Record):
 
 class Action(Record):
     revision: str
-    action: Literal["turn", "configure", "view", "new", "open", "fork", "finish", "resume", "retry", "respond"]
+    action: Literal["turn", "configure", "view", "new", "open", "fork", "finish", "resume", "retry", "respond", "cancel"]
     text: str = Field(default="", max_length=16000)
     choice: int | None = None
     design: Design | None = None
@@ -540,13 +541,15 @@ def _reference(turn, selection):
 
 class Inquiry:
     """One current inquiry per desk. Completed turns are immutable and digest-linked."""
-    def __init__(self, path=":memory:", responder=None):
+    def __init__(self, path=":memory:", responder=None, *, monitored=False):
         self.lock = RLock()
         self.responder = responder
         self.agent_label = MODELS["codex"][ASTRA]["label"] if responder is codex_turn else (
             "Codex" if responder else "Attached agent")
         self.mirror = None
         self.db = sqlite3.connect(path, check_same_thread=False)
+        self.events = EventLog(self.db, self.lock) if monitored else None
+        self.activity = None
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
         row = self.db.execute("SELECT body FROM inquiries ORDER BY updated DESC LIMIT 1").fetchone()
         self.book = self._restore(row) if row else blank()
@@ -578,9 +581,13 @@ class Inquiry:
             if self.mirror:
                 return self.mirror.status(self.book["id"] if self.book["turns"] else None)
 
+    def progress(self):
+        with self.lock:
+            return dict(revision=self.revision, progress=self.activity.snapshot() if self.activity else None)
+
     def state(self):
         with self.lock:
-            return dict(version="milfoil/inquiry/v1", revision=self.revision, layout=self.layout,
+            return dict(version="milfoil/inquiry/v1", **self.progress(), layout=self.layout,
                         agent=self.agent_label, thread=self.book,
                         library=list(self._library()), repository=self.repository())
 
@@ -664,6 +671,9 @@ class Inquiry:
             opened = None
             if action == "view":
                 pass
+            elif action == "cancel" and self.activity:
+                self.activity.cancel()
+                return self.state()
             elif book["phase"] in ("thinking", "checking", "waiting"):
                 if action != "respond" or self.responder or not event.reply:
                     raise ValueError("Wait for the current turn to finish")
@@ -723,10 +733,15 @@ class Inquiry:
                 raise ValueError("That action does not apply to the current inquiry")
             self._commit(book, Layout.model_validate(layout).check(book["turns"]), opened=opened)
             if launch and self.responder:
+                if self.events:
+                    self.activity = Activity(self.events, book, self.responder.selection(), action)
                 Thread(target=self._advance, daemon=True).start()
             return self.state()
 
     def _respond(self, reply):
+        activity = self.activity
+        if activity:
+            activity.check()
         turns = self.book["turns"]
         turn = turns[-1].copy()
         if isinstance(reply, _Read):
@@ -734,7 +749,12 @@ class Inquiry:
             if (reply.answer or reply.checks or turn["checks"]
                     or len(sources) + len(reply.fetch) > MAX_SOURCES):
                 raise ValueError("Request up to four public URLs in total before checks or an answer")
-            turn["sources"] = sources + fetch(reply.fetch)
+            if activity:
+                activity.report("fetching", count=len(reply.fetch))
+            fetched = fetch(reply.fetch)
+            if activity:
+                activity.report("fetched", failed=sum(bool(s["error"]) for s in fetched))
+            turn["sources"] = sources + fetched
             phase = "thinking"
         elif reply.checks:
             if reply.answer is not None or turn["checks"] or len(reply.checks) > 12:
@@ -746,8 +766,18 @@ class Inquiry:
                 # the canvas responsive while the local engine runs the batch.
                 with self.lock:
                     self._commit(self.book | dict(phase=phase), self.layout)
-            turn["checks"] = [_calculate(c, request) for c, request in zip(reply.checks, requests)]
+            turn["checks"] = []
+            for c, request in zip(reply.checks, requests):
+                if activity:
+                    activity.check()
+                    activity.report("checking", index=len(turn["checks"]) + 1, count=len(requests))
+                result = _calculate(c, request)
+                turn["checks"].append(result)
+                if activity and not result["response"].get("ok"):
+                    activity.report("check_failed", index=len(turn["checks"]), reason=result["response"]["error"])
         elif reply.answer:
+            if activity:
+                activity.report("validating")
             turn["answer"] = validate_answer(reply.answer, turn["checks"])
             complete_visual(turn["answer"])
             turn["id"] = digest(turn)
@@ -755,15 +785,23 @@ class Inquiry:
         else:
             raise ValueError("Supply checks or an answer")
         with self.lock:
+            if activity:
+                activity.check()
             self._commit(self.book | dict(turns=[*turns[:-1], turn], phase=phase), self.layout)
+            if activity and phase == "ready":
+                activity.report("ready")
+                self.activity = None
             return self.state()
 
     def _advance(self):
         from .workbench import Conflict
 
+        activity = self.activity
         try:
             correction = None
             while True:
+                if activity:
+                    activity.check()
                 context = context_for(self.book)
                 if correction:
                     context["correction"] = correction
@@ -771,11 +809,15 @@ class Inquiry:
                     if self._respond(self.responder(context))["thread"]["phase"] == "ready":
                         return
                 except ValueError as error:
+                    if activity:
+                        activity.report("reply_rejected", error=type(error).__name__, retry=not correction)
                     if correction:
                         raise
                     correction = f"Your previous reply was rejected. Correct this issue: {str(error)[:400]}"
         except Exception as error:
             with self.lock:
+                if activity and activity.stopping.is_set():
+                    error = Cancelled()
                 interrupted = self.book | dict(phase="interrupted", error=str(error)[:400])
                 try:
                     self._commit(interrupted, self.layout)
@@ -783,3 +825,9 @@ class Inquiry:
                     # Preserve the last confirmed save and leave the UI usable.
                     self.book = interrupted | dict(error=f"Could not save this reply. {failure}"[:400])
                     self.revision = token_hex(12)
+                    if activity:
+                        activity.report("save_failed", error=type(failure).__name__)
+                if activity:
+                    activity.report("cancelled" if isinstance(error, Cancelled) else "interrupted",
+                                    error=type(error).__name__)
+                    self.activity = None
