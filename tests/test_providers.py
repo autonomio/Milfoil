@@ -2,6 +2,8 @@
 
 import json
 import os
+import sqlite3
+from threading import RLock, Timer
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,6 +11,7 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
+from milfoil.activity import Activity, Cancelled, EventLog
 from milfoil.providers import Providers, _challenge
 
 DEVICE = "https://auth.openai.com/codex/device"
@@ -59,19 +62,43 @@ elif args == ["login", "--with-api-key"]:
 else:
     def option(key):
         return args[args.index(key)+1]
-    prompt = sys.stdin.read()
+    if name == "claude":
+        assert option("--input-format") == option("--output-format") == "stream-json"
+        assert "--include-partial-messages" in args
+        assert json.loads(option("--settings")) == dict(switchModelsOnFlag=False, availableModels=[option("--model")])
+        assert json.loads(input())["request"]["subtype"] == "initialize"
+        assert json.loads(input())["request"]["subtype"] == "get_settings"
+        applied = dict(model=option("--model"), effort="low" if (root/"cap").exists() else option("--effort"))
+        print(json.dumps(dict(type="control_response",response=dict(
+            request_id="settings",response=dict(applied=applied)))),flush=True)
+        prompt = json.loads(input())["message"]["content"]
+    else:
+        prompt = sys.stdin.read()
     assert "synthetic input" in prompt and "answer.visual" in prompt
     model = option("--model")
     assert args.count("--model") == 1
-    expected = json.loads(prompt.splitlines()[-1]).get("expected_model")
+    ctx = json.loads(prompt.splitlines()[-1])
+    expected = ctx.get("expected_model")
     assert not expected or model == expected
     if name == "codex":
-        effort = {"gpt-6.3-astra": "ultra", "gpt-6.2-sol": "max"}[model]
+        effort = ctx.get("effort", {"gpt-6.3-astra": "ultra", "gpt-6.2-sol": "max"}[model])
         assert [v for v in args if v.startswith("model_reasoning_effort=")] == [f'model_reasoning_effort="{effort}"']
         assert args[args.index(f'model_reasoning_effort="{effort}"') - 1] == "-c"
     else:
         assert model in ("claude-opus-5-5", "claude-fable-5-2")
-        assert args.count("--effort") == 1 and option("--effort") == "max"
+        assert args.count("--effort") == 1 and option("--effort") == ctx.get("effort","max")
+    if ctx.get("mode") == "offline":
+        print("TimeoutError: Secret", file=sys.stderr)
+        sys.exit(1)
+    if ctx.get("mode") == "quota":
+        print(json.dumps(dict(type="result", is_error=True, api_error_status=429, result="Secret")))
+        sys.exit(1)
+    if ctx.get("mode") == "active":
+        for i in range(7):
+            event = dict(type="item.updated",item=dict(type="reasoning")) if name == "codex" else dict(
+                type="stream_event",event=dict(type="content_block_delta",delta=dict(thinking="Secret")))
+            print(json.dumps(event), flush=True)
+            time.sleep(.08)
     if "fail" in prompt.splitlines()[-1]:
         print("Secret", file=sys.stderr)
         sys.exit(1)
@@ -107,7 +134,7 @@ else:
             assert os.environ["ANTHROPIC_API_KEY"] == ANTHROPIC
         else:
             assert "--safe-mode" in args and "ANTHROPIC_API_KEY" not in os.environ
-        print(json.dumps(dict(structured_output=reply, result="Secret")))
+        print(json.dumps(dict(type="result", structured_output=reply, result="Secret")))
     assert "answer" in schema["required"]
     assert "journal" in schema["$defs"]["_Canvas"]["required"]
     choices = schema["$defs"]["_Canvas"]["properties"]["choices"]
@@ -246,3 +273,40 @@ class ProviderTests(unittest.TestCase):
                 self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input", mode=mode))
             self.assertNotIn("Secret", str(failure.exception))
         self.assertTrue(self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input")).answer)
+
+    def test_idle_deadline_moves_with_activity_and_effort_is_explicit(self):
+        self.p.key("codex", OPENAI)
+        self.p.key("claude", ANTHROPIC)
+        for provider, model in (("codex", "gpt-6.3-astra"), ("claude", "claude-opus-5-5")):
+            ctx = dict(input="synthetic input", effort="medium", mode="active")
+            with patch("milfoil.providers._TURN_SECONDS", .4):
+                self.assertTrue(self.p.turn(provider, model, ctx, effort="medium").answer)
+        (self.p.home / "claude" / "cap").touch()
+        with self.assertRaisesRegex(RuntimeError, "could not honor"):
+            self.p.turn("claude", "claude-opus-5-5", ctx, effort="medium")
+
+    def test_provider_errors_are_classified_and_cancel_stops_a_silent_process(self):
+        self.p.key("claude", ANTHROPIC)
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.addCleanup(db.close)
+        log = EventLog(db, RLock())
+        activity = Activity(log, dict(id="test",turns=[{}]), {}, "turn")
+        def run(mode):
+            self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input",mode=mode), activity=activity)
+        with self.assertRaisesRegex(RuntimeError, "usage limit"):
+            run("quota")
+        event = log.read()[-1]
+        self.assertEqual((event["reason"],event["http_status"],event["exit_code"]), ("quota",429,1))
+        with self.assertRaisesRegex(RuntimeError, "connection"):
+            run("offline")
+        self.assertEqual(log.read()[-1]["reason"], "connection")
+        self.assertNotIn("Secret",json.dumps(log.read()))
+        self.assertNotIn("synthetic input",json.dumps(log.read()))
+        start = monotonic()
+        timer = Timer(.3,activity.cancel)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with self.assertRaises(Cancelled):
+            run("timeout")
+        self.assertLess(monotonic()-start, 4)
+        self.assertFalse(self.p._active)

@@ -4,7 +4,7 @@ from http.client import HTTPConnection
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -88,14 +88,14 @@ class HostedTests(unittest.TestCase):
         self.assertEqual(self.call(INQUIRY)["thread"], book)
         self.assertFalse(self.call(INQUIRY, user="789")["library"])
 
-    def test_model_choices_and_effort_are_fixed_by_the_server(self):
+    def test_model_defaults_and_supported_efforts(self):
         state = self.call()
         self.assertEqual(state["models"], {"codex": ["gpt-6.3-astra", "gpt-6.2-sol"],
                                            "claude": ["claude-opus-5-5", "claude-fable-5-2"]})
         self.assertEqual((state["model"], state["effort"]), ("gpt-6.3-astra", "ultra"))
         for changes in (dict(model=""), dict(model="gpt-6-luna"), dict(model="claude-opus-5-5"),
                         dict(provider="claude", model="sonnet"), dict(provider="claude", model="haiku"),
-                        dict(model="other"), dict(effort="low")):
+                        dict(model="other"), dict(effort="unknown"), dict(provider="claude",effort="ultra")):
             self.call(body=dict(action="save", revision=state["revision"], changes=changes), status=400)
         self.assertEqual(self.call(), state)
         for changes, expected in ((dict(model="gpt-6.2-sol"), "gpt-6.2-sol"),
@@ -106,6 +106,16 @@ class HostedTests(unittest.TestCase):
             self.assertEqual(state["model"], expected)
             self.assertEqual(state["effort"], "ultra" if expected == "gpt-6.3-astra" else "max")
             self.assertEqual(self.call(INQUIRY)["agent"], state["model_options"][expected]["label"])
+        state = self.call(body=dict(action="save", revision=state["revision"], changes=dict(effort="low")))
+        self.assertEqual(self.call(INQUIRY)["agent"], "GPT-6.3 Astra · Low")
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()
+        self.assertEqual(self.call()["effort"], "low")
+        self.assertEqual(self.call(user="789")["effort"], "ultra")
+        self.call(INQUIRY, dict(action="turn", revision=self.call(INQUIRY)["revision"], text="Test"))
+        wait_for_answer(self.server.users["123"].inquiry)
+        self.assertEqual(self.providers.turn.call_args.kwargs["effort"], "low")
 
     def test_old_settings_keep_the_provider_and_other_preferences(self):
         for i, (provider, old, selected) in enumerate((
@@ -123,6 +133,46 @@ class HostedTests(unittest.TestCase):
             self.assertEqual((result["provider"], result["model"]), (provider, selected))
             self.assertEqual((result["language"], result["theme"]), ("French", "light"))
             self.assertEqual(settings.read_text(), original)
+
+    def test_cancel_discards_a_late_answer_and_keeps_private_events_across_restart(self):
+        started = Event()
+        def delayed(*args, activity, **kwargs):
+            activity.report("reasoning")
+            started.set()
+            activity.stopping.wait(5)
+            return Reply.model_validate(answer())
+
+        self.providers.turn.side_effect = delayed
+        url = INQUIRY + "/events"
+        state = self.call(INQUIRY, dict(action="turn", revision=self.call(INQUIRY)["revision"],
+                                        text="Private test question"))
+        desk = self.server.users["123"].inquiry
+        self.assertTrue(started.wait(3))
+        live = self.call(INQUIRY + "/progress")
+        self.assertEqual(live["progress"]["status"], "reasoning")
+        self.assertEqual(live["revision"], state["revision"])
+        self.call(INQUIRY, dict(action="cancel", revision="old"), status=409)
+        self.call(INQUIRY, dict(action="cancel", revision=live["revision"]))
+        stopped = wait_for_answer(desk)
+        self.assertEqual(stopped["phase"], "interrupted")
+        self.assertIsNone(stopped["turns"][-1]["answer"])
+        self.assertIsNone(self.call(INQUIRY + "/progress")["progress"])
+        self.providers.turn.side_effect = None
+        self.call(INQUIRY, dict(action="retry", revision=self.call(INQUIRY)["revision"]))
+        self.assertEqual(wait_for_answer(desk)["phase"], "ready")
+        entries = self.call(url)["events"]
+        self.assertEqual([e["status"] for e in entries],
+                         ["turn","reasoning","cancelling","cancelled","retry","validating","ready"])
+        self.assertEqual(entries[0]["attempt"], live["progress"]["attempt"])
+        self.assertNotEqual(entries[0]["attempt"], entries[-1]["attempt"])
+        self.assertEqual(entries[0]["effort"], "ultra")
+        self.assertEqual(self.call(url,user="789")["events"], [])
+        self.assertNotIn("Private test question", json.dumps(entries))
+        self.assertNotIn(entries[0]["attempt"], json.dumps(self.call(INQUIRY + "/file")))
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()
+        self.assertEqual(self.call(url)["events"], entries)
 
     def test_credentials_never_become_an_inquiry_or_setting(self):
         secret = "dummy-private-value"

@@ -16,7 +16,8 @@ from urllib.parse import parse_qsl, urlsplit
 from formalgen.codex_client import read_reply
 from .inquiry import INSTRUCTIONS, Reply, _Completion, parse_reply
 from .manifest import canonical
-from .research_models import model_args
+from .research_models import MODELS, model_args
+from .turn_stream import TurnStream
 
 _LOGIN_SECONDS = 600
 _TURN_SECONDS = 300
@@ -99,7 +100,7 @@ class Providers:
         root.mkdir(mode=0o700, exist_ok=True)
         return root
 
-    def _launch(self, provider, args, stdout, *, cwd=None, merge=False, key=False):
+    def _launch(self, provider, args, stdout, *, cwd=None, merge=False, key=False, stderr=subprocess.DEVNULL):
         root = self._root(provider)
         config = root / ("." + provider)
         config.mkdir(mode=0o700, exist_ok=True)
@@ -119,7 +120,7 @@ class Providers:
         try:
             return subprocess.Popen([provider, *args], env=env, cwd=cwd or root,
                                     stdin=subprocess.PIPE, stdout=stdout,
-                                    stderr=subprocess.STDOUT if merge else subprocess.DEVNULL,
+                                    stderr=subprocess.STDOUT if merge else stderr,
                                     bufsize=0, umask=0o077, start_new_session=True)
         except OSError:
             raise RuntimeError("The provider CLI is unavailable.") from None
@@ -303,21 +304,31 @@ class Providers:
             self._login = None
             self._cache.pop(provider, None)
 
-    def turn(self, provider, model, context) -> Reply:
+    def turn(self, provider, model, context, *, effort=None, activity=None) -> Reply:
+        if activity:
+            activity.report("connecting")
+            activity.check()
         with self._lock:
             self._check_idle(provider, answering=True)
-            options = model_args(provider, model)
-            if not self._account(provider)["connected"]:
-                raise RuntimeError("Connect your model in Settings and retry.")
-            self._active.add(provider)
+            options = model_args(provider, model, effort)
+            connected = self._account(provider)["connected"]
+            if connected:
+                self._active.add(provider)
+        if not connected:
+            if activity:
+                activity.report("disconnected")
+            raise RuntimeError("Connect your model in Settings and retry.")
         try:
             with TemporaryDirectory(dir=self._root(provider)) as tmp:
-                return self._answer(provider, options, context, Path(tmp))
+                if activity:
+                    activity.check()
+                stream = TurnStream(model, effort or MODELS[provider][model]["effort"], activity)
+                return self._answer(provider, options, context, Path(tmp), stream)
         finally:
             with self._lock:
                 self._active.remove(provider)
 
-    def _answer(self, provider, options, context, root):
+    def _answer(self, provider, options, context, root, stream):
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
         schema = canonical(_Completion.model_json_schema())
         if provider == "codex":
@@ -327,25 +338,33 @@ class Providers:
                     "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}",
                     "-c", 'web_search="live"', "--json", "--output-schema", str(spec),
                     "--output-last-message", str(output)]
-            rc, _ = self._run(provider, [*args, *options, "-"], prompt, cwd=root, timeout=_TURN_SECONDS)
+            args.extend([*options, "-"])
+            key = False
         else:
             key = self._key.is_file()
             args = ["--print", "--bare" if key else "--safe-mode", "--no-session-persistence",
                     "--disable-slash-commands", "--tools", "WebSearch", "--allowedTools", "WebSearch",
                     "--strict-mcp-config",
                     "--permission-mode", "dontAsk", "--setting-sources", "",
-                    "--json-schema", schema, "--output-format", "json", *options]
-            rc, text = self._run(provider, args, prompt, cwd=root, key=key, timeout=_TURN_SECONDS)
-        failure = "The model could not answer. Check your connection, model access and usage limits."
-        if rc:
-            raise RuntimeError(failure)
+                    "--settings", canonical(dict(switchModelsOnFlag=False, availableModels=[stream.model])),
+                    "--json-schema", schema, "--verbose", "--include-partial-messages",
+                    "--input-format", "stream-json", "--output-format", "stream-json", *options]
+        try:
+            process = self._launch(provider, args, subprocess.PIPE, cwd=root, key=key, stderr=subprocess.PIPE)
+        except RuntimeError:
+            stream.report("launch_failed")
+            raise
+        with process:
+            try:
+                result = stream.read(process, prompt, _TURN_SECONDS, _OUTPUT_LIMIT, claude=provider == "claude")
+            except (TypeError, KeyError, AttributeError, RecursionError):
+                stream.fail("protocol")
+            finally:
+                _stop(process)
         try:
             if provider == "codex":
                 raw = read_reply(output)
             else:
-                result = json.loads(text)
-                if result.get("is_error"):
-                    raise RuntimeError(failure)
                 raw = result.get("structured_output") or json.loads(result["result"])
             return parse_reply(raw, context)
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
