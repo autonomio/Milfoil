@@ -18,6 +18,7 @@ from formalgen.milfoil import BACKENDS
 from . import __version__
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
+from .sharing import Unavailable
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn
@@ -26,10 +27,12 @@ from .manifest import Manifest, Record, VERSION, canonical, digest, read_documen
 API = "/api/v1"
 INQUIRY = API + "/inquiry"
 SYNC = INQUIRY + "/sync"
+SHARES = API + "/shares"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
+          "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
           "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
           "visual-diagrams.js": "text/javascript", "visual-lab.js": "text/javascript",
@@ -330,6 +333,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send({"error": "Access denied"}, 403)
+        if (self.path == SHARES or self.path.startswith(SHARES + "/")) and hasattr(self.workspace, "shares"):
+            shares, user = self.workspace.shares, self.workspace.user
+            try:
+                if self.path == SHARES:
+                    return self.send(shares.listing(user))
+                return self.send(shares.preview(user, self.path[len(SHARES) + 1:]))
+            except Unavailable:
+                return self.send({"error": "This share is unavailable."}, 404)
+            except (ValueError, sqlite3.Error):
+                return self.send({"error": "Could not read the shared inquiry."}, 500)
         if self.path == API + "/settings" and getattr(self.workspace, "hosted", False):
             return self.send(self.workspace.settings())
         if self.path == INQUIRY + "/export":
@@ -366,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == API + "/inquiry/catalog":
             return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"])
                                           for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE,
-                                  visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False)))
+                                  visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
+                                  sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))
         if self.path == API + "/catalog":
             lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
                       for k, v in FAMILIES.items()}
@@ -385,13 +399,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send({"error": "Access denied"}, 403)
         settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
-        if not settings and self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
+        sharing = self.path == SHARES and hasattr(self.workspace, "shares")
+        if not settings and not sharing and self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
         try:
             length = int(self.headers.get("Content-Length", "0"))
             limit = 128 if self.path in FILE_ACTIONS else 16
+            if sharing and not 0 < length <= 4096:
+                return self.send({"error": "Expected a small sharing request."}, 413)
             if settings and not 0 < length <= 32768:
                 return self.send({"error": "Expected up to 32 KiB of settings."}, 413)
             if not 0 < length <= limit * 1024**2:
@@ -399,6 +416,8 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
             if settings:
                 return self.send(self.workspace.apply(request))
+            if sharing:
+                return self.send(self.workspace.shares.update(self.workspace, request))
             if self.path == SYNC:
                 desk = self.workspace.inquiry
                 with desk.lock:
@@ -421,6 +440,8 @@ class Handler(BaseHTTPRequestHandler):
                 state = inquiry_view(self.workspace.inquiry.update(request))
             else:
                 state = self.workspace.workbench.update(request)
+        except Unavailable:
+            return self.send({"error": "This share is unavailable."}, 404)
         except Conflict as error:
             return self.send({"error": str(error)}, 409)
         except sqlite3.Error:

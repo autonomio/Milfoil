@@ -1,3 +1,4 @@
+import {mountSharing} from "./sharing.js";
 import {mountSettings} from "./settings.js";
 import {caption, svg} from "./plot.js";
 import {field} from "./field.js";
@@ -59,7 +60,7 @@ function notice(message) {
   $("notice").hidden=!message;
 }
 $("notice").onclick=()=>notice("");
-let settings, openSettings, user;
+let settings, openSettings, user, sharing;
 async function request(path, options) {
   const response=await fetch(path,options);
   const identity=response.headers.get("X-Milfoil-User");
@@ -109,6 +110,12 @@ async function read() {
       if (!response.ok) throw new Error("Cannot load settings");
       applySettings(await response.json());
       openSettings=mountSettings(settings,applySettings);
+      if (catalog.sharing) {
+        sharing=mountSharing({request,getState:()=>state,render,notice,visuals:catalog.visuals,lenses:catalog.lenses,solverNames});
+        const refresh=()=>{ if (!document.hidden && state) sharing.refresh(); };
+        setInterval(refresh,20000);
+        document.addEventListener("visibilitychange",refresh);
+      }
       first=true;
     }
     const res=await request(api,{headers:before ? {"If-None-Match":'"'+before+'"'} : {}});
@@ -305,11 +312,12 @@ async function fileAction(action) {
 
 function originLabel(origin) {
   if (!origin) return "Original";
+  if (origin.shared_by) return "Fork from @"+origin.shared_by+" · Turn "+origin.turn;
   return origin.kind==="fork" ? "Fork from turn "+origin.turn : "Imported";
 }
 
 const isFork=entry=>entry.origin?.kind==="fork";
-const threadName=entry=>isFork(entry) ? entry.first_step||"Awaiting first step" : entry.title;
+const threadName=entry=>isFork(entry) && !entry.origin.shared_by ? entry.first_step||"Awaiting first step" : entry.title;
 const forkStart=(origin,count)=>origin?.kind==="fork"?Math.min(origin.turn,count-1):null;
 const openPath=(entry,focus=forkStart(entry.origin,entry.turns))=>send("open",{thread:entry.id,layout:{page:"path",focus}});
 
@@ -589,6 +597,9 @@ function thread(parent) {
     label(meta,"Turn "+(i+1));
     add(meta,"time","",time.toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}));
     if (answer) forkButton(meta,i);
+    if (origin?.shared_by && i===origin.turn-1) {
+      add(step,"div","reference","Shared by @"+origin.shared_by+" · Your fork starts here");
+    }
     if (source && i===forkStart(origin,turns.length)) {
       forkLink(step,source,"Parent thread · Turn "+origin.turn,origin.turn-1);
     }
@@ -697,6 +708,8 @@ function render(next) {
   $("download").download="milfoil-"+book.id.slice(0,8)+"-"+turns.length+".milfoil";
   $("finish").hidden=phase!=="finished" && phase!=="ready";
   $("finish").textContent=phase==="finished"?"Resume":"Finish";
+  sharing?.update(next);
+  if (!old || l.left && !old.layout.left) sharing?.refresh();
   $("left").hidden=!l.left;
   $("right").hidden=!l.right;
   if (!l.right) hideLensTip();

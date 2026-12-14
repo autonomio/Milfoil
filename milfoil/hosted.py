@@ -13,6 +13,7 @@ from pydantic import Field
 from .inquiry import Inquiry
 from .manifest import Record, canonical
 from .providers import Providers
+from .sharing import Shares, members
 from .workbench import Conflict, Handler, Workbench
 
 HOST = "milfoil.autonom.io"
@@ -33,7 +34,8 @@ class Workspace:
     hosted = True
     home = "index.html"
 
-    def __init__(self, path):
+    def __init__(self, path, shares):
+        self.shares = shares
         path.mkdir(mode=0o700, exist_ok=True)
         self.user = path.name
         self.providers = Providers(path / "accounts")
@@ -57,7 +59,9 @@ class Workspace:
 
     def settings(self):
         with self.inquiry.lock:
-            return dict(revision=self.revision, user="GitHub · " + self.user, models=MODELS,
+            member = members(self.shares.data).get(self.user)
+            label = "@" + member["login"] if member else "GitHub"
+            return dict(revision=self.revision, user=label + " · " + self.user, models=MODELS,
                         login=self.providers.login(), accounts=self.providers.accounts(),
                         api_keys=True, repository=self.inquiry.repository(), **self.prefs.model_dump())
 
@@ -130,6 +134,7 @@ class PortalHandler(Handler):
 class PortalServer(ThreadingHTTPServer):
     def __init__(self, address, data):
         self.data = Path(data)
+        self.shares = Shares(self.data)
         self.users = {}
         self.lock = RLock()
         super().__init__(address, PortalHandler)
@@ -137,11 +142,12 @@ class PortalServer(ThreadingHTTPServer):
     def workspace(self, user):
         with self.lock:
             if user not in self.users:
-                self.users[user] = Workspace(self.data / user)
+                self.users[user] = Workspace(self.data / user, self.shares)
             return self.users[user]
 
     def server_close(self):
         super().server_close()
+        self.shares.db.close()
         for workspace in self.users.values():
             workspace.providers.cancel()
             workspace.inquiry.db.close()

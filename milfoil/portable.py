@@ -18,6 +18,7 @@ class _Origin(Record):
     kind: Literal["import", "fork"]
     thread: str = Field(pattern=r"^[a-f0-9]{24}$")
     turn: int = Field(ge=1)
+    shared_by: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$")
     file_id: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
 
 
