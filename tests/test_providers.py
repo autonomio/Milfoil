@@ -83,6 +83,7 @@ else:
     reply = dict(checks=[], answer=dict(title="A", insight="B", elements=[], drawings=[], files=[],
                 question="What should change?", choices=["Raise inflow", "Lower outflow", "Extend the run",
                                                          "Change starting volume"], context="C", visual=visual,
+                journal=dict(principle="Volume balance", remark="A net inflow adds to storage."),
                 proposal=dict(lenses=[], solvers=[], rubric="")))
     if "malformed" in prompt.splitlines()[-1]:
         reply = dict(answer="Secret")
@@ -108,6 +109,7 @@ else:
             assert "--safe-mode" in args and "ANTHROPIC_API_KEY" not in os.environ
         print(json.dumps(dict(structured_output=reply, result="Secret")))
     assert "answer" in schema["required"]
+    assert "journal" in schema["$defs"]["_Canvas"]["required"]
     choices = schema["$defs"]["_Canvas"]["properties"]["choices"]
     assert "four" in choices["description"]
     assert "minItems" not in choices and "maxItems" not in choices
@@ -210,6 +212,7 @@ class ProviderTests(unittest.TestCase):
             for model in models:
                 result = self.p.turn(provider, model, dict(input="synthetic input", expected_model=model))
                 self.assertEqual(result.answer.elements[0].kind, "visual")
+                self.assertEqual(result.answer.journal.principle, "Volume balance")
             self.p.disconnect(provider)
             self.assertFalse(self.p.accounts()[provider]["connected"])
         self.assertFalse(key.exists())

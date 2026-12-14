@@ -24,7 +24,8 @@ def answer(*elements, choices=("Inflow", "Duration")):
     return dict(checks=[], answer=dict(
         title="Tank capacity", insight="Check the upper inflow.", elements=list(elements),
         proposal=DESIGN, question="What should we vary?", choices=list(choices),
-        context="Keep outflow fixed."))
+        context="Keep outflow fixed.", journal=dict(
+            principle="Conservation of volume", remark="With constant flows, V(t) = V₀ + (inflow − outflow)t.")))
 
 
 def checks():
@@ -152,6 +153,31 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(send(desk, "view", layout=dict(page="path"))["layout"]["inspect"], {})
         with self.assertRaises(ValueError):
             send(desk, "turn", choice=2)
+
+    def test_generated_journal_is_required_but_legacy_turns_stay_intact(self):
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="How does the volume change?")
+        legacy = answer(choices=ACTIONS)
+        note = legacy["answer"].pop("journal")
+        with self.assertRaisesRegex(ValueError, "journal"):
+            parse_reply(legacy, {})
+        send(desk, "respond", reply=legacy)
+        self.assertNotIn("journal", desk.book["turns"][0]["answer"])
+        send(desk, "turn", choice=0)
+        self.assertIsNone(context_for(desk.book)["prior_journal"])
+        for field in ("principle", "remark"):
+            reply = answer()
+            reply["answer"]["journal"][field] = " "
+            with self.assertRaisesRegex(ValueError, "journal"):
+                send(desk, "respond", reply=reply)
+        send(desk, "view", layout=dict(page="journal"))
+        state = inquiry_view(send(desk, "respond", reply=answer()))
+        self.assertEqual(state["layout"]["page"], "journal")
+        self.assertEqual(state["sections"], [])
+        self.assertEqual(state["thread"]["turns"][1]["answer"]["journal"], note)
+        send(desk, "turn", choice=1)
+        self.assertEqual(context_for(desk.book)["prior_journal"], note)
 
     def test_only_generated_answers_require_four_distinct_actions(self):
         for choices in (ACTIONS[:3], [*ACTIONS, "Drain the tank"], [*ACTIONS[:3], " "],

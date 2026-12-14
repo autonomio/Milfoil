@@ -49,7 +49,9 @@ class VisualTests(unittest.TestCase):
                 send(desk, "turn", text="What changes?")
                 lead = example(form)
                 choices = ["Change inflow", "Vary duration", "Compare limits", "Check assumptions"]
-                reply = parse_reply(dict(checks=[], answer=answer(desk, []) | dict(visual=lead, choices=choices)), {})
+                note = dict(principle="Comparison", remark="Hold the other inputs fixed.")
+                raw = answer(desk, []) | dict(visual=lead, choices=choices, journal=note)
+                reply = parse_reply(dict(checks=[], answer=raw), {})
                 desk._respond(reply)
                 params = [c["max"] for c in info["controls"]]
                 selection = dict(element=0, selected=max(0, len(lead["items"])-1),

@@ -159,6 +159,10 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
 .file summary { padding:7px 0 }
 .file pre { white-space:pre; margin:4px 0 12px }
 .file button { color:var(--blue); margin-top:2px }
+.journal article { border-top:1px solid var(--line); margin-top:32px; padding-top:20px; scroll-margin-top:16px }
+.journal article > div { display:flex; align-items:baseline; justify-content:space-between; gap:16px }
+.journal article button { flex:none; padding:0; font-size:15px }
+.journal p { margin-top:12px; line-height:1.55 }
 #page.timeline { width:min(850px,100% - 48px) }
 .timeline h1 { margin-top:6px }
 .rail { margin-top:36px }
@@ -228,6 +232,7 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   #turns { border:0; margin-left:auto }
 }
 @media(max-width:420px) {
+  .brand { font-size:0; gap:0 }
   footer:has(#repository:not([hidden])) :is(#agent,i) { display:none }
 }
 @container(max-width:650px) {

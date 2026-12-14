@@ -117,6 +117,11 @@ class Drawing(Record):
                 raise ValueError("Use only short SVG path data with finite decimal coordinates")
 
 
+class JournalEntry(Record):
+    principle: str
+    remark: str
+
+
 class Answer(Record):
     title: str
     insight: str
@@ -125,6 +130,7 @@ class Answer(Record):
     question: str
     choices: list[str]
     context: str
+    journal: JournalEntry | None = None
     files: list[Artifact] = []
 
 
@@ -145,6 +151,7 @@ class _Canvas(Answer):
     """Require a lead visual even when the answer asks for clarification."""
     visual: Visual | Plot
     drawings: list[Drawing]
+    journal: JournalEntry
     files: list[Artifact]
     elements: list[Passage | Map | Plot | Visual]
     choices: list[str] = Field(description=_CHOICES)
@@ -193,6 +200,13 @@ Only run checks enabled by the current design. A proposal alone is not consent.
 Write for full-screen slides in plain text. Open with a short headline stating the
 main finding or uncertainty. Use insight to explain why it matters in one or two brief
 sentences. Choose a lead figure that shows the relationship behind the headline.
+Write answer.journal as a standalone technical note for the reader, in plain text.
+Use journal.principle as a short heading naming the theory, theorem or method used.
+In journal.remark, explain in a short paragraph why it applies, the key assumption or
+equation, and what the evidence establishes or leaves open. Distinguish conjecture from proof.
+Build on prior_journal where relevant, identifying changes to earlier conclusions.
+For a clarification, name the missing premise and explain why it matters. Avoid a recap
+of the conversation or any private reasoning.
 Whenever you produce code or another reusable deliverable, include it in answer.files.
 Use safe relative paths like src/model.py and the full UTF-8 content, no Markdown fences.
 Include the entry point, dependencies, inputs and short reproduction instructions when
@@ -272,6 +286,8 @@ def parse_reply(raw, context):
         return reply
     # Claude cannot constrain the array to four items. Validate native replies
     # here, leaving attached and saved answers on the original Reply contract.
+    if not reply.answer.journal:
+        raise ValueError("Include a journal entry with the principle and a technical remark.")
     if not reply.answer.question.strip():
         raise ValueError("Ask one short question about the next decision.")
     choices = [" ".join(label.split()) for label in reply.answer.choices]
@@ -327,7 +343,7 @@ def context_for(book):
                            result_excerpt=canonical(output)[:12000]))
     previous = turns[-2]["answer"] if len(turns) > 1 else {}
     return dict(question=book["title"], history=history, context=previous.get("context", ""),
-                sources=current.get("sources", []),
+                prior_journal=previous.get("journal"), sources=current.get("sources", []),
                 prior_files=_prior_files(turns[:-1]),
                 prior_proposal=previous.get("proposal"), prior_options=previous.get("choices", []),
                 inspected=current.get("inspected"), prior_canvas=canonical(previous.get("elements", []))[:12000],
@@ -392,6 +408,8 @@ def validate_answer(answer, checks):
     validate_files(answer.files)
     if not answer.title.strip() or not answer.insight.strip():
         raise ValueError("A research turn needs a title and an insight")
+    if answer.journal and not (answer.journal.principle.strip() and answer.journal.remark.strip()):
+        raise ValueError("A journal entry needs a principle and a technical remark")
     if sum(len(e.marks) for e in answer.elements if isinstance(e, Drawing)) > 192:
         raise ValueError("Use at most 192 drawing marks per turn")
     for element in answer.elements:
@@ -439,7 +457,7 @@ class VisualFocus(Record):
 
 
 class Layout(Record):
-    page: Literal["current", "path"] = "current"
+    page: Literal["current", "path", "journal"] = "current"
     focus: int | None = None
     left: bool = False
     right: bool = False

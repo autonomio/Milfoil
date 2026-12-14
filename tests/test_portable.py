@@ -79,6 +79,20 @@ class PortableTests(unittest.TestCase):
         with patch("milfoil.agent.run", return_value={"ok": False, "message": "Unavailable"}):
             self.assertFalse(replay(thread)[0]["matched"])
 
+    def test_journal_survives_import_and_fork_without_rewriting_old_turns(self):
+        send(self.desk, "turn", text="What if inflow doubles?")
+        note = dict(principle="Volume balance", remark="Doubling inflow keeps outflow fixed in this model.")
+        result = self.original["turns"][-1]["answer"] | dict(journal=note)
+        send(self.desk, "respond", reply=dict(checks=[], answer=result))
+        send(self.desk, "view", layout=dict(page="journal"))
+        doc = pack(self.desk.book, self.desk.layout)
+        copy = self.desk.import_file(doc, self.desk.revision)
+        self.assertEqual(copy["layout"]["page"], "journal")
+        turns = copy["thread"]["turns"]
+        self.assertEqual(turns[:-1], self.original["turns"])
+        self.assertEqual(turns[-1]["answer"]["journal"], note)
+        self.assertEqual(send(self.desk, "fork", layout=dict(focus=1))["thread"]["turns"], turns[:2])
+
     def test_hashes_are_checked_independently(self):
         edited = deepcopy(self.file)
         edited["thread"]["design"]["rubric"] = "At most 20 L"
