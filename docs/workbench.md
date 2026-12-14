@@ -3,7 +3,7 @@
 Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question in your own words. For example, “How could I use less water on tomatoes without reducing the harvest?”
 
 1. Choose lenses and solvers in **Setup**, or ask for a proposal. Give the lenses one shared rubric, such as “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** changes the design for subsequent turns.
-2. On **Canvas**, explore the answer, select a suggestion, add free text or do both. A relationship map expresses the agent’s interpretation. Plots use retained experiment results. Inspect the checks for what each solver established.
+2. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to continue immediately. Choose **Write a reply** at any point, or scroll to the end to reveal the editor. To combine a suggestion with your own instructions, type first and select the suggestion, or Shift-click it. Press Enter to send and Shift-Enter for a line break.
 3. Open **Thread** to revisit earlier decisions, inputs and findings. **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
 
 ## Portal access
@@ -112,12 +112,12 @@ For a fresh inquiry, replace the revision in this example with the current value
 When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `design` and `checks`. Set `action` to `respond` and supply a `reply` matching the schema.
 
 1. Optionally submit one batch of up to 12 checks with `answer: null`. Each check gives a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md) for `experiment` with `action: "run"` or `evaluate`. Use only the selected lenses and solvers.
-2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Offer a specific next decision. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
+2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
 3. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 
 ### Generating a canvas
 
-## Visual answers
+`GET /api/v1/inquiry` returns `sections` for the displayed answer. Each entry has a `kind` and `title`. An `element` index points to the original `answer.elements` array. The lead pairs the headline and insight with the first visual if available. The other elements keep their order, followed by any files, evidence, setup and review. Reading a section does not write to the thread. `turn` accepts `choice` (zero-based), `text` or both. Earlier answers keep all their original choices.
 
 Give each answer a lead figure. Automatic replies have a required visual field. Attached agents put the figure in `answer.elements`. The catalog at `GET /api/v1/inquiry/catalog` describes 32 forms under `visuals`, with item limits, parameter order, ranges and defaults. Use measured or derived quantities only when supported. A diagram can trace a choice or explain a process when quantities would be misleading. A text-only attached answer receives a diagram of its own choices or argument. Earlier answers keep their original content.
 

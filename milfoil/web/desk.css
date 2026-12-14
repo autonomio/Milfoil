@@ -100,13 +100,6 @@ textarea { resize:none; display:block; line-height:1.35; width:100%; outline:non
 #send:disabled { background:var(--edge); color:var(--ink); opacity:.95 }
 #send:enabled:hover,.primary:enabled:hover { filter:brightness(1.13) }
 #send svg { width:23px; height:23px; stroke-width:1.8 }
-#decision { text-wrap:pretty; max-height:19vh; overflow:auto; font-size:18px; overflow-wrap:anywhere }
-#decision:not(:empty) { margin:0 0 14px }
-main:not(.opening) #composer { border-top:1px solid var(--line) }
-.choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px }
-.choices button { font-size:16px; text-align:left; border:1px solid var(--edge); padding:6px 12px; border-radius:18px }
-.choices button[aria-pressed=true] { color:var(--ink); border-color:var(--pink) }
-.choices button svg { color:var(--pink); stroke-width:2 }
 .primary, #retry { margin-top:16px; padding:6px 14px; color:var(--ink); border:1px solid var(--pink); font-size:16px }
 .primary svg { color:var(--pink); stroke-width:2 }
 aside { display:flex; flex:none; flex-direction:column; width:min(355px,100%); background:var(--paper); padding:20px; gap:14px }
@@ -150,18 +143,10 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
   border:1px solid var(--edge); color:var(--ink); padding:12px; width:max-content; max-width:90%; z-index:5; overflow-wrap:anywhere }
 #page { width:min(820px,100% - 48px); margin:40px auto 80px; overflow-wrap:anywhere; font-size:18px; line-height:1.46 }
 .overline { justify-content:space-between; margin-bottom:15px; color:var(--muted); min-height:34px; font-size:15px }
-.intro .overline { flex-wrap:wrap }
 .overline select { background:var(--paper); color:var(--muted); max-width:52%; width:124px; font:inherit; border:0 }
-.proposal-link { margin:19px 16px 0 0; color:var(--blue); font-size:16px; padding:0; text-align:left }
-.proposal-link svg { width:14px }
 .caption { display:inline-block; color:var(--blue) }
 .caption svg { stroke-width:1 }
-.insight { font-size:clamp(20px,2.4cqw,24px); margin-top:15px; line-height:1.35; text-wrap:pretty }
-.elements { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:30px 42px; margin-top:32px }
-.elements .mf-figure, .passage:only-child, .passage:has(+.mf-figure), .passage:not(.passage+.passage):last-child { grid-column:1/-1 }
-.hero > .mf-figure { margin-top:26px }
-.elements:empty { display:none }
-.passage p, .approach p, .result p, .review p { color:var(--muted); margin-top:8px }
+.result p, .review p { color:var(--muted); margin-top:8px }
 .evidence, .approach, .review, .mf-figure { border-top:1px solid var(--line); padding-top:24px }
 .evidence, .approach, .review { margin-top:30px }
 .result, .review h2 { margin-top:16px }
@@ -204,22 +189,6 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
 }
 .fork-link small { display:block; margin-bottom:2px; font-size:14px }
 .fork-link small, .fork-link svg { color:var(--blue) }
-@container(min-width:1000px) {
-  #page.answer:has(.split) { width:min(1240px,100% - 104px); margin-top:30px }
-  .split { display:grid; grid-template-columns:37% minmax(0,1fr); gap:5%; align-items:start;
-    min-height:calc(100dvh - 424px); padding:14px 0 28px }
-  .split .overline { margin-bottom:26px }
-  .split .insight { font-size:clamp(20px,1.66cqw,24px) }
-  .split .mf-figure { margin:0; border-top:0; padding-top:3px }
-  .split .mf-figure figcaption { font-size:22px; text-align:center }
-  .split .mf-chart { height:clamp(180px,100dvh - 664px,340px) }
-  .split .mf-drawing { width:min(100%,max(400px,180dvh - 930px)); margin-inline:auto }
-  .split .mf-detail { padding:10px 24px 0; border-top:1px solid var(--line); font-size:17px }
-  .split .mf-bank button { min-height:clamp(45px,6.6vh,62px); font-size:17px }
-  .split ~ .elements, .split ~ .approach, .split ~ .evidence, .split ~ .review, .split ~ .files {
-    max-width:960px; margin:30px auto 0; border-top:1px solid var(--line); padding-top:28px
-  }
-}
 @media(prefers-reduced-motion:no-preference) {
   #page,.entry,.pending #prompt,aside { animation:appear .24s ease-out }
   @keyframes appear { from { opacity:.35; transform:translateY(4px) } }
@@ -262,10 +231,8 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   footer:has(#repository:not([hidden])) :is(#agent,i) { display:none }
 }
 @container(max-width:650px) {
-  .elements { grid-template-columns:minmax(0,1fr) }
   #page,#page.timeline,#composer,.opening #composer { width:calc(100% - 32px) }
   #page { margin-top:24px; font-size:17px }
-  .intro .overline button { padding:0; gap:4px }
   #composer { margin-bottom:14px }
   .step { padding-left:46px }
   .step .overline { gap:8px }
@@ -278,9 +245,6 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   .actions svg:last-child:not(:only-child) { display:none }
   .entry { padding:10px 9px 9px 12px }
   #input,.opening #input { font-size:17px }
-  #decision { font-size:16px }
-  .choices { gap:6px }
-  .choices button { max-width:100%; min-height:30px; padding:4px 9px; font-size:15px }
   #send { width:34px; height:34px }
 }
 @container(max-width:390px) {

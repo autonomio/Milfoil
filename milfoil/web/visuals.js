@@ -42,7 +42,11 @@ export function visual(root,element,selection,inspect,info) {
       chart.setAttribute("viewBox","0 0 "+width+" "+h);
       chart.setAttribute("height",String(h));
     }
-    renderers[info.group]({chart,width,height,element,selected,select,progress,parameters});
+    const surface=root.closest("#surface.reading");
+    // Reserve room for the legend, playback and caption before sizing the axes.
+    const available=surface && surface.clientWidth>=920
+      ? Math.floor(surface.clientHeight*.89)-root.offsetHeight+chart.clientHeight : undefined;
+    renderers[info.group]({chart,width,height,available,element,selected,select,progress,parameters});
     if (selector) selector.value=String(selected);
     if (data) {
       const row=items[selected];
@@ -122,6 +126,7 @@ export function visual(root,element,selection,inspect,info) {
       controls.push({input,output});
     });
     const reset=add(panel,"button","link","Reset to answer");
+    reset.dataset.figureControl="reset";
     reset.onclick=()=>{
       stop();
       progress=100;
@@ -131,11 +136,21 @@ export function visual(root,element,selection,inspect,info) {
       save();
     };
   }
-  let lastWidth=0;
+  let lastWidth=0, lastHeight=0;
   const observer=new ResizeObserver(()=>{
-    if (lastWidth!==root.clientWidth) {lastWidth=root.clientWidth;paint();}
+    const height=root.closest("#surface.reading")?.clientHeight;
+    if (lastWidth!==root.clientWidth || height!==lastHeight) {
+      lastWidth=root.clientWidth;
+      lastHeight=height;
+      paint();
+    }
   });
   observer.observe(root);
-  document.fonts.ready.then(paint);
+  document.fonts.ready.then(()=>{
+    if (!root.isConnected) return;
+    const surface=root.closest("#surface.reading");
+    if (surface && info.group==="data") observer.observe(surface);
+    paint();
+  });
   return {disconnect(){observer.disconnect();stop();}};
 }

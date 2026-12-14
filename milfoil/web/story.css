@@ -1,0 +1,193 @@
+/* The canvas is the available viewport between the view bar and the decision. */
+#story-tools, #surface.reading, main:not(.opening) #composer {
+  --gutter:clamp(20px,5cqw,116px);
+}
+#story-tools {
+  display:grid; grid-template-columns:1fr minmax(200px,24%) 1fr; align-items:center;
+  padding:clamp(8px,2.4vh,24px) var(--gutter) 0; gap:20px; font-size:15px; color:var(--muted);
+}
+.story-origin, .story-actions, .section-nav, .section-track { display:flex; align-items:center; gap:10px }
+.story-actions { grid-column:3; justify-self:end; margin-right:-9px; gap:14px }
+.story-actions .link { color:var(--muted) }
+.story-actions .link:hover { color:var(--blue) }
+.story-actions svg { width:16px }
+.section-nav { font-size:16px; justify-content:center }
+.section-number { color:var(--blue) }
+.section-next svg { transform:rotate(180deg) }
+.section-nav button { padding:0; color:var(--ink) }
+.section-track { flex:1; gap:0 }
+.section-track button {
+  flex:1; min-width:0; padding:0 min(.22cqw,4px); border-radius:0;
+}
+.section-track button:enabled:hover { background:transparent }
+.section-track span { width:100%; height:2px; background:var(--edge); transition:height .25s,background .25s }
+.section-track .passed span { background:var(--muted) }
+.section-track [aria-current] span, .section-track button:hover span { background:var(--blue); height:4px }
+#surface.reading { container-type:size; scroll-snap-type:y proximity; overflow-x:hidden; min-height:0 }
+#page.answer { margin:0; width:100%; position:relative; animation:none }
+.story-section {
+  --drift:0px; --clarity:1; position:relative; isolation:isolate; display:grid;
+  min-height:100cqh; align-items:center; scroll-snap-align:start;
+  padding:clamp(24px,5cqh,84px) var(--gutter); overflow:clip;
+}
+.story-section + .story-section { box-shadow:inset 0 1px var(--line) }
+.story-section::before {
+  content:""; position:absolute; inset:-25% 0; pointer-events:none; z-index:-1;
+  background:radial-gradient(ellipse 42% 60% at 73% 48%,color-mix(in srgb,var(--blue) 6%,transparent),transparent);
+  transform:translateY(calc(-.19 * var(--drift)));
+}
+.story-section:nth-child(even)::before { transform:translateY(calc(-.19 * var(--drift))) scaleX(-1) }
+.story-lines {
+  position:absolute; left:0; bottom:0; width:53%; height:min(34cqh,16cqw); pointer-events:none; z-index:-1;
+  stroke:var(--blue); stroke-width:.68; opacity:.34;
+  mask-image:linear-gradient(100deg,#000 6%,#0007 60%,transparent);
+  transform:translateY(calc(-.29 * var(--drift)));
+}
+.story-section:nth-child(even) .story-lines { left:auto; right:0; transform:translateY(calc(-.29 * var(--drift))) scaleX(-1) }
+.story-section:has(.mf-controls) .story-lines { opacity:.1 }
+.story-body {
+  display:grid; grid-template-columns:minmax(0,40fr) minmax(0,54fr); align-items:center;
+  gap:6cqw; opacity:var(--clarity); min-width:0;
+}
+.story-copy,.story-frame { min-width:0 }
+.story-copy :is(h1,h2,.insight), .story-text, .choice-label { font-variant-numeric:proportional-nums }
+.story-copy { transform:translateY(calc(-.075 * var(--drift))) }
+.story-frame { transform:translateY(calc(.095 * var(--drift))) }
+.story-copy h1, .story-copy h2 {
+  font-size:clamp(38px,min(5.15cqw,12cqh),103px); line-height:1.02; letter-spacing:-.043em;
+  text-wrap:balance;
+}
+.story-copy h2 { font-size:clamp(35px,min(4.5cqw,11cqh),90px) }
+.story-copy .long { font-size:clamp(32px,min(4.1cqw,10cqh),78px) }
+.insight, .story-copy .mf-visual-note {
+  font-size:clamp(19px,1.66cqw,31px); line-height:1.36; letter-spacing:-.008em;
+  color:color-mix(in srgb,var(--ink) 77%,var(--muted)); margin-top:clamp(16px,3.8cqh,38px);
+  text-wrap:pretty; max-width:42ch;
+}
+.story-copy .mf-visual-note span:first-child { display:block; font-size:16px; margin-bottom:.4em }
+.story-text { font-size:clamp(24px,2.32cqw,48px); line-height:1.32; letter-spacing:-.017em; max-width:42ch }
+.story-section[data-kind=text] .story-copy h2 { color:var(--blue) }
+.story-body:has(.story-frame:empty) { grid-template-columns:1fr; gap:0 }
+.story-body:has(.story-frame:empty) h1 { max-width:24ch }
+.story-body:has(.story-frame:empty) .insight { max-width:60ch }
+.story-links { display:flex; align-items:center; gap:clamp(12px,2cqw,28px); flex-wrap:wrap; margin-top:clamp(18px,4cqh,44px) }
+.story-links button { gap:8px; padding:0; font-size:17px }
+.story-links button:hover { background:none }
+.story-links button + button { color:var(--muted) }
+.story-section :is(.mf-figure,.files,.evidence,.approach,.review) { border:0; padding:0; margin:0 }
+.story-section .mf-figure figcaption { font-size:clamp(21px,1.85cqw,32px) }
+.story-alt { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+.story-section .mf-chart { height:clamp(192px,53cqh,520px) }
+.story-section .mf-detail { margin-top:12px }
+.story-section .mf-values { margin-top:8px }
+.story-section .mf-controls { margin-top:clamp(12px,3cqh,30px) }
+.story-section .mf-visual { margin:10px auto 6px }
+.story-section :is(.files,.result,.approach,.review) { font-size:clamp(18px,1.6cqw,26px) }
+.story-section .file summary { padding:14px 0; font-size:clamp(17px,1.5cqw,24px) }
+.story-section .file button { margin-top:8px }
+.story-section .result, .story-section .approach>div {
+  border-top:1px solid var(--edge); padding:clamp(12px,2.8cqh,32px) 0; margin:0
+}
+.story-section :is(.result,.approach) p { margin-top:6px; line-height:1.28 }
+.story-section .result h3 { font-size:1.18em }
+.story-section .result:first-of-type { margin-top:16px }
+.story-section .primary { padding:10px 18px }
+@container (min-width:920px) {
+  .story-section:nth-child(even):is([data-kind=visual],[data-kind=drawing],[data-kind=map],[data-kind=plot]) .story-body {
+    grid-template-columns:minmax(0,54fr) minmax(0,40fr)
+  }
+  .story-section:nth-child(even):is([data-kind=visual],[data-kind=drawing],[data-kind=map],[data-kind=plot]) .story-frame {
+    grid-column:1; grid-row:1
+  }
+}
+
+/* The four decisions remain above the expandable reply, outside the scrollport. */
+main:not(.opening) #composer {
+  width:100%; max-height:56%; margin:0; padding:0 var(--gutter) clamp(10px,1.9vh,22px);
+  display:flex; flex-direction:column; border-top:1px solid var(--line); background:var(--paper);
+}
+#decision { overflow:auto; min-height:0; overflow-wrap:anywhere; text-wrap:pretty; font-size:clamp(17px,1.42cqw,25px) }
+.decision-heading, .write-reply { display:flex; align-items:center; gap:10px }
+.decision-heading { justify-content:space-between; padding:clamp(5px,1vh,14px) 0; line-height:1.2 }
+.write-reply { color:var(--blue); margin-right:-9px; font-size:16px; white-space:nowrap; flex:none }
+.write-reply .icon:last-child { transform:rotate(180deg); width:16px }
+.expanded .write-reply .icon:last-child { transform:none }
+.choices { display:grid; grid-template-columns:repeat(var(--choices),minmax(0,1fr)); gap:clamp(6px,.86cqw,16px) }
+.choices button {
+  position:relative; text-align:left; justify-content:start; align-items:center;
+  padding:11px clamp(10px,1.1cqw,22px); gap:clamp(9px,1cqw,20px); min-height:clamp(48px,6.6vh,70px);
+  background:color-mix(in srgb,var(--panel) 72%,var(--paper)); border:1px solid var(--edge);
+  font-size:clamp(16px,1.28cqw,22px); line-height:1.18; letter-spacing:-.006em; border-radius:8px;
+  transition:background .16s,border-color .16s,color .16s;
+}
+.choice-key { color:var(--blue); font-size:.96em; font-weight:400; flex:none }
+.choice-label { min-width:0; overflow-wrap:anywhere }
+.choices .icon { width:16px; margin-left:auto; color:var(--muted); transition:transform .2s,color .2s }
+.choices button:is(:hover,:focus-visible,[aria-pressed=true]) {
+  border-color:var(--blue); background:color-mix(in srgb,var(--blue) 10%,var(--paper)); color:var(--ink)
+}
+.choices button:is(:hover,:focus-visible) .icon { transform:translateX(3px); color:var(--blue) }
+.choices button[aria-pressed=true] { border-color:var(--pink) }
+.choices button[aria-pressed=true] .choice-key { color:var(--pink) }
+.choices button:focus-visible, .write-reply:focus-visible { outline-offset:-3px }
+main:not(.opening) #reply { display:grid; grid-template-rows:0fr; min-height:0; flex:none }
+main:not(.opening) #composer.expanded #reply { grid-template-rows:1fr }
+main:not(.opening) .reply-clip { min-height:0; overflow:hidden }
+main:not(.opening) .entry { margin-top:12px; border-radius:12px; opacity:0; transform:translateY(12px) }
+main:not(.opening) .expanded .entry { opacity:1; transform:none }
+@media(prefers-reduced-motion:no-preference) {
+  .arrive .story-copy > :first-child { animation:lift .55s cubic-bezier(.15,.69,.27,1) both }
+  .arrive .story-copy > :not(:first-child) { animation:lift .55s .08s cubic-bezier(.15,.69,.27,1) both }
+  .arrive .story-frame { animation:lift .62s .09s cubic-bezier(.15,.69,.27,1) both }
+  .arrive .story-lines { animation:trace 1.15s ease-out both }
+  @keyframes lift { from { opacity:0; translate:0 20px } }
+  @keyframes trace { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0) } }
+  #reply { transition:grid-template-rows .42s cubic-bezier(.22,.72,.24,1) }
+  main:not(.opening) .entry { transition:opacity .32s, transform .38s, border-color .16s }
+  .write-reply .icon:last-child { transition:transform .25s }
+}
+@media(prefers-reduced-motion:reduce) {
+  .story-section *, .story-section::before, #story-tools *, #composer * { transition:none; animation:none }
+}
+@container(max-width:919px) {
+  #story-tools,#surface.reading,main:not(.opening) #composer { --gutter:clamp(16px,4cqw,36px) }
+  #story-tools { grid-template-columns:auto minmax(120px,1fr) auto; gap:12px; padding-top:6px }
+  .story-actions { gap:0 }
+  .story-lines { opacity:.14; width:85% }
+  .story-body { grid-template-columns:minmax(0,1fr); gap:clamp(22px,5cqh,42px) }
+  .story-copy h1,.story-copy h2 { font-size:clamp(34px,6.2cqw,56px); max-width:24ch }
+  .story-copy .long { font-size:clamp(30px,5cqw,46px) }
+  .insight, .story-copy .mf-visual-note { max-width:60ch; margin-top:12px }
+  .story-links { margin-top:10px; gap:22px }
+  .story-links button { font-size:16px }
+  .choices .icon { display:none }
+}
+@container(max-width:730px) {
+  .choices { grid-template-columns:repeat(min(2,var(--choices)),minmax(0,1fr)); gap:6px }
+  .choices button { font-size:15px; padding:8px 9px; gap:8px; min-height:40px }
+  .section-track { display:none }
+  .section-count::before { content:"/"; margin-right:7px; color:var(--edge) }
+  .section-nav { gap:5px; font-size:14px }
+  .write-reply { gap:2px; margin-right:0; padding:0 3px }
+  .write-reply span { display:none }
+  .decision-heading { padding:5px 0 }
+  .story-section { padding-block:clamp(18px,4cqh,30px) }
+  .story-text { font-size:clamp(21px,4.2cqw,28px) }
+  .story-actions button { padding:0 4px; gap:5px }
+  .story-actions .link:first-child:has(.icon) { font-size:0; gap:0 }
+  #story-tools { gap:4px }
+  .story-actions { margin-right:-4px }
+  #story-tools .caption svg { width:56px; height:14px; overflow:visible }
+  main:not(.opening) .entry { margin-top:7px }
+}
+@container(max-width:360px) {
+  .story-actions .fork { font-size:0; gap:0 }
+}
+@media(max-height:600px) {
+  #story-tools { padding-top:0 }
+  main:not(.opening) #composer { padding-bottom:6px; max-height:62% }
+  main:not(.opening) .entry { padding:4px 8px; margin-top:4px }
+  .decision-heading { padding:0 }
+  .choices button { min-height:36px; padding-block:6px }
+  main:not(.opening) #input { margin:0; font-size:16px; max-height:8vh }
+}

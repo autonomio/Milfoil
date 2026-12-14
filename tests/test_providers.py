@@ -81,7 +81,8 @@ else:
                   form="balance", unit="L", x_label="", y_label="", labels=[], items=[],
                   parameters=[5, 2, 1, 10])
     reply = dict(checks=[], answer=dict(title="A", insight="B", elements=[], drawings=[], files=[],
-                question="Continue?", choices=[], context="C", visual=visual,
+                question="What should change?", choices=["Raise inflow", "Lower outflow", "Extend the run",
+                                                         "Change starting volume"], context="C", visual=visual,
                 proposal=dict(lenses=[], solvers=[], rubric="")))
     if "malformed" in prompt.splitlines()[-1]:
         reply = dict(answer="Secret")
@@ -94,18 +95,21 @@ else:
         assert {"apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"} <= set(disabled)
         assert "ANTHROPIC_API_KEY" not in os.environ
         schema = json.loads(Path(option("--output-schema")).read_text())
-        assert "answer" in schema["required"]
         Path(option("--output-last-message")).write_text(json.dumps(reply))
     else:
         assert option("--tools") == "" and option("--permission-mode") == "dontAsk"
         assert "--no-session-persistence" in args and "--strict-mcp-config" in args
         assert "--disable-slash-commands" in args and option("--setting-sources") == ""
-        assert "answer" in json.loads(option("--json-schema"))["required"]
+        schema = json.loads(option("--json-schema"))
         if "--bare" in args:
             assert os.environ["ANTHROPIC_API_KEY"] == ANTHROPIC
         else:
             assert "--safe-mode" in args and "ANTHROPIC_API_KEY" not in os.environ
         print(json.dumps(dict(structured_output=reply, result="Secret")))
+    assert "answer" in schema["required"]
+    choices = schema["$defs"]["_Canvas"]["properties"]["choices"]
+    assert "four" in choices["description"]
+    assert "minItems" not in choices and "maxItems" not in choices
 '''
 
 

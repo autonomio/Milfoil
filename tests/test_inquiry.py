@@ -10,19 +10,20 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import Mock, patch
 
-from milfoil.inquiry import Inquiry, Reply, codex_turn, context_for
+from milfoil.inquiry import Inquiry, Reply, codex_turn, context_for, parse_reply
 from milfoil.manifest import digest
-from milfoil.workbench import API, experiments, serve
+from milfoil.workbench import API, experiments, inquiry_view, serve
 
 
 DESIGN = dict(lenses=["balance"], solvers=["interval"], rubric="At most 19 L")
 PLOT = dict(kind="plot", title="Volume after four seconds", check=0, display="volume")
+ACTIONS = ["Raise inflow", "Lower outflow", "Extend the run", "Change initial volume"]
 
 
-def answer(*elements):
+def answer(*elements, choices=("Inflow", "Duration")):
     return dict(checks=[], answer=dict(
         title="Tank capacity", insight="Check the upper inflow.", elements=list(elements),
-        proposal=DESIGN, question="What should we vary?", choices=["Inflow", "Duration"],
+        proposal=DESIGN, question="What should we vary?", choices=list(choices),
         context="Keep outflow fixed."))
 
 
@@ -47,6 +48,26 @@ def wait_for_answer(desk):
 
 
 class InquiryTests(unittest.TestCase):
+    def test_sections_preserve_element_indices_and_old_decisions(self):
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Trace the path")
+        passage = dict(kind="text", title="A finding", text="Water returns to the tank.")
+        network = dict(kind="map", title="The loop", nodes=[dict(name="Tank", detail="Storage", related=[])])
+        options = ["One", "Two", "Three", "Four", "Five"]
+        reply = answer(passage, network, passage, choices=options)
+        reply["answer"]["files"] = [dict(path="notes.txt", content="Trial")]
+        state = send(desk, "respond", reply=reply)
+        original = digest(state["thread"])
+        sections = inquiry_view(state)["sections"]
+        self.assertEqual([s["kind"] for s in sections], ["lead", "text", "text", "files", "setup"])
+        self.assertEqual([s["element"] for s in sections[:3]], [1, 0, 2])
+        self.assertEqual(digest(state["thread"]), original)
+        self.assertFalse(inquiry_view(send(desk, "view", layout=dict(page="path")))["sections"])
+        past = inquiry_view(send(desk, "view", layout=dict(page="current", focus=0)))
+        self.assertEqual(past["sections"][-1]["kind"], "review")
+        self.assertEqual(past["thread"]["turns"][0]["answer"]["choices"], options)
+
     def test_long_inquiry_keeps_the_decision_path_across_sessions(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         desk = Inquiry(path)
@@ -132,6 +153,18 @@ class InquiryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             send(desk, "turn", choice=2)
 
+    def test_only_generated_answers_require_four_distinct_actions(self):
+        for choices in (ACTIONS[:3], [*ACTIONS, "Drain the tank"], [*ACTIONS[:3], " "],
+                        [*ACTIONS[:3], " RAISE   inflow "], [*ACTIONS[:3], "D) Drain the tank"],
+                        [*ACTIONS[:3], "x" * 65]):
+            with self.subTest(choices=choices), self.assertRaises(ValueError):
+                parse_reply(answer(choices=choices), {})
+            self.assertEqual(Reply.model_validate(answer(choices=choices)).answer.choices, choices)
+        raw = answer(choices=ACTIONS)
+        raw["answer"]["question"] = " "
+        with self.assertRaises(ValueError):
+            parse_reply(raw, {})
+
     def test_automatic_codex_retry_interprets_the_existing_receipt(self):
         prompts = []
 
@@ -142,7 +175,9 @@ class InquiryTests(unittest.TestCase):
             prompts.append(prompt)
             if len(prompts) == 2:
                 return 1
-            reply = checks() if len(prompts) == 1 else answer()
+            reply = checks() if len(prompts) == 1 else answer(choices=ACTIONS)
+            if len(prompts) == 3:
+                reply["answer"]["choices"].pop()
             Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(reply))
             return 0
 
@@ -163,8 +198,11 @@ class InquiryTests(unittest.TestCase):
         turn, = book["turns"]
         self.assertEqual(turn["checks"], [check])
         self.assertEqual(turn["answer"]["elements"][0]["display"], "volume")
-        self.assertEqual(len(prompts), 3)
+        self.assertEqual(turn["answer"]["choices"], ACTIONS)
+        self.assertEqual(len(prompts), 4)
         self.assertIn(receipt["run_id"], prompts[2])
+        self.assertIn(receipt["run_id"], prompts[3])
+        self.assertIn("four distinct actions", json.loads(prompts[3].splitlines()[-1])["correction"])
 
     def test_motion_is_data_and_the_playhead_is_shared(self):
         desk = Inquiry()
@@ -190,7 +228,7 @@ class InquiryTests(unittest.TestCase):
         attached = Inquiry(path)
         with closing(attached.db):
             saved = send(attached, "turn", text="How much will the tank hold?")["thread"]
-        respond = Mock(return_value=Reply.model_validate(answer()))
+        respond = Mock(return_value=Reply.model_validate(answer(choices=ACTIONS)))
         desk = Inquiry(path, responder=respond)
         self.addCleanup(desk.db.close)
         self.assertEqual(desk.book["phase"], "interrupted")
@@ -230,11 +268,14 @@ class InquiryTests(unittest.TestCase):
         request(status=304, **{"If-None-Match": f'"{revision}"'})
         ask = dict(action="turn", revision=revision, text="Can the tank exceed 19 L?", design=DESIGN)
         waiting = request(data=ask)
+        self.assertEqual(waiting["sections"], [])
         request(data=ask, status=409)
         self.assertEqual(request()["thread"]["phase"], "waiting")
         checked = request(data=dict(action="respond", revision=waiting["revision"], reply=checks()))
         ready = request(data=dict(action="respond", revision=checked["revision"], reply=answer(PLOT)))
         self.assertEqual(ready["thread"]["phase"], "ready")
         self.assertEqual(ready["drawings"]["0"]["figure"]["y"], "volume")
+        self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "evidence", "setup"])
+        self.assertEqual(ready["sections"][0]["element"], 0)
         self.assertEqual(request()["drawings"], ready["drawings"])
         self.assertEqual(request(API + "/inquiry/export"), ready["thread"])

@@ -1,3 +1,4 @@
+import {story} from "./story.js";
 import {mountSharing} from "./sharing.js";
 import {mountSettings} from "./settings.js";
 import {caption, svg} from "./plot.js";
@@ -23,6 +24,7 @@ const icons = {
   lens:"M17 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0M19 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0",
   solver:"M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
   rubric:"M3 6l1.5 1.5L8 4m3 2h10M3 12l1.5 1.5L8 10m3 2h10M3 18l1.5 1.5L8 16m3 2h10",
+  write:"M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z",
   down:"M6 9l6 6 6-6"
 };
 function icon(key) {
@@ -412,25 +414,71 @@ $("clear").onclick=()=>{
 };
 $("save").onclick=()=>send("configure",{design,layout:{right:false}});
 
-function decision(answer) {
-  const box=$("decision");
-  box.replaceChildren();
-  if (answer?.question) add(box,"div","",answer.question);
-  if(answer?.choices.length) {
-    const choices=add(box,"div","choices");
-    answer.choices.forEach((value,i)=>{
-      const b=button(choices,value,()=>{
-        choice=choice===i ? null : i;
-        decision(answer);
-        resizeInput();
-        $("input").focus();
-      });
-      b.ariaPressed=choice===i;
-      if (choice===i) b.prepend(icon("check"));
-    });
+let reader, replyMode="", decisionKey;
+function revealReply(mode) {
+  replyMode=mode;
+  const open=mode==="manual" || mode==="end";
+  const toggle=$("write-reply");
+  $("composer").classList.toggle("expanded",open);
+  $("reply").inert=!!toggle && !open;
+  if (toggle) {
+    toggle.ariaExpanded=String(open);
+    toggle.ariaLabel=open?"Hide reply":$("input").value?"Edit reply":"Write a reply";
+    toggle.querySelector("span").textContent=toggle.ariaLabel;
   }
-  $("input").placeholder=!answer?"Ask a question…":choice===null?"Reply or take this in a different direction…":"Add details if you like…";
-  $("input").rows=answer?1:2;
+  if (open) resizeInput();
+}
+function atEnd() {
+  if (!$("composer").hidden && !replyMode && choice===null) revealReply("end");
+}
+function leaveEnd() {
+  if (replyMode==="dismissed" || replyMode==="end" && !$("input").value && choice===null &&
+      !$("reply").contains(document.activeElement)) revealReply("");
+}
+function decision(answer) {
+  const box=$("decision"), input=$("input"), form=$("composer");
+  const key=answer ? state.thread.id+":"+state.thread.turns.length : "";
+  if (decisionKey!==key) {
+    decisionKey=key;
+    box.replaceChildren();
+    if (answer) {
+      const row=add(box,"div","decision-heading");
+      add(row,"div","",answer.question || "Where do you want to go next?");
+      const toggle=button(row,"",()=>{
+        if (form.classList.contains("expanded")) revealReply("dismissed");
+        else { revealReply("manual"); input.focus({preventScroll:true}); }
+      },"write-reply");
+      toggle.id="write-reply";
+      toggle.setAttribute("aria-controls","reply");
+      toggle.append(icon("write"));
+      add(toggle,"span");
+      toggle.append(icon("down"));
+      if (answer.choices.length) {
+        const choices=add(box,"div","choices");
+        choices.style.setProperty("--choices",Math.min(answer.choices.length,4));
+        answer.choices.forEach((value,i)=>{
+          const b=button(choices,"",event=>{
+            if (writing) return;
+            if (event.shiftKey || input.value.trim() || choice!==null) {
+              choice=choice===i ? null : i;
+              input.placeholder=choice===null?"Reply or take this in a different direction…":"Add details if you like…";
+              for (const [j,option] of [...choices.children].entries()) option.ariaPressed=String(j===choice);
+              revealReply("manual");
+              input.focus({preventScroll:true});
+            } else send("turn",{text:"",choice:i});
+          });
+          b.ariaPressed=String(i===choice);
+          b.title="Continue with this choice · Shift-click to add details";
+          add(b,"span","choice-key",i<26?String.fromCharCode(65+i):String(i+1));
+          add(b,"span","choice-label",value);
+          b.append(icon("arrow"));
+        });
+      }
+    }
+    input.rows=answer?1:2;
+    revealReply(answer && (!answer.choices.length || input.value || choice!==null)?"manual":"");
+  }
+  input.placeholder=!answer?"Ask a question…":choice===null?"Reply or take this in a different direction…":"Add details if you like…";
   for(const b of document.querySelectorAll("[data-setup]")) {
     const k=b.dataset.setup, value=state.thread.design[k];
     b.replaceChildren(icon(b.dataset.icon),k[0].toUpperCase()+k.slice(1));
@@ -491,66 +539,89 @@ function forkButton(parent,index) {
   fork.disabled=pending();
   return fork;
 }
-function canvas(parent,turn,index) {
-  const {thread,layout,drawings}=state, answer=turn.answer;
+function canvas(parent,turn,index,anchor) {
+  const {thread,layout,drawings,sections}=state, answer=turn.answer;
   const past=layout.focus!==null;
-  const first=answer.elements.findIndex(item=>item.kind!=="text");
-  const hero=add(parent,"div",first>=0?"hero split":"hero");
-  const intro=add(hero,"div","intro");
-  const top=add(intro,"div","overline");
-  label(top,"Turn "+(index+1));
-  if(past) button(top,"Return to latest",()=>show(null),"link").append(icon("arrow"));
-  else button(top,"View thread",()=>$("path").click(),"link").append(icon("path"));
-  forkButton(top).id="fork";
-  add(intro,"h1","",answer.title);
-  add(intro,"p","insight",answer.insight);
-  files(parent,answer,index);
-  const elements=add(parent,"div","elements");
-  answer.elements.forEach((item,i)=>{
-    if (item.kind==="text") {
-      const section=add(elements,"section","passage");
-      add(section,"h2","",item.title);
-      add(section,"p","",item.text);
-    } else {
-      const selected=layout.inspect.element===i?layout.inspect:{};
-      const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}),catalog.visuals);
-      drawing.dataset.element=i;
-      (i===first?hero:elements).append(drawing);
-      const controls=drawing.querySelector(".mf-controls");
-      if (i===first && controls) {
-        controls.dataset.element=i;
-        hero.append(controls);
+  const tools=$("story-tools");
+  tools.hidden=false;
+  const origin=add(tools,"div","story-origin");
+  label(origin,"Turn "+(index+1));
+  const nav=add(tools,"div","section-nav");
+  nav.role="navigation";
+  nav.ariaLabel="Answer sections";
+  const actions=add(tools,"div","story-actions");
+  if (past) button(actions,"Latest",()=>show(null),"link").append(icon("arrow"));
+  else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
+  forkButton(actions).id="fork";
+  const suggested=sections.findIndex(s=>s.kind==="setup");
+  const applied=same(answer.proposal,thread.design);
+
+  function illustration(copy,frame,i,lead) {
+    const item=answer.elements[i];
+    const selected=layout.inspect.element===i?layout.inspect:{};
+    const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}),catalog.visuals);
+    drawing.dataset.element=i;
+    const caption=drawing.querySelector("figcaption");
+    if (!lead || item.title===answer.title) caption.classList.add("story-alt");
+    if (!lead) {
+      const note=drawing.querySelector(".mf-visual-note");
+      if (note) copy.append(note);
+    }
+    frame.append(drawing);
+    const controls=drawing.querySelector(".mf-controls");
+    if (controls) {
+      controls.dataset.element=i;
+      copy.append(controls);
+    }
+  }
+  sections.forEach(({kind,title,element},i)=>{
+    const lead=kind==="lead";
+    const slide=add(parent,"section","story-section");
+    slide.id="section-"+(i+1);
+    slide.dataset.kind=kind;
+    const body=add(slide,"div","story-body");
+    const copy=add(body,"div","story-copy");
+    const frame=add(body,"div","story-frame");
+    const heading=add(copy,lead?"h1":"h2","",kind==="setup"?(applied && !past?"Active setup":"Proposed setup"):title);
+    heading.id="section-title-"+(i+1);
+    slide.setAttribute("aria-labelledby",heading.id);
+    heading.classList.toggle("long",title.length>52);
+    if (lead) add(copy,"p","insight",answer.insight);
+    if (kind==="text") {
+      add(frame,"p","story-text",answer.elements[element].text);
+    } else if (element!=null) {
+      illustration(copy,frame,element,lead);
+    } else if (kind==="files") files(frame,answer,index);
+    else if (kind==="evidence") evidence(frame,turn.checks);
+    else if (kind==="setup") {
+      const plan=answer.proposal;
+      const section=add(frame,"div","approach");
+      for (const [title,values] of [
+        ["Lenses",plan.lenses.map(id=>catalog.lenses[id].name)],
+        ["Solvers",plan.solvers.map(id=>solverNames[id]||id)],
+        ["Rubric",plan.rubric?[plan.rubric]:[]]]) {
+        if (!values.length) continue;
+        const row=add(section,"div");
+        label(row,title);
+        add(row,"p","",values.join(" · "));
       }
+      if (!past && !applied && thread.phase==="ready")
+        button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
+    } else if (kind==="review") {
+      add(copy,"p","insight",[turn.selected,turn.input].filter(Boolean).join(" · "));
+      const review=add(frame,"div","review");
+      approach(review,turn.design);
+      if (answer.question) add(review,"h2","",answer.question);
+      if (answer.choices.length) add(review,"p","",answer.choices.join(" · "));
+      if (past) button(review,"Return to latest",()=>show(null),"link").append(icon("arrow"));
+    }
+    if (lead && sections.length>1) {
+      const links=add(copy,"div","story-links");
+      button(links,"Next section",()=>reader.jump(1),"link").append(icon("down"));
+      if (suggested>1) button(links,applied?"View setup":"Review proposal",()=>reader.jump(suggested),"link");
     }
   });
-  if (first>=0 && (turn.checks.length || elements.childElementCount)) {
-    button(intro,turn.checks.length?"See evidence":"Read findings",
-      ()=> (turn.checks.length?parent.querySelector(".evidence"):elements).scrollIntoView(),
-      "proposal-link").append(icon("down"));
-  }
-  evidence(parent,turn.checks);
-  const plan=answer.proposal;
-  const suggested=plan.rubric||plan.lenses.length||plan.solvers.length;
-  if (suggested) {
-    const applied=same(plan,thread.design);
-    const section=add(parent,"section","approach");
-    label(section,!past&&applied?"Active setup":"Proposed setup");
-    approach(section,plan);
-    if (!past && !applied && thread.phase==="ready") {
-      const suggested=[plural(plan.lenses.length,"lens"),plural(plan.solvers.length,"solver")].join(" · ");
-      button(intro,"Review proposal · "+suggested,()=>section.scrollIntoView({block:"start"}),"proposal-link").append(icon("down"));
-      button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
-    }
-  }
-  if (past || thread.phase==="finished") {
-    const review=add(parent,"div","review");
-    add(review,"h2","","Your input");
-    add(review,"p","",[turn.selected,turn.input].filter(Boolean).join(" · "));
-    approach(review,turn.design);
-    if(answer.question) add(review,"h2","",answer.question);
-    if(answer.choices.length) add(review,"p","",answer.choices.join(" · "));
-    if(past) button(review,"Return to latest",()=>show(null),"link").append(icon("arrow"));
-  }
+  reader=story({surface:$("surface"),page:parent,nav,sections,icon,button,add,bottom:atEnd,away:leaveEnd,anchor});
 }
 
 function forkLink(step,entry,text,focus) {
@@ -749,17 +820,27 @@ function render(next) {
     || !same(old.thread.design,book.design) || turn?.checks.length!==old.thread.turns[index]?.checks.length;
   if (redraw) {
     const top=surface.scrollTop;
+    const reset=pageChanged || old?.thread.phase!==phase;
+    const anchor=!reset && reader ? reader.position() : null;
+    reader?.dispose();
+    reader=null;
+    $("story-tools").replaceChildren();
+    $("story-tools").hidden=true;
+    surface.classList.toggle("reading",!path && !starting);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
     disposeFigures();
     page.replaceChildren();
     page.className=path?"timeline":"answer";
     if(path) thread(page);
-    else if(!starting) canvas(page,turn,index);
-    surface.scrollTop=pageChanged||old?.thread.phase!==phase?0:top;
+    if (reset) surface.scrollTop=0;
+    if (!starting && !path) canvas(page,turn,index,anchor);
+    else if (!reset) surface.scrollTop=top;
     if (path && pageChanged && !latest) page.querySelector(".rail").children[index].scrollIntoView({block:"start"});
     if (control && selected!==undefined) {
-      page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
+      const restore=()=>page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
+      restore();
+      requestAnimationFrame(()=>{if(document.activeElement===document.body) restore();});
     }
   }
   if (!old || $("notice").textContent.endsWith("Retrying")) notice("");

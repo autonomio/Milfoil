@@ -101,10 +101,3 @@
   .mf-controls label { grid-template-columns:minmax(0,1.1fr) minmax(75px,1fr) minmax(5ch,auto); gap:8px; font-size:14px; min-height:40px }
   .mf-visual-note { font-size:14px }
 }
-
-@container(min-width:1000px) {
-  .split:has(> .mf-controls) { grid-template-rows:auto 1fr; row-gap:0 }
-  .split:has(> .mf-controls) .mf-figure { grid-column:2; grid-row:1 / 3 }
-  .split > .mf-controls { grid-column:1; margin-top:20px; font-size:15px }
-  .split > .mf-controls label { grid-template-columns:minmax(0,1.3fr) minmax(75px,1.7fr) minmax(5ch,auto); gap:8px }
-}

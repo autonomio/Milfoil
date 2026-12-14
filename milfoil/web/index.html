@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/figures.css">
   <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/sharing.css">
+  <link rel="stylesheet" href="/story.css">
   <script type="module" src="/desk.js"></script>
 </head>
 <body inert>
@@ -49,6 +50,7 @@
       <div class="list" id="questions"></div>
     </aside>
     <main>
+      <div id="story-tools" hidden></div>
       <div id="surface">
         <div id="start" hidden>
           <div id="art"><canvas aria-hidden="true"></canvas></div>
@@ -60,7 +62,7 @@
       </div>
       <form id="composer" hidden>
         <div id="decision"></div>
-        <div class="entry">
+        <div id="reply"><div class="reply-clip"><div class="entry">
           <textarea id="input" rows="2" maxlength="16000" aria-label="Research question or reply" placeholder="Ask a question…" required></textarea>
           <div class="actions">
             <button type="button" data-setup="lenses" data-icon="lens">Lenses</button>
@@ -68,7 +70,7 @@
             <button type="button" data-setup="rubric" data-icon="rubric">Rubric</button>
             <button type="submit" id="send" data-icon="up" aria-label="Send" title="Send · Enter"></button>
           </div>
-        </div>
+        </div></div></div>
       </form>
     </main>
     <aside id="right" aria-label="Research setup" hidden>
