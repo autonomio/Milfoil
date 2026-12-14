@@ -42,7 +42,7 @@ def _diagnosis(error):
         kind = "request"
     elif (code and code >= 500) or "overloaded" in text:
         kind = "overloaded"
-    elif re.search("disconnect|connection|network|timed? out", text):
+    elif re.search("disconnect|connection|network|timed?[ _-]?out", text):
         kind = "connection"
     else:
         kind = "provider"

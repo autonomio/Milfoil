@@ -87,6 +87,9 @@ else:
     else:
         assert model in ("claude-opus-5-5", "claude-fable-5-2")
         assert args.count("--effort") == 1 and option("--effort") == ctx.get("effort","max")
+    if ctx.get("mode") == "offline":
+        print("TimeoutError: Secret", file=sys.stderr)
+        sys.exit(1)
     if ctx.get("mode") == "quota":
         print(json.dumps(dict(type="result", is_error=True, api_error_status=429, result="Secret")))
         sys.exit(1)
@@ -294,6 +297,9 @@ class ProviderTests(unittest.TestCase):
             run("quota")
         event = log.read()[-1]
         self.assertEqual((event["reason"],event["http_status"],event["exit_code"]), ("quota",429,1))
+        with self.assertRaisesRegex(RuntimeError, "connection"):
+            run("offline")
+        self.assertEqual(log.read()[-1]["reason"], "connection")
         self.assertNotIn("Secret",json.dumps(log.read()))
         self.assertNotIn("synthetic input",json.dumps(log.read()))
         start = monotonic()
