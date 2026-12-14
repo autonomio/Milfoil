@@ -32,6 +32,7 @@ FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
+          "story.js": "text/javascript", "story.css": "text/css",
           "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
           "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
@@ -282,12 +283,37 @@ class Workbench:
         return sheet | dict(sheet_id=digest(sheet))
 
 
+def _sections(turn, review, has_files):
+    """Address the original elements so presentation never rewrites a saved turn."""
+    answer = turn["answer"]
+    elements = answer["elements"]
+    lead = next((i for i, item in enumerate(elements) if item["kind"] != "text"), None)
+    yield dict(kind="lead", title=answer["title"], element=lead)
+    for i, item in enumerate(elements):
+        if i != lead:
+            yield dict(kind=item["kind"], title=item["title"], element=i)
+    if has_files:
+        yield dict(kind="files", title="Files")
+    if turn["checks"]:
+        yield dict(kind="evidence", title="Evidence")
+    if any(answer["proposal"].values()):
+        yield dict(kind="setup", title="Research setup")
+    if review:
+        yield dict(kind="review", title="Your input")
+
+
 def inquiry_view(state):
-    """Derive the visible plots without modifying the saved turns."""
+    """Derive the sections, plots and older files without modifying saved turns."""
     turns, layout = state["thread"]["turns"], state["layout"]
-    drawings = {}
+    artifacts = {str(i): files for i, t in enumerate(turns)
+                 if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
+    drawings, sections = {}, []
     if turns and layout["page"] == "current":
-        turn = turns[layout["focus"] if layout["focus"] is not None else -1]
+        active = layout["focus"] if layout["focus"] is not None else len(turns) - 1
+        turn = turns[active]
+        if turn["answer"]:
+            review = layout["focus"] is not None or state["thread"]["phase"] == "finished"
+            sections = list(_sections(turn, review, turn["answer"].get("files") or str(active) in artifacts))
         for i, element in enumerate((turn["answer"] or {}).get("elements", [])):
             if element["kind"] != "plot":
                 continue
@@ -301,10 +327,7 @@ def inquiry_view(state):
                 drawings[str(i)] = dict(case=case, index=index, figure=_figure(receipt, view, Scene()))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
-    # Derive older code files without changing any turn digest.
-    artifacts = {str(i): files for i, t in enumerate(turns)
-                 if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
-    return state | dict(drawings=drawings, artifacts=artifacts)
+    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections)
 
 
 class Handler(BaseHTTPRequestHandler):

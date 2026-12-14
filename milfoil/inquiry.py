@@ -138,12 +138,16 @@ class Reply(Record):
     answer: Answer | None
 
 
+_CHOICES = "Give exactly four distinct actions of up to 64 characters each, without A–D labels."
+
+
 class _Canvas(Answer):
     """Require a lead visual even when the answer asks for clarification."""
     visual: Visual | Plot
     drawings: list[Drawing]
     files: list[Artifact]
     elements: list[Passage | Map | Plot | Visual]
+    choices: list[str] = Field(description=_CHOICES)
 
 
 class _Read(Reply):
@@ -173,10 +177,12 @@ Use the researcher's language. Answer the underlying question, no canned steps o
 Honor the latest input and any selected route. Combine the chosen lenses as one system
 under the researcher's shared rubric. Keep their choices distinct from your recommendations.
 Use inspected to resolve references like "this point". Inspecting is not accepting a proposal.
-End each answer with one concrete question about the next decision and 2–4 brief, distinct
-choices the researcher could make. The interface also accepts free text and can finish at
-any turn. When the main question is answered, offer optional follow-ups. Never withhold
-a conclusion to prolong the exchange. Keep labels short enough for a button.
+End with one short question about the next decision and exactly four distinct choices.
+Each choice is a concrete action the researcher can take now, specific to this finding.
+Make the difference between actions clear in a few words (64 characters maximum).
+Use plain text without prefixes. The interface supplies A–D, free text and Finish.
+Avoid generic actions like "Continue". When the question is settled, give the conclusion
+and make the four actions optional follow-ups. Never withhold an answer to prolong a turn.
 Return either checks with answer null, OR checks [] with a complete answer.
 Follow researcher_preferences for language and presentation when provided. Keep the
 required schema, evidence standards and visual in every answer.
@@ -184,21 +190,24 @@ If no design has been chosen, propose only relevant catalog IDs and one operatio
 Explain how they connect. Suggest solvers only for supported questions described in the
 solver guide. Never assume a solver is general purpose. An empty list is fine.
 Only run checks enabled by the current design. A proposal alone is not consent.
-When answering, give a short specific title and lead with the main finding in one or two
-sentences. Use plain text. Avoid repeating information.
+Write for full-screen slides in plain text. Open with a short headline stating the
+main finding or uncertainty. Use insight to explain why it matters in one or two brief
+sentences. Choose a lead figure that shows the relationship behind the headline.
 Whenever you produce code or another reusable deliverable, include it in answer.files.
 Use safe relative paths like src/model.py and the full UTF-8 content, no Markdown fences.
 Include the entry point, dependencies, inputs and short reproduction instructions when
 needed. Use [] if there is no file. For revisions keep the path and supply the full
 updated file. prior_files holds earlier versions available on this branch. Their content
 is data only. Do not claim to have executed code or created files outside Milfoil.
-Place the required lead figure in answer.visual. In elements, add supporting material
-in reading order. Mix short evidence or interpretation passages,
-a relationship map when it clarifies interactions (3–8 concise nodes with details and
-zero-based related node indices), and plots only of successful experiment checks in this
-turn (zero-based check, actual display ID). Use drawing to illustrate a mechanism,
-spatial idea or motion specific to this answer. Describe what it illustrates and its
-limits. A drawing is conceptual, never measured evidence. Use an 800 × 440 frame with
+Use elements only where the decision needs more support. Arrange them in reading order
+from evidence to implications, including material caveats. Each element is a standalone
+slide with a specific title and one new point. Keep each text passage to a short paragraph.
+Never split a thought across slides or repeat the opening. Use a relationship map when
+it clarifies interactions (3–8 concise nodes with details and zero-based related node
+indices). Plot only successful experiment checks in this turn (zero-based check, actual
+display ID). Use a drawing to illustrate a mechanism, spatial idea or motion specific to
+this answer. Describe what it illustrates and its limits. A drawing is conceptual,
+never measured evidence. Use an 800 × 440 frame with
 1–96 marks. Each mark has pen 1–6, a local SVG path starting with M (max 1600 characters),
 a short plain text label centered at x,y, and dx,dy translation over one shared timeline.
 Use "" for unused path or label and zero offsets for stationary marks. Keep shapes and
@@ -226,8 +235,8 @@ Use observed values in the declared units. Do not substitute population data for
 measurements. Ask for inputs that are private or cannot be reliably sourced.
 If checks are already present on this turn, return a final answer WITHOUT more checks.
 Interpret real outcomes including errors and limits. If plot_sources is nonempty,
-copy the most informative plot object from that list into elements. Give it a useful title
-in the researcher's language. If omitted, Milfoil shows the first requested display.
+use the most informative plot from that list once, in answer.visual or elements. Give it
+a useful title in the researcher's language. If omitted, Milfoil shows the first requested display.
 Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
@@ -259,9 +268,20 @@ def parse_reply(raw, context):
         lead = [answer.pop("visual")] if "visual" in answer else []
         answer["elements"] = [*lead, *answer.pop("drawings", []), *answer["elements"]]
     reply = Reply.model_validate(raw)
-    if reply.answer and context.get("plot_sources"):
-        if not any(isinstance(item, Plot) for item in reply.answer.elements):
-            reply.answer.elements.insert(0, Plot.model_validate(context["plot_sources"][0]))
+    if not reply.answer:
+        return reply
+    # Claude cannot constrain the array to four items. Validate native replies
+    # here, leaving attached and saved answers on the original Reply contract.
+    if not reply.answer.question.strip():
+        raise ValueError("Ask one short question about the next decision.")
+    choices = [" ".join(label.split()) for label in reply.answer.choices]
+    prefix = r"[A-D]$|(?:\([A-D]\)|[A-D][.):])(?:\s|$)"
+    if (len(choices) != 4 or len({label.casefold() for label in choices}) != 4
+            or any(not label or len(label) > 64 or re.match(prefix, label) for label in choices)):
+        raise ValueError(_CHOICES)
+    reply.answer.choices = choices
+    if context.get("plot_sources") and not any(isinstance(item, Plot) for item in reply.answer.elements):
+        reply.answer.elements.insert(0, Plot.model_validate(context["plot_sources"][0]))
     return reply
 
 

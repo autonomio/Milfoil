@@ -22,7 +22,7 @@ function spread(ys, top, bottom) {
 
 let hatchId = 0, ruler;
 
-export function renderData({chart, width:w, element, selected, select, progress = 100, height}) {
+export function renderData({chart, width:w, element, selected, select, progress = 100, height, available=302}) {
   const {form, items, labels, x_label, y_label, unit} = element;
   const n = items.length, data = items.map(d => d.values), active = items[selected];
   const tight = w < 420, size = tight ? 12.5 : 14;
@@ -212,7 +212,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
     extent(hist ? data.flatMap(v=>v.slice(0,2)) : data.map(v=>v[0]));
   const ys = calibration ? [0,1] : hist ? [0,Math.max(...frequencies) || 1] :
     extent(line || band ? data.flat() : data.map(v=>v[1]));
-  const top = 42, bottom = tight ? 214 : 250;
+  const top = 42, bottom = tight ? 214 : Math.max(164,Math.min(394,available-52));
   const left = Math.min(w*.25, Math.max(32, ...ys.map(v => length(format(v))+12)));
   const right = w - (line && n>1 ? Math.min(w*.24,112) : 11);
   const x = scale(xs,left,right), y = scale(ys,bottom,top);
