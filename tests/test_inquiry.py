@@ -136,6 +136,9 @@ class InquiryTests(unittest.TestCase):
         prompts = []
 
         def fake_cli(command, prompt, *args, **kwargs):
+            self.assertEqual(command[command.index("--model") + 1], "gpt-6.3-astra")
+            self.assertIn('model_reasoning_effort="ultra"', command)
+            self.assertNotIn("multi_agent", command)
             prompts.append(prompt)
             if len(prompts) == 2:
                 return 1
@@ -145,6 +148,7 @@ class InquiryTests(unittest.TestCase):
 
         desk = Inquiry(responder=codex_turn)
         self.addCleanup(desk.db.close)
+        self.assertEqual(desk.state()["agent"], "GPT-6.3 Astra · Ultra")
         with patch("milfoil.inquiry.run_codex", side_effect=fake_cli):
             send(desk, "turn", text="Can inflow exceed 3.5 L/s?", design=DESIGN)
             paused = wait_for_answer(desk)

@@ -62,19 +62,19 @@ class HostedTests(unittest.TestCase):
         a, b = self.call(), self.call(user="789")
         self.assertNotEqual(a["user"], b["user"])
         change = dict(action="save", revision=a["revision"], changes=dict(
-            provider="claude", model="sonnet", language="French", instructions="Use SI", theme="light"))
+            provider="claude", model="claude-fable-5-2", language="French", instructions="Use SI", theme="light"))
         saved = self.call(body=change)
         self.call(body=change, status=409)
         self.call(body=change, user="789", status=409)
         self.assertEqual(self.call(user="789"), b)
         desk = self.call(INQUIRY)
-        self.assertEqual(desk["agent"], "sonnet")
+        self.assertEqual(desk["agent"], "Fable 5.2 · Max")
         self.call(INQUIRY, dict(action="turn", revision=desk["revision"], text="A private question"))
         book = wait_for_answer(self.server.users["123"].inquiry)
         self.assertEqual(book["phase"], "ready")
         self.assertEqual(book["turns"][0]["answer"]["elements"][0]["kind"], "visual")
         provider, model, context = self.providers.turn.call_args.args
-        self.assertEqual((provider, model), ("claude", "sonnet"))
+        self.assertEqual((provider, model), ("claude", "claude-fable-5-2"))
         self.assertEqual(context["researcher_preferences"], {"language": "French", "instructions": "Use SI"})
         self.assertNotIn("Use SI", json.dumps(self.call(INQUIRY + "/file")))
         other = self.call(INQUIRY, user="789")
@@ -87,6 +87,42 @@ class HostedTests(unittest.TestCase):
         self.assertEqual(self.call(INQUIRY)["layout"]["theme"], "light")
         self.assertEqual(self.call(INQUIRY)["thread"], book)
         self.assertFalse(self.call(INQUIRY, user="789")["library"])
+
+    def test_model_choices_and_effort_are_fixed_by_the_server(self):
+        state = self.call()
+        self.assertEqual(state["models"], {"codex": ["gpt-6.3-astra", "gpt-6.2-sol"],
+                                           "claude": ["claude-opus-5-5", "claude-fable-5-2"]})
+        self.assertEqual((state["model"], state["effort"]), ("gpt-6.3-astra", "ultra"))
+        for changes in (dict(model=""), dict(model="gpt-6-luna"), dict(model="claude-opus-5-5"),
+                        dict(provider="claude", model="sonnet"), dict(provider="claude", model="haiku"),
+                        dict(model="other"), dict(effort="low")):
+            self.call(body=dict(action="save", revision=state["revision"], changes=changes), status=400)
+        self.assertEqual(self.call(), state)
+        for changes, expected in ((dict(model="gpt-6.2-sol"), "gpt-6.2-sol"),
+                                  (dict(provider="claude"), "claude-opus-5-5"),
+                                  (dict(model="claude-fable-5-2"), "claude-fable-5-2"),
+                                  (dict(provider="codex"), "gpt-6.3-astra")):
+            state = self.call(body=dict(action="save", revision=state["revision"], changes=changes))
+            self.assertEqual(state["model"], expected)
+            self.assertEqual(state["effort"], "ultra" if expected == "gpt-6.3-astra" else "max")
+            self.assertEqual(self.call(INQUIRY)["agent"], state["model_options"][expected]["label"])
+
+    def test_old_settings_keep_the_provider_and_other_preferences(self):
+        for i, (provider, old, selected) in enumerate((
+                ("codex", "", "gpt-6.3-astra"), ("codex", "gpt-5.6-luna", "gpt-6.3-astra"),
+                ("codex", "gpt-6.2-sol", "gpt-6.2-sol"), ("claude", "", "claude-opus-5-5"),
+                ("claude", "opus", "claude-opus-5-5"), ("claude", "sonnet", "claude-opus-5-5"),
+                ("claude", "haiku", "claude-opus-5-5"), ("claude", "fable", "claude-fable-5-2"),
+                ("claude", "claude-fable-5-1", "claude-fable-5-2")), start=100):
+            folder = self.home / str(i)
+            folder.mkdir()
+            settings = folder / "settings.json"
+            original = json.dumps(dict(provider=provider, model=old, language="French", theme="light"))
+            settings.write_text(original)
+            result = self.call(user=str(i))
+            self.assertEqual((result["provider"], result["model"]), (provider, selected))
+            self.assertEqual((result["language"], result["theme"]), ("French", "light"))
+            self.assertEqual(settings.read_text(), original)
 
     def test_credentials_never_become_an_inquiry_or_setting(self):
         secret = "dummy-private-value"
