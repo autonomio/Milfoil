@@ -184,7 +184,7 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
     add(body,"h3","",thread.title);
     const members = list.members.filter(member => member.id !== list.me.id);
     if (complete(thread) && members.length) {
-      add(body,"p","muted","Share the full history of "+count(thread.turns.length)+", including files and setup. Later changes stay private. Recipients keep any forks they make, even if you revoke access.");
+      add(body,"p","muted","Share the full history of "+count(thread.turns.length)+", including the journal, files and setup. Later changes stay private. Recipients keep any forks they make, even if you revoke access.");
       const row = add(body,"div","share-recipient");
       const select = add(row,"select");
       select.ariaLabel = "Portal member";
@@ -316,6 +316,11 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
             add(page,"p","muted",[node.name || node.label,node.detail,node.values?.join(", ")].filter(Boolean).join(" · "));
           }
         }
+      }
+      if (answer.journal) {
+        const note = add(page,"details");
+        add(note,"summary","","Journal · "+answer.journal.principle);
+        add(note,"p","",answer.journal.remark);
       }
       for (const file of answer.files || []) {
         const d = add(page,"details");

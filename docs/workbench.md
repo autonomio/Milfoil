@@ -4,7 +4,10 @@ Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask
 
 1. Choose lenses and solvers in **Setup**, or ask for a proposal. Give the lenses one shared rubric, such as “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** changes the design for subsequent turns.
 2. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to continue immediately. Choose **Write a reply** at any point, or scroll to the end to reveal the editor. To combine a suggestion with your own instructions, type first and select the suggestion, or Shift-click it. Press Enter to send and Shift-Enter for a line break.
-3. Open **Thread** to revisit earlier decisions, inputs and findings. **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
+3. Open **Thread** to revisit earlier decisions, inputs and findings.
+4. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
+
+**Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
 
 ## Portal access
 
@@ -18,7 +21,7 @@ The hosted entry point, `python -m milfoil.hosted`, trusts the Portal edge on a 
 
 ## Share a thread
 
-On a hosted desk, open a thread and choose **Share**. Select the recipient by GitHub name and confirm **Share privately**. This sends a read-only snapshot of the whole thread, including every completed turn, setup, check, figure and file. Selecting an earlier turn on the canvas does not shorten the snapshot. Other threads, account connections, private settings and future turns stay in your workspace.
+On a hosted desk, open a thread and choose **Share**. Select the recipient by GitHub name and confirm **Share privately**. This sends a read-only snapshot of the whole thread, including every completed turn, journal entry, setup, check, figure and file. Selecting an earlier turn on the canvas does not shorten the snapshot. Other threads, account connections, private settings and future turns stay in your workspace.
 
 In **Inquiries → Shared with me**, the recipient can preview a turn and choose **Fork and continue**. The new thread includes the history through that turn and identifies the sender and branch point. The recipient answers with their own model. Use **Share → Revoke** to remove access to a snapshot. Existing copies remain independent. Sharing again after more turns creates another snapshot.
 
@@ -38,7 +41,7 @@ To enable the sharing directory, provision `/data/members.json` privately with t
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
 
-Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. It also receives the latest versions of files on this branch, newest first, up to 64 files and 48,000 characters in total. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
+Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, journal entry, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. It also receives the latest versions of files on this branch, newest first, up to 64 files and 48,000 characters in total. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
 
 ### Public datasets
 
@@ -111,7 +114,7 @@ For a fresh inquiry, replace the revision in this example with the current value
 ```
 
 - `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
-- `view` patches `layout`. Set `page` to `current` or `path`, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
+- `view` patches `layout`. Set `page` to `current` for Canvas, `path` for Thread or `journal` for Journal, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
 - Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
 - Use `fork` to branch at the current focus or supply `layout.focus` in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
 
@@ -121,7 +124,8 @@ When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `d
 
 1. Optionally submit one batch of up to 12 checks with `answer: null`. Each check gives a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md) for `experiment` with `action: "run"` or `evaluate`. Use only the selected lenses and solvers.
 2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
-3. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
+3. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
+4. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 
 ### Generating a canvas
 

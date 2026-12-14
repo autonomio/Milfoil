@@ -18,7 +18,7 @@ Use [Python or the command line](docs/reference.md) for individual calculations,
 
 Portal members can [open Milfoil](https://milfoil.autonom.io/) and connect their own GPT or Claude account under **Settings**. Every new answer includes a figure. [Explore an answer](docs/workbench.md#visual-answers) by changing a parameter, choosing a point or stepping through a process.
 
-After [installation](#install), run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question. Choose lenses and solvers under one rubric, or let your signed-in Codex CLI propose a setup. Follow a suggestion, add your own observations or change direction. **Canvas** shows the current answer. **Thread** traces how you reached it. Inquiries are saved locally. You can [download, verify, reopen and fork an inquiry](docs/workbench.md#save-reopen-and-branch). See [the shared API and what goes to Codex](docs/workbench.md).
+After [installation](#install), run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question. Choose lenses and solvers under one rubric, or let your signed-in Codex CLI propose a setup. Follow a suggestion, add your own observations or change direction. **Canvas** shows the current answer. **Thread** traces how you reached it. **Journal** collects technical remarks on the principles and assumptions behind each answer. Inquiries are saved locally. You can [download, verify, reopen and fork an inquiry](docs/workbench.md#save-reopen-and-branch). See [the shared API and what goes to Codex](docs/workbench.md).
 
 ## Key features
 

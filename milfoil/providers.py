@@ -349,5 +349,5 @@ class Providers:
                 raw = result.get("structured_output") or json.loads(result["result"])
             return parse_reply(raw, context)
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
-            raise ValueError("Return a valid structured Milfoil reply with a lead visual, a question "
-                             "and four distinct short choices without A–D prefixes.") from None
+            raise ValueError("Return a valid structured Milfoil reply with a lead visual, a journal entry, "
+                             "a question and four distinct short choices without A–D prefixes.") from None

@@ -11,6 +11,7 @@ const animate = field(document.querySelector("canvas"));
 const icons = {
   canvas:"M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M7 12l5-5 5 5-5 5z",
   path:"M7 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9",
+  journal:"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   plus:"M12 4v16M4 12h16", close:"M6 6l12 12M6 18 18 6", check:"M4 12l5 5L20 6",
   up:"M12 20V4m-7 7 7-7 7 7", arrow:"M4 12h16m-7-7 7 7-7 7",
   sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.2 2.2m11.6 11.6L20 20M4 20l2.2-2.2M17.8 6.2 20 4",
@@ -164,6 +165,7 @@ $("path").onclick=()=>{
   const {origin,turns}=state.thread;
   view({page:"path",focus:state.layout.focus??forkStart(origin,turns.length)});
 };
+$("journal").onclick=()=>view({page:"journal"});
 $("new").onclick=()=>send("new");
 $("theme").onclick=toggleTheme;
 $("status").onclick=()=>view({status:!state.layout.status});
@@ -334,7 +336,8 @@ function library() {
   }
   function branch(parent,entry,matched=false) {
     const group=add(parent,"div","branch"), name=threadName(entry);
-    const b=button(group,"",()=>state.layout.page==="path"?openPath(entry):send("open",{thread:entry.id}));
+    const b=button(group,"",()=>state.layout.page==="path"?openPath(entry):
+      send("open",{thread:entry.id,layout:{page:state.layout.page}}));
     add(b,"span","",name);
     b.title=name;
     const forks=children.get(entry.id);
@@ -711,6 +714,34 @@ function thread(parent) {
   });
 }
 
+function journal(parent) {
+  const {title,turns,id}=state.thread;
+  const entries=[];
+  turns.forEach(({answer},i)=>{
+    if (answer?.journal) entries.push({i,...answer.journal});
+  });
+  const heading=add(parent,"div","overline");
+  label(heading,plural(entries.length,"remark"));
+  if (entries.length) button(heading,"Download memo",()=>{
+    const notes=entries.map(({i,principle,remark})=>"Turn "+(i+1)+" · "+principle+"\n"+remark);
+    const memo=[title,...notes].join("\n\n")+"\n";
+    downloadBlob("milfoil-journal-"+id.slice(0,8)+".txt",new Blob([memo],{type:"text/plain;charset=utf-8"}));
+  },"link").prepend(icon("download"));
+  add(parent,"h1","","Journal");
+  for (const {i,principle,remark} of entries) {
+    const entry=add(parent,"article");
+    entry.dataset.turn=i;
+    const row=add(entry,"div");
+    add(row,"h2","",principle);
+    const link=button(row,"Turn "+(i+1),()=>show(i===turns.length-1?null:i),"link");
+    link.title="Open turn "+(i+1)+" on Canvas";
+    link.append(icon("arrow"));
+    add(entry,"p","",remark);
+  }
+  if (!turns.at(-1).answer) add(parent,"p","muted",phaseText[state.thread.phase]);
+  else if (!entries.length) add(parent,"p","muted","No remarks were recorded for these turns. New answers will add technical notes here.");
+}
+
 let repositoryTimer;
 function repositoryStatus(repo) {
   openSettings?.repository(repo);
@@ -748,20 +779,23 @@ function render(next) {
   const changed=old?.thread.id!==book.id;
   const fresh=changed || old.thread.turns.length!==turns.length;
   const pageChanged=fresh || old.layout.page!==l.page || old.layout.focus!==l.focus;
-  const empty=!turns.length, latest=l.focus===null, path=l.page==="path"&&!empty;
+  const empty=!turns.length, latest=l.focus===null;
+  const current=empty||l.page==="current", path=!empty&&l.page==="path";
   const index=l.focus??turns.length-1, turn=turns[index];
   const pendingTurn=!turn?.answer && !empty;
   const editable=phase==="ready"||phase==="empty";
-  const starting=!path&&(empty||pendingTurn);
+  const starting=current&&(empty||pendingTurn);
   const surface=$("surface"), page=$("page");
   document.documentElement.dataset.theme=l.theme;
   document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
   const active=next.library.find(entry=>entry.id===book.id);
   $("title").textContent=empty?"New inquiry":(book.origin?originLabel(book.origin)+" · ":"")+threadName(active||book);
   $("title").title=book.title;
-  $("current").ariaPressed=!path;
-  $("path").ariaPressed=path;
-  $("path").disabled=empty;
+  $("current").ariaPressed=current;
+  for (const tab of ["path","journal"]) {
+    $(tab).ariaPressed=!empty&&l.page===tab;
+    $(tab).disabled=empty;
+  }
   $("new").disabled=pending();
   $("library").ariaExpanded=l.left;
   $("setup").ariaExpanded=l.right;
@@ -806,7 +840,7 @@ function render(next) {
   $("start").classList.toggle("pending",pendingTurn);
   document.querySelector("main").classList.toggle("opening",starting);
   page.hidden=starting;
-  $("composer").hidden=path||!latest||!editable;
+  $("composer").hidden=!current||!latest||!editable;
   if (!$("composer").hidden) decision(turn?.answer);
   if (starting) {
     $("prompt").textContent=empty?"What do you want to find out?":phase==="interrupted"?"This turn paused":
@@ -826,17 +860,21 @@ function render(next) {
     reader=null;
     $("story-tools").replaceChildren();
     $("story-tools").hidden=true;
-    surface.classList.toggle("reading",!path && !starting);
+    surface.classList.toggle("reading",current && !starting);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
     disposeFigures();
     page.replaceChildren();
-    page.className=path?"timeline":"answer";
-    if(path) thread(page);
+    page.className=current?"answer":path?"timeline":"journal";
+    if (path) thread(page);
+    else if (!current) journal(page);
     if (reset) surface.scrollTop=0;
-    if (!starting && !path) canvas(page,turn,index,anchor);
+    if (!starting && current) canvas(page,turn,index,anchor);
     else if (!reset) surface.scrollTop=top;
-    if (path && pageChanged && !latest) page.querySelector(".rail").children[index].scrollIntoView({block:"start"});
+    if (!current && pageChanged && !latest) {
+      const entry=path?page.querySelector(".rail").children[index]:page.querySelector('[data-turn="'+index+'"]');
+      entry?.scrollIntoView({block:"start"});
+    }
     if (control && selected!==undefined) {
       const restore=()=>page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
       restore();
