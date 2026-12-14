@@ -38,7 +38,15 @@ To enable the sharing directory, provision `/data/members.json` privately with t
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
 
-Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. It also receives the latest versions of files on this branch, newest first, up to 64 files and 48,000 characters in total. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Web search and shell tools are disabled. **Retry turn** continues an interrupted turn with any saved checks.
+Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. It also receives the latest versions of files on this branch, newest first, up to 64 files and 48,000 characters in total. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
+
+### Public datasets
+
+Automatic replies on local and hosted desks can search the web when asked or when outside evidence would help. For example, choose the interval solver and ask “Did Finland’s population exceed 5.5 million in 2023? Check the World Bank data.” You can also give a public HTTPS link directly. The agent can inspect a dataset before requesting calculations with your selected solvers.
+
+Search terms go to the provider’s search service. Milfoil can make anonymous HTTPS reads on port 443 from the machine running the desk. Use public links without keys or private data. For each turn Milfoil accepts up to four URLs and reads the first 32 KiB of uncompressed UTF-8 text per URL, including CSV and JSON. For larger sources prefer a filtered API query. Binary files and sign-in flows are unsupported.
+
+The agent receives these excerpts. The turn’s optional `sources` list records each URL, UTC retrieval time, text, truncation flag and error. Saved excerpts travel with downloads, shares and private repository sync. Opening and replaying an inquiry never fetches them again. Replay checks the calculation using the recorded inputs. It cannot verify the publisher’s original observations.
 
 Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic Codex calls.
 

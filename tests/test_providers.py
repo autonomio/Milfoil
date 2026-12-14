@@ -89,7 +89,7 @@ else:
     if name == "codex":
         assert args[-1] == "-" and "--ephemeral" in args and "--ignore-user-config" in args
         assert option("--ask-for-approval") == "never" and option("--sandbox") == "read-only"
-        assert "mcp_servers={}" in args and 'web_search="disabled"' in args
+        assert "mcp_servers={}" in args and 'web_search="live"' in args
         disabled = [args[i+1] for i, a in enumerate(args) if a == "--disable"]
         assert ("multi_agent" in disabled) == (effort != "ultra")
         assert {"apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"} <= set(disabled)
@@ -97,7 +97,8 @@ else:
         schema = json.loads(Path(option("--output-schema")).read_text())
         Path(option("--output-last-message")).write_text(json.dumps(reply))
     else:
-        assert option("--tools") == "" and option("--permission-mode") == "dontAsk"
+        assert option("--tools") == option("--allowedTools") == "WebSearch"
+        assert option("--permission-mode") == "dontAsk"
         assert "--no-session-persistence" in args and "--strict-mcp-config" in args
         assert "--disable-slash-commands" in args and option("--setting-sources") == ""
         schema = json.loads(option("--json-schema"))

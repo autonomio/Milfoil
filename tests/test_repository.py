@@ -88,6 +88,24 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(commit[2]["tree"], TREE)
         self.assertEqual(ref, ("PATCH", "repositories/17/git/refs/heads/main", dict(sha=COMMIT, force=False)))
 
+    def test_pending_sources_are_append_only(self):
+        self.repos = [REPO] * 9
+        document = json.loads(self.waiting["inquiry.milfoil"])
+        book = document["thread"]
+        turn, = book["turns"]
+        source = dict(url="https://data.example/levels", retrieved_at="2026-01-01T00:00:00Z",
+                      text="12", truncated=False, error="")
+        turn["sources"] = [source]
+        first = build_folder(pack(book, document["view"]))
+        self.remote = self.waiting
+        self.assertEqual(self.publish(first), COMMIT)
+        self.remote = first
+        turn["sources"].append(source | dict(text="13"))
+        self.assertEqual(self.publish(build_folder(pack(book, document["view"]))), COMMIT)
+        turn["sources"].reverse()
+        with self.assertRaises(RuntimeError):
+            self.publish(build_folder(pack(book, document["view"])))
+
     def test_no_op_never_creates_a_commit(self):
         self.remote = self.saved
         self.assertEqual(self.publish(), TIP)
