@@ -74,7 +74,10 @@ class Shares:
         row = self.db.execute("SELECT * FROM shares WHERE id=? AND recipient=?", (key, user)).fetchone()
         if row is None or row["sender"] not in people:
             raise Unavailable
-        book, _, info = unpack(json.loads(row["document"]))
+        try:
+            book, _, info = unpack(json.loads(row["document"], object_pairs_hook=unique))
+        except (ValueError, TypeError, RecursionError) as error:
+            raise Unavailable from error
         if info["file_id"] != row["file_id"] or book["id"] != row["thread"]:
             raise Unavailable
         return self._summary(row, people), book, info["file_id"]

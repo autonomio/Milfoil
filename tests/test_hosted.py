@@ -171,6 +171,23 @@ class HostedTests(unittest.TestCase):
         self.assertNotIn("My own continuation", json.dumps(self.call(INQUIRY)))
         self.assertEqual(len(self.call(INQUIRY,user="789")["library"]),1)
 
+    def test_damaged_snapshot_is_unavailable_for_preview_and_fork(self):
+        self.directory()
+        source = self.turn("Shared question")
+        item, = self.call(SHARES, dict(action="share", revision=source["revision"],
+                                       recipient="789", thread=source["thread"]["id"]))["sent"]
+        recipient = self.call(INQUIRY, user="789")
+        fork = dict(action="fork", revision=recipient["revision"], id=item["id"], turn=1)
+        missing = self.call(SHARES + "/missing", user="789", status=404)
+        db = self.server.shares.db
+        for document in ("{", "{}"):
+            with self.subTest(document=document):
+                with db:
+                    db.execute("UPDATE shares SET document=? WHERE id=?", (document, item["id"]))
+                self.assertEqual(self.call(SHARES + "/" + item["id"], user="789", status=404), missing)
+                self.assertEqual(self.call(SHARES, fork, user="789", status=404), missing)
+                self.assertEqual(self.call(INQUIRY, user="789"), recipient)
+
     def test_sharing_requires_the_configured_member_and_exact_active_thread(self):
         self.assertFalse(self.call(INQUIRY + "/catalog")["sharing"])
         self.call(SHARES, status=404)
