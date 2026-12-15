@@ -221,7 +221,8 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
     clear();
     message("This snapshot is no longer available.");
   }
-  function approach(page, {design,checks=[]}) {
+  function approach(page, {design,formulation,limits,no_run,checks=[]}) {
+    design=formulation||design;
     if (!design && !checks.length) return;
     const panel = add(page,"details","share-approach");
     add(panel,"summary","","Approach and checks");
@@ -234,9 +235,11 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
     if (design) {
       fact("Lenses",design.lenses.map(id => lenses[id]?.name || id).join(" · ") || "None selected");
       fact("Solvers",design.solvers.map(id => solverNames[id] || id).join(" · ") || "None selected");
-      fact("Rubric",design.rubric);
+      fact("Conditions",design.rubric);
+      fact("Basis",formulation?.basis);
+      for (const {item,reason} of limits||[]) fact(item+" omitted",reason);
     }
-    if (!checks.length) fact("Checks","None recorded");
+    if (!checks.length) fact("No calculation",no_run?.reason||"None recorded");
     for (const {purpose,response} of checks) {
       const {result} = response;
       const outcomes = [];

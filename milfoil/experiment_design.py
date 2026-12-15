@@ -7,6 +7,7 @@ from sys import float_info, maxsize
 from formalgen.discovery import measured_outcome, measurement_design
 from formalgen.inference import Investigation, distribution, score
 from formalgen.policy import replay
+from .surface import meets_targets
 
 
 MAX_DESIGN_CELLS = 100_000
@@ -85,14 +86,21 @@ def _held_out(study, baseline, values, outcomes):
                        loss_bits=score(forecast, outcomes[name])["surprise_bits"])
         history.append(row)
     scored = [row for row in history if row["status"] == "scored"]
-    before = fsum(row["prior_loss_bits"] for row in scored)
-    after = fsum(row["loss_bits"] for row in scored)
-    return dict(history=history, scored=len(scored), prior_loss_bits=before if scored else None,
-                loss_bits=after if scored else None, saved_bits=before - after if scored else None)
+
+    def total(field):
+        # A Bernoulli forecast can assign zero probability to the observed event.
+        losses = [row[field] for row in scored]
+        if "infinity" in losses:
+            return "infinity"
+        return fsum(losses) if losses else None
+
+    before, after = total("prior_loss_bits"), total("loss_bits")
+    return dict(history=history, scored=len(scored), prior_loss_bits=before, loss_bits=after,
+                saved_bits=before - after if _number(before) and _number(after) else None)
 
 
 class Design:
-    """One binary Gaussian measurement per (zero-based sweep point, probe).
+    """One binary measurement per (zero-based sweep point, probe).
 
     Construct before running the sweep. Only supplied observations update beliefs.
     A held-out score compares forecasts at unseen controls against the original
@@ -100,7 +108,7 @@ class Design:
     """
 
     def __init__(self, prior, probes, units, *, cost_unit="measurement", observations=None,
-                 holdout=None, policy=None, point_count=None):
+                 holdout=None, policy=None, point_count=None, required_targets=None):
         self._prior = distribution(prior)
         if sum(p > 0 for p in self._prior.values()) < 2:
             raise ValueError("Provide at least two hypotheses with positive prior probability.")
@@ -111,9 +119,12 @@ class Design:
         for readout, spec in probes.items():
             if not _name(readout) or not _name(units.get(readout)):
                 raise ValueError(f"Unknown probe or missing unit for {readout!r}.")
-            if (not isinstance(spec, dict) or spec.keys() != {"sigma", "cost"}
-                    or not all(_number(x) and x > 0 for x in spec.values())):
-                raise ValueError("Each probe needs positive finite sigma and cost.")
+            if not isinstance(spec, dict) or not _number(spec.get("cost")) or spec["cost"] <= 0:
+                raise ValueError("Each probe needs a positive finite cost.")
+            bernoulli = spec.keys() == {"law", "cost"} and spec["law"] == "bernoulli"
+            gaussian = spec.keys() == {"sigma", "cost"} and _number(spec["sigma"]) and spec["sigma"] > 0
+            if not (bernoulli or gaussian):
+                raise ValueError("Specify a positive finite sigma or a Bernoulli law for each probe.")
             self._probes[readout] = dict(spec, unit=units[readout])
         self._point_count = point_count
         limit = MAX_DESIGN_CELLS // (len(prior) * len(probes))
@@ -124,6 +135,9 @@ class Design:
         self._holdout = _measurements(holdout, "holdout")
         self._observed = {self._point(name) for name in self._observations}
         self._reserved = {self._point(name) for name in self._holdout}
+        for name, value in (self._observations | self._holdout).items():
+            if self._probes[name.partition(":")[2]].get("law") == "bernoulli" and value not in (0, 1, None):
+                raise ValueError("A Bernoulli observation must be 0, 1 or null.")
         if self._observed & self._reserved:
             raise ValueError("Use disjoint points for observations and holdout.")
         if policy is not None:
@@ -132,6 +146,8 @@ class Design:
             test_count = point_count * len(probes) if point_count is not None else None
             _validate_policy(policy, self._prior, self._point, test_count)
         self._policy = deepcopy(policy)
+        self._targets = required_targets or {}
+        self._excluded = set()
         self._controls = {}
         self._settings = {}
         self._means = {k: {} for k in self._probes}
@@ -154,6 +170,10 @@ class Design:
                 or not all(isinstance(row, dict) and all(_number(row.get(k)) for k in self._probes)
                            for row in predictions.values())):
             raise ValueError("Supply a finite prediction for every hypothesis and probe.")
+        # A proposed measurement must be admissible under every declared hypothesis,
+        # even when the constrained output is not itself a measurement probe.
+        if self._targets and not meets_targets(predictions, self._targets):
+            self._excluded.add(index)
         self._controls[index] = controls.copy()
         if self._holdout:
             self._settings[index] = frozenset((controls if inputs is None else inputs).items())
@@ -165,14 +185,20 @@ class Design:
         tests, outcomes = {}, {}
         for readout, spec in sorted(self._probes.items()):
             predictions = {f"{i}:{readout}": self._means[readout][i] for i in range(count)}
-            design = measurement_design(predictions, self._prior, readout=readout, unit=spec["unit"],
-                                        sigma=spec["sigma"], costs=dict.fromkeys(predictions, spec["cost"]),
-                                        cost_unit=self._cost_unit)
-            measurement = design["measurement"]
-            for i, (name, test) in enumerate(design["tests"].items()):
-                tests[name] = dict(test, point=i, controls=self._controls[i].copy(), readout=readout,
-                                   unit=spec["unit"], sigma=spec["sigma"], noise=measurement["noise"],
-                                   predictions=measurement["predictions"][name],
+            if spec.get("law") == "bernoulli":
+                # The cutoff encodes 0 and 1 in the existing binary outcome vocabulary.
+                # The predictions themselves are probabilities, never thresholded.
+                measurement = dict(noise="Bernoulli", thresholds=dict.fromkeys(predictions, 0.5))
+                menu = {name: dict(likelihoods={h: dict(below=1 - p, at_or_above=p) for h, p in row.items()})
+                        for name, row in predictions.items()}
+            else:
+                design = measurement_design(predictions, self._prior, readout=readout, unit=spec["unit"],
+                                            sigma=spec["sigma"], costs=dict.fromkeys(predictions, spec["cost"]),
+                                            cost_unit=self._cost_unit)
+                measurement, menu = design["measurement"], design["tests"]
+            for i, (name, test) in enumerate(menu.items()):
+                tests[name] = dict(spec, **test, point=i, controls=self._controls[i].copy(), readout=readout,
+                                   noise=measurement["noise"], predictions=predictions[name].copy(),
                                    threshold=measurement["thresholds"][name])
                 if name in values:
                     outcomes[name] = measured_outcome(measurement, name, values[name])
@@ -202,13 +228,29 @@ class Design:
                 break
         result = study.report()
         if self._holdout:
-            result["ranking"] = [row for row in result["ranking"] if tests[row["test"]]["point"] not in reserved]
             result["holdout"] = None if study.conflict else _held_out(study, baseline, self._holdout, outcomes)
+        if self._targets:
+            result["target_excluded_points"] = sorted(self._excluded)
+        if reserved or self._excluded:
+            blocked = reserved | self._excluded
+            result["ranking"] = [row for row in result["ranking"] if tests[row["test"]]["point"] not in blocked]
         ranking = result["ranking"]
         next_test = ranking[0]["test"] if ranking and ranking[0]["expected_bits"] > 0 else None
         basis = "expected_bits_per_cost"
-        if self._policy is not None:
-            result["policy"] = replay(study, **self._policy)
+        if self._policy is not None and (next_test or not self._excluded):
+            policy = self._policy
+            if self._excluded:
+                # Replay every strategy on the same permitted menu. Dropping a
+                # missing outcome must never give credit to an incomplete episode.
+                allowed = {row["test"] for row in ranking}
+                study = Investigation(self._prior, {k: v for k, v in menu.items() if k in allowed}, self._cost_unit)
+                episodes = []
+                for episode in policy["episodes"]:
+                    outcomes = episode["outcomes"]
+                    episodes.append(dict(id=episode["id"], outcomes={k: v for k, v in outcomes.items() if k in allowed},
+                                         validation=None if None in outcomes.values() else episode["validation"]))
+                policy = dict(policy, episodes=episodes)
+            result["policy"] = replay(study, **policy)
             next_test = result["policy"]["next_test"]
             if result["policy"]["strategy"] != "per_cost":
                 basis = "matched_validation"

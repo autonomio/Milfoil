@@ -3,6 +3,7 @@ from contextlib import closing
 from copy import deepcopy
 import unittest
 
+from test_inquiry import DISCUSSION
 from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
@@ -51,7 +52,7 @@ class VisualTests(unittest.TestCase):
                 choices = ["Change inflow", "Vary duration", "Compare limits", "Check assumptions"]
                 note = dict(principle="Comparison", remark="Hold the other inputs fixed.")
                 raw = answer(desk, []) | dict(visual=lead, choices=choices, journal=note)
-                reply = parse_reply(dict(checks=[], answer=raw), {})
+                reply = parse_reply(dict(checks=[], no_run=DISCUSSION, answer=raw), {})
                 desk._respond(reply)
                 params = [c["max"] for c in info["controls"]]
                 selection = dict(element=0, selected=max(0, len(lead["items"])-1),
@@ -64,7 +65,7 @@ class VisualTests(unittest.TestCase):
                 send(desk, "turn", text="Explain this setting")
                 ref = context_for(desk.book)["inspected"]
                 self.assertEqual((ref["form"], ref["parameters"]), (form, params))
-                send(desk, "respond", reply=dict(checks=[], answer=answer(desk, [])))
+                send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [])))
                 self.assertEqual(desk.book["turns"][-1]["answer"]["elements"][0]["form"], "decision")
                 unpack(pack(desk.book, desk.layout))
                 self.assertEqual(send(desk, "open", thread=original["id"])["thread"], original)
@@ -79,9 +80,9 @@ class VisualTests(unittest.TestCase):
             visual = example(form)
             visual["items"][0]["values"] = row
             with self.assertRaises(ValueError):
-                send(desk, "respond", reply=dict(checks=[], answer=answer(desk, [visual])))
+                send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [visual])))
         self.assertEqual(desk.book["phase"], "waiting")
-        send(desk, "respond", reply=dict(checks=[], answer=answer(desk, [example("bayes")])))
+        send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [example("bayes")])))
         for p in ([1, 2, 3], [], [0, 1, float("inf")]):
             with self.assertRaises(ValueError):
                 send(desk, "view", layout=dict(inspect=dict(element=0, selected=0, progress=100, parameters=p)))
@@ -93,7 +94,7 @@ class VisualTests(unittest.TestCase):
         desk = Inquiry()
         self.enterContext(closing(desk.db))
         send(desk, "turn", text="Hello")
-        desk._respond(Reply(checks=[], answer=answer(desk, [])))
+        desk._respond(Reply(checks=[], no_run=DISCUSSION, answer=answer(desk, [])))
         legacy = deepcopy(desk.book)
         turn, = legacy["turns"]
         turn["answer"]["elements"] = []

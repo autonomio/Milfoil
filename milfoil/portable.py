@@ -5,10 +5,11 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from formalgen.solver_evidence import STATUSES
 from . import __version__, agent
 from .experiments import _checked
-from .inquiry import Answer, Calculation, Design, Layout, _reference, _request, validate_answer
+from .findings import evidence_rows
+from .inquiry import (Answer, Calculation, Design, Formulation, Layout, Limit, NoRun,
+                      _coverage, _design, _reference, _request, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .public_data import MAX_SOURCES, Source
 
@@ -34,6 +35,10 @@ class _Turn(Record):
     input: str = Field(max_length=16000)
     selected: str
     design: Design
+    formulation: Formulation | None = None
+    limits: list[Limit] = []
+    replayed: bool | None = None
+    no_run: NoRun | None = None
     at: float
     previous: str | None
     checks: list[_Check] = Field(max_length=12)
@@ -65,17 +70,6 @@ def pack(thread, layout):
                                progress=min(100, inspected["progress"] + int(elapsed * 25)))
     body = dict(version=VERSION, milfoil_version=__version__, thread=thread, view=view)
     return body | dict(file_id=digest(body))
-
-
-def _evidence(result):
-    profiles = result["result"].get("evidence", {"profiles": {}}) if "plan" in result else result
-    for question, group in profiles["profiles"].items():
-        for claim in group:
-            for item in claim["evidence"]:
-                if (item["status"] not in STATUSES or not isinstance(item["details"], dict)
-                        or item["claim_id"] != claim["claim"]["id"] or question != claim["claim"]["question"]):
-                    raise ValueError("Invalid recorded evidence")
-                yield item
 
 
 def _check_rows(plan, data):
@@ -155,7 +149,7 @@ def _check_receipt(check, design):
         claims = request["claims"]
     expected = [(c["id"], s) for c in claims for stage in c["stages"] for s in stage["solvers"]]
     if (len({c["id"] for c in claims}) != len(claims)
-            or sorted(expected) != sorted((e["claim_id"], e["solver"]) for e in _evidence(result))):
+            or sorted(expected) != sorted((e["claim_id"], e["solver"]) for e in evidence_rows(result))):
         raise ValueError("Evidence does not match the requested claims and solvers")
 
 
@@ -187,8 +181,15 @@ def _check_thread(thread):
         if "inspected" in raw:
             _check_reference(previous, turn.inspected)
         turn.design.check()
+        design = _design(raw)
         for check in raw["checks"]:
-            _check_receipt(check, raw["design"])
+            _check_receipt(check, design)
+        if "limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks):
+            _coverage(design, [c.request for c in turn.checks], turn.limits)
+            if any(not c.response.ok for c in turn.checks):
+                raise ValueError("A failed request cannot establish a completed run")
+        if turn.no_run and (turn.checks or not turn.answer or not turn.no_run.reason.strip()):
+            raise ValueError("Invalid non-computational answer")
         if turn.answer is None:
             if n != len(book.turns) or book.phase in ("ready", "finished") or "id" in raw:
                 raise ValueError(f"Incomplete turn {n}")
@@ -247,7 +248,7 @@ def replay(thread):
             matched = False
             if not response["ok"]:
                 reason = response["message"]
-            elif failures := [e for e in _evidence(response["result"])
+            elif failures := [e for e in evidence_rows(response["result"])
                               if e["status"] in ("error", "unavailable", "skipped")]:
                 reason = ", ".join(f"{e['solver']} {e['status']}" for e in failures)
             elif digest([request, response]) != check["receipt_id"]:

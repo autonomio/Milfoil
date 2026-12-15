@@ -16,7 +16,7 @@ from . import __version__
 from .experiment_design import Design, MAX_DESIGN_CELLS
 from .manifest import Manifest, canonical, digest, require_json
 from .patterns import Patterns
-from .surface import Surface
+from .surface import Comparison, Surface
 from .sweep import Sweep, Thresholds
 
 
@@ -121,6 +121,8 @@ def _validate_roles(m, inputs, grid):
         raise ValueError("Cutoffs require named displays")
     if m.design and m.design.prior.keys() != m.hypotheses.keys():
         raise ValueError("Provide a prior over exactly the named hypotheses")
+    if m.design and m.design.require_targets and not m.targets:
+        raise ValueError("design.require_targets needs at least one target")
     return dict(fixed=sorted(fixed), controlled=sorted(controlled), uncertain=sorted(varying))
 
 
@@ -189,7 +191,8 @@ class _Experiment:
                 if m.design.choice is not None and m.design.choice not in m.design.preference["options"]:
                     raise ValueError("Choose one of the two preference tests")
             self.design = Design(units=displays, point_count=count,
-                                 **m.design.model_dump(exclude={"preference", "basis", "choice"}))
+                                 required_targets=m.targets if m.design.require_targets else {},
+                                 **m.design.model_dump(exclude={"preference", "basis", "choice", "require_targets"}))
         self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
                          inputs=inputs, roles=roles, displays=displays, profile=profile,
                          files=_bindings(m, self.trusted_base), engine=_identity(m))
@@ -209,6 +212,7 @@ class _Experiment:
         targets = {name: bound.model_dump(exclude_none=True) for name, bound in m.targets.items()}
         surfaces = {name: Surface(m.displays, targets, profile["cardinalities"],
                                   regular=self.regular, retain=m.sweep.retain) for name in self.cases}
+        comparison = Comparison(self.cases, m.displays, m.targets) if len(self.cases) > 1 else None
         rows = []
         # Cache only identical typed model inputs, within this execution. Projections
         # can merge distinct controls only when every effective input agrees.
@@ -241,6 +245,8 @@ class _Experiment:
                 for d, cutoffs in self.cutoffs[case].items():
                     cutoffs.add(prediction[d], weight)
                 predictions[case] = prediction
+            if comparison:
+                comparison.add(index, controls, predictions, weight)
             if self.design:
                 self.design.add(index, controls, predictions, inputs=projected)
             if index < m.sweep.retain:
@@ -253,6 +259,8 @@ class _Experiment:
         result = dict(covered_points=covered, evaluations=total, model_calls=compute.cache_info().misses,
                       rows=rows, omitted_rows=total-len(rows),
                       surfaces={k: surface.report() for k, surface in surfaces.items()})
+        if comparison:
+            result["comparison"] = comparison.report()
         if self.patterns:
             result["patterns"] = {k: pat.report() for k, pat in self.patterns.items()}
         if m.cutoffs:

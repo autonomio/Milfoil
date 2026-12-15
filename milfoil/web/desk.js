@@ -416,7 +416,7 @@ function options() {
 function countSetup() {
   for (const b of document.querySelectorAll("[data-section]")) {
     const key=b.dataset.section, value=design[key];
-    b.textContent=key[0].toUpperCase()+key.slice(1)+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
+    b.textContent=(key==="rubric"?"Conditions":key[0].toUpperCase()+key.slice(1))+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
   }
 }
 $("filter").oninput=options;
@@ -528,16 +528,41 @@ function files(parent,answer,index) {
     save.append(icon("download"));
   }
 }
-function evidence(parent, checks) {
-  if (!checks.length) return;
+function runLabel(turn) {
+  if (!turn.checks.length) return "No calculation · "+(turn.no_run?.reason||"None recorded");
+  const count=turn.checks.filter(c=>c.response.ok && c.request.operation==="experiment").length;
+  return (count?plural(count,"experiment"):plural(turn.checks.length,"check"))+
+    (turn.replayed?" · Replay matched":turn.replayed===false?" · Incomplete solver check":"")+(turn.limits?.length?" · Partial setup":"");
+}
+function evidence(parent, turn) {
+  const {checks,formulation,limits}=turn;
   const block=add(parent,"section","evidence");
-  label(block,plural(checks.length,"check"));
+  label(block,runLabel(turn));
+  if (formulation) add(block,"p","",formulation.basis);
+  for (const {item,reason} of limits||[]) {
+    add(block,"p","",(catalog.lenses[item]?.name||solverNames[item]||item)+" omitted · "+reason);
+  }
   for (const {purpose,response,request} of checks) {
     const row=add(block,"div","result");
     add(row,"h3","",purpose);
     const result=response.result, values=result?.result;
     if(!response.ok) add(row,"p","",response.message || "Check did not run");
-    else if (values?.rows) add(row,"p","",plural(values.rows.length,"retained row")+" · "+result.plan.profile.coverage+" coverage");
+    else if (values?.rows) {
+      const {profile,manifest}=result.plan;
+      const models=[manifest.model,...manifest.steps.map(step=>step.model)];
+      add(row,"p","",models.map(id=>catalog.lenses[id]?.name||id).join(" → "));
+      add(row,"p","",profile.coverage+" coverage · "+values.covered_points+" of "+profile.logical_points+
+        " settings · "+plural(values.model_calls,"model call")+" · "+plural(values.rows.length,"retained row"));
+      if (values.comparison?.common_hits!=null)
+        add(row,"p","",values.comparison.common_hits+" settings met all targets under every hypothesis");
+      const study=values.design;
+      if (study) {
+        const test=study.next_test, rank=study.ranking.find(r=>r.test===test);
+        add(row,"p","",rank?"Next measurement · "+test+" · "+rank.expected_bits.toPrecision(4)+
+          " expected bits for "+rank.cost+" "+study.cost_unit:"No measurement selected");
+      }
+      if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
+    }
     const profiles=values?.evidence?.profiles || result?.profiles || {};
     for (const group of Object.values(profiles)) for(const claim of group) {
       for(const check of claim.evidence) add(row,"p","",(solverNames[check.solver]||check.solver)+" · "+check.status);
@@ -601,20 +626,25 @@ function canvas(parent,turn,index,anchor) {
     heading.id="section-title-"+(i+1);
     slide.setAttribute("aria-labelledby",heading.id);
     heading.classList.toggle("long",title.length>52);
-    if (lead) add(copy,"p","insight",answer.insight);
+    if (lead) {
+      add(copy,"p","insight",answer.insight);
+      const proof=sections.findIndex(s=>s.kind==="evidence");
+      if (proof>=0) button(copy,runLabel(turn),()=>reader.jump(proof),"link");
+      else add(copy,"p","run-note",runLabel(turn));
+    }
     if (kind==="text") {
       add(frame,"p","story-text",answer.elements[element].text);
     } else if (element!=null) {
       illustration(copy,frame,element,lead);
     } else if (kind==="files") files(frame,answer,index);
-    else if (kind==="evidence") evidence(frame,turn.checks);
+    else if (kind==="evidence") evidence(frame,turn);
     else if (kind==="setup") {
       const plan=answer.proposal;
       const section=add(frame,"div","approach");
       for (const [title,values] of [
         ["Lenses",plan.lenses.map(id=>catalog.lenses[id].name)],
         ["Solvers",plan.solvers.map(id=>solverNames[id]||id)],
-        ["Rubric",plan.rubric?[plan.rubric]:[]]]) {
+        ["Conditions",plan.rubric?[plan.rubric]:[]]]) {
         if (!values.length) continue;
         const row=add(section,"div");
         label(row,title);
@@ -625,7 +655,7 @@ function canvas(parent,turn,index,anchor) {
     } else if (kind==="review") {
       add(copy,"p","insight",[turn.selected,turn.input].filter(Boolean).join(" · "));
       const review=add(frame,"div","review");
-      approach(review,turn.design);
+      approach(review,turn.formulation||turn.design);
       if (answer.question) add(review,"h2","",answer.question);
       if (answer.choices.length) add(review,"p","",answer.choices.join(" · "));
       if (past) button(review,"Return to latest",()=>show(null),"link").append(icon("arrow"));
@@ -702,12 +732,13 @@ function thread(parent) {
       button(step,answer.title,()=>show(next?i:null),"finding").append(icon("arrow"));
       add(step,"p","",answer.insight);
       files(step,answer,i);
-      if(turn.design.rubric||turn.design.lenses.length||turn.design.solvers.length) {
-        const d=details(step,[plural(turn.design.lenses.length,"lens"),plural(turn.design.solvers.length,"solver"),
-          plural(turn.checks.length,"check")].join(" · "));
-        approach(d,turn.design);
-        evidence(d,turn.checks);
-      } else if (turn.checks.length) evidence(step,turn.checks);
+      const spec=turn.formulation||turn.design;
+      if(spec.rubric||spec.lenses.length||spec.solvers.length||turn.checks.length) {
+        const d=details(step,[plural(spec.lenses.length,"lens"),plural(spec.solvers.length,"solver"),
+          runLabel(turn)].join(" · "));
+        approach(d,spec);
+        evidence(d,turn);
+      } else add(step,"p","run-note",runLabel(turn));
       if(answer.question) add(step,"div","ask",answer.question);
       if(answer.choices.length) {
         const routes=add(step,"div","routes");
@@ -787,7 +818,7 @@ async function refreshRepository() {
 const stages={
   turn:"Starting",retry:"Retrying",connecting:"Checking connection",starting:"Starting the model",
   verified:"Model confirmed",working:"Working",reasoning:"Reasoning",searching:"Searching the web",
-  fetching:"Reading sources",checking:"Running checks",writing:"Writing the answer",
+  fetching:"Reading sources",checking:"Running checks",replaying:"Replaying results",writing:"Writing the answer",
   received:"Receiving the answer",validating:"Checking the answer",reply_rejected:"Correcting the answer",
   provider_warning:"Provider reported an issue",cancelling:"Cancelling"
 };
@@ -837,7 +868,8 @@ function render(next) {
   $("phase").textContent=phaseText[phase];
   showProgress(next.progress);
   repositoryStatus(next.repository);
-  $("summary").textContent=[plural(book.design.lenses.length,"lens"), plural(book.design.solvers.length,"solver")].join(" · ");
+  const selected=turn?.formulation||turn?.design||book.design;
+  $("summary").textContent=[plural(selected.lenses.length,"lens"), plural(selected.solvers.length,"solver")].join(" · ");
   $("turns").textContent=plural(turns.length,"turn");
   $("open-file").disabled=pending();
   $("download").hidden=empty;
@@ -880,7 +912,7 @@ function render(next) {
       turns.length>1?"Following your lead…":"Exploring your question…";
     $("activity").textContent=book.error||[turn?.selected,turn?.input].filter(Boolean).join(" · ");
     $("retry").hidden=phase!=="interrupted";
-    animate($("input").value||book.title,book.design.lenses.length,pending());
+    animate($("input").value||book.title,selected.lenses.length,pending());
   }
   const redraw=pageChanged || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
     || !same(old.thread.design,book.design) || turn?.checks.length!==old.thread.turns[index]?.checks.length;

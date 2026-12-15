@@ -72,7 +72,7 @@
           <div class="actions">
             <button type="button" data-setup="lenses" data-icon="lens">Lenses</button>
             <button type="button" data-setup="solvers" data-icon="solver">Solvers</button>
-            <button type="button" data-setup="rubric" data-icon="rubric">Rubric</button>
+            <button type="button" data-setup="rubric" data-icon="rubric">Conditions</button>
             <button type="submit" id="send" data-icon="up" aria-label="Send" title="Send · Enter"></button>
           </div>
         </div></div></div>
@@ -83,12 +83,12 @@
       <div id="sections">
         <button data-section="lenses">Lenses</button>
         <button data-section="solvers">Solvers</button>
-        <button data-section="rubric">Rubric</button>
+        <button data-section="rubric">Conditions</button>
       </div>
       <input id="filter" type="search" aria-label="Filter lenses and solvers">
       <div id="options" class="list"></div>
-      <label id="criterion">How will you judge the answer?
-        <textarea id="rubric" rows="7" placeholder="Describe what a good outcome looks like across all lenses…"></textarea>
+      <label id="criterion">What conditions must the investigation respect?
+        <textarea id="rubric" rows="7" placeholder="Specify constraints, units and what counts as success. Leave selections empty for Milfoil to choose per turn…"></textarea>
       </label>
       <div id="apply">
         <button id="clear">Clear</button>

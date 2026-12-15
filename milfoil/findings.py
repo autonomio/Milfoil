@@ -1,0 +1,117 @@
+"""Fit complete observations into the model context. The saved receipt stays intact."""
+
+from collections import Counter
+from itertools import islice
+
+from formalgen.solver_evidence import STATUSES
+from .manifest import canonical
+
+LIMIT = 12_000
+_SERIES = {"ranking", "history", "target_excluded_points", "regions", "boundaries",
+           "interactions", "matches", "ranges", "levels"}
+
+
+def evidence_rows(result):
+    profiles = result["result"].get("evidence", {"profiles": {}}) if "plan" in result else result
+    for question, group in profiles["profiles"].items():
+        for claim in group:
+            for item in claim["evidence"]:
+                if (item["status"] not in STATUSES or not isinstance(item["details"], dict)
+                        or item["claim_id"] != claim["claim"]["id"] or question != claim["claim"]["question"]):
+                    raise ValueError("Invalid recorded evidence")
+                yield item
+
+
+def _evidence(report):
+    # The request already carries the claim statements and their assumptions.
+    checks = [item for group in report["profiles"].values()
+              for claim in group for item in claim["evidence"]]
+    out = dict(status_counts=dict(Counter(c["status"] for c in checks)), checks=[])
+    budget = 4000
+    for item in sorted(checks, key=lambda c: c["status"] == "supported"):
+        if budget < 64:
+            break
+        size = len(canonical(item)) + 1
+        if size > budget:
+            item = {k: item[k] for k in ("claim_id", "solver", "status", "limitations", "counterexample")
+                    if k in item}
+            item["details_omitted"] = True
+            size = len(canonical(item)) + 1
+        if size <= budget:
+            out["checks"].append(item)
+            budget -= size
+    out["omitted_checks"] = len(checks) - len(out["checks"])
+    return out
+
+
+def _sample(mapping, width):
+    """Keep whole examples. Never slice e.g. the axes of a pairwise interaction."""
+    out = {}
+    for key, value in mapping.items():
+        if isinstance(value, dict):
+            value = _sample(value, width)
+        elif key in _SERIES and isinstance(value, list) and len(value) > width:
+            out[key + "_omitted"] = len(value) - width
+            value = value[:width]
+        out[key] = value
+    return out
+
+
+def excerpt(response) -> str:
+    result = response.get("result", {})
+    if result.get("version") != "milfoil/receipt/v1":
+        text = canonical(response)
+        if len(text) <= LIMIT:
+            return text
+        if "profiles" in result:
+            return canonical(dict(ok=response["ok"], evidence=_evidence(result), omitted=["claim details"]))
+        return canonical(dict(ok=response["ok"], error=response.get("error"),
+                              message=response.get("message", "")[:800], omitted=["response details"]))
+
+    plan, values = result["plan"], result["result"]
+    rows = values["rows"]
+    fields = ("covered_points", "evaluations", "model_calls", "omitted_rows", "surfaces", "targets",
+              "cutoffs", "patterns", "design", "comparison", "evidence")
+    out = dict(run_id=result["run_id"], displays=plan["displays"], coverage=plan["profile"],
+               roles=plan.get("roles"), **{k: values[k] for k in fields if k in values})
+    # Reserve room for row counts and a representative setting.
+    budget = LIMIT - 512
+    if len(canonical(out)) > budget:
+        if "evidence" in out:
+            out["evidence"] = _evidence(out["evidence"])
+        if out.get("design"):
+            study = out["design"]
+            chosen, tests = study.get("next_test"), study.get("tests", {})
+            out["design"] = dict(study, tests={chosen: tests[chosen]} if chosen else {}, test_count=len(tests))
+        # Restrict repeated witnesses before dropping entire summaries.
+        sections = ("design", "surfaces", "patterns", "cutoffs")
+        for width in (3, 1):
+            candidate = {k: _sample(v, width) if k in sections else v for k, v in out.items()}
+            candidate["abridged"] = [k for k in (*sections, "evidence") if candidate.get(k) != values.get(k)]
+            if len(canonical(candidate)) <= budget:
+                break
+        out = candidate
+        if len(canonical(out)) > budget:
+            for name in ("surfaces", "patterns", "cutoffs"):
+                if len(out.get(name, {})) > 2:
+                    out[name + "_omitted"] = len(out[name]) - 2
+                    out[name] = dict(islice(out[name].items(), 2))
+        out["omitted"] = []
+        for name in ("cutoffs", "patterns", "surfaces", "targets", "roles", "displays", "comparison", "design", "coverage"):
+            if len(canonical(out)) <= budget:
+                break
+            if name in out:
+                del out[name]
+                out.pop(name + "_omitted", None)
+                out["omitted"].append(name)
+        out["abridged"] = [name for name in out["abridged"] if name in out]
+
+    out.update(rows=[], remaining_rows=len(rows))
+    available = LIMIT - len(canonical(out))
+    for row in rows[:24]:
+        available -= len(canonical(row)) + 1
+        if available < 0:
+            break
+        out["rows"].append(row)
+        out["remaining_rows"] -= 1
+    return canonical(out)

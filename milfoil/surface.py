@@ -1,9 +1,10 @@
 """Streaming summaries of one hypothesis on a declared experiment design."""
 
+from collections import Counter
 from copy import deepcopy
 from fractions import Fraction
 from itertools import combinations, islice
-from math import inf
+from math import inf, ulp
 
 
 # Bound pair storage even if the caller declares many controls.
@@ -19,6 +20,45 @@ def _delta(*terms):
         return float(value)
     except OverflowError:
         return None
+
+
+def meets_targets(predictions, targets):
+    """Apply the same inclusive limits to every case, including zero-prior cases."""
+    return all((bound.min is None or value[key] >= bound.min)
+               and (bound.max is None or value[key] <= bound.max)
+               for key, bound in targets.items() for value in predictions.values())
+
+
+class Comparison:
+    """Compare hypotheses across the full evaluated grid, including unretained rows."""
+
+    def __init__(self, cases, displays, targets):
+        self.groups = {display: [list(cases)] for display in displays}
+        self.targets = targets
+        self.hits = 0 if targets else None
+        self.example = None
+
+    def add(self, index, controls, predictions, weight):
+        if self.targets and meets_targets(predictions, self.targets):
+            self.hits += weight
+            if self.example is None:
+                self.example = dict(index=index, controls=controls.copy())
+        # Refine equivalence classes instead of scoring every pair or assuming a prior.
+        for display, groups in self.groups.items():
+            if not groups:
+                continue
+            remaining = []
+            for group in groups:
+                by_value = {}
+                for name in group:
+                    by_value.setdefault(predictions[name][display], []).append(name)
+                remaining.extend(names for names in by_value.values() if len(names) > 1)
+            self.groups[display] = remaining
+
+    def report(self):
+        return dict(scope="Numerical predictions on evaluated settings only",
+                    common_hits=self.hits, common_example=self.example,
+                    identical_by_display=self.groups)
 
 
 class Surface:
@@ -57,6 +97,11 @@ class Surface:
             self._axis = next(iter(self._offsets), next(reversed(cardinalities)))
         self._width = cardinalities[self._axis] if self._axis is not None else None
         self._axes = tuple(reversed(self._offsets))
+        self._row_width = cardinalities[self._axes[-1]] if self._axes else 0
+        self._last = {}
+        self._changes = {k: dict(rises=0, falls=0, ties=0, reversals=0) for k in displays}
+        self._near = {}
+        self._levels = {key: Counter() for key in self._displays}
         self._pairs = tuple(islice(combinations(self._axes, 2), _MAX_PAIRS))
         self._watch = {index: axis for axis, index in self._offsets.items()}
         for a, b in self._pairs:
@@ -73,6 +118,33 @@ class Surface:
         self._count += multiplicity
         for key in self._displays:
             value = outputs[key]
+            levels = self._levels[key]
+            if levels is not None:
+                levels[value] += multiplicity
+                # Bound memory on large, nearly continuous sweeps. Explicit
+                # cutoff grids run independently of this exploratory summary.
+                if len(levels) > 100_000:
+                    self._levels[key] = None
+            # Count directional changes in declared order only. Never connect
+            # separate rows, compressed representatives or sampled points.
+            if self._row_width:
+                direction = 0
+                if index % self._row_width:
+                    previous, prior = self._last[key]
+                    direction = (value > previous) - (value < previous)
+                    changes = self._changes[key]
+                    changes["rises" if direction > 0 else "falls" if direction < 0 else "ties"] += 1
+                    if direction * prior < 0:
+                        changes["reversals"] += 1
+                    direction = direction or prior
+                self._last[key] = value, direction
+            # Preserve strict comparisons. Expose a near miss instead of silently
+            # moving a target or claiming that floating-point equality is exact.
+            if key in self._bounds and key not in self._near and isinstance(value, float):
+                for bound in self._bounds[key]:
+                    if bound not in (inf, -inf) and 0 < abs(value - bound) <= 4 * ulp(value):
+                        self._near[key] = dict(value=value, bound=bound, **point)
+                        break
             if key not in self._ranges:
                 witness = dict(value=value, **point)
                 self._ranges[key] = {"min": witness, "max": witness}
@@ -97,6 +169,18 @@ class Surface:
                 self._hits += multiplicity
             if self._axis is not None:
                 self._scan(point, hit)
+
+    def _thresholds(self, levels):
+        """Sweep every distinct predicted value as an inclusive lower bound."""
+        if levels is None:
+            return dict(reason="More than 100000 distinct outputs. Specify a cutoff grid.")
+        hits = 0
+        rows = []
+        for threshold in sorted(levels, reverse=True):
+            hits += levels[threshold]
+            if len(rows) < self._retain:
+                rows.append(dict(threshold=threshold, hits=hits))
+        return dict(count=len(levels), levels=rows, omitted=len(levels) - len(rows))
 
     def _minimum_run(self):
         if self._run:
@@ -153,6 +237,9 @@ class Surface:
             scan_axis=self._axis, boundary_count=self._boundary_count if self._axis is not None else None,
             boundaries=self._boundaries, region_count=self._region_count if self._axis is not None else None,
             regions=self._regions, minimum_region_size=self._minimum_run(),
+            observed_cutoffs={k: self._thresholds(v) for k, v in self._levels.items()},
+            near_target=self._near, trend_axis=self._axes[-1] if self._axes else None,
+            trends=self._changes if self._row_width else {},
             effect_basis="first_to_last_at_first_point" if self._axes else None,
             reference=self._reference, sensitivity=sensitivity, interactions=interactions,
             omitted_pairs=n * (n - 1) // 2 - len(interactions) if self._regular else None,
