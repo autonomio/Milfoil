@@ -29,7 +29,7 @@ class Derivation(Record):
 def setup(turn):
     """Only catalog identifiers and digests enter the operational log."""
     design = turn.get("formulation") or turn["design"]
-    origins = {k: "researcher" if turn["design"][k] else "agent" if design[k] else "unset"
+    origins = {k: "researcher" if turn["design"][k] else "agent" if turn.get("formulation") else "unset"
                for k in ("lenses", "solvers", "rubric")}
     return dict(setup_id=digest(design), origins=origins, lenses=design["lenses"], solvers=design["solvers"],
                 conditions_id=digest(design["rubric"]) if design["rubric"] else None)

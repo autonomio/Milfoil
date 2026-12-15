@@ -137,6 +137,10 @@ class ExecutionTests(unittest.TestCase):
     def test_measurement_record_links_to_the_selected_test_without_its_name(self):
         send(self.desk, "respond", reply=answer())
         send(self.desk, "turn", text="Compare", design=dict(lenses=["heat"], solvers=[], rubric="Test"))
+        send(self.desk, "respond", reply=prepare(self.desk.book["design"]))
+        prepared = self.desk.events.read()[-1]
+        self.assertEqual(prepared["solvers"], [])
+        self.assertEqual(prepared["origins"]["solvers"], "agent")
         send(self.desk, "respond", reply=batch(experiments()["Heat transfer"]))
         check, = self.desk.book["turns"][-1]["checks"]
         design = check["response"]["result"]["result"]["design"]

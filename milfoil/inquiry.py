@@ -313,7 +313,9 @@ relevant. Evaluate sensitivity, interactions and failure boundaries, including e
 Use design only with defensible priors, noise scales and costs. State their basis and
 test sensitivity. Set prior by hypothesis, cost_unit, probes by display with sigma and
 cost for Gaussian noise, or {"law":"bernoulli","cost":1} only on a display predicting
-the probability of a binary outcome. Set require_targets=true for hard targets. Record only actual observations and
+the probability of a binary outcome. A Gaussian probe scores a binary observation below
+or at/above the reported threshold at that setting. State the threshold when reporting bits.
+Set require_targets=true for hard targets. Record only actual observations and
 disjoint holdout as arrays of {"test":"0:display","value":NUMBER}. Never invent feedback.
 Without these inputs, compare predictions and state what measurements could distinguish
 rivals. Preserve null or conflicting findings. Information gain ranks measurements.
