@@ -9,13 +9,13 @@ from time import monotonic, time
 
 
 class EventLog:
-    """One log per hosted desk, serialized by the same lock as its inquiry."""
+    """One private log per desk, serialized by the same lock as its inquiry."""
 
-    def __init__(self, db, lock):
+    def __init__(self, db, lock, *, recover=True):
         self.db, self.lock = db, lock
         db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, body TEXT NOT NULL)")
         last = db.execute("SELECT body FROM events ORDER BY seq DESC LIMIT 1").fetchone()
-        if last:
+        if last and recover:
             event = json.loads(last[0])
             if event["status"] not in ("ready", "interrupted", "cancelled", "service_interrupted"):
                 self.write(event | dict(status="service_interrupted"))
@@ -45,13 +45,13 @@ class Cancelled(RuntimeError):
 class Activity:
     """One attempt, including any public reads, checks and structured reply correction."""
 
-    def __init__(self, log, book, selection, action):
+    def __init__(self, log, book, selection, action, **setup):
         self.log = log
         self.meta = dict(attempt=token_hex(12), thread=book["id"], turn=len(book["turns"]), **selection)
         self.started = self.last = monotonic()
         self.stopping = Event()
         self.status = None
-        self.report(action)
+        self.report(action, **setup)
 
     def snapshot(self):
         now = monotonic()

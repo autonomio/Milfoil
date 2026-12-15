@@ -205,6 +205,8 @@ class InquiryTests(unittest.TestCase):
             if len(prompts) == 2:
                 return 1
             reply = checks() if len(prompts) == 1 else answer(choices=ACTIONS, discussion=False)
+            if reply["answer"]:
+                reply["answer"]["derivations"] = []
             if len(prompts) == 3:
                 reply["answer"]["choices"].pop()
             Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(reply))
@@ -232,6 +234,9 @@ class InquiryTests(unittest.TestCase):
         self.assertIn(receipt["run_id"], prompts[2])
         self.assertIn(receipt["run_id"], prompts[3])
         self.assertIn("four distinct actions", json.loads(prompts[3].splitlines()[-1])["correction"])
+        attempts = [e for e in desk.events.read() if e["status"] in ("turn", "retry")]
+        self.assertEqual([e["route"] for e in attempts], ["local", "local"])
+        self.assertNotEqual(attempts[0]["attempt"], attempts[1]["attempt"])
 
     def test_motion_is_data_and_the_playhead_is_shared(self):
         desk = Inquiry()
@@ -308,3 +313,6 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(ready["sections"][0]["element"], 0)
         self.assertEqual(request()["drawings"], ready["drawings"])
         self.assertEqual(request(API + "/inquiry/export"), ready["thread"])
+        events = request(API + "/inquiry/events")["events"]
+        self.assertEqual(events[0]["route"], "attached")
+        self.assertEqual(events[-1]["receipt_ids"], ready["execution"][0]["receipt_ids"])

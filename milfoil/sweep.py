@@ -339,6 +339,8 @@ class Thresholds:
             raise ValueError("thresholds require an ascending grid")
         self._axis, self._retain = axis, retain
         self._drops = Counter()
+        self._near = {}
+        self._more_near = False
         self._covered = self._initial = self._pairs = 0
 
     def add(self, value: int | float, multiplicity: int):
@@ -359,6 +361,17 @@ class Thresholds:
             if len(self._drops) >= _MAX_BREAKS and stop not in self._drops:
                 raise ValueError(f"threshold grid exceeds {_MAX_BREAKS} distinct breaks")
             self._drops[stop] += multiplicity
+        # Inspect only the two adjacent ticks, even on billion-point grids.
+        # Preserve numeric membership. Bound the number of distinct witnesses.
+        if not self._more_near and isinstance(value, float):
+            for index in (stop, stop - 1):
+                if 0 <= index < axis.count and index not in self._near:
+                    bound = _number(axis.at(index))
+                    if 0 < abs(value - bound) <= 4 * ulp(value):
+                        if len(self._near) == 64:
+                            self._more_near = True
+                            break
+                        self._near[index] = dict(index=index, bound=bound, value=value)
         self._covered += multiplicity
         self._pairs += stop * multiplicity
         if stop:
@@ -376,4 +389,6 @@ class Thresholds:
         return {
             "thresholds": count, "covered_points": self._covered, "hit_pairs": self._pairs,
             "range_count": total, "ranges": ranges, "omitted_ranges": total - len(ranges),
+            **({"near_cutoffs": [row.copy() for row in self._near.values()],
+                "more_near_cutoffs": self._more_near} if self._near else {}),
         }

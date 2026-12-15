@@ -1,5 +1,7 @@
 """Allocation under scarcity."""
 
+from fractions import Fraction
+
 from . import compare, finite_inputs
 
 
@@ -40,14 +42,15 @@ SPEC = {
 def predict(budget, weight_a, weight_b, cap_a):
     if min(budget, weight_a, weight_b, cap_a) <= 0:
         raise ValueError(SPEC["domain"])
-    scale = max(weight_a, weight_b)
-    a, b = weight_a / scale, weight_b / scale
-    first = budget * (a / (a + b))
+    # Decide strict inequality on the supplied values before rounding either share.
+    a, b = Fraction(weight_a), Fraction(weight_b)
+    unit = Fraction(budget) / (a + b)
+    first = unit * a
     binding = first > cap_a
     if binding:
         first, second = cap_a, budget - cap_a
     else:
-        second = budget * (b / (a + b))
+        first, second = float(first), float(unit * b)
     if min(first, second) <= 0:
         raise ValueError(SPEC["domain"])
     return dict(amount_a=first, amount_b=second, binding=int(binding))

@@ -532,19 +532,52 @@ function runLabel(turn) {
   if (!turn.checks.length) return "No calculation · "+(turn.no_run?.reason||"None recorded");
   const count=turn.checks.filter(c=>c.response.ok && c.request.operation==="experiment").length;
   return (count?plural(count,"experiment"):plural(turn.checks.length,"check"))+
-    (turn.replayed?" · Replay matched":turn.replayed===false?" · Incomplete solver check":"")+(turn.limits?.length?" · Partial setup":"");
+    (turn.replayed?" · Replay matched checks":turn.replayed===false?" · Incomplete solver check":"")+
+    (turn.limits?.length?" · Partial setup":"")+(turn.answer?.derivations?.length?" · Outside work":"");
 }
-function evidence(parent, turn) {
+function executionLog(parent, index) {
+  const thread=state.thread.id, log=details(parent,"Recent events on this desk");
+  log.ontoggle=async()=>{
+    if (!log.open) return;
+    const text=add(log,"pre","","Loading…");
+    log.ontoggle=null;
+    try {
+      const response=await request(api+"/events");
+      if (!response.ok) throw new Error();
+      const {events}=await response.json();
+      const rows=events.filter(e=>e.thread===thread && e.turn===index+1);
+      text.textContent=rows.length?JSON.stringify(rows,null,2):"No local events retained for this turn.";
+    } catch {
+      text.textContent="Could not read the event log.";
+    }
+  };
+}
+function evidence(parent, turn, index) {
   const {checks,formulation,limits}=turn;
+  const record=state.execution[index];
   const block=add(parent,"section","evidence");
   label(block,runLabel(turn));
   if (formulation) add(block,"p","",formulation.basis);
   for (const {item,reason} of limits||[]) {
     add(block,"p","",(catalog.lenses[item]?.name||solverNames[item]||item)+" omitted · "+reason);
   }
-  for (const {purpose,response,request} of checks) {
+  const outside=turn.answer.derivations;
+  if (checks.length) {
+    if (!outside?.length) add(block,"p","",outside?"Agent reports no outside calculations.":"Outside calculations were not disclosed.");
+    else {
+      label(block,"Agent-reported work · Outside replay");
+      for (const item of outside) {
+        const refs=item.checks.map(i=>i+1).join(", ");
+        const row=add(block,"div","result");
+        add(row,"h3","",(item.kind==="comparison"?"Comparison":"External calculation")+(refs?" · Checks "+refs:""));
+        add(row,"p","",item.method);
+        add(row,"p","",item.result);
+      }
+    }
+  }
+  for (const [i,{purpose,response,request}] of checks.entries()) {
     const row=add(block,"div","result");
-    add(row,"h3","",purpose);
+    add(row,"h3","",(i+1)+" · "+purpose);
     const result=response.result, values=result?.result;
     if(!response.ok) add(row,"p","",response.message || "Check did not run");
     else if (values?.rows) {
@@ -558,8 +591,19 @@ function evidence(parent, turn) {
       const study=values.design;
       if (study) {
         const test=study.next_test, rank=study.ranking.find(r=>r.test===test);
-        add(row,"p","",rank?"Next measurement · "+test+" · "+rank.expected_bits.toPrecision(4)+
-          " expected bits for "+rank.cost+" "+study.cost_unit:"No measurement selected");
+        if (rank) {
+          const probe=study.tests[test];
+          const rule=probe.law==="bernoulli"?"Bernoulli observation":"Threshold "+probe.threshold;
+          add(row,"p","","Next measurement · "+test+" · "+rule+" · "+rank.expected_bits.toPrecision(4)+
+            " expected bits for "+rank.cost+" "+study.cost_unit);
+          const tied=study.ranking.filter(r=>r.test!==test && r.bits_per_cost===rank.bits_per_cost);
+          if (tied.length) add(row,"p","","Equal information per cost · "+
+            tied.slice(0,5).map(r=>r.test).join(", ")+(tied.length>5?" …":""));
+        } else {
+          const zero=study.ranking.length && study.ranking.every(r=>r.expected_bits===0);
+          add(row,"p","",study.conflict?"Conflicting observations":
+            zero?"No measurement offers positive expected information gain.":"No measurement selected");
+        }
       }
       if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
     }
@@ -567,9 +611,21 @@ function evidence(parent, turn) {
     for (const group of Object.values(profiles)) for(const claim of group) {
       for(const check of claim.evidence) add(row,"p","",(solverNames[check.solver]||check.solver)+" · "+check.status);
     }
+    const summary=record.checks[i];
+    if (summary.target_outcomes) add(row,"p","","Target checks by case · "+
+      Object.entries(summary.target_outcomes).map(([k,n])=>n+" "+k).join(" · "));
+    if (summary.near_targets || summary.near_cutoffs)
+      add(row,"p","","Rounding may affect target or cutoff counts. Inspect the numerical boundaries.");
+    if (summary.analyses) {
+      const analyses=details(row,"Analysis coverage");
+      for (const [key,status] of Object.entries(summary.analyses))
+        add(analyses,"p","",(key+" · "+status).replaceAll("_"," "));
+    }
     const proof=details(row,"Inspect inputs and results");
     add(proof,"pre","",JSON.stringify({request,response},null,2));
   }
+  const trace=details(block,"Execution record and receipt IDs");
+  add(trace,"pre","",JSON.stringify(record,null,2));
 }
 function forkButton(parent,index) {
   const fork=button(parent,"Fork here",()=>send("fork",index==null?{}:{layout:{focus:index}}),"link fork");
@@ -637,7 +693,7 @@ function canvas(parent,turn,index,anchor) {
     } else if (element!=null) {
       illustration(copy,frame,element,lead);
     } else if (kind==="files") files(frame,answer,index);
-    else if (kind==="evidence") evidence(frame,turn);
+    else if (kind==="evidence") { evidence(frame,turn,index); executionLog(frame,index); }
     else if (kind==="setup") {
       const plan=answer.proposal;
       const section=add(frame,"div","approach");
@@ -737,7 +793,7 @@ function thread(parent) {
         const d=details(step,[plural(spec.lenses.length,"lens"),plural(spec.solvers.length,"solver"),
           runLabel(turn)].join(" · "));
         approach(d,spec);
-        evidence(d,turn);
+        evidence(d,turn,i);
       } else add(step,"p","run-note",runLabel(turn));
       if(answer.question) add(step,"div","ask",answer.question);
       if(answer.choices.length) {
@@ -754,6 +810,7 @@ function thread(parent) {
       }
       if(!next) button(step,"Return to canvas",()=>show(null),"link").append(icon("arrow"));
     } else add(step,"p","muted",phaseText[state.thread.phase]);
+    executionLog(step,i);
   });
 }
 
@@ -818,7 +875,8 @@ async function refreshRepository() {
 const stages={
   turn:"Starting",retry:"Retrying",connecting:"Checking connection",starting:"Starting the model",
   verified:"Model confirmed",working:"Working",reasoning:"Reasoning",searching:"Searching the web",
-  fetching:"Reading sources",checking:"Running checks",replaying:"Replaying results",writing:"Writing the answer",
+  fetching:"Reading sources",prepared:"Setup recorded",checking:"Running checks",executed:"Check completed",
+  replaying:"Replaying results",replayed:"Results compared",checks_saved:"Checks saved",writing:"Writing the answer",
   received:"Receiving the answer",validating:"Checking the answer",reply_rejected:"Correcting the answer",
   provider_warning:"Provider reported an issue",cancelling:"Cancelling"
 };

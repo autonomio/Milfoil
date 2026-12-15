@@ -4,7 +4,7 @@ import contextlib
 import io
 from itertools import product
 import json
-from math import cos, exp, log, pi, ulp
+from math import cos, exp, expm1, inf, log, nextafter, pi, ulp
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -17,6 +17,18 @@ def run(number, **changes):
 
 
 class CanonTests(TestCase):
+    def test_strict_allocation_cap_on_and_next_to_a_tie(self):
+        for weight, other, cap in [(3, 2, 18), (7, 3, 21)]:
+            for budget, expected in [(nextafter(30, 0), 0), (30, 0), (nextafter(30, inf), 1)]:
+                result = run("allocation", budget=budget, weight_a=weight, weight_b=other, cap_a=cap)
+                self.assertEqual(result["binding"], expected)
+                self.assertLessEqual(result["amount_a"], cap)
+
+    def test_exponential_event_probability_is_constant_at_every_age(self):
+        probabilities = {run("renewal", age=age, horizon=3, scale=7, shape=1)["event"]
+                         for age in range(61)}
+        self.assertEqual(probabilities, {-expm1(-3/7)})
+
     def test_stable_numbers_and_names(self):
         names = """
             balance heat diffusion advection conversion radiation inertia field elasticity dissipation

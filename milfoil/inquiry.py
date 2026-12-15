@@ -16,7 +16,7 @@ from pydantic import Field, ValidationError
 from formalgen.codex_client import read_reply, run_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model
-from . import agent
+from . import agent, execution
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Record, canonical, digest, template, unique
@@ -159,6 +159,7 @@ class Answer(Record):
     context: str
     journal: JournalEntry | None = None
     files: list[Artifact] = []
+    derivations: list[execution.Derivation] | None = None
 
 
 class Calculation(Record):
@@ -183,6 +184,7 @@ class _Canvas(Answer):
     drawings: list[Drawing]
     journal: JournalEntry
     files: list[Artifact]
+    derivations: list[execution.Derivation]
     elements: list[Passage | Map | Plot | Visual]
     choices: list[str] = Field(description=_CHOICES)
 
@@ -329,6 +331,15 @@ a useful title in the researcher's language. If omitted, Milfoil shows the first
 Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
+In answer.derivations disclose every material computation outside the returned checks.
+Use kind "comparison" for a result derived by combining or comparing recorded outputs,
+or "external" for a separate calculation or tool. Give checks as the distinct zero-based
+source indices from this turn, method as a reproducible formula or procedure, and result
+as the outcome. A comparison needs a source. Use checks=[] only for external work with
+no check inputs. Include each unit conversion, selection rule and relevant assumption.
+Do not provide private reasoning. These declarations are agent reports, never engine
+verification. Use derivations=[] for a direct reading of a receipt or a no_run answer.
+
 Every answer, even a clarification, must contain at least one substantive visual.
 Choose the form that best explains THIS turn, before writing the prose. Prefer an
 interactive model for a supported what-if and a retained plot for actual experiments.
@@ -371,6 +382,8 @@ def parse_reply(raw, context):
             or any(not label or len(label) > 64 or re.match(prefix, label) for label in choices)):
         raise ValueError(_CHOICES)
     reply.answer.choices = choices
+    if reply.answer.derivations is None:
+        raise ValueError("Disclose outside calculations in derivations. Use [] if there were none.")
     return reply
 
 
@@ -479,6 +492,7 @@ def _request(check, design):
     request = json.loads(check.request_json, object_pairs_hook=unique)
     if not isinstance(request, dict):
         raise ValueError("Expected a Milfoil request")
+    canonical(request)  # Reject non-finite JSON numbers before logging request IDs.
     operation = request.get("operation")
     if operation == "experiment" and request.get("action") == "run":
         agent.Experiment.model_validate(request)
@@ -532,21 +546,28 @@ def _coverage(design, requests, limits):
         raise ValueError(f"Run {sorted(missing)} or explain each incompatible selection in limits")
 
 
-def _calculate(check, request):
+def _calculate(check, request, activity, index):
     response = agent.run(request)
+    record = dict(purpose=check.purpose, request=request, response=response,
+                  receipt_id=digest([request, response]))
+    summary = execution.check_record(record)
     if not response["ok"]:
+        activity.report("check_failed", index=index, reason=response["error"], **summary)
         raise ValueError(f"Correct the {request['operation']} request. {response['message']}")
     result = response["result"]
     for row in evidence_rows(result):
         if row["status"] == "error":
+            activity.report("check_failed", index=index, reason="solver_error", **summary)
             raise ValueError(f"Correct {row['solver']} for {row['claim_id']}. {row['details']}")
-    return dict(purpose=check.purpose, request=request, response=response,
-                receipt_id=digest([request, response]))
+    activity.report("executed", index=index, **summary)
+    return record
 
 
 def validate_answer(answer, checks):
     answer.proposal.check()
     validate_files(answer.files)
+    for derivation in answer.derivations or []:
+        derivation.validate_sources(checks)
     if not answer.title.strip() or not answer.insight.strip():
         raise ValueError("A research turn needs a title and an insight")
     if answer.journal and not (answer.journal.principle.strip() and answer.journal.remark.strip()):
@@ -688,7 +709,8 @@ class Inquiry:
             "Codex" if responder else "Attached agent")
         self.mirror = None
         self.db = sqlite3.connect(path, check_same_thread=False)
-        self.events = EventLog(self.db, self.lock) if monitored else None
+        self.monitored = monitored
+        self.events = EventLog(self.db, self.lock, recover=monitored)
         self.activity = None
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
         row = self.db.execute("SELECT body FROM inquiries ORDER BY updated DESC LIMIT 1").fetchone()
@@ -723,7 +745,8 @@ class Inquiry:
 
     def progress(self):
         with self.lock:
-            return dict(revision=self.revision, progress=self.activity.snapshot() if self.activity else None)
+            live = self.activity if self.monitored and self.responder else None
+            return dict(revision=self.revision, progress=live.snapshot() if live else None)
 
     def state(self):
         with self.lock:
@@ -796,11 +819,29 @@ class Inquiry:
             layout = self.layout | dict(left=False, right=False) | view
             return self._copy(source, "import", layout, file_id=report["file_id"])
 
+    def _start_attempt(self, action):
+        if self.monitored and self.responder:
+            selection = self.responder.selection() | dict(route="hosted")
+        elif self.responder is codex_turn:
+            selection = dict(route="local", provider="codex", model=ASTRA, effort=MODELS["codex"][ASTRA]["effort"])
+        else:
+            selection = dict(route="automatic" if self.responder else "attached")
+        self.activity = Activity(self.events, self.book, selection, action,
+                                 **execution.setup(self.book["turns"][-1]))
+
     def update(self, payload):
         from .workbench import Conflict
 
-        event = Action.model_validate(payload)
         with self.lock:
+            try:
+                event = Action.model_validate(payload)
+            except ValidationError:
+                if (isinstance(payload, dict) and payload.get("action") == "respond"
+                        and payload.get("revision") == self.revision and self.book["phase"] == "waiting"):
+                    if not self.activity:
+                        self._start_attempt("resume")
+                    self.activity.report("reply_rejected", error="ValidationError")
+                raise
             if event.revision != self.revision:
                 raise Conflict("The inquiry changed. Read the latest turn and retry.")
             action, book = event.action, self.book
@@ -811,13 +852,21 @@ class Inquiry:
             opened = None
             if action == "view":
                 pass
-            elif action == "cancel" and self.activity:
+            elif action == "cancel" and self.activity and self.monitored and self.responder:
                 self.activity.cancel()
                 return self.state()
             elif book["phase"] in ("thinking", "checking", "waiting"):
-                if action != "respond" or self.responder or not event.reply:
+                if action != "respond" or self.responder:
                     raise ValueError("Wait for the current turn to finish")
-                return self._respond(event.reply)
+                if not self.activity:
+                    self._start_attempt("resume")
+                try:
+                    if not event.reply:
+                        raise ValueError("Include the agent reply")
+                    return self._respond(event.reply)
+                except ValueError as error:
+                    self.activity.report("reply_rejected", error=type(error).__name__)
+                    raise
             elif action in ("new", "open"):
                 if action == "open":
                     row = self.db.execute("SELECT body FROM inquiries WHERE id=?", (event.thread,)).fetchone()
@@ -872,10 +921,10 @@ class Inquiry:
             else:
                 raise ValueError("That action does not apply to the current inquiry")
             self._commit(book, Layout.model_validate(layout).check(book["turns"]), opened=opened)
-            if launch and self.responder:
-                if self.events:
-                    self.activity = Activity(self.events, book, self.responder.selection(), action)
-                Thread(target=self._advance, daemon=True).start()
+            if launch:
+                self._start_attempt(action)
+                if self.responder:
+                    Thread(target=self._advance, daemon=True).start()
             return self.state()
 
     def _respond(self, reply):
@@ -911,8 +960,19 @@ class Inquiry:
             if reply.answer is not None or turn["checks"] or len(reply.checks) > 12:
                 raise ValueError("Send one batch of up to 12 checks, then interpret the results")
             design = _design(turn)
-            requests = [_request(c, design) for c in reply.checks]
-            _coverage(design, requests, reply.limits)
+            requests = []
+            for index, c in enumerate(reply.checks, 1):
+                try:
+                    requests.append(_request(c, design))
+                except ValueError:
+                    activity.report("check_rejected", index=index, reason="request_validation",
+                                    draft_id=digest(c.request_json))
+                    raise
+            try:
+                _coverage(design, requests, reply.limits)
+            except ValueError:
+                activity.report("batch_rejected", reason="selection_coverage", request_ids=list(map(digest, requests)))
+                raise
             turn["limits"] = [limit.model_dump() for limit in reply.limits]
             phase = "checking" if self.responder else "waiting"
             if self.responder:
@@ -921,26 +981,23 @@ class Inquiry:
                 with self.lock:
                     self._commit(self.book | dict(phase=phase), self.layout)
             turn["checks"] = []
-            for c, request in zip(reply.checks, requests):
-                if activity:
-                    activity.check()
-                    activity.report("checking", index=len(turn["checks"]) + 1, count=len(requests))
-                try:
-                    turn["checks"].append(_calculate(c, request))
-                except ValueError:
-                    if activity:
-                        activity.report("check_failed", index=len(turn["checks"]) + 1)
-                    raise
+            for index, (c, request) in enumerate(zip(reply.checks, requests), 1):
+                activity.check()
+                activity.report("checking", index=index, count=len(requests), request_id=digest(request))
+                turn["checks"].append(_calculate(c, request, activity, index))
             complete = True
             for index, check in enumerate(turn["checks"], 1):
-                if activity:
-                    activity.check()
-                    activity.report("replaying", index=index, count=len(requests))
+                activity.check()
+                activity.report("replaying", index=index, count=len(requests), receipt_id=check["receipt_id"])
                 repeat = agent.run(check["request"])
-                if digest([check["request"], repeat]) != check["receipt_id"]:
+                repeated_id = digest([check["request"], repeat])
+                if repeated_id != check["receipt_id"]:
+                    activity.report("replay_failed", index=index, receipt_id=check["receipt_id"],
+                                    repeated_id=repeated_id, reason="diverged")
                     raise ValueError(f"Check {index} did not reproduce. Check inputs and dependencies.")
-                if any(e["status"] in ("skipped", "unavailable") for e in evidence_rows(repeat["result"])):
-                    complete = False
+                missing = any(e["status"] in ("skipped", "unavailable") for e in evidence_rows(repeat["result"]))
+                activity.report("replayed", index=index, receipt_id=repeated_id, complete=not missing)
+                complete &= not missing
             turn["replayed"] = complete
         elif reply.answer:
             if activity:
@@ -966,8 +1023,13 @@ class Inquiry:
             if activity:
                 activity.check()
             self._commit(self.book | dict(turns=[*turns[:-1], turn], phase=phase), self.layout)
-            if activity and phase == "ready":
-                activity.report("ready")
+            if reply.prepare:
+                activity.report("prepared", **execution.setup(turn))
+            elif reply.checks:
+                activity.report("checks_saved", receipt_ids=[c["receipt_id"] for c in turn["checks"]],
+                                omitted=[limit.item for limit in reply.limits])
+            elif activity and phase == "ready":
+                activity.report("ready", **execution.conclusion(turn))
                 self.activity = None
             return self.state()
 

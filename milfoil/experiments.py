@@ -268,7 +268,8 @@ class _Experiment:
                                  for k, thresholds in self.cutoffs.items()}
         if targets:
             result["targets"] = dict(
-                scope="All declared grid points, numerical predictions only",
+                scope=("All declared grid points, numerical predictions only" if profile["coverage"] == "exact"
+                       else "Sampled grid points only, numerical predictions only"),
                 cases={k: _check_targets(s, targets, profile["coverage"])
                        for k, s in result["surfaces"].items()})
         if self.design:

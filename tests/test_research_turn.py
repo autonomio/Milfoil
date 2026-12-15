@@ -128,6 +128,9 @@ class ResearchTests(unittest.TestCase):
         with patch("milfoil.agent.run", return_value=response):
             send(desk, "respond", reply=checks())
         self.assertFalse(desk.book["turns"][0]["replayed"])
+        events = {e["status"]: e for e in desk.events.read()}
+        self.assertEqual(events["executed"]["analyses"]["solver_checks"], "incomplete")
+        self.assertFalse(events["replayed"]["complete"])
 
     def test_no_result_after_divergent_replay(self):
         desk = self.desk(DESIGN)
@@ -136,6 +139,9 @@ class ResearchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "did not reproduce"):
                 send(desk, "respond", reply=checks())
         self.assertFalse(desk.book["turns"][0]["checks"])
+        failure, = [e for e in desk.events.read() if e["status"] == "replay_failed"]
+        self.assertNotEqual(failure["receipt_id"], failure["repeated_id"])
+        self.assertFalse(any(e["status"] == "checks_saved" for e in desk.events.read()))
 
     def test_no_silent_bypass_or_mixed_discussion(self):
         desk = self.desk(DESIGN)
