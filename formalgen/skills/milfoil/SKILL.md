@@ -1,6 +1,6 @@
 ---
 name: milfoil
-description: Use Milfoil to start or continue a research inquiry, choose lenses and solvers under one rubric, answer on a live canvas and trace decisions. Check scientific claims, calculate equations, run models or compare proposed observations. Apply I Ching or BaZi to generate testable hypotheses about change and relationships. Use for explicit Milfoil requests and evidence checks that fit its models.
+description: Use Milfoil to start or continue a research inquiry, choose lenses and solvers under one rubric, answer on a live canvas and trace decisions. Check scientific claims, model human behavior change, calculate equations or compare proposed observations. Apply I Ching or BaZi to generate testable hypotheses about change and relationships. Use for explicit Milfoil requests and evidence checks that fit its models.
 ---
 
 # Milfoil
@@ -55,6 +55,12 @@ echo '{"version":"milfoil/v1","operation":"catalog"}' | milfoil agent
 ## Experiment sheets
 
 `milfoil workbench FILE` opens a separate in-memory experiment sheet. GET `/api/v1` for its revision, request, receipt, view and scene. POST there with the sheet revision. Use `document` for a new experiment or `fixed` to patch inputs. Answer a pending sheet request in `scene.note` and clear `request`. Omit marks for automatic plotting or compose them from the schema. Save the unmodified `/api/v1/export` response for replay.
+
+## Behavior change
+
+Use the `behavior` lens (57). Read `milfoil phenomena behavior --check` for the five layers, contemplative observations, sources, equations and study calibration. Identify the participant's aim, eligible window, observed state, action and possible harms. Keep first-person observations, intervention effects and simulation assumptions distinct. Do not infer an urge from action or turn missing observations into absence.
+
+Compare state frequency with response given the state, including action when absent. Use `switching` (29) for the four right efforts, measuring entry and exit separately. Use `learning` (49) to contrast updates from observed reward and repetition. Keep Fogg's motivation, ability and prompt framework distinct from fitted log odds. Check persistence after support ends separately.
 
 ## Compiled experiments
 

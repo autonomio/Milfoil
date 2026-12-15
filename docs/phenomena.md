@@ -8,7 +8,7 @@ Run `milfoil phenomena NAME` to see the domain, input and output quantities, rel
 
 The reports are ordinary JSON. Existing Milfoil claim plans and their solver receipts remain separate.
 
-Explore 56 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the `solvers` extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
+Explore 57 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the `solvers` extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
 
 ```sh
 milfoil phenomena
@@ -26,7 +26,7 @@ A report separates the prediction for your inputs, fixed reference cases and any
 
 ## Canon and model scope
 
-`milfoil phenomena --canon` returns the 56 families by model name and a guide to their twelve descriptors. `milfoil phenomena 03` and `milfoil phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. Only `reference_checks` lists comparisons actually run by `--check`.
+`milfoil phenomena --canon` returns the 57 families by model name and a guide to their twelve descriptors. `milfoil phenomena 03` and `milfoil phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. Only `reference_checks` lists comparisons actually run by `--check`.
 
 | Numbers | Group | Models in number order |
 |---|---|---|
@@ -39,6 +39,7 @@ A report separates the prediction for your inputs, fixed reference cases and any
 | 40–43 | Population and evolution | growth, inheritance, selection, interaction |
 | 44–50 | Information and learning | sampling, channel, compression, computation, inference, learning, decision |
 | 51–56 | Strategic and institutional interaction | strategy, signaling, market, matching, voting, allocation |
+| 57 | Human behavior change | [behavior](behavior.md) |
 
 An ID names a family of questions. Read the specific model before drawing conclusions. For example, 37 evaluates one proposed relocation. It cannot predict the final segregation of a city. Family 24 compares finite trajectories. Separation alone cannot establish chaos. Family 13 accounts for energy during phase change, while 18 uses a two-state relay with no latent heat.
 
@@ -60,7 +61,7 @@ The first calculation uses only the center, so the normalized peak is arbitrary.
 
 ## Observation coverage
 
-The following table covers the original ten and the new photon comparison. Other families currently have model checks only. A missing `observations` field leaves the real-world transfer open.
+The following table covers the original ten, the photon comparison and the behavior calibration. Other families currently have model checks only. A missing `observations` field leaves the real-world transfer open.
 
 | Model | Test of the mapping | Evidence beyond the model |
 |---|---|---|
@@ -75,6 +76,7 @@ The following table covers the original ten and the new photon comparison. Other
 | fluctuations | Random walk to first empty or full queue | None |
 | congestion | Single packet queue to restaurant counter | Worked example only |
 | learning | Single cue to trust updates and cooling | [Published learning rates](https://doi.org/10.1111/desc.70205) for scenarios with an assumed prior of 0.5 |
+| behavior | Urge and response to cue detection | [Published resistance and enactment estimates](https://doi.org/10.1037/a0026545) from one experience sampling study |
 
 Household data from the Office for National Statistics, Table 24. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 

@@ -88,7 +88,7 @@ jobs:
           receipt = json.loads(Path("run.json").read_text())
           assert receipt["result"]["design"]["next_test"] == "0:lag_rad"
           assert run(dict(version="milfoil/v1", operation="experiment", action="run", document=plan))["result"] == receipt
-          for number in range(1, 57):
+          for number in range(1, 58):
               assert run_experiment(template(number))["result"]["evaluations"] >= 2
           PY
       - name: Obtain the pinned Mathlib proof modules
@@ -144,9 +144,9 @@ jobs:
 
           reports = json.loads(Path("phenomena.json").read_text())
           canon = json.loads(Path("canon.json").read_text())
-          assert len(reports) == len(canon["families"]) == 56
+          assert len(reports) == len(canon["families"]) == 57
           assert len(canon["descriptors"]) == 12
-          assert {r["family"]["number"] for r in reports} == {f"{i:02}" for i in range(1, 57)}
+          assert {r["family"]["number"] for r in reports} == {f"{i:02}" for i in range(1, 58)}
           assert {r["id"]: r["family"] for r in reports} == canon["families"]
           assert json.loads(Path("balance.json").read_text())["id"] == "balance"
           comparison = json.loads(Path("discrimination.json").read_text())["discrimination"]

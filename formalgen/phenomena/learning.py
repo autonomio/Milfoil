@@ -22,6 +22,9 @@ SPEC = {
     "domain": "Prior and rate in [0, 1]. One observed outcome of 0 or 1. No competing cues.",
     "example": {"prior": 0.25, "rate": 0.4, "outcome": 1},
     "transfers": [
+        {"target": "Repetition in one context",
+         "mapping": "For behavior/habit, substitute observed action for reward and read the update as a repetition trace.",
+         "limit": "Update only on observed opportunities in this context. The trace alone cannot identify automaticity."},
         {"target": "Partner reciprocation",
          "mapping": "Prior is the probability assigned to a partner returning a benefit. Outcome records return.",
          "limit": "One observed trial per update. Rates can change. A missing observation cannot count as zero."},

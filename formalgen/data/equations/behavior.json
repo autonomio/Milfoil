@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "id": "behavior",
+  "source": {
+    "description": "Behavior change. A probability identity, model assumptions and empirical estimates have distinct scopes. Check the stated conditions before using algebraic bounds."
+  },
+  "equations": [
+    {
+      "id": "response",
+      "output": {"symbol": "action", "unit": "1"},
+      "expression": ["*", "opportunity", ["+", ["*", "state", "if_present"], ["*", ["-", "1", "state"], "if_absent"]]],
+      "variables": {
+        "opportunity": {"unit": "1", "description": "Probability a window is eligible"},
+        "state": {"unit": "1", "description": "State probability given eligibility"},
+        "if_present": {"unit": "1", "description": "Action probability given eligibility and state present"},
+        "if_absent": {"unit": "1", "description": "Action probability given eligibility and state absent"}
+      },
+      "conditions": [
+        "Probabilities in [0,1] for the same population and window. Action requires eligibility. Empty branches carry zero weight.",
+        "State presence and absence partition eligible windows. Unmeasured states are missing. The identity alone gives no causal effect."
+      ],
+      "source": {"url": "https://online.stat.psu.edu/stat414/Lesson04", "revision": "STAT 414 lesson 4", "locator": "Milfoil decomposition by eligibility and binary state using the conditional probability multiplication rule"}
+    },
+    {
+      "id": "transition",
+      "output": {"symbol": "active", "unit": "1"},
+      "expression": ["+", ["*", ["-", "1", "initial"], "enter"], ["*", "initial", ["-", "1", "leave"]]],
+      "variables": {
+        "initial": {"unit": "1", "description": "Current prevalence"},
+        "enter": {"unit": "1", "description": "Chance of starting given absence"},
+        "leave": {"unit": "1", "description": "Chance of stopping given presence"}
+      },
+      "conditions": ["One comparable interval with probabilities in [0,1]. For repeated fixed Markov transitions use switching."],
+      "source": {"url": "https://ocw.mit.edu/courses/6-262-discrete-stochastic-processes-spring-2011/pages/course-notes/", "revision": "Spring 2011", "locator": "Finite-state Markov chains, two-state specialization in Milfoil family 29"}
+    },
+    {
+      "id": "expectation",
+      "output": {"symbol": "next_expectation", "unit": "1"},
+      "expression": ["+", ["*", ["-", "1", "rate"], "prior"], ["*", "rate", "outcome"]],
+      "variables": {
+        "prior": {"unit": "1", "description": "Expected reward for the cue"},
+        "rate": {"unit": "1", "description": "Fraction of prediction error corrected"},
+        "outcome": {"unit": "1", "sort": "int", "description": "Observed binary reward"}
+      },
+      "conditions": ["One cue, prior and rate in [0,1], reward 0 or 1. Missing feedback is unknown."],
+      "source": {"url": "https://doi.org/10.1037/rev0000120", "revision": "10.1037/rev0000120", "locator": "Miller et al., Appendix A, equation A2 restricted to one binary outcome"}
+    },
+    {
+      "id": "habit",
+      "output": {"symbol": "next_trace", "unit": "1"},
+      "expression": ["+", ["*", ["-", "1", "rate"], "trace"], ["*", "rate", "action"]],
+      "variables": {
+        "trace": {"unit": "1", "description": "Repetition trace for one action in the current context"},
+        "rate": {"unit": "1", "description": "Update rate per visit to this context"},
+        "action": {"unit": "1", "sort": "int", "description": "Observed action indicator, independent of how it was rewarded"}
+      },
+      "conditions": ["Trace and rate in [0,1], action 0 or 1. Update only the visited context. Missing action is unknown. A trace does not establish automaticity."],
+      "source": {"url": "https://doi.org/10.1037/rev0000120", "revision": "10.1037/rev0000120", "locator": "Miller et al., Appendix A, equation A1 for one action coordinate"}
+    },
+    {
+      "id": "action-log-odds",
+      "output": {"symbol": "log_odds", "unit": "1"},
+      "expression": ["+", ["+", "intercept", ["*", "m", "motivation"]], ["+", ["*", "a", "ease"], ["+", ["*", "u", "prompt"], ["*", "interaction", ["*", "motivation", "ease"]]]]],
+      "variables": {
+        "intercept": {"unit": "1", "description": "Baseline log odds at zero predictors"},
+        "m": {"unit": "1", "description": "Motivation coefficient"},
+        "motivation": {"unit": "1", "description": "Prespecified motivation score before action"},
+        "a": {"unit": "1", "description": "Ease coefficient"},
+        "ease": {"unit": "1", "description": "Prespecified ease score"},
+        "u": {"unit": "1", "description": "Prompt assignment coefficient"},
+        "prompt": {"unit": "1", "sort": "int", "description": "Prompt assigned (1) or unassigned (0)"},
+        "interaction": {"unit": "1", "description": "Motivation by ease coefficient, zero for the additive rival"}
+      },
+      "conditions": ["Eligible windows only. Estimate coefficients locally for a fixed scoring scheme. Output is natural log odds. Prompt detection requires separate measurement."],
+      "source": {"url": "https://behaviordesign.stanford.edu/resources/fogg-behavior-model", "revision": "Milfoil proposal 1", "locator": "Fogg's motivation, ability and prompt framework inspired the predictors. The logistic specification is a Milfoil hypothesis."}
+    },
+    {
+      "id": "discount",
+      "output": {"symbol": "present_value", "unit": "1"},
+      "expression": ["/", "reward", ["+", "1", ["*", "rate", "delay"]]],
+      "variables": {
+        "reward": {"unit": "1", "description": "Nonnegative reward in normalized units"},
+        "rate": {"unit": "1/s", "description": "Nonnegative discount rate per second"},
+        "delay": {"unit": "s", "description": "Nonnegative delay in seconds"}
+      },
+      "conditions": ["One-parameter hyperbolic discounting. Use constant rate and delay for exact division. Compare other curves on unseen choices."],
+      "source": {"url": "https://doi.org/10.1016/j.beproc.2008.12.017", "revision": "10.1016/j.beproc.2008.12.017", "locator": "McKerchar et al., one-parameter hyperbola"}
+    },
+    {
+      "id": "matching",
+      "output": {"symbol": "log_response_ratio", "unit": "1"},
+      "expression": ["+", ["*", "sensitivity", "log_reinforcement_ratio"], "log_bias"],
+      "variables": {
+        "sensitivity": {"unit": "1", "description": "Fitted sensitivity to relative reinforcement"},
+        "log_reinforcement_ratio": {"unit": "1", "description": "Log ratio of obtained reinforcement rates"},
+        "log_bias": {"unit": "1", "description": "Log multiplicative bias toward the first alternative"}
+      },
+      "conditions": ["Concurrent alternatives with positive response counts and reinforcement rates. Supply logs in one base. The equation checks the relation on that log scale."],
+      "source": {"url": "https://doi.org/10.1901/jeab.1979.32-269", "revision": "10.1901/jeab.1979.32-269", "locator": "Baum, generalized matching equation in the abstract"}
+    }
+  ]
+}
