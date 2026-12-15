@@ -20,8 +20,11 @@ PLOT = dict(kind="plot", title="Volume after four seconds", check=0, display="vo
 ACTIONS = ["Raise inflow", "Lower outflow", "Extend the run", "Change initial volume"]
 
 
-def answer(*elements, choices=("Inflow", "Duration")):
-    return dict(checks=[], answer=dict(
+DISCUSSION = dict(kind="discussion", reason="Review the existing setup.")
+
+
+def answer(*elements, choices=("Inflow", "Duration"), discussion=True):
+    return dict(checks=[], no_run=DISCUSSION if discussion else None, answer=dict(
         title="Tank capacity", insight="Check the upper inflow.", elements=list(elements),
         proposal=DESIGN, question="What should we vary?", choices=list(choices),
         context="Keep outflow fixed.", journal=dict(
@@ -134,16 +137,16 @@ class InquiryTests(unittest.TestCase):
         bad_map = dict(kind="map", title="Flow", nodes=[dict(name="A", detail="Rate", related=[1])])
         for change in (dict(action="turn", text="Another question"), dict(action="view", layout={"focus": 3}),
                        dict(action="respond", reply=answer(bad_map)),
-                       dict(action="respond", reply=answer(PLOT))):
+                       dict(action="respond", reply=answer(PLOT, discussion=False))):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 desk.update(dict(revision=before["revision"], **change))
             self.assertEqual(desk.state(), before)
         send(desk, "respond", reply=checks())
         with self.assertRaises(ValueError):
-            send(desk, "respond", reply=answer(PLOT | dict(display="invented")))
+            send(desk, "respond", reply=answer(PLOT | dict(display="invented"), discussion=False))
         linked = dict(kind="map", title="Flow", nodes=[dict(name="Inflow", detail="Rate", related=[1]),
                                                         dict(name="Tank", detail="Volume", related=[])])
-        send(desk, "respond", reply=answer(PLOT, linked))
+        send(desk, "respond", reply=answer(PLOT, linked, discussion=False))
         for selection in (dict(element=0, index=2, case="baseline"), dict(element=1, node=1)):
             state = send(desk, "view", layout=dict(inspect=selection))
             self.assertEqual(state["layout"]["inspect"], selection)
@@ -201,7 +204,7 @@ class InquiryTests(unittest.TestCase):
             prompts.append(prompt)
             if len(prompts) == 2:
                 return 1
-            reply = checks() if len(prompts) == 1 else answer(choices=ACTIONS)
+            reply = checks() if len(prompts) == 1 else answer(choices=ACTIONS, discussion=False)
             if len(prompts) == 3:
                 reply["answer"]["choices"].pop()
             Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(reply))
@@ -298,7 +301,7 @@ class InquiryTests(unittest.TestCase):
         request(data=ask, status=409)
         self.assertEqual(request()["thread"]["phase"], "waiting")
         checked = request(data=dict(action="respond", revision=waiting["revision"], reply=checks()))
-        ready = request(data=dict(action="respond", revision=checked["revision"], reply=answer(PLOT)))
+        ready = request(data=dict(action="respond", revision=checked["revision"], reply=answer(PLOT, discussion=False)))
         self.assertEqual(ready["thread"]["phase"], "ready")
         self.assertEqual(ready["drawings"]["0"]["figure"]["y"], "volume")
         self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "evidence", "setup"])

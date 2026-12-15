@@ -21,7 +21,7 @@ from .visuals import CATALOG
 from .sharing import Unavailable
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
-from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn
+from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
 API = "/api/v1"
@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(json.dumps(state["receipt"]["plan"]["manifest"], indent=2).encode(),
                              revision=state["revision"])
         if self.path == API + "/inquiry/catalog":
-            return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"])
+            return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"], **lens_spec(k))
                                           for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE,
                                   visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
                                   sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))

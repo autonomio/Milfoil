@@ -1,0 +1,181 @@
+"""Research setup, compiled execution, and explicit non-computational replies."""
+
+from contextlib import closing
+from copy import deepcopy
+import json
+import unittest
+from unittest.mock import patch
+
+from formalgen.phenomena import FAMILIES
+from milfoil import agent, run_experiment
+from milfoil.inquiry import Inquiry, Reply, context_for
+from milfoil.manifest import canonical, digest, template
+from milfoil.portable import pack, replay, unpack
+from milfoil.workbench import experiments
+
+from test_inquiry import DESIGN, PLOT, answer, checks, send, wait_for_answer
+
+
+def batch(*docs, limits=()):
+    return dict(checks=[dict(purpose=doc["question"], request_json=canonical(
+        dict(version="milfoil/v1", operation="experiment", action="run", document=doc))) for doc in docs],
+        limits=list(limits), answer=None)
+
+
+def prepare(design):
+    return dict(checks=[], answer=None, prepare=dict(**design, basis="Compare outcomes under the stated inputs."))
+
+
+class ResearchTests(unittest.TestCase):
+    def desk(self, design=None):
+        desk = Inquiry()
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text="What changes?", design=design)
+        return desk
+
+    def test_automatic_agent_recovers_from_a_missing_run_and_an_invalid_proposal(self):
+        contexts = []
+        invalid = experiments()["Tank capacity"]
+        invalid["cutoffs"] = {"volume": [19]}
+        replies = iter([answer(discussion=False), prepare(DESIGN), batch(invalid), checks(),
+                        answer(PLOT, discussion=False), answer()])
+
+        def provider(context):
+            contexts.append(context)
+            return Reply.model_validate(next(replies))
+
+        desk = Inquiry(responder=provider)
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text="Does the tank always stay within 19 L?")
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        self.assertIn("compiled experiment", contexts[1]["correction"])
+        self.assertEqual(contexts[2]["design"], DESIGN)
+        self.assertIn("balance", contexts[2]["models"])
+        self.assertNotIn("correction", contexts[2])
+        self.assertIn("cutoffs", contexts[3]["correction"])
+        self.assertEqual(contexts[3]["rejected_reply"]["checks"], batch(invalid)["checks"])
+        self.assertIn("counterexample", contexts[4]["checks"][0]["result_excerpt"])
+        self.assertFalse(book["design"]["lenses"])
+        self.assertTrue(book["turns"][0]["replayed"])
+        self.assertTrue(replay(unpack(pack(book, desk.layout))[0])[0]["matched"])
+        send(desk, "turn", text="Compare to the last run")
+        wait_for_answer(desk)
+        self.assertEqual(contexts[-1]["prior_runs"][0]["receipt_id"], book["turns"][0]["checks"][0]["receipt_id"])
+
+    def test_any_catalog_lens_can_run_with_its_actual_inputs(self):
+        for name in FAMILIES:
+            with self.subTest(lens=name):
+                desk = self.desk()
+                doc = template(name)
+                setup = dict(lenses=[name], solvers=[], rubric=doc["question"])
+                send(desk, "respond", reply=prepare(setup))
+                send(desk, "respond", reply=batch(doc))
+                turn = desk.book["turns"][0]
+                self.assertTrue(turn["replayed"])
+                result = turn["checks"][0]["response"]["result"]
+                self.assertEqual(result["plan"]["nodes"][0]["model"], name)
+                self.assertGreater(result["result"]["model_calls"], 0)
+                self.assertTrue(context_for(desk.book)["plot_sources"])
+
+    def test_choices_are_fixed_before_execution_and_omissions_are_explicit(self):
+        mandatory = DESIGN | dict(lenses=["balance", "heat"], solvers=["interval", "z3"])
+        desk = self.desk(mandatory)
+        for override in (dict(lenses=["heat"]), dict(solvers=["z3"]), dict(rubric="Other objective")):
+            with self.assertRaisesRegex(ValueError, "unchanged"):
+                send(desk, "respond", reply=prepare(mandatory | override))
+        heat, tank = (experiments()[k] for k in ("Heat transfer", "Tank capacity"))
+        with patch("milfoil.agent.run") as engine:
+            for proposal in [checks(), batch(tank, heat), batch(tank, heat, limits=[dict(item="heat", reason="X")]),
+                             batch(tank, heat, limits=[dict(item="z3", reason=" ")])]:
+                with self.assertRaises(ValueError):
+                    send(desk, "respond", reply=proposal)
+            engine.assert_not_called()
+        limits = [dict(item="z3", reason="No independent linear claim on the exponential response.")]
+        send(desk, "respond", reply=batch(tank, heat, limits=limits))
+        send(desk, "respond", reply=answer(PLOT, discussion=False))
+        doc = pack(desk.book, desk.layout)
+        self.assertEqual(unpack(doc)[0]["turns"][0]["limits"], limits)
+        forged = deepcopy(doc["thread"])
+        turn = forged["turns"][0]
+        turn["limits"] = []
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "z3"):
+            unpack(forged)
+
+    def test_disconnected_lens_and_solver_errors_cannot_pass_as_checks(self):
+        desk = self.desk(dict(lenses=["feedback", "heat"], solvers=[], rubric="Temperature"))
+        thermostat = experiments()["Thermostat"]
+        thermostat.update(displays=["power_W"], targets={})
+        with self.assertRaisesRegex(ValueError, "output of room"):
+            send(desk, "respond", reply=batch(thermostat))
+        desk = self.desk(DESIGN)
+        tank = experiments()["Tank capacity"]
+        solver_only = dict(version="milfoil/v1", operation="evaluate", claims=tank["claims"])
+        with self.assertRaisesRegex(ValueError, "experiment manifest"):
+            send(desk, "respond", reply=dict(checks=[dict(purpose="Capacity", request_json=canonical(solver_only))],
+                                             answer=None))
+        tank["claims"][0]["parameters"]["interval"]["expression"] = ["?", 0, 0]
+        with self.assertRaisesRegex(ValueError, "interval"):
+            send(desk, "respond", reply=batch(tank))
+        self.assertEqual(desk.book["turns"][0]["checks"], [])
+
+    def test_repeated_unavailable_solver_is_not_a_verified_replay(self):
+        desk = self.desk(DESIGN)
+        response = agent.run(json.loads(checks()["checks"][0]["request_json"]))
+        profiles = response["result"]["result"]["evidence"]["profiles"]
+        next(c for group in profiles.values() for c in group)["evidence"][0]["status"] = "unavailable"
+        with patch("milfoil.agent.run", return_value=response):
+            send(desk, "respond", reply=checks())
+        self.assertFalse(desk.book["turns"][0]["replayed"])
+
+    def test_no_result_after_divergent_replay(self):
+        desk = self.desk(DESIGN)
+        original = agent.run(json.loads(checks()["checks"][0]["request_json"]))
+        with patch("milfoil.agent.run", side_effect=[original, {"ok": False}]):
+            with self.assertRaisesRegex(ValueError, "did not reproduce"):
+                send(desk, "respond", reply=checks())
+        self.assertFalse(desk.book["turns"][0]["checks"])
+
+    def test_no_silent_bypass_or_mixed_discussion(self):
+        desk = self.desk(DESIGN)
+        with self.assertRaisesRegex(ValueError, "compiled experiment"):
+            send(desk, "respond", reply=answer(discussion=False))
+        with self.assertRaisesRegex(ValueError, "specific"):
+            send(desk, "respond", reply=answer() | dict(no_run=dict(kind="clarification", reason=" ")))
+        send(desk, "respond", reply=checks())
+        with self.assertRaisesRegex(ValueError, "no_run"):
+            send(desk, "respond", reply=answer())
+        other = self.desk()
+        send(other, "respond", reply=answer())
+        self.assertEqual(unpack(pack(other.book, other.layout))[0]["turns"][0]["no_run"]["kind"], "discussion")
+
+    def test_ordered_trends_and_roundoff_warnings_never_change_membership(self):
+        from math import nextafter, inf
+        from milfoil.surface import Surface
+
+        surface = Surface(["wait"], {"wait": {"max": 180}}, {"line": 2, "rate": 4}, regular=True, retain=1)
+        for i, wait in enumerate([20, 40, 40, 30, 70, 90, 150, nextafter(180, inf)]):
+            surface.add(i, {"line": i // 4, "rate": i % 4}, {"wait": wait}, 1)
+        report = surface.report()
+        self.assertEqual(report["trends"]["wait"], dict(rises=4, falls=1, ties=1, reversals=1))
+        self.assertEqual(report["near_target"]["wait"]["index"], 7)
+        self.assertEqual(report["hits"], 7)
+        compressed = Surface(["wait"], {}, {"rate": 4}, regular=False, retain=1)
+        compressed.add(0, {}, {"wait": 5}, 4)
+        self.assertFalse(compressed.report()["trends"])
+        self.assertEqual(compressed.report()["observed_cutoffs"]["wait"]["levels"],
+                         [dict(threshold=5, hits=4)])
+        self.assertEqual(report["observed_cutoffs"]["wait"]["count"], 7)
+
+    def test_screen_competing_cases_even_without_priors_or_retained_rows(self):
+        doc = experiments()["Heat transfer"]
+        doc.pop("design")
+        doc.update(targets={"outflow_W": {"max": 30}}, sweep={"retain": 0})
+        result = run_experiment(doc)["result"]
+        self.assertEqual(result["rows"], [])
+        self.assertNotIn("design", result)
+        screen = result["comparison"]
+        self.assertEqual(screen["identical_by_display"], {"outflow_W":[], "temperature_K":[["large","small"]]})
+        self.assertEqual(screen["common_hits"], 2)
+        self.assertEqual(screen["common_example"]["controls"], {"time_s":10})

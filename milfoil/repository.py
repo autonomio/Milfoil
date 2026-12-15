@@ -69,7 +69,9 @@ def _previous(root, sha, incoming):
                 current["sources"] = current.get("sources", [])[:len(prior["sources"])]
             else:
                 current.pop("sources", None)
-            current.pop("id", None)
+            for key in ("id", "formulation", "limits", "no_run", "replayed"):
+                if key not in prior:
+                    current.pop(key, None)
         if canonical(current) != canonical(prior):
             raise RuntimeError("The repository contains different turns. Its history was preserved.")
     return build_folder(document)

@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from milfoil import repository
+from test_inquiry import DISCUSSION
 from milfoil.artifacts import build_folder
 from milfoil.inquiry import Inquiry
 from milfoil.portable import pack
@@ -30,7 +31,7 @@ class RepositoryTests(unittest.TestCase):
         answer = dict(title="Example", insight="Inspect the file", question="Next?", choices=["Go"],
                       proposal=desk.book["design"], context="Context",
                       elements=[dict(kind="text", title="Program", text="~~~python\nprint('ä')\n~~~")])
-        desk.update(dict(revision=desk.revision, action="respond", reply=dict(checks=[], answer=answer)))
+        desk.update(dict(revision=desk.revision, action="respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer)))
         self.saved = build_folder(pack(desk.book, desk.layout))
         desk.update(dict(revision=desk.revision, action="turn", text="Continue"))
         self.longer = build_folder(pack(desk.book, desk.layout))

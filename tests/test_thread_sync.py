@@ -11,6 +11,7 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
+from test_inquiry import DISCUSSION
 from milfoil.artifacts import build_folder
 from milfoil.inquiry import Inquiry, context_for
 from milfoil.manifest import digest
@@ -30,7 +31,7 @@ def answer(desk, code=None, elements=None, *, legacy=False):
                  context="Test data")
     if legacy:
         del reply["files"]
-    return send(desk, "respond", reply=dict(checks=[], answer=reply))
+    return send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=reply))
 
 
 def wait_for(desk, status):

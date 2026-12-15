@@ -283,7 +283,10 @@ function experiment(root, element, turn, inspect) {
   const coverage = plan.profile.coverage === "exact" ? "Exact sweep" : "Sampled sweep";
   add(root, "p", "mf-scope", coverage + " · " + result.covered_points + " of " + plan.profile.logical_points
     + " settings covered · " + rows.length + (rows.length === 1 ? " row shown" : " rows shown"));
-  add(root, "p", "mf-note", figure.note);
+  const near = surfaces[key].near_target?.[figure.y];
+  const warning = near ? " Rounding may affect the target count. The model returned " +
+    near.value + " at a limit of " + near.bound + "." : "";
+  add(root, "p", "mf-note", figure.note + warning);
   observe(chart, () => {
     // The live readout carries the cursor value. Keep the target labels clear.
     const marks = figure.marks.filter(m => m.kind !== "label" || !m.text.includes("{y}"));

@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 from formalgen.milfoil import main
 from milfoil import __version__
+from test_inquiry import DISCUSSION
 from milfoil.inquiry import Inquiry, Reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, replay, unpack
@@ -32,7 +33,7 @@ def answer(desk, *elements):
     result = dict(title="Tank capacity", insight="Inspect the highest inflow.",
                   elements=list(elements), proposal=DESIGN, question="What next?",
                   choices=["Lower inflow", "Change duration"], context="Fixed outflow")
-    send(desk, "respond", reply=dict(checks=[], answer=result))
+    send(desk, "respond", reply=dict(checks=[], no_run=None if elements else DISCUSSION, answer=result))
 
 
 def study(desk):
@@ -83,7 +84,7 @@ class PortableTests(unittest.TestCase):
         send(self.desk, "turn", text="What if inflow doubles?")
         note = dict(principle="Volume balance", remark="Doubling inflow keeps outflow fixed in this model.")
         result = self.original["turns"][-1]["answer"] | dict(journal=note)
-        send(self.desk, "respond", reply=dict(checks=[], answer=result))
+        send(self.desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=result))
         send(self.desk, "view", layout=dict(page="journal"))
         doc = pack(self.desk.book, self.desk.layout)
         copy = self.desk.import_file(doc, self.desk.revision)
@@ -163,7 +164,7 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(send(other, "open", thread=self.original["id"])["thread"], self.desk.book)
 
     def test_open_does_not_interrupt_another_writer_or_let_a_late_answer_replace_it(self):
-        responder = Mock(return_value=Reply(checks=[], answer=self.original["turns"][-1]["answer"]))
+        responder = Mock(return_value=Reply(checks=[], no_run=DISCUSSION, answer=self.original["turns"][-1]["answer"]))
         self.desk.responder = responder
         with patch("milfoil.inquiry.Thread"):
             send(self.desk, "turn", text="Next question")

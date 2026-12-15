@@ -98,9 +98,10 @@ class PublicDataTests(unittest.TestCase):
                 request = json.loads(check["request_json"])
                 request["document"]["fixed"]["initial"] = int(context["sources"][0]["text"].splitlines()[1])
                 request["document"]["claims"] = []
+                reply["limits"] = [dict(item="interval", reason="The original bound uses different inputs.")]
                 check["request_json"] = json.dumps(request)
             else:
-                reply = answer()
+                reply = answer(discussion=False)
                 reply["answer"]["choices"] = ["Raise inflow", "Lower outflow", "Extend run", "Drain tank"]
             Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(reply))
             return 0

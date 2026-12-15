@@ -11,7 +11,8 @@ from unittest.mock import patch
 from milfoil.hosted import HOST, PortalServer
 from milfoil.inquiry import Reply
 from milfoil.workbench import API, INQUIRY, SHARES
-from test_inquiry import answer, wait_for_answer
+from test_inquiry import DESIGN, answer, checks, wait_for_answer
+from milfoil.portable import replay, unpack
 
 SETTINGS = API + "/settings"
 
@@ -87,6 +88,21 @@ class HostedTests(unittest.TestCase):
         self.assertEqual(self.call(INQUIRY)["layout"]["theme"], "light")
         self.assertEqual(self.call(INQUIRY)["thread"], book)
         self.assertFalse(self.call(INQUIRY, user="789")["library"])
+
+    def test_hosted_research_compiles_and_replays_before_reporting(self):
+        prepare = dict(checks=[], answer=None, prepare=dict(**DESIGN, basis="Bound the final volume."))
+        self.providers.turn.side_effect = [Reply.model_validate(r) for r in
+                                           (prepare, checks(), answer(discussion=False))]
+        revision = self.call(INQUIRY)["revision"]
+        self.call(INQUIRY, dict(action="turn", revision=revision, text="Can the tank exceed 19 L?"))
+        book = wait_for_answer(self.server.users["123"].inquiry)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        turn = book["turns"][0]
+        self.assertTrue(turn["replayed"])
+        self.assertEqual(turn["answer"]["elements"][0]["kind"], "plot")
+        self.assertIn("counterexample", self.providers.turn.call_args.args[2]["checks"][0]["result_excerpt"])
+        saved, _, _ = unpack(self.call(INQUIRY + "/file"))
+        self.assertTrue(replay(saved)[0]["matched"])
 
     def test_model_defaults_and_supported_efforts(self):
         state = self.call()

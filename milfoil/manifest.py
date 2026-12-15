@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 from formalgen.phenomena.interventions import intervention
 
@@ -60,6 +60,13 @@ class Probe(Record):
     cost: Number = Field(gt=0)
 
 
+class BernoulliProbe(Record):
+    """The named display already predicts the probability of observing a one."""
+
+    law: Literal["bernoulli"]
+    cost: Number = Field(gt=0)
+
+
 class Measurement(Record):
     test: str
     value: Number | None
@@ -68,13 +75,22 @@ class Measurement(Record):
 class Study(Record):
     basis: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     prior: dict[str, Number]
-    probes: dict[str, Probe]
+    probes: dict[str, Probe | BernoulliProbe]
     cost_unit: str
+    require_targets: bool = False
     observations: list[Measurement] = []
     holdout: list[Measurement] = []
     policy: dict | None = None
     preference: dict | None = None
     choice: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Retain the canonical bytes of v1 studies made before this option.
+        data = handler(self)
+        if not self.require_targets:
+            data.pop("require_targets", None)
+        return data
 
 
 class Manifest(Record):

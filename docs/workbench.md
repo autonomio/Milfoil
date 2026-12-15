@@ -2,12 +2,20 @@
 
 Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question in your own words. For example, “How could I use less water on tomatoes without reducing the harvest?”
 
-1. Choose lenses and solvers in **Setup**, or ask for a proposal. Give the lenses one shared rubric, such as “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** changes the design for subsequent turns.
+1. In **Setup**, select lenses and independent solvers and describe your constraints under **Conditions**. For example, “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** keeps those choices for subsequent turns. Leave a selection empty to let the agent choose for the current turn.
 2. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to continue immediately. Choose **Write a reply** at any point, or scroll to the end to reveal the editor. To combine a suggestion with your own instructions, type first and select the suggestion, or Shift-click it. Press Enter to send and Shift-Enter for a line break.
 3. Open **Thread** to revisit earlier decisions, inputs and findings.
 4. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
 
 **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
+
+## What actually ran
+
+The link beneath a finding opens its evidence. Each research run needs at least one [compiled experiment](experiments.md). The same rules apply to the hosted, local and attached desks. The agent can propose the inputs, but only the engine can fill the result. Milfoil repeats the requests before accepting a new batch and compares the full receipts. A match establishes repeatability under this runtime. Inspect the assumptions, units, solver bindings and limitations before relying on the interpretation.
+
+Each experiment records its setup, parameter roles, plan, coverage, actual model calls, results and runtime. A single fixed setting is a point calculation. A sampled sweep cannot establish a universal bound. A solver checks only its encoded claim. The **Partial setup** label means that an explicit limitation prevented use of at least one selected lens or solver.
+
+**No calculation** identifies a discussion, missing input, unsupported question or earlier answer without a recorded check. You can continue these inquiries. Opening an existing file runs nothing. New answers can refer to a bounded selection of previous receipts on the same branch. The desk does not open a separate world-model store.
 
 ## Portal access
 
@@ -130,16 +138,20 @@ For a fresh inquiry, replace the revision in this example with the current value
 
 When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `design` and `checks`. Set `action` to `respond` and supply a `reply` matching the schema.
 
-1. Optionally submit one batch of up to 12 checks with `answer: null`. Each check gives a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md) for `experiment` with `action: "run"` or `evaluate`. Use only the selected lenses and solvers.
-2. Inspect the results, then send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
-3. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
-4. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
+The API key for **Conditions** remains `rubric`. Read `turn.formulation` when present, otherwise `turn.design`. The catalog supplies model descriptors, input units, domains and transfer limits. Always use the revision returned by the preceding step.
+
+1. To fill empty selections before execution, send `checks: []`, `answer: null` and `prepare` with `lenses`, `solvers`, `rubric` and a short `basis` explaining mappings and assumptions. Keep nonempty selections and conditions unchanged. This optional step can run once. It applies to this turn alone.
+2. Submit one batch of up to 12 checks with `answer: null`. Each has a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md). Include at least one `experiment` with `action: "run"` and an inline manifest. Use `steps` for compatible outputs and inputs. Use separate manifests for parallel interpretations. Add independent `claims` to a manifest or include supplemental `evaluate` checks. Every selected lens and solver must contribute or have one entry in `limits` giving its `item` ID and specific `reason`. Inspect the complete receipts before answering.
+3. For an answer without a run, skip step 2 and include `no_run` in the final reply with a `kind` of `discussion`, `clarification` or `unsupported` and a specific `reason`. Explain what is missing or what prior evidence you are discussing. Omit derived figures.
+4. To finish either route, send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
+5. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
+6. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 
 ### Generating a canvas
 
 `GET /api/v1/inquiry` returns `sections` for the displayed answer. Each entry has a `kind` and `title`. An `element` index points to the original `answer.elements` array. The lead pairs the headline and insight with the first visual if available. The other elements keep their order, followed by any files, evidence, setup and review. Reading a section does not write to the thread. `turn` accepts `choice` (zero-based), `text` or both. Earlier answers keep all their original choices.
 
-Give each answer a lead figure. Automatic replies have a required visual field. Attached agents put the figure in `answer.elements`. The catalog at `GET /api/v1/inquiry/catalog` describes 32 forms under `visuals`, with item limits, parameter order, ranges and defaults. Use measured or derived quantities only when supported. A diagram can trace a choice or explain a process when quantities would be misleading. A text-only attached answer receives a diagram of its own choices or argument. Earlier answers keep their original content.
+Give each answer a lead figure. Automatic replies have a required visual field. Attached agents put the figure in `answer.elements`. The catalog at `GET /api/v1/inquiry/catalog` describes 32 forms under `visuals`, with item limits, parameter order, ranges and defaults. Use measured or derived quantities only when supported. A diagram can trace a choice or explain a process when quantities would be misleading. If the agent omits a plot, Milfoil includes the first available retained display. Without a retained display, a text-only answer receives a diagram of its own choices or argument. Earlier answers keep their original content.
 
 For example, if the researcher observed that 73 of 100 seeds sprouted, the following element shows the fraction directly.
 

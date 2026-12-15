@@ -11,15 +11,16 @@ from threading import RLock, Thread
 from time import time
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from formalgen.codex_client import read_reply, run_codex
 from formalgen.milfoil import BACKENDS
-from formalgen.phenomena import FAMILIES
+from formalgen.phenomena import FAMILIES, model
 from . import agent
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Record, canonical, digest, template, unique
+from .findings import evidence_rows, excerpt
 from .public_data import MAX_SOURCES, fetch
 from .research_models import ASTRA, MODELS, model_args
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
@@ -38,9 +39,9 @@ _BINDINGS = {
                 'nested ["+" or "-" or "*",left,right], target is [low,high]. '
                 'Use integers or quoted exact decimals and fractions.',
     "z3": 'variables maps names to "real" or "int". assumptions is an array of comparisons. '
-          'target is a comparison. Each comparison has coefficients (variable to number), op and rhs.',
+          'target is a comparison. Each comparison has coefficients (variable to integer or rational string), op (<, <=, ==, !=, >=, >) and rhs.',
     "information": 'variables is a string of single letters, unit "bits". Each entry in assumptions '
-                   'and the target has coefficients (e.g. H(X), I(X;Y|Z) to number), op and rhs.',
+                   'and the target has coefficients (e.g. H(X), I(X;Y|Z) to integer or rational string), op (==, >=, <=) and rhs.',
     "coolprop": 'fluid, output code, state (two distinct property codes to numbers), target [low,high] in SI.',
     "scipy": "mass_kg, spring_constant_n_per_m, time_s, initial_displacement_m, "
              "expected_displacement_m, absolute_tolerance_m",
@@ -59,6 +60,31 @@ class Design(Record):
             if len(set(names)) != len(names) or set(names) - available.keys():
                 raise ValueError("Choose distinct lenses and solvers from the catalog")
         return self.model_dump()
+
+
+class Formulation(Design):
+    """Turn-local choices. Explicit researcher choices are immutable."""
+    basis: str
+
+    def resolve(self, requested):
+        self.check()
+        chosen = self.model_dump(exclude={"basis"})
+        if not self.lenses or not self.basis.strip():
+            raise ValueError("Choose a lens and describe the assumptions and competing explanations")
+        for key in ("lenses", "solvers", "rubric"):
+            if requested[key] and requested[key] != chosen[key]:
+                raise ValueError(f"Keep the researcher's {key} unchanged")
+        return chosen
+
+
+class Limit(Record):
+    item: str
+    reason: str
+
+
+class NoRun(Record):
+    kind: Literal["discussion", "clarification", "unsupported"]
+    reason: str
 
 
 class Passage(Record):
@@ -141,6 +167,9 @@ class Calculation(Record):
 
 
 class Reply(Record):
+    prepare: Formulation | None = None
+    limits: list[Limit] = []
+    no_run: NoRun | None = None
     checks: list[Calculation]
     answer: Answer | None
 
@@ -163,6 +192,10 @@ class _Read(Reply):
 
 
 class _Completion(_Read):
+    # Native providers require every property, including nullable fields.
+    prepare: Formulation | None
+    limits: list[Limit]
+    no_run: NoRun | None
     answer: _Canvas | None
 
 
@@ -191,13 +224,24 @@ Make the difference between actions clear in a few words (64 characters maximum)
 Use plain text without prefixes. The interface supplies A–D, free text and Finish.
 Avoid generic actions like "Continue". When the question is settled, give the conclusion
 and make the four actions optional follow-ups. Never withhold an answer to prolong a turn.
-Return either checks with answer null, OR checks [] with a complete answer.
+Perform one step per reply. Use [] for unused fetch, checks and limits, null for unused
+prepare, no_run and answer. A research result requires a compiled experiment on this turn.
+For a genuine discussion of existing evidence, clarification of missing inputs, or an
+unsupported question only, send an answer with no_run={"kind":"discussion" or
+"clarification" or "unsupported","reason":"specific reason"}. It will be shown as
+uncomputed. Never use this to skip a feasible experiment, present a fresh calculation
+or invent missing values. If an honest partial calculation helps, run it and state its scope.
 Follow researcher_preferences for language and presentation when provided. Keep the
 required schema, evidence standards and visual in every answer.
-If no design has been chosen, propose only relevant catalog IDs and one operational rubric.
-Explain how they connect. Suggest solvers only for supported questions described in the
-solver guide. Never assume a solver is general purpose. An empty list is fine.
-Only run checks enabled by the current design. A proposal alone is not consent.
+For research, review prior_runs and the brief first. When no lenses are set or you need
+to fill an empty selection, send only prepare={"lenses":[IDs],"solvers":[IDs],"rubric":
+"conditions and decision criterion","basis":"what maps to what, rivals, assumptions and
+how to distinguish them"}. This loads executable specifications once for this turn.
+Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
+brief. Choose compatible solvers now. Simulation is inherent in an experiment, use []
+for solvers if no independent check applies. Never claim preparation is execution.
+With design.lenses already supplied you may proceed directly to checks. Use only the
+current design. The answer's proposal is for future turns and does not change it.
 Write for full-screen slides in plain text. Open with a short headline stating the
 main finding or uncertainty. Use insight to explain why it matters in one or two brief
 sentences. Choose a lead figure that shows the relationship behind the headline.
@@ -237,18 +281,48 @@ the suggested next design, or the current one when unchanged. The context is a c
 running synthesis retaining key facts, decisions, assumptions, contradictions and open
 questions for the next turn. No private reasoning. Never invent observations, citations,
 solver results or numerical assertions. Separate interpretation from evidence.
-When asked to calculate and the inputs and selections suffice, request actual checks now.
-Give each a purpose and a request_json string encoding one of these JSON objects:
-{"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}
-{"version":"milfoil/v1","operation":"evaluate","claims":[{"id":"bound","statement":"...",
-"parameters":{"SOLVER":BINDING},"stages":[{"solvers":["SOLVER"]}]}]}
-For a model, use a selected template for MANIFEST including its experiment version.
-Use arrays for controls, scalar numbers for fixed inputs, and the exact display IDs.
-Replace the example data and question. A model is separate from a solver check.
-For a solver, replace SOLVER with a selected solver ID and BINDING with its object.
-Use observed values in the declared units. Do not substitute population data for private
-measurements. Ask for inputs that are private or cannot be reliably sourced.
-If checks are already present on this turn, return a final answer WITHOUT more checks.
+Before giving findings, submit one batch of up to 12 checks, answer null. For each,
+purpose explains its mapping, assumptions and observable. request_json encodes
+{"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}.
+Use templates as syntax only. Replace the question and all example inputs. Use models'
+exact input names, domains, units and display IDs. Do not copy irrelevant toy values.
+The root is always "model":"ID" at top level. Its names are unprefixed. Never put the
+root in steps. Only downstream lenses go in steps=[{"name":"stage","model":"ID",
+"links":{"downstream_input":"root_output"}}]. Use stage.other_input and stage.display.
+Use exact matching unit strings. No formulas, expressions or arrays inside links.
+Otherwise run parallel manifests under the same conditions. Include every selected lens
+and solver in the batch. For each genuinely inapplicable ID alone supply a limits entry
+{"item":"ID","reason":"specific failed assumption or missing input"}. Do useful work
+with the remainder. No implicit conversions or unsupported links.
+
+Declare each input once. fixed and hypotheses require JSON numbers, never strings,
+fractions or expressions. Rational strings like "1/60" are allowed only for control ticks,
+grid start/step and projection coefficients or exact solver bindings. Sweep meaningful ranges in
+controls using arrays of distinct values or {"start":0,"step":"1/10","count":11}.
+Use {} only for a point question without meaningful variation. Optional projections map
+model inputs to {"offset":0,"terms":{"knob":1}}. Milfoil plans exact compression.
+Keep within 100000 model calls per request, default sweep.budget 10000. Use explicit
+sweep.mode "sample" with seed only when justified. hypotheses maps rival names to
+distinct assignments of the same uncertain inputs. Do not force probabilities.
+targets maps displays to inclusive min and/or max. cutoffs maps each display to an
+ascending {"start":0,"step":1,"count":3} grid, never an array. patterns maps names to {"display":"ID","ranks":[0,1,0]} for
+ordered shapes along the last sorted axis of a regular exact grid. Declare these wherever
+relevant. Evaluate sensitivity, interactions and failure boundaries, including edges.
+Use design only with defensible priors, noise scales and costs. State their basis and
+test sensitivity. Set prior by hypothesis, cost_unit, probes by display with sigma and
+cost for Gaussian noise, or {"law":"bernoulli","cost":1} only on a display predicting
+the probability of a binary outcome. Set require_targets=true for hard targets. Record only actual observations and
+disjoint holdout as arrays of {"test":"0:display","value":NUMBER}. Never invent feedback.
+Without these inputs, compare predictions and state what measurements could distinguish
+rivals. Preserve null or conflicting findings. Information gain ranks measurements.
+
+For independent verification place claims in the manifest, for example
+[{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
+"stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
+nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
+After checks, send the answer without further checks or no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
+coverage, numerical precision near thresholds and any omissions. Use the actual retained
+results for the main finding and include the decisive setting and scope in the journal.
 Interpret real outcomes including errors and limits. If plot_sources is nonempty,
 use the most informative plot from that list once, in answer.visual or elements. Give it
 a useful title in the researcher's language. If omitted, Milfoil shows the first requested display.
@@ -258,7 +332,7 @@ A successful request alone establishes no scientific claim.
 Every answer, even a clarification, must contain at least one substantive visual.
 Choose the form that best explains THIS turn, before writing the prose. Prefer an
 interactive model for a supported what-if and a retained plot for actual experiments.
-Use conceptual diagrams for reasoning without numbers. Never invent data to make a chart.
+Use conceptual diagrams for reasoning without numbers. Never invent data to make a chart. No derived visuals in a no_run answer.
 Use answer.visual for the lead figure. Never repeat it in elements.
 Use a retained plot there only with an actual plot source. Otherwise use kind visual.
 Additional figures in elements must answer different questions.
@@ -297,8 +371,6 @@ def parse_reply(raw, context):
             or any(not label or len(label) > 64 or re.match(prefix, label) for label in choices)):
         raise ValueError(_CHOICES)
     reply.answer.choices = choices
-    if context.get("plot_sources") and not any(isinstance(item, Plot) for item in reply.answer.elements):
-        reply.answer.elements.insert(0, Plot.model_validate(context["plot_sources"][0]))
     return reply
 
 
@@ -319,6 +391,43 @@ def codex_turn(context):
         return parse_reply(read_reply(output), context)
 
 
+def _design(turn):
+    if "formulation" in turn:
+        return Formulation.model_validate(turn["formulation"]).resolve(turn["design"])
+    return turn["design"]
+
+
+def _prior_runs(turns):
+    """Use actual receipts on this branch, independently of the model's narrative."""
+    remaining = 24000
+    for number in range(len(turns) - 1, max(-1, len(turns) - 13), -1):
+        for item in turns[number]["checks"]:
+            report = dict(turn=number + 1, purpose=item["purpose"], request=item["request"],
+                          receipt_id=item["receipt_id"], result_excerpt=excerpt(item["response"]))
+            size = len(canonical(report))
+            if size > remaining:
+                report = dict(turn=number + 1, receipt_id=item["receipt_id"], omitted=True)
+                size = len(canonical(report))
+                if size > remaining:
+                    return
+            yield report
+            remaining -= size
+
+
+def lens_spec(name):
+    spec = model(name).SPEC
+    return dict(descriptors=FAMILIES[name]["descriptors"],
+                **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers") if k in spec})
+
+
+def _plot_sources(checks):
+    for index, item in enumerate(checks):
+        result = item["response"].get("result", {})
+        if result.get("version") == "milfoil/receipt/v1" and result["result"]["rows"]:
+            for name in result["plan"]["manifest"]["displays"]:
+                yield dict(kind="plot", title=item["purpose"], check=index, display=name)
+
+
 def context_for(book):
     turns = book["turns"]
     current = turns[-1]
@@ -327,32 +436,24 @@ def context_for(book):
         answer = turn["answer"]
         history.append(dict(input=turn["input"], selected=turn["selected"],
                             finding=answer["insight"], question=answer["question"]))
-    checks, plots = [], []
-    for index, item in enumerate(current["checks"]):
-        output = item["response"]
-        result = output.get("result", {})
-        if result.get("version") == "milfoil/receipt/v1":
-            values = result["result"]
-            if values["rows"]:
-                plots.extend(dict(kind="plot", title=item["purpose"], check=index, display=name)
-                             for name in result["plan"]["manifest"]["displays"])
-            output = dict(run_id=result["run_id"], displays=result["plan"]["displays"],
-                          coverage=result["plan"]["profile"], surfaces=values["surfaces"],
-                          rows=values["rows"][:24], remaining_rows=max(0, len(values["rows"]) - 24),
-                          evidence=values.get("evidence"), targets=values.get("targets"))
-        checks.append(dict(purpose=item["purpose"], request=item["request"],
-                           result_excerpt=canonical(output)[:12000]))
+    checks = [dict(purpose=item["purpose"], request=item["request"], result_excerpt=excerpt(item["response"]))
+              for item in current["checks"]]
+    design = _design(current)
     previous = turns[-2]["answer"] if len(turns) > 1 else {}
     return dict(question=book["title"], history=history, context=previous.get("context", ""),
+                manifest_schema=Manifest.model_json_schema() if design["lenses"] and not checks else None,
                 prior_journal=previous.get("journal"), sources=current.get("sources", []),
                 prior_files=_prior_files(turns[:-1]),
                 prior_proposal=previous.get("proposal"), prior_options=previous.get("choices", []),
                 inspected=current.get("inspected"), prior_canvas=canonical(previous.get("elements", []))[:12000],
-                input=current["input"], selected=current["selected"], design=current["design"],
+                input=current["input"], selected=current["selected"], design=design,
+                formulation=current.get("formulation"), limits=current.get("limits", []),
+                prior_runs=list(_prior_runs(turns[:-1])),
+                models={k: lens_spec(k) for k in design["lenses"]},
                 lenses={k: v["name"] for k, v in FAMILIES.items()}, solvers=SOLVER_GUIDE,
-                bindings={k: _BINDINGS[k] for k in current["design"]["solvers"]},
-                templates=[template(k) for k in current["design"]["lenses"]], checks=checks,
-                plot_sources=plots)
+                bindings={k: _BINDINGS[k] for k in design["solvers"]},
+                templates=[template(k) for k in design["lenses"]], checks=checks,
+                plot_sources=list(_plot_sources(current["checks"])))
 
 
 def _prior_files(turns):
@@ -380,12 +481,14 @@ def _request(check, design):
         raise ValueError("Expected a Milfoil request")
     operation = request.get("operation")
     if operation == "experiment" and request.get("action") == "run":
+        agent.Experiment.model_validate(request)
         manifest = Manifest.model_validate(request.get("document"))
         claims = manifest.claims
         models = [manifest.model, *(step.model for step in manifest.steps)]
         if any(model not in design["lenses"] for model in models):
             raise ValueError("Select the requested lenses before running")
     elif operation == "evaluate":
+        agent.Evaluate.model_validate(request)
         claims = request.get("claims")
     else:
         raise ValueError("Use an experiment run or an explicit solver evaluation")
@@ -398,8 +501,45 @@ def _request(check, design):
     return request
 
 
+def _coverage(design, requests, limits):
+    """Selected models may be connected or parallel. Account for each one exactly."""
+    lenses, solvers = set(), set()
+    for request in requests:
+        doc = request.get("document", request)
+        if request["operation"] == "experiment":
+            # A node only contributes if a display depends on it.
+            outputs = set(doc["displays"])
+            for step in reversed(doc.get("steps", [])):
+                if not any(key.startswith(step["name"] + ".") for key in outputs):
+                    raise ValueError(f"Display or use the output of {step['name']}")
+                outputs.update(step["links"].values())
+                lenses.add(step["model"])
+            lenses.add(doc["model"])
+        for claim in doc.get("claims", []):
+            for stage in claim["stages"]:
+                for solver in stage["solvers"]:
+                    if not claim["parameters"].get(solver):
+                        raise ValueError(f"Supply a binding for {solver} on {claim['id']}")
+                    solvers.add(solver)
+    if not lenses:
+        raise ValueError("A run requires a Milfoil experiment manifest. Include solver claims in it.")
+    missing = (set(design["lenses"]) - lenses) | (set(design["solvers"]) - solvers)
+    for limit in limits:
+        if limit.item not in missing or not limit.reason.strip():
+            raise ValueError("Give one specific limitation per unused lens or solver only")
+        missing.remove(limit.item)
+    if missing:
+        raise ValueError(f"Run {sorted(missing)} or explain each incompatible selection in limits")
+
+
 def _calculate(check, request):
     response = agent.run(request)
+    if not response["ok"]:
+        raise ValueError(f"Correct the {request['operation']} request. {response['message']}")
+    result = response["result"]
+    for row in evidence_rows(result):
+        if row["status"] == "error":
+            raise ValueError(f"Correct {row['solver']} for {row['claim_id']}. {row['details']}")
     return dict(purpose=check.purpose, request=request, response=response,
                 receipt_id=digest([request, response]))
 
@@ -744,7 +884,18 @@ class Inquiry:
             activity.check()
         turns = self.book["turns"]
         turn = turns[-1].copy()
-        if isinstance(reply, _Read):
+        if reply.no_run and (not reply.answer or turn["checks"] or not reply.no_run.reason.strip()):
+            raise ValueError("Give a specific no_run reason only with an answer without any calculations")
+        if reply.limits and not reply.checks:
+            raise ValueError("Supply limits with checks only")
+        if reply.prepare:
+            if (turn["checks"] or "formulation" in turn or reply.checks or reply.answer
+                    or isinstance(reply, _Read)):
+                raise ValueError("Send prepare alone once, before running checks")
+            reply.prepare.resolve(turn["design"])
+            turn["formulation"] = reply.prepare.model_dump()
+            phase = "thinking" if self.responder else "waiting"
+        elif isinstance(reply, _Read):
             sources = turn.get("sources", [])
             if (reply.answer or reply.checks or turn["checks"]
                     or len(sources) + len(reply.fetch) > MAX_SOURCES):
@@ -759,7 +910,10 @@ class Inquiry:
         elif reply.checks:
             if reply.answer is not None or turn["checks"] or len(reply.checks) > 12:
                 raise ValueError("Send one batch of up to 12 checks, then interpret the results")
-            requests = [_request(c, turn["design"]) for c in reply.checks]
+            design = _design(turn)
+            requests = [_request(c, design) for c in reply.checks]
+            _coverage(design, requests, reply.limits)
+            turn["limits"] = [limit.model_dump() for limit in reply.limits]
             phase = "checking" if self.responder else "waiting"
             if self.responder:
                 # Only layout changes are accepted during an automatic turn. Keep
@@ -771,13 +925,37 @@ class Inquiry:
                 if activity:
                     activity.check()
                     activity.report("checking", index=len(turn["checks"]) + 1, count=len(requests))
-                result = _calculate(c, request)
-                turn["checks"].append(result)
-                if activity and not result["response"].get("ok"):
-                    activity.report("check_failed", index=len(turn["checks"]), reason=result["response"]["error"])
+                try:
+                    turn["checks"].append(_calculate(c, request))
+                except ValueError:
+                    if activity:
+                        activity.report("check_failed", index=len(turn["checks"]) + 1)
+                    raise
+            complete = True
+            for index, check in enumerate(turn["checks"], 1):
+                if activity:
+                    activity.check()
+                    activity.report("replaying", index=index, count=len(requests))
+                repeat = agent.run(check["request"])
+                if digest([check["request"], repeat]) != check["receipt_id"]:
+                    raise ValueError(f"Check {index} did not reproduce. Check inputs and dependencies.")
+                if any(e["status"] in ("skipped", "unavailable") for e in evidence_rows(repeat["result"])):
+                    complete = False
+            turn["replayed"] = complete
         elif reply.answer:
             if activity:
                 activity.report("validating")
+            if not turn["checks"]:
+                if not reply.no_run:
+                    raise ValueError("Run a compiled experiment before giving findings. For a clarification, "
+                                     "unsupported brief or discussion only, give no_run with kind and reason.")
+                if any(isinstance(v, Visual) and v.basis == "derived" for v in reply.answer.elements):
+                    raise ValueError("A new derived figure needs a calculation. Use a conceptual explanation.")
+                turn["no_run"] = reply.no_run.model_dump()
+            elif not any(isinstance(item, Plot) for item in reply.answer.elements):
+                source = next(_plot_sources(turn["checks"]), None)
+                if source:
+                    reply.answer.elements.insert(0, Plot.model_validate(source))
             turn["answer"] = validate_answer(reply.answer, turn["checks"])
             complete_visual(turn["answer"])
             turn["id"] = digest(turn)
@@ -798,22 +976,33 @@ class Inquiry:
 
         activity = self.activity
         try:
-            correction = None
+            correction = rejected = None
+            retries = 0
             while True:
                 if activity:
                     activity.check()
                 context = context_for(self.book)
                 if correction:
                     context["correction"] = correction
+                    context["rejected_reply"] = rejected
+                reply = None
                 try:
-                    if self._respond(self.responder(context))["thread"]["phase"] == "ready":
+                    reply = self.responder(context)
+                    if self._respond(reply)["thread"]["phase"] == "ready":
                         return
+                    correction, rejected, retries = None, None, 0
                 except ValueError as error:
+                    retries += 1
                     if activity:
-                        activity.report("reply_rejected", error=type(error).__name__, retry=not correction)
-                    if correction:
+                        activity.report("reply_rejected", error=type(error).__name__, retry=retries <= 2)
+                    if retries > 2:
                         raise
-                    correction = f"Your previous reply was rejected. Correct this issue: {str(error)[:400]}"
+                    rejected = reply.model_dump() if reply else None
+                    problem = str(error)
+                    if isinstance(error, ValidationError):
+                        issues = error.errors(include_input=False, include_url=False)
+                        problem = ", ".join(f"{e['loc']} {e['msg']}" for e in issues[:8])
+                    correction = f"Your previous reply was rejected. Correct these issues: {problem[:1200]}"
         except Exception as error:
             with self.lock:
                 if activity and activity.stopping.is_set():
