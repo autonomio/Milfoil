@@ -225,20 +225,29 @@ function resizeInput() {
   const input=$("input");
   input.style.height="auto";
   input.style.height=input.scrollHeight+"px";
-  input.required=choice===null;
-  $("send").disabled=choice===null && !input.value.trim();
+  $("send").disabled=!input.value.trim();
   if (!state.thread.turns.length) animate(input.value, state.thread.design.lenses.length, false);
 }
 $("input").oninput=resizeInput;
+window.addEventListener("resize",()=>{
+  if (!$("composer").hidden) resizeInput();
+});
 $("input").onkeydown=e=>{
   if(e.key==="Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     $("composer").requestSubmit();
   }
 };
+function reply() {
+  const text=$("input").value;
+  const label=state.thread.turns.at(-1)?.answer?.choices[choice];
+  // Keep the thread's choice marker only while its full line is intact.
+  if (label && (text===label || text.startsWith(label+"\n"))) return {choice,text:text.slice(label.length+1)};
+  return {text};
+}
 $("composer").onsubmit=e=>{
   e.preventDefault();
-  if (!$("send").disabled) send("turn",{text:$("input").value, choice});
+  if (!$("send").disabled) send("turn",reply());
 };
 for(const b of document.querySelectorAll("[data-setup]")) b.onclick=()=>setup(b.dataset.setup);
 for(const b of document.querySelectorAll("[data-section]")) b.onclick=()=>setup(b.dataset.section);
@@ -444,10 +453,10 @@ function revealReply(mode) {
   if (open) resizeInput();
 }
 function atEnd() {
-  if (!$("composer").hidden && !replyMode && choice===null) revealReply("end");
+  if (!$("composer").hidden && !replyMode) revealReply("end");
 }
 function leaveEnd() {
-  if (replyMode==="dismissed" || replyMode==="end" && !$("input").value && choice===null &&
+  if (replyMode==="dismissed" || replyMode==="end" && !$("input").value &&
       !$("reply").contains(document.activeElement)) revealReply("");
 }
 function decision(answer) {
@@ -472,18 +481,18 @@ function decision(answer) {
         const choices=add(box,"div","choices");
         choices.style.setProperty("--choices",Math.min(answer.choices.length,4));
         answer.choices.forEach((value,i)=>{
-          const b=button(choices,"",event=>{
+          const b=button(choices,"",()=>{
             if (writing) return;
-            if (event.shiftKey || input.value.trim() || choice!==null) {
-              choice=choice===i ? null : i;
-              input.placeholder=choice===null?"Reply or take this in a different direction…":"Add details if you like…";
-              for (const [j,option] of [...choices.children].entries()) option.ariaPressed=String(j===choice);
-              revealReply("manual");
-              input.focus({preventScroll:true});
-            } else send("turn",{text:"",choice:i});
+            const {text}=reply();
+            const draft=text.trim()?value+"\n"+text:value;
+            if (draft.length>input.maxLength) return notice("Shorten your reply before adding this choice.");
+            choice=i;
+            input.value=draft;
+            revealReply("manual");
+            input.focus({preventScroll:true});
+            input.setSelectionRange(value.length,value.length);
+            input.scrollTop=0;
           });
-          b.ariaPressed=String(i===choice);
-          b.title="Continue with this choice · Shift-click to add details";
           add(b,"span","choice-key",i<26?String.fromCharCode(65+i):String(i+1));
           add(b,"span","choice-label",value);
           b.append(icon("arrow"));
@@ -491,9 +500,9 @@ function decision(answer) {
       }
     }
     input.rows=answer?1:2;
-    revealReply(answer && (!answer.choices.length || input.value || choice!==null)?"manual":"");
+    revealReply(answer && (!answer.choices.length || input.value)?"manual":"");
   }
-  input.placeholder=!answer?"Ask a question…":choice===null?"Reply or take this in a different direction…":"Add details if you like…";
+  input.placeholder=answer?"Reply or take this in a different direction…":"Ask a question…";
   for(const b of document.querySelectorAll("[data-setup]")) {
     const k=b.dataset.setup, value=state.thread.design[k];
     b.replaceChildren(icon(b.dataset.icon),k[0].toUpperCase()+k.slice(1));
