@@ -417,7 +417,7 @@ def _prior_runs(turns):
 def lens_spec(name):
     spec = model(name).SPEC
     return dict(descriptors=FAMILIES[name]["descriptors"],
-                **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers") if k in spec})
+                **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})
 
 
 def _plot_sources(checks):

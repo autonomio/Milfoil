@@ -97,7 +97,7 @@ def report(name, inputs=None, check=False, *, discriminate=None, generalize=None
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="milfoil phenomena", description=__doc__)
-    parser.add_argument("name", nargs="?", type=_resolve, help="Model name or family number (01–56)")
+    parser.add_argument("name", nargs="?", type=_resolve, help="Model name or family number (01–57)")
     parser.add_argument("--canon", action="store_true", help="List families, distinguishing tests and descriptors")
     parser.add_argument("--input", type=Path, help="Complete JSON object of model inputs in the listed units")
     parser.add_argument("--check", action="store_true", help="Replay fixed checks and available observations")

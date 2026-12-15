@@ -22,8 +22,9 @@ After [installation](#install), run `milfoil workbench` and open [the local canv
 
 ## Key features
 
-- **[Compile experiments](docs/experiments.md)** across all 56 families. Sweep controls, compare hypotheses, locate threshold crossings, select the next measurement and replay a saved run.
-- **Predict** with [56 executable models](docs/phenomena.md), from diffusion and feedback to queues and learning. Each specifies its units, domain and limits of transfer.
+- **[Compile experiments](docs/experiments.md)** across all 57 families. Sweep controls, compare hypotheses, locate threshold crossings, select the next measurement and replay a saved run.
+- **[Study behavior change](docs/behavior.md)** by separating access, the arising of an urge and the response. Compare starting a practice with sustaining it.
+- **Predict** with [57 executable models](docs/phenomena.md), from diffusion and feedback to queues and learning. Each specifies its units, domain and limits of transfer.
 - **Check equations** against input ranges and [trace them to their sources](docs/equations.md). Inspect dimensions, numerical examples and symbolic deductions.
 - **Test claims** with Lean, Z3, exact intervals, Shannon inequalities, SciPy, CalculiX, PyMC and CoolProp. Keep proofs, simulations and measured observations distinct.
 - **Generate hypotheses** with [I Ching and BaZi](docs/symbolic.md). Map a change and its relationships, consult the source passages and design a test against a rival explanation.

@@ -222,6 +222,10 @@ _CONTRASTS = {
     "allocation": _Contrast(
         "Relax the cap", "control", "cap_a", (9,),
         "Raise the cap on A above its unconstrained share and compare both allocations."),
+    "behavior": _Contrast(
+        "Response to an urge", "simulation", "if_present", (0.5, 0.25),
+        "Hold opportunity and urge frequency fixed. Compare action and unacted urges.",
+        uncertain=("state", "if_absent")),
 }
 
 

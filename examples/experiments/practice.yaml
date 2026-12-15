@@ -1,0 +1,14 @@
+version: milfoil/experiment/v1
+question: Can initiation and persistence give the same one-step rate but different later predictions for a daily practice?
+kind: simulation
+model: switching
+fixed: {}
+controls:
+  initial: [0, 0.5, 1]
+  steps: {start: 0, step: 1, count: 9}
+hypotheses:
+  reference: {enter: 0.30, leave: 0.30}
+  initiation: {enter: 0.50, leave: 0.30}
+  persistence: {enter: 0.30, leave: 0.10}
+displays: [active]
+sweep: {mode: exact, budget: 100, retain: 100}
