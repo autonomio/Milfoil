@@ -49,7 +49,9 @@ def experiments():
         folder = WEB.parents[1] / "examples" / "experiments"
     return {"Resonance sweep": opening(), "Tank capacity": read_document(folder / "tank.yaml"),
             "Heat transfer": read_document(folder / "heat.yaml"),
-            "Thermostat": read_document(folder / "controller.yaml")}
+            "Thermostat": read_document(folder / "controller.yaml"),
+            "Urge and response": read_document(folder / "behavior.yaml"),
+            "Starting and continuing": read_document(folder / "practice.yaml")}
 
 
 def opening():

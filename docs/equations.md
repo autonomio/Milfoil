@@ -13,6 +13,8 @@ Provide a closed interval for each variable and a target range. Where SRSD-Feynm
 
 Regenerate the catalog with `scripts/import_srsd_feynman.py` using the pinned source file listed in its metadata.
 
+The [behavior change catalog](behavior.md#equation-catalog) covers conditional action, entry and exit, log odds, discounting, matching and separate updates for reward and repetition.
+
 ## Units and proofs
 
 The dimension index covers 2,945 QUDT unit entries. Milfoil checks seven SI base dimensions and reports whether the declared output matches the expression. Inputs for numerical checks still use the units declared in the equation. The index was adapted from QUDT 3.5.4 by [QUDT.org](https://qudt.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The generator `scripts/import_qudt_units.py` reads the pinned Turtle files with RDFLib and extracts the unit-to-vector links and exponents.

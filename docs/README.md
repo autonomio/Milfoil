@@ -17,10 +17,11 @@ Start with the [tank example](quickstart.md). It takes a single prediction throu
 
 - [Compiled experiments](experiments.md) connects controls, response surfaces, measurements, solver checks and replay.
 - [I Ching and BaZi](symbolic.md) shows how to derive testable questions from changing conditions and relationships.
-- [Phenomena](phenomena.md) covers the 56 families, prediction inputs, combining models, reference checks and transfers.
+- [Phenomena](phenomena.md) covers the 57 families, prediction inputs, combining models, reference checks and transfers.
 - [Equations](equations.md) covers exact ranges, dimensions, thermophysical properties and information theory.
 - [Investigation](investigation.md) covers experiment selection, adaptive routing, validation and the cost of information.
 - [Training measurements](training.md) covers CPU and GPU comparisons, transformer cost equations and study limits.
+- [Behavior change](behavior.md) connects contemplative observation, behavioral science and replayable experiments.
 - [Relationship studies](relationships.md) covers aggregate evidence, scoring and local analysis of private records.
 - [World model](world-model.md) covers optional persistent chat state, receipts, corrections, preference decisions and the scoped routing pilot.
 

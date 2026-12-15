@@ -17,6 +17,11 @@ SPEC = {
     "domain": "Probabilities in [0,1]. Markov transitions and integer steps from 0 to 10000.",
     "example": {"initial": 0, "enter": 0.2, "leave": 0.1, "steps": 10},
     "transfers": [{
+        "target": "Practice after a lapse",
+        "mapping": "Enter means practice after a miss. Leave means a miss after practice. "
+                   "See behavior for the four right efforts.",
+        "limit": "Compare like opportunities with fixed rates. Measure withdrawal and context changes separately.",
+    }, {
         "target": "Equipment availability",
         "mapping": "Use working as active and repair and fault as the two transitions.",
         "limit": "Each interval uses the same repair and failure probabilities regardless of age or "

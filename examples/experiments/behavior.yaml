@@ -1,0 +1,12 @@
+version: milfoil/experiment/v1
+question: Can fewer urges and a different response to urges produce the same action rate?
+kind: simulation
+model: behavior
+fixed: {if_absent: 0.25}
+controls:
+  opportunity: [0.5, 1]
+hypotheses:
+  reference: {state: 0.5, if_present: 0.75}
+  fewer_urges: {state: 0.25, if_present: 0.75}
+  different_response: {state: 0.5, if_present: 0.5}
+displays: [action, state_only, with_state, without_state]
