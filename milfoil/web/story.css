@@ -103,13 +103,16 @@
 
 /* The four decisions remain above the expandable reply, outside the scrollport. */
 main:not(.opening) #composer {
-  width:100%; max-height:56%; margin:0; padding:0 var(--gutter) clamp(10px,1.9vh,22px);
+  max-height:56%; padding-bottom:clamp(10px,1.9vh,22px);
   display:flex; flex-direction:column; border-top:1px solid var(--line); background:var(--paper);
 }
-#decision { overflow:auto; min-height:0; overflow-wrap:anywhere; text-wrap:pretty; font-size:clamp(17px,1.42cqw,25px) }
+#decision {
+  margin-inline:var(--gutter); min-height:0; overflow-x:hidden; overflow-y:auto;
+  overflow-wrap:anywhere; text-wrap:pretty; font-size:clamp(17px,1.42cqw,25px);
+}
 .decision-heading, .write-reply { display:flex; align-items:center; gap:10px }
 .decision-heading { justify-content:space-between; padding:clamp(5px,1vh,14px) 0; line-height:1.2 }
-.write-reply { color:var(--blue); margin-right:-9px; font-size:16px; white-space:nowrap; flex:none }
+.write-reply { color:var(--blue); font-size:16px; white-space:nowrap; flex:none }
 .write-reply .icon:last-child { transform:rotate(180deg); width:16px }
 .expanded .write-reply .icon:last-child { transform:none }
 .choices { display:grid; grid-template-columns:repeat(var(--choices),minmax(0,1fr)); gap:clamp(6px,.86cqw,16px) }
@@ -123,12 +126,10 @@ main:not(.opening) #composer {
 .choice-key { color:var(--blue); font-size:.96em; font-weight:400; flex:none }
 .choice-label { min-width:0; overflow-wrap:anywhere }
 .choices .icon { width:16px; margin-left:auto; color:var(--muted); transition:transform .2s,color .2s }
-.choices button:is(:hover,:focus-visible,[aria-pressed=true]) {
+.choices button:is(:hover,:focus-visible) {
   border-color:var(--blue); background:color-mix(in srgb,var(--blue) 10%,var(--paper)); color:var(--ink)
 }
 .choices button:is(:hover,:focus-visible) .icon { transform:translateX(3px); color:var(--blue) }
-.choices button[aria-pressed=true] { border-color:var(--pink) }
-.choices button[aria-pressed=true] .choice-key { color:var(--pink) }
 .choices button:focus-visible, .write-reply:focus-visible { outline-offset:-3px }
 main:not(.opening) #reply { display:grid; grid-template-rows:0fr; min-height:0; flex:none }
 main:not(.opening) #composer.expanded #reply { grid-template-rows:1fr }
@@ -168,7 +169,7 @@ main:not(.opening) .expanded .entry { opacity:1; transform:none }
   .section-track { display:none }
   .section-count::before { content:"/"; margin-right:7px; color:var(--edge) }
   .section-nav { gap:5px; font-size:14px }
-  .write-reply { gap:2px; margin-right:0; padding:0 3px }
+  .write-reply { gap:2px; padding:0 3px }
   .write-reply span { display:none }
   .decision-heading { padding:5px 0 }
   .story-section { padding-block:clamp(18px,4cqh,30px) }
@@ -179,6 +180,9 @@ main:not(.opening) .expanded .entry { opacity:1; transform:none }
   .story-actions { margin-right:-4px }
   #story-tools .caption svg { width:56px; height:14px; overflow:visible }
   main:not(.opening) .entry { margin-top:7px }
+}
+@container(max-width:390px) {
+  .choices { grid-template-columns:minmax(0,1fr) }
 }
 @container(max-width:360px) {
   .story-actions .fork { font-size:0; gap:0 }
