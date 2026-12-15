@@ -1,0 +1,151 @@
+"""Cross-check operational events against saved inquiry evidence."""
+
+from copy import deepcopy
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from milfoil.inquiry import Inquiry, parse_reply
+from milfoil.manifest import canonical, digest
+from milfoil.portable import pack, unpack
+from milfoil.workbench import experiments, inquiry_view, verify, verify_main
+
+from test_inquiry import ACTIONS, DESIGN, answer, checks, send
+from test_research_turn import batch, prepare
+
+
+WORK = dict(kind="comparison", checks=[0], method="Compare private rows", result="Private difference")
+
+
+class ExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.desk = Inquiry(self.home / "desk.sqlite")
+        self.addCleanup(self.desk.db.close)
+        send(self.desk, "turn", text="Private question", design=dict(lenses=["balance"], solvers=[], rubric=""))
+        send(self.desk, "respond", reply=prepare(DESIGN))
+
+    def test_receipt_identity_privacy_and_cli(self):
+        send(self.desk, "respond", reply=checks())
+        reply = answer(discussion=False)
+        reply["answer"]["derivations"] = [WORK]
+        view = inquiry_view(send(self.desk, "respond", reply=reply))
+        events = self.desk.events.read()
+        self.assertEqual(len({e["attempt"] for e in events}), 1)
+        self.assertEqual([e["status"] for e in events], [
+            "turn", "prepared", "checking", "executed", "replaying", "replayed",
+            "checks_saved", "validating", "ready"])
+        for secret in ("Private question", DESIGN["rubric"], WORK["method"], WORK["result"], "Test the limit"):
+            self.assertNotIn(secret, canonical(events))
+        record, = view["execution"]
+        checked, = record["checks"]
+        turn, = view["thread"]["turns"]
+        check, = turn["checks"]
+        receipt = check["response"]["result"]
+        self.assertEqual(record["origins"], dict(lenses="researcher", solvers="agent", rubric="agent"))
+        self.assertEqual(events[1]["setup_id"], digest(turn["formulation"]))
+        self.assertEqual(events[2]["request_id"], digest(check["request"]))
+        self.assertEqual(events[3]["run_id"], receipt["run_id"])
+        self.assertEqual(events[3]["solvers"], [dict(solver="interval", status="counterexample", count=1)])
+        self.assertEqual(events[3]["models"], ["balance"])
+        self.assertEqual(events[3]["target_outcomes"], {"counterexample": 1})
+        self.assertEqual(events[5]["receipt_id"], checked["receipt_id"])
+        self.assertEqual(events[-1]["turn_id"], turn["id"])
+        self.assertEqual(events[-1]["derivations"][0]["declaration_id"], digest(WORK))
+        work, = record["derivations"]
+        self.assertEqual(work["source"], "agent_reported")
+        self.assertEqual(work["receipt_ids"], [check["receipt_id"]])
+        self.assertEqual(record["replay_scope"], "checks_only")
+        doc = pack(self.desk.book, self.desk.layout)
+        self.assertNotIn(events[0]["attempt"], canonical(doc))
+        with patch("milfoil.agent.run") as engine:
+            self.assertEqual(verify(doc, evidence=True)["execution"], [record])
+            engine.assert_not_called()
+        path = self.home / "test.milfoil"
+        path.write_text(canonical(doc))
+        with patch("sys.stdout", new_callable=StringIO) as out:
+            verify_main([str(path), "--evidence", "--replay"])
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["execution"], [record])
+        self.assertTrue(report["replay"][0]["matched"])
+
+    def test_rejections_do_not_create_receipts_or_echo_secrets(self):
+        for data in ({}, dict(reply={"secret": "PRIVATE"}), dict(reply=dict(
+                checks=[dict(purpose="PRIVATE", request_json="PRIVATE")], answer=None))):
+            with self.assertRaises(ValueError):
+                send(self.desk, "respond", **data)
+        events = self.desk.events.read()
+        self.assertEqual(sum(e["status"] == "reply_rejected" for e in events), 3)
+        self.assertEqual(events[-2]["status"], "check_rejected")
+        self.assertNotIn("PRIVATE", canonical(events))
+        self.assertFalse(self.desk.book["turns"][0]["checks"])
+
+    def test_declarations_validate_both_live_and_on_import(self):
+        send(self.desk, "respond", reply=checks())
+        reply = answer(discussion=False)
+        for changes in (dict(checks=[]), dict(checks=[0, 0]), dict(checks=[1]), dict(checks=[-1]),
+                        dict(checks=[False]), dict(method=" "), dict(result="")):
+            reply["answer"]["derivations"] = [WORK | changes]
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                send(self.desk, "respond", reply=reply)
+        reply["answer"]["derivations"] = [WORK]
+        send(self.desk, "respond", reply=reply)
+        forged = deepcopy(self.desk.book)
+        turn, = forged["turns"]
+        turn["answer"]["derivations"][0]["checks"] = [1]
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "indices"):
+            unpack(forged)
+
+    def test_legacy_and_explicit_empty_disclosure_and_no_run(self):
+        with self.assertRaisesRegex(ValueError, "derivations"):
+            parse_reply(answer(choices=ACTIONS), {})
+        reply = answer()
+        reply["answer"]["derivations"] = [WORK | dict(kind="external", checks=[])]
+        with self.assertRaisesRegex(ValueError, "computational turn"):
+            send(self.desk, "respond", reply=reply)
+        send(self.desk, "respond", reply=answer())
+        send(self.desk, "turn", text="Discuss")
+        reply["answer"]["derivations"] = []
+        send(self.desk, "respond", reply=reply)
+        first, second = verify(pack(self.desk.book, self.desk.layout), evidence=True)["execution"]
+        self.assertIsNone(first["derivations"])
+        self.assertEqual(second["derivations"], [])
+        self.assertEqual(second["no_run"], "discussion")
+        self.assertFalse(second["receipt_ids"])
+
+    def test_sampling_and_resuming_before_answer(self):
+        doc = experiments()["Tank capacity"]
+        doc["sweep"] = dict(mode="sample", budget=2, seed=13, retain=0)
+        send(self.desk, "respond", reply=batch(doc))
+        desk = Inquiry(self.home / "desk.sqlite")
+        self.addCleanup(desk.db.close)
+        state = send(desk, "respond", reply=answer(discussion=False))
+        events = desk.events.read()
+        self.assertEqual(events[-3]["status"], "resume")
+        self.assertNotEqual(events[-1]["attempt"], events[0]["attempt"])
+        self.assertEqual(sum(e["status"] == "executed" for e in events), 1)
+        check, = inquiry_view(state)["execution"][0]["checks"]
+        self.assertEqual(check["analyses"]["trends"], "sampled_grid")
+        self.assertEqual(check["analyses"]["cutoff_grid"], "not_requested")
+        result = desk.book["turns"][0]["checks"][0]["response"]["result"]["result"]
+        self.assertIn("Sampled", result["targets"]["scope"])
+
+    def test_measurement_record_links_to_the_selected_test_without_its_name(self):
+        send(self.desk, "respond", reply=answer())
+        send(self.desk, "turn", text="Compare", design=dict(lenses=["heat"], solvers=[], rubric="Test"))
+        send(self.desk, "respond", reply=prepare(self.desk.book["design"]))
+        prepared = self.desk.events.read()[-1]
+        self.assertEqual(prepared["solvers"], [])
+        self.assertEqual(prepared["origins"]["solvers"], "agent")
+        send(self.desk, "respond", reply=batch(experiments()["Heat transfer"]))
+        check, = self.desk.book["turns"][-1]["checks"]
+        design = check["response"]["result"]["result"]["design"]
+        event, = [e for e in self.desk.events.read() if e["status"] == "executed"]
+        self.assertEqual(event["measurement"]["next_test_id"], digest(design["next_test"]))
+        self.assertNotIn(design["next_test"], canonical(event))
+        summary, = inquiry_view(self.desk.state())["execution"][-1]["checks"]
+        self.assertLessEqual(summary.items(), event.items())

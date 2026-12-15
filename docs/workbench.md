@@ -31,9 +31,19 @@ The canvas shows the current activity and elapsed time. The five-minute timeout 
 
 Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
 
-Agents can read `GET /api/v1/inquiry/events` in the authenticated member session. The private SQLite log keeps the latest 1,000 events across that member’s inquiries in sequence order. Group by `thread`, one-based `turn` and `attempt`. Each event gives the Unix timestamp, elapsed seconds, provider, model, effort and status. Provider errors include a category, HTTP status and exit code when available. Repeated activity is sampled every 30 seconds. The log excludes prompts, outputs, credentials and raw diagnostics. It stays out of exports and shared snapshots.
+Hosted events include the provider, model and effort. Provider errors include a category, HTTP status and exit code when available. Repeated activity is sampled every 30 seconds.
 
 The hosted entry point, `python -m milfoil.hosted`, trusts the Portal edge on a dedicated internal network. Never publish its port directly. Terminate TLS at the edge, authenticate every request, discard client identity headers and set `X-Portal-User-ID` from Portal’s verified GitHub ID. Mount a writable private volume at `/data` for UID 10001.
+
+## Inspect a research turn
+
+In **Thread**, open **Recent events on this desk** to see how a turn progressed. Local, attached and hosted desks keep the latest 1,000 private events in SQLite. Group them by thread, one-based turn and attempt. A retry or a resumed attached turn starts a new attempt. A failed batch may have executed some checks. Only `checks_saved` confirms the batch was accepted. A matching repeat with a missing solver is marked incomplete.
+
+The log records selections and their origin, request and receipt identifiers, execution counts, outcomes, analysis coverage, rejected steps and replay discrepancies. It excludes prompts, free-text answers, credentials and raw diagnostics. The log stays on the desk. A fork or import inherits the recorded results without creating new execution events. Standalone commands and work outside the desk are outside this log.
+
+Use **Execution record and receipt IDs** or `milfoil verify study.milfoil --evidence` to reconstruct the record from a saved inquiry. This includes the conditions, basis, limitations, analysis results and any reason for skipping a run. A sampled sweep can miss failures. Compression can cover all settings while evaluating fewer distinct inputs. Rounding warnings preserve strict numerical membership. Explicit cutoff scans keep up to 64 distinct boundary examples per case and display.
+
+Add `--replay` to run the recorded checks again in a compatible runtime. The field `recorded_replay` refers to the original run. Fresh matches appear in `replay`. Replay covers check receipts only. Agent-reported methods, arithmetic and conclusions require separate review. Undeclared activity cannot be inferred from a matching receipt.
 
 ## Share a thread
 
@@ -105,6 +115,7 @@ People and agents use the same endpoints. Read the current state, then POST `app
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings` and `revision`. |
+| `GET /api/v1/inquiry/events` | Read private operational events in sequence order. The inquiry state also exposes a per-turn `execution` summary. |
 | `GET /api/v1/inquiry/catalog` | Discover lens IDs, solver IDs and their supported uses. |
 | `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
 | `POST /api/v1/inquiry` | Apply an action and return the new state. |
@@ -146,6 +157,13 @@ The API key for **Conditions** remains `rubric`. Read `turn.formulation` when pr
 4. To finish either route, send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
 5. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
 6. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
+7. Disclose calculations outside the checks in `answer.derivations`. Use `comparison` for a calculation on one or more receipts and `external` for a separate calculation or tool. Supply distinct zero-based source check indices from this turn. An external calculation with no source checks may use `checks: []`. Give the method and result. For a direct reading or a turn without calculations use `derivations: []`. An omitted or null declaration on an attached or older answer means the agent made no disclosure.
+
+For example, an agent comparing two tank scenarios could include this entry in `answer.derivations`.
+
+```json
+{"kind":"comparison","checks":[0,1],"method":"Subtract the first peak volume from the second in litres.","result":"20 L − 18 L = 2 L"}
+```
 
 ### Generating a canvas
 

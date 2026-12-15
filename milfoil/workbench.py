@@ -21,6 +21,7 @@ from .visuals import CATALOG
 from .sharing import Unavailable
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
+from .execution import turn_record
 from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
@@ -329,7 +330,8 @@ def inquiry_view(state):
                 drawings[str(i)] = dict(case=case, index=index, figure=_figure(receipt, view, Scene()))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
-    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections)
+    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections,
+                        execution=[turn_record(t) for t in turns])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -372,7 +374,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(self.workspace.settings())
         if self.path == INQUIRY + "/progress":
             return self.send(self.workspace.inquiry.progress())
-        if self.path == INQUIRY + "/events" and getattr(self.workspace, "hosted", False):
+        if self.path == INQUIRY + "/events":
             return self.send(dict(events=self.workspace.inquiry.events.read()))
         if self.path == INQUIRY + "/export":
             return self.send(self.workspace.inquiry.state()["thread"])
@@ -508,10 +510,12 @@ def serve(port, document=None, *, database=":memory:", responder=None):
         raise
 
 
-def verify(document, *, replay=False):
+def verify(document, *, replay=False, evidence=False):
     from . import portable
 
     thread, _, report = portable.unpack(document)
+    if evidence:
+        report["execution"] = [turn_record(t) for t in thread["turns"]]
     if replay:
         report["replay"] = portable.replay(thread)
     return report
@@ -535,9 +539,10 @@ def verify_main(argv):
     parser = argparse.ArgumentParser(prog="milfoil verify", description="Verify a saved inquiry without importing it.")
     parser.add_argument("file", type=Path, help="Milfoil inquiry, repository thread folder or legacy inquiry JSON")
     parser.add_argument("--replay", action="store_true", help="Rerun the recorded local calculations and compare receipts")
+    parser.add_argument("--evidence", action="store_true", help="List recorded analyses, solver outcomes and derivation sources")
     args = parser.parse_args(argv)
     try:
-        report = verify(_read_saved(args.file), replay=args.replay)
+        report = verify(_read_saved(args.file), replay=args.replay, evidence=args.evidence)
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RecursionError) as error:
         parser.exit(2, f"{parser.prog}: {str(error)[:800]}\n")
     print(json.dumps(report, indent=2))

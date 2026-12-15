@@ -103,6 +103,11 @@ class HostedTests(unittest.TestCase):
         self.assertIn("counterexample", self.providers.turn.call_args.args[2]["checks"][0]["result_excerpt"])
         saved, _, _ = unpack(self.call(INQUIRY + "/file"))
         self.assertTrue(replay(saved)[0]["matched"])
+        events = self.call(INQUIRY + "/events")["events"]
+        self.assertEqual(events[0]["route"], "hosted")
+        self.assertEqual(events[-1]["receipt_ids"], [turn["checks"][0]["receipt_id"]])
+        self.assertNotIn(turn["input"], json.dumps(events))
+        self.assertEqual(self.call(INQUIRY + "/events", user="789")["events"], [])
 
     def test_model_defaults_and_supported_efforts(self):
         state = self.call()

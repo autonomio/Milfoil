@@ -107,7 +107,7 @@ else:
     visual = dict(kind="visual", title="Tank", description="Illustration", basis="illustrative",
                   form="balance", unit="L", x_label="", y_label="", labels=[], items=[],
                   parameters=[5, 2, 1, 10])
-    reply = dict(checks=[], answer=dict(title="A", insight="B", elements=[], drawings=[], files=[],
+    reply = dict(checks=[], answer=dict(title="A", insight="B", elements=[], drawings=[], files=[], derivations=[],
                 question="What should change?", choices=["Raise inflow", "Lower outflow", "Extend the run",
                                                          "Change starting volume"], context="C", visual=visual,
                 journal=dict(principle="Volume balance", remark="A net inflow adds to storage."),
@@ -137,6 +137,7 @@ else:
         print(json.dumps(dict(type="result", structured_output=reply, result="Secret")))
     assert "answer" in schema["required"]
     assert "journal" in schema["$defs"]["_Canvas"]["required"]
+    assert "derivations" in schema["$defs"]["_Canvas"]["required"]
     choices = schema["$defs"]["_Canvas"]["properties"]["choices"]
     assert "four" in choices["description"]
     assert "minItems" not in choices and "maxItems" not in choices

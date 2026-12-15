@@ -172,6 +172,16 @@ class SweepTests(unittest.TestCase):
 
 
 class ThresholdTests(unittest.TestCase):
+    def test_rounding_warning_preserves_cutoff_membership_without_retained_ranges(self):
+        cutoffs = Thresholds(dict(start=1, step=1, count=7), retain=0)
+        value = nextafter(5, -inf)
+        cutoffs.add(value, 7)
+        cutoffs.add(5, 1)
+        cutoffs.add(nextafter(4, inf), 3)
+        self.assertEqual(cutoffs.report()["near_cutoffs"], [dict(index=4, bound=5, value=value),
+                                                            dict(index=3, bound=4, value=nextafter(4, inf))])
+        self.assertEqual(cutoffs.report()["hit_pairs"], 7 * 4 + 5 + 3 * 4)
+
     def test_billions_of_cutoffs_with_retained_prefix(self):
         count = 10 ** 10
         cutoffs = Thresholds({"start": 0, "step": "1/10", "count": count}, retain=2)

@@ -1,0 +1,132 @@
+"""Reconstruct execution from saved receipts. Never dispatch a check or trust an agent's counts."""
+
+from collections import Counter
+from typing import Literal
+
+from .findings import evidence_rows
+from .manifest import Record, digest
+
+
+class Derivation(Record):
+    """Agent-reported work outside the engine. Check references are local to the turn."""
+
+    kind: Literal["comparison", "external"]
+    checks: list[int]
+    method: str
+    result: str
+
+    def validate_sources(self, checks):
+        if not checks or not self.method.strip() or not self.result.strip():
+            raise ValueError("Report a method and result only on a computational turn")
+        if self.kind == "comparison" and not self.checks:
+            raise ValueError("A comparison needs at least one source check")
+        if len(set(self.checks)) != len(self.checks) or any(
+            i < 0 or i >= len(checks) or not checks[i]["response"]["ok"] for i in self.checks
+        ):
+            raise ValueError("Use distinct successful check indices for each derivation")
+
+
+def setup(turn):
+    """Only catalog identifiers and digests enter the operational log."""
+    design = turn.get("formulation") or turn["design"]
+    origins = {k: "researcher" if turn["design"][k] else "agent" if turn.get("formulation") else "unset"
+               for k in ("lenses", "solvers", "rubric")}
+    return dict(setup_id=digest(design), origins=origins, lenses=design["lenses"], solvers=design["solvers"],
+                conditions_id=digest(design["rubric"]) if design["rubric"] else None)
+
+
+def _analyses(plan, values, outcomes):
+    """Use recorded outputs, including empty search results. Never infer a run from a request."""
+    surfaces = list(values["surfaces"].values())
+    sampled = plan["profile"]["coverage"] == "sampled"
+    compressed = values["evaluations"] != values["covered_points"]
+    unavailable = "sampled_grid" if sampled else "compressed_grid" if compressed else "no_varying_axis"
+    levels = [v for s in surfaces for v in s.get("observed_cutoffs", {}).values()]
+    incomplete = any(status in ("unavailable", "skipped", "error") for _, status in outcomes)
+    scans = dict(
+        extrema="ran" if all(s.get("ranges") for s in surfaces) else "unrecorded",
+        hypothesis_comparison="ran" if "comparison" in values else
+            ("single_case" if len(surfaces) < 2 else "unrecorded"),
+        observed_cutoffs=("unrecorded" if not levels else
+                          "limit_reached" if any("reason" in v for v in levels) else "ran"),
+        cutoff_grid="ran" if "cutoffs" in values else "not_requested",
+        targets="ran" if "targets" in values else "no_targets",
+        regions=("no_targets" if "targets" not in values else
+                 "ran" if any(s.get("region_count") is not None for s in surfaces) else unavailable),
+        sensitivity="ran" if any(s.get("sensitivity") for s in surfaces) else unavailable,
+        interactions=("partial" if any(s.get("omitted_pairs") for s in surfaces) else
+                      "ran" if any(s.get("interactions") for s in surfaces) else
+                      unavailable if sampled or compressed else "fewer_than_two_axes"),
+        trends=("unrecorded" if any("trends" not in s for s in surfaces) else
+                "ran" if any(s.get("trends") for s in surfaces) else unavailable),
+        patterns="ran" if "patterns" in values else "not_requested",
+        measurement_ranking="ran" if "design" in values else "no_measurement_design",
+        solver_checks="incomplete" if incomplete else "ran" if outcomes else "no_claims",
+    )
+    if "design" in values:
+        study = values["design"]
+        if study.get("conflict"):
+            scans["measurement_ranking"] = "conflicting_observations"
+        scans.update(observations="ran" if study.get("history") else "none_recorded",
+                     holdout=("not_requested" if "holdout" not in study else
+                              "conflicting_observations" if study["holdout"] is None else "ran"),
+                     policy="ran" if "policy" in study else "no_policy_replay",
+                     preference="ran" if "preference" in study else "not_requested")
+    return scans
+
+
+def check_record(check):
+    """A bounded summary suitable for logging, without claims, input values or model prose."""
+    request, response = check["request"], check["response"]
+    record = dict(operation=request["operation"], request_id=digest(request),
+                  receipt_id=check["receipt_id"], ok=response["ok"])
+    if not response["ok"]:
+        return record
+    result = response["result"]
+    outcomes = Counter((row["solver"], row["status"]) for row in evidence_rows(result))
+    record["solvers"] = [dict(solver=k, status=s, count=n) for (k, s), n in sorted(outcomes.items())]
+    if request["operation"] == "experiment":
+        plan, values = result["plan"], result["result"]
+        manifest = plan["manifest"]
+        cutoffs = [row for group in values.get("cutoffs", {}).values() for row in group.values()]
+        record.update(manifest_id=plan["manifest_id"], plan_id=plan["plan_id"], run_id=result["run_id"],
+                      models=[manifest["model"], *(s["model"] for s in manifest.get("steps", []))],
+                      coverage=plan["profile"]["coverage"], logical_points=plan["profile"].get("logical_points"),
+                      settings=values["covered_points"], retained_rows=len(values["rows"]),
+                      evaluations=values["evaluations"], model_calls=values.get("model_calls"),
+                      cases=len(values["surfaces"]), analyses=_analyses(plan, values, outcomes),
+                      near_targets=sum(len(s.get("near_target", {})) for s in values["surfaces"].values()),
+                      near_cutoffs=sum(len(row.get("near_cutoffs", [])) for row in cutoffs),
+                      more_near_cutoffs=any(row.get("more_near_cutoffs") for row in cutoffs))
+        if "targets" in values:
+            record["target_outcomes"] = dict(Counter(
+                case["status"] for case in values["targets"]["cases"].values()))
+        if study := values.get("design"):
+            # Test names can contain user-defined step names. Link the selected
+            # test without copying its label into operational events.
+            test = study.get("next_test")
+            record["measurement"] = dict(next_test_id=digest(test) if test else None,
+                                         basis=study.get("decision_basis"))
+    return record
+
+
+def conclusion(turn):
+    """Resolve indices against actual receipts. An omitted declaration is different from an empty one."""
+    work = (turn.get("answer") or {}).get("derivations")
+    checks = turn["checks"]
+    return dict(turn_id=turn.get("id"), no_run=(turn.get("no_run") or {}).get("kind"),
+                recorded_replay=turn.get("replayed"), replay_scope="checks_only",
+                receipt_ids=[c["receipt_id"] for c in checks],
+                derivations=None if work is None else [
+                    dict(kind=d["kind"], declaration_id=digest(d),
+                         receipt_ids=[checks[i]["receipt_id"] for i in d["checks"]]) for d in work])
+
+
+def turn_record(turn):
+    design = turn.get("formulation") or turn["design"]
+    record = dict(**setup(turn), **conclusion(turn), checks=[check_record(c) for c in turn["checks"]],
+                  conditions=design["rubric"], basis=design.get("basis"), limits=turn.get("limits", []),
+                  no_run_reason=(turn.get("no_run") or {}).get("reason"))
+    for link, work in zip(record["derivations"] or [], (turn.get("answer") or {}).get("derivations") or []):
+        link.update(method=work["method"], result=work["result"], source="agent_reported")
+    return record

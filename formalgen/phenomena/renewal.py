@@ -36,7 +36,10 @@ SPEC = {
 def predict(age, horizon, scale, shape):
     if scale <= 0 or min(age, horizon) < 0 or max(age, horizon) / scale > 1e6 or not 0.1 <= shape <= 10:
         raise ValueError(SPEC["domain"])
-    if age == 0 or horizon >= age:
+    if shape == 1:
+        # Exponential intervals are memoryless for every age.
+        change = horizon / scale
+    elif age == 0 or horizon >= age:
         change = (age / scale + horizon / scale)**shape - (age / scale)**shape
     else:
         change = (age / scale)**shape * expm1(shape * log1p(horizon / age))

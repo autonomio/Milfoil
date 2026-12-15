@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field, ValidationError
 
 from . import __version__, agent
+from .execution import turn_record
 from .experiments import _checked
 from .findings import evidence_rows
 from .inquiry import (Answer, Calculation, Design, Formulation, Layout, Limit, NoRun,
@@ -197,6 +198,8 @@ def _check_thread(thread):
             if turn.id != digest({k: v for k, v in raw.items() if k != "id"}):
                 raise ValueError(f"Turn {n} integrity check failed")
             validate_answer(turn.answer, raw["checks"])
+        # Reject malformed analysis summaries before a copy can break the desk view.
+        turn_record(raw)
         previous = raw
     if previous["answer"] is not None and book.phase not in ("ready", "finished"):
         raise ValueError("Inconsistent inquiry phase")

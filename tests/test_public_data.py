@@ -102,6 +102,7 @@ class PublicDataTests(unittest.TestCase):
                 check["request_json"] = json.dumps(request)
             else:
                 reply = answer(discussion=False)
+                reply["answer"]["derivations"] = []
                 reply["answer"]["choices"] = ["Raise inflow", "Lower outflow", "Extend run", "Drain tank"]
             Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(reply))
             return 0
