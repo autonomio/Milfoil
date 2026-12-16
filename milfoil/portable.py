@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import Field, ValidationError
 
 from . import __version__, agent
-from .execution import turn_record
+from .execution import Justification, match_work, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
 from .inquiry import (Answer, Calculation, Design, Formulation, Layout, Limit, NoRun,
@@ -43,6 +43,7 @@ class _Turn(Record):
     at: float
     previous: str | None
     checks: list[_Check] = Field(max_length=12)
+    justifications: list[Justification] = []
     sources: list[Source] = Field(default_factory=list, max_length=MAX_SOURCES)
     inspected: dict | None = None
     answer: Answer | None
@@ -191,6 +192,8 @@ def _check_thread(thread):
                 raise ValueError("A failed request cannot establish a completed run")
         if turn.no_run and (turn.checks or not turn.answer or not turn.no_run.reason.strip()):
             raise ValueError("Invalid non-computational answer")
+        for plan in turn.justifications:
+            plan.validate_sources(raw["checks"])
         if turn.answer is None:
             if n != len(book.turns) or book.phase in ("ready", "finished") or "id" in raw:
                 raise ValueError(f"Incomplete turn {n}")
@@ -198,6 +201,8 @@ def _check_thread(thread):
             if turn.id != digest({k: v for k, v in raw.items() if k != "id"}):
                 raise ValueError(f"Turn {n} integrity check failed")
             validate_answer(turn.answer, raw["checks"])
+            if turn.checks and "justifications" in raw:
+                match_work(turn.answer.derivations, raw["justifications"])
         # Reject malformed analysis summaries before a copy can break the desk view.
         turn_record(raw)
         previous = raw
