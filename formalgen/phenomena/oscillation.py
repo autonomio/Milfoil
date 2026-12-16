@@ -1,6 +1,7 @@
 """Steady response of a driven linear oscillator after transients decay."""
 
 from math import atan2, cos, hypot, isfinite, sin, sqrt, tau
+from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, usual, versus
@@ -23,9 +24,12 @@ SPEC = {
         {"target": "Stretching bond",
          "mapping": "m is the reduced mass of the two atoms and k the bond stiffness. Light absorbed at the speed peak shows "
                     "where it sits.",
-         "limit": "One bond and small stretches. Real bonds soften as they stretch and neighbors move along."},
+         "limit": "The one-bond estimate ignores neighboring motion and anharmonicity. For isotope shifts, use the light "
+                  "stretch assignment to estimate central motion and softening."},
     ],
-    "sources": ["https://math.mit.edu/~djk/calculus_beginners/chapter17/section04.html", STUDY],
+    "sources": ["https://math.mit.edu/~djk/calculus_beginners/chapter17/section04.html", STUDY,
+                "https://webbook.nist.gov/chemistry/guide/",
+                "https://escholarship.org/content/qt4vc09283/qt4vc09283.pdf#page=58"],
 }
 
 
@@ -88,23 +92,61 @@ MASSES = dict(H=1.00782503, D=2.01410178, Li=7.0160034, C=12, N=14.003074, O=15.
               Br=78.9183376, I=126.904473, S=31.9720711, P=30.973762, Si=27.9769265)
 
 
+def _participation(molecule, stretch):
+    """Approximate central-atom motion from the light mode. For m equal in-phase bonds use 1 + (m−1) cos θ."""
+    if stretch in ("Deg str", "Anti str") or "a-str" in stretch or "d-str" in stretch:
+        return 4 / 3  # Out of phase, approximating the bond angle by a tetrahedral one.
+    if stretch == "Sym str":
+        # Rounded bond-angle factors. In a tetrahedral symmetric stretch the central atom stays still.
+        return {"CH4": 0, "SiH4": 0, "H2O": .75, "H2S": 1, "NH3": .4, "PH3": .9}[molecule]
+    if "H3" in stretch:
+        return 1 / 3
+    return 2 / 3 if "H2" in stretch else 1
+
+
+def _isotope_ratio(atom, participation):
+    """The same spring constant in both modes. H2 becomes D2 at both ends."""
+    def mass(end):
+        other = end if atom == "H" else atom
+        return 1 / (1 / MASSES[end] + participation / MASSES[other])
+
+    return predict(mass("D"), 1, mass("H"), 1, 0)["speed_peak_rad_s"]
+
+
 def evidence():
-    """The same bond with hydrogen and with deuterium. Its stiffness from the light atom forecasts the heavy one."""
-    errors, data = {}, table("oscillation")
-    ratio = {row["molecule"]: row["deuterium_per_cm"] / row["hydrogen_per_cm"] for row in data["rows"]}
+    """Each mode of the same molecule stays on the same side of the split."""
+    data, groups, first = table("oscillation"), {}, {}
     for row in data["rows"]:
-        light, heavy = row["hydrogen_per_cm"], row["deuterium_per_cm"]
-        ends = [[MASSES[a], MASSES[a if row["other_atom"] == "H" else row["other_atom"]]] for a in ("H", "D")]
-        masses = [a * b / (a + b) for a, b in ends]
-        # k follows from the light bond in any unit, so frequencies can stay in wavenumbers.
-        lens = predict(masses[1], 1, masses[0] * light ** 2, 1, 0)["speed_peak_rad_s"]
-        guesses = lens, light * masses[0] / masses[1], light * usual(ratio, row["molecule"])
-        errors[row["molecule"]] = [[100 * abs(f / heavy - 1) for f in guesses]]
-    return [versus(errors, rivals=["a frequency inversely proportional to the moving mass", "the usual ratio of other molecules"],
+        name, mode = row["molecule"], row["stretch"]
+        ratio = row["deuterium_per_cm"] / row["hydrogen_per_cm"]
+        first.setdefault(name, ratio)
+        groups.setdefault(mode == "diatomic", {}).setdefault(name, []).append(ratio)
+    typical = {key: {k: mean(v) for k, v in g.items()} for key, g in groups.items()}
+    errors = {}
+    for row in data["rows"]:
+        name, atom, mode = row["molecule"], row["other_atom"], row["stretch"]
+        single = _isotope_ratio(atom, 1)
+        shape = _isotope_ratio(atom, _participation(name, mode))
+        # The harmonic frequency scales as r and the first anharmonic correction as r².
+        loss = 0 if mode == "diatomic" else .05
+
+        def softened(r):
+            return r * (1 - loss * r) / (1 - loss)
+
+        guesses = (softened(shape), single ** 2, usual(first, name), single, usual(typical[mode == "diatomic"], name),
+                   sqrt(MASSES["H"] / MASSES["D"]), softened(single), shape)
+        errors.setdefault(name, []).append([100 * abs(r * row["hydrogen_per_cm"] / row["deuterium_per_cm"] - 1)
+                                            for r in guesses])
+    simple = "one harmonic bond"
+    return [versus(errors, rivals=["a frequency inversely proportional to the moving mass", "the usual ratio of other molecules",
+                                   simple, "the usual ratio for this kind of molecule", "a stationary central atom",
+                                   "one bond with softening", "central motion alone"],
                    unit="molecules", error="% off the deuterium frequency", source=data["source"], locator=data["locator"],
-                   gives="speed_peak_rad_s",
-                   scope="Only the natural frequency and its mass dependence, with nothing fitted. Molecules larger than two "
-                         "atoms are treated as one bond.")]
+                   gives="speed_peak_rad_s", variants={simple: {}},
+                   scope="Hydrogen to deuterium substitution. Use harmonic constants for diatomics and matched stretches for "
+                         "larger molecules. Approximate central motion from the mode and allow 5% softening of the light "
+                         "fundamental, set on development molecules. The first modes alone remain inconclusive. The direct "
+                         "range is for one harmonic bond. Damping and driven amplitudes are untested here.")]
 
 
 def checks():

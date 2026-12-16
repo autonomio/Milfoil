@@ -258,6 +258,54 @@ class LensTests(TestCase):
             self.assertEqual(guess, sorted([last, typical, raw])[1])
         self.assertEqual(next(forecasts([0, 0, 0, 3])), (0, 0, 0, 0))
 
+    def test_stretches_preserve_the_first_mode_and_group_by_molecule(self):
+        oscillator = model("oscillation")
+        rows = evidence.table("oscillation")["rows"]
+        molecules = {r["molecule"] for r in rows}
+        self.assertEqual(len(rows), 106)
+        self.assertEqual(len(molecules), 42)
+        self.assertCountEqual([r["molecule"] for r in rows if r["mode"] <= 1], molecules)
+        study, = oscillator.evidence()
+        self.assertEqual(study["sources"], len(molecules))
+        self.assertEqual(study["held_back"]["sources"], sum(map(evidence.held_back, molecules)))
+        self.assertEqual(standing("oscillation")["ranges"][0]["within"], study["held_back"]["within"]["one harmonic bond"])
+        symmetric = oscillator._participation("CH4", "Sym str")
+        other = oscillator._participation("CH4", "Deg str")
+        self.assertEqual(symmetric, 0)
+        self.assertLess(oscillator._isotope_ratio("C", symmetric), oscillator._isotope_ratio("C", other))
+        self.assertAlmostEqual(oscillator._isotope_ratio("H", 1), oscillator._isotope_ratio("C", 0))
+
+    def test_grouped_majorities_count_distinct_answers(self):
+        panel = model("channel")._panel
+        # Of the four possible trios, two have both wrong answers.
+        self.assertEqual(panel([(2, 0, 30), (4, 2, 24)], 3), (.5, 1 / 6, .5))
+        self.assertIsNone(panel([(4, 2, 19)], 3))
+        self.assertEqual(panel([(5, 3, 10), (6, 0, 10)], 5), (.3, .15, .5))
+
+    def test_shared_flips_only_affect_the_vote(self):
+        channel = model("channel")
+        self.assertAlmostEqual(channel.predict(.1, .2, 3)["vote_wrong"], .104)
+        for n in (1, 3, 9, 999):
+            shared = channel.predict(.1, .2, n, 1)
+            self.assertEqual(shared, channel.predict(.1, .2, n) | {"vote_wrong": .2})
+            for p in (0, .5, 1):
+                self.assertEqual(channel.predict(.1, p, n, .5)["vote_wrong"], p)
+        for invalid in (-.01, 1.01):
+            self.assertRaises(ValueError, channel.predict, .1, .2, 3, invalid)
+
+    def test_only_measured_panel_sizes_get_a_vote_range(self):
+        within = model("channel").evidence()[0]["held_back"]["within"]
+        for n in (1, 3, 5, 7, 9, 11):
+            for rho, column in ((0, "independent errors"), (.3, "lens")):
+                args = dict(input_one=.5, flip=.5, repeats=n)
+                if rho:
+                    args["correlation"] = rho
+                spans = phenomena.report("channel", args)["prediction"]["give_or_take"]
+                if 3 <= n <= 9:
+                    self.assertAlmostEqual(spans["vote_wrong"]["high"], .5 + within[column] / 100)
+                else:
+                    self.assertEqual(spans, {})
+
     def test_the_range_holds_nine_in_ten_and_counts_each_source_the_same(self):
         held = [n for n in (f"source {i}" for i in range(200)) if evidence.held_back(n)][:20]
         rest = [n for n in (f"source {i}" for i in range(200)) if not evidence.held_back(n)][:20]
