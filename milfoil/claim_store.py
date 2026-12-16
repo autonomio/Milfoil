@@ -21,10 +21,10 @@ def _setup(db):
            doc INTEGER PRIMARY KEY, scope INTEGER, id TEXT, active INTEGER, statement TEXT, detail BLOB,
            UNIQUE(scope,id))""",
         # Map matching postings to IDs without touching the receipt pages.
-        "CREATE INDEX IF NOT EXISTS claim_ids ON claim_docs(scope,doc,id)",
+        "CREATE INDEX IF NOT EXISTS claim_ids ON claim_docs(scope,doc,id,active)",
         """CREATE TABLE IF NOT EXISTS claim_terms(
-           scope INTEGER, term TEXT, active INTEGER, doc INTEGER,
-           PRIMARY KEY(scope,term,active,doc)) WITHOUT ROWID""",
+           scope INTEGER, term TEXT, doc INTEGER,
+           PRIMARY KEY(scope,term,doc)) WITHOUT ROWID""",
         "CREATE TABLE IF NOT EXISTS claim_edges(scope INTEGER, src TEXT, dst TEXT, kind TEXT, via TEXT)",
         "CREATE INDEX IF NOT EXISTS claim_outgoing ON claim_edges(scope,src)",
         "CREATE INDEX IF NOT EXISTS claim_incoming ON claim_edges(scope,dst)",
@@ -86,8 +86,8 @@ def update_index(db, book):
         payload = zlib.compress(canonical(detail).encode(), 1)
         doc = db.execute("INSERT INTO claim_docs VALUES (NULL,?,?,?,?,?)",
                          (scope, key, current, statement, payload)).lastrowid
-        db.executemany("INSERT INTO claim_terms VALUES (?,?,?,?)",
-                       ((scope, term, current, doc) for term in index_terms(statement)))
+        db.executemany("INSERT INTO claim_terms VALUES (?,?,?)",
+                       ((scope, term, doc) for term in index_terms(statement)))
         db.executemany("INSERT INTO claim_edges VALUES (?,?,?,?,?)",
                        ((scope, key, prior, kind, via) for kind, prior, via in edges))
     db.execute("UPDATE claim_views SET revision=?,amount=?,valid=1 WHERE scope=?", (revision, amount, scope))
@@ -99,6 +99,7 @@ class _View:
     def __init__(self, db, scope, amount):
         self.db, self.scope, self.amount = db, scope, amount
         self.cards = {}
+        self.states = {}
 
     def __len__(self):
         return self.amount
@@ -115,12 +116,20 @@ class _View:
     def __getitem__(self, key):
         return self.get(key)
 
+    def state(self, key):
+        if key in self.states:
+            return self.states[key]
+        card = self.get(key)
+        return card["state"] if card else None
+
     def postings(self, term, history):
         rows = self.db.execute("""
-            SELECT d.id FROM claim_terms t JOIN claim_docs d INDEXED BY claim_ids
+            SELECT d.id,d.active FROM claim_terms t JOIN claim_docs d INDEXED BY claim_ids
             ON d.doc=t.doc AND d.scope=t.scope
-            WHERE t.scope=? AND t.term=? AND t.active>=?""", (self.scope, term, int(not history)))
-        return (row[0] for row in rows)
+            WHERE t.scope=? AND t.term=? AND d.active>=?""", (self.scope, term, int(not history)))
+        for key, active in rows:
+            self.states[key] = "active" if active else "retired"
+            yield key
 
     def neighbors(self, key):
         return self.db.execute("""
@@ -165,7 +174,8 @@ def read(db, thread, operation, query, *, book=None, **options):
                 # Another desk advanced this thread. Stay on the caller's prefix.
                 return claim_reader(book).read(operation, query, **options)
         view = _View(db, scope, amount)
-        reader = ClaimReader(revision, view, (), view.load, postings=view.postings, neighbors=view.neighbors)
+        reader = ClaimReader(revision, view, (), view.load,
+                             postings=view.postings, neighbors=view.neighbors, state=view.state)
         return reader.read(operation, query, **options)
 
 

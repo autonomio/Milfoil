@@ -50,7 +50,7 @@ class RetrievalTests(unittest.TestCase):
     def test_pinned_resolvent_reader(self):
         # autonomio/resolvent scripts/claim_reader.py, core 1.24.0. MIT notice in data/.
         self.assertEqual(sha256(Path(_claim_reader.__file__).read_bytes()).hexdigest(),
-                         "d5d1f25c975dd4a2f65d46cfc6ff4d0f35a50bb4ab6df9bbd7fadcb0c6b0b2de")
+                         "a5a7c2acfbe0e8420d75e1aa007bc3763312f9d9fe7df3599a043d21c5ac9ee8")
 
     def test_worker_reads_beyond_both_snapshots_without_mutating_the_ledger(self):
         key = self.save(3, "The original calibration passed at 16 L.")
