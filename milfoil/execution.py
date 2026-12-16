@@ -184,6 +184,8 @@ def check_record(check):
         record["analyses"] = dict(measurement_ranking="conflicting_observations" if result["conflict"] else "ran")
     elif request["operation"] == "phenomenon":
         record.update(models=[request["name"]], model_calls=1)
+    elif request["operation"] == "behavior":
+        record["analyses"] = {request["study"]: "ran"}
     elif request["operation"] == "experiment":
         plan, values = result["plan"], result["result"]
         manifest = plan["manifest"]

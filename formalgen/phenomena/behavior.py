@@ -11,6 +11,7 @@ from .evidence import held_back, holds, shows, table, usual, versus
 HOFMANN = "https://doi.org/10.1037/a0026545"
 CANON = {
     "conditions": {
+        "studies": ["R01", "R02", "R12"],
         "observe": "Name the actor, chosen goal, alternatives and window. Record capability, access, "
                    "social support, motivation, ease and whether a prompt was noticed.",
         "test": "Compare removing a barrier with adding a prompt. Count inaccessible windows separately.",
@@ -19,6 +20,7 @@ CANON = {
         "equations": ["behavior/action-log-odds"],
     },
     "experience": {
+        "studies": ["R03", "R04"],
         "contemplative_observation": "SN 36.6 distinguishes painful feeling from the further distress of "
                                      "resistance. SN 12.2 relates contact, feeling, craving and clinging.",
         "observe": "Distinguish pleasant, unpleasant and neutral feeling. Separate an urge arising, noticing it, "
@@ -33,6 +35,7 @@ CANON = {
         "equations": ["behavior/response", "behavior/report"],
     },
     "action": {
+        "studies": ["R05", "R06", "R14"],
         "practice": "Śāntideva, Bodhicaryāvatāra 5.47–48. Examine the mind before acting or speaking "
                     "and pause when caught in attraction or aversion.",
         "observe": "Record intention before acting, waiting or declining, and the immediate and delayed costs of alternatives.",
@@ -43,6 +46,7 @@ CANON = {
         "equations": ["behavior/discount", "behavior/matching"],
     },
     "adaptation": {
+        "studies": ["R07", "R08", "R10", "R11"],
         "contemplative_observation": "MN 19 reports that recurrent patterns of thought incline the mind "
                                      "toward the same themes.",
         "observe": "Track repeated action and received reward independently in the same context.",
@@ -53,6 +57,7 @@ CANON = {
         "equations": ["behavior/expectation", "behavior/habit"],
     },
     "transformation": {
+        "studies": ["R09", "R13"],
         "practice": "SN 45.8 directs effort toward unskillful and skillful qualities of mind. "
                     "The directions below apply this distinction to switching between observed states.",
         "observe": "Track each wanted or unwanted pattern separately. Review consequences for self and others "

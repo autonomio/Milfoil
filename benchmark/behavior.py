@@ -1,0 +1,172 @@
+# /// script
+# requires-python = ">=3.12,<3.13"
+# dependencies = ["scipy==1.18.1", "pandas==3.1.2", "pyreadstat==1.3.8", "rdata==1.1.0"]
+# ///
+"""Recompute the four atlas checks with Milfoil. Run uv run --with . benchmark/behavior.py.
+
+Download to temporary storage, verify content before parsing and retain only aggregate results.
+HeartSteps V1 by Klasnja et al. (CC BY 4.0). See docs/behavior.md for sources and transformations.
+"""
+
+import csv
+import hashlib
+import json
+import math
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import warnings
+
+import numpy as np
+import pyreadstat
+import rdata
+
+from milfoil import analyze_behavior
+
+FILES = {
+    "heart.csv": (
+        "https://raw.githubusercontent.com/klasnja/HeartStepsV1/3016391de426116bdef41880d72bc8cd4b9b2477/data_files/suggestions.csv",
+        "60ee7896183d7084a084f9a6e8ef2d0afea2e7fecdb41d6b15382ce1745c5ddb",
+    ),
+    "bell.rds": (
+        "https://osf.io/download/mtcfa/",
+        "d7abef054a6734a6c1deec561ef5a015d3378f9030ec777c34c7e7f8395be73c",
+    ),
+    "blanke.sav": (
+        "https://osf.io/download/y7qsn/",
+        "f3e383e3b4bd191188db98ec78a440d63fd14a6488a00bb5dd76cfa609c6f133",
+    ),
+    "app.csv": (
+        "https://osf.io/download/akq8s/",
+        "22c0328e62157cce5d54e92828955d13fc39e317ad57fa87fad82d6e03e8e6eb",
+    ),
+}
+
+
+def get(folder, name):
+    path = Path(folder) / name
+    url, expected = FILES[name]
+    subprocess.run(["curl", "-fsSL", "--retry", "3", "--proto", "=https", url, "-o", str(path)], check=True)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"{name} changed. Inspect the release and schema before updating.")
+    return path
+
+
+def verify(actual, expected):
+    np.testing.assert_allclose(actual, expected, rtol=1e-7, atol=1e-9)
+    return actual
+
+
+def heartsteps(path):
+    # Reconstruct the study clock using the authors' decision-slot convention.
+    starts, points = {}, []
+    with path.open(encoding="utf-8") as file:
+        for r in csv.DictReader(file):
+            if not r["decision.index.nogap"]:
+                continue
+            person = r["user.index"]
+            j = int(float(r["decision.index.nogap"]))
+            if j == 0:
+                starts[person] = int(r["sugg.select.slot"]) - 1
+            day = (j + starts[person]) // 5
+            if day > 41 or not r["send.active"] or r["avail"] != "True":
+                continue
+            points.append(
+                dict(
+                    person=person,
+                    assigned=int(r["send"] == "True"),
+                    probability=0.6,
+                    outcome=math.log(0.5 + float(r["jbsteps30.zero"])),
+                    moderators=[day],
+                    baseline=[math.log(0.5 + float(r["jbsteps30pre.zero"])), day],
+                )
+            )
+    full = analyze_behavior("R14", dict(points=points))["estimates"]
+    time = full["models"]["moderated"]
+    for row in points:
+        row["holdout"] = row["moderators"][0] >= 28
+    hold = analyze_behavior("R14", dict(points=points))["estimates"]["models"]
+    return dict(
+        available=verify(full["available"], 6061),
+        coefficients=verify(time["coefficients"][-2:], [0.5074368713892604, -0.0184842670146473]),
+        cluster_se=verify(time["person_se"][-2:], [0.15051007706001243, 0.0060966361538914516]),
+        later_mse=verify(
+            [hold[k]["holdout"]["mse"] for k in ("none", "constant", "moderated")],
+            [7.526508152270167, 7.557452146977217, 7.521247884767269],
+        ),
+    )
+
+
+def bell(path):
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Missing constructor for R class.*")
+        d = rdata.read_rds(str(path), default_encoding="latin1")
+    d = d.sort_values(["ID", "days_since_download"])
+    daily = d.primary_outcome.to_numpy(dtype=int).reshape(349, 30)
+    histories = [dict(pattern="opened", direction="wanted", states=row[:20].tolist()) for row in daily]
+    args = dict(histories=histories, initial=float(daily[:, 19].mean()), seconds=86400, horizon=86400)
+    path = [
+        analyze_behavior("R09", dict(**args, forecast_steps=t))["estimates"]["patterns"][0] for t in range(1, 11)
+    ]
+    return dict(
+        entry=verify(path[0]["enter"]["risk"], 489 / 5913),
+        exit=verify(path[0]["leave"]["risk"], 533 / 718),
+        forecast=verify(float(np.mean([r["forecast"]["active"] for r in path])), 0.09950854216634),
+        observed=verify(float(daily[:, 20:].mean()), 203 / 3490),
+    )
+
+
+def blanke(path):
+    x, _ = pyreadstat.read_sav(str(path))
+    x = x[x.a_ftl <= 54].sort_values(["ID_anonym", "a_ftl"])
+    good = (x.A_miss == 2) & x[["M_Att1", "M_noju1", "M_rum1", "M_bekuem"]].notna().all(axis=1)
+    same = (x.ID_anonym == x.ID_anonym.shift(-1)) & (x.a_ftl.shift(-1) == x.a_ftl + 1)
+    same &= (x.A_time.dt.date == x.A_time.shift(-1).dt.date) & (x.A_time < x.A_time.shift(-1))
+    x = x.assign(future=x.M_rum1.shift(-1).where(same & good.shift(-1, fill_value=False) & (x.a_ftl != 36)))
+    rows = [
+        dict(
+            person=str(r.ID_anonym),
+            current=int(r.M_rum1),
+            holdout=bool(r.a_ftl > 36),
+            next_rating=None if np.isnan(r.future) else int(r.future),
+            predictors=[r.M_bekuem, r.M_Att1, 6 - r.M_noju1],
+        )
+        for r in x[good].itertuples()
+    ]
+    fit = analyze_behavior("R04", dict(ratings=rows, ordinal=False))["estimates"]["lagged"]
+    return dict(
+        held_out=verify(fit["full"]["holdout"]["n"], 845),
+        mse=verify([fit[k]["holdout"]["mse"] for k in ("prior", "full")], [1.6711407980123085, 1.636107138959337]),
+    )
+
+
+def one_sec(path):
+    totals = {str(i): dict(arm=str(i), time=280, attempts=0, completed=0) for i in range(1, 7)}
+    with path.open(encoding="utf-8") as file:
+        for r in csv.DictReader(file, delimiter=";"):
+            cell = totals[r["week"]]
+            cell["attempts"] += 1
+            cell["completed"] += int(r["action"] == "openedApp")
+    results = analyze_behavior("R01", dict(exposures=list(totals.values())))["estimates"]
+    first, last = (results[j]["counts"] for j in ("1", "6"))
+    return dict(
+        attempts=verify(sum(v["counts"]["attempts"] for v in results.values()), 215134),
+        change=verify(1 - last["completed"] / first["completed"], 0.24720833176674062),
+        attempts_change=verify(1 - last["attempts"] / first["attempts"], 0.36897843213224846),
+    )
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        print(
+            json.dumps(
+                dict(
+                    heartsteps=heartsteps(get(folder, "heart.csv")),
+                    bell=bell(get(folder, "bell.rds")),
+                    blanke=blanke(get(folder, "blanke.sav")),
+                    one_sec=one_sec(get(folder, "app.csv")),
+                ),
+                indent=2,
+                allow_nan=False,
+            )
+        )
