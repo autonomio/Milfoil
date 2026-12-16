@@ -2,12 +2,17 @@
 
 from base64 import b64decode, b64encode
 from hashlib import sha1
+from http.client import HTTPSConnection, HTTPException
 import json
 import re
 import subprocess
 from urllib.parse import quote
 
 from .manifest import canonical, unique
+
+
+class NotFound(RuntimeError):
+    """GitHub also hides private repositories that the caller cannot see."""
 
 
 def _api(path, method="GET", **body):
@@ -21,14 +26,46 @@ def _api(path, method="GET", **body):
         result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 timeout=45, check=True)
         return json.loads(result.stdout)
+    except subprocess.CalledProcessError as error:
+        try:
+            response = json.loads(error.stdout or b"{}")
+        except ValueError:
+            response = {}
+        if isinstance(response, dict) and str(response.get("status")) == "404":
+            raise NotFound("Repository not found or inaccessible.") from None
+        raise RuntimeError("GitHub request failed. Check gh authentication and repository access, then retry.") from None
     except (OSError, ValueError, subprocess.SubprocessError):
         raise RuntimeError("GitHub request failed. Check gh authentication and repository access, then retry.") from None
 
 
-def _repository(name):
+def client(token):
+    """Hosted requests use only this member's credentials, without redirects or CLI fallback."""
+    if not isinstance(token, str) or not re.fullmatch(r"[a-zA-Z0-9_]{10,512}", token):
+        raise ValueError("Provide a GitHub access token.")
+
+    def request(path, method="GET", **body):
+        connection = HTTPSConnection("api.github.com", timeout=45)
+        try:
+            connection.request(method, "/" + path, json.dumps(body).encode() if body else None, headers={
+                "Authorization": "Bearer " + token, "User-Agent": "Milfoil", "Content-Type": "application/json"})
+            response = connection.getresponse()
+            if response.status == 404:
+                raise NotFound("Repository not found or inaccessible.")
+            if not 200 <= response.status < 300:
+                raise RuntimeError("GitHub rejected the request. Check token permissions and repository access.")
+            return json.loads(response.read())
+        except (HTTPException, OSError, ValueError):
+            raise RuntimeError("Could not reach GitHub. Try again.") from None
+        finally:
+            connection.close()
+
+    return request
+
+
+def _repository(name, api=None):
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[\w-][\w.-]{0,99}", name, re.ASCII):
         raise RuntimeError("Use a GitHub repository name in owner/repository form.")
-    repo = _api(f"repos/{name}")
+    repo = (api or _api)(f"repos/{name}")
     if (not isinstance(repo, dict) or type(repo.get("id")) is not int or repo["id"] <= 0
             or str(repo.get("full_name")).lower() != name.lower() or repo.get("private") is not True
             or repo.get("visibility") != "private" or repo.get("archived") or repo.get("disabled")
@@ -41,18 +78,47 @@ def resolve(name: str) -> int:
     return _repository(name)["id"]
 
 
+def inspect(name, api):
+    try:
+        repo = _repository(name, api)
+    except NotFound:
+        return None
+    if not repo.get("default_branch"):
+        raise ValueError("Initialize the private repository with a README first.")
+    if repo.get("size") == 0:
+        try:
+            api(f"repositories/{repo['id']}/branches/{quote(repo['default_branch'], safe='')}")
+        except NotFound:
+            raise ValueError("Initialize the private repository with a README first.") from None
+    return repo["id"]
+
+
+def create(name, api):
+    """Only invoked after explicit confirmation. Never adopt a concurrently created repository."""
+    if inspect(name, api) is not None:
+        raise ValueError("The repository now exists. Check it again before connecting.")
+    owner, slug = name.split("/")
+    personal = api("user")["login"].lower() == owner.lower()
+    path = "user/repos" if personal else f"orgs/{owner}/repos"
+    created = api(path, "POST", name=slug, private=True, auto_init=True)
+    if (created.get("private") is not True or type(created.get("id")) is not int
+            or created["id"] != inspect(name, api)):
+        raise ValueError("Could not verify the new private repository. Check it again.")
+    return created["id"]
+
+
 def _blob_id(data):
     obj = sha1(f"blob {len(data)}\0".encode(), usedforsecurity=False)
     obj.update(data)
     return obj.hexdigest()
 
 
-def _previous(root, sha, incoming):
+def _previous(root, sha, incoming, api, legacy):
     """Accept an exact history prefix, including any checks on an unfinished turn."""
     from .artifacts import build_folder
     from .portable import unpack
 
-    blob = _api(f"{root}/git/blobs/{sha}")
+    blob = api(f"{root}/git/blobs/{sha}")
     raw = b64decode(blob["content"])
     if blob["encoding"] != "base64" or _blob_id(raw) != sha:
         raise RuntimeError("GitHub returned an invalid inquiry blob.")
@@ -69,15 +135,17 @@ def _previous(root, sha, incoming):
                 current["sources"] = current.get("sources", [])[:len(prior["sources"])]
             else:
                 current.pop("sources", None)
-            for key in ("id", "formulation", "limits", "no_run", "replayed"):
+            if "justifications" in prior:
+                current["justifications"] = current.get("justifications", [])[:len(prior["justifications"])]
+            for key in ("id", "formulation", "limits", "no_run", "replayed", "justifications"):
                 if key not in prior:
                     current.pop(key, None)
         if canonical(current) != canonical(prior):
             raise RuntimeError("The repository contains different turns. Its history was preserved.")
-    return build_folder(document)
+    return build_folder(document, legacy=legacy)
 
 
-def _changes(root, entries, key, files):
+def _changes(root, entries, key, files, api):
     from .portable import unpack
 
     thread = unpack(json.loads(files["inquiry.milfoil"], object_pairs_hook=unique))[0]
@@ -100,15 +168,16 @@ def _changes(root, entries, key, files):
                 continue
             if previous is None:
                 saved = entries[prefix + "inquiry.milfoil"]
-                previous = _previous(root, saved["sha"], thread)
+                previous = _previous(root, saved["sha"], thread, api, prefix + "research-state.json" not in entries)
             if path not in previous or _blob_id(previous[path]) != entry["sha"]:
                 raise RuntimeError("An inquiry file was edited in GitHub. Its changes were preserved.")
         yield dict(path=name, type="blob", mode="100644", content=data)
 
 
-def _tree(root, base, changes, confirm):
+def _tree(root, base, changes, confirm, api=None):
     # Use one tree request for small updates. Large files go through Git's
     # blob endpoint first and are referenced by their verified object IDs.
+    api = api or _api
     budget = 6 * 1024**2
     for item in changes:
         data = item["content"]
@@ -121,18 +190,19 @@ def _tree(root, base, changes, confirm):
             budget -= size
         else:
             confirm()
-            sha = _api(f"{root}/git/blobs", "POST", encoding="base64", content=b64encode(data).decode())["sha"]
+            sha = api(f"{root}/git/blobs", "POST", encoding="base64", content=b64encode(data).decode())["sha"]
             if sha != _blob_id(data):
                 raise RuntimeError("GitHub did not store the file intact. Sync stopped.")
             item.pop("content")
             item["sha"] = sha
     confirm()
-    return _api(f"{root}/git/trees", "POST", base_tree=base, tree=changes)["sha"]
+    return api(f"{root}/git/trees", "POST", base_tree=base, tree=changes)["sha"]
 
 
-def publish(name: str, repo_id: int, folders: dict[str, dict[str, bytes]]) -> str:
+def publish(name: str, repo_id: int, folders: dict[str, dict[str, bytes]], *, api=None) -> str:
     """Append one fast-forward commit or return the existing tip if nothing changed."""
-    repo = _repository(name)
+    api = api or _api
+    repo = _repository(name, api)
     if type(repo_id) is not int or repo["id"] != repo_id:
         raise RuntimeError("The private repository ID changed. Sync stopped.")
     root = f"repositories/{repo_id}"
@@ -141,27 +211,44 @@ def publish(name: str, repo_id: int, folders: dict[str, dict[str, bytes]]) -> st
         raise RuntimeError("Initialize the private repository before syncing.")
 
     def confirm():
-        current = _repository(name)
+        current = _repository(name, api)
         if current["id"] != repo_id or current["default_branch"] != branch:
             raise RuntimeError("The private repository or its default branch changed. Sync stopped.")
 
     try:
-        head = _api(f"{root}/branches/{quote(branch, safe='')}")["commit"]
+        head = api(f"{root}/branches/{quote(branch, safe='')}")["commit"]
         base = head["commit"]["tree"]["sha"]
-        result = _api(f"{root}/git/trees/{base}?recursive=1")
+        # A recursive listing of the whole repository would truncate large libraries.
+        result = api(f"{root}/git/trees/{base}")
         if result["truncated"] is not False:
             raise RuntimeError("GitHub returned an incomplete file listing. Sync stopped.")
-        entries = {item["path"]: item for item in result["tree"]}
-        changes = [item for key, files in folders.items() for item in _changes(root, entries, key, files)]
+        parent = next((entry for entry in result["tree"] if entry["path"] == "threads"), None)
+        if parent and parent["type"] != "tree":
+            raise RuntimeError("The threads path is not a directory.")
+        changes = []
+        for key, files in folders.items():
+            if not re.fullmatch("[a-f0-9]{24}", key):
+                raise RuntimeError("Invalid thread ID.")
+            entries = {}
+            if parent:
+                try:
+                    subtree = api(f"{root}/git/trees/{head['sha']}:threads/{key}?recursive=1")
+                except NotFound:
+                    pass  # First save of this thread.
+                else:
+                    if subtree["truncated"] is not False:
+                        raise RuntimeError("GitHub returned an incomplete thread listing. Sync stopped.")
+                    entries = {f"threads/{key}/" + item["path"]: item for item in subtree["tree"]}
+            changes.extend(_changes(root, entries, key, files, api))
         if not changes:
             return head["sha"]
-        tree = _tree(root, base, changes, confirm)
+        tree = _tree(root, base, changes, confirm, api)
         if tree == base:
             return head["sha"]
-        commit = _api(f"{root}/git/commits", "POST", message="Save Milfoil inquiries",
+        commit = api(f"{root}/git/commits", "POST", message="Save Milfoil inquiries",
                       tree=tree, parents=[head["sha"]])["sha"]
         confirm()
-        ref = _api(f"{root}/git/refs/heads/{quote(branch)}", "PATCH", sha=commit, force=False)
+        ref = api(f"{root}/git/refs/heads/{quote(branch)}", "PATCH", sha=commit, force=False)
         if ref["object"]["sha"] != commit:
             raise RuntimeError("Could not confirm the new GitHub commit.")
         return commit

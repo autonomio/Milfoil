@@ -44,7 +44,9 @@ function link(parent, text, href) {
   svg("path",{d:"M6 18 18 6M6 6h12v12"},image);
 }
 
-export function mountSettings(initial, apply) {
+export function mountSettings(initial, apply, requestRepo, showRepo) {
+  const local = !initial;
+  initial ??= {user:"Local workbench"};
   let state = initial, edits = {}, tab = "accounts", writing = false, timer, request = 0;
   const gear = icon(document.querySelector(".tools"),"Settings",
     "M10 2h4l.5 3L17 6.5l3-1 2 3.5-2.5 2v2l2.5 2-2 3.5-3-1-2.5 1.5-.5 3h-4l-.5-3L7 17.5l-3 1L2 15l2.5-2v-2L2 9l2-3.5 3 1L9.5 5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
@@ -58,12 +60,12 @@ export function mountSettings(initial, apply) {
   add(head,"h2","","Settings").id = "settings-title";
   const user = add(head,"span","muted",state.user);
   user.title = state.user;
-  link(head,"Portal","https://portal.autonom.io/");
+  if (!local) link(head,"Portal","https://portal.autonom.io/");
   icon(head,"Close settings","M6 6l12 12M6 18 18 6",() => dialog.close());
   const tabs = add(dialog,"div","settings-tabs");
   tabs.role = "tablist";
   tabs.ariaLabel = "Settings";
-  const panels = {accounts, models, research, appearance};
+  const panels = local ? {github} : {accounts, models, research, github, appearance};
   const sections = Object.keys(panels);
   const pane = add(dialog,"div","settings-pane");
   pane.id = "settings-panel";
@@ -74,7 +76,7 @@ export function mountSettings(initial, apply) {
   const reset = button(foot,"Discard",() => { edits = {}; note.textContent = ""; render(); });
   const save = button(foot,"Save",() => post("save",{changes:edits.model ? {...edits,effort:value("effort")} : edits}),"primary");
   for (const key of sections) {
-    const node = button(tabs,key[0].toUpperCase()+key.slice(1),() => switchTab(key));
+    const node = button(tabs,key==="github" ? "GitHub" : key[0].toUpperCase()+key.slice(1),() => switchTab(key));
     node.id = "settings-"+key;
     node.role = "tab";
     node.setAttribute("aria-controls",pane.id);
@@ -295,24 +297,104 @@ export function mountSettings(initial, apply) {
   function research() {
     input(pane,"language","Answer language","Follow the language of my question",80);
     input(pane,"instructions","Instructions for every turn","For example, distinguish observations from assumptions.",4000).rows = 4;
-    add(pane,"div","settings-repo");
-    repository(state.repository);
   }
-  function repository(repo) {
-    state.repository = repo;
-    const box = pane.querySelector(".settings-repo");
-    if (!box) return;
-    box.replaceChildren();
-    add(box,"h3","","Private repository");
-    if (!repo) { add(box,"p","muted","Repository sync is off."); return; }
-    const row = add(box,"div","settings-row");
-    if (repo.url?.startsWith("https://github.com/")) link(row,repo.name,repo.url);
-    else add(row,"span","",repo.name);
-    add(row,"span","muted",{synced:"Synced",syncing:"Syncing…",error:"Sync failed"}[repo.status] || repo.status);
-    if (repo.status === "error") {
-      button(row,"Retry sync",() => document.getElementById("retry-sync").click());
-      if (repo.error) add(box,"p","muted",repo.error);
+  function github() {
+    const panel = add(pane,"div","settings-github");
+    const api = endpoint+"/repository";
+    const note = add(panel,"p","muted","Checking connection…");
+    note.role = "status";
+    const content = add(panel,"div","settings-github");
+    let config, poll, scope = local ? "chats" : "workbench";
+    async function send(action, fields={}) {
+      if (panel.inert) return;
+      panel.inert = true;
+      note.hidden = false;
+      note.textContent = action ? "Checking GitHub…" : "Checking connection…";
+      try {
+        const response = await requestRepo(api,action ? {method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({revision:config.revision,scope,action,...fields})} : {cache:"no-store"});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not update GitHub settings.");
+        if (result === null) {
+          note.textContent = "Sync is unavailable on a temporary desk or when started with --no-sync.";
+          return;
+        }
+        note.hidden = true;
+        if (action === "check") {
+          if (panel.isConnected) confirm(result,fields.token);
+          return;
+        }
+        config = result;
+        showRepo(config.scopes.workbench);
+        if (panel.isConnected) draw();
+      } catch (error) {
+        note.hidden = false;
+        note.textContent = error.message || "Could not reach GitHub. Try again.";
+        if (["connect","create"].includes(action)) draw(fields.name);
+      } finally {
+        panel.inert = false;
+      }
     }
+    function draw(previous="") {
+      clearTimeout(poll);
+      content.replaceChildren();
+      if (local) {
+        const label = add(content,"label","settings-field","Library");
+        const select = add(label,"select");
+        select.add(new Option("Desktop chats","chats"));
+        select.add(new Option("This workbench","workbench"));
+        select.value = scope;
+        select.onchange = () => { scope=select.value; note.hidden=true; draw(); };
+      }
+      const repo = config.scopes[scope];
+      if (repo) {
+        if (repo.status === "syncing") poll = setTimeout(() => {
+          if (panel.isConnected && !panel.inert) send();
+        },3000);
+        const row = add(content,"div","settings-row");
+        link(row,repo.name,"https://github.com/"+repo.name);
+        add(row,"span","muted",({synced:"Synced",syncing:"Syncing…",error:"Sync failed"})[repo.status] || "Connected");
+        if (repo.error) add(content,"p","muted",repo.error);
+        add(content,"p","muted","Each thread has its own folder and research state. Disconnecting stops future uploads and leaves the GitHub history intact.");
+        const actions = add(content,"div","settings-row");
+        button(actions,"Sync now",() => send("retry",{name:repo.name}),"settings-connect");
+        button(actions,"Disconnect",() => send("disconnect",{name:repo.name}));
+        return;
+      }
+      const form = add(content,"form","settings-github");
+      const name = add(add(form,"label","settings-field","Private repository"),"input");
+      name.placeholder = "owner/repository";
+      name.value = previous;
+      name.required = true;
+      name.autocomplete = "off";
+      name.spellcheck = false;
+      let token;
+      if (local) add(form,"p","muted","Uses the GitHub CLI account signed in on this computer.");
+      else {
+        token = add(add(form,"label","settings-field","GitHub access token"),"input");
+        token.type = "password";
+        token.autocomplete = "off";
+        token.required = true;
+        add(form,"p","muted","Use your own token with Contents read and write access. Creating a repository also requires Administration write access. Milfoil saves the token privately for sync.");
+      }
+      add(add(form,"div","settings-row"),"button","settings-connect","Check repository");
+      form.onsubmit = event => {
+        event.preventDefault();
+        send("check",{name:name.value.trim(),token:token?.value.trim()});
+      };
+    }
+    function confirm({name,create,confirmation},token) {
+      content.replaceChildren();
+      add(content,"h3","",create ? "Create "+name+" as a private repository?" : "Connect "+name+"?");
+      if (create) add(content,"p","muted","GitHub could not find this repository. If it already exists, check your access.");
+      const library = scope === "chats" ? "Milfoil chats on this computer" : "inquiries on this workbench";
+      add(content,"p","","This uploads all existing and future "+library+", including full prompts, answers, research states and generated files. Everyone with repository access can read the history.");
+      const row = add(content,"div","settings-row");
+      button(row,"Cancel",() => draw(name));
+      button(row,create ? "Create private repository and sync" : "Connect and sync",
+        () => send(create ? "create" : "connect",{name,confirmation,token}),"primary");
+    }
+    send();
   }
   function appearance() {
     select("theme","Theme",[["dark","Dark"],["light","Light"]]);
@@ -329,7 +411,7 @@ export function mountSettings(initial, apply) {
       return false;
     }
     const relevant = {accounts:["accounts","login","api_keys","provider","model","effort"], models:["models","provider","model","effort","accounts"],
-      research:["language","instructions"], appearance:["theme","motion"]};
+      research:["language","instructions"], github:[], appearance:["theme","motion"]};
     const changed = relevant[tab].some(key => JSON.stringify(state[key]) !== JSON.stringify(next[key]));
     if (pending() && next.login?.status !== "pending") message("");
     state = next;
@@ -337,7 +419,6 @@ export function mountSettings(initial, apply) {
       render();
       if (tab === "accounts" && pending()) pane.querySelector(".settings-flow")?.scrollIntoView({block:"nearest"});
     }
-    else if (tab === "research") repository(state.repository);
     schedule();
     return true;
   }
@@ -399,15 +480,14 @@ export function mountSettings(initial, apply) {
     if (pending()) pane.querySelector(".settings-flow")?.scrollIntoView({block:"nearest"});
     else box?.querySelector(".settings-connect:enabled")?.focus();
   }
-  function open(section="accounts") {
+  function open(section=sections[0]) {
     if (!dialog.open) dialog.showModal();
     if (tabs.hidden) return message("Your portal account has changed. Reload Milfoil to continue.");
     switchTab(Object.hasOwn(panels,section) ? section : "accounts");
     if (tab === "accounts") focusProvider(value("provider"));
-    refresh();
+    if (!local) refresh();
   }
   open.update = update;
-  open.repository = repository;
   schedule();
   return open;
 }

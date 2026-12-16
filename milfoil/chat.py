@@ -4,13 +4,13 @@ import argparse
 from contextlib import closing
 import json
 import os
-from pathlib import Path
 import sqlite3
 import sys
 
 from .inquiry import Inquiry, codex_turn
 from .manifest import digest
 from .resolvent import contribution
+from .sync import chat_database, publish_chat
 from .workbench import Conflict
 from .world import continuation
 
@@ -27,10 +27,10 @@ def main(argv=None):
     if not args.thread or not args.thread.strip():
         parser.error("Set CODEX_THREAD_ID or supply a unique --thread ID")
     thread = digest(args.thread)[7:31]
-    root = Path.home() / ".local" / "share" / "milfoil" / "chats"
+    database = chat_database()
     try:
-        root.mkdir(parents=True, mode=0o700, exist_ok=True)
-        desk = Inquiry(root / "threads.sqlite", responder=codex_turn, thread_id=thread)
+        database.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        desk = Inquiry(database, responder=codex_turn, thread_id=thread)
         with closing(desk.db):
             if args.state or args.contribution:
                 result = continuation(desk.book)
@@ -48,5 +48,9 @@ def main(argv=None):
             if desk.book["phase"] != "ready":
                 parser.exit(1, f'Milfoil turn interrupted. {desk.book["error"]}\n')
             print(json.dumps(desk.book["turns"][-1]["answer"], ensure_ascii=False))
+            try:
+                publish_chat(desk)
+            except (OSError, RuntimeError, ValueError):
+                print("Saved locally. GitHub sync failed. Retry in Settings → GitHub.", file=sys.stderr)
     except (Conflict, OSError, sqlite3.Error, ValueError, RuntimeError) as error:
         parser.exit(1, f"milfoil chat: {error}\n")

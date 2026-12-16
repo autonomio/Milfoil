@@ -116,7 +116,8 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual([item["path"] for item in context_for(desk.book)["research_state"]["files"]], ["src/main.py"])
         data["milfoil_version"] = "0.1.0.dev7"
         data["file_id"] = digest({k: v for k, v in data.items() if k != "file_id"})
-        old = build_folder(data)
+        old = build_folder(data, legacy=True)
+        self.assertNotIn("research-state.json", old)
         self.assertEqual(old[path], passage["text"].encode())
         for name, content in old.items():
             file = self.home / name
@@ -172,7 +173,7 @@ class ThreadTests(unittest.TestCase):
         started, release = Event(), Event()
         versions = []
 
-        def push(name, number, folders):
+        def push(name, number, folders, **kwargs):
             versions.append(folders)
             started.set()
             release.wait(5)
@@ -195,7 +196,7 @@ class ThreadTests(unittest.TestCase):
             self.assertNotIn("turns/0002/files/src/main.py", versions[1][fork["id"]])
             self.assertEqual(versions[1][fork["origin"]["thread"]]["turns/0002/files/src/main.py"], b"x = 1")
 
-    def test_api_exposes_sync_status_but_cannot_select_a_destination(self):
+    def test_sync_retry_cannot_select_a_destination(self):
         server = self.enterContext(serve(0, database=self.path))
         thread = Thread(target=server.serve_forever, kwargs=dict(poll_interval=.01))
         thread.start()
