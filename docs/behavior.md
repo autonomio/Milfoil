@@ -11,6 +11,7 @@ milfoil equations behavior/response --dimensions --check examples/equations/beha
 milfoil run examples/experiments/behavior.yaml > response.json
 milfoil replay response.json
 milfoil run examples/experiments/practice.yaml > practice.json
+milfoil phenomena switching --check
 ```
 
 ## Five layers
@@ -44,6 +45,21 @@ Do not equate an inaccessible window with a choice to abstain. A prompt is usual
 
 In **Urge and response**, with every window eligible, both competing changes reduce action from 50% to 37.5%. The rate of urges without action is 6.25% under fewer urges and 25% under changed response. That is a distinguishing measurement. The simulation does not establish which intervention produces either change.
 
+### What was noticed?
+
+[MN 10](https://www.dhammatalks.org/suttas/MN/MN10.html) describes recognizing a state as present or absent and observing its arising and passing. [Evagrius, Praktikos §50](https://evagriusponticus.net/cpg2430/cpg2430.eng.1990.dysinger.html) asks practitioners to attend to the timing and succession of thoughts. A state can arise unnoticed, and someone can notice it without reporting it. Compare [spontaneous reports and independent probes](https://www.nature.com/articles/s41598-026-66405-4).
+
+In **Noticing an urge** (`noticing.yaml`), suppose every window is eligible and there are no false positives. Reporting half of the urges when they occur 75% of the time gives the same 37.5% report rate as reporting three quarters when they occur 50% of the time. At the example's fixed response rates, action differs, 62.5% versus 50%. Neither marginal rate alone measures awareness.
+
+Lens 57 uses the [forward measurement equation](https://pmc.ncbi.nlm.nih.gov/articles/PMC7619182/). Supply sensitivity D and false-positive probability F conditional on eligibility and state presence or absence respectively. Defaults D=1 and F=0 treat the recorded state as its own report. To distinguish an underlying state from a report, use independent estimates or compare explicit assumptions. The two rates combine noticing and reporting. Treat a skipped probe as missing.
+
+```text
+reported = O × [S × D + (1 − S) × F]
+missed   = O × S × (1 − D)
+```
+
+For report rate r and action rate a in either state, their [joint probability lies between max(0, r + a − 1) and min(r, a)](https://causality.cs.ucla.edu/blog/index.php/2019/11/). Weight the two intervals by O × S and O × (1 − S). The resulting `reported_action_min` and `reported_action_max` bound baseline overlap per window without assuming independence. They describe what is possible given the inputs. Sampling uncertainty is separate. Pair reports with actions to narrow the range. Vary reporting rates across scenarios separately from the decomposition of action change.
+
 **Calibration.** [Hofmann et al. (2012)](https://doi.org/10.1037/a0026545) studied 7,827 desire reports. Here each report is eligible and the state is attempted resistance, distinct from desire itself. Their fitted enactment probabilities were 17.4% with resistance and 69.6% without it. Mixing these at the reported resistance frequency of 42% gives 47.676%, close to their descriptive 48%. The rates come from the same study. Resistance was self-selected.
 
 ## Over successive opportunities
@@ -59,13 +75,27 @@ In **Starting and continuing**, `switching` (29) uses `next = (1 − initial) ×
 
 The `action` output can initialize `switching` through a step with `links: {initial: action}` when the action defines being active on the same clock. Supply new transition rates for a change of regime such as withdrawal of support.
 
+`entries` and `exits` count expected transitions per person over the whole period. Count a return each time it occurs. Starting at 50%, the two paths to 60% above give 25 starts and 15 lapses versus 15 starts and 5 lapses per 100 people. At every horizon, entries minus exits equal the change in active share.
+
+**Check fixed rates against later behavior.** In [Drink Less dataset A](https://osf.io/w3szp/), pair consecutive days by user. Active means opening the app between 8 and 9 pm. Days 1–20 give 489 starts in 5,913 previously inactive evenings and 533 stops in 718 previously active evenings. Starting from 23 of 349 active on day 20, the ten forecasts average 9.95%. The observed rate was 203 of 3,490 evenings (5.82%). This exploratory comparison in `switching --check` pools notification conditions. It tests stability of rates. [Bell et al.](https://mhealth.jmir.org/2023/1/e38342/) estimate the effect of a notification separately.
+
+## Choosing the next test
+
+Run each example with `milfoil run examples/experiments/FILE.yaml` or select its title in the workbench. The scenarios are synthetic.
+
+| Study | Lens and test |
+| --- | --- |
+| **Repetition without reward** (`repetition.yaml`) | Learning (49). Start both traces at 0.5. On each observed trial the action repeats and reward is absent. With `other=0`, use the action indicator for the repetition trace and the reward indicator for expectation. Only the latter falls. Missing reward data cannot count as absence. |
+| **Return after a lapse** (`return.yaml`) | Renewal (30). Given no return so far, compare the next 86,400 seconds across elapsed times. With a seven-day scale, shape below one means a falling chance of return, one gives constant chance and above one gives a rising chance. Compare independent spells under stable conditions. Retain unfinished spells as censored when fitting. |
+| **Who gets a reminder** (`reminder.yaml`) | Causation (58). When regular and occasional practitioners are equally common, reaching mostly occasional practitioners makes practice look 20 percentage points lower among recipients. The benefit in each group is 10 points. Standardize to the same mix only when both groups have overlap and baseline group suffices for adjustment. Never select on a response to treatment. |
+
 ## Equation catalog
 
 Use `milfoil equations behavior/ID` for the precise inputs, conditions and sources. Exact arithmetic checks apply to the supplied box. Check the scientific domain separately.
 
 | ID | Relation and scope |
 | --- | --- |
-| `response`, `transition` | One window and one subsequent transition as above |
+| `response`, `report`, `transition` | Action, positive report and one subsequent transition as above |
 | `action-log-odds` | Proposed model for eligible windows. Fit an intercept, motivation, ease, prompt assignment and motivation × ease. Compare with zero interaction. Fogg's B = MAP provides the design questions, with no universal numeric coefficients. |
 | `discount` | Present value = reward / (1 + rate × delay). Use seconds and a rate per second. Compare competing curves on unseen delays. |
 | `matching` | Log response ratio = sensitivity × log reinforcement ratio + log bias. Use positive rates and a common log base. |

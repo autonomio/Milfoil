@@ -1,0 +1,12 @@
+version: milfoil/experiment/v1
+question: Given no return to practice yet, how does the chance of returning tomorrow depend on time since a lapse?
+kind: simulation
+model: renewal
+fixed: {horizon: 86400, scale: 604800}
+controls:
+  age: [0, 86400, 604800, 1209600]
+hypotheses:
+  falling: {shape: 0.5}
+  constant: {shape: 1}
+  rising: {shape: 2}
+displays: [event]

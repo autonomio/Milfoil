@@ -10,5 +10,5 @@ hypotheses:
   reference: {enter: 0.30, leave: 0.30}
   initiation: {enter: 0.50, leave: 0.30}
   persistence: {enter: 0.30, leave: 0.10}
-displays: [active]
+displays: [active, entries, exits]
 sweep: {mode: exact, budget: 100, retain: 100}

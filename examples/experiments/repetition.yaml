@@ -1,0 +1,11 @@
+version: milfoil/experiment/v1
+question: When an action repeats without reward, how do reward expectation and a repetition trace diverge?
+kind: simulation
+model: learning
+fixed: {prior: 0.5, rate: 0.25, other: 0}
+controls:
+  trials: [1, 2, 4, 8]
+hypotheses:
+  reward_absent: {outcome: 0}
+  action_repeated: {outcome: 1}
+displays: [next_expectation]

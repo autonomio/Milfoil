@@ -15,13 +15,15 @@ SPEC = {
         "leave": "active to inactive probability",
         "steps": "integer observation intervals",
     },
-    "outputs": {"active": "probability after the requested steps"},
+    "outputs": {"active": "probability after the requested steps",
+                "entries": "expected number of inactive to active transitions per person over all steps",
+                "exits": "expected number of active to inactive transitions per person over all steps"},
     "domain": "Probabilities in [0,1]. Markov transitions and integer steps from 0 to 10000.",
     "example": {"initial": 0, "enter": 0.2, "leave": 0.1, "steps": 10},
     "transfers": [{
         "target": "Practice after a lapse",
-        "mapping": "Enter means practice after a miss. Leave means a miss after practice. "
-                   "See behavior for the four right efforts.",
+        "mapping": "Enter means practice after a miss. Leave means a miss after practice. Count starts and lapses "
+                   "separately, even when the final practice rate is unchanged. See behavior for the four right efforts.",
         "limit": "Compare like opportunities with fixed rates. Measure withdrawal and context changes separately.",
     }, {
         "target": "Equipment availability",
@@ -45,9 +47,13 @@ def predict(initial, enter, leave, steps):
             and int(steps) == steps and 0 <= steps <= 10000):
         raise ValueError(SPEC["domain"])
     p = initial
+    entries = exits = 0.0
     for _ in range(int(steps)):
-        p = min(1.0, p * (1 - leave) + (1 - p) * enter)
-    return dict(active=p)
+        starting = (1 - p) * enter
+        entries += starting
+        exits += p * leave
+        p = min(1.0, p * (1 - leave) + starting)
+    return dict(active=p, entries=entries, exits=exits)
 
 
 def sample(r):
@@ -85,7 +91,12 @@ def invariants():
         gap = predict(**x | dict(initial=1))["active"] - predict(**x | dict(initial=0))["active"]
         return gap, (1 - x["enter"] - x["leave"]) ** x["steps"]
 
+    def net(x):
+        y = predict(**x)
+        return y["entries"] - y["exits"], y["active"] - x["initial"]
+
     return [holds("Probabilities sum to one", sample, whole),
+            holds("Entries minus exits equal the change in active share", sample, net),
             holds("Looking ahead in two stretches gives the same as in one", sample, chained),
             holds("What the start still says fades by the same factor each step", sample, fading)]
 
@@ -115,3 +126,15 @@ def checks():
         compare("Two repair opportunities", predict(0, 0.5, 0, 2)["active"], 0.75,
                 method="only two consecutive missed repairs leave it down"),
     ]
+
+
+def observations():
+    """Bell et al., Drink Less dataset A. Pair adjacent evenings within each user."""
+    inputs = dict(initial=23 / 349, enter=489 / 5913, leave=533 / 718)
+    forecasts = [predict(**inputs, steps=day)["active"] for day in range(1, 11)]
+    return dict(kind="comparison", source="https://osf.io/w3szp/",
+                locator="FINAL Dataset_A.rds, ID, days_since_download, primary_outcome. Bell et al. (2023), doi:10.2196/38342.",
+                scope="Opening the app between 8 and 9 pm. Pool notification conditions. Days 1–20 give 489 entries in "
+                      "5,913 inactive evenings and 533 exits in 718 active evenings. Start with 23 of 349 active on day 20. "
+                      "Compare mean activity on days 21–30 in the same users. An exploratory forecast, not a treatment effect.",
+                inputs=inputs, forecast_mean=sum(forecasts) / len(forecasts), observed_mean=203 / 3490)

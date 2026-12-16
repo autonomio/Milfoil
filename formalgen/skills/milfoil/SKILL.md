@@ -70,7 +70,9 @@ echo '{"version":"milfoil/v1","operation":"catalog"}' | milfoil agent
 
 Use the `behavior` lens (57). Read `milfoil phenomena behavior --check` for the five layers, contemplative observations, sources, equations and study calibration. Identify the participant's aim, eligible window, observed state, action and possible harms. Keep first-person observations, intervention effects and simulation assumptions distinct. Do not infer an urge from action or turn missing observations into absence.
 
-Compare state frequency with response given the state, including action when absent. Use `switching` (29) for the four right efforts, measuring entry and exit separately. Use `learning` (49) to contrast updates from observed reward and repetition. Keep Fogg's motivation, ability and prompt framework distinct from fitted log odds. Check persistence after support ends separately.
+Compare state frequency with response given the state, including action when absent. Keep Fogg's motivation, ability and prompt framework distinct from fitted log odds. If reports can differ from the state, vary `sensitivity` and `false_positive` using justified assumptions. Defaults equate the two. The bounds on reports with action describe possible overlap, not sampling uncertainty. Report rates alone cannot identify awareness.
+
+Use `switching` (29) for the four right efforts. Compare expected entries and exits even when final activity agrees. Check persistence after support ends. Use `renewal` (30) for independent times to return in seconds. Contrast reward and repetition in `learning` (49) with other=0. Use `causation` (58) for two sufficient baseline groups with overlap. Never adjust for noticing a prompt after assignment.
 
 ## Compiled experiments
 
