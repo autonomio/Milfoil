@@ -16,11 +16,15 @@ milfoil phenomena switching --check
 
 ## Analyze observations
 
-The five lenses work with scalar inputs. The 14 studies below also accept observations such as linked episodes, choices and trial assignments. Each study includes a JSON schema, a synthetic example, equations, limits and links into a common index of 153 sources. The **fit** and **test** fields describe research designs. The table gives the calculations available in this release. Numerical fitting uses SciPy from `milfoil[solvers]`.
+The five lenses support scalar calculations and analyses of observations. Start with one of the 14 studies below for a broad question. For a specific mechanism, use any of the 153 source IDs directly. Each ID has an input schema, a synthetic example and a calculation. The source record describes the measurement, proposed model, field test and limits. Numerical fitting uses SciPy from `milfoil[solvers]`.
 
 ```sh
 milfoil behavior                         # index of studies and sources
 milfoil behavior --source B02            # passage, proposed measurement, test and limits
+milfoil behavior B02                     # input schema, example and links to studies
+milfoil behavior B02 --example           # onset, persistence, preoccupation and reverse lags
+milfoil behavior I01 --example           # Fogg model and probability contours
+milfoil behavior B06 observations.json   # four efforts, including intensity during maintenance
 milfoil behavior R04                     # schema and example inputs
 milfoil behavior R04 --example           # run the example
 milfoil behavior R04 episodes.json       # run your own data
@@ -60,16 +64,46 @@ The replacement changes the prediction to **32.5%**. Craving still arises in hal
 
 Supply labels local to the study. Use pseudonyms and remove identifying text. Desk checks and saved inquiries retain requests. For data that should stay out of an inquiry, use the local Python or CLI interface. Study checks on the desk require a compatible selected lens, explicit data and the usual experiment. Keep simulated observations clearly labeled. For fitted models examine convergence, `at_bound` indices, sample size and held-out losses. A missing estimate denotes insufficient information for the specified calculation. Statistical uncertainty and sensitivity to assumptions are separate.
 
+## Choose a source method
+
+The agent catalog lists the general studies in `behavior` and the specific calculations in `behavior_methods`. Send either ID as `study`. Use `source` alone to see the research record. In a saved inquiry, the behavior lens exposes all 153 methods. Switching exposes 48, renewal 17, learning 32 and causation 81. These sets overlap. A method follows its source's study links into each relevant lens.
+
+For example, [Fogg](https://behaviordesign.stanford.edu/resources/fogg-behavior-model) motivates I01. Milfoil fits its own logistic equation to the supplied opportunities and returns equal-probability curves within the training ranges. [Right effort](https://www.dhammatalks.org/suttas/SN/SN45_8.html) motivates B06. With prevalence p, entry e and exit x, next prevalence is (1 − p)e + p(1 − x). Two practices can produce the same prevalence while changing entry and exit in different ways. B06 also measures depth during sustained episodes. The interpretation of the quality and the direction of improvement come from the person and the study design.
+
+| Question | Source IDs | What runs |
+| --- | --- | --- |
+| What changed at the opportunity? | A05, A13, A15–16, B14, B16, B18, I01, W01, W14 | Prompt contours, assigned contrasts, coverage, missing-outcome bounds and follow-up. |
+| Did experience, detection or recovery change? | A06, B03, B06, B15, B20, M13, P04, W05 | Entry, exit, intensity, probes, competing events, interval bounds and recurrent-event hazards. |
+| What is the effect of practice, support or context? | A01–03, A07–10, A14, B02, B04–05, B07, B10–11, B13, B17, B19, B22–23, C05–06, C11, I02, I05–08, I10, I12, I14, I20, P03, P14, Q08, W02–04, W07, W11–12 | Predefined outcome equations, lags, interactions, group contrasts and calibration. P03 compares combined training with monitoring alone and estimates the factorial interaction when all four arms are present. |
+| What is an acceptable action? | A11, B01, B21, W06, W08 | Consequence and consent constraints, burden, work schedules, correction and retention. |
+| What does the instrument measure? | A12, B12, C01, P07, P09 | Ordinal item models, group equivalence, factor and joint measurement models, predictive checks. |
+| How are actions and practices coded? | I03–04, P05, P08, P13, P15, P17 | Component matrices, identification, graph matching, synthesis, counting errors, coder agreement and transfer. |
+| What explains learning and choice? | P01, Q01–07, Q17, W09–10 | Cached, hybrid and alternative agents, action traces, counterfactual learning, practice curves, confusion and parameter recovery. |
+| What is a reward worth, and when? | Q09–12 | Matching, state dependence, temporal discounting and reward rate. |
+| Is a response slow or inhibited? | A04, Q13–16 | Joint choice and latency, response-time quantiles, integration and ex-Gaussian races with and without trigger failure. |
+| When does a cue retrieve an action? | B08, C02–04, D06, D08 | Acquisition, decay, reminder timing, automaticity and half-life regression. |
+| How does the process evolve? | C07–09, D16, M11–12, P11 | Lag selection, feedback, bounded control, change over practice, state filtering and interval transitions. |
+| Which strategy should follow nonresponse? | B09, M04–07 | Backward induction, logged policy evaluation, longitudinal standardization and [sequential doubly robust estimation](https://arxiv.org/abs/2006.01366) for supported dose changes. |
+| What did assignment change? | C10, D01–02, I13, M03, M08–09, W13 | Weighted centered estimates, [binary excursion effects](https://pmc.ncbi.nlm.nih.gov/articles/PMC8494142/), spillovers, rollout comparisons and staggered baselines. |
+| Does the effect persist or transfer? | D07, I09, I11, I15–19, P10, P16 | Assignment, uptake, withdrawal, heterogeneity, attrition, accumulation and adverse outcomes. |
+| What do longitudinal records show? | D03–05, D09–15, P02, P06, P12 | Paired records, diaries, cumulative logits, multisite pooling, event reconstruction, recurrence and held-out predictions. |
+| Is the claim identifiable and robust? | M01–02, M10, M14–19 | Graph adjustment, randomization inference, missingness, [omitted-variable sensitivity](https://carloscinelli.com/sensemakr/articles/sensemakr.html), time splits, rank calibration, detection and selection. |
+
+Several sources share estimators. In the repeated-observation models, `@person` and similar terms are partially pooled deviations with a fixed Gaussian precision. Unseen groups receive zero deviation. A leading `~` denotes centering using training observations within person. The fallback for an unseen person is the overall training mean. Where reported, cluster sandwich errors cover the fixed coefficients conditional on the specified penalty. Check support, rank and held-out performance before interpreting coefficients.
+
+Q04 and Q17 refit six candidate agents to simulated trajectories. Provide observed choices on the same schedule to compare their held-out signatures. Missing opportunities skip learning in these models. Q16 estimates a penalized likelihood mode with the [SSRTcalc](https://github.com/agleontyev/SSRTcalc/tree/8749d9b6c392462f318334b42a366a205df91924) race equations. Its estimates differ from posterior means obtained by sampling. A successful example checks computation. The proposed field tests still require data and appropriate assignment.
+
 ## Reproduce the field checks
 
-From the repository root run `uv run --with . benchmark/behavior.py`. The script downloads the four public archives into temporary storage, verifies hashes before parsing, runs Milfoil and checks against previously computed aggregates. These are selected tests of numerical reproduction. They give no general guarantee of predictive accuracy.
+From the repository root run `uv run --with . benchmark/behavior.py`. The script downloads five public datasets into temporary storage, verifies hashes before parsing, runs Milfoil and checks against previously computed aggregates. These are selected tests of numerical reproduction. They give no general guarantee of predictive accuracy.
 
 | Archive | Reanalysis |
 | --- | --- |
-| [Klasnja et al., HeartSteps V1](https://github.com/klasnja/HeartStepsV1/tree/3016391de426116bdef41880d72bc8cd4b9b2477) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | R14 reconstructs the study day, filters available decisions and models log steps plus a 0.5 offset at 6,061 decision points. Compare a constant effect with one varying by day. |
-| [Bell et al., Drink Less](https://osf.io/w3szp/) | R09 uses the first 20 days for 349 users to forecast the next ten evenings. Predicted activity was 9.95%, observed activity 5.82%. |
-| [Blanke et al., Thinking mindfully](https://osf.io/nvt6a/) | R04 predicts the next rumination rating. On 845 later pairs, mean squared error fell from 1.671 to 1.636 after adding distress, attention and a reversed judgment item. These measures do not establish a causal sequence. |
-| [Grüning et al., one sec](https://osf.io/p4wy6/) | R01 distinguishes attempts and completed openings among 280 included users. From week one to week six, attempts fell 36.90% and openings fell 24.72%. Both weeks include the intervention. |
+| [Klasnja et al., HeartSteps V1](https://github.com/klasnja/HeartStepsV1/tree/3016391de426116bdef41880d72bc8cd4b9b2477) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | R14 reconstructs the study day, filters available decisions and models log steps plus a 0.5 offset at 6,061 decision points. D01 checks sensitivity to sensor and missing-step assumptions. |
+| [Bell et al., Drink Less](https://osf.io/w3szp/) | R09 uses the first 20 days for 349 users to forecast the next ten evenings. Predicted activity was 9.95%, observed activity 5.82%. D02 checks two log risk ratios and participant-level standard errors against the R estimator. |
+| [Blanke et al., Thinking mindfully](https://osf.io/nvt6a/) | On 845 later pairs, R04's linear prediction error fell from 1.671 to 1.636 after adding distress, attention and a reversed judgment item. P06's ordinal model added centered attention, nonjudgment and the time gap to prior rumination. Mean squared error rose slightly from 1.694 to 1.697. Neither comparison establishes a causal sequence. |
+| [Grüning et al., one sec](https://osf.io/p4wy6/) | R01 distinguishes attempts and completed openings among 280 included users. From week one to week six, attempts fell 36.90% and openings fell 24.72%. Both weeks include the intervention. D03 separately pairs 268 users observed in both weeks. |
+| [Multisite mindfulness study](https://github.com/alessandro992/A-large-multi-site-test-of-self-administered-mindfulness/tree/5f8df77) | P12 reproduces the published R script's inclusion counts and five group means. Of 6,691 rows, 2,239 from 37 sites remain. The script's one-row table calculation and an alternative repeated-answer flag give different results. Milfoil reports that flag separately. |
 
 ## Five layers
 

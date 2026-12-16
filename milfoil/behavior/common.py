@@ -57,10 +57,10 @@ def score(y, estimates):
     )
 
 
-def optimize(loss, starts, bounds):
+def optimize(loss, starts, bounds, *, options=None):
     from scipy.optimize import minimize
 
-    trials = [minimize(loss, x, bounds=bounds, method="L-BFGS-B") for x in starts]
+    trials = [minimize(loss, x, bounds=bounds, method="L-BFGS-B", options=options) for x in starts]
     good = [fit for fit in trials if fit.success and np.isfinite(fit.fun)]
     require(good, "Fit failed to converge. Check variation and scale.")
     fit = min(good, key=lambda x: x.fun)
