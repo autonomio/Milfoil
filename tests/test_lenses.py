@@ -25,6 +25,46 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_recover_crest_lag_from_rolling_means(self):
+        import numpy as np
+
+        lens = model("delay")
+        for peak in (168, 192, 209):
+            pulse = np.maximum(0, 8 - abs(np.arange(360) - peak))
+            daily = np.convolve(pulse, np.ones(24) / 24, "valid")
+            for measured in (daily, 3 * daily + 50):
+                self.assertEqual(lens.crest_lag(measured, 181, 31), peak - 181)
+            # A daily cycle of zero mean is invisible in all 24-hour means.
+            shifted = pulse + np.tile([1, -1], 180)
+            np.testing.assert_allclose(np.convolve(shifted, np.ones(24), "valid"), daily * 24)
+        for args in ((daily[:-1], 181, 31), (daily * float("nan"), 181, 31),
+                     (daily, 181, 0), (daily, 30, 30), (daily, 329, 30), (daily, 181.5, 31)):
+            self.assertRaises(ValueError, lens.crest_lag, *args)
+
+    def test_missing_rolling_means_keep_the_original_lag_forecast(self):
+        lens = model("delay")
+        daily = {r["river"]: r["windows"] for r in evidence.table("delay_windows")["rows"]}
+        with patch.object(lens, "versus", lambda errors, **kwargs: errors):
+            errors = lens.evidence()[0]
+        self.assertEqual(set(daily), set(errors))
+        total = matched = 0
+        for row in evidence.table("delay")["rows"]:
+            key, hours = row["river"], row["hours"]
+            late = hours[len(hours) // 2:]
+            records = daily[key] or [None] * len(late)
+            for h, record, misses in zip(late, records, errors[key], strict=True):
+                total += 1
+                self.assertEqual(misses[-3], abs(h))
+                if record is None:
+                    self.assertEqual(misses[0], misses[-4])
+                else:
+                    matched += 1
+                    hour, means = record
+                    radius = int(max(24, 1.6 * row["km"] / (3.6 * .6)))
+                    self.assertEqual(misses[0], abs(h - lens.crest_lag(means, hour, radius)))
+        self.assertEqual((matched, total), (868, 987))
+        self.assertFalse(standing("delay")["ranges"])
+
     def test_extremes_after_a_quiet_week(self):
         lens = model("extremes")
         for days in (8, 10, 30, 90, 365):
