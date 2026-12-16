@@ -3,7 +3,7 @@
 import ctypes
 from decimal import Decimal, localcontext
 import json
-from math import isclose, nextafter
+from math import isclose, nextafter, ulp
 from pathlib import Path
 import random
 import shutil
@@ -60,7 +60,8 @@ class KernelTests(unittest.TestCase):
             self.check_equivalence([k.bind(library) for k in kernels.KERNELS])
 
     def check_equivalence(self, functions):
-        memoryless, wide, short, any_success = functions
+        memoryless, wide, short, any_success, connected = functions
+        self.assertLessEqual(abs(connected(.5, 2, 2) - 7 / 16), ulp(7 / 16))
         rng = random.Random(72)
         points = [(120, 60, 300, 1.5), (0, 0, 1, 10), (1e6, 1e-20, 1, 1.5),
                   (1, 1, 2, 0.1), (1, nextafter(1, 0), 2, 10), (1e6, 1, 1, 1),
@@ -104,7 +105,10 @@ class CrossingTests(unittest.TestCase):
             self.assertTrue(response["ok"], response.get("message"))
             receipt = response["result"]
             plan, result = receipt["plan"], receipt["result"]
-            self.assertEqual(predict.call_count, result["model_calls"])
+            if "width" in plan["engine"]["kernels"]:
+                self.assertEqual(predict.call_count, result["crossing"]["probes"])
+            else:
+                self.assertEqual(predict.call_count, result["model_calls"])
         self.assertEqual(plan["profile"]["model_calls_upper_bound"], 30)
         self.assertEqual(result["evaluations"], 21)
         self.assertEqual(result["model_calls"], 29)

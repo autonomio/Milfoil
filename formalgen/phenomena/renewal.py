@@ -31,10 +31,14 @@ SPEC = {
 }
 
 
-@finite_inputs(SPEC)
-def predict(age, horizon, scale, shape):
+def validate(age, horizon, scale, shape):
     if scale <= 0 or min(age, horizon) < 0 or max(age, horizon) / scale > 1e6 or not 0.1 <= shape <= 10:
         raise ValueError(SPEC["domain"])
+
+
+@finite_inputs(SPEC)
+def predict(age, horizon, scale, shape):
+    validate(age, horizon, scale, shape)
     if shape == 1:
         probability = numerics.memoryless(horizon, scale)
     elif horizon >= age:

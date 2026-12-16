@@ -2,7 +2,7 @@
 
 import argparse
 from copy import deepcopy
-from functools import wraps
+from functools import lru_cache, wraps
 from importlib import import_module
 from inspect import signature
 import json
@@ -40,20 +40,28 @@ def finite_inputs(spec):
 
         @wraps(function)
         def checked(*args, **kwargs):
-            arguments = bind(*args, **kwargs).arguments
+            # Python already binds arguments when invoking the function. Only
+            # reconstruct the signature on failure to preserve malformed-call errors.
             try:
-                finite = all(map(isfinite, arguments.values()))
+                finite = all(map(isfinite, args)) and all(map(isfinite, kwargs.values()))
             except (TypeError, OverflowError) as error:
+                bind(*args, **kwargs)
                 raise ValueError(spec["domain"]) from error
             if not finite:
+                bind(*args, **kwargs)
                 raise ValueError(spec["domain"])
             return function(*args, **kwargs)
         return checked
     return decorate
 
 
+@lru_cache(maxsize=len(MODELS))
+def _module(resolved):
+    return import_module(f".{resolved}", __name__)
+
+
 def model(name):
-    return import_module(f".{_resolve(name)}", __name__)
+    return _module(_resolve(name))
 
 
 def predict(name, inputs):

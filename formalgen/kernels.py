@@ -28,4 +28,9 @@ def any_success(probability, trials):
     return event(-(trials * (-probability).log1p()))
 
 
-KERNELS = (memoryless, wide_window, short_window, any_success)
+@kernel
+def connected(p, length, paths):
+    return any_success(p**length, paths)
+
+
+KERNELS = (memoryless, wide_window, short_window, any_success, connected)
