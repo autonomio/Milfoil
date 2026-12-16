@@ -1,0 +1,201 @@
+"""Local claim discovery is isolated by thread, revision and worker attempt."""
+from contextlib import redirect_stdout
+from copy import deepcopy
+from hashlib import sha256
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from milfoil import _claim_reader, chat
+from milfoil.inquiry import Inquiry, Recall, Reply, context_for, parse_reply
+from milfoil.manifest import digest
+from milfoil.portable import pack, unpack
+from milfoil.resolvent import contribution
+from milfoil.world import WORLD_BYTES, check_update, claim_reader, continuation, size
+from test_inquiry import answer, send
+from test_research_turn import prepare
+from test_thread_world import DESIGN, tank
+
+
+def finding(name, premises=(), supersedes=()):
+    reply = answer(discussion=False)
+    reply["answer"].update(findings=[dict(check=0, statement=name, reading=None,
+                                           premise_claim_ids=list(premises))],
+                           supersedes=list(supersedes))
+    return reply
+
+
+def recall(operation, query, offset=0):
+    return dict(checks=[], answer=None, fetch=[], recall=dict(operation=operation, query=query,
+                                                            offset=offset, include_retired=False))
+
+
+class RetrievalTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.path = self.home / "desk.sqlite"
+        self.desk = Inquiry(self.path)
+        self.addCleanup(self.desk.db.close)
+
+    def save(self, rate, name, premises=(), supersedes=()):
+        send(self.desk, "turn", text="PRIVATE PROMPT", design=DESIGN)
+        send(self.desk, "respond", reply=tank(rate))
+        send(self.desk, "respond", reply=finding(name, premises, supersedes))
+        return continuation(self.desk.book)["research_state"]["claims"][0]["id"]
+
+    def test_pinned_resolvent_reader(self):
+        # autonomio/resolvent scripts/claim_reader.py, core 1.23.0. MIT notice in data/.
+        self.assertEqual(sha256(Path(_claim_reader.__file__).read_bytes()).hexdigest(),
+                         "c7d1b03043602730519220ed53b788df31bd2d8db45b4e7ce5f434c3036cb809")
+
+    def test_worker_reads_beyond_both_snapshots_without_mutating_the_ledger(self):
+        key = self.save(3, "The original calibration passed at 16 L.")
+        send(self.desk, "turn", text="Save a report")
+        large = answer()
+        large["answer"]["files"] = [dict(path="report.txt", content="x" * (WORLD_BYTES - 1024))]
+        send(self.desk, "respond", reply=large)
+        book = self.desk.book
+        self.assertFalse(continuation(book)["research_state"]["claims"])
+        snapshot = deepcopy(book)
+        seen = []
+
+        def worker(ctx):
+            seen.append(ctx)
+            self.assertNotIn("PRIVATE PROMPT", json.dumps(ctx))
+            self.assertLessEqual(size(ctx["research_state"]) + size(ctx.get("recalled", [])), WORLD_BYTES)
+            if len(seen) == 1:
+                self.assertTrue(ctx["research_state"]["coverage"]["omitted"])
+                return parse_reply(recall("find", "calibration"), ctx)
+            if len(seen) == 2:
+                self.assertEqual(ctx["recalled"][0]["items"][0]["id"], key)
+                return parse_reply(recall("inspect", key), ctx)
+            details = json.loads(ctx["recalled"][1]["text"])
+            self.assertEqual(details["source"]["locator"], book["turns"][0]["checks"][0]["receipt_id"])
+            self.assertEqual(details["response"], book["turns"][0]["checks"][0]["response"])
+            return Reply.model_validate(answer())
+
+        desk = Inquiry(self.path, responder=worker, thread_id=book["id"])
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Recall the calibration")
+        self.assertEqual(desk.book["phase"], "ready", desk.book["error"])
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(desk.book["turns"][:-1], snapshot["turns"])
+        self.assertNotIn("recalled", desk.book["turns"][-1])
+        self.assertEqual(seen[-1]["recalled"][0]["revision"], snapshot["turns"][-1]["id"])
+        self.assertNotIn("recalled", context_for(desk.book))
+        with self.assertRaises(ValueError):
+            claim_reader(dict(id="other", turns=[])).read("inspect", key)
+
+    def test_premises_corrections_and_closed_exports(self):
+        first = self.save(3, "Calibration")
+        second = self.save(4, "Comparison", [first])
+        before, _, _ = unpack(pack(self.desk.book, self.desk.layout))
+        reader = claim_reader(before)
+        self.assertEqual(reader.read("expand", first)["items"][0]["id"], second)
+        self.assertEqual(reader.read("expand", second)["items"][0]["direction"], "outgoing")
+        state = continuation(before)["research_state"]
+        self.assertEqual(contribution(before, state)["evidence"][0]["premise_claim_ids"], [first])
+        budget = sum(size(state[k][0]) + 2 for k in ("claims", "evidence", "sources"))
+        with patch("milfoil.world.INITIAL_CLAIM_BYTES", budget):
+            compact = continuation(before, worker=True)["research_state"]
+            self.assertFalse(compact["claims"])
+            self.assertTrue(compact["coverage"]["omitted"])
+        last = self.save(2, "Corrected calibration", supersedes=[first])
+        restored, _, _ = unpack(pack(self.desk.book, self.desk.layout))
+        current = claim_reader(restored)
+        self.assertEqual([x["id"] for x in current.read("find", "")["items"]], [last])
+        self.assertEqual(current.read("expand", last)["items"], [])
+        retired, = current.read("expand", last, include_retired=True)["items"]
+        self.assertEqual((retired["relation"], retired["state"], retired["id"]), ("correction_turn", "retired", first))
+        self.assertEqual(current.read("inspect", second, include_retired=True)["state"], "retired")
+        self.assertEqual(reader.read("inspect", first)["state"], "active")
+        self.assertEqual([c["id"] for c in continuation(restored)["research_state"]["claims"]], [last])
+
+    def test_invalid_claims_and_circular_dependencies_are_rejected(self):
+        first = self.save(3, "A")
+        second = self.save(4, "B", [first])
+        send(self.desk, "turn", text="Try invalid references")
+        send(self.desk, "respond", reply=tank(3))
+        for premises in ([second], [second, second], ["other-thread"], [first]):
+            with self.subTest(premises=premises), self.assertRaises(ValueError):
+                send(self.desk, "respond", reply=finding("C", premises))
+        forged = deepcopy(self.desk.book)
+        forged["turns"].pop()
+        forged["phase"] = "ready"
+        turn = forged["turns"][-1]
+        turn["answer"]["findings"][0]["premise_claim_ids"] = ["other-thread"]
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "premise"):
+            unpack(forged)
+
+    def test_duplicate_receipts_keep_the_first_finding_and_cannot_disagree_on_support(self):
+        first = self.save(3, "Calibration")
+        second = self.save(4, "First reading", [first])
+        book = deepcopy(self.desk.book)
+        turn = book["turns"][-1]
+        turn["checks"].append(deepcopy(turn["checks"][0]))
+        findings = turn["answer"]["findings"]
+        findings.append(dict(findings[0], check=1, statement="Second reading"))
+        check_update(turn, book["turns"][:-1])
+        detail = json.loads(claim_reader(book).read("inspect", second)["text"])
+        self.assertEqual(detail["claim"], continuation(book)["research_state"]["claims"][0])
+        findings[1]["premise_claim_ids"] = []
+        with self.assertRaisesRegex(ValueError, "agree on their premises"):
+            check_update(turn, book["turns"][:-1])
+
+    def test_cli_reads_only_the_requested_thread(self):
+        def call(name, *args):
+            with redirect_stdout(StringIO()) as out, patch("sys.stdin", StringIO("Question")):
+                chat.main(["--thread", name, *args])
+            return json.loads(out.getvalue())
+
+        script = [prepare(DESIGN), tank(3), finding("Calibration")]
+        self.enterContext(patch("milfoil.chat.chat_database", return_value=self.path))
+        with patch("milfoil.chat.codex_turn", side_effect=[Reply.model_validate(r) for r in script]):
+            key = call("alpha")["claims"][0]["id"]
+        with patch("milfoil.chat.publish_chat") as publish:
+            self.assertEqual(call("alpha", "--find", "calibration")["items"][0]["id"], key)
+            self.assertEqual(call("beta", "--find", "")["total"], 0)
+            self.assertEqual(call("alpha", "--expand", key)["items"], [])
+            self.assertEqual(json.loads(call("alpha", "--inspect", key)["text"])["claim"]["id"], key)
+            publish.assert_not_called()
+
+    def test_worker_must_retrieve_an_omitted_claim_before_citing_it(self):
+        key = self.save(3, "Earlier calibration")
+        steps = iter([tank(4), finding("Depends on calibration", [key]),
+                      recall("find", "calibration"), finding("Depends on calibration", [key])])
+        contexts = []
+
+        def worker(ctx):
+            contexts.append(ctx)
+            raw = next(steps)
+            return parse_reply(raw, ctx) if "recall" in raw else Reply.model_validate(raw)
+
+        desk = Inquiry(self.path, responder=worker, thread_id=self.desk.book["id"])
+        self.addCleanup(desk.db.close)
+        with patch("milfoil.world.INITIAL_CLAIM_BYTES", 0):
+            send(desk, "turn", text="Use calibration")
+        self.assertEqual(desk.book["phase"], "ready", desk.book["error"])
+        self.assertIn("Use recall", contexts[2]["correction"])
+        self.assertEqual(contexts[-1]["recalled"][0]["items"][0]["id"], key)
+        self.assertEqual(continuation(desk.book)["research_state"]["evidence"][0]["premise_claim_ids"], [key])
+
+    def test_recall_is_exclusive_and_bounded(self):
+        with self.assertRaisesRegex(ValueError, "on its own"):
+            parse_reply(recall("find", "") | dict(fetch=["https://example.org"]), {})
+        calls = []
+
+        def loop(ctx):
+            calls.append(ctx)
+            return Recall(operation="find", query="", offset=0, include_retired=False)
+
+        desk = Inquiry(responder=loop, thread_id="a"*24)
+        self.addCleanup(desk.db.close)
+        with patch("milfoil.inquiry.MAX_READS", 2):
+            send(desk, "turn", text="Repeat")
+        self.assertEqual(desk.book["phase"], "interrupted")
+        self.assertIn("Read budget", desk.book["error"])
+        self.assertEqual(len(calls[-1]["recalled"]), 2)

@@ -538,6 +538,12 @@ class InquiryTests(unittest.TestCase):
         state = request(API + "/inquiry/research-state")
         self.assertTrue(state["continue_research"])
         self.assertEqual(state["research_state"]["claims"], request(API + "/inquiry/contribution")["claims"])
+        read = dict(revision=ready["revision"], operation="find", query="", offset=0, include_retired=False)
+        page = request(API + "/inquiry/recall", read)
+        self.assertEqual(page["items"][0]["id"], state["research_state"]["claims"][0]["id"])
+        request(API + "/inquiry/recall", read | dict(revision="stale"), status=409)
+        request(API + "/inquiry/recall", read | dict(offset=-1), status=400)
+        self.assertEqual(request()["revision"], ready["revision"])
         self.assertEqual(request(API + "/inquiry/export"), ready["thread"])
         events = request(API + "/inquiry/events")["events"]
         self.assertEqual(events[0]["route"], "attached")

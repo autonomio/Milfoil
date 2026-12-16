@@ -14,7 +14,7 @@ from time import monotonic
 from urllib.parse import parse_qsl, urlsplit
 
 from formalgen.codex_client import read_reply
-from .inquiry import INSTRUCTIONS, Reply, _Completion, parse_reply
+from .inquiry import INSTRUCTIONS, Recall, Reply, _Completion, parse_reply
 from .manifest import canonical
 from .research_models import MODELS, model_args
 from .turn_stream import TurnStream
@@ -304,7 +304,7 @@ class Providers:
             self._login = None
             self._cache.pop(provider, None)
 
-    def turn(self, provider, model, context, *, effort=None, activity=None) -> Reply:
+    def turn(self, provider, model, context, *, effort=None, activity=None) -> Reply | Recall:
         if activity:
             activity.report("connecting")
             activity.check()

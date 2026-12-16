@@ -149,7 +149,8 @@ def record_for(check, replayed, *, finding=None, legacy=False):
         limits.append("Replay checks the calculation, not the interpretation.")
         summary = f'{method} simulation of {", ".join(result["plan"]["manifest"]["displays"])}'
     evidence = dict(id=ev, kind="simulation" if simulation else "derivation", summary=summary,
-                    source_ids=[src], independent=False, limitations=limits, premise_claim_ids=[])
+                    source_ids=[src], independent=False, limitations=limits,
+                    premise_claim_ids=(finding or {}).get("premise_claim_ids", []))
     source = dict(id=src, kind="simulation" if simulation else "reasoning", title=method, uri=None, date=None,
                   locator=receipt, excerpt=excerpt(check["response"]), access="inspected")
     return dict(claim=claim, evidence=evidence, source=source)
