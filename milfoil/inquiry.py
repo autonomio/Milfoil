@@ -23,7 +23,7 @@ from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Number, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt
 from .public_data import MAX_SOURCES, fetch
-from .rerun import request as rerun_request
+from .rerun import adjustable, request as rerun_request
 from .research_models import ASTRA, MODELS, model_args
 from .turn_stream import TurnStream, _MESSAGES
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
@@ -228,6 +228,8 @@ Use inspected to resolve references like "this point". Inspecting is not accepti
 A rerun in inspected replaced the givens in written_for. Run them as a check before citing values.
 A reading in inspected is the researcher's own observation at one sweep point, in the display's
 unit. fits names the cases within its tolerance. Without fits, run the rerun to tell them apart.
+kept lists reruns the researcher kept on earlier figures: fixed replaced the givens in written_for
+of the run with that receipt_id. Rerun them as checks before comparing them.
 End with one short question about the next decision and exactly four distinct choices.
 Each choice is a concrete action the researcher can take now, specific to this finding.
 Make the difference between actions clear in a few words (64 characters maximum).
@@ -514,7 +516,8 @@ def context_for(book):
                 prior_journal=previous.get("journal"), sources=current.get("sources", []),
                 prior_files=_prior_files(turns[:-1]),
                 prior_proposal=previous.get("proposal"), prior_options=previous.get("choices", []),
-                inspected=current.get("inspected"), prior_canvas=canonical(previous.get("elements", []))[:12000],
+                inspected=current.get("inspected"), kept=_kept_runs(turns[:-1], book.get("kept", [])),
+                prior_canvas=canonical(previous.get("elements", []))[:12000],
                 input=current["input"], selected=current["selected"], design=design,
                 formulation=current.get("formulation"), limits=current.get("limits", []),
                 prior_runs=list(_prior_runs(turns[:-1])),
@@ -523,6 +526,22 @@ def context_for(book):
                 bindings={k: _BINDINGS[k] for k in design["solvers"]},
                 templates=[template(k) for k in design["lenses"]], checks=checks,
                 plot_sources=list(_plot_sources(current["checks"])))
+
+
+def _kept_runs(turns, kept):
+    """The reruns the researcher kept, beside the receipts their givens came from, for the turns in prior_runs."""
+    runs = []
+    for entry in kept:
+        if not len(turns) - 12 <= entry["turn"] < len(turns):
+            continue
+        turn = turns[entry["turn"]]
+        element = turn["answer"]["elements"][entry["element"]]
+        check = turn["checks"][element["check"]]
+        written = check["request"]["document"]["fixed"]
+        runs.append(dict(turn=entry["turn"] + 1, figure=element["title"], purpose=check["purpose"],
+                         receipt_id=check["receipt_id"], fixed=entry["fixed"],
+                         written_for={k: written[k] for k in entry["fixed"]}))
+    return runs[-24:]
 
 
 def _prior_files(turns):
@@ -736,15 +755,55 @@ class Layout(Record):
         return layout
 
 
+# Reruns a reader can keep on one figure.
+KEPT = 8
+
+
+class KeptRerun(Record):
+    """Givens the reader kept for one figure of a completed turn. The turn itself never changes."""
+    turn: int = Field(ge=0)
+    element: int = Field(ge=0)
+    fixed: dict[str, Number] = Field(min_length=1)
+
+
+def check_kept(turns, kept):
+    """Each kept rerun belongs to a plotted experiment of a completed turn and changes only the givens it lists."""
+    shelves = {}
+    for entry in kept:
+        n, i, fixed = entry["turn"], entry["element"], entry["fixed"]
+        answer = turns[n]["answer"] if n < len(turns) else None
+        if not answer or i >= len(answer["elements"]) or answer["elements"][i]["kind"] != "plot":
+            raise ValueError("A kept rerun names no plotted experiment")
+        request = turns[n]["checks"][answer["elements"][i]["check"]]["request"]
+        rerun_request(request, fixed)
+        held = request["document"]["fixed"]
+        if not set(fixed) <= set(adjustable(request)) or any(fixed[k] == held[k] for k in fixed):
+            raise ValueError("Keep only givens you changed on the figure")
+        shelf = shelves.setdefault((n, i), [])
+        if fixed in shelf:
+            raise ValueError("This rerun is already kept")
+        if len(shelf) == KEPT:
+            raise ValueError(f"Keep at most {KEPT} reruns on one figure")
+        shelf.append(fixed)
+
+
+def _shelve(book, kept):
+    """The thread with these kept reruns. An empty shelf leaves the field out."""
+    rest = {k: v for k, v in book.items() if k != "kept"}
+    return rest | dict(kept=kept) if kept else rest
+
+
 class Action(Record):
     revision: str
-    action: Literal["turn", "configure", "view", "new", "open", "fork", "finish", "resume", "retry", "respond", "cancel"]
+    action: Literal["turn", "configure", "view", "keep", "unkeep", "new", "open", "fork", "finish", "resume",
+                    "retry", "respond", "cancel"]
     text: str = Field(default="", max_length=16000)
     choice: int | None = None
     design: Design | None = None
     layout: dict = {}
     thread: str = ""
     reply: Reply | None = None
+    kept: KeptRerun | None = None
 
 
 def blank():
@@ -878,7 +937,9 @@ class Inquiry:
         origin = dict(kind=kind, thread=source["id"], turn=len(source["turns"]), file_id=file_id)
         if shared_by:
             origin["shared_by"] = shared_by
-        book = source | dict(id=token_hex(12), origin=origin)
+        # A copy keeps the reruns kept on the turns it carries.
+        book = _shelve(source | dict(id=token_hex(12), origin=origin),
+                       [k for k in source.get("kept", []) if k["turn"] < len(source["turns"])])
         if book["id"] in (self.book["id"], source["id"]):
             raise ValueError("Could not allocate a new inquiry ID. Try again.")
         if book["phase"] in ("thinking", "checking", "waiting"):
@@ -945,6 +1006,19 @@ class Inquiry:
             opened = None
             if action == "view":
                 pass
+            elif action in ("keep", "unkeep"):
+                # Kept reruns sit beside completed turns, so keeping one never waits for the agent.
+                if event.kept is None:
+                    raise ValueError("Name the rerun to keep")
+                entry, kept = event.kept.model_dump(), list(book.get("kept", []))
+                if action == "keep":
+                    kept.append(entry)
+                    check_kept(book["turns"], kept)
+                elif entry in kept:
+                    kept.remove(entry)
+                else:
+                    raise ValueError("That rerun is not kept")
+                book = _shelve(book, kept)
             elif action == "cancel" and self.activity and self.monitored and self.responder:
                 self.activity.cancel()
                 return self.state()

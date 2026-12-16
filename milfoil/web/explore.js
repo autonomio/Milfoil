@@ -66,6 +66,7 @@ export function stage(frame, make, {saved = {}, keep}) {
   return {
     paint, commit, later,
     node: () => node,
+    explored: kept,
     add(nodes, {look = extra => extra, after = () => {}, kept = () => ({}), busy = () => false} = {}) {
       parts.push({nodes, look, after, kept, busy});
     }

@@ -32,7 +32,12 @@ function ghosted(latest, saved, drawing) {
   return {receipt, figure:{...latest.figure, marks:[...ghosts, ...latest.figure.marks]}};
 }
 
-export function rerun({stage, note, givens, drawing, saved, purpose, add, button, icon, post, ask}) {
+// How many reruns each figure had kept when it was last drawn, so a newly kept one can ease in.
+const shelves = new Map();
+const KEPT = 8;
+
+export function rerun({key, stage, note, givens, drawing, saved, purpose, add, button, icon, post, ask,
+                       kept = [], keep = null, unkeep = null}) {
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
   let busy = false, queued = false, ready = false;
@@ -45,6 +50,11 @@ export function rerun({stage, note, givens, drawing, saved, purpose, add, button
   const status = add(bar, "span", "rerun-status");
   status.role = "status";
   const tools = add(bar, "span", "rerun-tools");
+  // Reruns kept on this turn. Each brings its givens back, and the figure reruns at once.
+  const shelf = document.createElement("div");
+  shelf.className = "kept";
+  shelf.hidden = !kept.length;
+  let sending = false;
   const moved = () => givens.filter(g => !close(values[g.key], start[g.key]));
   const fixed = () => moved().length ? Object.fromEntries(moved().map(g => [g.key, values[g.key]])) : null;
   const say = (g, v) => compact(v, g.shown);
@@ -52,7 +62,12 @@ export function rerun({stage, note, givens, drawing, saved, purpose, add, button
   const token = g => sentence.querySelector('[data-figure-control="given-'+g.key+'"]');
 
   const active = () => latest && !latest.error;
-  stage.add([sentence, bar], {
+  // The kept rerun these givens match, if any.
+  const matches = entry => {
+    const now = moved();
+    return now.length === Object.keys(entry).length && now.every(g => g.key in entry && close(values[g.key], entry[g.key]));
+  };
+  stage.add([sentence, shelf, bar], {
     look: extra => active() ?
       {...extra, ...ghosted(latest, saved, drawing), case:latest.case, rerun:true, assumed:list(moved(), values)} : extra,
     after: drawn,
@@ -85,6 +100,25 @@ export function rerun({stage, note, givens, drawing, saved, purpose, add, button
       scrub(b, g);
       if (i < givens.length-1) add(sentence, "span", "given-sep", "·");
     });
+    shelf.replaceChildren();
+    const fresh = kept.length > (shelves.get(key) ?? kept.length);
+    shelves.set(key, kept.length);
+    if (!kept.length) return;
+    add(shelf, "span", "kept-lead", "Kept");
+    kept.forEach((entry, n) => {
+      const some = givens.filter(g => g.key in entry);
+      const chip = button(shelf, list(some, {...start, ...entry}), () => matches(entry) ? reset(false) : restore(entry), "kept-chip");
+      chip.dataset.figureControl = "kept-"+n;
+      chip.ariaLabel = "Rerun with "+chip.textContent;
+      if (fresh && n === kept.length-1) chip.classList.add("fresh");
+    });
+  }
+
+  function restore(entry) {
+    values = {...start, ...entry};
+    for (const g of givens) if (token(g)) mark(token(g), g);
+    run();
+    later(0);
   }
 
   function mark(b, g) {
@@ -182,17 +216,21 @@ export function rerun({stage, note, givens, drawing, saved, purpose, add, button
     stage.paint();
   }
 
-  function reset() {
+  function reset(focus = true) {
     values = {...start};
     for (const g of givens) if (token(g)) mark(token(g), g);
     latest = null;
     stage.paint();
-    sentence.querySelector(".given")?.focus();
+    if (focus) sentence.querySelector(".given")?.focus();
     later(0);
   }
 
   function state() {
-    const changed = moved();
+    const changed = moved(), current = kept.findIndex(matches);
+    for (const [n, chip] of [...shelf.querySelectorAll(".kept-chip")].entries()) {
+      chip.ariaPressed = n === current;
+      chip.title = n === current ? "Showing this rerun. Select to return to the saved figure." : "Rerun with these givens";
+    }
     // The bar eases in when a change starts a rerun, not when a settled rerun is redrawn.
     if (ready && bar.hidden && changed.length) bar.classList.add("fresh");
     bar.hidden = !changed.length;
@@ -203,7 +241,24 @@ export function rerun({stage, note, givens, drawing, saved, purpose, add, button
     add(status, "span", "rerun-what", list(changed, values));
     if (latest?.error) add(status, "span", "rerun-error", latest.error);
     else if (latest?.ms != null) add(status, "span", "rerun-time", "engine "+Math.max(1, Math.round(latest.ms))+" ms");
-    button(tools, "Reset", reset).prepend(icon("close"));
+    // A rerun can be kept once the engine has answered for exactly these givens.
+    if (keep && active()) {
+      const on = current >= 0, full = !on && kept.length >= KEPT;
+      // The button stays enabled while it sends, so it keeps focus through the redraw.
+      const b = button(tools, on ? "Kept" : "Keep", async () => {
+        if (sending || busy || queued) return;
+        sending = true;
+        try { await (on ? unkeep(kept[current]) : keep(fixed())); }
+        finally { sending = false; }
+      }, on ? "keep on" : "keep");
+      b.prepend(icon(on ? "check" : "keep"));
+      b.dataset.figureControl = "keep";
+      b.disabled = full;
+      b.title = on ? "Kept on this turn. Select to remove it." :
+        full ? "Eight reruns are kept here. Remove one to keep another." : "Keep this rerun on the turn";
+      if (on) b.ariaLabel = "Kept on this turn. Remove it";
+    }
+    button(tools, "Reset", () => reset()).prepend(icon("close"));
     if (ask && latest && !latest.error) button(tools, "Ask about this", () => ask(
       "I reran “"+purpose+"” with "+list(changed, values)+" instead of "+list(changed, start)+
       ". The engine says: "+latest.figure.note.split(/(?<=[.!?])\s/)[0]+" What does this change?"), "ask").append(icon("arrow"));

@@ -9,8 +9,8 @@ from . import __version__, agent
 from .execution import Justification, match_work, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
-from .inquiry import (Answer, Calculation, Design, Formulation, Layout, Limit, NoRun,
-                      _coverage, _design, _reference, _request, validate_answer)
+from .inquiry import (Answer, Calculation, Design, Formulation, KeptRerun, Layout, Limit, NoRun,
+                      _coverage, _design, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .public_data import MAX_SOURCES, Source
 
@@ -58,6 +58,8 @@ class _Thread(Record):
     error: str
     turns: list[_Turn] = Field(min_length=1)
     origin: _Origin | None = None
+    # Omitted when nothing is kept, so a thread without kept reruns keeps its earlier bytes.
+    kept: list[KeptRerun] = Field(default_factory=list, min_length=1)
 
 
 def pack(thread, layout):
@@ -218,6 +220,8 @@ def _check_thread(thread):
         previous = raw
     if previous["answer"] is not None and book.phase not in ("ready", "finished"):
         raise ValueError("Inconsistent inquiry phase")
+    if "kept" in thread:
+        check_kept(thread["turns"], thread["kept"])
 
 
 def unpack(document):
