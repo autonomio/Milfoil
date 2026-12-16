@@ -200,8 +200,10 @@ class Visual(Record):
     labels: list[str]
     items: list[Item]
     parameters: list[float]
-    # A derived figure names the checks of its turn whose results it reads.
+    # A derived figure names the checks of its turn whose results it reads, and
+    # a reported one the sources read this turn whose text gives its values.
     checks: list[int] = []
+    sources: list[int] = []
     references: list[Reference] = []
 
     def span(self):
