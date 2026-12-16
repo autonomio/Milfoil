@@ -1,6 +1,6 @@
 """Fading memory and persistence."""
 
-from math import exp, log
+from math import exp, log, log1p
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -9,20 +9,19 @@ from .evidence import holds, shows, table, versus
 SPEC = {
     "basis": "model",
     "title": "Fading memory and persistence",
-    "native": "Stress relaxes after a unit step strain through fast and slow exponential modes, down to a floor that never "
-              "fades. A second step can follow the first.",
+    "native": "Stress relaxes through fast and slow modes, down to a floor that never fades. A second step can follow the first.",
     "relation": "R(t) = floor + (1 − floor)[w exp(−t/τ₁) + (1 − w) exp(−t/τ₂)]. Residual = R(t) + repeat × R(t − repeat_s) "
-                "once the second step has come.",
+                "once the second step has come. For power p > 0 replace each exponential by (1 + t/τ)^−p.",
     "inputs": {"fast_weight": "initial fraction", "fast_s": "s", "slow_s": "s", "time_s": "s",
                "floor": "fraction that never fades", "repeat": "size of a second step relative to the first, signed",
-               "repeat_s": "s from the first step to the second"},
+               "repeat_s": "s from the first step to the second", "power": "decay exponent, 0 for exponential modes"},
     "outputs": {"residual": "fraction of the stress right after the first step", "stress_rate": "normalized change per second"},
     "domain": "Weight and floor in [0,1], 0 < fast_s ≤ slow_s, time_s and repeat_s ≥ 0, repeat at most 1000 in size. "
-              "Steps add up without changing the fading itself.",
-    "example": {"fast_weight": 0.4, "fast_s": 1, "slow_s": 5, "time_s": 3, "floor": 0, "repeat": 0, "repeat_s": 0},
+              "Nonnegative power. Steps add up without changing the fading itself.",
+    "example": {"fast_weight": 0.4, "fast_s": 1, "slow_s": 5, "time_s": 3, "floor": 0, "repeat": 0, "repeat_s": 0, "power": 0},
     "transfers": [{
         "target": "Memory retention",
-        "mapping": "Treat residual as the retained fraction in a mixture of two decaying traces.",
+        "mapping": "For power decay, multiply the last share remembered by the ratio of the later to the earlier residual.",
         "limit": "Testable forgetting hypothesis only. No rehearsal, reinforcement or individual calibration.",
     }],
     "sources": [
@@ -33,12 +32,16 @@ SPEC = {
 
 
 @finite_inputs(SPEC)
-def predict(fast_weight, fast_s, slow_s, time_s, floor=0, repeat=0, repeat_s=0):
+def predict(fast_weight, fast_s, slow_s, time_s, floor=0, repeat=0, repeat_s=0, power=0):
     if (not 0 <= fast_weight <= 1 or not 0 < fast_s <= slow_s or min(time_s, repeat_s) < 0 or not 0 <= floor <= 1
-            or abs(repeat) > 1000):
+            or abs(repeat) > 1000 or power < 0):
         raise ValueError(SPEC["domain"])
 
     def trace(t):
+        if power:
+            a = fast_weight * exp(-power * log1p(t / fast_s))
+            b = (1 - fast_weight) * exp(-power * log1p(t / slow_s))
+            return floor + (1 - floor) * (a + b), -(1 - floor) * power * (a / (fast_s + t) + b / (slow_s + t))
         a = fast_weight * exp(-t / fast_s)
         b = (1 - fast_weight) * exp(-t / slow_s)
         return floor + (1 - floor) * (a + b), -(1 - floor) * (a / fast_s + b / slow_s)
@@ -53,7 +56,8 @@ def predict(fast_weight, fast_s, slow_s, time_s, floor=0, repeat=0, repeat_s=0):
 def sample(r):
     fast = r.uniform(.1, 5)
     return dict(fast_weight=r.random(), fast_s=fast, slow_s=fast * r.uniform(1, 20), time_s=r.uniform(0, 20),
-                floor=r.choice([0, r.uniform(0, .5)]), repeat=r.choice([0, r.uniform(-1, 1)]), repeat_s=r.uniform(0, 10))
+                floor=r.choice([0, r.uniform(0, .5)]), repeat=r.choice([0, r.uniform(-1, 1)]), repeat_s=r.uniform(0, 10),
+                power=r.choice([0, r.uniform(.05, 2)]))
 
 
 def own_test():
@@ -114,17 +118,24 @@ def _forecast(times, shares, at, two):
 
 
 def evidence():
-    """Forgetting curves. The time scales come from all delays but the last, which is then forecast."""
+    """Predict the last share remembered from the previous share and the elapsed delays in seconds."""
+    def retained(time):
+        return predict(1, 1, 1, time, power=.08)["residual"]
+
+    two_modes = "two fitted exponential traces"
     errors, data = {}, table("memory")
     for row in data["rows"]:
         errors[row["paper"]] = [
             [100 * abs(guess - shares[-1]) for guess in (
+                shares[-2] * retained(times[-1]) / retained(times[-2]),
                 *(_forecast(times[:-1], shares[:-1], times[-1], two) for two in (True, False)), shares[-2])]
             for times, shares in row["curves"]]
-    return [versus(errors, rivals=["one trace with a single time scale", "the share at the delay before"], unit="memory studies",
+    return [versus(errors, rivals=[two_modes, "one trace with a single time scale", "the share at the delay before"],
+                   variants={"lens": dict(power=.08, fast_s=1, slow_s=1, floor=0, repeat=0), two_modes: dict(power=0)},
+                   unit="memory studies",
                    error="points off the share remembered", source=data["source"], locator=data["locator"], gives="residual", times=(.01,),
-                   scope="The last delay of each curve from the earlier ones, with the share at the start left free. This is the "
-                         "transfer to human memory, not the material.")]
+                   scope="Human memory. Development papers set a common exponent of 0.08 with a one-second scale. From the "
+                         "last known share the power law forecasts the share at the final delay.")]
 
 
 def checks():

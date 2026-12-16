@@ -83,13 +83,17 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 18 were great, 32 level, 9 behind and 5 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 23 were great, 33 level, 3 behind and 5 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
 ### The range around a forecast
 
-If a comparison concerns an output of the lens, its range goes with every forecast of that output. That holds for 28 lenses. For the others, what could be measured is not one of their outputs, or nobody has measured how far off the forecast can be. The report has it under `prediction.give_or_take`, the research agent gets it beside each result, and a figure draws it as a band.
+For 28 lenses a comparison measures an output directly. The report gives the matching range under `prediction.give_or_take`. The research agent gets it beside each result. A figure draws it as a band when the same equation applies throughout the sweep.
+
+Where two equations were compared, `standing.ranges[].when` lists the settings for each. Existing calls keep their earlier equations. For example, growth with `shape: 1` is logistic. With `shape: 0.05` it follows the Richards curve tested on technology adoption. Their ranges are 20.8 and 13.9 percentage points respectively. Other shapes have no measured range. Both comparisons assume no external arrivals.
+
+The test can also measure an application of an equation. In markets the test carries part of the last price gap into the next period. The direct price output is the clearing price, so its range comes from the immediate clearing comparison. Likewise, a single conversion keeps its own range when the tested mixture uses two rates.
 
 On cases the lens had not seen, a range this wide held nine in ten measurements. It takes your inputs as exact, and your case as one like those it was judged on, which it names. With only a dozen sources, expect it to hold a little less often for the next one, about 85% of the time. Of two ranges for one output the wider counts. A linked lens has none, because it also carries the error of the lens before it.
 
@@ -99,7 +103,13 @@ The sources held back had judged each lens once before, against a single guess. 
 
 For 19, 25–27, 39, 47, 49, 50, 53, 54, 57 and the power plants of 60, some of the sources held back had been visible while their data were being read. Two reading errors in the school data of 54 were corrected after its first verdict had been seen.
 
+The repairs used the development sources to choose equations and parameters, then scored the fixed choices on the existing split. The earlier grades were already known. This is a repeat comparison on the same data. The behavior split now keeps each paper together, including four papers that previously crossed the split. Field settings on one magnet count together. A laboratory market with only one price cannot supply an earlier price and was excluded.
+
+Phase, feedback, memory, hysteresis and growth moved to great. Three still trail a simpler guess. Bifurcation has a narrower range but a larger average error, criticality lacks the spin symmetry for each magnet, and action rates from other studies poorly predict who follows through on an intention.
+
 ### What still needs data
+
+- **Interaction** is level on feeding rates. The second comparison used to count connected bottles separately. Grouping them by network design, year and medium leaves only 5 of 15 sources held back. This change in grade reflects fewer independent sources, with no improvement demonstrated on that comparison.
 
 - **Quantum, routing and delegation** have 11, 14 and 14 sources, but only 4, 5 and 2 of them are held back. It takes six, since even a clean sweep of five could be luck. On the other sources routing is ahead of its guesses. Quantum and delegation trail one. People often try without being paid enough to, and often do not when they are.
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).

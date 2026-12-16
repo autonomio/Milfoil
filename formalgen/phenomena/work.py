@@ -26,6 +26,11 @@ SPEC = {
     "domain": "Two large reservoirs at fixed temperatures, hot above cold above 0 K. Heat at least 0, share in [0,1].",
     "example": {"hot_K": 600, "cold_K": 300, "heat_J": 1000, "share": 1},
     "transfers": [{
+        "target": "Heat pump at a higher water temperature",
+        "mapping": "Use a hot side 3 K above water and a cold side 3 K below air. Multiply the reference share by "
+                   "1 − 0.003 times the temperature lift in kelvins. Infer the reference share from a cooler water test.",
+        "limit": "An empirical correction from the four pairs of heat pump tests, with the same air temperature in each pair.",
+    }, {
         "target": "Warm water from a data center",
         "mapping": "The hot side is the cooling water, the cold side outside air. Compare selling heat with making power from it.",
         "limit": "The limit is for fixed temperatures. Water that cools as it gives off heat yields less.",
@@ -103,18 +108,29 @@ def _pumped(water, outside, share):
 
 
 def evidence():
-    """A heat pump keeps its share of the limit when its water must be warmer. Power plants share one share of the limit."""
+    """Compare two water temperatures at fixed weather. Fit one pump efficiency from the cooler test."""
     pumps, plants = table("pumps"), table("plants")
     errors = {}
-    drop = {row["maker"]: mean(after / before for before, after in zip(row["cop_cool_water"], row["cop_warm_water"]))
+    ratios = {row["maker"]: [after / before for before, after in zip(row["cop_cool_water"], row["cop_warm_water"])]
             for row in pumps["rows"]}
+    drop = {maker: mean(values) for maker, values in ratios.items()}
+    weather = [dict(zip(ratios, values)) for values in zip(*ratios.values())]
+    constant = "a constant share of the external temperature limit"
+
+    def delivered(water, outside, share):
+        # The fluid runs 3 K beyond either reservoir. Each kelvin of lift costs 0.003 of the reference share.
+        lift = water - outside + 6
+        return _pumped(water + 3, outside - 3, share * (1 - .003 * lift))
+
     for row in pumps["rows"]:
         maker = row["maker"]
         errors[maker] = []
-        for out, cool, warm, before, after in zip(OUTSIDE, COOL, WARM, row["cop_cool_water"], row["cop_warm_water"]):
+        for out, cool, warm, before, after, local in zip(OUTSIDE, COOL, WARM, row["cop_cool_water"], row["cop_warm_water"], weather):
             share = min(1, before / _pumped(cool, out, 1))
+            fitted = min(1, before / delivered(cool, out, 1))
             errors[maker].append([100 * abs(guess / after - 1)
-                                  for guess in (_pumped(warm, out, share), before, before * usual(drop, maker))])
+                                  for guess in (delivered(warm, out, fitted), _pumped(warm, out, share), before,
+                                                before * usual(drop, maker), before * usual(local, maker))])
     found = {row["plant"]: (row["hot_K"], row["cold_K"], row["efficiency"]) for row in plants["rows"]}
     made = {}
     for name, (hot, cold, efficiency) in found.items():
@@ -123,11 +139,12 @@ def evidence():
         guesses = predict(hot, cold, 1, share)["work_J"], mean(e for *_, e in others)
         made[name] = [[100 * abs(guess - efficiency) for guess in guesses]]
     return [
-        versus(errors, rivals=["the same heat per unit of work at any temperature", "the usual drop of other makers"],
+        versus(errors, rivals=[constant, "the same heat per unit of work at any temperature", "the usual drop of other makers",
+                               "the usual drop at the same outside temperature"],
                unit="makers of heat pumps", error="% off the heat delivered", source=pumps["source"], locator=pumps["locator"],
                gives="heat_per_work",
-               scope="Heat per unit of power with warm water from a test with cooler water, in the same outside air. Makers that sell each "
-                     "other's machines are counted apart."),
+               scope="Warm water from a cooler test in the same air. Development makers set 3 K per heat exchanger and a "
+                     "fractional loss of 0.003 per kelvin of lift. Makers selling each other's machines count separately."),
         versus(made, rivals=["the same efficiency in every plant"], unit="power plants", error="points of efficiency off",
                source=plants["source"], locator=plants["locator"], gives="work_J", times=(.01, "heat_J"),
                scope="Each plant from the others. They are of several kinds, and the observed efficiencies were known before this test was set up."),

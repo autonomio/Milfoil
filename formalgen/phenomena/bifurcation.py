@@ -28,8 +28,9 @@ SPEC = {
                  "probability of choosing a branch.",
     }, {
         "target": "Liquid and vapor below the critical point",
-        "mapping": "μ is the distance below the critical temperature and x half the density difference, both scaled.",
-        "limit": "Right at the critical point fluctuations flatten the curve to a power of 0.33 instead of one half.",
+        "mapping": "For relative distance t below the critical temperature use μ = (t / 0.05)^0.692. Multiply the stable "
+                   "amplitude by the measured density difference at t = 0.05.",
+        "limit": "An effective exponent fitted over t = 0.01 to 0.10. It does not describe the limiting behavior at t = 0.",
     }],
     "sources": [
         "https://ocw.mit.edu/courses/12-006j-nonlinear-dynamics-chaos-fall-2022/pages/lecture-notes/",
@@ -105,15 +106,17 @@ def evidence():
     others = [{row["fluid"]: row["gap"][i] / row["gap"][known] for row in data["rows"]} for i in range(10)]
     for row in data["rows"]:
         fluid, below, gap = row["fluid"], row["below"], row["gap"]
-        unit = gap[known] / predict(below[known], 0)["stable_amplitude"]
+        # A pitchfork opens as sqrt(μ). The fluid's control need not be linear in temperature.
+        unit = gap[known]
         errors[fluid] = [[100 * abs(guess / gap[i] - 1) for guess in (
-            unit * predict(below[i], 0)["stable_amplitude"], gap[known] * below[i] / below[known], gap[known] * usual(others[i], fluid))]
-            for i in range(10) if i != known]
-    return [versus(errors, rivals=["a gap that closes in proportion to the distance", "the usual ratio in other fluids"],
+            unit * predict(ratio ** .692, 0)["stable_amplitude"], unit * sqrt(ratio), unit * ratio,
+            unit * usual(others[i], fluid))]
+            for i, t in enumerate(below) if i != known for ratio in [t / below[known]]]
+    return [versus(errors, rivals=["a square root of the distance", "a gap that closes in proportion to the distance",
+                                   "the usual ratio in other fluids"],
                    unit="fluids", error="% off the gap", source=data["source"], locator=data["locator"], gives="stable_amplitude",
                    scope="1 to 10% below the critical temperature. The densities come from equations of state fitted to "
-                         "measurements. A power of one third instead of one half fits better, because fluctuations matter "
-                         "near the critical point and this lens leaves them out.")]
+                         "measurements. The development fluids set one exponent, 0.346, for the gap relative to its value at 5 %.")]
 
 
 def checks():

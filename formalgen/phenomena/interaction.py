@@ -165,22 +165,26 @@ def evidence():
             float(np.interp(d, *zip(*near))))] for d, e in other]
     series, cultures = {}, table("cultures")
     for row in cultures["rows"]:
-        squares = [0, 0]
+        squares = [0, 0, 0]
         for name, sign in (("prey", -1), ("predator", 1)):
             n, z, zz, y, yz, later, oo, ou, ov, uu, uv, vv = row[name]
             pull = (n * yz - z * y) / (n * zz - z * z)
-            models = ((y - pull * z) / n, pull) if pull * sign > 0 else (y / n, 0), (y / n, 0)
+            models = ((y - pull * z) / n, pull) if pull * sign > 0 else (y / n, 0), (y / n, 0), (0, 0)
             for i, (own, other) in enumerate(models):
                 squares[i] += (oo - 2 * own * ou - 2 * other * ov + own ** 2 * uu + 2 * own * other * uv + other ** 2 * vv) / later
-        series[row["culture"]] = [[sqrt(max(s, 0) / 2) / log(10) for s in squares]]
+        # Connected bottles exchange populations. Keep each network design together on one side of the split.
+        name = row["culture"]
+        if name.startswith("green_") and "_isolated_" not in name:
+            name = name.rsplit("_", 1)[0]
+        series.setdefault(name, []).append([sqrt(max(s, 0) / 2) / log(10) for s in squares])
     return [versus(errors, rivals=["an intake that grows in a straight line", "a straight line between the two nearest densities"],
                    unit="papers on feeding rates", error="% of mean intake off", source=data["source"], locator=data["locator"],
                    scope="The encounter term with handling, two numbers per experiment, between densities that were tried. Beyond the "
                          "highest density tried it was no better than a line."),
-            versus(series, rivals=["each population keeping its own rate"], unit="cultures of predator and prey",
+            versus(series, rivals=["each population keeping its own rate", "unchanged counts"], unit="culture series or networks",
                    error="orders of magnitude off the next count", source=cultures["source"], locator=cultures["locator"],
-                   scope="Both growth rates with the mass-action coupling, fitted on the first half of each culture. Counts are small, "
-                         "days apart, and bottles of one network exchange animals. Handling time did not help.")]
+                   scope="Rates and coupling from the first half of each series. Connected bottles of one design in the same year "
+                         "and medium count together. Isolated bottles and separate chemostats count individually.")]
 
 
 def checks():

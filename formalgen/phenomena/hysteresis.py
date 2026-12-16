@@ -81,17 +81,22 @@ def invariants():
 def evidence():
     """Shape memory alloys change on heating and change back on cooling. Half of each paper's alloys give the loop width."""
     errors, data = {}, table("hysteresis")
-    papers = {row["paper"]: [((a + b) / 2, (c + d) / 2) for a, b, c, d in row["alloys"]] for row in data["rows"]}
-    wide = {paper: mean(warm - cold for cold, warm in turns) for paper, turns in papers.items()}
+    papers = {row["paper"]: [((a + b) / 2, c, (c + d) / 2) for a, b, c, d in row["alloys"]] for row in data["rows"]}
+    wide = {paper: mean(warm - cold for cold, _, warm in turns) for paper, turns in papers.items()}
+    offsets = {paper: mean(start - cold for cold, start, _ in turns) for paper, turns in papers.items()}
     for paper, turns in papers.items():
         half = len(turns) // 2
-        width = mean(warm - cold for cold, warm in turns[:half])
-        errors[paper] = [[abs(warm - w - cold) for w in (width, 0, usual(wide, paper))] for cold, warm in turns[half:]]
-    return [versus(errors, rivals=["one switching point in both directions", "the usual loop width of other papers"], unit="papers",
+        width = mean(warm - cold for cold, _, warm in turns[:half])
+        own = mean(start - cold for cold, start, _ in turns[:half])
+        offset = .4 * own + .6 * usual(offsets, paper)
+        errors[paper] = [[abs(guess - cold) for guess in (start - offset, warm - width, warm, warm - usual(wide, paper))]
+                         for cold, start, warm in turns[half:]]
+    return [versus(errors, rivals=["the paper's mean width", "one switching point in both directions",
+                                   "the usual loop width of other papers"], unit="papers",
                    error="°C off",
                    source=data["source"], locator=data["locator"],
-                   scope="Where an alloy changes back on cooling, from where it changed on heating. The loop width is that of "
-                         "other alloys in the same paper.")]
+                   scope="Cooling midpoint from heating onset. The width includes half of the heating span. The remaining "
+                         "offset gives 40 % weight to the first half of the paper and 60 % to other development papers.")]
 
 
 def observations():

@@ -3,7 +3,7 @@
 A lens is great if nine in ten of its forecasts stay within a tighter range than those of every simpler guess, on sources
 it has not seen, and luck cannot explain the gap. A fixed hash of its name decides whether a source is held back, which
 is about half of them. Everything is chosen on the other half, the strongest guess included, and the half held back is
-judged once. The same range goes with each forecast.
+judged once. A forecast carries the range measured for its equation.
 """
 
 from functools import lru_cache
@@ -58,12 +58,13 @@ def usual(values, source, average=median):
     return average([value for name, value in values.items() if name != source and not held_back(name)])
 
 
-def versus(errors, *, rivals, unit, error, source, locator, scope, gives=None, times=None):
+def versus(errors, *, rivals, unit, error, source, locator, scope, gives=None, times=None, variants=None):
     """Hold a lens against simpler guesses.
 
     `errors` maps each independent source to its forecasts. Each forecast lists how far off the lens was and then every
     rival, in one unit. `gives` names the output that was compared, and `times` the factors, numbers or inputs, that turn
-    a miss into its unit. Without `times` a miss is a percentage of the value found.
+    a miss into its unit. Without `times` a miss is a percentage of the value found. When several versions of an
+    equation face each other, `variants` maps each measured column to the inputs that select it.
     """
     parts = {True: [], False: []}
     for name in errors:
@@ -71,6 +72,8 @@ def versus(errors, *, rivals, unit, error, source, locator, scope, gives=None, t
     single = all(len(cases) == 1 for cases in errors.values())
     study = dict(unit=unit, error=error, source=source, locator=locator, scope=scope, sources=len(errors),
                  cases=unit if single else "forecasts", gives=gives, times=times)
+    if variants:
+        study["variants"] = variants
     # Even a clean sweep of five could be luck, one time in sixteen.
     if len(errors) < MANY or not parts[False] or 2 ** (1 - len(parts[True])) >= LUCK:
         return study | dict(held_back=dict(sources=len(parts[True])), verdict="untested")
@@ -116,6 +119,9 @@ def _sentence(study):
     lens, rival = part["within"]["lens"], part["within"][study["rival"]]
     text = (f"{start} {study['rival']} on {part['sources']} {unit} it had not seen. In nine of ten {study['cases']} it was "
             f"at most {lens:.3g} {study['error']}, against {rival:.3g}.")
+    if study["verdict"] == "behind" and lens <= rival:
+        own, other = part["average"]
+        text += f" Its average miss was larger, {own:.3g} against {other:.3g}."
     tightest = min(part["within"], key=part["within"].get)
     if study["verdict"] == "level" and tightest not in ("lens", study["rival"]):
         text += f" With {tightest} it would be {part['within'][tightest]:.3g}."
@@ -129,6 +135,22 @@ def _grade(studies):
     return "behind" if "behind" in verdicts else "great" if verdicts == {"great"} else "level"
 
 
+def _ranges(studies):
+    for study in studies:
+        if not study["gives"] or study["verdict"] == "untested":
+            continue
+        result = study["held_back"]
+        for column, inputs in study.get("variants", {"lens": {}}).items():
+            within = result["within"][column]
+            # A miss as large as the value itself sets no upper end.
+            if study["times"] or within < 100:
+                span = dict(output=study["gives"], within=within, times=study["times"],
+                            on=f"{result['sources']} {study['unit']}")
+                if inputs:
+                    span["when"] = inputs
+                yield span
+
+
 def measure(name):
     """Compare a lens with its data again and keep the grade, what it rests on and the ranges for its forecasts."""
     from . import model
@@ -138,11 +160,7 @@ def measure(name):
     return dict(grade=_grade(studies),
                 lines=[f"{BASES[module.SPEC['basis']]}.",
                        *(map(_sentence, studies) if studies else [f"Not yet compared with measurements. {module.UNTESTED}"])],
-                ranges=[dict(output=study["gives"], within=study["held_back"]["within"]["lens"], times=study["times"],
-                             on=f"{study['held_back']['sources']} {study['unit']}")
-                        for study in studies if study["gives"] and study["verdict"] != "untested"
-                        # A miss as large as the value itself sets no upper end.
-                        and (study["times"] or study["held_back"]["within"]["lens"] < 100)])
+                ranges=list(_ranges(studies)))
 
 
 @lru_cache(maxsize=1)

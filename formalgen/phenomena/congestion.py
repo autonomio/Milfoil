@@ -111,27 +111,33 @@ def evidence():
         slope = (sum(a * b for a, b in zip(loads, times)) - n * x * y) / (sum(a * a for a in loads) - n * x * x)
         return lambda load: y + slope * (load - x)
 
-    def off(first, later):
-        forecasts = [*(fit(*zip(*first)) for fit in (_curve, line)), lambda load: min(first, key=lambda p: abs(p[0] - load))[1]]
-        return [[100 * abs(f(load) / seen - 1) for f in forecasts] for load, seen in later]
+    def off(first, later, keep):
+        curve, straight = (fit(*zip(*first)) for fit in (_curve, line))
+        errors = []
+        for load, seen in later:
+            near, previous = min(first, key=lambda p: abs(p[0] - load))
+            # Keep the repeatable part of the site's error at this load, not a reading from the test period.
+            raw = curve(load)
+            adjusted = raw + keep * (previous - curve(near))
+            errors.append([100 * abs(guess / seen - 1) for guess in (adjusted, raw, straight(load), previous)])
+        return errors
 
     roads, data = {}, table("motorways")
     for row in data["rows"]:
         levels = [(k + .5) / 10 * row["busiest_per_h"] for k in range(10)]
         parts = [[(load, v) for load, v in zip(levels, row[half]) if v is not None] for half in ("first", "later")]
-        roads.setdefault(row["road"], []).extend(off(*parts))
+        roads.setdefault(row["road"], []).extend(off(*parts, keep=.8))
     flights = table("airports")
-    airports = {row["airport"]: off(row["first"], row["later"]) for row in flights["rows"]}
-    rivals = ["a delay that grows in a straight line with the load", "the first two months over again"]
+    airports = {row["airport"]: off(row["first"], row["later"], keep=.6) for row in flights["rows"]}
+    rivals = ["the queue curve alone", "a delay that grows in a straight line with the load", "the first two months over again"]
     return [versus(roads, rivals=rivals, unit="English roads", error="% off the time per mile",
                    source=data["source"], locator=data["locator"],
-                   scope="Free time, scale and capacity fitted per site on the first two months, up to four sites per road. The "
-                         "curve is the lens's, its scale is not."),
+                   scope="Fit free time, scale and capacity on the first two months. Keep 80 % of the site's deviation from the "
+                         "curve at the nearest load, a share chosen on development roads."),
             versus(airports, rivals=rivals, unit="U.S. airports", error="% off the time from gate to take-off",
                    source=flights["source"], locator=flights["locator"],
-                   scope="The same three numbers per airport from January and February, judged on March and April. Monthly delays "
-                         "at European airports and weekly waits on shared computers, also tried, stayed as close to a straight "
-                         "line.")]
+                   scope="January and February forecast March and April. Keep 60 % of the local deviation from the curve, "
+                         "chosen on development airports. The scale of the wait is fitted separately at each airport.")]
 
 
 def checks():

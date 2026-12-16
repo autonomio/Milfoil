@@ -1,9 +1,9 @@
 """Complements and substitutes."""
 
-from math import exp, expm1, log, log1p
+from math import exp, expm1, log, log1p, sqrt
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, usual, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -108,24 +108,31 @@ def _both(row, r):
 
 
 def evidence():
-    """Meadows given neither nutrient, one, the other or both. Sites not held back choose r from −1, −0.5, 0 and 0.5."""
+    """Estimate each nutrient's effect from the site and the other development sites in equal parts on a log scale."""
     data = table("grasslands")
 
     def off(row, guess):
         return 100 * abs(guess / row["both"] - 1)
 
-    def open_error(r):
-        return sum(off(row, _both(row, r)) for row in data["rows"] if not held_back(row["site"]))
-    r = min((-1, -.5, 0, .5), key=open_error)
+    r = .5
+    gains = {key: {row["site"]: row[key] / row["neither"] for row in data["rows"]} for key in ("nitrogen", "phosphorus")}
+
+    def pooled(row):
+        site = row["site"]
+        estimates = {k: row["neither"] * sqrt(g[site] * usual(g, site)) for k, g in gains.items()}
+        return _both(row | estimates, r)
+
     added = {row["site"]: row["nitrogen"] + row["phosphorus"] - row["neither"] for row in data["rows"]}
     extra = {row["site"]: row["both"] / added[row["site"]] for row in data["rows"]}
     errors = {row["site"]: [[off(row, guess) for guess in (
-        _both(row, r), added[row["site"]], row["nitrogen"] * row["phosphorus"] / row["neither"], max(row["nitrogen"], row["phosphorus"]),
+        pooled(row), _both(row, r), added[row["site"]], row["nitrogen"] * row["phosphorus"] / row["neither"],
+        max(row["nitrogen"], row["phosphorus"]),
         added[row["site"]] * usual(extra, row["site"]))]] for row in data["rows"]}
-    return [versus(errors, rivals=["gains that simply add up", "gains that multiply", "the better of the two alone",
+    return [versus(errors, rivals=["the site's own gains alone", "gains that simply add up", "gains that multiply", "the better of the two alone",
                                    "the usual extra elsewhere"], unit="grasslands", error="% off the growth with both",
                    source=data["source"], locator=data["locator"], gives="output",
-                   scope=f"Growth with nitrogen and phosphorus together from growth with each alone, with r = {r:g} chosen on the sites not held back.")]
+                   scope="Growth with both nutrients from each alone. With r = 0.5, estimate each growth ratio by the geometric "
+                         "mean of the local value and the median on other development sites.")]
 
 
 def checks():
