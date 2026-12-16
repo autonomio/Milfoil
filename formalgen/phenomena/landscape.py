@@ -1,6 +1,7 @@
 """Search on a rugged landscape."""
 
-from math import comb, exp, pi, sqrt
+from functools import lru_cache
+from math import comb, exp, isfinite, pi, sqrt
 from statistics import fmean, mean
 
 from . import compare, finite_inputs
@@ -22,6 +23,12 @@ SPEC = {
     "domain": "Whole number of traits from 1 to 60, slope in [0,50]. Every trait matters alike and the random parts are independent.",
     "example": {"traits": 10, "slope": 1},
     "transfers": [{
+        "target": "Counting local peaks from a summary",
+        "mapping": "With three to seven binary options, summarize ranks by single and pair effects and the remaining spread. "
+                   "Use peaks_from_effects to estimate the count on that same table.",
+        "limit": "The advantage over independent noise is confined to three free options. The comparison does not "
+                 "calibrate the one-slope equation or locate a best design.",
+    }, {
         "target": "Tuning a product one change at a time",
         "mapping": "Traits are options that can be on or off. Slope compares what options bring on average with what their combinations do.",
         "limit": "Needs options of two states and a measure without noise. Bigger jumps escape peaks that single changes do not.",
@@ -30,6 +37,8 @@ SPEC = {
         "https://doi.org/10.1534/genetics.114.167668",
         "https://doi.org/10.1016/S0022-5193(87)80029-2",
         "https://en.wikipedia.org/wiki/Fitness_landscape",
+        "https://arxiv.org/abs/2110.01515",
+        "https://www.cs.cmu.edu/~odonnell/papers/Analysis-of-Boolean-Functions-by-Ryan-ODonnell.pdf#page=25",
     ],
 }
 
@@ -110,27 +119,133 @@ def _peaks(values, n):
     return max(1, sum(all(v > values[k ^ 1 << i] for i in range(n)) for k, v in enumerate(values)))
 
 
+def _faces(values, n):
+    """Leave at least three switches free. Fix all other switches each possible way."""
+    from itertools import combinations
+
+    for size in range(n, 2, -1):
+        for free in combinations(range(n), size):
+            offsets = [0]
+            for i in free:
+                offsets += [k + (1 << i) for k in offsets]
+            for fixed in range(1 << n):
+                if not fixed & offsets[-1]:
+                    yield [values[fixed + k] for k in offsets], size
+
+
+@lru_cache(maxsize=5)
+def _cube(n):
+    """Walsh columns for single and paired effects, and the n neighbors of each design."""
+    import numpy as np
+
+    index = np.arange(1 << n)
+    bits = 1 << np.arange(n)
+    singles = 1 - 2 * ((index[:, None] & bits) > 0).astype(int)
+    pairs = [singles[:, i] * singles[:, j] for i in range(n) for j in range(i)]
+    return np.column_stack([singles, *pairs]), index[:, None] ^ bits
+
+
+def _expected_count(levels, neighbors, scale):
+    """Sum the probabilities of beating all neighbors with independent Gumbel noise."""
+    import numpy as np
+
+    gaps = levels[neighbors] - levels[:, None]
+    if not scale:
+        return max(1, int((gaps < 0).all(axis=1).sum()))
+    # Above 700 the probability of winning is already negligible.
+    with np.errstate(over="ignore"):
+        return float((1 / (1 + np.exp(np.minimum(700, gaps / scale)).sum(axis=1))).sum())
+
+
+def peaks_from_effects(singles, pairs, residual_rms):
+    """Estimate the count from Walsh coefficients for 3–7 binary switches.
+
+    Each coefficient is the mean of the score times a sign (+1 or −1 for a switch, the product for a pair).
+    Pairs follow the lower triangle row by row. The remaining spread is the root mean square after removing
+    the constant and these terms. Use midranks as scores for the measured application.
+    """
+    import numpy as np
+
+    n = len(singles)
+    if not 3 <= n <= 7 or len(pairs) != n * (n - 1) // 2 or not isfinite(residual_rms) or residual_rms < 0:
+        raise ValueError("Supply 3–7 single effects, every pair effect and a nonnegative residual spread.")
+    effects = np.asarray([*singles, *pairs], float)
+    if effects.ndim != 1 or not np.isfinite(effects).all():
+        raise ValueError("Each effect must be a finite number.")
+    # A common power-of-two rescaling leaves comparisons unchanged and prevents overflow in sums.
+    largest = max(abs(effects).max(), residual_rms)
+    if largest:
+        _, exponent = np.frexp(largest)
+        effects = np.ldexp(effects, -exponent)
+        residual_rms = np.ldexp(float(residual_rms), -exponent)
+    columns, neighbors = _cube(n)
+    levels = columns @ effects
+    if n == 3:
+        # Only the three-way interaction remains. Its magnitude is the residual RMS.
+        # Both signs respect the same summaries. Give them equal weight.
+        parity = columns[:, :n].prod(axis=1)
+        return fmean(_expected_count(levels + sign * residual_rms * parity, neighbors, 0) for sign in (-1, 1))
+    return _expected_count(levels, neighbors, residual_rms * sqrt(6) / pi)
+
+
+def _counts(values, n):
+    """Compare the summary with dropping pairs, omitting noise and treating the remainder as independent."""
+    import numpy as np
+
+    columns, neighbors = _cube(n)
+    centered = np.asarray(values) - fmean(values)
+    effects = centered @ columns / len(values)
+    singles = columns[:, :n] @ effects[:n]
+    pairs = columns @ effects
+    rms = sqrt(fmean((centered - pairs) ** 2))
+    estimate = peaks_from_effects(effects[:n], effects[n:], rms)
+    independent = _expected_count(pairs, neighbors, rms * sqrt(6) / pi)
+    single_scale = sqrt(sum((centered - singles) ** 2) / (len(values) - n - 1)) * sqrt(6) / pi
+    return (estimate, independent, _expected_count(pairs, neighbors, 0),
+            _expected_count(singles, neighbors, single_scale), _expected_count(singles, neighbors, single_scale / 2))
+
+
 def evidence():
-    """Every combination of a few mutations was measured. Effects of single traits forecast the number of peaks."""
+    """Estimate aggregate peak counts from a summary of the same designs. Each paper counts once."""
+    from bisect import bisect_left, bisect_right
     from math import log, log2
 
-    data, papers = table("landscapes"), {}
+    data = table("landscapes")
+    whole, by_size, cases = {}, {}, {}
     for row in data["rows"]:
-        values, n = row["values"], row["traits"]
-        found = _peaks(values, n)
-        logs = [log(v) for v in values] if min(values) > 0 else values
-        guesses = (*(predict(n, slope)["peaks"] for slope in (_slope(values, n), _slope(logs, n), 0)), 1)
-        papers.setdefault(row["paper"], []).append([log2(peaks) for peaks in (found, *guesses)])
-    average = {paper: mean(case[0] for case in cases) for paper, cases in papers.items()}
-
-    def off(form):
-        return {paper: [[abs(guess - found) for guess in ((raw, logs)[form], one, chance, usual(average, paper))]
-                        for found, raw, logs, chance, one in cases] for paper, cases in papers.items()}
-    form = min((0, 1), key=lambda i: sum(mean(case[0] for case in cases) for paper, cases in off(i).items() if not held_back(paper)))
-    return [versus(off(form), rivals=["a single peak everywhere", "peaks by chance alone", "the usual number of peaks elsewhere"],
+        paper = row["paper"]
+        for values, n in _faces(row["values"], row["traits"]):
+            observed = log2(_peaks(values, n))
+            if n == row["traits"]:
+                whole.setdefault(paper, []).append(observed)
+            by_size.setdefault(n, {}).setdefault(paper, []).append(observed)
+            ordered = sorted(values)
+            ranks = [(bisect_left(ordered, v) + bisect_right(ordered, v)) / 2 for v in values]
+            logs = [log(v) for v in values] if min(values) > 0 else values
+            single = [predict(n, _slope(series, n))["peaks"] for series in (values, logs, ranks)]
+            estimate, independent, direct, *unequal = _counts(ranks, n)
+            raw, _, raw_direct, *raw_unequal = _counts(values, n)
+            guesses = (estimate, *single, 1, predict(n, 0)["peaks"], independent, direct, *unequal, raw, raw_direct, *raw_unequal)
+            cases.setdefault(paper, []).append((n, observed, list(map(log2, guesses))))
+    average = {paper: mean(values) for paper, values in whole.items()}
+    sizes = {n: {paper: mean(values) for paper, values in groups.items()} for n, groups in by_size.items()}
+    errors = {}
+    for paper, results in cases.items():
+        typical = usual(average, paper)
+        size = {n: usual(group, paper) if any(k != paper and not held_back(k) for k in group) else typical
+                for n, group in sizes.items()}
+        errors[paper] = [[abs(guess - seen) for guess in (*guesses, typical, size[n])] for n, seen, guesses in results]
+    return [versus(errors, rivals=["one slope on the published scale", "one slope on the log scale", "one slope on ranks",
+                                   "a single peak everywhere", "peaks by chance alone", "pair effects with independent noise at every size",
+                                   "rank pairs without noise", "unequal single effects on ranks", "unequal rank effects with half the noise",
+                                   "pairs on the published scale", "pairs without noise on the published scale",
+                                   "unequal single effects on the published scale", "unequal published effects with half the noise",
+                                   "the usual number of peaks elsewhere", "the usual count with this many free switches"],
                    unit="papers", error="doublings off the number of peaks", source=data["source"], locator=data["locator"],
-                   scope="Complete landscapes of three to seven mutations, "
-                         f"{('values as published', 'logarithms where all are positive')[form]}, chosen on the papers not held back.")]
+                   scope="All complete tables with three to seven switches and every restriction leaving at least three free. "
+                         "Estimate counts from single and paired rank effects and total spread on those same designs. The gain "
+                         "over independent noise comes from three free switches only. The full tables alone are inconclusive. "
+                         "This comparison cannot predict the count on unmeasured designs or calibrate the one-slope equation.")]
 
 
 def checks():

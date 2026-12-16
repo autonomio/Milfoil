@@ -377,6 +377,46 @@ class LensTests(TestCase):
         self.assertEqual(flights["sources"], len(airports))
         self.assertEqual(flights["held_back"]["sources"], sum(map(evidence.held_back, airports)))
 
+    def test_equal_effects_reproduce_the_one_slope_peak_count(self):
+        landscape = model("landscape")
+        from math import pi, sqrt
+
+        for n in range(4, 8):
+            for slope in (0, .5, 1, 5):
+                count = landscape.peaks_from_effects([slope / 2] * n, [0] * (n * (n - 1) // 2), pi / sqrt(6))
+                self.assertAlmostEqual(count, landscape.predict(n, slope)["peaks"])
+        self.assertAlmostEqual(landscape.peaks_from_effects([1e308] * 4, [0] * 6, 1e308),
+                               landscape.peaks_from_effects([1] * 4, [0] * 6, 1))
+        for bad in (([1, 1], [1], 0), ([0] * 8, [0] * 28, 1), ([0] * 3, [], 0),
+                    ([0] * 3, [0] * 3, -1), ([float("nan")] * 3, [0] * 3, 1)):
+            with self.assertRaises(ValueError):
+                landscape.peaks_from_effects(*bad)
+
+    def test_three_switches_use_both_unobserved_signs(self):
+        landscape = model("landscape")
+        # A three-way term changes sign under a single flip. Reversing it preserves all lower-order effects.
+        singles, pairs = [1, 2, 1], [1, 1, 0]
+        counts = []
+        for sign in (-1, 1):
+            values = [a + 2 * b + c + a * b + a * c + sign * 2 * a * b * c
+                      for c in (1, -1) for b in (1, -1) for a in (1, -1)]
+            counts.append(landscape._peaks(values, 3))
+            self.assertEqual(landscape._counts(values, 3)[0], landscape.peaks_from_effects(singles, pairs, 2))
+        self.assertNotEqual(*counts)
+        self.assertEqual(landscape.peaks_from_effects(singles, pairs, 2), sum(counts) / 2)
+
+    def test_subtables_keep_original_designs_and_paper_split(self):
+        landscape = model("landscape")
+        original = list(range(16))
+        tables = list(landscape._faces(original, 4))
+        self.assertEqual(tables[0], (original, 4))
+        self.assertEqual(len({tuple(v) for v, n in tables if n == 3}), 8)
+        with patch.object(landscape, "versus", lambda errors, **kwargs: errors):
+            cases, = landscape.evidence()
+        self.assertEqual(len(cases), 24)
+        self.assertEqual(sum(map(evidence.held_back, cases)), 12)
+        self.assertEqual(sum(map(len, cases.values())), 6062)
+
     def test_the_range_holds_nine_in_ten_and_counts_each_source_the_same(self):
         held = [n for n in (f"source {i}" for i in range(200)) if evidence.held_back(n)][:20]
         rest = [n for n in (f"source {i}" for i in range(200)) if not evidence.held_back(n)][:20]
