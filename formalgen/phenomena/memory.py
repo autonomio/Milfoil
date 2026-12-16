@@ -1,7 +1,6 @@
 """Fading memory and persistence."""
 
 from math import exp, log
-from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -118,11 +117,12 @@ def evidence():
     """Forgetting curves. The time scales come from all delays but the last, which is then forecast."""
     errors, data = {}, table("memory")
     for row in data["rows"]:
-        off = [[100 * abs(_forecast(times[:-1], shares[:-1], times[-1], two) - shares[-1]) for two in (True, False)]
-               for times, shares in row["curves"]]
-        errors[row["paper"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="one trace with a single time scale", unit="papers", error="points of what was learned off",
-                   source=data["source"], locator=data["locator"],
+        errors[row["paper"]] = [
+            [100 * abs(guess - shares[-1]) for guess in (
+                *(_forecast(times[:-1], shares[:-1], times[-1], two) for two in (True, False)), shares[-2])]
+            for times, shares in row["curves"]]
+    return [versus(errors, rivals=["one trace with a single time scale", "the share at the delay before"], unit="memory studies",
+                   error="points off the share remembered", source=data["source"], locator=data["locator"], gives="residual", times=(.01,),
                    scope="The last delay of each curve from the earlier ones, with the share at the start left free. This is the "
                          "transfer to human memory, not the material.")]
 

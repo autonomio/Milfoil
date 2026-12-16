@@ -1,9 +1,10 @@
 """Network formation and rewiring."""
 
 from math import sqrt
+from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -130,13 +131,19 @@ def invariants():
 def evidence():
     """Growing networks with dated links. Where do new links land, by the degree their target already has?"""
     errors, data = {}, table("attachment")
+    split = {row["network"]: {(low, high): hits / sum(c[2] for c in row["classes"]) for low, high, hits, _ in row["classes"]}
+             for row in data["rows"]}
     for row in data["rows"]:
-        seen = [hits for *_, hits, _ in row["classes"]]
+        network = row["network"]
+        seen = list(split[network].values())
         guesses = ([waiting * _weight(sqrt(low * high), 0) for low, high, _, waiting in row["classes"]],
-                   [waiting for *_, waiting in row["classes"]])
+                   [waiting for *_, waiting in row["classes"]],
+                   [usual({other: shares.get(degrees, 0) for other, shares in split.items()}, network, mean)
+                    for degrees in split[network]])
         # Half the summed difference between two sets of shares is the share that landed elsewhere.
-        errors[row["network"]] = [50 * sum(abs(g / sum(guess) - s / sum(seen)) for g, s in zip(guess, seen)) for guess in guesses]
-    return [versus(errors, rival="every node being equally likely", unit="growing networks", error="% of new links misplaced",
+        errors[network] = [[50 * sum(abs(g / sum(guess) - s) for g, s in zip(guess, seen)) for guess in guesses]]
+    return [versus(errors, rivals=["every node being equally likely", "the usual split over degrees elsewhere"],
+                   unit="growing networks", error="% of new links off",
                    source=data["source"], locator=data["locator"],
                    scope="Links to nodes that already have some, with weight in proportion to degree and nothing fitted. A third "
                          "of the networks are Wikipedia talk pages. Popular nodes may also be better nodes, which this cannot "

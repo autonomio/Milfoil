@@ -3,7 +3,7 @@
 from math import atan2, cos, hypot, isfinite, sin, sqrt, tau
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 STUDY = "https://arxiv.org/pdf/1908.01891#page=6"
@@ -91,15 +91,18 @@ MASSES = dict(H=1.00782503, D=2.01410178, Li=7.0160034, C=12, N=14.003074, O=15.
 def evidence():
     """The same bond with hydrogen and with deuterium. Its stiffness from the light atom forecasts the heavy one."""
     errors, data = {}, table("oscillation")
+    ratio = {row["molecule"]: row["deuterium_per_cm"] / row["hydrogen_per_cm"] for row in data["rows"]}
     for row in data["rows"]:
         light, heavy = row["hydrogen_per_cm"], row["deuterium_per_cm"]
         ends = [[MASSES[a], MASSES[a if row["other_atom"] == "H" else row["other_atom"]]] for a in ("H", "D")]
         masses = [a * b / (a + b) for a, b in ends]
         # k follows from the light bond in any unit, so frequencies can stay in wavenumbers.
         lens = predict(masses[1], 1, masses[0] * light ** 2, 1, 0)["speed_peak_rad_s"]
-        errors[row["molecule"]] = [100 * abs(f / heavy - 1) for f in (lens, light * masses[0] / masses[1])]
-    return [versus(errors, rival="a frequency inversely proportional to the moving mass", unit="molecules",
-                   error="% off the deuterium frequency", source=data["source"], locator=data["locator"],
+        guesses = lens, light * masses[0] / masses[1], light * usual(ratio, row["molecule"])
+        errors[row["molecule"]] = [[100 * abs(f / heavy - 1) for f in guesses]]
+    return [versus(errors, rivals=["a frequency inversely proportional to the moving mass", "the usual ratio of other molecules"],
+                   unit="molecules", error="% off the deuterium frequency", source=data["source"], locator=data["locator"],
+                   gives="speed_peak_rad_s",
                    scope="Only the natural frequency and its mass dependence, with nothing fitted. Molecules larger than two "
                          "atoms are treated as one bond.")]
 

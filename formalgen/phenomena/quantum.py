@@ -4,7 +4,7 @@ from math import cos, pi, sin, sqrt, tau
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -84,9 +84,12 @@ def evidence():
     """One property looked at three times. If it had a value all along, the sum of agreements could not pass one."""
     data, found = table("quantum"), {}
     for row in data["rows"]:
-        found.setdefault(row["source"], []).append([abs(sum_ - row["largest_sum"]) for sum_ in (_three_looks(pi / 3), 1)])
-    errors = {source: [mean(e) for e in zip(*cases)] for source, cases in found.items()}
-    return [versus(errors, rival="a property that has a value all along", unit="experiments", error="off the measured sum",
+        found.setdefault(row["source"], []).append(row["largest_sum"])
+    average = {source: mean(sums) for source, sums in found.items()}
+    errors = {source: [[abs(guess - seen) for guess in (_three_looks(pi / 3), 1, usual(average, source, mean))] for seen in sums]
+              for source, sums in found.items()}
+    return [versus(errors, rivals=["a property that has a value all along", "the usual sum elsewhere"], unit="experiments",
+                   error="off the measured sum",
                    source=data["source"], locator=data["locator"],
                    scope="Photons, neutrons, atoms, nuclear spins and circuits at the setting with the largest excess, assuming "
                          "full contrast. Experiments are published because they pass one, so this shows that it happens, not "

@@ -4,7 +4,7 @@ from fractions import Fraction
 from statistics import linear_regression, mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -125,19 +125,24 @@ def invariants():
 
 def evidence():
     """Household budgets. The three poorer fifths give the need for food and its share of the rest, and forecast the two richer."""
-    errors, data = {}, table("budgets")
+    errors, data, surveys = {}, table("budgets"), {}
     for row in data["rows"]:
-        spending = row["spending"]
-        food = [amount * share / 1000 for amount, share in zip(spending, row["food_per_mille"])]
-        usual = mean(food[:3])
-        share = min(max(linear_regression(spending[:3], food[:3]).slope, 1e-9), 1 - 1e-9)
-        need = max(0, (usual - share * mean(spending[:3])) / (1 - share))
-        errors.setdefault(row["country"], []).extend(
-            [100 * abs(guess / eaten - 1) for guess in (predict(budget, share, 1 - share, budget, need)["amount_a"], usual)]
-            for budget, eaten in zip(spending[3:], food[3:]))
-    return [versus({country: [mean(e) for e in zip(*cases)] for country, cases in errors.items()},
-                   rival="the same amount of food whatever the budget", unit="countries", error="% off the spending on food",
-                   source=data["source"], locator=data["locator"],
+        food = [amount * share / 1000 for amount, share in zip(row["spending"], row["food_per_mille"])]
+        surveys.setdefault(row["country"], []).append((row["spending"], food))
+    more = [{country: mean(food[fifth] / food[2] for _, food in each) for country, each in surveys.items()} for fifth in (3, 4)]
+    for country, each in surveys.items():
+        errors[country] = []
+        for spending, food in each:
+            same = mean(food[:3])
+            share = min(max(linear_regression(spending[:3], food[:3]).slope, 1e-9), 1 - 1e-9)
+            need = max(0, (same - share * mean(spending[:3])) / (1 - share))
+            for i, (budget, eaten) in enumerate(zip(spending[3:], food[3:])):
+                errors[country].append([100 * abs(guess / eaten - 1) for guess in (
+                    predict(budget, share, 1 - share, budget, need)["amount_a"], same, food[2] + (i + 1) * (food[2] - food[1]),
+                    food[2] * usual(more[i], country))])
+    return [versus(errors, rivals=["the same amount of food whatever the budget", "the same step up from fifth to fifth",
+                                   "the usual ratio to the middle fifth elsewhere"], unit="countries' household budgets",
+                   error="% off the spending on food", source=data["source"], locator=data["locator"], gives="amount_a",
                    scope="Averages of income fifths in surveys from 1988 to 2020. Tests the need and the fixed share of the rest. Nothing "
                          "here tests the cap or the curvature.")]
 

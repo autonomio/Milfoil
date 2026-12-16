@@ -4,7 +4,7 @@ from math import isfinite
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -117,14 +117,16 @@ def invariants():
 
 def evidence():
     """Laboratory games. If every degree of trust is equally common, the share that cooperates is one minus the trust needed."""
-    errors, data = {}, table("strategy")
+    found, data = {}, table("strategy")
     for row in data["rows"]:
         needed = predict(1 + row["gain"], 1, 0, -row["loss"], row["discount"])["needed_trust"]
-        usual = mean(r["cooperate"] for r in data["rows"] if not held_back(r["study"]) and r["study"] != row["study"])
-        errors.setdefault(row["study"], []).append([100 * abs(guess - row["cooperate"]) for guess in (1 - needed, usual)])
-    return [versus({study: [mean(e) for e in zip(*pairs)] for study, pairs in errors.items()},
-                   rival="one usual rate of cooperation for every game", unit="laboratory studies",
+        found.setdefault(row["study"], []).append((1 - needed, row["cooperate"]))
+    average = {study: mean(seen for _, seen in games) for study, games in found.items()}
+    errors = {study: [[100 * abs(guess - seen) for guess in (lens, usual(average, study))] for lens, seen in games]
+              for study, games in found.items()}
+    return [versus(errors, rivals=["the usual share that cooperates elsewhere"], unit="cooperation experiments",
                    error="points off the share that cooperates", source=data["source"], locator=data["locator"],
+                   gives="needed_trust", times=(.01,),
                    scope="First rounds, after people have played several games. Tests what payoffs and the chance of meeting again do "
                          "to trust. Nothing here varies how well defections are noticed.")]
 

@@ -69,24 +69,87 @@ class LensTests(TestCase):
                 self.assertTrue(record["rows"] and record["locator"] and record["licence"] and record["retrieved"])
                 self.assertRegex(record["source"], r"^https?://\S+$")
 
-    def test_verdict_needs_many_sources_and_a_clear_gap(self):
-        names = [f"source {i}" for i in range(40)]
-        lens = dict(rival="a guess", unit="sources", error="off", source="", locator="", scope="")
-        for other, verdict in ((2, "better"), (.5, "worse")):
-            judged = evidence.versus({n: (1, other) for n in names}, **lens)
-            self.assertEqual((judged["verdict"], judged["agree"]), (verdict, 1))
-        split = evidence.versus({n: (1, 2 * (i % 2)) for i, n in enumerate(names)}, **lens)
-        self.assertEqual(split["verdict"], "unclear")
-        self.assertEqual(split["held_back"]["sources"] + split["chosen_on"]["sources"], 40)
-        self.assertEqual(evidence.versus({n: (1, 2) for n in names[:9]}, **lens)["verdict"], "too few")
+    def judge(self, errors, rivals=("a guess", "another guess")):
+        return evidence.versus(errors, rivals=list(rivals), unit="sources", error="off", source="", locator="", scope="")
 
-    def test_a_verdict_that_hangs_on_the_split_says_so(self):
-        # A single outlier decides. It clouds the gap in whichever half it lands.
+    def test_great_means_clear_and_tighter_than_every_guess(self):
         names = [f"source {i}" for i in range(40)]
-        lens = dict(rival="a guess", unit="sources", error="off", source="", locator="", scope="")
-        judged = evidence.versus({n: (20 if n == names[0] else 1, 1.5) for n in names}, **lens)
-        self.assertLess(judged["agree"], 2 / 3)
-        self.assertIn("A close call", evidence._sentence(judged))
+        held = [n for n in names if evidence.held_back(n)]
+        great = self.judge({n: [[1, 2, 3]] for n in names})
+        self.assertEqual((great["verdict"], great["rival"]), ("great", "a guess"))
+        self.assertEqual(great["held_back"]["within"], {"lens": 1, "a guess": 2, "another guess": 3})
+        self.assertEqual(self.judge({n: [[1, .5, 3]] for n in names})["verdict"], "behind")
+        # Half the sources favor each side, so luck explains the gap.
+        self.assertEqual(self.judge({n: [[1, 2 * (held.index(n) % 2) if n in held else 2, 3]] for n in names})["verdict"], "level")
+        # Closer on average, but three in ten misses are larger than any the steady guess makes.
+        wild = self.judge({n: [[3 if i % 10 < 3 else 0, 2.5, 4]] for i, n in enumerate(sorted(names, key=lambda n: n not in held))})
+        self.assertLess(wild["held_back"]["luck"], evidence.LUCK)
+        self.assertLess(*wild["held_back"]["average"])
+        self.assertEqual(wild["verdict"], "level")
+
+    def test_the_strongest_guess_is_named_without_the_sources_held_back(self):
+        names = [f"source {i}" for i in range(40)]
+        judged = self.judge({n: [[1, 9, 2] if evidence.held_back(n) else [1, 2, 9]] for n in names})
+        self.assertEqual(judged["rival"], "a guess")
+        self.assertEqual(judged["tried"], {"lens": 1, "a guess": 2, "another guess": 9})
+
+    def test_too_few_sources_settle_nothing(self):
+        names = [f"source {i}" for i in range(200)]
+        held, seen = ([n for n in names if evidence.held_back(n) is side] for side in (True, False))
+        for some, verdict in ((held[:6] + seen[:4], "great"), (held[:6] + seen[:3], "untested"), (held[:5] + seen[:40], "untested")):
+            judged = self.judge({n: [[1, 2, 3]] for n in some})
+            self.assertEqual((judged["verdict"], judged["held_back"]["sources"]), (verdict, len(set(some) & set(held))))
+
+    def test_the_range_holds_nine_in_ten_and_counts_each_source_the_same(self):
+        held = [n for n in (f"source {i}" for i in range(200)) if evidence.held_back(n)][:20]
+        rest = [n for n in (f"source {i}" for i in range(200)) if not evidence.held_back(n)][:20]
+        errors = {n: [[1 + i, 50, 60]] for i, n in enumerate(held)} | {n: [[1, 50, 60]] for n in rest}
+        self.assertEqual(self.judge(errors)["held_back"]["within"]["lens"], 18)
+        # A thousand more forecasts of the worst source are still one source.
+        self.assertEqual(self.judge(errors | {held[-1]: [[20, 50, 60]] * 1000})["held_back"]["within"]["lens"], 18)
+
+    def test_a_grade_is_no_better_than_its_worst_comparison(self):
+        for verdicts, grade in ((("great", "great"), "great"), (("great", "level"), "level"), (("great", "behind"), "behind"),
+                                (("great", "untested"), "great"), (("untested",), "untested"), ((), "untested")):
+            self.assertEqual(evidence._grade([dict(verdict=v) for v in verdicts]), grade)
+
+
+class RangeTests(TestCase):
+    def test_a_forecast_lies_in_its_range_and_the_ends_miss_by_as_much_as_measured(self):
+        for name in MODELS:
+            inputs = phenomena.complete(name, model(name).SPEC["example"])
+            outputs = predict(name, inputs)
+            ranges = standing(name)["ranges"]
+            for output in {known["output"] for known in ranges}:
+                widest = []
+                for known in (k for k in ranges if k["output"] == output):
+                    if known["times"] is None:
+                        widest.append(lambda end, f=outputs[output], q=known["within"]: isclose(100 * abs(f - end), q * abs(end)))
+                    else:
+                        factors = [inputs[k] if isinstance(k, str) else k for k in known["times"]]
+                        reach = known["within"] * factors[0] * (factors[1] if factors[1:] else 1) * (factors[2] if factors[2:] else 1)
+                        top = 1 if known["times"] == [.01] else float("inf")
+                        widest.append(lambda end, f=outputs[output], r=reach, t=top: end in (0, t) or isclose(abs(f - end), r))
+                span = phenomena.give_or_take(name, inputs, output, outputs[output])
+                with self.subTest(name=name, output=output):
+                    self.assertLessEqual(span["low"], outputs[output])
+                    self.assertGreaterEqual(span["high"], outputs[output])
+                    self.assertTrue(any(holds(span["low"]) and holds(span["high"]) for holds in widest), span)
+                    self.assertIn(span["on"], {known["on"] for known in ranges})
+
+    def test_of_two_ranges_the_wider_counts(self):
+        near, far = (dict(output="price", within=w, times=None, on=f"{w} markets") for w in (10, 25))
+        with patch.object(phenomena, "standing", lambda name: dict(ranges=[near, far])):
+            self.assertEqual(phenomena.give_or_take("market", {}, "price", 10), dict(low=8, high=10 / .75, on="25 markets"))
+            self.assertEqual(phenomena.give_or_take("market", {}, "price", -10), dict(low=-10 / .75, high=-8, on="25 markets"))
+            self.assertIsNone(phenomena.give_or_take("market", {}, "quantity", 10))
+
+    def test_the_report_gives_the_range_beside_the_forecast(self):
+        prediction = phenomena.report("balance", dict(initial=10, inflow=1, outflow=0, duration=100, capacity=200))["prediction"]
+        within = standing("balance")["ranges"][0]["within"]
+        self.assertEqual(prediction["outputs"]["volume"], 110)
+        self.assertEqual(prediction["give_or_take"], {"volume": dict(low=110 - within, high=110 + within, on="12 countries' oil stocks")})
+        self.assertEqual(phenomena.report("heat")["prediction"]["give_or_take"], {})
 
 
 class NeutralTests(TestCase):

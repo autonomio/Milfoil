@@ -4,7 +4,7 @@ from math import exp, log
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 ONS = ("https://www.ons.gov.uk/peoplepopulationandcommunity/householdcharacteristics/"
@@ -102,30 +102,37 @@ def evidence():
         slope = sum((a - middle) * (b - height) for a, b in zip(x, y)) / sum((a - middle) ** 2 for a in x)
         return slope, height - slope * middle
 
-    def off(points):
-        half = next((i for i, (_, share) in enumerate(points) if share >= 50), 0)
-        early = [p for p in points[:half + 1] if p[1] >= 5]
-        later = points[half + 1:]
-        if not half or len(early) < 3 or len(later) < 3:
-            return None
-        years, shares = [y for y, _ in early], [min(s, 99.9) for _, s in early]
-        rate, level = trend(years, [log(s / (100 - s)) for s in shares])
-        slope, base = trend(years, shares)
-        start = 100 / (1 + exp(-(level + rate * years[-1])))
-        curve = [predict(start, 100, max(rate, 0), y - years[-1])["population"] for y, _ in later]
-        line = [min(100, max(0, base + slope * y)) for y, _ in later]
-        return [mean(abs(f - s) for f, (_, s) in zip(guess, later)) for guess in (curve, line)]
+    def off(series):
+        parts, errors = {}, {}
+        for name, points in series.items():
+            half = next((i for i, (_, share) in enumerate(points) if share >= 50), 0)
+            early, later = [p for p in points[:half + 1] if p[1] >= 5], points[half + 1:]
+            if half and len(early) >= 3 and len(later) >= 3:
+                parts[name] = early, [(year - early[-1][0], share) for year, share in later]
+        for name, (early, later) in parts.items():
+            years, shares = [y - early[-1][0] for y, _ in early], [min(s, 99.9) for _, s in early]
+            rate, level = trend(years, [log(s / (100 - s)) for s in shares])
+            slope, base = trend(years, shares)
+            start, errors[name] = 100 / (1 + exp(-level)), []
+            for ahead, found in later:
+                elsewhere = {other: min(path, key=lambda p: abs(p[0] - ahead))[1] for other, (_, path) in parts.items()}
+                errors[name].append([abs(guess - found) for guess in (
+                    predict(start, 100, max(rate, 0), ahead)["population"], min(100, max(0, base + slope * ahead)),
+                    early[-1][1], usual(elsewhere, name))])
+        return errors
 
     homes, net = table("technologies"), table("internet")
-    technologies = {row["technology"]: off(row["shares"]) for row in homes["rows"]}
-    countries = {row["country"]: off([(row["first_year"] + i, s) for i, s in enumerate(row["shares"]) if s is not None])
-                 for row in net["rows"]}
-    common = dict(rival="a straight line that stops at 100 %", error="points off the later share")
-    return [versus({k: v for k, v in technologies.items() if v}, unit="technologies in the U.S.", source=homes["source"],
+    technologies = off({row["technology"]: row["shares"] for row in homes["rows"]})
+    countries = off({row["country"]: [(row["first_year"] + i, s) for i, s in enumerate(row["shares"]) if s is not None]
+                     for row in net["rows"]})
+    common = dict(rivals=["a straight line that stops at 100 %", "the share in the year half had it",
+                          "the usual path elsewhere"],
+                  error="points off the later share", gives="population", times=(.01, "capacity"))
+    return [versus(technologies, unit="technologies in the U.S.", source=homes["source"],
                    locator=homes["locator"], **common,
                    scope="Ceiling taken as 100 %, rate fitted from 5 % until half have it. Fitted from the first third alone, the "
                          "curve is no better than the line."),
-            versus({k: v for k, v in countries.items() if v}, unit="countries going online", source=net["source"],
+            versus(countries, unit="countries going online", source=net["source"],
                    locator=net["locator"], **common,
                    scope="The same test on one technology, internet use. Many countries settle below 100 %, or estimates change "
                          "method, which a fixed ceiling misses.")]

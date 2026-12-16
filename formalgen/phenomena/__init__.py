@@ -6,7 +6,7 @@ from functools import lru_cache, wraps
 from importlib import import_module
 from inspect import signature
 import json
-from math import isclose, isfinite
+from math import inf, isclose, isfinite, prod
 from pathlib import Path
 
 from .catalog import DESCRIPTORS, FAMILIES
@@ -99,15 +99,37 @@ def predict(name, inputs):
     return result
 
 
+def give_or_take(name, inputs, output, value):
+    """The range around one forecast, or None if this output was never judged.
+
+    On sources the lens had not seen, a range this wide held the measured value in nine of ten forecasts. It takes the
+    inputs as exact. If an output was judged twice, the wider range counts.
+    """
+    found = []
+    for known in standing(name)["ranges"]:
+        if known["output"] != output:
+            continue
+        if known["times"] is None:  # The miss is a share of the value found, so the far end reaches further.
+            ends = [value / (1 + side * known["within"] / 100) for side in (1, -1)]
+        else:
+            reach = known["within"] * prod(inputs[k] if isinstance(k, str) else k for k in known["times"])
+            # These outputs are amounts or shares. A share ends at 1.
+            ends = [max(0, value - reach), min(1 if known["times"] == [.01] else inf, value + reach)]
+        found.append(dict(low=min(ends), high=max(ends), on=known["on"]))
+    return max(found, key=lambda span: span["high"] - span["low"], default=None)
+
+
 def report(name, inputs=None, check=False, *, discriminate=None, generalize=None):
     name = _resolve(name)
     module = model(name)
     spec = deepcopy(module.SPEC)
     values = complete(name, spec["example"] if inputs is None else inputs)
+    outputs = predict(name, values)
+    ranges = {key: give_or_take(name, values, key, value) for key, value in outputs.items()}
     result = dict(id=name, version=1, **spec, neutral=neutral(name),
-                  prediction={"inputs": values, "outputs": predict(name, values)})
+                  prediction=dict(inputs=values, outputs=outputs, give_or_take={k: v for k, v in ranges.items() if v}))
     if hasattr(module, "information"):
-        result["information"] = module.information(values, result["prediction"]["outputs"])
+        result["information"] = module.information(values, outputs)
     if check or discriminate is not None or generalize is not None:
         result["reference_checks"] = module.checks()
         result["own_test"] = module.own_test()

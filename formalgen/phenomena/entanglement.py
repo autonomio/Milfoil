@@ -4,7 +4,7 @@ from math import cos, pi, sin, sqrt
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -89,11 +89,12 @@ def evidence():
     for row in data["rows"]:
         # An ideal pair weakened by white noise has fidelity (1 + 3V)/4.
         contrast = row["contrast"] if row["kind"] == "V" else (4 * row["contrast"] - 1) / 3
-        forecast = predict(pi / 4, contrast)["chsh"]
-        found.setdefault(row["source"], []).append([abs(s - row["chsh"]) for s in (forecast, 2)])
-    errors = {source: [mean(e) for e in zip(*cases)] for source, cases in found.items()}
-    return [versus(errors, rival="pairs that agreed beforehand, at most 2", unit="experiments", error="off the measured value",
-                   source=data["source"], locator=data["locator"],
+        found.setdefault(row["source"], []).append((predict(pi / 4, contrast)["chsh"], row["chsh"]))
+    average = {source: mean(seen for _, seen in runs) for source, runs in found.items()}
+    errors = {source: [[abs(guess - seen) for guess in (forecast, 2, usual(average, source))] for forecast, seen in runs]
+              for source, runs in found.items()}
+    return [versus(errors, rivals=["pairs that agreed beforehand, at most 2", "the usual value elsewhere"], unit="entanglement experiments",
+                   error="off the measured value", source=data["source"], locator=data["locator"], gives="chsh", times=(1,),
                    scope="Photons, ions, atoms and spins at their best settings. Experiments are published because they pass 2, "
                          "so this tests the size of the excess, not how often it happens.")]
 

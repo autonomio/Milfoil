@@ -4,7 +4,7 @@ from math import exp, expm1, log
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, versus
 
 
 SPEC = {
@@ -74,18 +74,24 @@ def invariants():
 
 def evidence():
     """Five drugs leaving the blood. The first half of each curve sets the rate, and the rest is forecast."""
+    import numpy as np
+
     errors, data = {}, table("conversion")
-    for row in data["rows"]:
-        t, c = row["time"], row["concentration"]
+    # Time since the first measurement and the share of it that is left.
+    curves = {row["person"]: ([t - row["time"][0] for t in row["time"]], [c / row["concentration"][0] for c in row["concentration"]])
+              for row in data["rows"]}
+    for person, (t, c) in curves.items():
         middle = (len(t) - 1) // 2
-        if c[middle] >= c[0]:
+        if c[middle] >= 1:
             continue
-        rate, slope = log(c[0] / c[middle]) / (t[middle] - t[0]), (c[0] - c[middle]) / (t[middle] - t[0])
-        errors[row["person"]] = [100 * mean(abs(guess(s - t[0]) - now) for s, now in zip(t[middle + 1:], c[middle + 1:]))
-                                 / c[0] for guess in (lambda s: predict(c[0], 0, rate, s)["a"],
-                                                      lambda s: max(0, c[0] - slope * s))]
-    return [versus(errors, rival="the same amount every hour", unit="people", error="% of the peak off",
-                   source=data["source"], locator=data["locator"],
+        alike = [curve for other, curve in curves.items()
+                 if other != person and other.rsplit(" ", 1)[0] == person.rsplit(" ", 1)[0] and not held_back(other)]
+        rate, slope = log(1 / c[middle]) / t[middle], (1 - c[middle]) / t[middle]
+        errors[person] = [[100 * abs(guess - left) for guess in (
+            predict(1, 0, rate, s)["a"], max(0, 1 - slope * s), mean(float(np.interp(s, *curve)) for curve in alike))]
+            for s, left in zip(t[middle + 1:], c[middle + 1:])]
+    return [versus(errors, rivals=["the same amount every hour", "the same drug in other people"], unit="people's blood levels",
+                   error="% of the peak off", source=data["source"], locator=data["locator"], gives="a", times=(.01, "initial_a"),
                    scope="Drug left in the blood over the second half of each curve, for five drugs. One rate per "
                          "person, with no slower tissue store.")]
 

@@ -99,10 +99,13 @@ def evidence():
             G = max(0, sum((a - g) * (b - c) for a, b in zip(gas, cold)) / spread) if spread else 0
             rest = g - G * c
             lens = [rest + predict(291.15, 291.15 - d, G, 1, 0, 0)["outflow_W"] for d in now]
-            off.append([100 * mean(abs(p - a) for p, a in zip(guess, actual)) / mean(actual) for guess in (lens, gas)])
+            earlier = [mean(month) for month in zip(*(seen[y][0] for y in seen if y < year))]
+            off.append([[100 * abs(guess - found) / mean(actual) for guess in guesses]
+                        for *guesses, found in zip(lens, gas, earlier, actual)])
         if len(off) >= 3:
-            errors[country] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="the same month a year earlier", unit="countries", error="% of gas use off",
+            errors[country] = sum(off, [])
+    return [versus(errors, rivals=["the same month a year earlier", "the same month in all earlier years"], unit="countries",
+                   error="% of gas use off",
                    source=data["source"], locator=data["locator"],
                    scope="Monthly gas use from outdoor temperature alone, a steady loss through the same walls. "
                          "Other gas uses are one constant per year.")]

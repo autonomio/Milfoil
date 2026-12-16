@@ -100,22 +100,24 @@ def evidence():
     """Where prices settle in double auctions, in the laboratory and in classes."""
     found = []
     for data, unit, scope in (
-        (table("auctions"), "laboratory sessions",
+        (table("auctions"), "laboratory markets",
          "Second half of each session, when traders know the market. One team and one trading rule. Shows where prices settle, not how "
          "fast."),
-        (table("classes"), "classes",
+        (table("classes"), "classroom markets",
          "The same test on one teaching platform, second half of at least three rounds. Seven countries, mostly the U.S. and Canada. In "
-         "most classes the two forecasts lie less than 5 % apart, and prices scatter too much to tell them apart. On the other half of "
-         "the classes, those that played only once or twice came closer to the average."),
+         "most classes the forecast lies less than 5 % from the average of all values and costs, and prices scatter too much to tell "
+         "the two apart."),
     ):
-        errors = {}
+        sources, errors = {}, {}
         for row in data["rows"]:
-            clears, usual = _settles(row["values"], row["costs"]), mean(row["values"] + row["costs"])
-            errors.setdefault(row[data["columns"][0]], []).extend([100 * abs(guess / price - 1) for guess in (clears, usual)]
-                                                                 for price in row["prices"])
-        found.append(versus({source: [mean(e) for e in zip(*rounds[len(rounds) // 2:])] for source, rounds in errors.items()},
-                            rival="the average of all values and costs", unit=unit, error="% off the price", source=data["source"],
-                            locator=data["locator"], scope=scope))
+            guesses = _settles(row["values"], row["costs"]), mean(row["values"] + row["costs"])
+            sources.setdefault(row[data["columns"][0]], []).extend((*guesses, price) for price in row["prices"])
+        for source, rounds in sources.items():
+            half = len(rounds) // 2
+            errors[source] = [[100 * abs(guess / price - 1) for guess in (*guesses, rounds[half - 1][-1])]
+                              for *guesses, price in rounds[half:]]
+        found.append(versus(errors, rivals=["the average of all values and costs", "the last price of the first half"], unit=unit,
+                            error="% off the price", source=data["source"], locator=data["locator"], gives="price", scope=scope))
     return found
 
 

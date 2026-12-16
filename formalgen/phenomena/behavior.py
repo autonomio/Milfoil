@@ -185,12 +185,12 @@ def evidence():
     within, between = {}, {}
     for row in commutes["rows"]:
         (before, drove), *later = map(_commute, *(row[key] for key in commutes["columns"][1:]))
-        off = []
+        within[row["state"]] = []
         for now, drive in later:
             going = now["opportunity"] - before["opportunity"]
             x = predict(**before, opportunity_change=going, state_change=now["state"] - before["state"])
-            off.append((abs(x["action"] + x["change"] - drive), abs(drove + going - drive)))
-        within[row["state"]] = [100 * mean(errors) for errors in zip(*off)]
+            within[row["state"]].append([100 * abs(guess - drive) for guess in (
+                x["action"] + x["change"], drove + going, drove * now["opportunity"] / before["opportunity"])])
 
     known = [row for row in intentions["rows"] if not held_back(row["sample"])]
     for row in intentions["rows"]:
@@ -201,16 +201,17 @@ def evidence():
         meant, did = row["meant_to"] / people, (row["and_did"] + row["and_did_too"]) / people
         guess = predict(1, meant, mean(other["and_did"] / other["meant_to"] for other in pool),
                         mean(other["and_did_too"] / other["others"] for other in pool))["action"]
-        between[row["sample"]] = [100 * abs(guess - did), 100 * abs(meant - did)]
+        between[row["sample"]] = [[100 * abs(guess - did), 100 * abs(meant - did)]]
     return [
-        versus(within, rival="solo driving that falls point for point with commuting", unit="U.S. states", error="points off",
-               source=commutes["source"], locator=commutes["locator"],
+        versus(within, rivals=["solo driving that falls point for point with commuting", "the same share of those who go out"],
+               unit="U.S. states' commuters", error="points off the share driving alone", source=commutes["source"], locator=commutes["locator"],
+               gives="action", times=(.01,),
                scope="Each state's rates of 2019 forecast the share of workers driving alone in 2021 to 2024, after many began to "
-                     "work from home. The opportunity is going out to work, the state is having a vehicle at home. On the other half "
-                     "of the states leaving the vehicle out did nearly as well, so this tests the opportunity more than the state. "
-                     "The national totals were known when the test was chosen."),
-        versus(between, rival="counting everyone who said they would", unit="samples of people", error="points off",
-               source=intentions["source"], locator=intentions["locator"],
+                     "work from home. The opportunity is going out to work, the state is having a vehicle at home. The national "
+                     "totals were known when the test was chosen."),
+        versus(between, rivals=["counting everyone who said they would"], unit="samples of people",
+               error="points off the share that did it", source=intentions["source"], locator=intentions["locator"],
+               gives="action", times=(.01,),
                scope="The state is having said yes. The rates of acting with and without it come from other samples, of the same "
                      "behavior where there are at least three. They differ too much between behaviors and populations to be "
                      "borrowed. Measure them where they will be used."),

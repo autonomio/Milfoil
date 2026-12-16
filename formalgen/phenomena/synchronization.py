@@ -107,12 +107,17 @@ def evidence():
         return orbit + predict(own - orbit, pull)["mean_slip"]
 
     longest = min(range(4, 21), key=lambda days: mean(abs(log(turns(orbit, days) / spin)) for orbit, spin in known))
-    errors = {star: [100 * abs(log(guess / spin)) for guess in (turns(orbit, longest), orbit)]
+
+    def either(orbit, cut):
+        return orbit if orbit > 1 / cut else own
+
+    cut = min(range(4, 41), key=lambda days: mean(abs(log(either(orbit, days) / spin)) for orbit, spin in known))
+    errors = {star: [[100 * abs(log(guess / spin)) for guess in (turns(orbit, longest), orbit, either(orbit, cut))]]
               for star, (orbit, spin) in stars.items()}
-    return [versus(errors, rival="every pair turning in step", unit="double stars", error="% off the spin, in logarithms",
-                   source=data["source"], locator=data["locator"],
+    return [versus(errors, rivals=["every pair turning in step", f"stars in step up to orbits of {cut} days and on their own beyond"],
+                   unit="double stars", error="% off the spin, in logarithms", source=data["source"], locator=data["locator"],
                    scope=f"Two numbers come from the half not judged: a spin of {1 / own:.0f} days without a companion and locking "
-                         f"up to orbits of {longest} days. A spin that ignores the companion does far worse than either.")]
+                         f"up to orbits of {longest} days. A spin that ignores the companion does far worse than all of these.")]
 
 
 def _turn(detuning, coupling, n=2000):

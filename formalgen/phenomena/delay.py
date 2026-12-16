@@ -1,10 +1,10 @@
 """Delay and transit time."""
 
 from math import atan, cos, hypot, tau
-from statistics import mean, median
+from statistics import median
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -77,15 +77,16 @@ def invariants():
 def evidence():
     """Flood crests passing two gauges of one river. The usual lag of the first half forecasts the rest."""
     errors, data = {}, table("delay")
+    lags = {row["river"]: median(row["hours"][:len(row["hours"]) // 2]) for row in data["rows"]}
+    pace = {row["river"]: lags[row["river"]] / row["km"] for row in data["rows"]}
     for row in data["rows"]:
-        half = len(row["hours"]) // 2
-        lag = median(row["hours"][:half])
-        errors[row["river"]] = [mean(abs(h - guess) for h in row["hours"][half:]) for guess in (lag, 0)]
-    return [versus(errors, rival="a crest that passes both gauges at once", unit="rivers", error="hours off",
-                   source=data["source"], locator=data["locator"],
-                   scope="Crests of one water year, at least six per river. On the other half of the rivers one usual speed for "
-                         "all did about as well as each river's own lag. So this shows that the crest comes later, not that a "
-                         "river keeps its own lag. It also changes with the size of a flood, which a fixed delay leaves out.")]
+        river = row["river"]
+        errors[river] = [[abs(h - guess) for guess in (lags[river], 0, usual(pace, river) * row["km"])]
+                         for h in row["hours"][len(row["hours"]) // 2:]]
+    return [versus(errors, rivals=["a crest that passes both gauges at once", "the usual speed of other rivers"], unit="rivers",
+                   error="hours off", source=data["source"], locator=data["locator"],
+                   scope="Crests of one water year, at least six per river. The lag also changes with the size of a flood, which "
+                         "a fixed delay leaves out.")]
 
 
 def checks():

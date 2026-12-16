@@ -1,10 +1,10 @@
 """Scaling with size."""
 
 from math import exp, log
-from statistics import mean
+from statistics import linear_regression, mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -97,14 +97,24 @@ def _larger_half(sizes, amounts, exponent):
 def evidence():
     """The exponents 3/4 and 1.15 were published before these data were put together. Nothing is fitted here."""
     animals, cities = table("metabolism"), table("cities")
+
+    def ratios(data, key, size, amount, *powers):
+        """Forecast over found for each source, with the given exponents and then the usual one of the others."""
+        slopes = {row[key]: linear_regression(*(list(map(log, row[c])) for c in (size, amount))).slope
+                  for row in data["rows"] if len(row[size]) > 2}
+        return {row[key]: [_larger_half(row[size], row[amount], b) for b in (*powers, usual(slopes, row[key]))] for row in data["rows"]}
+
+    families = ratios(animals, "family", "mass_g", "basal_rate", 3 / 4, 1, 2 / 3)
+    countries = ratios(cities, "country", "people", "gdp_million_euro", 1.15, 1)
     return [
-        versus({row["family"]: [abs(log(_larger_half(row["mass_g"], row["basal_rate"], b), 2)) for b in (3 / 4, 1)] for row in animals["rows"]},
-               rival="metabolism in proportion to mass", unit="families of mammals", error="doublings off",
+        versus({name: [[abs(log(ratio, 2)) for ratio in each]] for name, each in families.items()},
+               rivals=["metabolism in proportion to mass", "metabolism in proportion to surface",
+                       "the usual exponent elsewhere"], unit="families of mammals", error="doublings off",
                source=animals["source"], locator=animals["locator"],
                scope="Basal metabolic rate of the heavier half of the species of a family from the lighter half, with exponent 3/4."),
-        versus({row["country"]: [100 * abs(_larger_half(row["people"], row["gdp_million_euro"], b) - 1) for b in (1.15, 1)]
-                for row in cities["rows"]},
-               rival="output in proportion to people", unit="countries", error="% off the output of the larger cities",
+        versus({name: [[100 * abs(ratio - 1) for ratio in each]] for name, each in countries.items()},
+               rivals=["output in proportion to people", "the usual exponent elsewhere"], unit="countries",
+               error="% off the output of the larger cities",
                source=cities["source"], locator=cities["locator"],
                scope="GDP of the larger half of the metropolitan regions of a country from the smaller half, with exponent 1.15."),
     ]

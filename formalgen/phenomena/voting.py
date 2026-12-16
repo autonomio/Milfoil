@@ -117,8 +117,8 @@ def evidence():
         ahead = {"c": y["a_over_b"], "a": y["b_over_c"], "b": y["c_over_a"]}[last]
         one, other = {"c": "ab", "a": "bc", "b": "ca"}[last]
         errors.setdefault(row["place"], []).append([100 * (guess != row["winner"]) for guess in (one if ahead > 0 else other, "a")])
-    return [versus({place: [mean(e) for e in zip(*votes)] for place, votes in errors.items()},
-                   rival="the option with most first choices winning", unit="places that vote", error="% wrong winners",
+    return [versus({place: [[mean(e) for e in zip(*votes)]] for place, votes in errors.items()},
+                   rivals=["the option with most first choices winning"], unit="places that vote", error="% wrong",
                    source=data["source"], locator=data["locator"],
                    scope="The winner comes from the full count of the same ballots. Tells that a few rankings carry the outcome of the "
                          "rule, not why people rank as they do.")]

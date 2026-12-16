@@ -5,7 +5,7 @@ from statistics import mean
 
 from .. import numerics
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -109,11 +109,15 @@ def invariants():
 def evidence():
     """Real networks. The mean number of links per node forecasts the share of nodes that hang together."""
     errors, data = {}, table("percolation")
+    share = {row["collection"]: mean(seen for _, seen in row["networks"]) for row in data["rows"]}
     for row in data["rows"]:
-        off = [[100 * abs(guess - seen) for guess in (predict(1, 1, 1, links)["largest"], 1)] for links, seen in row["networks"]]
-        errors[row["collection"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="every network hanging together", unit="network collections", error="points off the largest piece",
-                   source=data["source"], locator=data["locator"],
+        # With links at random, a node has at least one with chance 1 - exp(-links).
+        errors[row["collection"]] = [[100 * abs(guess - seen) for guess in (
+            predict(1, 1, 1, links)["largest"], 1, 1 - exp(-links), usual(share, row["collection"]))] for links, seen in row["networks"]]
+    return [versus(errors, rivals=["every network hanging together", "all nodes with a link hanging together",
+                                   "the usual share elsewhere"], unit="network collections",
+                   error="points off the largest piece", source=data["source"], locator=data["locator"],
+                   gives="largest", times=(.01,),
                    scope="Undirected networks with one kind of node, nothing fitted. Links are taken as random, which real "
                          "networks are not. Unconnected nodes are often dropped before publication.")]
 

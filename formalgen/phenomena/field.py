@@ -1,7 +1,6 @@
 """Fields and long-range interaction."""
 
 from math import atan2, cos, hypot, pi, sin, sqrt
-from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -95,9 +94,9 @@ def evidence():
             orbit = (period / (2 * pi)) ** (2 / 3)  # Where one turn takes this long when μ = 1.
             speed.append(sqrt(-predict(1, orbit)["acceleration"] * orbit))
         first, *rest = row["crossing_hours"]
-        errors[row["star"]] = [100 * mean(abs(g / t - 1) for g, t in zip(guess, rest)) for guess in
-                               ([first * speed[0] / v for v in speed[1:]], [first] * len(rest))]
-    return [versus(errors, rival="every planet moving at the same speed", unit="stars", error="% of the crossing time off",
+        errors[row["star"]] = [[100 * abs(guess / found - 1) for guess in (first * speed[0] / v, first)]
+                               for v, found in zip(speed[1:], rest)]
+    return [versus(errors, rivals=["every planet moving at the same speed"], unit="stars", error="% of the crossing time off",
                    source=data["source"], locator=data["locator"],
                    scope="How long each planet takes to cross its star, from its period and the innermost planet's crossing. "
                          "Circular orbits across the middle of the star.")]

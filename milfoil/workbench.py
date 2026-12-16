@@ -24,6 +24,7 @@ from .sharing import Unavailable
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .execution import turn_record
+from .findings import give_or_take
 from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
@@ -151,6 +152,8 @@ def _figure(receipt, view, scene, prefer=None, present=False):
     label = _label(y).capitalize()
     summary = f"{label} ranges from {say(low['value'], 'y')} to {say(high['value'], 'y')}."
     ends = []
+    # The value the summary leads to. Its range follows.
+    told = high if high["value"] != low["value"] else dict(value=high["value"], controls=rows[-1]["controls"])
     if x and high["value"] != low["value"]:
         xs = [r["controls"][x] for r in rows] + [high["controls"][x], low["controls"][x]]
         start, end, peak, trough = min(xs), max(xs), high["controls"][x], low["controls"][x]
@@ -160,10 +163,12 @@ def _figure(receipt, view, scene, prefer=None, present=False):
         if {peak, trough} == {start, end}:
             move = "falls" if peak == start else "rises"
             first, last = (high, low) if peak == start else (low, high)
+            told = last
             summary = f"{label} {move} from {say(first['value'], 'y')} to {say(last['value'], 'y')} {span}."
         elif peak not in (start, end):
             summary = f"{label} peaks at {say(high['value'], 'y')} when {_label(x)} is {say(peak, 'x')}."
         else:
+            told = low
             summary = f"{label} bottoms out at {say(low['value'], 'y')} when {_label(x)} is {say(trough, 'x')}."
         if len(cases) > 1 and len(hypotheses[view.case]) == 1:
             key = next(iter(hypotheses[view.case]))
@@ -184,8 +189,20 @@ def _figure(receipt, view, scene, prefer=None, present=False):
             at = f" At {say(final['controls'][x], 'x')}"
             summary += (f"{at}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
                         f"{at}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
+    prefix = f"{'For' if present else 'At'} {names[view.case]}, " if len(cases) > 1 else ""
+    connected = (x and plan["profile"]["coverage"] == "exact"
+                 and result["evaluations"] == result["covered_points"] and len(rows) > 1)
+    manifest = plan["manifest"]
+    span = give_or_take(manifest, view.case, told["controls"], y, told["value"])
+    banded = span and connected and scene.marks is None
+    if span:
+        where = (f" when {_label(x)} is {say(told['controls'][x], 'x')}" if x
+                 else " for the highest" if high["value"] != low["value"] else "")
+        least = say(span["low"], "y").removesuffix(f" {shown['y']['unit'] if present else unit}")
+        summary += (f" {prefix}{'expect' if prefix else 'Expect'} {least} to {say(span['high'], 'y')}{where}. "
+                    f"A range this wide{', drawn as the band,' if banded else ''} held in nine of ten forecasts on "
+                    f"{span['on']} the lens had not seen.")
     if result.get("targets"):
-        prefix = f"{'For' if present else 'At'} {names[view.case]}, " if len(cases) > 1 else ""
         summary += f" {prefix}{surface['hits']:,} of {surface['count']:,} settings meet the targets."
     design = result.get("design", {})
     if design.get("next_test"):
@@ -196,15 +213,22 @@ def _figure(receipt, view, scene, prefer=None, present=False):
         a, b, c, d = scene.frame
         if not (a < b and c < d):
             raise ValueError("Expected increasing x and y limits")
-    marks = scene.marks
+    marks, reach = scene.marks, None
     if marks is None:
-        connected = (x and plan["profile"]["coverage"] == "exact"
-                     and result["evaluations"] == result["covered_points"] and len(rows) > 1)
         marks = []
         # Draw other cases first and retain an unobstructed view of the selected case.
         others = [k for k in cases if k != view.case]
         if len(others) > 48:
             summary += f" Showing 49 of {len(cases)} cases."
+        if banded:
+            # Only the case on show has its band. The chart leaves room for all of them, so stepping never rescales it.
+            some = sorted((rows[i] for i in {*range(0, len(rows), len(rows) // 1000 + 1), len(rows) - 1}),
+                          key=lambda r: r["controls"][x])
+            spans = {k: [give_or_take(manifest, k, r["controls"], y, r["predictions"][k][y]) for r in some]
+                     for k in (*others[:48], view.case)}
+            edge = [[[r["controls"][x], s[end]] for r, s in zip(some, spans[view.case])] for end in ("high", "low")]
+            marks.append(Mark(kind="band", at=0, case=view.case, pen=4, points=edge[0] + edge[1][::-1]))
+            reach = [f(s[end] for found in spans.values() for s in found) for f, end in ((min, "low"), (max, "high"))]
         for case in others[:48] + [view.case]:
             pen = 3 if case == view.case else 5
             if connected:
@@ -240,7 +264,7 @@ def _figure(receipt, view, scene, prefer=None, present=False):
     if total > 200_000:
         raise ValueError("Reduce the number of drawing points or retained rows")
     figure = dict(x=x, y=y, note=scene.note or summary, marks=[mark.model_dump() for mark in marks],
-                  frame=scene.frame, axes=scene.axes)
+                  frame=scene.frame, axes=scene.axes, reach=reach)
     return figure | dict(display=shown, cases=names) if present else figure
 
 

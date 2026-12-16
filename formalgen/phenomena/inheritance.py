@@ -1,10 +1,9 @@
 """Replication, inheritance and variation."""
 
 from math import exp, sqrt
-from statistics import mean
 
 from . import compare, finite_inputs, switching
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -110,17 +109,21 @@ def evidence():
 
     rates = [10 ** (-6 + 5 * i / 299) for i in range(300)]
     curves = {years: [same(rate, years) for rate in rates] for years in apart.values()}
+    kept = {s: {row["gene"]: row[s] / row["opossum"] for row in data["rows"] if row[s] and row["opossum"]}
+            for s in ("chicken", "frog", "zebrafish")}
     for row in data["rows"]:
         near = [(apart[s], row[s] / 100) for s in ("mouse", "opossum") if row[s]]
-        far = [(apart[s], row[s] / 100) for s in ("chicken", "frog", "zebrafish") if row[s]]
+        far = [(s, row[s] / 100) for s in kept if row[s]]
         if len(near) < 2 or not far:
             continue
         best = min(range(300), key=lambda i: sum((curves[years][i] - seen) ** 2 for years, seen in near))
         slope = sum((1 - seen) * years for years, seen in near) / sum(years ** 2 for years, _ in near)
-        off = [[100 * abs(guess - seen) for guess in (curves[years][best], max(0, 1 - slope * years))] for years, seen in far]
-        errors[row["gene"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="a loss that runs on in a straight line", unit="human genes", error="points off the share unchanged",
-                   source=data["source"], locator=data["locator"],
+        _, last = near[1]
+        errors[row["gene"]] = [[100 * abs(guess - seen) for guess in (
+            curves[apart[s]][best], max(0, 1 - slope * apart[s]), last, last * usual(kept[s], row["gene"]))] for s, seen in far]
+    return [versus(errors, rivals=["a loss that runs on in a straight line", "the share in opossum", "the usual further loss elsewhere"],
+                   unit="human genes", error="points off the share unchanged", source=data["source"], locator=data["locator"],
+                   gives="fraction", times=(.01,),
                    scope="One rate per protein. Both overstate the loss in most proteins, because some sites can never change. "
                          "Genes picked for being well known, and chance between populations is not tested.")]
 
