@@ -30,6 +30,24 @@ def catalog():
     return {k: v["name"] for k, v in _records("models").items()}
 
 
+def applies(study, lens):
+    routes = _records("resources").get(study, {}).get("routes", [study])
+    return any(key in LENSES.get(lens, ()) for key in routes)
+
+
+@lru_cache
+def _methods():
+    from . import designs, policies, trials, events, states, attention, panels, contrasts, followup, measurement, coding
+
+    registry = {}
+    for module in (designs, policies, trials, events, states, attention, panels, contrasts, followup, measurement, coding,):
+        for key, method in module.METHODS.items():
+            if key in registry or key not in _records("resources"):
+                raise RuntimeError(f"Unknown or duplicate behavior method {key}")
+            registry[key] = method
+    return registry
+
+
 # Keep the numerical stack off unrelated chat and catalog paths.
 def _model(study):
     from .observation import Opportunity, PromptFit, Detection, Pathway
@@ -58,7 +76,7 @@ def _model(study):
 def _native(v):
     if isinstance(v, dict):
         return {k: _native(x) for k, x in v.items()}
-    if isinstance(v, list):
+    if isinstance(v, (list, tuple)):
         return [_native(x) for x in v]
     if hasattr(v, "tolist"):
         return v.tolist()
@@ -74,12 +92,20 @@ def analyze_behavior(study=None, data=None, *, example=False, source=None):
         return deepcopy(_records("resources")[source])
     if study is None and data is None and not example:
         return dict(studies=catalog(), sources={k: r["name"] for k, r in _records("resources").items()})
-    if study not in catalog():
-        raise ValueError("Select a behavior study from R01 through R14")
-    model = _model(study)
-    entry = deepcopy(_records("models")[study])
+    if study in catalog():
+        model = _model(study)
+        entry = deepcopy(_records("models")[study])
+        def demo():
+            return _records("examples")[study]["data"]
+    elif study in _methods():
+        model, demo = _methods()[study]
+        record = _records("resources")[study]
+        entry = dict(id=study,name=record["name"],formula=record["model"],sources=[study],
+                     **{k:deepcopy(record[k]) for k in ("measurement","test","limit","routes","url","locator")})
+    else:
+        raise ValueError("Select a behavior study or a source ID from the index")
     if data is None:
-        data = _records("examples")[study]["data"]
+        data = _native(demo())
         if not example:
             return dict(**entry, schema=model.model_json_schema(), example=deepcopy(data))
     elif example:
@@ -116,7 +142,7 @@ def analyze_behavior(study=None, data=None, *, example=False, source=None):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="milfoil behavior", description=__doc__)
-    parser.add_argument("study", nargs="?", help="R01 through R14. Omit for the index.")
+    parser.add_argument("study", nargs="?", help="Study or source ID, e.g. R04, B12 or M01. Omit for the index.")
     parser.add_argument("input", nargs="?", help="JSON data file or - for stdin. Omit to inspect the study.")
     parser.add_argument("--example", action="store_true", help="Run the packaged synthetic example")
     parser.add_argument("--source", help="Inspect one source by ID")

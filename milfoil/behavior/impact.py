@@ -27,7 +27,7 @@ class Rollout(Record):
     unit: Label
 
 
-def _rollout(panel):
+def _rollout(panel, never_only=False):
     series = {}
     starts = {}
     for r in panel:
@@ -48,7 +48,7 @@ def _rollout(panel):
             delta = [[], []]
             for u, when in starts.items():
                 target = when == start
-                if not target and when is not None and when <= max(t, base):
+                if not target and when is not None and (never_only or when <= max(t, base)):
                     continue
                 require((u, t) in series and (u, base) in series, "Supply a balanced rollout panel")
                 delta[int(target)].append(series[u, t] - series[u, base])
@@ -136,6 +136,7 @@ class Network(Record):
                 clusters=len({r.cluster for r, _ in rows}),
                 positive=support,
                 mean=sum(r.outcome / p for r, p in rows) / len(observed) if rows and support else None,
+                hajek=(sum(r.outcome/p for r,p in rows)/sum(1/p for _,p in rows)) if rows and support else None,
             )
 
         def contrast(a, b):

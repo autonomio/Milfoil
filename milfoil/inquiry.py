@@ -20,7 +20,7 @@ from formalgen.codex_client import read_reply, stop_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
-from .behavior import LENSES as BEHAVIOR_STUDIES, catalog as behavior_catalog
+from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, validate_files
 from .manifest import Manifest, Number, Record, canonical, digest, template, unique
@@ -389,7 +389,7 @@ For independent claims about prior results send an evaluate check. Point predict
 For selected lenses with behavior_studies, analyze supplied observations using a supplemental
 {"version":"milfoil/v1","operation":"behavior","study":"R04","data":DATA} check.
 Use only observed or explicitly hypothetical inputs. Get the exact schema with milfoil behavior R04
-or the corresponding study ID. Keep reporting, latent experience and causal effects separate.
+or the corresponding study or source ID (e.g. B12, M05). Keep reporting, latent experience and causal effects separate.
 At least one experiment is required. Put limits on the final batch only. For each,
 purpose explains its mapping, assumptions and observable. request_json encodes
 {"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}.
@@ -698,7 +698,7 @@ def _request(request, design):
         elif operation == "behavior":
             study = agent.Behavior.model_validate(request)
             if (study.data is None or study.source is not None or study.example or
-                    not any(study.study in BEHAVIOR_STUDIES.get(k, ()) for k in design["lenses"])):
+                    not any(behavior_applies(study.study,k) for k in design["lenses"])):
                 raise ValueError("Select a matching lens and supply explicit behavior study data")
         else:
             raise ValueError("Use an experiment run, evaluate, phenomenon, behavior or investigate")

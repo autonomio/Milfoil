@@ -118,7 +118,7 @@ class Experiment(_Request):
 
 
 class Behavior(_Request):
-    """List studies or supply study R01–R14. Omit data for the input schema and synthetic example."""
+    """Supply a study or source ID. Omit data for the schema and example. Use source alone for provenance."""
 
     operation: Literal["behavior"]
     study: str | None = None
