@@ -101,15 +101,20 @@ def refusal(message, receipt, prefer=None):
     return f"Outside the {FAMILIES[lens]['name'] if lens in FAMILIES else lens} lens{where}. {domain}"
 
 
+def adjustable(saved):
+    """The givens a reader can change: the numbers an experiment held fixed, as many as the figure lists."""
+    held = (saved.get("document") or {}).get("fixed") or {}
+    return [key for key, v in held.items() if _number(v)][:_GIVENS]
+
+
 def givens(saved, receipt, prefer=None):
     """What an experiment held fixed, in the reader's units, and how to adjust each value."""
     units, examples = receipt["plan"]["inputs"], _examples(receipt["plan"])
-    found = []
-    for key, v in ((saved.get("document") or {}).get("fixed") or {}).items():
-        if not _number(v):
-            continue
+    held, found = (saved.get("document") or {}).get("fixed") or {}, []
+    for key in adjustable(saved):
+        v = held[key]
         unit = units.get(key, "")
         shown = presentation.axis(unit, [v], prefer)
         found.append(dict(key=key, label=presentation.label(key).replace(".", " "), value=v, unit=unit,
                           shown=shown | dict(unit=_inline(shown["unit"])), **_adjust(v, unit, shown, examples.get(key))))
-    return found[:_GIVENS]
+    return found

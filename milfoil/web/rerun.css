@@ -28,13 +28,27 @@
 .rerun-tools button .icon { width:15px; height:15px }
 .rerun-tools .ask { color:var(--ink) }
 .rerun-tools .ask .icon { color:var(--pink) }
+.rerun-tools .keep.on { color:var(--ink) }
+.rerun-tools .keep.on .icon { color:var(--pink); stroke-width:2 }
+.rerun-tools .keep:disabled { opacity:.5 }
+/* Reruns kept on the turn, under the givens they change. */
+.kept { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:8px 0 0; font-size:15px; color:var(--muted) }
+.kept-lead { margin-right:2px }
+.kept .kept-chip {
+  min-height:28px; min-width:0; margin:0; padding:0 11px; border:1px solid var(--edge); border-radius:14px;
+  background:none; color:var(--ink); font:inherit; font-variant-numeric:tabular-nums; transition:background .15s, border-color .15s
+}
+.kept .kept-chip:hover { border-color:var(--blue) }
+.kept .kept-chip[aria-pressed=true] { border-color:var(--pink); background:color-mix(in srgb,var(--pink) 12%,transparent) }
+.kept-count { display:flex; align-items:center; gap:8px }
+.kept-count svg { width:15px; height:15px; color:var(--pink) }
 .mf-figure:has(.givens) .mf-stamp { margin-top:8px }
 .story-section .mf-figure:has(.givens) .mf-chart { height:clamp(180px,45cqh,470px) }
 .written-note { margin:14px 0 0; max-width:46ch; padding-left:10px; border-left:2px solid var(--pink); font-size:15px; line-height:1.4; color:var(--muted) }
 .story-copy :is(h1,h2,.insight) { transition:opacity .35s }
 .story-copy.rerun-active :is(h1,h2,.insight) { opacity:.5 }
 @media (prefers-reduced-motion:no-preference) {
-  .rerun-bar.fresh { animation:rerun-in .3s ease-out }
+  .rerun-bar.fresh, .kept-chip.fresh { animation:rerun-in .3s ease-out }
 }
 @keyframes rerun-in { from { opacity:0; transform:translateY(-3px) } }
 @media (max-width:720px) {
