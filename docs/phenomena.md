@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 45 were great, 14 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 46 were great, 13 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -173,6 +173,16 @@ For a laboratory auction, use `formalgen.phenomena.market.next_price(prices, pre
 The [experiment schedules](https://github.com/ikicab/Trading-in-a-Black-Box/blob/master/Data%20overview.pdf) distinguish two sets of values and costs under FullLargeCE. Matching both sides of each sale and including 1,827 sales recorded only by sellers gives 6,604 trades in 1,231 rounds across 104 sessions. Where a matchmaker kept the difference, the price is what the buyer paid.
 
 We replayed all 617 forecasts after the midpoint, updating after each completed round. On 53 held-back sessions, mean error fell from 3.47% with the old fixed gap to 1.87%. Recent prices alone gave 1.90%. The advantage over that comparison was inconclusive. The 90th percentile was 4.65%, against 4.60% for the last price alone. The 22.8% range on the direct price output applies to immediate clearing.
+
+### Conversion during a dry week
+
+How much water passed the gauge each day? Give `formalgen.phenomena.conversion.recession_week(before, high, volume, low, after)` five readings in megalitres. Supply the previous Sunday, Monday's high, the Monday–Sunday total, Sunday's low and the following Monday. For example, `recession_week(108, 100, 420, 25, 22)` estimates about 88 ML on Tuesday. The seven days sum to 420 ML. This requires a completed week.
+
+A constant conversion rate makes successive daily losses a geometric progression. Fit the ratio to the total, working backwards for a late decline. Adjust the two outer losses using the adjacent days, then refit. Correct each day by the median miss in 160 similar weeks, weighted by distance. Restore the total and bounds. If the five readings fit a gauge reporting whole litres per second, allocate whole steps of 0.0864 ML per day. All calibrated alternatives get the same information and rounding rule.
+
+[CAMELS-AUS v2](https://doi.org/10.5281/zenodo.14289037) supplies 112,125 weeks at 561 stations with less than 1 mm of rain on each of the nine days. Only 2000–21 weeks in development regions supply corrections. Across 74 held-back regions in 1980–2021, mean error fell from 1.86% to 1.85% of Monday flow against leaving both outer losses at the fitted rate. The 90th percentile fell from 4.05% to 4.03%. The gain was inconclusive on 2000–21 alone. Earlier results were visible during development.
+
+The original comparison on four drugs remains inconclusive. The 8.7% range for the direct one-rate calculation combines the two applications. It was 4.13% on concentrations alone. Neither range measures the weekly reconstruction.
 
 ### Inheritance across repeated copies
 

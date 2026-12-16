@@ -85,11 +85,11 @@ def short(value, digits=5):
     return int(value) if float(value).is_integer() else value
 
 
-def collects(name, *, source, locator, licence, columns):
+def collects(name, *, source, locator, licence, columns, digits=5):
     def wrap(function):
         def run():
             READ.clear()
-            rows = [[short(v) for v in row] for row in function()]
+            rows = [[short(v, digits) for v in row] for row in function()]
             head = dict(source=source, locator=locator, licence=licence, retrieved=date.today().isoformat(),
                         raw_sha256=sha256("".join(sorted(READ.values())).encode()).hexdigest(), columns=columns)
             lines = [f" {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}," for k, v in head.items()]
@@ -294,6 +294,39 @@ def conversion():
                 g = g[int(np.argmax(g[:, 1])):]
             if len(g) >= 5:
                 yield " ".join([path.split("/")[1].lower() if drug == "tetracycline" else drug, *map(str, key)]), *g.T
+
+
+@collects("recessions", source="https://doi.org/10.5281/zenodo.14289037",
+          locator="Fowler et al., CAMELS-AUS v2. Raw daily ML, Monday starts in 1980–2021 with the maximum on Monday "
+                  "and a lower minimum on Sunday. Include the two bordering days. All nine days have measured flow "
+                  "and AGCD precipitation below 1 mm each. Grouped by river_region.",
+          licence="CC BY 4.0", columns=["region", "station", "since_2000", "weeks"], digits=10)
+def recessions():
+    def read(archive, filename):
+        url = f"https://zenodo.org/api/records/14289037/files/{archive}.zip/content"
+        with zipfile.ZipFile(io.BytesIO(get(url, timeout=360))) as z, z.open(filename) as stream:
+            return pd.read_csv(stream, dtype={"station_id": str})
+
+    sites = read("01_id_name_metadata", "01_id_name_metadata/id_name_metadata.csv")
+    flows = read("03_streamflow", "streamflow_MLd.csv")
+    rain = read("05_hydrometeorology", "05_hydrometeorology/01_precipitation_timeseries/precipitation_AGCD.csv")
+    dates = flows[["year", "month", "day"]]
+    rain = dates.merge(rain, how="left", validate="one_to_one")
+    starts = np.flatnonzero(flows.year.between(1980, 2021) & (pd.to_datetime(dates).dt.day_of_week == 0))
+    recent = flows.year.to_numpy()[starts] >= 2000
+    for site in sites.itertuples():
+        def windows(frame):
+            return np.lib.stride_tricks.sliding_window_view(frame[site.station_id].to_numpy(), 9)[starts - 1]
+
+        flow, wet = windows(flows), windows(rain)
+        week = flow[:, 1:-1]
+        keep = ((flow.min(1) >= 0) & (wet.min(1) >= 0) & (wet.max(1) < 1)
+                & (week.max(1) == week[:, 0]) & (week.min(1) == week[:, -1]) & (week[:, 0] > week[:, -1]))
+        for period in (False, True):
+            use = keep & (recent == period)
+            if use.any():
+                # Preserve the precision of readings in whole litres per second.
+                yield site.river_region, site.station_id, period, flow[use]
 
 
 @collects("radiation", source="https://doi.org/10.1594/PANGAEA.608308",
