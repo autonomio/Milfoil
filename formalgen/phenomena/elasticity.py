@@ -1,6 +1,6 @@
 """Elastic deformation and load sharing."""
 
-from math import copysign, isfinite
+from math import copysign, exp, isfinite
 from statistics import mean
 
 from . import compare, finite_inputs
@@ -30,6 +30,12 @@ SPEC = {
         "yielding": 0,
     },
     "transfers": [{
+        "target": "Spring back under repeated loading",
+        "mapping": "Divide the previous peak stress by the strain recovered on unloading. Use that stiffness for both "
+                   "halves of a unit bar and subtract the predicted extension from the next peak strain.",
+        "limit": "Same specimen and direction. The comparison covers cycles together. It does not establish a first-load "
+                 "advantage or test how much strain a new peak will produce.",
+    }, {
         "target": "Parallel conductors",
         "mapping": "Axial stiffness becomes conductance, load becomes current and extension becomes "
                    "voltage drop.",
@@ -97,19 +103,38 @@ def invariants():
             holds("Below the limit, loads and extensions add up", sample, sums)]
 
 
+def _unloadings(cycles, initial, typical):
+    """Forecast at the peak. Only after unloading can this cycle supply the next stiffness."""
+    modulus = previous = None
+    for peak, stress, left in cycles:
+        plastic = max(0, peak - stress / 200_000)
+        first = 200_000 * (.85 + .15 * exp(-100 * plastic))
+        stiffness = first if modulus is None else modulus
+        half = stiffness, .5
+        back = predict(*half, *half, 1, stress)["extension"]
+        repeat = stress / first if previous is None else previous
+        yield [100 * abs(peak - guess - left) / peak
+               for guess in (back, 0, typical, stress / initial, stress / 200_000, stress / first, repeat)]
+        previous = peak - left
+        modulus = stress / previous if previous > 0 else None
+
+
 def evidence():
-    """Steel stretched past its limit and let go. First loading gives the stiffness, and the spring back is forecast."""
-    steels, data = {}, table("elasticity")
+    """Keep cycles in order within a coupon and all coupons of a material in the same split."""
+    recoveries, errors, data = {}, {}, table("elasticity")
     for row in data["rows"]:
-        half = row["modulus_MPa"], .5
-        back = predict(*half, *half, 1, row["peak_stress_MPa"])["extension"]
-        steels.setdefault(row["steel"], []).append((row["peak_strain"], row["strain_left"], back))
-    found = {name: mean(peak - left for peak, left, _ in tests) for name, tests in steels.items()}
-    errors = {name: [[100 * abs(peak - guess - left) / peak for guess in (back, 0, usual(found, name))]
-                     for peak, left, back in tests] for name, tests in steels.items()}
-    return [versus(errors, rivals=["no spring back at all", "the usual spring back"], unit="steels", error="% of the stretch off",
-                   source=data["source"], locator=data["locator"],
-                   scope="Strain left after the load is removed, for coupons stretched beyond 0.4%.")]
+        peak, _, left = row["cycles"][0]
+        recoveries.setdefault(row["steel"], []).append(peak - left)
+    found = {name: mean(values) for name, values in recoveries.items()}
+    for row in data["rows"]:
+        name = row["steel"]
+        errors.setdefault(name, []).extend(_unloadings(row["cycles"], row["modulus_MPa"], usual(found, name)))
+    return [versus(errors, rivals=["no spring back at all", "the usual spring back", "the initial loading stiffness",
+                                   "a fixed stiffness of 200 GPa", "a fresh estimate at every peak", "the previous spring back"],
+                   unit="material groups", error="% of the peak strain off", source=data["source"], locator=data["locator"],
+                   scope="Strain left at zero stress across repeated stretches beyond 0.4%. Use the last unloading stiffness "
+                         "of this coupon. At the first peak both the lens and the repeat guess start at 200 GPa with a loss "
+                         "of up to 15% as plastic strain increases, set on development groups. First loads alone remain inconclusive.")]
 
 
 def checks():

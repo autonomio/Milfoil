@@ -267,9 +267,9 @@ def conversion():
 
 
 @collects("radiation", source="https://doi.org/10.1594/PANGAEA.608308",
-          locator="British Oceanographic Data Centre casts on PANGAEA, downward light at 5, 15 and 25 m. Data sets "
-                  "608308 and 23 like it",
-          licence="CC BY 3.0", columns=["cruise", "light_5m", "light_15m", "light_25m"])
+          locator="British Oceanographic Data Centre casts on PANGAEA, downward light every ten meters from 5 m "
+                  "to at most 105 m. Data sets 608308 and 23 like it",
+          licence="CC BY 3.0", columns=["cruise", "light"])
 def radiation():
     for i in (805825, 607912, 608360, 608340, 608137, 608956, 608677, 608454, 608920, 607971, 608308, 805830, 608108,
               608632, 608833, 823542, 823544, 823572, 823571, 823574, 823575, 823543, 196944, 195248):
@@ -283,10 +283,13 @@ def radiation():
             g = g[["Depth water [m]", light]].dropna().sort_values("Depth water [m]")
             if len(g) < 8 or g.iloc[0, 0] > 5 or g.iloc[-1, 0] < 25:
                 continue
-            a, b, c = np.interp([5, 15, 25], g.iloc[:, 0], g.iloc[:, 1])
+            depths = [z for z in range(5, 106, 10) if z <= g.iloc[-1, 0]]
+            profile = np.interp(depths, g.iloc[:, 0], g.iloc[:, 1])
+            a, b = profile[:2]
             # Daylight casts only, and light that falls with depth.
             if a >= 50 and a > b > .5:
-                rows.append((cruise, short(a, 4), short(b, 4), short(c, 3)))
+                # Preserve the precision of the original 25 m observation.
+                rows.append((cruise, [short(v, 3 if z == 25 else 4) for z, v in zip(depths, profile)]))
         if len(rows) >= 2:
             yield from rows
 
@@ -322,8 +325,8 @@ def field():
 
 @collects("elasticity", source="https://doi.org/10.5281/zenodo.6965147",
           locator="Hartloper, de Castro e Sousa and Lignos, cyclic coupon tests of structural metals. Slope of first "
-                  "loading between 60 and 200 MPa, the largest strain, and strain back at zero stress",
-          licence="CC BY 4.0", columns=["steel", "modulus_MPa", "peak_strain", "peak_stress_MPa", "strain_left"])
+                  "loading between 60 and 200 MPa. Each unloading gives peak strain, stress there in MPa and strain at zero stress",
+          licence="CC BY 4.0", columns=["steel", "modulus_MPa", "cycles"])
 def elasticity():
     record = json.loads(get("https://zenodo.org/api/records/6965147"))
     book = zipfile.ZipFile(io.BytesIO(get(next(f["links"]["self"] for f in record["files"] if "Clean_Data" in f["key"]))))
@@ -340,14 +343,21 @@ def elasticity():
         slope = np.polyfit(strain[a:b + 1], stress[a:b + 1], 1)[0]
         strain = strain - (strain[a] - stress[a] / slope)
         far = int(np.argmax(strain > .004))
-        back = far + int(np.argmax(stress[far:] < 0))
+        ends = np.flatnonzero((stress[:-1] >= 0) & (stress[1:] < 0)) + 1
         # A slope far from that of any steel means the extensometer slipped.
-        if not far or back == far or not 120e3 < slope < 260e3:
+        if not far or stress[far] < 0 or not 120e3 < slope < 260e3:
             continue
-        top = far + int(np.argmax(strain[far:back]))
-        part = stress[back - 1] / (stress[back - 1] - stress[back])
-        yield (name.split("/")[1], short(slope, 4), short(strain[top], 4), short(stress[top], 4),
-               short(strain[back - 1] + part * (strain[back] - strain[back - 1]), 4))
+        start, cycles = far, []
+        for back in ends[ends > far]:
+            top = start + int(np.argmax(strain[start:back]))
+            # Keep the first unloading and later excursions in the same direction past both loading thresholds.
+            if start == far or (strain[top] > .004 and stress[top] > 200):
+                part = stress[back - 1] / (stress[back - 1] - stress[back])
+                left = strain[back - 1] + part * (strain[back] - strain[back - 1])
+                cycles.append(short([strain[top], stress[top], left], 4))
+            start = back
+        if cycles:
+            yield name.split("/")[1], short(slope, 4), cycles
 
 
 @collects("dissipation", source="https://docs.google.com/spreadsheets/d/1V6ucyFGKWuSQzvI8lMzvvWJHrBS82echMVJH37kwgjE",
