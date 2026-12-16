@@ -132,6 +132,41 @@ class LensTests(TestCase):
         for row in evidence.table("aggregation")["rows"]:
             self.assertTrue(all(y < row["year"] for y, *_ in row["earlier"]))
 
+    def test_light_forecast_uses_only_the_preceding_layer_and_other_development_cruises(self):
+        lens = model("radiation")
+        # Reduce local absorption by a quarter for the first forecast and by an eighth for the second.
+        for i in range(2):
+            estimate = lens._layer(100, 50, i, .6, 0, 0)[0]
+            self.assertAlmostEqual(estimate, 50 * .5 ** (.75 * (1 - .25 * .5 ** i)) * .6 ** .25)
+        names = [str(i) for i in range(40)]
+        training, held = ([n for n in names if evidence.held_back(n) is side][:2] for side in (False, True))
+
+        def cases(last):
+            data = dict(rows=[dict(cruise=n, light=[100, 50, c]) for n, c in zip(training + held, [20, 40, 30, last])],
+                        source="", locator="")
+            with patch.object(lens, "table", return_value=data), patch.object(lens, "versus", lambda errors, **kw: errors):
+                return lens.evidence()[0]
+
+        before, after = cases(10), cases(60)
+        for name in training + held[:1]:
+            self.assertEqual(before[name], after[name])
+        self.assertAlmostEqual(before[held[0]][0][0], abs(lens._layer(100, 50, 0, .6, 0, 0)[0] - 30))
+
+    def test_unloading_uses_the_previous_recovery_on_this_coupon_only(self):
+        lens = model("elasticity")
+        # A recovery of .002 under 300 MPa implies .003 under 450 MPa.
+        first, second = (.01, 300, .008), (.02, 450, .017)
+
+        def misses(cycles):
+            return list(lens._unloadings(cycles, 200_000, .002))
+
+        start, following = misses([first, second])
+        self.assertAlmostEqual(following[0], 0)
+        self.assertAlmostEqual(following[-1], 5)
+        self.assertEqual(start, misses([first])[0])
+        self.assertGreater(misses([second])[0][0], 0)
+        self.assertAlmostEqual(misses([first, (.02, 450, .016)])[1][0], 5)
+
     def test_network_core_and_finite_bounds_keep_their_own_scope(self):
         from math import exp
 

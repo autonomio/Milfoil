@@ -1,7 +1,7 @@
 """Emission, absorption and scattering."""
 
 from math import exp, expm1, log, sqrt
-from statistics import mean
+from statistics import mean, median
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, usual, versus
@@ -25,6 +25,12 @@ SPEC = {
         "mapping": "Set the source to zero. Add absorption coefficient times length across layers.",
         "limit": "Serial layers without reflections or coherent interference. Transmission applies to "
                  "intensity.",
+    }, {
+        "target": "Daylight below the sea surface",
+        "mapping": "With no source or backscatter, use the measured fall through one layer to estimate effective "
+                   "absorption in the next. The comparison adjusts for depth and typical transmission at that depth.",
+        "limit": "Broadband light in ten-meter layers. The comparison does not test the scattering term or forecast "
+                 "an entire profile from a single surface reading.",
     }],
     "sources": [
         "https://goldbook.iupac.org/terms/view/B00626",
@@ -90,28 +96,49 @@ def invariants():
             holds("Two layers stacked equal one layer of their joint length", sample, stack)]
 
 
+def _layer(a, b, index, typical, shift, first_shift):
+    """Reduce effective absorption most at the first forecast. Halve the correction at each step down."""
+    local, other = log(a / b) / 10, -log(typical) / 10
+    correction = .5 ** index
+    adjusted = local * (1 - .25 * correction)
+
+    def through(rate):
+        return predict(b, 0, rate, 10)["radiance"]
+
+    def shifted(delta):
+        return b * min(1, max(0, b / a + delta))
+
+    return (through(.75 * adjusted + .25 * other), max(0, 2 * b - a), b * typical, through(local),
+            through(.75 * local + .25 * other), through(adjusted), shifted(shift), shifted(first_shift * correction),
+            through(.75 * local), shifted(first_shift), b)
+
+
 def evidence():
-    """Daylight in the sea. The fall from 5 to 15 m sets the absorption, and light at 25 m is forecast."""
-    cruises, data = {}, table("radiation")
+    """Use two readings per forecast. Each cruise has one vote regardless of its depth or number of casts."""
+    layers, errors, data = {}, {}, table("radiation")
     for row in data["rows"]:
-        cruises.setdefault(row["cruise"], []).append([row[f"light_{d}m"] for d in (5, 15, 25)])
-    left = {name: mean(c / b for _, b, c in casts) for name, casts in cruises.items()}
-    errors = {}
-    for name, casts in cruises.items():
-        typical = usual(left, name, mean)
-        errors[name] = []
-        for a, b, c in casts:
-            local = log(a / b) / 10
-            absorption = .75 * local + .25 * (-log(typical) / 10)
-            guesses = (predict(b, 0, absorption, 10)["radiance"], max(0, 2 * b - a), b * typical,
-                       predict(b, 0, local, 10)["radiance"])
-            errors[name].append([100 * abs(guess - c) / a for guess in guesses])
-    return [versus(errors, rivals=["the same loss every meter", "the usual share of the light at 15 m",
-                                   "absorption from the first ten meters alone"], unit="cruises",
-                   error="% of the light at 5 m off",
-                   source=data["source"], locator=data["locator"],
-                   scope="351 daytime casts in the northeast Atlantic. Give the absorption from 5 to 15 m three quarters of "
-                         "the weight and that implied by the mean transmission on other development cruises one quarter.")]
+        light = row["light"]
+        for i, (a, b, c) in enumerate(zip(light, light[1:], light[2:])):
+            if a > b > .5:
+                layers.setdefault(i, {}).setdefault(row["cruise"], []).append((a, b, c))
+    shifts = {i: {name: median(c / b - b / a for a, b, c in casts) for name, casts in cruises.items()}
+              for i, cruises in layers.items()}
+    for i, cruises in layers.items():
+        left = {name: mean(c / b for _, b, c in casts) for name, casts in cruises.items()}
+        for name, casts in cruises.items():
+            references = usual(left, name, mean), usual(shifts[i], name), usual(shifts[0], name)
+            for a, b, c in casts:
+                guesses = _layer(a, b, i, *references)
+                errors.setdefault(name, []).append([100 * abs(guess - c) / a for guess in guesses])
+    return [versus(errors, rivals=["the same loss every meter", "the usual transmission at this depth",
+                                   "absorption from the preceding layer", "pooled absorption without a depth correction",
+                                   "a depth correction alone", "the usual change in transmission", "a change halving at each step",
+                                   "a fixed reduction in absorption", "a fixed change in transmission", "no loss"],
+                   unit="cruises", error="% of the first reading off", source=data["source"], locator=data["locator"],
+                   scope="Daylight from 5 to 105 m in 351 northeast Atlantic casts. Forecast ten meters ahead from a falling "
+                         "pair of readings. Development cruises suggest reducing absorption by 25% for the first forecast "
+                         "and halving that correction at each step. Give absorption inferred from typical transmission at "
+                         "that depth one quarter of the weight. The 25 m forecasts alone are inconclusive.")]
 
 
 def checks():
