@@ -142,7 +142,10 @@ def build_folder(document: dict, *, legacy=False) -> dict[str, bytes]:
     if not legacy:
         from .world import continuation
 
-        folder["research-state.json"] = json.dumps(continuation(thread), ensure_ascii=False,
+        # Reconstruct the original checksums when verifying or extending a dev25/26 folder.
+        old = version.partition("+")[0] in ("0.1.0.dev25", "0.1.0.dev26")
+        state = continuation(thread, legacy=old)
+        folder["research-state.json"] = json.dumps(state, ensure_ascii=False,
                                                    sort_keys=True, allow_nan=False).encode()
         lines += ["", "[Research state](research-state.json) contains the latest completed turn's continuation."]
     lines += ["", "[File checksums](manifest.json) cover the saved inquiry, this page and all generated files.", ""]

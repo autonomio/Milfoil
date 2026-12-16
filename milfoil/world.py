@@ -31,14 +31,14 @@ def check_update(turn, previous):
                 raise ValueError("A repeated check cannot supersede itself")
 
 
-def continuation(book):
+def continuation(book, *, legacy=False):
     turns = book["turns"]
     if turns and turns[-1]["answer"] is None:
         turns = turns[:-1]
-    return dict(continue_research=bool(turns), research_state=research_state(book["id"], turns))
+    return dict(continue_research=bool(turns), research_state=research_state(book["id"], turns, legacy=legacy))
 
 
-def research_state(thread, turns):
+def research_state(thread, turns, *, legacy=False):
     """Only completed turns from this branch. Keep each claim and its support together."""
     state = dict(kind="milfoil.research-state", protocol="1.5",
                  provenance=dict(thread=thread, revision=turns[-1]["id"] if turns else None),
@@ -63,7 +63,7 @@ def research_state(thread, turns):
         for check in turn["checks"]:
             if not check["response"]["ok"]:
                 continue
-            record = record_for(check, turn.get("replayed"))
+            record = record_for(check, turn.get("replayed"), legacy=legacy)
             key = record["claim"]["id"]
             if key in seen:
                 continue

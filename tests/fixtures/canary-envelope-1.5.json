@@ -1,0 +1,47 @@
+{
+  "scope": {
+    "observed": {},
+    "asserted": {
+      "conditions": [
+        "fixed={\"capacity\":30,\"duration\":4,\"initial\":12,\"outflow\":2}",
+        "controls={\"inflow\":[3.0]}",
+        "targets={\"volume\":{\"max\":19,\"min\":null}}"
+      ]
+    }
+  },
+  "outcome": {
+    "name": "volume",
+    "unit": "L"
+  },
+  "assertion": {
+    "relation": "predictive",
+    "value": {
+      "type": "quantitative",
+      "number": {
+        "decimal": "16",
+        "span": {
+          "start": 172,
+          "end": 174,
+          "text": "16"
+        }
+      }
+    }
+  },
+  "provenance": {
+    "evidence_ids": [
+      "e-d89d11db39d88dc723881f5cd97a14cc"
+    ],
+    "source_ids": [
+      "s-d89d11db39d88dc723881f5cd97a14cc"
+    ],
+    "derivation": {
+      "kind": "calculated",
+      "method": "balance",
+      "inputs": [
+        "fixed = {\"capacity\":30,\"duration\":4,\"initial\":12,\"outflow\":2}",
+        "controls = {\"inflow\":[3.0]}",
+        "targets = {\"volume\":{\"max\":19,\"min\":null}}"
+      ]
+    }
+  }
+}

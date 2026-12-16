@@ -37,14 +37,20 @@ def validate(record):
     if evidence["independent"] or claim["uncertainty"] == "low":
         raise ValueError("Model outputs cannot establish independent support")
     value = envelope["assertion"]["value"]
-    if value["type"] == "quantitative":
+    if value["type"] == "quantitative" and "decimal" in value["number"]:
         number = value["number"]
-        span = number["span"]
-        if claim["statement"][span["start"]:span["end"]] != span["text"] or span["text"] != number["decimal"]:
+        span = number.get("span")
+        # These are generated predictions. Bind the complete result, never a
+        # matching digit sequence inside the inputs, a fraction or an exponent.
+        statement, decimal = claim["statement"], number["decimal"]
+        suffix = (decimal + " " + envelope["outcome"].get("unit", "")).strip()
+        start = len(statement) - len(suffix)
+        if (not statement.endswith(" = " + suffix)
+                or span != dict(start=start, end=start + len(decimal), text=decimal)):
             raise ValueError("Claim value differs from its statement")
 
 
-def _prediction(result):
+def _prediction(result, legacy):
     plan, values = result["plan"], result["result"]
     manifest = plan["manifest"]
     model = manifest["model"]
@@ -60,12 +66,21 @@ def _prediction(result):
         name = manifest["displays"][0]
         prediction = next(iter(rows[0]["predictions"].values()))[name]
         decimal = format(Decimal(str(prediction)), "f")
-        if len(decimal) <= 40:
+        if len(decimal) <= 40 or not legacy:
+            # Canary claim_envelopes.number strips precision that a calculation
+            # never reported. Normalize before writing the statement and span.
+            if not legacy and "." in decimal and len(decimal) <= 40:
+                decimal = decimal.rstrip("0").rstrip(".")
+                if decimal == "-0":
+                    decimal = "0"
             prefix = f"{statement} predicts {name} = "
             unit = plan["displays"][name]
             outcome = dict(name=name, **({"unit": unit} if unit else {}))
-            span = dict(start=len(prefix), end=len(prefix) + len(decimal), text=decimal)
-            value = dict(type="quantitative", number=dict(decimal=decimal, span=span))
+            if len(decimal) > 40:
+                number = dict(state="unknown", note=f'Recorded as "{decimal}", which is not a plain decimal.')
+            else:
+                number = dict(decimal=decimal, span=dict(start=len(prefix), end=len(prefix) + len(decimal), text=decimal))
+            value = dict(type="quantitative", number=number)
             return (prefix + decimal + " " + unit).strip(), outcome, value, conditions
     summary = f'{plan["profile"]["coverage"]} coverage of {values["covered_points"]} settings'
     if "targets" in values:
@@ -79,25 +94,33 @@ def record_ids(check):
     return "c-" + suffix, "e-" + suffix, "s-" + suffix
 
 
-def record_for(check, replayed):
+def record_for(check, replayed, *, legacy=False):
     """Derive a candidate from the saved check, without asking a model to transcribe values."""
     result = check["response"]["result"]
     receipt = check["receipt_id"]
     claim_id, ev, src = record_ids(check)
     simulation = check["request"]["operation"] == "experiment"
     if simulation:
-        statement, outcome, value, conditions = _prediction(result)
+        statement, outcome, value, conditions = _prediction(result, legacy)
         method = result["plan"]["manifest"]["model"]
+        inputs = [c.replace("=", " = ", 1) if "=" in c else "inputs = defaults" for c in conditions]
     else:
         statuses = [f'{e["claim_id"]} {e["solver"]}={e["status"]}' for e in evidence_rows(result)]
         method = "Milfoil solver evaluation"
-        conditions = [c["statement"] or c["id"] or "Unnamed claim" for c in check["request"]["claims"]]
+        claims = check["request"]["claims"]
+        conditions = [c["statement"] or c["id"] or "Unnamed claim" for c in claims]
+        inputs = [f'{claim["id"]} = {text}' for claim, text in zip(claims, conditions)]
         summary = ", ".join(statuses) or "No solver verdict"
         statement = f"{method} under {', '.join(conditions)} reported {summary}."
         outcome, value = dict(name=method), dict(type="qualitative", text=summary)
+    scope = dict(asserted=dict(conditions=list(dict.fromkeys(conditions))))
+    if legacy:
+        inputs = conditions
+    else:
+        scope["observed"] = {}  # No observed population or study arms in a calculation.
     provenance = dict(evidence_ids=[ev], source_ids=[src],
-                      derivation=dict(kind="calculated", method=method, inputs=list(dict.fromkeys(conditions))))
-    envelope = dict(scope=dict(asserted=dict(conditions=list(provenance["derivation"]["inputs"]))),
+                      derivation=dict(kind="calculated", method=method, inputs=list(dict.fromkeys(inputs))))
+    envelope = dict(scope=scope,
                     outcome=outcome, assertion=dict(relation="predictive" if value["type"] == "quantitative"
                                                     else "descriptive", value=value), provenance=provenance)
     claim = {"id": claim_id, "class": "derived_inference", "statement": statement,
