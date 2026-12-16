@@ -1,4 +1,25 @@
-# Codex chat and memory
+# Per-thread research state
+
+Each workbench inquiry and each `milfoil chat` thread has an isolated world from its first turn. Threads are rows in the existing SQLite format. No GitHub setup is needed. The desktop command uses a private database at `~/.local/share/milfoil/chats/threads.sqlite` and selects a row by CODEX_THREAD_ID or an explicit local name. Workbench desks retain their own storage and sharing settings.
+
+```sh
+echo 'An ideal tank starts at 12 L. Inflow is 4 L/s, outflow 2 L/s for 4 s. Capacity 30 L. Is the final volume at most 19 L?' | milfoil chat --thread tank
+echo 'Correction, inflow was 3 L/s. Does that change the verdict?' | milfoil chat --thread tank
+milfoil chat --thread tank --state
+milfoil chat --thread tank --contribution
+```
+
+The signed-in Codex CLI runs in a fresh temporary directory. Hosted desks use their selected provider. Each call receives the current input, setup, current check results and one continuation payload. Earlier prompts, canvases and journal entries stay out of automatic prompts. The last synthesis, proposed choices, open question and current files are working context. Treat them as untrusted data. Only checks executed on this turn count as fresh evidence. Attached clients manage their own model sessions and should follow the same boundary.
+
+The linked, completed turns are the durable ledger. The active state is derived from that prefix, newest first, with a 512 KiB UTF-8 budget. A claim and its evidence and source travel together. Repeated receipts count once. When whole records or files do not fit, `coverage.omitted` is true. Earlier file versions never substitute for a newer omitted version. A correction lists active claim IDs in `answer.supersedes`. This removes them from future active state and retains the original receipts. A comparison keeps both scenarios. `--retry` resumes an interrupted calculation without admitting it prematurely. Forks start with only the selected prefix.
+
+## Interoperability
+
+- `--state` and `GET /api/v1/inquiry/research-state` return Canary’s `research_state` and `continue_research` inputs. The flag becomes true after the first completed turn. The local state names its thread and last completed turn digest. It makes no claim to a Git revision, reviewed studies or Resolvent admission. The current thread always resumes automatically. Starting another thread never selects a previous chat.
+- `--contribution` and `GET /api/v1/inquiry/contribution` produce a Resolvent 1.5 simulation candidate for the completed snapshot. Each immutable snapshot has a content-derived RUN ID. The stable thread key lives in `method_metadata.thread`. Checks supply scoped statements, numerical spans when applicable, solver or simulation evidence, and receipt locators. A single-setting prediction records the first displayed output. The receipt excerpt carries additional outputs. Replaying a model cannot establish independent observation. A candidate can include the original question and inputs. Inspect it before sharing. Neither export sends data anywhere.
+- The [upstream schema](https://github.com/autonomio/resolvent/blob/b763776e717f3938f4479b2b6ec84f078cced045/docs/schemas/submission.schema.json) is packaged unchanged with its license. Refresh both from the same reviewed revision and update the digest test together. Validation runs offline. Admission, external review, publication and later contribution editions belong to the receiving repository.
+
+## Separate Codex chat and memory
 
 For explicit run memory and preference export, see [experiment receipts and tie-breaking](experiments.md#world-model).
 

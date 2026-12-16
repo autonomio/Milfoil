@@ -62,13 +62,13 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(branch["library"][0]["first_step"], "")
         self.assertEqual(branch["thread"]["turns"], main["turns"][:1])
         send(desk, "turn", choice=1, text="Use three")
-        self.assertEqual(context_for(desk.book)["prior_files"], [
-            dict(turn=1, path="src/main.py", content="x = 0\r\n", truncated=False)])
+        self.assertEqual(context_for(desk.book)["research_state"]["files"], [
+            dict(turn=1, path="src/main.py", content="x = 0\r\n")])
         child = answer(desk, "x = 3\n")["thread"]
         grandchild = send(desk, "fork", layout={"focus": 1})["thread"]
         self.assertEqual(grandchild["origin"]["thread"], child["id"])
         send(desk, "turn", text="Investigate further")
-        self.assertEqual(context_for(desk.book)["prior_files"][0]["content"], "x = 3\n")
+        self.assertEqual(context_for(desk.book)["research_state"]["files"][0]["content"], "x = 3\n")
         answer(desk)
         state = send(desk, "open", thread=child["id"], layout={"page": "path", "focus": 1})
         self.assertEqual(state["layout"]["page"], "path")
@@ -113,7 +113,7 @@ class ThreadTests(unittest.TestCase):
         self.assertNotIn(path, build_folder(data))
         self.assertEqual(inquiry_view(desk.state())["artifacts"], {})
         send(desk, "turn", text="Continue")
-        self.assertEqual([item["path"] for item in context_for(desk.book)["prior_files"]], ["src/main.py"])
+        self.assertEqual([item["path"] for item in context_for(desk.book)["research_state"]["files"]], ["src/main.py"])
         data["milfoil_version"] = "0.1.0.dev7"
         data["file_id"] = digest({k: v for k, v in data.items() if k != "file_id"})
         old = build_folder(data)
