@@ -131,7 +131,7 @@ function network(root, {nodes}, selection, inspect) {
           const dy = bend * (1 + k * .21);
           const d = 'M' + x + ' ' + y + ' C' + (x + side*dx) + ' ' + (y + side*dy)
             + ' ' + (b.x + b.side*dx) + ' ' + (b.y + b.side*dy) + ' ' + b.x + ' ' + b.y;
-          svg("path", {d, class:k ? "mf-strand" : "mf-spine", pathLength:1}, bundle);
+          svg("path", {d, class:(k ? "mf-strand" : "mf-spine") + " mf-mark", pathLength:1}, bundle);
         }
         edges.push({a:i,b:j,bundle});
       }
@@ -161,7 +161,7 @@ function drawing(root, {marks, description}, selection, inspect) {
   const ink = svg("g", {class:selection.progress == null ? "mf-enter" : ""}, sheet);
   const layers = marks.map(({pen,path,label,x,y,dx,dy}) => ({
     x,y,dx,dy,
-    line:path && svg("path", {class:"p" + pen, d:path, pathLength:1}, ink),
+    line:path && svg("path", {class:"p" + pen + " mf-mark", d:path, pathLength:1}, ink),
     text:label && svg("text", {"data-pen":pen, lengthAdjust:"spacingAndGlyphs"}, sheet, label)
   }));
   function frame(progress) {
@@ -247,7 +247,7 @@ function drawing(root, {marks, description}, selection, inspect) {
       task = requestAnimationFrame(tick);
     }
   } else frame(0);
-  add(root, "p", "mf-scope", "Conceptual illustration");
+  // The stamp names the basis.
   add(root, "p", "mf-note", description);
 }
 

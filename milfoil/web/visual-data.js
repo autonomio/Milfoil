@@ -1,6 +1,10 @@
 import {svg, number} from "./plot.js";
 
+// Marks that carry data take the figure's certainty pen (--mark, class mf-mark).
+// Guides, axes, hatching, selection and hit areas never do.
 const ink = "var(--ink)", given = "var(--blue)", muted = "var(--muted)", paper = "var(--paper)";
+const inked = "var(--mark,var(--ink))";
+const content = node => (node.classList.add("mf-mark"), node);
 const extent = values => [Math.min(...values), Math.max(...values)];
 const scale = ([lo, hi], start, end) => v =>
   lo === hi ? (start + end) / 2 : start + (end - start) * ((v - lo) / (hi - lo));
@@ -27,6 +31,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
   const n = items.length, data = items.map(d => d.values), active = items[selected];
   const tight = w < 420, size = tight ? 12.5 : 14;
   const pen = i => i === selected ? given : ink;
+  const markPen = i => i === selected ? given : inked;
   const path = (parent, d, stroke = ink, weight = 1, extra = {}) =>
     svg("path", {d, stroke, "stroke-width":weight, fill:"none", ...extra}, parent);
   const point = (parent, cx, cy, r, stroke, weight = 1) =>
@@ -81,7 +86,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
     text(chart, x1, y, right, "end", muted, half);
   }
   function bracket(parent, a, b, y, stroke, weight = 1) {
-    path(parent, `M${a} ${y-5}v10M${a} ${y}H${b}M${b} ${y-5}v10`, stroke, weight);
+    return path(parent, `M${a} ${y-5}v10M${a} ${y}H${b}M${b} ${y-5}v10`, stroke, weight);
   }
 
   if (["bars", "interval", "box", "waterfall"].includes(form)) {
@@ -103,7 +108,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
     if (bars || cumulative) path(chart, `M${x(0)} ${top}V${bottom}`, muted, .7);
     for (let i=0; i<rows; i++) {
       const total = i === n, g = total ? chart : item(i), y = top + (i + .5) * step;
-      const stroke = pen(i), weight = i === selected || total ? 1.8 : 1;
+      const stroke = pen(i), weight = i === selected || total ? 1.8 : 1, drawn = markPen(i);
       const v = data[i], label = total ? "Net" : items[i].label;
       const result = cumulative && !total ? signed(v[0]) : readouts[i];
       text(g, 1, y, label, "start", stroke, left-12);
@@ -112,22 +117,22 @@ export function renderData({chart, width:w, element, selected, select, progress 
         const a = x(cumulative && !total ? sums[i] : 0);
         const b = x(total ? sums.at(-1) : cumulative ? sums[i+1] : v[0]);
         if (cumulative && !total && i+1<n) {
-          path(g, `M${b} ${y+5}v${step-10}`, muted, .7, {"stroke-dasharray":"2 3"});
+          path(g, `M${b} ${y+5}v${step-10}`, muted, .5);
         }
-        if (a === b) point(g, a, y, 3, stroke, weight);
+        if (a === b) content(point(g, a, y, 3, drawn, weight));
         else if (cumulative && !total) {
           const shoulder = b - Math.sign(b-a)*Math.min(5, Math.abs(b-a));
-          path(g, `M${a} ${y-5}H${shoulder}L${b} ${y}L${shoulder} ${y+5}H${a}Z`, stroke, weight);
-        } else path(g, `M${a} ${y-5}H${b}v10H${a}Z`, stroke, weight);
+          content(path(g, `M${a} ${y-5}H${shoulder}L${b} ${y}L${shoulder} ${y+5}H${a}Z`, drawn, weight));
+        } else content(path(g, `M${a} ${y-5}H${b}v10H${a}Z`, drawn, weight));
         if (total) path(g, `M1 ${y-step/2}H${w-2}`, muted, .7);
       } else {
         const limits = v.map(x);
-        bracket(g, limits[0], limits.at(-1), y, stroke, weight);
+        content(bracket(g, limits[0], limits.at(-1), y, drawn, weight));
         if (form === "box") {
-          svg("rect", {x:limits[1], y:y-8, width:limits[3]-limits[1], height:16,
-            fill:paper, stroke, "stroke-width":weight}, g);
-          path(g, `M${limits[2]} ${y-8}v16`, stroke, 2);
-        } else point(g, limits[1], y, 4, stroke, weight);
+          content(svg("rect", {x:limits[1], y:y-8, width:limits[3]-limits[1], height:16,
+            fill:paper, stroke:drawn, "stroke-width":weight}, g));
+          content(path(g, `M${limits[2]} ${y-8}v16`, drawn, 2));
+        } else content(point(g, limits[1], y, 4, drawn, weight));
       }
       if (!total) hit(g, 0, y-step/2, w, step);
     }
@@ -150,9 +155,9 @@ export function renderData({chart, width:w, element, selected, select, progress 
       const l = y(v0), r = y(v1);
       const d = `M${left-11} ${a[i]}L${left} ${l}L${right} ${r}L${right+11} ${b[i]}`;
       path(g, d, "transparent", 12);
-      path(g, d, i === selected ? given : muted, i === selected ? 2 : 1);
-      point(g, left, l, 3, stroke);
-      point(g, right, r, 3, stroke);
+      content(path(g, d, i === selected ? given : muted, i === selected ? 2 : 1));
+      content(point(g, left, l, 3, markPen(i)));
+      content(point(g, right, r, 3, markPen(i)));
       const value = number(v0);
       text(g, 1, a[i], items[i].label, "start", stroke, left-22-length(value));
       text(g, left-15, a[i], value, "end", stroke, left-18);
@@ -183,7 +188,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
         const x = left + j*dx, gap = Math.min(3,dx*.14);
         const pattern = [];
         for (let pos = gap; pos < dx-gap; pos+=3) pattern.push(`M${x+pos} ${y-dy/2+3}v${dy-6}`);
-        path(g, pattern.join(""), pen(i), 1.5, {opacity:shade(value)});
+        path(g, pattern.join(""), markPen(i), 1.5, {opacity:shade(value)});
         const num = number(value);
         if (length(num)+12 < dx) text(g, x+dx/2, y, num, "middle", pen(i));
       });
@@ -226,7 +231,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
   if (status) text(chart, w-2, 12, status, "end", given);
   path(chart, `M${left} ${top-5}V${bottom+6}H${right}`, muted, .8);
   for (const v of new Set(ys)) text(chart, left-7, y(v), format(v), "end", muted, left-8);
-  if (ys[0]<0 && ys[1]>0) path(chart, `M${left} ${y(0)}H${right}`, muted, .7, {"stroke-dasharray":"3 5"});
+  if (ys[0]<0 && ys[1]>0) path(chart, `M${left} ${y(0)}H${right}`, muted, .5);
   ends(left,right,bottom+20,...xs.map(line || band ? caption : format));
   const xTitle = [x_label || (calibration ? "Predicted" : ""),hist ? unit : ""].filter(Boolean).join(" · ");
   text(chart, right, bottom+40, xTitle, "end", muted, right-2);
@@ -236,13 +241,13 @@ export function renderData({chart, width:w, element, selected, select, progress 
     const sample = Math.round(progress*(count-1)/100);
     const shown = n<=10 ? order : [selected];
     const endY = spread(shown.map(i => y(data[i].at(-1))), top, bottom);
-    path(chart, `M${x(sample)} ${top-6}V${bottom+6}`, given, .8, {"stroke-dasharray":"2 4"});
+    path(chart, `M${x(sample)} ${top-6}V${bottom+6}`, given, .7);
     for (const i of order) {
       const v = data[i], g = item(i), stroke = pen(i);
       const points = v.map((a,j) => [x(j),y(a)]);
       path(g, series(points), "transparent", 12);
-      path(g, series(points), stroke, i === selected ? 2 : 1, {opacity:i === selected ? 1 : .65});
-      if (count < 13) for (const [cx,cy] of points) point(g,cx,cy,2.4,stroke);
+      content(path(g, series(points), markPen(i), i === selected ? 2 : 1, {opacity:i === selected ? 1 : .65}));
+      if (count < 13) for (const [cx,cy] of points) content(point(g,cx,cy,2.4,markPen(i)));
       point(g, x(sample), y(v[sample]), i === selected ? 4.5 : 3, stroke, 1.5);
       const k = shown.indexOf(i);
       if (k>=0 && n>1) {
@@ -259,10 +264,10 @@ export function renderData({chart, width:w, element, selected, select, progress 
   if (band) {
     const id = "mf-band-"+(++hatchId), defs = svg("defs", {}, chart);
     const pattern = svg("pattern", {id,width:8,height:8,patternUnits:"userSpaceOnUse",patternTransform:"rotate(-45)"},defs);
-    path(pattern,"M1 0V8",ink,.7);
+    path(pattern,"M1 0V8",inked,.7);
     const trace = j => data.map((v,i) => [x(i),y(v[j])]);
-    path(chart,series([...trace(0),...trace(2).reverse()])+"Z",muted,.9,{fill:`url(#${id})`});
-    path(chart,series(trace(1)),ink,1.5);
+    content(path(chart,series([...trace(0),...trace(2).reverse()])+"Z",muted,.9,{fill:`url(#${id})`}));
+    content(path(chart,series(trace(1)),inked,1.5));
     for (const i of order) {
       const g = item(i), [lo,mid,hi]=data[i].map(y), cx=x(i);
       if (i===selected) {
@@ -270,7 +275,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
         const anchor = cx>(left+right)/2 ? "end" : "start";
         text(g, cx+(anchor==="end"?-6:6), mid-13,number(data[i][1]),anchor,given,(right-left)/2-8);
       }
-      point(g,cx,mid,i===selected?4.5:2.5,pen(i),1.5);
+      content(point(g,cx,mid,i===selected?4.5:2.5,markPen(i),1.5));
       const dx = n===1 ? right-left : (right-left)/(n-1);
       hit(g,Math.max(0,cx-dx/2),top,Math.min(w,cx+dx/2)-Math.max(0,cx-dx/2),bottom-top);
     }
@@ -279,7 +284,7 @@ export function renderData({chart, width:w, element, selected, select, progress 
   if (hist) {
     for (const i of order) {
       const g = item(i), [a,b,count]=data[i], x0=x(a), x1=x(b), h=y(frequencies[i]);
-      path(g, `M${x0} ${bottom}V${h}H${x1}V${bottom}Z`, pen(i), i===selected?2:1);
+      content(path(g, `M${x0} ${bottom}V${h}H${x1}V${bottom}Z`, markPen(i), i===selected?2:1));
       if (i===selected || length(number(count))+6<x1-x0)
         text(g, (x0+x1)/2, h-12, number(count), "middle", pen(i), x1-x0-2);
       hit(g,x0,top,x1-x0,bottom-top);
@@ -289,18 +294,18 @@ export function renderData({chart, width:w, element, selected, select, progress 
   if (pareto) {
     const front = order.filter(efficient).sort((a,b)=>data[a][0]-data[b][0]);
     const d = front.map((i,k) => (k ? "H" : "M")+x(data[i][0])+(k ? "V" : " ")+y(data[i][1])).join("");
-    path(chart,d,given,1.4);
+    content(path(chart,d,given,1.4));
   }
   if (calibration) {
-    path(chart,`M${left} ${bottom}L${right} ${top}`,muted,1,{"stroke-dasharray":"6 5"});
-    for (const [a,b] of data) path(chart,`M${x(a)} ${y(a)}V${y(b)}`,muted,.7);
+    path(chart,`M${left} ${bottom}L${right} ${top}`,muted,.7);
+    for (const [a,b] of data) content(path(chart,`M${x(a)} ${y(a)}V${y(b)}`,muted,.7));
   }
   const points = data.map(([a,b])=>[x(a),y(b)]);
   order.forEach(i => {
     const [cx,cy]=points[i], g=item(i);
-    const stroke = i===selected ? given : pareto && !efficient(i) ? muted : ink;
+    const stroke = i===selected ? given : pareto && !efficient(i) ? muted : inked;
     if (i===selected) point(g,cx,cy,8,given);
-    point(g,cx,cy,pareto && !efficient(i) ? 2.5 : 4,stroke,1.5);
+    content(point(g,cx,cy,pareto && !efficient(i) ? 2.5 : 4,stroke,1.5));
     point(g,cx,cy,10,"transparent").setAttribute("fill","transparent");
   });
   const occupied = [];
