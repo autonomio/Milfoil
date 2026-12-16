@@ -909,7 +909,7 @@ function thread(parent) {
       const ref=turn.inspected;
       const at=ref.form ? [ref.item?.label,...Object.entries(ref.settings).map(([k,v])=>k+" "+v),
         ref.progress<100?ref.progress+"%":""].filter(Boolean).join(" · ") :
-        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+ref.value+" "+ref.unit : ref.progress+"%");
+        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+(ref.rerun ? "rerun" : ref.value+" "+ref.unit) : ref.progress+"%");
       add(step,"div","reference",ref.title+" · "+at);
     }
     if(turn.input) add(step,"p","input",turn.input);
