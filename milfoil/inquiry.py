@@ -597,8 +597,10 @@ def _design(turn):
 def lens_spec(name):
     spec = model(name).SPEC
     studies = BEHAVIOR_STUDIES.get(name, ())
-    extra = {"behavior_studies": {k: behavior_catalog()[k] for k in studies},
-             "behavior_methods": method_catalog(name)} if studies else {}
+    extra = {}
+    if studies:
+        extra["behavior_studies"] = {k: behavior_catalog()[k] for k in studies}
+        extra["behavior_methods"] = method_catalog(name)
     return dict(descriptors=FAMILIES[name]["descriptors"], standing={k: standing(name)[k] for k in ("grade", "lines")},
                 **extra,
                 **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})
@@ -699,7 +701,7 @@ def _request(request, design):
         elif operation == "behavior":
             study = agent.Behavior.model_validate(request)
             if (study.data is None or study.source is not None or study.example or
-                    not any(behavior_applies(study.study,k) for k in design["lenses"])):
+                    not any(behavior_applies(study.study, k) for k in design["lenses"])):
                 raise ValueError("Select a matching lens and supply explicit behavior study data")
         else:
             raise ValueError("Use an experiment run, evaluate, phenomenon, behavior or investigate")

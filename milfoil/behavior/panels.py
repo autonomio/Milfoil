@@ -32,6 +32,32 @@ def forecast(rows, fits):
     )
 
 
+def acceptance(rows, fits):
+    """Estimate the component interaction only when acceptance alone was assigned."""
+    for rs in groups(rows, lambda r: r["person"]).values():
+        require(len({r["arm"] for r in rs}) == 1, "Each participant has one assignment")
+    arms = {r["arm"] for r in rows if not r["holdout"]}
+    require({"combined", "0-monitor"} <= arms, "Need monitoring alone and combined training")
+    if len(arms) < 4:
+        return dict(factorial=None)
+    return dict(
+        factorial={
+            k: E(
+                k,
+                "monitor acceptance period monitor*acceptance monitor*period acceptance*period monitor*acceptance*period @person",
+                m["family"],
+            ).estimate(rows, m["pooled_precision"], m["ridge"])
+            for k, m in fits.items()
+            if "family" in m
+        }
+    )
+
+
+def helping(r):
+    require(r["helped"] or not r["cost"], "Cost of helping must be zero without help")
+    return dict(costly=int(r["cost"] > 0))
+
+
 def transitions(rows, fits):
     return dict(
         steady=[
@@ -105,6 +131,10 @@ METHODS = {
         dict(
             context=binary("next_wanting", "wanting context gap @person"),
             forward=binary("next_wanting", "tone contact wanting context gap tone*wanting tone*gap @person"),
+            onset=binary("next_wanting", "tone contact context gap tone*gap @person", subset=(("wanting", 0),)),
+            continuation=binary(
+                "next_wanting", "tone contact context gap tone*gap @person", subset=(("wanting", 1),)
+            ),
             reverse=E("next_tone", "tone contact wanting context gap @person"),
             reverse_baseline=E("next_tone", "tone contact context gap @person"),
             persistence=binary("preoccupied", "wanting tone context @person"),
@@ -233,9 +263,11 @@ METHODS = {
         dict(
             model=binary("helped", "request capacity familiar familiar*request familiar*capacity @person"),
             reported=binary("helped", "request capacity warmth familiar warmth*familiar @person"),
+            costly=binary("costly", "request capacity warmth familiar warmth*familiar @person"),
             cost=E("cost", "request capacity warmth familiar warmth*familiar @person"),
         ),
         "familiar request",
+        derive=helping,
         demo=lambda r, i, g: r.update(cost=r["cost"] * r["helped"]),
     ),
     "A01": panel(
@@ -756,7 +788,7 @@ METHODS.update(
         ),
         "P03": panel(
             "P03",
-            "Repeated counts during baseline, post-training and follow-up. Both components can vary independently.",
+            "Repeated counts. Reference arm is monitoring alone. Baseline precedes post and optional follow-up.",
             dict(
                 monitor=Bit,
                 acceptance=Bit,
@@ -768,13 +800,24 @@ METHODS.update(
             {
                 k: E(
                     k,
-                    "monitor acceptance period monitor*acceptance monitor*period acceptance*period monitor*acceptance*period @person",
+                    "arm period arm*period @person",
                     "negative_binomial" if k != "loneliness" else "linear",
                 )
                 for k in ("interactions", "people", "loneliness")
             },
             "monitor acceptance period",
-            demo=lambda r, i, g: r.update(interactions=int(g.negative_binomial(1, 0.2))),
+            derive=lambda r: dict(
+                arm={(1, 0): "0-monitor", (1, 1): "combined", (0, 0): "control", (0, 1): "acceptance"}[
+                    r["monitor"], r["acceptance"]
+                ]
+            ),
+            extra=acceptance,
+            demo=lambda r, i, g: r.update(
+                person=str(i % 20),
+                monitor=i % 2,
+                acceptance=(i // 2) % 2,
+                interactions=int(g.negative_binomial(1, 0.2)),
+            ),
         ),
         "A14": panel(
             "A14",

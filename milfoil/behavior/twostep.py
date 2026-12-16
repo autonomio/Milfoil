@@ -223,9 +223,8 @@ class Range(Record):
     high: float
 
 
-def trajectories(schedule, common, rng, agent, coefficient):
+def trajectories(schedule, common, rng, agent, coefficient, actual=None):
     """Candidate log odds are a scaled, pre-decision feature. Unobserved opportunities skip learning."""
-    from scipy.special import expit
 
     states = {}
     rows = []
@@ -244,10 +243,18 @@ def trajectories(schedule, common, rng, agent, coefficient):
             cue=cue,
             inference=2 * belief - 1,
         )
-        a = int(rng.random() < expit(coefficient * features[agent]))
-        usual = int(rng.random() < common)
+        if actual is None:
+            a = int(rng.random() < np.exp(-np.logaddexp(0.0, -coefficient * features[agent])))
+            usual = int(rng.random() < common)
+        else:
+            trial = actual[len(rows)]
+            require(
+                trial.person == r.person and trial.holdout == r.test and trial.session == 1,
+                "Match observations to the observed schedule in order, one session per person",
+            )
+            a, usual = trial.first, trial.common
         state = a if usual else 1 - a
-        y = int(rng.random() < r.reward[state])
+        y = int(rng.random() < r.reward[state]) if actual is None else trial.reward
         rows.append((features, a, r.test))
         choices.append(Choice(person=r.person, first=a, reward=y, common=usual, holdout=r.test))
         cached[a] += 0.4 * (y - cached[a])
@@ -258,8 +265,23 @@ def trajectories(schedule, common, rng, agent, coefficient):
     return rows, choices
 
 
+def signatures(choices, lags):
+    """Held-out probability of repeating the choice k steps back, by feedback."""
+    cells = {}
+    for rs in groups(choices, lambda r: r.person).values():
+        for i, r in enumerate(rs):
+            if not r.holdout:
+                continue
+            for k in range(1, min(lags, i) + 1):
+                old = rs[i - k]
+                key = f"lag={k},reward={old.reward},common={old.common}"
+                cells.setdefault(key, []).append(int(r.first == old.first))
+    return {k: np.mean(v) for k, v in cells.items()}
+
+
 class Recovery(Record):
     schedule: list[Schedule] = Field(min_length=2)
+    observations: list[Choice] | None = None
     common: Prob = 0.7
     replicates: int = Field(ge=1, le=1000)
     ranges: list[Range] = Field(min_length=1, max_length=12)
@@ -306,16 +328,32 @@ class Recovery(Record):
                 observed=np.mean(y[held]),
             )
 
+        observed = None
+        if self.observations is not None:
+            require(
+                len(self.observations) == sum(r.observed for r in self.schedule),
+                "Supply one observation per observed trial",
+            )
+            data, choices = trajectories(self.schedule, self.common, None, None, None, self.observations)
+            observed = dict(
+                fits={k: refit(data, k) for k in names},
+                lags=lagged(choices, self.lags),
+                heldout=signatures(choices, self.lags),
+            )
+
         def investigate(agent, limits):
             wins = dict.fromkeys(names, 0)
             biases = []
             covered = []
             losses = []
+            comparisons = {}
             rep = None
             for _ in range(self.replicates):
                 true = 0 if agent == "random" else rng.uniform(limits.low, limits.high)
                 data, choices = trajectories(self.schedule, self.common, rng, agent, true)
                 fits = {k: refit(data, k) for k in names}
+                for cell, value in signatures(choices, self.lags).items():
+                    comparisons.setdefault(cell, []).append(value)
                 own = fits[agent]
                 err = own["coefficient"] - true
                 if own["se"] is not None:
@@ -331,10 +369,22 @@ class Recovery(Record):
                 coverage=np.mean(covered) if covered else None,
                 identified=len(biases),
                 mean_losses=np.mean(losses, axis=0),
+                heldout={
+                    k: dict(
+                        mean=np.mean(v),
+                        replicates=len(v),
+                        observed=observed["heldout"].get(k) if observed else None,
+                    )
+                    for k, v in comparisons.items()
+                },
                 first=rep,
             )
 
-        return dict(candidates=names, by_range=[{k: investigate(k, r) for k in names} for r in self.ranges])
+        return dict(
+            candidates=names,
+            observed=observed,
+            by_range=[{k: investigate(k, r) for k in names} for r in self.ranges],
+        )
 
 
 def simulated():
@@ -372,7 +422,7 @@ def sessions():
 
 
 def recovery():
-    return dict(
+    example = dict(
         replicates=3,
         ranges=[dict(low=1, high=5)],
         schedule=[
@@ -381,6 +431,9 @@ def recovery():
             for t in range(40)
         ],
     )
+    schedule = [Schedule(**r) for r in example["schedule"]]
+    choices = trajectories(schedule, 0.7, np.random.default_rng(1337), "planning", 4)[1]
+    return dict(**example, observations=[r.model_dump() for r in choices])
 
 
 METHODS = {

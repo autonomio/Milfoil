@@ -1,6 +1,6 @@
 """Public Python interface for Milfoil."""
 
-__version__ = "0.1.0.dev43"
+__version__ = "0.1.0.dev44"
 
 from formalgen.equation_catalog import check_equation, equation, lookup
 from formalgen.inference import investigate

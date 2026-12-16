@@ -101,6 +101,27 @@ class Experiments(unittest.TestCase):
             all(abs(sum(row) - 1) < 1e-10 for row in calc("B13")["models"]["tailored"]["probabilities"])
         )
 
+    def test_sparse_participant_effects(self):
+        # Within-person contrast is orthogonal to the pooled intercepts.
+        rows = [dict(person=str(i), x=x, y=i % 5 + (i % 2 + 1) * x) for i in range(300) for x in (-1, 1)]
+        fit = glm(rows, "y", "x @person")
+        self.assertAlmostEqual(fit["coefficients"]["x"], 1.5)
+        self.assertAlmostEqual(fit["cluster_se"]["x"], 0.5 / np.sqrt(300))
+        self.assertEqual(len(fit["coefficients"]), 302)
+        self.assertCountEqual(fit["covariance"], ["intercept", "x"])
+        with self.assertRaisesRegex(ValueError, "eligible trials"):
+            glm([dict(person="a", n=0, y=1)], "y", "", "binary", total="n")
+
+    def test_attention_onset_and_component_assignment(self):
+        r = calc("B02")["models"]
+        self.assertEqual(r["onset"]["n"] + r["continuation"]["n"], r["forward"]["n"])
+        rows = data("P03")["rows"]
+        r = calc("P03", rows=[v for v in rows if v["monitor"] or not v["acceptance"]], ridge=0.0)
+        self.assertIsNone(r["factorial"])
+        self.assertIn("arm[combined]*period[post]", r["models"]["people"]["coefficients"])
+        full = calc("P03")["factorial"]["interactions"]
+        self.assertIn("monitor*acceptance*period[post]", full["coefficients"])
+
     def test_group_assignment(self):
         rows = data("B11")["rows"]
         rows[0]["offer"] = 1 - rows[0]["offer"]
@@ -141,6 +162,8 @@ class Experiments(unittest.TestCase):
         self.assertEqual(len(r["equal_thresholds"]["thresholds"]), 1)
         self.assertEqual(len(r["equal_loadings"]["thresholds"]), 2)
         r = calc("B12")
+        self.assertCountEqual(r["measurement"], ["correlated", "one_factor", "strict"])
+        self.assertTrue(all(np.isfinite(v["heldout_log_density"]) for v in r["measurement"].values()))
         self.assertEqual(r["separate"]["heldout"]["n"], 20)
         self.assertEqual(len(r["lagged"]), 4)
         self.assertEqual(len(calc("P09")["facets"]), 5)
@@ -163,6 +186,8 @@ class Experiments(unittest.TestCase):
             r["confidential"] = False
         self.assertEqual(calc("A11", rows=rows)["eligible"], [])
         r = calc("W06")
+        self.assertEqual(r["observed"]["work_difference"], 3)
+        self.assertEqual(r["observed"]["available_minutes_difference"], 0)
         self.assertGreaterEqual(r["adaptive"]["completed"], max(t["completed"] for t in r["fixed"]))
         r = calc("C09")
         self.assertTrue(all(not t["action"] for t in r["actual"]["path"][3:]))
@@ -194,6 +219,17 @@ class Experiments(unittest.TestCase):
         ).parse()
         self.assertEqual((history[0].first, history[0].common, history[0].reward), (1, 0, 1))
         r = calc("Q17", replicates=2)
+        actual = r["observed"]
+        self.assertTrue(actual["heldout"])
+        self.assertEqual(len(actual["fits"]), 6)
+        trials = data("Q17")["observations"]
+        for trial in trials:
+            if trial["holdout"]:
+                trial["first"] = 1 - trial["first"]
+        changed = calc("Q17", replicates=2, observations=trials)
+        self.assertEqual(changed["by_range"][0]["planning"]["selection"], r["by_range"][0]["planning"]["selection"])
+        for name, fit in actual["fits"].items():
+            self.assertEqual(changed["observed"]["fits"][name]["coefficient"], fit["coefficient"])
         for block in r["by_range"]:
             for name, run in block.items():
                 self.assertEqual(len(run["first"]["fits"]), len(block))

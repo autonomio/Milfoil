@@ -328,7 +328,33 @@ class Savings(Record):
             )
 
         transitions = [(x, y) for r in train for x, y in zip(r.periods, r.periods[1:])]
+        # Learn net flows and transitions from earlier cohorts alone. Each
+        # active state can lose mass to permanent job exit at period end.
+        horizon = max(len(r.periods) for r in train)
+        states = groups([v for r in train for v in r.periods], lambda v: v.participating)
+        flow = np.zeros(2)
+        transition = np.zeros((2, 2))
+        for s, observations in states.items():
+            flow[s] = np.mean([v.deposit + v.vested - v.withdrawal for v in observations])
+            destinations = [y.participating for x, y in transitions if x.participating == s]
+            if destinations:
+                retained = 1 - np.mean([v.exit for v in observations])
+                transition[s] = retained * np.bincount(destinations, minlength=2) / len(destinations)
+        forecast = np.zeros(2)
+        for _ in range(horizon):
+            forecast = flow + transition @ forecast
+        complete = [
+            r for r in test if len(r.periods) == horizon or (len(r.periods) < horizon and r.periods[-1].exit)
+        ]
+        valid = [r for r in complete if r.periods[0].participating in states]
         return dict(
+            transition=transition,
+            horizon=horizon,
+            flow=flow,
+            excluded=len(test) - len(valid),
+            projected=score(
+                [net(r) for r in valid], np.array([forecast[r.periods[0].participating] for r in valid])
+            ),
             enrollment_only=model(lambda r: r.periods[0].participating),
             enrollment_and_rate=model(lambda r: (r.periods[0].participating, r.periods[0].rate)),
             hazards=[

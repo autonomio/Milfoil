@@ -1,5 +1,6 @@
 """Explicit constraints. No thresholds are imported from a source or inferred from participation."""
 
+from typing import Literal
 import numpy as np
 from pydantic import Field
 from .common import Bit, Count, Label, Nonnegative, Positive, Prob, Record, groups, rate, require
@@ -165,10 +166,49 @@ class Week(Record):
     alternatives: list[Load] = Field(min_length=1)
 
 
+class WorkLog(Record):
+    person: Label
+    arm: Literal["fixed", "adaptive"]
+    week: int = Field(ge=1, le=4)
+    available: Nonnegative
+    assigned: Nonnegative
+    completed: Nonnegative
+    burden: Nonnegative
+    returned: Bit | None
+
+
+def four_weeks(log):
+    for rs in groups(log, lambda r: r.person).values():
+        require(
+            sorted(r.week for r in rs) == [1, 2, 3, 4] and len({r.arm for r in rs}) == 1,
+            "Keep one assignment and all four weeks per person, including zero-work weeks",
+        )
+        require(all(r.completed <= r.assigned for r in rs), "Completed work exceeds assignment")
+    arms = {}
+    for k, rs in groups(log, lambda r: r.arm).items():
+        n = len(rs) // 4
+        arms[k] = dict(
+            people=n,
+            minutes=sum(r.available for r in rs) / n,
+            completed=sum(r.completed for r in rs) / n,
+            mean_burden=np.mean([r.burden for r in rs]),
+            voluntary_returns=rate([r.returned for r in rs]),
+            after_fourth_week=rate([r.returned for r in rs if r.week == 4]),
+        )
+    require(len(arms) == 2, "Supply both schedules")
+    a, b = arms["adaptive"], arms["fixed"]
+    return dict(
+        arms=arms,
+        available_minutes_difference=a["minutes"] - b["minutes"],
+        work_difference=a["completed"] - b["completed"],
+    )
+
+
 class Work(Record):
     """Finite schedule over supplied sessions. Nonreturn is absorbing. Match fixed schedules by workload."""
 
     weeks: list[Week] = Field(min_length=1)
+    observations: list[WorkLog] | None = None
 
     def run(self):
         allowed = [
@@ -196,7 +236,11 @@ class Work(Record):
             )
 
         common = set.intersection(*[{r.work for r in rs} for rs in allowed])
-        return dict(adaptive=optimize(None), fixed=[optimize(level) for level in sorted(common)])
+        return dict(
+            adaptive=optimize(None),
+            fixed=[optimize(level) for level in sorted(common)],
+            observed=four_weeks(self.observations) if self.observations is not None else None,
+        )
 
 
 class Correction(Record):
@@ -326,7 +370,22 @@ METHODS = {
                     ],
                 )
                 for t in (10, 5, 15, 10)
-            ]
+            ],
+            observations=[
+                dict(
+                    person=arm,
+                    arm=arm,
+                    week=i,
+                    available=t,
+                    assigned=amount,
+                    completed=amount,
+                    burden=amount,
+                    returned=int(i < 4 or arm == "adaptive"),
+                )
+                for arm in ("fixed", "adaptive")
+                for i, t in enumerate((10, 5, 15, 10), 1)
+                for amount in [1 if arm == "fixed" else min(2, t // 5)]
+            ],
         ),
     ),
     "W08": (

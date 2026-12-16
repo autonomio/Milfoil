@@ -9,7 +9,10 @@ from .common import Bit, Count, Label, Nonnegative, Positive, Prob, Record, requ
 
 def design(rows, terms, train):
     """Treat strings as factors, @ as pooled deviations, ~ as training-person centering."""
-    X = {"intercept": np.ones(len(rows))}
+    from scipy import sparse
+
+    names = ["intercept"]
+    blocks = [np.ones((len(rows), 1))]
     cache = {}
 
     def factor(term):
@@ -22,21 +25,41 @@ def design(rows, terms, train):
             centers = {k: raw[ix].mean() for k, ix in by.items()}
             overall = raw[train].mean()
             cols = {term: raw - np.array([centers.get(r["person"], overall) for r in rows])}
-        elif term.startswith("@") or isinstance(rows[0][key], str):
+        elif isinstance(rows[0][key], str):
             levels = sorted(set(raw[train]))
-            if not term.startswith("@"):
-                require(set(raw) <= set(levels), f"Unknown test category in {key}")
-                levels = levels[1:]
-            cols = {f"{term}[{v}]": (raw == v).astype(float) for v in levels}
+            require(set(raw) <= set(levels), f"Unknown test category in {key}")
+            cols = {f"{term}[{v}]": (raw == v).astype(float) for v in levels[1:]}
         else:
             cols = {term: raw.astype(float)}
         cache[term] = cols
         return cols
 
     for term in terms.split():
-        for pair in product(*(factor(c).items() for c in term.split("*"))):
-            X["*".join(k for k, _ in pair)] = np.prod([a for _, a in pair], axis=0)
-    return list(X), np.column_stack(list(X.values()))
+        parts = term.split("*")
+        pooled = [c for c in parts if c.startswith("@")]
+        if pooled:
+            # One entry per row, even for interactions between two large groups.
+            keys = [tuple(r[c[1:]] for c in pooled) for r in rows]
+            levels = sorted({key for key, keep in zip(keys, train) if keep})
+            index = {k: i for i, k in enumerate(levels)}
+            ix = [i for i, k in enumerate(keys) if k in index]
+            indicator = sparse.csr_matrix(
+                (np.ones(len(ix)), (ix, [index[keys[i]] for i in ix])), shape=(len(rows), len(levels))
+            )
+        for pair in product(*(factor(c).items() for c in parts if c not in pooled)):
+            name = "*".join(k for k, _ in pair)
+            col = np.prod([a for _, a in pair], axis=0) if pair else None
+            if pooled:
+                prefix = name + "*" if name else ""
+                names.extend(prefix + "*".join(f"{c}[{v}]" for c, v in zip(pooled, key)) for key in levels)
+                blocks.append(indicator if col is None else indicator.multiply(col[:, None]))
+            else:
+                names.append(name)
+                blocks.append(col[:, None])
+    require(len(set(names)) == len(names), "Ambiguous factor names")
+    if len(names) > 256 or len(rows) * len(names) > 4_000_000:
+        return names, sparse.hstack([sparse.csr_matrix(b) for b in blocks], format="csr")
+    return names, np.column_stack([b.toarray() if sparse.issparse(b) else b for b in blocks])
 
 
 def glm(
@@ -55,8 +78,11 @@ def glm(
     """Cluster sandwich for the fixed, penalized likelihood. @ coefficients have precision pool."""
     from scipy.special import expit, gammaln, softmax
     from scipy.optimize import minimize
+    from scipy import sparse
 
     n_all = len(rows)
+    if total:
+        require(all(r[total] or not r[outcome] for r in rows), "Events without eligible trials")
     rows = [r for r in rows if r[outcome] is not None and (not total or r[total])]
     train = np.array([not r.get("holdout") for r in rows], bool)
     require(train.any(), f"No observed training data for {outcome}")
@@ -70,18 +96,25 @@ def glm(
         require(all(y0 <= n), "Events exceed eligible trials")
     if family == "positive":
         require(all(y0 > 0), "Expect positive counts")
-    off = np.log(np.array([r[exposure] if exposure else 1 for r in rows], float))
+    duration = np.array([r[exposure] if exposure else 1 for r in rows], float)
+    require(all(duration > 0), "Positive exposure required")
+    off = np.log(duration)
     penalty = np.array([0.0 if j == 0 else pool if "@" in name else ridge for j, name in enumerate(names)])
     # Precondition without changing the penalty in the original units.
-    scale = np.sqrt(np.mean(raw[train] ** 2, axis=0))
+    large = sparse.issparse(raw)
+    if large:
+        scale = np.sqrt(raw[train].power(2).mean(axis=0).A1)
+    else:
+        scale = np.sqrt(np.mean(raw[train] ** 2, axis=0))
     scale[scale == 0] = 1.0
-    x = raw / scale
+    x = raw.multiply(1 / scale).tocsr() if large else raw / scale
     X = x[train]
     y = y0[train]
     reg = penalty / scale**2
     unpen = reg == 0
-    if np.linalg.matrix_rank(X[:, unpen]) < unpen.sum():
-        return dict(status="aliased predictors", terms=names, n=len(X), outcome=outcome)
+    fixed = X[:, unpen]
+    if np.linalg.matrix_rank(fixed.toarray() if large else fixed) < unpen.sum():
+        return dict(status="aliased predictors", terms=names, n=len(y), outcome=outcome)
 
     def packed(values):
         return dict(zip(names, values))
@@ -112,7 +145,7 @@ def glm(
         target = (y0[:, None] == keys).astype(float)
 
         def logits(b, x):
-            return np.column_stack((np.zeros(len(x)), x @ b))
+            return np.column_stack((np.zeros(x.shape[0]), x @ b))
 
         def objective(flat):
             from scipy.special import log_softmax
@@ -182,8 +215,14 @@ def glm(
             return mean, mean * (1 + mu - mean)
         return mu, mu
 
+    def information(weights):
+        if large:
+            return (X.T @ X.multiply(weights[:, None]) + sparse.diags(reg)).tocsc()
+        return X.T @ (weights[:, None] * X) + np.diag(reg)
+
     if family == "linear":
-        b = np.linalg.solve(X.T @ X + np.diag(reg), X.T @ y)
+        h = information(np.ones(len(y)))
+        b = (sparse.linalg.spsolve if large else np.linalg.solve)(h, X.T @ y)
         alpha = 0.0
     else:
 
@@ -226,15 +265,23 @@ def glm(
     mu, derivative = response(b, x, off, alpha)
     weights = 1 / (1 + alpha * mu[train])
     residual = (y - n[train] * mu[train]) * weights
-    h = X.T @ ((n[train] * derivative[train] * weights)[:, None] * X) + np.diag(reg)
+    if family != "linear":
+        h = information(n[train] * derivative[train] * weights)
     observed = [r for r, t in zip(rows, train) if t]
     by = groups(range(len(y)), lambda i: observed[i][cluster])
     se = None
     if len(by) > 1:
-        scores = np.array([residual[ix] @ X[ix] for ix in by.values()])
-        influence = np.linalg.solve(h, scores.T).T / scale
-        se = packed(np.linalg.norm(influence, axis=0))
-        info["covariance"] = {k: packed(row) for k, row in zip(names, influence.T @ influence) if "@" not in k}
+        # Solve only for fixed contrasts. A full covariance over every person
+        # or timestamp would require quadratic storage.
+        idx = [j for j, k in enumerate(names) if "@" not in k]
+        labels = [names[j] for j in idx]
+        selector = np.zeros((len(names), len(idx)))
+        selector[idx, np.arange(len(idx))] = 1 / scale[idx]
+        columns = sparse.linalg.splu(h).solve(selector) if large else np.linalg.solve(h, selector)
+        contributions = (X @ columns) * residual[:, None]
+        influence = np.array([contributions[ix].sum(axis=0) for ix in by.values()])
+        se = dict(zip(labels, np.linalg.norm(influence, axis=0)))
+        info["covariance"] = {k: dict(zip(labels, row)) for k, row in zip(labels, influence.T @ influence)}
     return dict(
         **info,
         coefficients=packed(b / scale),

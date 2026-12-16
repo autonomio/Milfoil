@@ -227,21 +227,57 @@ class Components(Record):
             )
         X = np.array([r.current for r in self.rows if not r.holdout])
         require(len(X) > 4 and any(r.holdout for r in self.rows), "Need training and held-out episodes")
+        # Score the same four-dimensional outcome under each restriction.
+        current = np.array([r.current for r in self.rows])
+        previous = np.array([r.previous for r in self.rows])
+        train = np.array([not r.holdout for r in self.rows])
+
+        def likelihood(residual, covariance):
+            sigma = covariance + 1.0e-8 * np.eye(4)
+            held = residual[~train]
+            mahalanobis = np.sum(held * np.linalg.solve(sigma, held.T).T, axis=1)
+            return dict(
+                covariance=covariance,
+                heldout_log_density=-0.5
+                * (4 * np.log(2 * np.pi) + np.linalg.slogdet(sigma)[1] + mahalanobis.mean()),
+            )
+
+        # One shared latent score vs unrestricted contemporaneous dependence.
+        centered = current - X.mean(0)
+        factor, projection = factor_model(centered[train], [0] * 4)
+        values = (centered @ projection).ravel()
+        for r, v in zip(rows, values):
+            r["factor"] = v
+        measurement = dict(
+            one_factor=likelihood(centered, factor["observed_covariance"]),
+            correlated=likelihood(centered, np.cov(X.T, bias=True)),
+        )
+        sequence = np.empty_like(current)
         prior = " ".join("prior_" + k for k in names)
         links = {}
         for i, k in enumerate(names):
             restricted = "prior_" + names[max(0, i - 1)]
+            predecessor = np.column_stack((np.ones(len(rows)), previous[:, max(0, i - 1)]))
+            beta = np.linalg.lstsq(predecessor[train], X[:, i], rcond=None)[0]
+            sequence[:, i] = current[:, i] - predecessor @ beta
             links[k] = dict(
                 strict=glm(rows, k, restricted),
                 unrestricted=glm(rows, k, prior),
                 order=glm(rows, k, restricted + " position_" + k + " " + restricted + "*position_" + k),
             )
+        measurement["strict"] = likelihood(sequence, np.diag(np.mean(sequence[train] ** 2, axis=0)))
         return dict(
+            measurement=measurement,
             covariance=np.cov(X.T),
             lagged=links,
             **{
                 label: glm(rows, "action", terms, "binary", ridge=0.05)
-                for label, terms in (("single", "total"), ("separate", " ".join(names)), ("strict", "focus"))
+                for label, terms in (
+                    ("single", "total"),
+                    ("latent", "factor"),
+                    ("separate", " ".join(names)),
+                    ("strict", "focus"),
+                )
             },
         )
 
@@ -279,7 +315,7 @@ def factor_model(X, groups):
     start = [0.4] * m + [0.0] * m + [0.0] * (n - 1)
     v, fit = optimize(loss, [start], [(-6, 6)] * len(start))
     L, cov, sigma = decode(v)
-    return dict(loadings=L, covariance=cov, fit=fit), np.linalg.solve(sigma, L @ cov)
+    return dict(loadings=L, covariance=cov, observed_covariance=sigma, fit=fit), np.linalg.solve(sigma, L @ cov)
 
 
 class ExperienceSampling(Record):

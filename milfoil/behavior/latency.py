@@ -255,7 +255,9 @@ def race(rows, allow_failure):
         log_likelihood += (np.logaddexp(np.log(f), np.log1p(-f) + stop_lp) if f else stop_lp).sum()
         log_likelihood += counts @ (inhibit(delays, v) + np.log1p(-f))
         return (
-            0.5 * np.sum(((v[:6] - priors) / spreads) ** 2) - log_likelihood - (0.5 * np.log(f) + 7 * np.log1p(-f) if f else 0.0)
+            0.5 * np.sum(((v[:6] - priors) / spreads) ** 2)
+            - log_likelihood
+            - (0.5 * np.log(f) + 7 * np.log1p(-f) if f else 0.0)
         )
 
     start = list(priors) + ([0.1] if allow_failure else [])

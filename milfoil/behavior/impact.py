@@ -136,7 +136,7 @@ class Network(Record):
                 clusters=len({r.cluster for r, _ in rows}),
                 positive=support,
                 mean=sum(r.outcome / p for r, p in rows) / len(observed) if rows and support else None,
-                hajek=(sum(r.outcome/p for r,p in rows)/sum(1/p for _,p in rows)) if rows and support else None,
+                hajek=(sum(r.outcome / p for r, p in rows) / sum(1 / p for _, p in rows)) if rows and support else None,
             )
 
         def contrast(a, b):
