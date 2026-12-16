@@ -803,15 +803,15 @@
   "grade": "level",
   "lines": [
    "Model.",
-   "No clear gain over the last price of the first half on 50 laboratory markets it had not seen. In nine of ten forecasts it was at most 8.11 % off the price, against 10.",
+   "No clear gain over recent prices without the schedule change on 53 laboratory markets it had not seen. In nine of ten forecasts it was at most 4.65 % off the price, against 4.69. With the last completed round it would be 4.6.",
    "Beats immediate clearing on 111 classroom markets it had not seen. In nine of ten forecasts it was at most 19.6 % off the price, against 20.8."
   ],
   "ranges": [
    {
     "output": "price",
-    "within": 15.5,
+    "within": 22.8,
     "times": null,
-    "on": "50 laboratory markets"
+    "on": "53 laboratory markets"
    },
    {
     "output": "price",

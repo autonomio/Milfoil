@@ -295,6 +295,36 @@ class LensTests(TestCase):
         self.assertEqual(list(lab), ["pair"])
         self.assertEqual(lab["pair"][0][-2:], [50, 50])
 
+    def test_auction_records_include_trades_reported_only_by_sellers(self):
+        rows = evidence.table("auctions")["rows"]
+        sessions = {r["session"]: r for r in rows}
+        self.assertEqual(len(sessions), 104)
+        self.assertEqual(sum(len(r["prices"]) for r in rows), 1231)
+        self.assertEqual(sessions["Same-game5"]["prices"], [85, 88, 89, 88, 89, 90, 90, 88])
+        self.assertEqual(sessions["BBLargeCE-game8"]["prices"][:3], [75, 85, 100])
+        self.assertEqual(sessions["FullLargeCE-game8"]["values"], [103, 108, *range(123, 159, 5)])
+        self.assertEqual(sessions["FullLargeCE-game9"]["values"], list(range(123, 169, 5)))
+        self.assertEqual(sessions["FullLargeCE-game9"]["costs"], list(range(63, 109, 5)))
+
+    def test_market_updates_after_each_completed_round(self):
+        market = model("market")
+        self.assertEqual(market.next_price([80, 100], 100, 120), 100)
+        self.assertEqual(market.next_price([2], 100, 10), 0)
+        for prices in ([], [-1], [float("nan")]):
+            self.assertRaises(ValueError, market.next_price, prices, 100, 100)
+        auctions = evidence.table("auctions")
+        row = auctions["rows"][0]
+        data = auctions | dict(rows=[row | dict(prices=[80, 100, 120, 90])])
+        with patch.object(market, "table", side_effect=[data, evidence.table("classes")]), \
+                patch.object(market, "versus", lambda errors, **kwargs: errors):
+            lab, _ = market.evidence()
+        first, second = lab[row["session"]]
+        self.assertAlmostEqual(first[0], 100 * (1 - 95 / 120))
+        self.assertAlmostEqual(second[0], 100 * (113.75 / 90 - 1))
+        self.assertEqual(second[-2:], [100 * (100 / 90 - 1), 0])
+        self.assertEqual(standing("market")["ranges"][0]["within"],
+                         market.evidence()[0]["held_back"]["within"]["immediate clearing"])
+
     def test_fluid_control_reproduces_the_development_fit(self):
         import numpy as np
 
