@@ -204,7 +204,7 @@ The path starts at `response.result`. Object keys are strings and list indices s
 First check native options such as projections, target regions and solver claims. If they cannot answer the question or require disproportionate work, submit a separate `respond` with a reply like this one. Wait for the saved `justifications` before proceeding.
 
 ```json
-{"checks":[],"answer":null,"justify":[{"kind":"external","checks":[0],"method":"Integrate each Gaussian above 0.5 in the observed units using erfc.","alternative":"Gaussian discrimination in measurement design","evidence":"The design optimizes the cutoff. The instrument fixes it at 0.5.","reason":"The error rate must describe the installed instrument."}]}
+{"checks":[],"answer":null,"justify":[{"kind":"external","checks":[0],"method":"Use Gaussian tails at 0.3 and 0.7 in transmission units to compute the three bin probabilities for each prediction.","alternative":"Fixed-threshold Gaussian probe","evidence":"The probe scores one binary split. This instrument returns three bins from the same reading.","reason":"Ranking requires the probabilities for all three outcomes."}]}
 ```
 
 Use `comparison` for calculations on receipts or `external` for a separate calculation or tool. Identify the source checks by distinct zero-based indices from this turn. For input preparation submit `external` with `checks: []` before step 2. For calculations on returned checks submit the justification between steps 2 and 4.

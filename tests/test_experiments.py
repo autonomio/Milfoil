@@ -201,6 +201,31 @@ class CompiledExperiments(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs"):
                 compile_experiment(plan, trusted_base=Path(temp))
 
+    def test_fixed_gaussian_detector_across_the_sweep(self):
+        probe = dict(sigma=.07, cost=1, threshold=.5)
+        document = dict(version="milfoil/experiment/v1", model="radiation", question="Which length is most informative?",
+                        fixed=dict(incident=1, source=0, scattering=0), controls=dict(length=list(range(0, 151, 25))),
+                        hypotheses=dict(low=dict(absorption=.008), high=dict(absorption=.016)), displays=["transmission"],
+                        design=dict(prior=dict(low=.5, high=.5), cost_unit="reading", probes=dict(transmission=probe)))
+        receipt = agent("run", document=document)["result"]
+        study = receipt["result"]["design"]
+        self.assertEqual({test["threshold"] for test in study["tests"].values()}, {.5})
+        self.assertEqual(study["next_test"], "3:transmission")
+        self.assertAlmostEqual(study["ranking"][0]["expected_bits"], .5464721022413779, places=14)
+        self.assertEqual(replay(receipt), receipt)
+
+        child = fork(receipt, observation=dict(test=study["next_test"], value=.5))
+        observed = run_experiment(child)["result"]["design"]
+        self.assertEqual(observed["history"][0]["outcome"], "at_or_above")
+        child["design"]["probes"]["transmission"]["threshold"] = .4
+        with self.assertRaisesRegex(ValueError, "basis"):
+            compile_experiment(child)
+
+        del probe["threshold"]
+        midpoint = run_experiment(document)
+        self.assertNotIn("threshold", midpoint["plan"]["manifest"]["design"]["probes"]["transmission"])
+        self.assertAlmostEqual(midpoint["result"]["design"]["ranking"][0]["expected_bits"], .7647565547570676)
+
     def test_next_observation_is_bound_to_the_frozen_menu(self):
         study = run_experiment(example("heat"))
         with tempfile.TemporaryDirectory() as temp:
@@ -258,6 +283,12 @@ class CompiledExperiments(unittest.TestCase):
                                 cost_unit="reading"))
         with self.assertRaisesRegex(ValueError, "midpoint"):
             run_experiment(spec)
+        probe = spec["design"]["probes"]["volume"]
+        probe["threshold"] = 2**53 + 1
+        test = run_experiment(spec)["result"]["design"]["tests"]["0:volume"]
+        self.assertEqual(test["likelihoods"]["hi"]["below"], .5)
+        self.assertGreater(test["likelihoods"]["lo"]["below"], .99)
+        del probe["threshold"]
         spec["hypotheses"] = {"lo": {"inflow": 1}, "hi": {"inflow": 3}}
         spec["design"]["probes"]["volume"]["sigma"] = 1
         offset = run_experiment(spec)["result"]["design"]["ranking"]

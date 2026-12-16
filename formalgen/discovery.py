@@ -6,8 +6,8 @@ from math import erfc, fsum, isfinite, sqrt
 from .inference import Investigation, distribution, score
 
 
-def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_unit):
-    """Design a binary measurement before seeing any observations. Assume additive Gaussian noise."""
+def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_unit, threshold=None):
+    """Score a Gaussian readout at a fixed threshold or each setting's prediction midpoint."""
     prior = distribution(prior)
     if (sum(p > 0 for p in prior.values()) < 2 or not isinstance(predictions, dict)
             or not isinstance(costs, dict) or predictions.keys() != costs.keys()):
@@ -16,19 +16,28 @@ def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_
         raise ValueError("Declare the common readout and unit.")
     if type(sigma) not in (int, float) or not isfinite(sigma) or sigma <= 0:
         raise ValueError("Use a positive finite standard deviation in the readout unit.")
+    if threshold is not None and (type(threshold) not in (int, float) or not isfinite(threshold)):
+        raise ValueError("Use a finite threshold in the readout unit.")
     thresholds, tests = {}, {}
     for name, means in predictions.items():
         if (not isinstance(means, dict) or means.keys() != prior.keys()
                 or not all(type(x) in (int, float) and isfinite(x) for x in means.values())):
             raise ValueError("Supply a finite prediction from every model at every point.")
-        values = [x for model, x in means.items() if prior[model]]
-        low, high = min(values), max(values)
-        threshold = thresholds[name] = low / 2 + high / 2
-        if low != high and not low < threshold < high:
-            raise ValueError("The measurement midpoint loses precision. Recenter or rescale the readout.")
+        cutoff = threshold
+        if cutoff is None:
+            values = [x for model, x in means.items() if prior[model]]
+            low, high = min(values), max(values)
+            cutoff = low / 2 + high / 2
+            if low != high and not low < cutoff < high:
+                raise ValueError("The measurement midpoint loses precision. Recenter or rescale the readout.")
+        thresholds[name] = cutoff
         laws = {}
         for model, value in means.items():
-            gap = float(Fraction(threshold) - value) if type(value) is int else threshold - value
+            # Subtract large integer readings before rounding the gap to a float.
+            if (type(cutoff) is int and abs(cutoff) > 2**53) or (type(value) is int and abs(value) > 2**53):
+                gap = float(Fraction(cutoff) - Fraction(value))
+            else:
+                gap = cutoff - value
             z = gap / sigma / sqrt(2)
             # Evaluate both tails directly. A rounded 1 minus a tiny probability would lose it.
             laws[model] = dict(below=erfc(-z) / 2, at_or_above=erfc(z) / 2)
