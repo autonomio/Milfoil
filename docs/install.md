@@ -41,3 +41,7 @@ If a skill still points to an old environment, inspect its link under `$CODEX_HO
 Run `python -m pip check`, `python -m milfoil --version` and `milfoil --version` in the same shell. Different versions usually indicate a PATH mismatch. Inspect the solver's `details` for a missing import, native executable, project or input file. A successful process can contain `unavailable` or `skipped` results.
 
 For the repository test suite install the solvers and native tools above. Run `python -m unittest discover -s tests -v` and review any skips. The [CI workflow](../.github/workflows/milfoil.yml) also runs installed commands outside the checkout and replays the reference fixtures.
+
+## Numerical kernels
+
+Source builds with `rustc` available compile the [scalar kernels](../kernelplan/README.md) into the wheel during installation. A build without Rust uses the same operation graphs in Python. Installed wheels need no compiler at runtime. Check the installed backend outside the checkout with `python -c "from formalgen.numerics import BACKEND; print(BACKEND)"`. Running from the source directory uses the local modules, which can shadow an installed wheel.

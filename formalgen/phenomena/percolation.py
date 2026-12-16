@@ -1,7 +1,6 @@
 """Connectivity and percolation."""
 
-from math import expm1, log1p
-
+from .. import numerics
 from . import compare, finite_inputs
 
 
@@ -32,7 +31,7 @@ def predict(p, length, paths):
     if not 0 <= p <= 1 or any(int(v) != v or not 1 <= v <= 1_000_000 for v in (length, paths)):
         raise ValueError(SPEC["domain"])
     single = p ** length
-    return dict(connected=1 if single == 1 else -expm1(paths * log1p(-single)))
+    return dict(connected=1 if single == 1 else numerics.any_success(single, paths))
 
 
 def checks():

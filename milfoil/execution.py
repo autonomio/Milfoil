@@ -126,6 +126,11 @@ def check_record(check):
                       near_targets=sum(len(s.get("near_target", {})) for s in values["surfaces"].values()),
                       near_cutoffs=sum(len(row.get("near_cutoffs", [])) for row in cutoffs),
                       more_near_cutoffs=any(row.get("more_near_cutoffs") for row in cutoffs))
+        if "kernels" in plan["engine"]:
+            record["kernel_backend"] = plan["engine"]["kernels"]["backend"]
+        if "crossing" in values:
+            record["analyses"]["crossing"] = values["crossing"]["status"]
+            record["crossing_probes"] = values["crossing"]["probes"]
         if "targets" in values:
             record["target_outcomes"] = dict(Counter(
                 case["status"] for case in values["targets"]["cases"].values()))

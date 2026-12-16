@@ -1,6 +1,9 @@
 **
 !README.md
 !pyproject.toml
+!setup.py
+!kernelplan/
+!kernelplan/**
 !codex_world.py
 !milfoil/
 !milfoil/**
