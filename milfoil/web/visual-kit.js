@@ -180,15 +180,19 @@ function crossing(b, list) {
     return true;
   });
 }
+// The first candidate where a reading fits inside the frame, crossing no
+// data, or null.
+export function spot(value, candidates, {frame: [left, top, right, bottom], size, data = []}) {
+  return candidates.find(c => {
+    const b = box(value, c.x, c.y, c.anchor, size);
+    return b.x0 >= left && b.x1 <= right && b.y0 >= top && b.y1 <= bottom && !crossing(b, data);
+  }) ?? null;
+}
 // Letter a reading beside a point: the first candidate inside the frame that
 // crosses no data, or a flag above the plot when the data leave no room.
-export function flag(parent, value, candidates, {frame: [left, top, right, bottom], size, fill, data = []}) {
-  for (const c of candidates) {
-    const b = box(value, c.x, c.y, c.anchor, size);
-    if (b.x0 >= left && b.x1 <= right && b.y0 >= top && b.y1 <= bottom && !crossing(b, data)) {
-      return text(parent, value, c.x, c.y, {anchor: c.anchor, size, fill});
-    }
-  }
+export function flag(parent, value, candidates, {frame, size, fill, data = []}) {
+  const c = spot(value, candidates, {frame, size, data}), [left, top, right] = frame;
+  if (c) return text(parent, value, c.x, c.y, {anchor: c.anchor, size, fill});
   const w = Math.min(measure(value, size), right - left), x = Math.max(left + w / 2, Math.min(right - w / 2, candidates[0].x));
   return text(parent, value, x, top - size * .6, {anchor: "middle", size, fill, width: right - left});
 }
@@ -227,6 +231,21 @@ export function ticks(lo, hi, count = 5) {
     values.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)));
   }
   return {values, domain: [values[0], values.at(-1)], step};
+}
+// A positive range spanning a thousandfold or more reads on a log axis, with a
+// tick at each decade.
+export const logarithmic = values => values.length > 1 && values.every(v => v > 0)
+  && Math.max(...values) / Math.min(...values) >= 1000;
+export function logTicks(lo, hi) {
+  const a = Math.floor(Math.log10(lo) + 1e-9), b = Math.ceil(Math.log10(hi) - 1e-9);
+  const values = Array.from({length: b - a + 1}, (_, k) => Number((10 ** (a + k)).toPrecision(12)));
+  return {values, domain: [values[0], values.at(-1)], log: true};
+}
+export function logScale([d0, d1], [r0, r1]) {
+  const l0 = Math.log10(d0), l1 = Math.log10(d1), k = (r1 - r0) / (l1 - l0);
+  const f = v => r0 + (Math.log10(v) - l0) * k;
+  f.invert = p => 10 ** (l0 + (p - r0) / k);
+  return f;
 }
 export function scale([d0, d1], [r0, r1]) {
   const k = d1 === d0 ? 0 : (r1 - r0) / (d1 - d0);
@@ -371,8 +390,9 @@ export function reading(element, i, column) {
       return (x || "Cost") + ": " + quantity(v[0], xUnit) + " · " + (y || "Gain") + ": " + quantity(v[1], unit || yUnit)
         + (beaten ? " · dominated" : " · on the frontier");
     }
-    case "calibration": return "Predicted " + percent(v[0]) + " · observed " + percent(v[1]);
-    case "band": return q(v[1]) + " (" + range(v[0], v[2]) + ")";
+    case "calibration": return "Predicted " + percent(v[0]) + " · observed " + percent(v[1])
+      + (v.length > 2 ? " · " + number(v[2]) + (v[2] === 1 ? " forecast" : " forecasts") : "");
+    case "band": return q(v[1]) + " (" + range(v[0], v[2]) + ")" + (v.length > 3 ? " · observed " + q(v[3]) : "");
     case "histogram": return range(v[0], v[1]) + ": " + number(v[2]);
     case "line": {
       const j = column ?? v.length - 1;
