@@ -130,7 +130,8 @@ const parts = label => {
 };
 const known = element => [element.title, element.description, element.unit, element.x_label, element.y_label,
   ...parts(element.x_label), ...parts(element.y_label), ...element.labels,
-  ...element.items.flatMap(it => [it.label, it.detail])].filter(Boolean).sort((a, b) => b.length - a.length);
+  ...element.items.flatMap(it => [it.label, it.detail]), ...(element.references ?? []).map(r => r.label)]
+  .filter(Boolean).sort((a, b) => b.length - a.length);
 function numbers(element, value, where) {
   if (/NaN|undefined|Infinity|null|\[object/.test(value)) return fail(`${where}: raw value in "${value}"`);
   let rest = value;
@@ -281,6 +282,10 @@ for (const element of cases) {
     const words = s => String(s).trim().split(/\s+/u).join(" "), shown = texts.map(t => words(full(t)));
     for (const it of promised(element, 0)) {
       if (!shown.some(s => s.includes(words(it.label)))) fail(`${where}: label "${it.label}" is dropped`);
+    }
+    // Every reference is named, beside its line or in the key, whole or cut with a title.
+    for (const r of element.references ?? []) {
+      if (!texts.some(t => words(full(t)).includes(words(r.label)))) fail(`${where}: reference "${r.label}" is dropped`);
     }
     // Set and criterion names are lettered whole, or cut with a title.
     if (["venn", "tradeoff", "scorecard"].includes(element.form)) for (const name of element.labels) {
