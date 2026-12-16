@@ -88,7 +88,7 @@ jobs:
           receipt = json.loads(Path("run.json").read_text())
           assert receipt["result"]["design"]["next_test"] == "0:lag_rad"
           assert run(dict(version="milfoil/v1", operation="experiment", action="run", document=plan))["result"] == receipt
-          for number in range(1, 58):
+          for number in range(1, 65):
               assert run_experiment(template(number))["result"]["evaluations"] >= 2
           PY
       - name: Obtain the pinned Mathlib proof modules
@@ -136,6 +136,7 @@ jobs:
           milfoil phenomena --canon > canon.json
           milfoil phenomena 01 --check > balance.json
           milfoil phenomena --check > phenomena.json
+          milfoil phenomena --standing > standing.txt
           milfoil phenomena growth --discriminate 2 > discrimination.json
           milfoil phenomena heat --generalize 10 > generalization.json
           python - <<'PY'
@@ -144,14 +145,16 @@ jobs:
 
           reports = json.loads(Path("phenomena.json").read_text())
           canon = json.loads(Path("canon.json").read_text())
-          assert len(reports) == len(canon["families"]) == 57
+          assert len(reports) == len(canon["families"]) == 64
           assert len(canon["descriptors"]) == 12
-          assert {r["family"]["number"] for r in reports} == {f"{i:02}" for i in range(1, 58)}
+          assert {r["family"]["number"] for r in reports} == {f"{i:02}" for i in range(1, 65)}
           assert {r["id"]: r["family"] for r in reports} == canon["families"]
           assert json.loads(Path("balance.json").read_text())["id"] == "balance"
           comparison = json.loads(Path("discrimination.json").read_text())["discrimination"]
           assert comparison["selected"] == "2015" and comparison["update"]["posterior"]["logistic"] > .9
           assert all(r["reference_checks"] for r in reports)
+          assert len(Path("standing.txt").read_text().splitlines()) == 64
+          assert sum(study["verdict"] == "better" for r in reports for study in r.get("evidence", [])) > 40
           heat = next(r for r in reports if r["id"] == "heat")
           assert len(heat["observations"]["cases"]) == 15
           held_out = json.loads(Path("generalization.json").read_text())["generalization"]

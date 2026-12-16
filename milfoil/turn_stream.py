@@ -50,9 +50,10 @@ def _diagnosis(error):
 
 
 class TurnStream:
-    def __init__(self, model, effort, activity):
+    def __init__(self, model, effort, activity, *, messages=_MESSAGES):
         self.model, self.effort = model, effort
         self.activity = activity
+        self.messages = messages
         self.result = None
         self.failure = None
         self.failed = False
@@ -65,7 +66,7 @@ class TurnStream:
 
     def fail(self, reason, **fields):
         self.report("provider_error", reason=reason, **fields)
-        raise RuntimeError(_MESSAGES[reason])
+        raise RuntimeError(self.messages[reason])
 
     def event(self, data):
         kind = data.get("type")

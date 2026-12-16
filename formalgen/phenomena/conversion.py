@@ -1,18 +1,22 @@
 """Reaction and conversion."""
 
 from math import exp, expm1, log
+from statistics import mean
 
 from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
 
 
 SPEC = {
+    "basis": "law",
     "title": "Reaction and conversion",
-    "native": "A closed vessel converts A irreversibly into B with a constant first-order rate.",
-    "relation": "A(t) = A₀ exp(−kt), B(t) = B₀ + A₀(1 − exp(−kt)).",
-    "inputs": {"initial_a": "mol", "initial_b": "mol", "rate": "1/s", "time": "s"},
+    "native": "A closed vessel converts A into B with a constant first-order rate. B may also turn back into A.",
+    "relation": "dA/dt = −kA + rB with A + B fixed. One way, A(t) = A₀ exp(−kt) and B(t) = B₀ + A₀(1 − exp(−kt)). "
+                "With a way back both settle where kA = rB.",
+    "inputs": {"initial_a": "mol", "initial_b": "mol", "rate": "1/s", "time": "s", "reverse": "1/s"},
     "outputs": {"a": "mol", "b": "mol", "converted": "mol"},
-    "domain": "All inputs nonnegative. One product per reactant, constant volume and no reverse reaction.",
-    "example": {"initial_a": 8, "initial_b": 1, "rate": 0.2, "time": 5},
+    "domain": "All inputs nonnegative. One product per reactant and constant volume.",
+    "example": {"initial_a": 8, "initial_b": 1, "rate": 0.2, "time": 5, "reverse": 0},
     "transfers": [{
         "target": "Outstanding and completed tasks",
         "mapping": "Initial tasks become completed with an independent, constant hazard per second. "
@@ -26,12 +30,64 @@ SPEC = {
 
 
 @finite_inputs(SPEC)
-def predict(initial_a, initial_b, rate, time):
-    if min(initial_a, initial_b, rate, time) < 0:
+def predict(initial_a, initial_b, rate, time, reverse=0):
+    if min(initial_a, initial_b, rate, time, reverse) < 0:
         raise ValueError(SPEC["domain"])
-    exponent = -rate * time
-    converted = -initial_a * expm1(exponent)
-    return dict(a=initial_a * exp(exponent), b=initial_b + converted, converted=converted)
+    if not reverse:
+        exponent = -rate * time
+        converted = -initial_a * expm1(exponent)
+        return dict(a=initial_a * exp(exponent), b=initial_b + converted, converted=converted)
+    both = rate + reverse
+    gap = (initial_a * rate - initial_b * reverse) / both  # Distance of A from its balance.
+    converted = -gap * expm1(-both * time)
+    return dict(a=initial_a - converted, b=initial_b + converted, converted=converted)
+
+
+def sample(r):
+    return dict(initial_a=r.uniform(0, 10), initial_b=r.uniform(0, 10), rate=r.uniform(0, 2), time=r.uniform(0, 10),
+                reverse=r.choice([0, r.uniform(0, 2)]))
+
+
+def own_test():
+    one, two = (predict(a, 0, .2, 5) for a in (8, 16))
+    late = [predict(8, 1, .2, 500, reverse=r) for r in (0, .1)]
+    return [
+        shows("Twice the reactant gives twice the product", two["b"], "=", 2 * one["b"]),
+        shows("One way, no reactant is left in the end", late[0]["a"], "<", 1e-30),
+        shows("With a way back the two settle at a fixed ratio", late[1]["b"] / late[1]["a"], "=", 2),
+    ]
+
+
+def invariants():
+    def total(x):
+        y = predict(**x)
+        return y["a"] + y["b"], x["initial_a"] + x["initial_b"]
+
+    def halves(x):
+        half = x | dict(time=x["time"] / 2)
+        y = predict(**half)
+        return predict(**half | dict(initial_a=y["a"], initial_b=y["b"]))["a"], predict(**x)["a"]
+
+    return [holds("Sum of amounts fixed", sample, total),
+            holds("Two half intervals equal one whole interval", sample, halves)]
+
+
+def evidence():
+    """Five drugs leaving the blood. The first half of each curve sets the rate, and the rest is forecast."""
+    errors, data = {}, table("conversion")
+    for row in data["rows"]:
+        t, c = row["time"], row["concentration"]
+        middle = (len(t) - 1) // 2
+        if c[middle] >= c[0]:
+            continue
+        rate, slope = log(c[0] / c[middle]) / (t[middle] - t[0]), (c[0] - c[middle]) / (t[middle] - t[0])
+        errors[row["person"]] = [100 * mean(abs(guess(s - t[0]) - now) for s, now in zip(t[middle + 1:], c[middle + 1:]))
+                                 / c[0] for guess in (lambda s: predict(c[0], 0, rate, s)["a"],
+                                                      lambda s: max(0, c[0] - slope * s))]
+    return [versus(errors, rival="the same amount every hour", unit="people", error="% of the peak off",
+                   source=data["source"], locator=data["locator"],
+                   scope="Drug left in the blood over the second half of each curve, for five drugs. One rate per "
+                         "person, with no slower tissue store.")]
 
 
 def checks():
@@ -42,4 +98,6 @@ def checks():
                 method="nine total less two unconverted"),
         compare("Expected completions", predict(100, 0, log(2), 1)["converted"], 50,
                 method="one half of the tasks finish by their median time"),
+        compare("Balance of a two-way reaction", predict(0, 9, 2, 1e3, reverse=1)["a"], 3,
+                method="one third of nine moles where 2A = B"),
     ]

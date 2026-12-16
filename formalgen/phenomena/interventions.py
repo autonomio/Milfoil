@@ -21,11 +21,12 @@ class _Contrast(NamedTuple):
     displays: tuple[str, ...] = ()
 
 
-# Keep the SPEC example as the first point. Only the alternatives live here.
+# Keep the SPEC example as the first point. Only the alternatives live here, with displays where some outputs stay idle.
 _CONTRASTS = {
     "balance": _Contrast(
         "Balanced flow", "control", "inflow", (2,),
-        "Match inflow to outflow and check whether the tank volume stays constant."),
+        "Match inflow to outflow and check whether the tank volume stays constant.",
+        displays=("volume", "change")),
     "heat": _Contrast(
         "Double heat capacity", "simulation", "C", (40,),
         "Double heat capacity at fixed conductance and compare temperature and outward power at ten seconds.",
@@ -44,25 +45,29 @@ _CONTRASTS = {
     "radiation": _Contrast(
         "Two equal layers", "control", "length", (4,),
         "Double the path length and test whether transmission squares at fixed absorption.",
-        uncertain=("absorption",)),
+        uncertain=("absorption",),
+        displays=("radiance", "transmission")),
     "inertia": _Contrast(
         "Force removal", "control", "force", (0,),
         "Remove the applied force and check whether the initial velocity persists."),
     "field": _Contrast(
         "Radial decay", "observation", "radius", (4,),
         "Double the probe distance and compare the decay of potential and acceleration.",
-        uncertain=("mu",)),
+        uncertain=("mu",),
+        displays=("potential", "acceleration")),
     "elasticity": _Contrast(
         "Equal bar stiffness", "simulation", "modulus_a", (1e9,),
         "Match the two moduli at fixed load and compare the extension and the load on each bar.",
-        uncertain=("modulus_b",)),
+        uncertain=("modulus_b",),
+        displays=("extension", "force_a", "force_b")),
     "dissipation": _Contrast(
         "Motion reversal", "control", "velocity", (3,),
         "Reverse the velocity and check which changes sign, drag force or dissipated power.",
         uncertain=("drag",)),
     "contact": _Contrast(
         "Elastic impact", "simulation", "restitution", (1,),
-        "Compare partial and complete restitution at the same incoming velocities."),
+        "Compare partial and complete restitution at the same incoming velocities.",
+        displays=("left_after", "right_after", "impulse")),
     "fatigue": _Contrast(
         "Nominal damage threshold", "control", "cycles_b", (40,),
         "Add ten cycles to the second block and check whether cumulative damage reaches one.",
@@ -74,10 +79,11 @@ _CONTRASTS = {
     "aggregation": _Contrast(
         "Faster breakup", "simulation", "split", (2,),
         "Double the breakup rate at the same counts and compare net pair formation.",
-        uncertain=("join",)),
+        uncertain=("join",),
+        displays=("singles_rate", "pairs_rate", "units", "settled_singles", "settled_pairs", "settled_groups")),
     "feedback": _Contrast(
-        "Heater saturation", "control", "target_K", (324,),
-        "Raise the target at the same measured temperature and check the power limit."),
+        "React or replay", "control", "replay", (1,),
+        "Cool the surroundings by ten degrees. Compare reacting to each reading with replaying the commands of the calm run."),
     "delay": _Contrast(
         "Frequency and lag", "control", "frequency", (1,),
         "Double frequency at fixed transport delay and compare the unwrapped phase lag.",
@@ -103,7 +109,8 @@ _CONTRASTS = {
     "synchronization": _Contrast(
         "Locking threshold", "simulation", "coupling", (5, 6),
         "Raise coupling to and above the detuning and distinguish zero slip from stable locking.",
-        uncertain=("detuning",)),
+        uncertain=("detuning",),
+        displays=("locked", "mean_slip")),
     "pattern": _Contrast(
         "Spatial instability", "simulation", "wave_number", (0, 4),
         "Compare growth of a spatial mode with the uniform mode and a shorter wavelength.",
@@ -112,8 +119,8 @@ _CONTRASTS = {
         "Trajectory separation", "observation", "steps", (0, 5),
         "Compare the same nearby trajectories at the start and after five and ten iterations."),
     "criticality": _Contrast(
-        "Correlation length", "simulation", "coupling", (2,),
-        "Double the reduced coupling and compare correlations at the same lattice separation."),
+        "Through the transition", "simulation", "coupling", (0.3, 0.6),
+        "Compare how far spins agree and whether a plane orders below, at and above the critical coupling."),
     "quantum": _Contrast(
         "Phase interference", "control", "phase", (0, pi),
         "Compare readout probabilities at different phase shifts and fixed visibility.",
@@ -135,18 +142,20 @@ _CONTRASTS = {
         uncertain=("scale", "shape")),
     "branching": _Contrast(
         "Critical reproduction", "simulation", "p", (0.5,),
-        "Reduce mean offspring to one at the same founder count and compare extinction."),
+        "Reduce mean offspring to one at the same founder count and compare extinction.",
+        displays=("mean", "extinction")),
     "extremes": _Contrast(
         "Shorter observation window", "observation", "draws", (100,),
         "Compare the probability of at least one exceedance in 1,000 draws and 100 draws.",
-        uncertain=("tail",)),
+        uncertain=("tail",),
+        displays=("exceedance",)),
     "attachment": _Contrast(
         "Degree advantage", "observation", "degree", (1,),
         "Compare link probabilities for nodes of different degrees at fixed network size.",
         uncertain=("offset",)),
     "percolation": _Contrast(
-        "Bond availability", "simulation", "p", (0.75,),
-        "Increase bond availability while holding path lengths and counts fixed."),
+        "One open link per node", "simulation", "p", (0.2, 0.3),
+        "Open bonds until each node has more than one open link. One piece then spans a share of the large network."),
     "cascade": _Contrast(
         "Seed separation", "control", "spacing", (12,),
         "Compare adjacent and opposite seeds on the same ring at fixed seed count.",
@@ -156,8 +165,8 @@ _CONTRASTS = {
         "Remove one direction of influence and compare the estimates and remaining gap.",
         uncertain=("b",)),
     "sorting": _Contrast(
-        "Relocation threshold", "simulation", "threshold", (0.8,),
-        "Raise the similarity requirement above the share at the vacant site."),
+        "Mild preference", "simulation", "threshold", (0,),
+        "Let everyone ask for about a third of similar neighbors or for none, and compare how far the crowd separates."),
     "congestion": _Contrast(
         "Approach saturation", "simulation", "arrival_rate", (950, 990),
         "Compare queue delays as traffic approaches service capacity from below.",
@@ -172,21 +181,25 @@ _CONTRASTS = {
     "inheritance": _Contrast(
         "Faithful copying", "simulation", "loss", (0,),
         "Remove copying errors from A to B while keeping both types equally successful.",
-        uncertain=("gain",)),
+        uncertain=("gain",),
+        displays=("fraction", "changed")),
     "selection": _Contrast(
         "Reversed advantage", "simulation", "gap_vs_B", (-1,),
         "Reverse the payoff advantage against B and compare A's frequency from the same start."),
     "interaction": _Contrast(
         "Consumer pressure", "simulation", "consumers", (6,),
         "Triple consumer numbers at fixed resource abundance and compare both growth rates.",
-        uncertain=("growth", "contact", "yield_factor", "loss")),
+        uncertain=("growth", "contact", "yield_factor", "loss"),
+        displays=("resource_rate", "consumer_rate")),
     "sampling": _Contrast(
         "Resolve an alias", "control", "sample_rate", (20,),
         "Double the sampling rate and test whether the original frequency is recovered.",
-        uncertain=("frequency",)),
+        uncertain=("frequency",),
+        displays=("alias", "sample", "backwards")),
     "channel": _Contrast(
         "Random bit flips", "simulation", "flip", (0.5,),
-        "Raise the flip probability to one half at fixed input bias and compare capacity."),
+        "Raise the flip probability to one half at fixed input bias and compare capacity.",
+        displays=("output_one", "capacity")),
     "compression": _Contrast(
         "Lossless limit", "control", "distortion", (0,),
         "Require exact reconstruction and compare the minimum bit rate at fixed source speed."),
@@ -199,7 +212,8 @@ _CONTRASTS = {
         uncertain=("prior", "likelihood")),
     "learning": _Contrast(
         "Adaptation rate", "simulation", "rate", (1,),
-        "Compare partial and complete error correction after the same observed reward."),
+        "Compare partial and complete error correction after the same observed reward.",
+        displays=("prediction_error", "next_expectation")),
     "decision": _Contrast(
         "Value of exploration", "simulation", "plays", (1,),
         "Remove the second play and check whether the preferred first action changes."),
@@ -212,7 +226,8 @@ _CONTRASTS = {
     "market": _Contrast(
         "Supply shift", "simulation", "supply_base", (5,),
         "Raise supply at every price and compare the clearing price and volume at fixed demand.",
-        uncertain=("supply_slope", "demand_slope")),
+        uncertain=("supply_slope", "demand_slope"),
+        displays=("price", "quantity")),
     "matching": _Contrast(
         "Program priority", "simulation", "program0", (0,),
         "Reverse the contested program's ranking and compare both assignments."),
@@ -225,7 +240,41 @@ _CONTRASTS = {
     "behavior": _Contrast(
         "Response to an urge", "simulation", "if_present", (0.5, 0.25),
         "Hold opportunity and urge frequency fixed. Compare action and unacted urges.",
-        uncertain=("state", "if_absent")),
+        uncertain=("state", "if_absent"),
+        displays=("action", "with_state", "without_state", "state_only")),
+    "causation": _Contrast(
+        "Treat both kinds alike", "simulation", "treated_a", (0.2,),
+        "Give the treatment to the same share of both kinds and compare the difference found with the effect.",
+        uncertain=("share_a",),
+        displays=("association", "effect")),
+    "scaling": _Contrast(
+        "Growth in proportion", "simulation", "exponent", (1, 1.15),
+        "Keep both sizes and compare an amount that lags behind size with one in proportion and one that outruns it.",
+        uncertain=("amount",),
+        displays=("new_amount", "per_unit")),
+    "work": _Contrast(
+        "Hotter source", "control", "hot_K", (400, 900),
+        "Take the same heat from a cooler and a hotter source and compare the work it can do.",
+        uncertain=("share",),
+        displays=("work_J", "limit", "at_full_power")),
+    "pooling": _Contrast(
+        "Risks with something in common", "simulation", "correlation", (0.05, 0.25),
+        "Pool as many risks when they share a cause and compare the spread that is left.",
+        uncertain=("spread",),
+        displays=("average_spread", "floor", "worth_of")),
+    "delegation": _Contrast(
+        "Smaller bonus", "simulation", "bonus", (25, 20),
+        "Lower the bonus to and then below the least one that makes effort pay. Compare effort and what the owner keeps.",
+        uncertain=("cost", "success_idle"),
+        displays=("tries", "owner")),
+    "complementarity": _Contrast(
+        "From substitutes to complements", "simulation", "substitution", (1, -2),
+        "Keep both amounts and compare ingredients that replace each other with ones that need each other.",
+        uncertain=("weight_a",)),
+    "landscape": _Contrast(
+        "Rougher and smoother", "simulation", "slope", (0, 3),
+        "Keep the number of traits and change how much single traits count against their combinations. Compare the peaks.",
+        displays=("peaks", "favored_peak")),
 }
 
 

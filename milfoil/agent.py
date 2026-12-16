@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from formalgen.equation_catalog import catalogs
-from formalgen.phenomena import FAMILIES
+from formalgen.phenomena import FAMILIES, standing
 from formalgen.milfoil import BACKENDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
@@ -145,6 +145,7 @@ def _execute(request, trusted_base):
             "package_version": __version__,
             "equations": {item["id"]: item["equations"] for item in catalogs()},
             "phenomena": {key: family["name"] for key, family in FAMILIES.items()},
+            "standing": {key: standing(key)["grade"] for key in FAMILIES},
             "backends": {key: kind for key, (_, kind) in BACKENDS.items()},
             "questions": QUESTIONS, "statuses": STATUSES,
             "symbolic": {"iching": ["hexagram", "lines", "positions"],

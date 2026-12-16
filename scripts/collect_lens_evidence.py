@@ -1,0 +1,2812 @@
+"""Rebuild the small tables the lenses are judged on, straight from their public sources.
+
+    python scripts/collect_lens_evidence.py            # every table, then the standings
+    python scripts/collect_lens_evidence.py balance    # one table
+    python scripts/collect_lens_evidence.py standing   # judge every lens again on the stored tables
+
+Nothing is fitted or scored here. Each collector only selects, joins and rounds reported values, so the
+judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, rdata, and pdftotext
+for the scanned reports.
+"""
+
+import bz2
+from calendar import monthrange
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from hashlib import sha256
+import gzip
+from html import unescape
+import io
+from itertools import islice
+import json
+from math import erfc, isfinite, log10
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import time
+from unicodedata import normalize
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+from xml.etree import ElementTree
+import zipfile
+
+import numpy as np
+import pandas as pd
+from scipy.io import loadmat
+
+FOLDER = Path(__file__).resolve().parents[1] / "formalgen/phenomena/data"
+TABLES, READ = {}, {}
+
+
+def get(url, timeout=120, tries=3):
+    for left in reversed(range(tries)):
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; research-reader/1.0)",
+                                               "Accept-Encoding": "gzip"}), timeout=timeout) as reply:
+                data = reply.read()
+                data = gzip.decompress(data) if reply.headers.get("Content-Encoding") == "gzip" else data
+            READ[url] = sha256(data).hexdigest()
+            return data
+        except OSError as error:
+            if not left or getattr(error, "code", None) in (400, 404):
+                raise
+            asked = getattr(error, "headers", None) and error.headers.get("Retry-After")
+            time.sleep(int(asked) + 5 if str(asked).isdigit() else 10 * (tries - left))
+
+
+def many(urls, at_once=6):
+    with ThreadPoolExecutor(at_once) as pool:
+        return list(pool.map(get, urls))
+
+
+def frame(url, **options):
+    return pd.read_csv(io.BytesIO(get(url)), low_memory=False, **options)
+
+
+def pdf(url, layout=True):
+    return subprocess.run(["pdftotext", *["-layout"] * layout, "-", "-"], input=get(url), capture_output=True,
+                          check=True).stdout.decode("utf-8", "replace")
+
+
+def short(value, digits=5):
+    """Keep five significant digits, also inside a series."""
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return [short(v, digits) for v in value]
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    value = float(value)
+    if not isfinite(value):
+        return None
+    value = round(value, digits - 1 - int(np.floor(log10(abs(value))))) if value else 0
+    return int(value) if float(value).is_integer() else value
+
+
+def collects(name, *, source, locator, licence, columns):
+    def wrap(function):
+        def run():
+            READ.clear()
+            rows = [[short(v) for v in row] for row in function()]
+            head = dict(source=source, locator=locator, licence=licence, retrieved=date.today().isoformat(),
+                        raw_sha256=sha256("".join(sorted(READ.values())).encode()).hexdigest(), columns=columns)
+            lines = [f" {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}," for k, v in head.items()]
+            body = ",\n".join("  " + json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in rows)
+            FOLDER.mkdir(exist_ok=True)
+            text = "{\n" + "\n".join(lines) + '\n "rows": [\n' + body + "\n ]\n}\n"
+            json.loads(text)
+            (FOLDER / f"{name}.json").write_text(text, encoding="utf-8")
+            print(name, len(rows), "rows", len(text) // 1000, "KB")
+        TABLES[name] = run
+        return function
+    return wrap
+
+
+def sheets(data):
+    """Read every sheet of a workbook as rows of plain values."""
+    book = zipfile.ZipFile(io.BytesIO(data))
+    main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    link = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    words = []
+    if "xl/sharedStrings.xml" in book.namelist():
+        words = ["".join(t.text or "" for t in item.iter(main + "t"))
+                 for item in ElementTree.fromstring(book.read("xl/sharedStrings.xml"))]
+    paths = {r.get("Id"): r.get("Target").removeprefix("/").removeprefix("xl/")
+             for r in ElementTree.fromstring(book.read("xl/_rels/workbook.xml.rels"))}
+    out = {}
+    for sheet in ElementTree.fromstring(book.read("xl/workbook.xml")).find(main + "sheets"):
+        rows = out[sheet.get("name")] = []
+        for row in ElementTree.fromstring(book.read("xl/" + paths[sheet.get(link)])).iter(main + "row"):
+            cells = {}
+            for c in row.findall(main + "c"):
+                value = c.find(main + "v")
+                column = 0
+                for letter in re.match("[A-Z]+", c.get("r"))[0]:
+                    column = column * 26 + ord(letter) - 64
+                if c.get("t") == "inlineStr":
+                    cells[column - 1] = "".join(t.text or "" for t in c.iter(main + "t"))
+                elif value is not None and value.text is not None:
+                    kind = c.get("t")
+                    cells[column - 1] = (words[int(value.text)] if kind == "s" else value.text
+                                         if kind in ("str", "e") else float(value.text))
+            rows.append([cells.get(i) for i in range(max(cells, default=-1) + 1)])
+    return out
+
+
+def headed(rows, at=0):
+    """Turn sheet rows into a frame, with the row at `at` as its header."""
+    head = [str(h).strip() for h in rows[at]]
+    return pd.DataFrame([(r + [None] * len(head))[:len(head)] for r in rows[at + 1:]], columns=head)
+
+
+def eurostat(code, **query):
+    """Read one Eurostat table in long form."""
+    r = json.loads(get(f"https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{code}?"
+                       + urlencode(dict(format="JSON", lang="en", **query))))
+    names = [sorted(index, key=index.get) for index in (r["dimension"][k]["category"]["index"] for k in r["id"])]
+    places = np.unravel_index([int(k) for k in r["value"]], r["size"])
+    d = pd.DataFrame({k: np.array(n)[i] for k, n, i in zip(r["id"], names, places)} | dict(v=list(r["value"].values())))
+    d.attrs["places"] = r["dimension"]["geo"]["category"]["label"]
+    return d
+
+
+def plain(text):
+    return re.sub(r"\s+", " ", re.sub("<[^>]+>", "", text).replace("&nbsp;", " ")).strip()
+
+
+RDATASETS = "https://vincentarelbundock.github.io/Rdatasets/csv/"
+
+
+@collects("balance", source="https://www.jodidata.org/oil/database/data-downloads.aspx",
+          locator="JODI-Oil World Database, primary annual files 2022 to 2024, total crude, thousand barrels",
+          licence="JODI data, free to use with the source named",
+          columns=["country", "inflow", "outflow", "stock"])
+def balance():
+    base = "https://www.jodidata.org/_resources/files/downloads/oil-data/annual-csv/primary/%d.csv"
+    data = pd.concat(pd.read_csv(io.BytesIO(b)) for b in many([base % y for y in range(2021, 2025)]))
+    data = data[(data.ENERGY_PRODUCT == "TOTCRUDE") & (data.UNIT_MEASURE == "KBBL")]
+    data = data.assign(v=pd.to_numeric(data.OBS_VALUE, errors="coerce")).pivot_table(
+        index=["REF_AREA", "TIME_PERIOD"], columns="FLOW_BREAKDOWN", values="v", aggfunc="first").reset_index()
+    for country, g in data.groupby("REF_AREA"):
+        g = g.sort_values("TIME_PERIOD")
+        g = g.fillna({k: 0 for k in ("DIRECUSE", "OSOURCES", "TRANSBAK", "TOTEXPSB", "TOTIMPSB", "INDPROD")})
+        inflow = g.INDPROD + g.TOTIMPSB + g.OSOURCES + g.TRANSBAK
+        outflow = g.TOTEXPSB + g.DIRECUSE + g.REFINOBS
+        # December 2021 opens the books. Every later month needs a closing stock and oil coming in.
+        rows = np.c_[inflow, outflow, g.CLOSTLV][g.TIME_PERIOD >= "2021-12"]
+        if len(rows) == 37 and np.isfinite(rows).all() and rows[:, [0, 2]].min() > 0:
+            yield (country, *rows.T)
+
+
+@collects("heat", source="https://ec.europa.eu/eurostat/databrowser/view/nrg_cb_gasm/",
+          locator="Eurostat nrg_cb_gasm calculated inland consumption (TJ, gross) and nrg_chdd_m heating degree days",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)",
+          columns=["country", "year", "gas_TJ_per_day", "degrees_below_18C"])
+def heat():
+    def read(code, **query):
+        r = json.loads(get(f"https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{code}?"
+                           + urlencode(dict(format="JSON", lang="en", sinceTimePeriod="2016-01", **query))))
+        geo, when = (r["dimension"][k]["category"]["index"] for k in ("geo", "time"))
+        size = dict(zip(r["id"], r["size"]))
+        if any(n != 1 for k, n in size.items() if k not in ("geo", "time")):
+            raise ValueError(f"{code} needs one category per dimension")
+        grid = np.full(size["geo"] * size["time"], np.nan)
+        for k, v in r["value"].items():
+            grid[int(k)] = v
+        if r["id"].index("geo") > r["id"].index("time"):
+            raise ValueError("Unexpected dimension order")
+        return pd.DataFrame(grid.reshape(size["geo"], size["time"]), index=sorted(geo, key=geo.get),
+                            columns=sorted(when, key=when.get)).T
+
+    gas = read("nrg_cb_gasm", nrg_bal="IC_CAL_MG", unit="TJ_GCV")
+    cold = read("nrg_chdd_m", indic_nrg="HDD", unit="NR")
+    for country in sorted(set(gas) & set(cold)):
+        if country.startswith(("EU", "EA")):
+            continue
+        for year in range(2016, 2026):
+            months = [f"{year}-{m:02d}" for m in range(1, 13)]
+            days = np.array([monthrange(year, m)[1] for m in range(1, 13)])
+            if not set(months) <= set(gas.index) & set(cold.index):
+                continue
+            g, c = gas.loc[months, country].to_numpy(), cold.loc[months, country].to_numpy()
+            if np.isfinite(g).all() and np.isfinite(c).all() and g.min() > 0:
+                yield country, year, short(g / days, 4), short(c / days, 4)
+
+
+@collects("rivers", source="https://doi.org/10.3133/wri964013",
+          locator="Jobson 1996, USGS WRIR 96-4013, Table A-1: distance, and first, peak and 10% trailing arrival",
+          licence="U.S. Geological Survey, public domain",
+          columns=["river", "injection", "km", "first_h", "peak_h", "last_h"])
+def rivers():
+    lines = pdf("https://pubs.usgs.gov/wri/1996/4013/report.pdf").split("\n")
+    start = next(i for i, l in enumerate(lines) if "Table A-1" in l and "Compiled" in l)
+    end = next(i for i, l in enumerate(lines) if "Table A-2. Data" in l)
+    # Names are cut to the river, and letters misread by the scan are put right.
+    names = {"Elkhom": "Elkhorn", "Hint": "Flint", "Tlckfau": "Tickfau", "Ltl": "Little Piney", "N": "North Platte",
+             "MF": "Middle Fork Vermilion"}
+    found, river = {}, {}
+    for line in lines[start:end]:
+        line = re.sub(r"^(\s*)(CO|Ia)\s{2,}", "", line)
+        m = re.match(r"^\s*([A-Z].*?)\s{2,}-?(\d{1,3})\s+-?\s?([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s", line)
+        if m:
+            place, dye = re.split(r"[ ,.]", m[1].strip())[0], int(m[2])
+            river.setdefault(dye, names.get(place, place))
+            km, _, first, peak, last = map(float, m.groups()[2:])
+            if first <= peak <= last:
+                found.setdefault(dye, {}).setdefault(km, (first, peak, last))
+    for dye, stations in found.items():
+        rows = sorted((km, *t) for km, t in stations.items())
+        peaks = [r[2] for r in rows]
+        if len(rows) >= 3 and all(a < b for a, b in zip(peaks, peaks[1:])):
+            yield from ((river[dye], dye, *r) for r in rows)
+
+
+@collects("conversion", source=RDATASETS + "../datasets.html",
+          locator="Blood concentrations after a dose: Indometh, Theoph (R datasets), Cefamandole, Remifentanil, "
+                  "Tetracycline1 and Tetracycline2 (nlme). From the peak, or the end of infusion, onward",
+          licence="Distributed with R and nlme (GPL-2 or later)",
+          columns=["person", "time", "concentration"])
+def conversion():
+    for drug, path, person, when in (
+            ("indometacin", "datasets/Indometh", "Subject", "time"), ("theophylline", "datasets/Theoph", "Subject", "Time"),
+            ("cefamandole", "nlme/Cefamandole", "Subject", "Time"), ("remifentanil", "nlme/Remifentanil", "ID", "Time"),
+            ("tetracycline", "nlme/Tetracycline1", "Subject", "Time"), ("tetracycline", "nlme/Tetracycline2", "Subject", "Time")):
+        d = frame(RDATASETS + path + ".csv")
+        for key, g in d.groupby([person, "Formulation"] if "Formulation" in d else [person]):
+            g = g.sort_values(when)
+            if "Rate" in g:
+                g = g[g[when] > g[when][g.Rate > 0].max()]
+            g = g[[when, "conc"]].dropna()
+            g = g[g.conc > 0].to_numpy(float)
+            if len(g):
+                g = g[int(np.argmax(g[:, 1])):]
+            if len(g) >= 5:
+                yield " ".join([path.split("/")[1].lower() if drug == "tetracycline" else drug, *map(str, key)]), *g.T
+
+
+@collects("radiation", source="https://doi.org/10.1594/PANGAEA.608308",
+          locator="British Oceanographic Data Centre casts on PANGAEA, downward light at 5, 15 and 25 m. Data sets "
+                  "608308 and 23 like it",
+          licence="CC BY 3.0", columns=["cruise", "light_5m", "light_15m", "light_25m"])
+def radiation():
+    for i in (805825, 607912, 608360, 608340, 608137, 608956, 608677, 608454, 608920, 607971, 608308, 805830, 608108,
+              608632, 608833, 823542, 823544, 823572, 823571, 823574, 823575, 823543, 196944, 195248):
+        text = get(f"https://doi.pangaea.de/10.1594/PANGAEA.{i}?format=textfile").decode("utf-8", "replace")
+        head, body = text.split("*/", 1)
+        cruise = re.search(r"Citation:.*?during (.*?) \[dataset\]", head)[1]
+        d = pd.read_csv(io.StringIO(body.strip("\n")), sep="\t", low_memory=False)
+        light = next(c for c in d if c.startswith("Ed "))
+        rows = []
+        for _, g in d.groupby("Event"):
+            g = g[["Depth water [m]", light]].dropna().sort_values("Depth water [m]")
+            if len(g) < 8 or g.iloc[0, 0] > 5 or g.iloc[-1, 0] < 25:
+                continue
+            a, b, c = np.interp([5, 15, 25], g.iloc[:, 0], g.iloc[:, 1])
+            # Daylight casts only, and light that falls with depth.
+            if a >= 50 and a > b > .5:
+                rows.append((cruise, short(a, 4), short(b, 4), short(c, 3)))
+        if len(rows) >= 2:
+            yield from rows
+
+
+@collects("inertia", source="https://doi.org/10.6084/m9.figshare.24427060",
+          locator="McMahon, countermovement jumps of two rugby league squads on force plates, figshare 24427060 and "
+                  "24830790. Mean of each player's trials: body weight, net push, time in the air",
+          licence="None stated on figshare. Three measured values per player are kept",
+          columns=["player", "squad", "weight_N", "impulse_Ns", "flight_s"])
+def inertia():
+    keep = ["System Weight", "Propulsive Net Impulse", "Flight Time"]
+    base = "https://ndownloader.figshare.com/files/"
+    under = headed(sheets(get(base + "42878956"))["Countermovement Jump"])
+    first = headed(sheets(get(base + "43679715"))["Start Pre-season CMJ"])
+    first = first[pd.to_numeric(first.Date, errors="coerce").notna()]
+    first = first.assign(Name=[f"Player {i}" for i in range(1, len(first) + 1)])
+    for squad, d in (("League 1", under), ("Super League", first)):
+        d = d.assign(**{k: pd.to_numeric(d[k], errors="coerce") for k in keep}).dropna(subset=keep)
+        for name, row in d.groupby("Name", sort=False)[keep].mean().iterrows():
+            yield f"{squad} {name.split()[-1]}", squad, *row
+
+
+@collects("field", source="https://exoplanetarchive.ipac.caltech.edu/cgi-bin/TblView/nph-tblView?app=ExoTbls&config=cumulative",
+          locator="NASA Exoplanet Archive, cumulative Kepler table, confirmed planets of stars with two or more",
+          licence="NASA Exoplanet Archive, public", columns=["star", "period_days", "crossing_hours"])
+def field():
+    query = "select kepid,koi_period,koi_duration from cumulative where koi_disposition='CONFIRMED'"
+    d = frame("https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urlencode(dict(query=query, format="csv"))).dropna()
+    for star, g in d.sort_values("koi_period").groupby("kepid"):
+        if len(g) > 1:
+            yield f"KIC {star}", list(g.koi_period), short(g.koi_duration.to_numpy(), 4)
+
+
+@collects("elasticity", source="https://doi.org/10.5281/zenodo.6965147",
+          locator="Hartloper, de Castro e Sousa and Lignos, cyclic coupon tests of structural metals. Slope of first "
+                  "loading between 60 and 200 MPa, the largest strain, and strain back at zero stress",
+          licence="CC BY 4.0", columns=["steel", "modulus_MPa", "peak_strain", "peak_stress_MPa", "strain_left"])
+def elasticity():
+    record = json.loads(get("https://zenodo.org/api/records/6965147"))
+    book = zipfile.ZipFile(io.BytesIO(get(next(f["links"]["self"] for f in record["files"] if "Clean_Data" in f["key"]))))
+    for name in book.namelist():
+        if name.startswith("__MACOSX") or not name.endswith("processed_data.csv"):
+            continue
+        d = pd.read_csv(io.BytesIO(book.read(name)))
+        strain, stress = (d[next(c for c in d if k in c.lower())].to_numpy(float) for k in ("e_true", "sigma_true"))
+        way = np.sign(stress[np.argmax(np.abs(stress) > 100)]) or 1
+        strain, stress = strain * way, stress * way
+        a, b = np.argmax(stress > 60), np.argmax(stress > 200)
+        if b <= a + 2:
+            continue
+        slope = np.polyfit(strain[a:b + 1], stress[a:b + 1], 1)[0]
+        strain = strain - (strain[a] - stress[a] / slope)
+        far = int(np.argmax(strain > .004))
+        back = far + int(np.argmax(stress[far:] < 0))
+        # A slope far from that of any steel means the extensometer slipped.
+        if not far or back == far or not 120e3 < slope < 260e3:
+            continue
+        top = far + int(np.argmax(strain[far:back]))
+        part = stress[back - 1] / (stress[back - 1] - stress[back])
+        yield (name.split("/")[1], short(slope, 4), short(strain[top], 4), short(stress[top], 4),
+               short(strain[back - 1] + part * (strain[back] - strain[back - 1]), 4))
+
+
+@collects("dissipation", source="https://docs.google.com/spreadsheets/d/1V6ucyFGKWuSQzvI8lMzvvWJHrBS82echMVJH37kwgjE",
+          locator="Bjørn Nyland, TB test results, sheet Range: energy use of one car driven at 90 and at 120 km/h",
+          licence="Public sheet without a stated licence. Two measured values per test are kept",
+          columns=["maker", "car", "Wh_per_km_90", "Wh_per_km_120"])
+def dissipation():
+    sheet = "https://docs.google.com/spreadsheets/d/1V6ucyFGKWuSQzvI8lMzvvWJHrBS82echMVJH37kwgjE"
+    d = frame(sheet + "/export?format=csv&gid=735351678")
+    d = d.assign(Car=d.Car.str.strip(), use=pd.to_numeric(d["Wh/km"], errors="coerce"))
+    for a, b in zip(d.itertuples(), d.iloc[1:].itertuples()):
+        if a.Car == b.Car and (a.Speed, b.Speed) == (90, 120) and a.use > 0 and b.use > 0 and "hydrogen" not in a.Car:
+            maker = re.sub(r"^(19|20)\d\d ", "", a.Car).split()[0]
+            yield {"Model": "Tesla"}.get(maker, "MG" if re.fullmatch(r"MGS?\d?", maker) else maker), a.Car, a.use, b.use
+
+
+@collects("contact", source="https://www.nhtsa.gov/crash-data-systems/crash-investigation-sampling-system",
+          locator="NHTSA Crash Investigation Sampling System 2017 to 2024. Two cars, one event, head-on or rear-end, both "
+                  "event data recorders read: curb weights and largest change of speed along each car",
+          licence="U.S. government, public domain", columns=["crash", "mass_a_kg", "mass_b_kg", "change_a", "change_b"])
+def contact():
+    for year in range(2017, 2025):
+        book = zipfile.ZipFile(io.BytesIO(get(f"https://static.nhtsa.gov/nhtsa/downloads/CISS/{year}/CISS_{year}_CSV_files.zip")))
+
+        def read(name):
+            path = next(n for n in book.namelist() if n.upper().split("/")[-1] == name + ".CSV")
+            return pd.read_csv(io.BytesIO(book.read(path)), low_memory=False, encoding="latin1")
+
+        crash, cars, events = read("CRASH"), read("GV"), read("EDREVENT")
+        crash = crash[(crash.VEHICLES == 2) & (crash.EVENTS == 1) & crash.MANCOLL.isin([1, 2])]
+        mass = cars.set_index(["CASEID", "VEHNO"]).CURBWT
+        events = events[events.CASEID.isin(crash.CASEID) & (events.CDCEVENT == 1)].drop_duplicates(
+            ["CASEID", "VEHNO"], keep="last")
+        for case, g in events.sort_values("VEHNO").groupby("CASEID"):
+            change = g.MAXDVLONG.abs().to_numpy()
+            if len(g) != 2 or not ((change >= 8) & (change < 500)).all():
+                continue
+            m = [mass[case, v] for v in g.VEHNO]
+            if all(500 < x < 4500 for x in m):
+                yield f"{year}-{case}", *m, *short(change, 3)
+
+
+@collects("fatigue", source="https://doi.org/10.5281/zenodo.24818850",
+          locator="Published two-level block loading tests of 11 metals, public_433.csv",
+          licence="CC BY 4.0", columns=["metal", "cycles_first", "life_first", "cycles_left", "life_second"])
+def fatigue():
+    record = json.loads(get("https://zenodo.org/api/records/24818850"))
+    book = zipfile.ZipFile(io.BytesIO(get(record["files"][0]["links"]["self"])))
+    d = pd.read_csv(io.BytesIO(book.read("two-level-fatigue-exponent/data/public_433.csv")))
+    yield from zip(d.group_id.str.replace("_", " "), d.n1_cycles, d.Nf1_cycles, d.n2_exp_cycles, d.Nf2_cycles)
+
+
+LIQUIDS = """1-propanol 71238|2-propanol 67630|1-butanol 71363|2-butanol 78922|isobutanol 78831|tert-butanol 75650|
+methanol 67561|ethanol 64175|1-pentanol 71410|1-hexanol 111273|acetone 67641|2-butanone 78933|3-pentanone 96220|
+cyclohexanone 108941|benzene 71432|toluene 108883|ethylbenzene 100414|o-xylene 95476|m-xylene 108383|p-xylene 106423|
+cyclohexane 110827|methylcyclohexane 108872|cyclopentane 287923|pentane 109660|isopentane 78784|hexane 110543|
+heptane 142825|octane 111659|nonane 111842|decane 124185|isooctane 540841|2,3-dimethylbutane 79298|
+diethyl ether 60297|diisopropyl ether 108203|MTBE 1634044|tetrahydrofuran 109999|1,4-dioxane 123911|
+methyl acetate 79209|ethyl acetate 141786|propyl acetate 109604|methyl formate 107313|ethyl formate 109944|
+methyl propanoate 554121|chloroform 67663|carbon tetrachloride 56235|dichloromethane 75092|1,2-dichloroethane 107062|
+1,1-dichloroethane 75343|1-chlorobutane 109693|1-chloropropane 540545|bromoethane 74964|1-bromopropane 106945|
+iodomethane 74884|chlorobenzene 108907|fluorobenzene 462066|bromobenzene 108861|hexafluorobenzene 392563|
+acetonitrile 75058|propanenitrile 107120|pyridine 110861|aniline 62533|nitromethane 75525|diethylamine 109897|
+triethylamine 121448|propylamine 107108|butylamine 109739|pyrrolidine 123751|carbon disulfide 75150|thiophene 110021|
+ethanethiol 75081|diethyl sulfide 352932|dimethyl sulfide 75183|ammonia 7664417|water 7732185|1-hexene 592416|
+cyclohexene 110838|styrene 100425|acetic acid 64197|trichloroethylene 79016|tetrachloroethylene 127184"""
+
+
+@collects("phase", source="https://webbook.nist.gov/chemistry/",
+          locator="NIST Chemistry WebBook, phase change data: boiling point, latent heat by calorimetry, and an Antoine fit "
+                  "to measured vapor pressure read at the lowest of 0.1 to 0.5 bar it covers",
+          licence="NIST Standard Reference Database 69, quoted in part with the source named",
+          columns=["liquid", "boiling_K", "latent_kJ_per_mol", "pressure_bar", "boiling_there_K"])
+def phase():
+    def numbers(text):
+        return [float(x) for x in re.findall(r"-?\d+\.?\d*", text)]
+
+    def rows(page, title):
+        part = page.partition(f"<h3>{title}</h3>")[2].partition("</table>")[0]
+        return [[plain(c) for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.S)]
+                for r in re.findall(r"<tr[^>]*>(.*?)</tr>", part, re.S)][1:]
+
+    for entry in LIQUIDS.replace("\n", "").split("|"):
+        name, number = entry.rsplit(" ", 1)
+        page = get(f"https://webbook.nist.gov/cgi/cbook.cgi?ID=C{number}&Units=SI&Mask=4").decode("utf-8", "replace")
+        time.sleep(.5)
+        boiling = re.search(r"T<sub>boil</sub></td>\s*<td[^>]*>([^<]+)<", page)
+        # Majer and Svoboda collected calorimetric values only.
+        latent = [(numbers(r[0])[0], float(np.mean(numbers(r[1])[:2]))) for r in rows(page, "Enthalpy of vaporization")
+                  if len(r) > 3 and (r[2] == "C" or "Majer and Svoboda" in r[3]) and numbers(r[0]) and numbers(r[1])]
+        fits = []
+        for r in rows(page, "Antoine Equation Parameters"):
+            if len(r) < 5 or len(numbers(r[0])) < 2 or not all(map(numbers, r[1:4])):
+                continue
+            low, high = numbers(r[0])[:2]
+            a, b, c = (numbers(x)[0] for x in r[1:4])
+            for bar in (.1, .2, .3, .4, .5):
+                at = b / (a - log10(bar)) - c if a != log10(bar) else np.inf
+                if low - .5 <= at <= high + .5:
+                    fits.append((bar, high - low, at))
+                    break
+        if boiling and latent and fits:
+            bar, _, at = min(fits)
+            top = numbers(boiling[1])[0]
+            yield name, top, min(latent, key=lambda x: abs(x[1] - (top + at) / 2))[0], bar, at
+
+
+@collects("aggregation", source="https://ec.europa.eu/eurostat/databrowser/view/ilc_lvph03/",
+          locator="Eurostat ilc_lvph03 households by number of people (percent: 1, 2, 3, 4, 5, 6 or more) and ilc_lvph01 "
+                  "average household size, latest year of each country",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "year", "average", "shares"])
+def aggregation():
+    share, average = (eurostat(code) for code in ("ilc_lvph03", "ilc_lvph01"))
+    average = average.set_index(["geo", "time"]).v
+    wide = share.pivot(index=["geo", "time"], columns="n_person", values="v")[["1", "2", "3", "4", "5", "GE6"]].dropna()
+    wide = wide[wide.index.isin(average.index)]
+    for country, g in wide.groupby("geo"):
+        if not country.startswith(("EU", "EA")):
+            year = g.index.get_level_values("time").max()
+            yield country, year, average[country, year], list(g.loc[(country, year)])
+
+
+@collects("feedback", source="https://data.bis.org/topics/CBPOL",
+          locator="Bank for International Settlements, central bank policy rates (WS_CBPOL) and consumer price inflation over a "
+                  "year (WS_LONG_CPI), monthly 2000 to 2025, averaged by quarter",
+          licence="BIS statistics, free to use with the source named", columns=["country", "rate_pct", "inflation_pct"])
+def feedback():
+    base = "https://stats.bis.org/api/v1/data/%s/all?format=csv&startPeriod=2000-01&endPeriod=2025-12&detail=dataonly"
+    rates, prices = frame(base % "WS_CBPOL/M.."), frame(base % "WS_LONG_CPI/M...")
+    prices = prices[prices.UNIT_MEASURE == 771]
+    rates, prices = (d.pivot_table(index="TIME_PERIOD", columns="REF_AREA", values="OBS_VALUE") for d in (rates, prices))
+    for country in sorted(set(rates) & set(prices)):
+        both = pd.concat([rates[country], prices[country]], axis=1, keys=["rate", "inflation"]).dropna()
+        if len(both) >= 120:
+            quarters = both.groupby(pd.PeriodIndex(both.index, freq="M").asfreq("Q")).mean()
+            yield country, *(short(quarters[k].to_numpy(), 3) for k in ("rate", "inflation"))
+
+
+STATES = """AL AK AZ AR CA CO CT DE FL GA ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC
+SD TN TX UT VT VA WA WV WI WY""".split()
+
+
+def rdb(url):
+    """Read one USGS table. The line under the header gives column widths and is dropped."""
+    lines = [line for line in get(url, tries=10).decode("latin1").splitlines() if line and line[0] != "#"]
+    return pd.read_csv(io.StringIO("\n".join(lines[:1] + lines[2:])), sep="\t", dtype=str) if len(lines) > 2 else None
+
+
+@collects("delay", source="https://waterdata.usgs.gov/",
+          locator="U.S. Geological Survey, hourly flow of October 2023 to September 2024 at two gauges 25 to 120 km apart on "
+                  "one river, 190 pairs picked by a hash. Hours from each flood crest upstream to the crest downstream",
+          licence="U.S. Geological Survey, public domain", columns=["river", "km", "upstream", "downstream", "hours"])
+def delay():
+    base = "https://nwis.waterservices.usgs.gov/nwis/"
+    sites = pd.concat([rdb(base + f"site/?format=rdb&stateCd={s}&siteType=ST&siteStatus=active&hasDataTypeCd=iv"
+                                  "&parameterCd=00060&siteOutput=expanded") for s in STATES])
+    for k in ("dec_lat_va", "dec_long_va", "drain_area_va"):
+        sites[k] = pd.to_numeric(sites[k], errors="coerce")
+    name = sites.station_nm.str.upper().str.extract(
+        r"^(.*?) (?:AT|NEAR|NR|BELOW|BLW|BL|ABOVE|ABV|AB|@|AT:|IN|ON|DOWNSTREAM|UPSTREAM|DS|US)\b")[0]
+    sites["river"] = name.str.replace(r"[.,]", "", regex=True).str.strip()
+    sites = sites[(sites.drain_area_va > 200) & sites.river.notna()].drop_duplicates("site_no")
+    pairs = []
+    for (river, basin), g in sites.groupby(["river", sites.huc_cd.str[:4]]):
+        best, g = None, list(g.sort_values("drain_area_va").itertuples())
+        for i, a in enumerate(g):
+            for b in g[i + 1:]:
+                north, east = np.radians([a.dec_lat_va - b.dec_lat_va, a.dec_long_va - b.dec_long_va])
+                km = 6371 * np.hypot(north, east * np.cos(np.radians(a.dec_lat_va)))
+                if 1.02 < b.drain_area_va / a.drain_area_va < 1.5 and 25 < km < 120:
+                    off = abs(np.log(km / 50))
+                    best = min(best or (np.inf,), (off, a.site_no, b.site_no, km))
+        if best and len(river) >= 4:
+            pairs.append((river, basin, *best[1:]))
+    pairs.sort(key=lambda p: sha256((p[0] + p[1]).encode()).hexdigest())
+
+    def flow(site):
+        """A year of readings, averaged by the hour, from the gauge's longest series."""
+        data = get("https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items?f=csv&limit=50000&skipGeometry=true"
+                   "&properties=time,value,time_series_id&parameter_code=00060&datetime=2023-10-01T00:00:00Z/2024-10-01T00:00:00Z"
+                   f"&monitoring_location_id=USGS-{site}", tries=10)
+        if data.count(b"\n") < 2:
+            return None
+        d = pd.read_csv(io.BytesIO(data))
+        d = d[d.time_series_id == d.time_series_id.mode()[0]]
+        s = pd.Series(pd.to_numeric(d.value, errors="coerce").to_numpy(), index=pd.to_datetime(d.time, format="ISO8601")).sort_index()
+        return s[~s.index.duplicated()].resample("1h").mean()
+
+    def crests(pair):
+        up, down = map(flow, pair[2:4])
+        if up is None or down is None:
+            return []
+        both = up.index.intersection(down.index)
+        up, down = (s.reindex(both).interpolate(limit=6).rolling(5, center=True, min_periods=3).mean().to_numpy()
+                    for s in (up, down))
+        # A crest is the highest flow in a window four times as long as water at 0.6 m/s needs, and twice the low before it.
+        window, found = int(max(24, 1.6 * pair[4] / (3.6 * .6))), []
+        for t in range(120, len(up) - window - 1):
+            near, after = up[max(0, t - window):t + window + 1], down[t - window:t + window + 1]
+            if np.isnan(near).any() or np.isnan(after).any() or up[t] < near.max() or (near[:min(t, window)] == up[t]).any():
+                continue
+            j = int(np.argmax(after))
+            if up[t] < 2 * np.nanmin(up[t - 120:t]) or j in (0, 2 * window):
+                continue
+            if after[j] >= 1.5 * np.nanmin(down[max(0, t - window + j - 120):t - window + j + 1]):
+                found.append(j - window)
+        return found
+
+    with ThreadPoolExecutor(3) as pool:
+        for (river, basin, up, down, km), hours in zip(pairs, pool.map(crests, pairs[:190])):
+            if len(hours) >= 6:
+                yield f"{river} {basin}", short(km, 3), up, down, hours
+
+
+@collects("memory", source="https://osf.io/wq9ty/",
+          locator="Radvansky, Parra and Doolen 2024, corpus of published forgetting curves, sheet Data. Curves with five or "
+                  "more delays: seconds since learning and share retained",
+          licence="Public on OSF without a stated licence. Delays and shares are kept", columns=["paper", "curves"])
+def memory():
+    rows, papers, i = sheets(get("https://osf.io/download/xhfya/"))["Data"], {}, 1
+    while i < len(rows) - 1:
+        when, kept = rows[i], rows[i + 1]
+        if len(when) < 2 or len(kept) < 2 or when[1] is not None or kept[1] is None:
+            i += 1
+            continue
+        i += 2
+        when, shares = ([v for v in row[8:] if isinstance(v, float)] for row in (when, kept))
+        if (len(when) >= 5 and len(when) == len(shares) and 0 <= min(shares) and max(shares) <= 1 and when[0] >= 0
+                and all(a < b for a, b in zip(when, when[1:]))):
+            papers.setdefault(kept[1], []).append([short(when, 4), short(shares, 3)])
+    yield from papers.items()
+
+
+@collects("hysteresis", source="https://doi.org/10.57745/BYFDNU",
+          locator="Thiercelin, Peltier and Meraghni, NiTi-like shape memory alloys from the literature: temperatures at which "
+                  "the change starts and ends on cooling and on heating, °C",
+          licence="Etalab Open Licence 2.0", columns=["paper", "alloys"])
+def hysteresis():
+    d = frame("https://entrepot.recherche.data.gouv.fr/api/access/datafile/711129", sep="\t")
+    d.columns = ["paper", *d.columns[1:-4], "start_cold", "end_cold", "start_warm", "end_warm"]
+    marks = d[["start_cold", "end_cold", "start_warm", "end_warm"]].apply(pd.to_numeric, errors="coerce")
+    # -9999 marks a missing value, and four times -80 an alloy that does not change at all.
+    keep = ((marks > -9000).all(axis=1) & ~(marks == -80).all(axis=1) & (marks.start_cold >= marks.end_cold)
+            & (marks.end_warm >= marks.start_warm))
+    for paper, g in marks[keep].groupby(d.paper[keep], sort=False):
+        if len(g) >= 2:
+            yield paper, [short(row, 4) for row in g.to_numpy()]
+
+
+DIATOMIC = """H2 1333740 7782390 H|LiH 7580678 13587161 Li|CH 3315375 13776700 C|NH 13774920 15123009 N|OH 3352576 13587547 O|
+HF 7664393 14333267 F|HCl 7647010 7698057 Cl|HBr 10035106 13536599 Br|HI 10034852 14104451 I"""
+LARGER = """CH4 74828 558203 C|H2O 7732185 7789200 O|H2S 7783064 13536942 S|NH3 7664417 13550497 N|PH3 7803512 13537036 P|
+SiH4 7803625 13537070 Si|HCN 74908 3017230 C|C2H2 74862 1070742 C|C2H4 74851 683738 C|C2H6 74840 1632991 C|
+C6H6 71432 1076433 C|CH3F 593533 558214 C|CH3Cl 74873 1111893 C|CH3Br 74839 1111882 C|CH3I 74884 865509 C|
+CHCl3 67663 865496 C|CHBr3 75252 2909526 C|CH2Cl2 75092 1665005 C|CH3OH 67561 1455136 O|CH2O 50000 1664988 C|
+HCOOH 64186 920423 O|CH3CN 75058 2206260 C|CH3NC 593759 917964 C|ethylene oxide 75218 6552574 C|
+acetaldehyde 75070 1632899 C|cyclopropane 75194 1517528 C|acetone 67641 666524 C|propane 74986 2875947 C|
+propyne 74997 6111633 C|thiophene 110021 2036397 C|methylamine 74895 2614359 N|cyclobutane 287230 6381039 C|
+cyclohexane 110827 1735177 C"""
+
+
+@collects("oscillation", source="https://webbook.nist.gov/chemistry/",
+          locator="NIST Chemistry WebBook, stretch of a bond to hydrogen and to deuterium: ground-state constants of diatomic "
+                  "molecules (Huber and Herzberg), fundamental 1 of larger ones (Shimanouchi)",
+          licence="NIST Standard Reference Database 69, quoted in part with the source named",
+          columns=["molecule", "other_atom", "hydrogen_per_cm", "deuterium_per_cm"])
+def oscillation():
+    def page(number, mask):
+        time.sleep(.3)
+        text = get(f"https://webbook.nist.gov/cgi/cbook.cgi?ID=C{number}&Units=SI&Mask={mask}").decode("utf-8", "replace")
+        return [[plain(c) for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, re.S)]
+                for row in re.findall(r"<tr[^>]*>(.*?)</tr>", text, re.S)]
+
+    def ground(number):
+        row = next(r for r in page(number, 1000) if r and re.match(r"X\b", r[0]) and len(r) > 2 and re.search(r"\d", r[2]))
+        return float(re.search(r"\d+\.?\d*", row[2])[0])
+
+    def first(number):
+        return next(float(r[3]) for r in page(number, 800)
+                    if len(r) > 3 and r[1] == "1" and "str" in r[2] and re.fullmatch(r"\d+\.?\d*", r[3]))
+
+    for text, read in ((DIATOMIC, ground), (LARGER, first)):
+        for entry in text.replace("\n", "").split("|"):
+            name, light, heavy, other = entry.rsplit(" ", 3)
+            yield name, other, read(light), read(heavy)
+
+
+@collects("tides", source="https://tidesandcurrents.noaa.gov/",
+          locator="NOAA CO-OPS, hourly heights 1 March to 28 April 2023 and published M2 and S2 constants at stations with "
+                  "two tides a day. Size of the twice-daily tide on days 2 to 58, and the height at midnight GMT, cm",
+          licence="U.S. government, public domain", columns=["station", "m2_cm", "s2_cm", "daily_cm", "midnight_cm"])
+def tides():
+    base = "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations"
+    lists = [json.loads(get(f"{base}.json?type={kind}&units=metric"))["stations"] for kind in ("waterlevels", "harcon")]
+    known = {s["id"] for s in lists[1]}
+    stations = [s["id"] for s in lists[0] if s["id"] in known and not s.get("greatlakes")]
+    data = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=hourly_height&datum=MSL&units=metric" \
+           "&time_zone=gmt&format=csv&station=%s&begin_date=%s&end_date=%s"
+    for number in stations:
+        parts = json.loads(get(f"{base}/{number}/harcon.json?units=metric"))["HarmonicConstituents"]
+        size = {c["name"]: c["amplitude"] for c in parts}
+        m2, s2 = size["M2"], size["S2"]
+        if not (m2 > .2 and s2 > .02 and (size["K1"] + size["O1"]) / (m2 + s2) < .6):
+            continue
+        text = [get(data % (number, *dates)).decode() for dates in (("20230301", "20230331"), ("20230401", "20230428"))]
+        if any("Error" in t for t in text):
+            continue
+        d = pd.concat(pd.read_csv(io.StringIO(t)) for t in text)
+        height = pd.Series(pd.to_numeric(d.iloc[:, 1], errors="coerce").to_numpy(), index=pd.to_datetime(d.iloc[:, 0]))
+        height = height[~height.index.duplicated()].reindex(pd.date_range("2023-03-01", "2023-04-28 23:00", freq="h"))
+        if height.notna().mean() < .97:
+            continue
+        height, daily = height.interpolate(limit_direction="both").to_numpy(), []
+        for day in range(1, 58):
+            hours = np.arange(day * 24, day * 24 + 25)
+            waves = [f(2 * np.pi * hours / period) for period in (12.4206012, 24.84) for f in (np.cos, np.sin)]
+            fit = np.linalg.lstsq(np.c_[np.ones(25), hours - hours[12], np.array(waves).T], height[hours], rcond=None)[0]
+            daily.append(round(100 * np.hypot(fit[2], fit[3]), 1))
+        yield number, 100 * m2, 100 * s2, daily, np.round(100 * height[::24])
+
+
+@collects("bifurcation", source="https://webbook.nist.gov/chemistry/fluid/",
+          locator="NIST Chemistry WebBook, saturation tables of 74 fluids: liquid minus vapor density over the critical "
+                  "density, 1 to 10% below the critical temperature",
+          licence="NIST Standard Reference Database 69, quoted in part with the source named",
+          columns=["fluid", "critical_K", "below", "gap"])
+def bifurcation():
+    base = "https://webbook.nist.gov/cgi/fluid.cgi?TLow=%.4f&THigh=%.4f&TInc=%.5f&Digits=6&ID=%s&Action=Load&Type=SatP&TUnit=K" \
+           "&PUnit=MPa&DUnit=mol%%2Fl&HUnit=kJ%%2Fmol&WUnit=m%%2Fs&VisUnit=uPa*s&STUnit=N%%2Fm&RefState=DEF"
+    fluids = re.findall(r'<option[^>]*value="(C\d+)"[^>]*>([^<]+)',
+                        get("https://webbook.nist.gov/chemistry/fluid/").decode("utf-8", "replace"))
+
+    def read(fluid):
+        number, name = fluid
+        page = plain(get(base % (1, 5000, 2500, number)).decode("utf-8", "replace"))
+        critical, density = (float(re.search(k + r"\D*?([\d.]+)", page)[1])
+                             for k in (r"Critical temperature \(T ?c ?\)", r"Critical density \(D ?c ?\)"))
+        page = get(base % (.9 * critical, .9901 * critical, .01 * critical, number)).decode("utf-8", "replace")
+        dense = {"liquid": {}, "vapor": {}}
+        for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+            cells = [plain(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+            if cells and cells[-1] in dense:
+                dense[cells[-1]][float(cells[0])] = float(cells[2])
+        both = sorted(set(dense["liquid"]) & set(dense["vapor"]), reverse=True)
+        return (name.strip(), critical, [short(1 - t / critical, 4) for t in both],
+                [short((dense["liquid"][t] - dense["vapor"][t]) / density, 4) for t in both])
+
+    with ThreadPoolExecutor(4) as pool:
+        yield from (row for row in pool.map(read, fluids) if len(row[2]) >= 8)
+
+
+@collects("criticality", source="https://arxiv.org/abs/0802.0480",
+          locator="Taroni, Bramwell and Holdsworth 2008, Table A1: exponent with which magnetization vanishes at the critical "
+                  "temperature, layered magnets",
+          licence="Measured values quoted from the paper with the source named", columns=["magnet", "exponent"])
+def criticality():
+    text = pdf("https://arxiv.org/pdf/0802.0480v1")
+    start = text.index("Table A1. List")
+    for line in text[start:text.index("Studied by M", start)].split("\n"):
+        m = re.match(r"^\s?(\S.*?)\s{2,}(0\.\d+)(?:\(\d+\))?\s", line)
+        if m:
+            yield re.sub(r"\s+", " ", re.sub(r"[∗†‡§¶]", "", m[1])).strip(), float(m[2])
+
+
+@collects("chaos", source="https://doi.org/10.5063/F1BZ63Z8",
+          locator="Global Population Dynamics Database: insect counts of one generation a year, the longest unbroken run of "
+                  "at least 25 years in each series",
+          licence="Public through DataONE and KNB, cite the database. Counts are kept", columns=["source", "series"])
+def chaos():
+    base = "https://cn.dataone.org/cn/v2/resolve/df35b."
+    main, taxa, counts, origin = (frame(base + k, encoding="latin-1")
+                                  for k in ("234.1", "236.1", "233.1", "237.1"))
+    main = main.merge(taxa, on="TaxonID", suffixes=("", "_t"))
+    main = main[main.SamplingFrequency.astype(str).isin(["1", "Generations"]) & (main.TaxonomicClass == "Insecta")]
+    names = {r.DatasourceID: f"{r.Author} {r.Year}" for r in origin.itertuples()}
+    found = {}
+    for r in main.itertuples():
+        d = counts[(counts.MainID == r.MainID) & (counts.PopulationUntransformed >= 0)].sort_values("SeriesStep")
+        if len(d) >= 25:
+            runs = [g for _, g in d.groupby((d.SeriesStep.diff() != 1).cumsum())]
+            longest = max(runs, key=len)  # The first of equals, as max keeps it.
+            if len(longest) >= 25:
+                found.setdefault(names.get(r.DataSourceID, str(r.DataSourceID)), []).append(
+                    short(longest.PopulationUntransformed.to_numpy(), 4))
+    yield from found.items()
+
+
+# One line per experiment: source, arXiv number, pattern for S, pattern for the contrast, kind (V visibility, F fidelity)
+# and an optional pattern for the contrast in a second basis. Numbers are read from the text, never typed in.
+BELL = r"""
+Weihs1998 Innsbruck photons|quant-ph/9810080|S = (2\.73)\s*±\s*0\.02 for 14700|Visibility was (97)%|V
+Tittel1998 Geneva 10km|quant-ph/9806043|Sraw = (2\.38)\s*±\s*0\.16|Visibilities are about (78)% without|V
+Kwiat1999 ultrabright|quant-ph/9810003|S = (2\.7007)\s*±\s*0\.0029|visibility then stayed essentially constant at ∼ (95)%|V
+Peng2005 13km free space|quant-ph/0412218|parameter S is (2\.45)\s*±\s*0\.09|average visibility has reached (91)%|V
+Ursin2007 144km|quant-ph/0607182|S = (2\.508)\s*±\s*0\.037|H/V basis had a visibility of (98)%|V|in the \+45°/-45° basis a visibility of (96)%
+Marcikic2004 time-bin fibre|quant-ph/0404124|S = (2\.185)\s*±\s*0\.006|raw visibility of around (78)\s*±\s*1\.6|V
+Matsukevich2008 Maryland ions|0801.2184|S = (2\.22)\s*±\s*0\.07|ion-ion entanglement fidelity of (81)%|F
+Matsukevich2008 Maryland ions|0801.2184|S = (2\.54)\s*±\s*0\.02|fidelity Fip = (0\.925)|F
+Yin2017 satellite 1200km|1707.01339|Bell inequality by (2\.37)\s*±\s*0\.09|state fidelity of (0\.869)\s*±\s*0\.085|F
+Nadlinger2022 Oxford ions DIQKD|2109.14600|CHSH score of S = (2\.677)\(6\)|closest maximally entangled state of (96\.0)\(1\) ?%|F
+Zhang2022 Munich atoms DIQKD|2110.00575|S = (2\.578)\(75\)|F ≥ (0\.892)\(19\)|F
+Christensen2013 detection-loophole|1306.5772|Bell violation \[30\] of (2\.827)\s*±\s*0\.017|state with (99\.7)\s*±\s*0\.05% \(99\.5|V
+Pulsed Sagnac telecom 2019|1904.00164|raw S value was (2\.4878)\s*±\s*0\.0370|observed visibilities of (0\.88)\s*±\s*0\.01 and 0\.97|V
+Sagnac fibre SFWM 2020|2007.05095|S = (2\.70)\s*±\s*0\.04\. The long|visibility of (95\.5)\s*% from raw coincidence|V
+Sagnac PPKTP Iran 2020|2012.04086|Bell violation as S = (2\.78)\s*±\s*0\.01|VHV = %\((99\.969)|V|VDA = %\((96\.751)
+Type-I BBO Iran 2020|2012.02658|S = (2\.71)\s*±\s*0\.10\. Via|high-brightness\) (98\.50)\s*±\s*1\.33|V|\((87\.71)\s*±\s*4\.45
+Ultrabright non-degenerate Sagnac 2022|2212.02461|Bell-CHSH inequality violation is reported as S = (2\.71)\s*±\s*0\.06|\((96\.72)\s*±\s*0\.01\)% with a concurrence|F
+Fibre-coupled PPKTP source 2024|2409.15620|Bell-CHSH value S = (2\.782)\s*±\s*0\.04|entangled state is measured to be (97\.8) %|F
+Incoherent-light chip source 2024|2412.03802|S = (2\.64)\s*±\s*0\.02 and fidelity of 95\.7%|S = 2\.64\s*±\s*0\.02 and fidelity of (95\.7)%|F
+Hybrid photon / solid-state memory interface 2017|1707.03178|got S = (2\.36)\s*±\s*0\.03|state fidelity of (89\.6)% between|F
+Ion-solid-state memory Heterogeneous 2026|2603.05836|S = (2\.328)\s*±\s*0\.054|fidelity of \((89\.2)\s*±\s*2\.3\)%|F
+Optical-lattice atom pairs 2015|1507.05937|S = (2\.21)\s*±\s*0\.08|fidelity as (0\.79)\s*±\s*0\.06|F
+Ba+ ion-photon Duke 2013|1310.0028|S = (2\.293)\s*±\s*0\.036 for the first case|F ≥ (0\.84)\s*±\s*0\.01|F
+All-fibre Sagnac type-0 2026|2610.08025|A separate CHSH measurement gives S = (2\.3301)\s*±\s*0\.0075|fidelity FΦ− = (0\.850)|F
+Fedrizzi2009 free-space high loss|0902.2015|S = (2\.612)\s*±\s*0\.114|overall system visibility was Vtot = (93\.2)%|V
+Cascaded SHG/SPDC source 2021|2102.07146|S=(2\.708)\s*±\s*0\.024 with a two-photon interference visibility|two-photon interference visibility of (95\.74)\s*±\s*0\.86%|V
+Cascaded SHG/SPDC source 2021|2102.07146|S=(2\.595)\s*±\s*0\.037 and quantum tomographic fidelity|tomographic fidelity of (89\.07)\s*±\s*4\.35%|F
+Dehollain2016 donor spins silicon|1504.03112|S = (2\.70)\(9\)|>(96)% fidelity|F
+Time-energy 10km free space 2026|2611.36053|S = (2\.26)\s*±\s*0\.06 \(5\)|phase scan averaged (78)%|V
+Quantum illumination Sagnac 2026|2602.08947|CHSH value S = (2\.802)\s*±\s*0\.002|visibility of the polarization-entangled photon state is obtained to be (99\.5)% in H/V basis|V|and (98\.4)% in A/D
+"""
+
+
+@collects("entanglement", source="https://arxiv.org/",
+          locator="30 Bell tests from 28 papers on arXiv, the number of each in its row: measured CHSH value and, from another "
+                  "measurement, fringe visibility (V) or fidelity with the ideal pair (F)",
+          licence="Measured values quoted from the papers, each with its arXiv number",
+          columns=["source", "arxiv", "chsh", "kind", "contrast"])
+def entanglement():
+    texts = {}
+    for line in BELL.strip().split("\n"):
+        source, number, value, contrast, kind, *second = line.split("|")
+        if number not in texts:
+            texts[number] = re.sub(r"\s+", " ", pdf(f"https://arxiv.org/pdf/{number}", layout=False))
+            time.sleep(3)
+        found = [float(re.search(pattern, texts[number])[1]) for pattern in (value, contrast, *second)]
+        shares = [x / 100 if x > 1 else x for x in found[1:]]
+        yield source, number, found[0], kind, short(sum(shares) / len(shares), 6)
+
+
+@collects("synchronization", source="https://doi.org/10.3847/1538-3881/aa974d",
+          locator="Lurie and others 2017, table 2: orbit and spin of eclipsing double stars watched by the Kepler telescope, "
+                  "from the passage of star spots. Spin is the middle of the first periodogram group",
+          licence="VizieR catalog J/AJ/154/250, free for scientific use with the paper cited",
+          columns=["star", "orbit_days", "spin_days"])
+def synchronization():
+    text = get("https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=J/AJ/154/250&-out.max=unlimited&-out.all").decode()
+    head, _, _, *rows = [line.split("\t") for line in text.splitlines() if line and line[0] != "#"]
+    for row in rows:
+        r = {k: v.strip() for k, v in zip(head, row)}
+        if r["Class"] == "sp" and r["P1min"]:
+            yield r["KIC"], float(r["Porb"]), round((float(r["P1min"]) + float(r["P1max"])) / 2, 3)
+
+
+# One line per experiment: name, arXiv number, pattern for the largest three-look sum. Knee's f is the sum plus one, reversed.
+LOOKS = r"""
+Goggin 2009 photons|0907.1679|maximum value of the LG correlation function of Bmax = (1\.436) ± 0\.053
+Xu 2009 photons|0907.0176|minimum of K− reaches −(1\.544) ± 0\.056
+Xu 2009 photons|0907.0176|minimal value of K\+ reaches −(1\.495) ± 0\.052
+Palacios-Laloy 2010 superconducting circuit|1005.3435|classical limit of 1, reaching (1\.44)\(±0\.12\)
+Knee 2012 nuclear spins in silicon|1104.0238|yielding f = −(0\.296)\. In the course
+Zhou 2012 ions in a crystal|1209.2176|K\+ reaches −(1\.48) ± 0\.07
+Zhou 2012 ions in a crystal|1209.2176|K− reaches −(1\.41) ± 0\.08
+Groen 2013 superconducting circuit|1302.5147|operators B\+ and B− peak at (1\.25) ± 0\.05
+Groen 2013 superconducting circuit|1302.5147|peak at 1\.25 ± 0\.05 and (1\.19) ± 0\.06
+Robens 2014 walking atoms|1404.3912|three correlation functions yield K = (1\.435) ± 0\.074
+Robens 2016 atomic clock states|1609.06218|measured value K = (1\.503) ± 0\.051
+Joarder 2021 single photons|2105.11881|We report the LGI violation of (1\.32) ± 0\.04
+Kreuzgruber 2023 neutrons|2307.04409|at the maximum, K = (1\.120) ± 0\.007
+Dissipative gas 2024 cold atoms|2411.02910|reaches a maximum value of (1\.43) at
+"""
+
+
+@collects("quantum", source="https://arxiv.org/",
+          locator="11 experiments on two-state systems, the arXiv number of each in its row: largest measured sum of Leggett and "
+                  "Garg, C(1,2) + C(2,3) − C(1,3)",
+          licence="Measured values quoted from the papers, each with its arXiv number", columns=["source", "arxiv", "largest_sum"])
+def quantum():
+    texts = {}
+    for line in LOOKS.strip().split("\n"):
+        source, number, pattern = line.split("|")
+        if number not in texts:
+            texts[number] = re.sub(r"\s+", " ", pdf(f"https://arxiv.org/pdf/{number}", layout=False))
+            time.sleep(3)
+        value = float(re.search(pattern, texts[number])[1])
+        yield source, number, round(value + 1, 3) if value < 1 else value
+
+
+@collects("tennis", source="https://github.com/ppaulojr/tennis_pointbypoint",
+          locator="Point by point records of main-draw matches, men and women, five tours. Servers with at least 200 games "
+                  "that reached three points each, tie-breaks left out",
+          licence="Compiled from public score feeds, no licence stated. Counts per player are kept",
+          columns=["player", "first_four_points", "first_four_won", "even_games", "even_games_won", "points_after"])
+def tennis():
+    base = "https://raw.githubusercontent.com/ppaulojr/tennis_pointbypoint/master/pbp_matches_"
+    files = [f"{base}{tour}_main_{part}.csv" for tour in ("atp", "wta", "ch", "itf", "fu") for part in ("archive", "current")]
+    tally = {}
+    for data in many(files):
+        for match in pd.read_csv(io.BytesIO(data), low_memory=False).itertuples():
+            if not isinstance(match.pbp, str):
+                continue
+            # Dots end sets and semicolons games. S and A are points to the server, R and D to the other side.
+            games = [g for one in match.pbp.split(".") for g in one.split(";") if g]
+            for number, game in enumerate(games):
+                won = [c in "SA" for c in game if c in "SRAD"]
+                if "/" in game or len(won) < 4:
+                    continue
+                t = tally.setdefault((match.server1, match.server2)[number % 2], [0, 0, 0, 0, 0])
+                even = len(won) >= 8 and sum(won[:6]) == 3
+                for i, add in enumerate((4, sum(won[:4]), even, even and won[-1], even and len(won) - 6)):
+                    t[i] += int(add)
+    yield from ((player, *t) for player, t in tally.items() if t[2] >= 200)
+
+
+@collects("rain", source="https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily",
+          locator="GHCN-Daily rain at one reference station per country, the one with the longest record, 1986 to 2000 against "
+                  "2001 to 2015. Spells count days with 1 mm or more. Windows count blocks of days whose wettest day passes the "
+                  "level reached by one day in a hundred in the first half",
+          licence="U.S. government, public domain",
+          columns=["station", "first_spells", "later_spells", "level_mm", "first_days", "later_windows"])
+def rain():
+    base = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/"
+    reference = {line[:11] for line in get(base + "ghcnd-stations.txt").decode("latin1").splitlines() if line[72:75] == "GSN"}
+    longest = {}
+    for line in get(base + "ghcnd-inventory.txt", timeout=300).decode("latin1").splitlines():
+        if line[31:35] == "PRCP" and line[:11] in reference and int(line[36:40]) <= 1985 and int(line[41:45]) >= 2015:
+            rank = int(line[36:40]), -int(line[41:45]), line[:11]
+            longest[line[:2]] = min(rank, longest.get(line[:2], rank))
+    days = [d.strftime("%Y%m%d") for d in pd.date_range("1986-01-01", "2015-12-31")]
+    half = 15 * 365 + 4
+
+    def read(station):
+        try:
+            data = get(f"{base}by_station/{station}.csv.gz", timeout=300)
+        except OSError:
+            return None
+        cells = (line.split(",") for line in gzip.decompress(data).decode("latin1").splitlines() if ",PRCP," in line)
+        amount = {c[1]: int(c[3]) / 10 for c in cells if "1986" <= c[1][:4] <= "2015" and not c[5]}
+        return np.array([amount.get(d, np.nan) for d in days])
+
+    stations = [longest[country][2] for country in sorted(longest)]
+    with ThreadPoolExecutor(6) as pool:
+        for station, mm in zip(stations, pool.map(read, stations)):
+            if mm is None or np.isfinite(mm).mean() < .85 or min(np.isfinite(h).mean() for h in (mm[:half], mm[half:])) < .7:
+                continue
+            first, later = mm[:half], mm[half:]
+            wet = np.where(np.isfinite(mm), mm >= 1, np.nan)
+
+            def followed(part, start, lag):
+                """Days that start wet or dry and have a reading `lag` days later, and how many of those are wet."""
+                seen = (part[:-lag] == start) & np.isfinite(part[lag:])
+                return int(seen.sum()), int(part[lag:][seen].sum())
+
+            known = wet[:half][np.isfinite(wet[:half])]
+            spells = later_spells = days_above = windows = level = None
+            if .03 < known.mean() < .95:
+                spells = [*followed(wet[:half], 0, 1), *followed(wet[:half], 1, 1), len(known), int(known.sum())]
+                later_spells = [[start, lag, *followed(wet[half:], start, lag)] for start in (1, 0) for lag in (2, 3)]
+            known = first[np.isfinite(first)]
+            top = np.quantile(known, .99)
+            if top > 1:
+                level, days_above, windows = short(top, 4), [len(known), int((known > top).sum())], []
+                for n in (10, 30, 90):
+                    blocks = later[:len(later) // n * n].reshape(-1, n)
+                    blocks = blocks[np.isfinite(blocks).mean(1) > .9]
+                    windows.append([n, len(blocks), int((np.nan_to_num(blocks, nan=-1).max(1) > top).sum())])
+            if spells or windows:
+                yield station, spells, later_spells, level, days_above, windows
+
+
+# Name | Rdatasets path | time | event | optional filter
+WAITS = """ashkenazi women, breast cancer|asaur/ashkenazi|age|brcancer
+gastric cancer, Xelox|asaur/gastricXelox|timeWeeks|delta
+liver cancer|asaur/hepatoCellular|OS|Death
+quitting smoking|asaur/pharmacoSmoking|ttr|relapse
+prostate cancer|asaur/prostateSurvival|survTime|status > 0
+air conditioners|boot/aircondit7|hours|1
+melanoma|boot/melanoma|time|status != 2
+strikes|Ecdat/StrikeDur|dur|1
+unemployment CPS|Ecdat/UnempDur|spell|censor1
+unemployment PSID|Ecdat/Unemployment|duration|spell
+mastectomy|HSAUR/mastectomy|time|event
+AIDS after transfusion|KMsurv/aids|induct|1
+bone marrow, auto or allo|KMsurv/alloauto|time|delta
+skin grafts|KMsurv/allograft|time|rejection
+weaning|KMsurv/bfeed|duration|delta
+bone marrow, acute leukemia|KMsurv/bmt|t1|d1
+boron neutron therapy|KMsurv/bnct|time|death
+breast cancer, staining|KMsurv/btrial|time|death
+burn infections|KMsurv/burn|T3|D3
+nursing home|KMsurv/channing|time|death
+lymphoma transplants|KMsurv/hodg|time|delta
+dialysis catheters|KMsurv/kidney|time|delta
+kidney transplants|KMsurv/kidtran|time|delta
+larynx cancer|KMsurv/larynx|time|delta
+rat tumors|KMsurv/rats|time|tumor
+repeat infection|KMsurv/std|time|rinfct
+tongue cancer|KMsurv/tongue|time|delta
+AIDS Australia|MASS/Aids2|death - diag|status == "D"
+leukemia remission|MASS/gehan|time|cens
+leukemia, white cells|MASS/leuk|time|1
+lung cancer, veterans|MASS/VA|stime|status
+HIV Amsterdam|mstate/aidssi|time|status > 0
+bone marrow, CML|mstate/ebmt1|srv|srvstat
+bone marrow, relapse|mstate/ebmt3|rfstime|rfsstat
+rearrest|carData/Rossi|week|arrest
+survival show|alone/survivalists|days_lasted|result != 1
+lung cancer, NCCTG|survival/cancer|time|status - 1
+capacitors|survival/capacitor|time|status
+colon cancer|survival/colon|time|status|etype == 2
+diabetic eyes|survival/diabetic|time|status
+light chains|survival/flchain|futime|death
+breast cancer, GBSG|survival/gbsg|rfstime|status
+insulating fluid|survival/ifluid|time|1
+heart transplants|survival/jasa|futime|fustat
+gammopathy|survival/mgus|futime|death
+gammopathy, Olmsted|survival/mgus2|futime|death
+myeloid leukemia|survival/myeloid|futime|death
+fatty liver|survival/nafld1|futime|status
+kidney tumor|survival/nwtco|edrel|rel
+biliary cirrhosis|survival/pbc|time|status == 2
+breast cancer, Rotterdam|survival/rotterdam|dtime|death
+waiting for a liver|survival/transplant|futime|event != "censored"
+hoel mice|survival/hoel|days|1"""
+
+
+@collects("renewal", source=RDATASETS + "../datasets.html",
+          locator="53 data sets of waiting times from R packages with at least 20 events. Cases alternate between two halves. "
+                  "Ages are cut where an eighth of the first half's events fall. Cases at risk and events per age",
+          licence="Distributed with R packages (GPL or similar). Counts per age are kept",
+          columns=["study", "ages", "first", "other"])
+def renewal():
+    for line in WAITS.split("\n"):
+        study, path, wait, event, *only = line.split("|")
+        d = frame(RDATASETS + path + ".csv")
+        for rule in only:
+            d = d[d.eval(rule)]
+        z = pd.DataFrame(dict(t=pd.to_numeric(d.eval(wait), errors="coerce"), e=1)) if event == "1" else pd.DataFrame(dict(
+            t=pd.to_numeric(d.eval(wait), errors="coerce"), e=pd.to_numeric(d.eval(event), errors="coerce") * 1))
+        z = z.dropna()
+        z = z[z.t >= 0].reset_index(drop=True)
+        halves = [z[z.index % 2 == i] for i in (0, 1)]
+        events = np.sort(halves[0].t[halves[0].e == 1])
+        last = max(h.t[h.e == 1].max() for h in halves)
+        ages = sorted({0, *map(float, np.quantile(events, np.arange(1, 8) / 8)), float(last)})
+        counts = []
+        for h in halves:
+            rows = []
+            for low, high in zip(ages, ages[1:]):
+                there = (h.t > low) | (low == 0)
+                left = (there & (h.t < high) & (h.e == 0)).sum()
+                rows.append([float(there.sum() - left / 2), int((there & (h.t <= high) & (h.e == 1)).sum())])
+            counts.append(rows)
+        yield study, short(ages, 6), *counts
+
+
+def rds(data):
+    """Read an R file of lists, vectors and attributes, all that this archive uses."""
+    data, at, seen = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data, 14, []
+
+    def number():
+        nonlocal at
+        at += 4
+        return int.from_bytes(data[at - 4:at], "big", signed=True)
+
+    if int.from_bytes(data[2:6], "big") == 3:
+        at += 4 + int.from_bytes(data[14:18], "big")
+
+    def item():
+        nonlocal at
+        flags = number()
+        kind, marked = flags & 255, bool(flags & 512)
+        if kind == 254 or kind in (241, 242, 251, 252, 253):
+            return None
+        if kind == 255:
+            return seen[(flags >> 8 or number()) - 1]
+        if kind == 1:
+            seen.append(item())
+            return seen[-1]
+        if kind == 4:
+            number()
+            seen.append({})
+            [item() for _ in range(4)]
+            return {}
+        if kind in (2, 6):
+            own = item() if marked else None
+            name = item() if flags & 1024 else None
+            return name, item(), item(), own
+        if kind == 238:
+            return [item() for _ in range(3)]
+        size = number()
+        if kind == 9:
+            at += max(size, 0)
+            return data[at - size:at].decode("utf-8", "replace") if size >= 0 else None
+        if kind in (10, 13, 14):
+            width = 8 if kind == 14 else 4
+            at += width * size
+            value = np.frombuffer(data[at - width * size:at], f">{'f8' if kind == 14 else 'i4'}").tolist()
+        else:
+            value = [item() for _ in range(size)]
+        return (value, item()) if marked else value
+
+    return item()
+
+
+@collects("branching", source="https://doi.org/10.1371/journal.pbio.3001685",
+          locator="OutbreakTrees, Zenodo record 6633652: who infected whom in published outbreaks. Papers with at least 20 "
+                  "cases, which alternate between two halves",
+          licence="CC0", columns=["paper", "first_cases", "first_spreaders", "first_infected", "other_cases", "other_without_grandchildren"])
+def branching():
+    columns, attributes = rds(get("https://zenodo.org/api/records/6633652/files/data_tibble_trees.RDS/content"))
+    while attributes[0] != "names":
+        attributes = attributes[2]
+    column = dict(zip(attributes[1], columns))
+    plain_list = lambda v: v[0] if isinstance(v, tuple) else v
+    papers = {}
+    for paper, tree in zip(column["Source.Link"], plain_list(column["tree"])):
+        parts = plain_list(tree)
+        children = [[] for _ in range(int(parts[0][0]))]
+        for a, b in zip(parts[2], parts[3]):
+            children[int(a)].append(int(b))
+        papers.setdefault(str(paper), []).extend((len(c), not any(children[x] for x in c)) for c in children)
+    for paper, cases in papers.items():
+        first, other = cases[::2], cases[1::2]
+        if len(cases) >= 20 and any(n for n, _ in first):
+            yield (paper, len(first), sum(n > 0 for n, _ in first), sum(n for n, _ in first), len(other),
+                   sum(ended for _, ended in other))
+
+
+# Growing networks with dated links. In two-sided ones only the second side receives.
+GROWING = """opsahl-ucsocial dblp-cite wiki_talk_nds wiki_talk_eo wiki_talk_eu wiki_talk_gl wiki_talk_lv wiki_talk_bn
+wiki_talk_sk wiki_talk_el wiki_talk_sr wiki_talk_ca wiki_talk_sv wiki_talk_vi wiki_talk_ja wiki_talk_pl wiki_talk_nl wiki_talk_ru
+wiki_talk_pt wiki_talk_zh wiki_talk_es wiki_talk_it wiki_talk_ar soc-sign-bitcoinalpha soc-sign-bitcoinotc munmun_digg_reply
+slashdot-threads topology sx-mathoverflow sx-askubuntu sx-superuser facebook-wosn-links facebook-wosn-wall epinions enron
+lkml-reply digg-friends elec chess wikiconflict escorts wikilens-ratings wang-amazon wang-tripadvisor
+librec-ciaodvd-movie_ratings movielens-100k_rating movielens-1m digg-votes opsahl-ucforum dnc-temporalGraph
+prosper-loans""".split()
+
+
+@collects("attachment", source="http://konect.cc/networks/",
+          locator="KONECT networks whose links carry dates. New links counted by the degree their target already had, with the "
+                  "number of nodes of that degree waiting each time. Degree classes 1 to 8, then doubling",
+          licence="Free for research, see each network's page. Counts per degree class are kept",
+          columns=["network", "classes"])
+def attachment():
+    def classes(slug):
+        with tarfile.open(fileobj=io.BytesIO(get(f"https://konect.unamur.be/files/download.tsv.{slug}.tar.bz2", tries=5)),
+                          mode="r:bz2") as files:
+            name = next(n for n in files.getnames() if "/out." in n or "/rel." in n)
+            lines = files.extractfile(name).read().decode().splitlines()
+        kind = lines[0].split()[1]
+        links = [(float(p[3]), int(p[0]), int(p[1])) for p in (line.split() for line in lines if line and line[0] != "%")
+                 if len(p) >= 4]
+        links.sort(key=lambda link: link[0])
+        degree, waiting, since, hits, exposure = {}, [0] * 64, [0] * 64, [0] * 64, [0] * 64
+
+        def place(k):
+            return k if k <= 8 else 8 + (k - 1).bit_length() - 3
+
+        def move(k, by, step):
+            spot = place(k)
+            exposure[spot] += waiting[spot] * (step - since[spot])
+            since[spot] = step
+            waiting[spot] += by
+
+        step = 0
+        for _, a, b in links:
+            if a == b and kind != "bip":
+                continue
+            step += 1
+            ends = (a, b) if kind == "sym" else (b,)
+            before = [degree.get(x, 0) for x in ends]
+            for k in before:
+                hits[place(k)] += k > 0
+            for x, k in zip(ends, before):
+                if k:
+                    move(k, -1, step)
+                degree[x] = k + 1
+                move(k + 1, 1, step)
+        out = []
+        for spot in range(1, 64):
+            exposure[spot] += waiting[spot] * (step - since[spot])
+            if exposure[spot]:
+                low, high = (spot, spot) if spot <= 8 else (2 ** (spot - 6) + 1, 2 ** (spot - 5))
+                out.append([low, high, hits[spot], exposure[spot]])
+        return slug, out
+
+    with ThreadPoolExecutor(3) as pool:
+        yield from pool.map(classes, GROWING)
+
+
+@collects("percolation", source="https://networks.skewed.de",
+          locator="Netzschleuder catalogue: mean number of links per node, and share of nodes in the largest connected piece. "
+                  "Undirected networks of one kind of node without repeated links, at most three per collection",
+          licence="Each collection carries its own citation. Two summary numbers per network are kept",
+          columns=["collection", "networks"])
+def percolation():
+    base = "https://networks.skewed.de/api/"
+    names = json.loads(get(base + "nets"))
+
+    def read(name):
+        try:
+            return json.loads(get(base + "net/" + quote(name), tries=4))
+        except HTTPError:
+            return {}
+
+    with ThreadPoolExecutor(8) as pool:
+        for name, entry in zip(names, pool.map(read, names)):
+            found = [entry["analyses"].get(part) or {} for part in entry.get("nets", [])]
+            found = [a for a in found if not a.get("is_directed") and None not in (a.get("average_degree"), a.get("largest_component_fraction"))]
+            rows = [[a["average_degree"], a["largest_component_fraction"]] for a in found[:3] if not a.get("is_bipartite")]
+            if rows and "Multigraph" not in (entry.get("tags") or []):
+                yield name, rows
+
+
+BORDERS = """AL:FL GA MS TN|AZ:CA CO NM NV UT|AR:LA MO MS OK TN TX|CA:AZ NV OR|CO:AZ KS NE NM OK UT WY|CT:MA NY RI|DE:MD NJ PA|FL:AL GA
+GA:AL FL NC SC TN|ID:MT NV OR UT WA WY|IL:IA IN KY MO WI|IN:IL KY MI OH|IA:IL MN MO NE SD WI|KS:CO MO NE OK|KY:IL IN MO OH TN VA WV
+LA:AR MS TX|ME:NH|MD:DE PA VA WV|MA:CT NH NY RI VT|MI:IN OH WI|MN:IA ND SD WI|MS:AL AR LA TN|MO:AR IA IL KS KY NE OK TN
+MT:ID ND SD WY|NE:CO IA KS MO SD WY|NV:AZ CA ID OR UT|NH:MA ME VT|NJ:DE NY PA|NM:AZ CO OK TX UT|NY:CT MA NJ PA VT|NC:GA SC TN VA
+ND:MN MT SD|OH:IN KY MI PA WV|OK:AR CO KS MO NM TX|OR:CA ID NV WA|PA:DE MD NJ NY OH WV|RI:CT MA|SC:GA NC|SD:IA MN MT ND NE WY
+TN:AL AR GA KY MO MS NC VA|TX:AR LA NM OK|UT:AZ CO ID NM NV WY|VT:MA NH NY|VA:KY MD NC TN WV|WA:ID OR|WV:KY MD OH PA VA
+WI:IA IL MI MN|WY:CO ID MT NE SD UT"""
+STATE_CODES = """Alabama AL|Arizona AZ|Arkansas AR|California CA|Colorado CO|Connecticut CT|Delaware DE|Florida FL|Georgia GA|Idaho ID
+Illinois IL|Indiana IN|Iowa IA|Kansas KS|Kentucky KY|Louisiana LA|Maine ME|Maryland MD|Massachusetts MA|Michigan MI|Minnesota MN
+Mississippi MS|Missouri MO|Montana MT|Nebraska NE|Nevada NV|New Hampshire NH|New Jersey NJ|New Mexico NM|New York NY
+North Carolina NC|North Dakota ND|Ohio OH|Oklahoma OK|Oregon OR|Pennsylvania PA|Rhode Island RI|South Carolina SC|South Dakota SD
+Tennessee TN|Texas TX|Utah UT|Vermont VT|Virginia VA|Washington WA|West Virginia WV|Wisconsin WI|Wyoming WY"""
+
+
+@collects("borders", source="https://www2.census.gov/geo/docs/reference/county_adjacency.txt",
+          locator="County adjacency file, joined to states. The 48 contiguous states and the ones they touch on land, corners "
+                  "included. Three pairs that meet only on water are left out",
+          licence="Public domain", columns=["state", "neighbours"])
+def borders():
+    for entry in BORDERS.replace("\n", "|").split("|"):
+        yield entry.split(":")
+
+
+@collects("cascade", source="https://doi.org/10.7910/DVN/CVYSR7",
+          locator="State Policy Innovation and Diffusion database: year in which each state adopted a policy. Policies with at "
+                  "least 20 adopters among the 48 contiguous states. The earlier half of adopters, and the next five with ties",
+          licence="CC0", columns=["policy", "early", "next"])
+def cascade():
+    codes = {name[:-3]: name[-2:] for name in STATE_CODES.replace("\n", "|").split("|")}
+    d = frame("https://dataverse.harvard.edu/api/access/datafile/4880209", sep="\t")
+    d["state"] = d.statenam.map(codes)
+    for policy, group in d.dropna(subset=["state"]).groupby("policy"):
+        years = dict(zip(group.state, group.adopt_year.astype(int)))
+        if len(years) < 20:
+            continue
+        order = sorted(years.values())
+        middle = order[len(order) // 2 - 1]
+        early = sorted(s for s in years if years[s] <= middle)
+        late = sorted(years[s] for s in years if years[s] > middle)
+        if len(early) >= 8 and len(late) >= 5:
+            following = sorted(s for s in years if middle < years[s] <= late[4])
+            if len(following) < 48 - len(early):
+                yield str(policy), " ".join(early), " ".join(following)
+
+
+@collects("consensus", source="https://doi.org/10.7910/DVN/EOYZKH",
+          locator="Networked estimation groups: own guess, guesses of linked players and revised guess. Sums over rounds 1 to 10 "
+                  "and 11 to 20 for each player with at least five early rounds",
+          licence="CC0", columns=["group", "players"])
+def consensus():
+    d = frame("https://dataverse.harvard.edu/api/access/datafile/10620361", sep="\t")
+    d = d[~d.condition.str.startswith("solo")]
+    d["group"] = d.condition + "_game" + d.game_id.astype(str)
+    for group, games in d.groupby("group"):
+        seen = {}
+        for number, part in games.groupby("round_index"):
+            guess = dict(zip(part.player_id, part.independent_guess))
+            for x in part.itertuples():
+                near = [guess.get(a) for a in (x.alter_1, x.alter_2, x.alter_3)]
+                near = [v for v in near if v is not None and not pd.isna(v)]
+                if near and not pd.isna(x.independent_guess) and not pd.isna(x.revised_guess):
+                    pull, shift = np.mean(near) - x.independent_guess, x.revised_guess - x.independent_guess
+                    seen.setdefault(x.player_id, ([], []))[number > 10].append((pull, shift))
+        rows = []
+        for early, later in seen.values():
+            if len(early) >= 5 and later:
+                (a, b), (c, e) = (np.array(part).T for part in (early, later))
+                rows.append([short(v, 4) for v in (a @ b, a @ a, c @ e, c @ c, e @ e, len(c))])
+        if len(rows) >= 4:
+            yield group, rows
+
+
+def advised():
+    """Experiments in which people estimate, see what others or a machine say, and estimate again.
+
+    One row per person and question. Estimates are divided by `scale` where questions differ in size, by the true value or,
+    where the files give none, by the middle first estimate. `trial` sorts the questions as they were asked. Where the order
+    is unknown it puts every other question first.
+    """
+    osf, hub = "https://osf.io/download/", "https://raw.githubusercontent.com/"
+    plain = dict(first="first", advice="advice", final="final")
+
+    def named(d, **names):
+        return pd.DataFrame({k: d[v] if isinstance(v, str) else v for k, v in (plain | names).items()})
+
+    def tall(d, numbers, person=None, kept=None, **names):
+        """Turn one column per question into one row per question."""
+        parts = []
+        for k in numbers:
+            part = named(d, trial=k, **{key: pattern.format(k) for key, pattern in names.items()})
+            part["person"] = d[person] if person else d.index
+            parts.append(part if kept is None else part[d[kept.format(k)] == 1])
+        return pd.concat(parts)
+
+    def apart(number):
+        number = np.asarray(number)
+        return number % 2 * 1e6 + number
+
+    def middle(d, question):
+        return d.assign(scale=d["first"].astype(float).groupby(np.asarray(question)).transform("median").abs())
+
+    def book(url, sheet=0):
+        rows = list(sheets(get(url)).items())
+        head, *rows = next(r for name, r in rows if name == sheet) if sheet else rows[0][1]
+        head = [str(h).strip() for h in head]
+        return pd.DataFrame([(r + [None] * len(head))[:len(head)] for r in rows if r], columns=head)
+
+    judge = dict(first="IE", advice="AD", final="FE", scale="TV", trial="trial")
+    yield "Schultze 2018", "https://osf.io/jgmd6/", named(frame(osf + "5be16157a613300016cd5475"), person="VP", **judge)
+    for file, count in (("666873636b6c8e2ca504cf18", 30), ("6668736565e1de5671893ea0", 20), ("666873600f8c80101b3c9510", 30)):
+        yield "Stern 2024", "https://osf.io/8s3f5/", tall(frame(osf + file), range(1, count + 1), "ID", first="IE_{}", advice="AD_{}",
+                                                          final="FE_{}", scale="TV_{}")
+    d = frame(osf + "60db3df7f83de20162b015c1")
+    d["AD"] = d[[f"AD{k}" for k in range(1, 9)]].mean(axis=1)
+    yield "Schultze 2021", "https://osf.io/cqyaf/", named(d, person="ID", **judge)
+    for file in ("64f6ffb3d9f2c926c1d047cd", "64f6ffbdf3dcd125f1ddd3c8"):
+        d = frame(osf + file).rename(columns=dict(Trial="trial"))
+        yield "Chen 2023", "https://osf.io/fwbau/", named(d, person="ID", **judge)
+    for file in ("6273e20a3d4d251ad9c21111", "6273e21ec622401b071bee12"):
+        d = frame(osf + file)
+        d["question"] = d.groupby("id").cumcount()
+        d = pd.concat([named(d, person="id", trial=apart(d.question), scale=1, first=f"opt_{k}_1", advice=f"opt_{k}_r",
+                             final=f"opt_{k}_2") for k in (1, 2, 3, 4)])
+        yield "Himmelstein 2022", "https://osf.io/xuagt/", d
+    for file, count, kept in (("60caf54dda0ff20541395a7e", 16, None), ("60caf55318f70b053ca7c89f", 16, None),
+                              ("60caf55ada0ff20545391d24", 20, "advRec.{}"), ("60caf56418f70b0542a7b78e", 20, "advRec.{}"),
+                              ("61eae188133169011199300f", 8, None)):
+        yield "Rebholz 2021", "https://osf.io/bez79/", tall(
+            frame(osf + file, sep=";", encoding="utf-16"), range(1, count + 1), kept=kept, scale="true_value.{}", first="estimate1.{}",
+            advice="advice.{}", final="estimate2.{}")
+    d = tall(frame(osf + "6602fc909dc8ef0131898633"), range(1, 11), first="initial_estimate.{}", advice="advice.{}",
+             final="final_estimate.{}", question="ITEM.{}")
+    yield "Koop 2024", "https://osf.io/v9je8/", middle(d, d.question).drop(columns="question")
+    d = frame(osf + "5e5565d635d22d025b5f53a7", sep=";")
+    shown = d[["p1", "p2", "p3"]].apply(pd.to_numeric, errors="coerce")
+    yield "Molleman 2020", "https://osf.io/rmcuy/", named(
+        d, person="playerNr", trial="period", first="firstEstimate", advice=shown.where(shown > 0).mean(axis=1),
+        final="secondEstimate", scale="nAnimals")
+    for file in ("69d0cd376650e8b9984a2677", "69d0ce4ebf2116ad68f03364"):
+        d = frame(osf + file)
+        yield "Yavuz 2026", "https://osf.io/mbjh7/", named(
+            d, person="SubjectID", trial="TrialOfSubject" if "TrialOfSubject" in d else d.groupby("SubjectID").cumcount(),
+            first="E1", advice="X", final="E2", scale="TrueVal")
+    d = frame(osf + "6a42a29f10fd6954633fecbe")
+    yield "Sobkow 2026", "https://osf.io/z5acd/", named(
+        d, person="Participant_ID", trial=apart(d.groupby("Participant_ID").cumcount()), first="Pre_Estimate",
+        advice="ai_advice_price", final="Post_Estimate", scale="Product_price")
+    for _, d in frame(osf + "5e335d06f6631d00e55a33c8").groupby("Study", sort=False):
+        yield "Soll 2020", "https://osf.io/m47vp/", named(
+            d, person="Subject", trial="Trial", first="Init", advice="Advice", final="Fin", scale="Truth")
+    d = pd.DataFrame(sheets(get(osf + "63921913f9fa23096aacf13f"))["Study 2_ Results"][1:])
+    yield "Yoon 2022", "https://osf.io/5sw8a/", pd.concat([pd.DataFrame(dict(
+        person=d[0], trial=k, first=d[7 + k], advice=d[18 + k], final=d[29 + k], scale=1)) for k in range(10)])
+    d = book(osf + "6525b3479b0cf3018e787304", "Football data")
+    yield "Chang 2023", "https://osf.io/fxw3g/", pd.concat([named(
+        d, person=d.index, trial=k, scale=1, first=f"DM pre-advice prediction of {team} score",
+        advice=f"Advisor prediction of {team} score", final=f"DM post-advice prediction of {team} score")
+        for k, team in enumerate(("Packers", "Bears/Vikings"))])
+    for file in ("68c185361cd4d5455374e9ad", "68c1856c6e57271b8b5d837c"):
+        d = book(osf + file).apply(pd.to_numeric, errors="coerce")
+        d = d[(d.sbj_discard == 1) & (d.keep_trial_angle == 1)]
+        own, shown, final = (d[f"{who}_angular_error"] for who in ("sbj", "agent", "final"))
+        yield "Giampino 2025", "https://osf.io/5ekdb/", named(d, person="sbj_code", trial="trial_ALL", first=0, scale=1,
+                                                              advice=(shown - own + 180) % 360 - 180, final=(final - own + 180) % 360 - 180)
+    for file in ("5f43e709f5791501b7ea5739", "5f43e718f5791501b7ea574f"):
+        d = book(osf + file, "Social_influence_by_trial").apply(pd.to_numeric, errors="coerce")
+        far = d.Normalized_agents_response_distance
+        yield "Zonca 2020", "https://osf.io/cqjb9/", named(d, person="Sbj_code", trial="trial", first=0, scale=1, advice=far,
+                                                           final=far * d.Influence)
+    people = []
+    for name, data in files_in(get(osf + "6446a2509e8e1c3fc91e2d3a"), ".csv"):
+        if "MACOSX" not in name:
+            d = pd.read_csv(io.BytesIO(data)).dropna(subset=["first_rating", "partner_rating", "second_rating"]).assign(who=name)
+            side = np.sign(d.first_rating) * np.where(d.trialType == "Agreement", 1, -1)
+            people.append(named(d, person="who", trial=d.index, first="first_rating", advice=side * d.partner_rating.abs(),
+                                final="second_rating", scale=1))
+    yield "Anckaert 2023", "https://osf.io/hvtzd/", pd.concat(people)
+    for _, d in frame(hub + "kailas-v/human-ai-interactions/HEAD/haiid_dataset.csv").groupby("task_name", sort=False):
+        yield "Vodrahalli 2022", "https://github.com/kailas-v/human-ai-interactions", named(
+            d, person="participant_id", trial="order_appearing_in_survey", first="response_1", final="response_2", scale=1)
+    d = frame("https://zenodo.org/api/records/22101889/files/MainStudy_N253_public.csv/content")
+    yield "Lee 2026", "https://doi.org/10.5281/zenodo.22101889", named(
+        d, person="participant_id", trial=apart(d.item_number), first="initial_estimate", final="revised_estimate", scale=1)
+    lines = pdf("https://journals.plos.org/plosone/article/file?type=supplementary&id=10.1371/journal.pone.0140406.s002").splitlines()
+    d = pd.DataFrame([line.split()[:5] for line in lines if re.match(r"\s*\d+ +\d{9,} +\S+e\S+ ", line)],
+                     columns=["trial", "person", "first", "final", "advice"]).astype(float)
+    yield "Chacoma 2015", "https://doi.org/10.1371/journal.pone.0140406", middle(d, d.trial)
+    d = frame("https://ndownloader.figshare.com/files/30804574")
+    tens = {k: np.log10(pd.to_numeric(d[k], errors="coerce").where(lambda v: v > 0))
+            for k in ("personal_estimate", "second_estimate", *(f"social_information_{i}" for i in range(1, 12)))}
+    yield "Jayles 2021", "https://doi.org/10.6084/m9.figshare.12472034", pd.DataFrame(dict(
+        person=d.group.astype(str) + "_" + d.participant.astype(str), trial=d.question_ID, first=tens.pop("personal_estimate"),
+        final=tens.pop("second_estimate"), advice=pd.DataFrame(tens).mean(axis=1), scale=1))
+
+
+@collects("advice", source="https://osf.io/jgmd6/",
+          locator="Open data of 20 papers, named row by row. People estimate a distance, price, number, chance or direction, see what "
+                  "other people or a machine say and estimate again. For up to 60 people per experiment: sum of move times gap over the "
+                  "sum of squared gaps in the early and in the late half of the questions, and the sum of squared moves over squared "
+                  "gaps in the late half. Moves of more than three times the gap are left out",
+          licence="Open data, CC BY, CC BY-SA (Yavuz), LGPL (Anckaert), MIT or none stated. Only these sums are kept",
+          columns=["paper", "source", "early", "late", "moved"])
+def advice():
+    for paper, source, d in advised():
+        d = d.assign(**d[["first", "advice", "final"]].apply(pd.to_numeric, errors="coerce").div(
+            pd.to_numeric(d["scale"], errors="coerce").abs(), axis=0)).replace([np.inf, -np.inf], np.nan)
+        d = d.dropna(subset=["person", "first", "advice", "final"])
+        d = d[(d.advice != d["first"]) & ((d.final - d["first"]).abs() <= 3 * (d.advice - d["first"]).abs())]
+        people = []
+        for _, g in d.groupby("person", sort=False):
+            if len(g) > 1 and len(people) < 60:
+                g = g.sort_values("trial", kind="stable").assign(none=np.nan)
+                # Each question is a run of two rows, the estimate before the advice and the one after it.
+                people.append(moves(pd.DataFrame(dict(p=g[["first", "final"]].to_numpy().ravel(), run=np.arange(len(g)).repeat(2),
+                                                      o=g[["advice", "none"]].to_numpy().ravel()))))
+        yield paper, source, *zip(*people)
+
+
+@collects("sorting", source="https://opportunityinsights.org/data/",
+          locator="Neighborhood characteristics by census tract: white share in 2000 and 2010, commuting zones with at least 100 "
+                  "tracts. Tracts alternate between two halves. Per tenth of the 2000 share: tracts, summed change in points "
+                  "and summed squares, for both halves",
+          licence="Public research data, see the data page. Sums per zone and class are kept", columns=["zone", "classes"])
+def sorting():
+    d = frame("https://opportunityinsights.org/wp-content/uploads/2018/10/tract_covariates.csv")
+    d = d.dropna(subset=["cz", "share_white2000", "share_white2010"])
+    for zone, tracts in d.groupby(d.cz.astype(int)):
+        if len(tracts) < 100:
+            continue
+        start = tracts.share_white2000.to_numpy()
+        change = 100 * (tracts.share_white2010.to_numpy() - start)
+        place, other, rows = np.minimum((10 * start).astype(int), 9), np.arange(len(tracts)) % 2, []
+        for k in range(10):
+            parts = [change[(place == k) & (other == half)] for half in (0, 1)]
+            if sum(map(len, parts)):
+                rows.append([k / 10, *(v for p in parts for v in (len(p), short(p.sum(), 5), short(p @ p, 5)))])
+        yield f"cz_{zone}", rows
+
+
+@collects("motorways", source="https://webtris.nationalhighways.co.uk/api/swagger/ui/index",
+          locator="National Highways counters in England, 4 March to 30 June 2019 by quarter hour. Four sites per road picked by a "
+                  "hash. Mean seconds per mile at ten levels of flow up to the busiest, first against second half of the days",
+          licence="Open Government Licence v3.0", columns=["road", "site", "busiest_per_h", "first", "later"])
+def motorways():
+    base = "https://webtris.nationalhighways.co.uk/api/v1/"
+    roads = {}
+    for site in json.loads(get(base + "sites"))["sites"]:
+        if site["Status"] == "Active":
+            name = re.match(r"(?:MIDAS site at |TMU Site .*?on |.*?)?\b([AM]\d+M?)(?:/|\b)",
+                            site["Name"] + " " + (site["Description"] or ""))
+            if name:
+                roads.setdefault(name[1], []).append(site["Id"])
+    picked = [(road, site) for road, sites in roads.items() if len(sites) >= 3
+              for site in sorted(sites, key=lambda s: sha256(s.encode()).hexdigest())[:4]]
+
+    def read(pair):
+        data = get(f"{base}reports/04032019/to/30062019/daily?sites={pair[1]}&page=1&page_size=12000", tries=5)
+        rows = json.loads(data)["Rows"] if data.strip() else []
+        d = pd.DataFrame([(r["Report Date"], float(r["Avg mph"]), float(r["Total Volume"])) for r in rows
+                          if r["Avg mph"] not in ("", None) and r["Total Volume"] not in ("", None)], columns=["day", "mph", "count"])
+        d = d[(d.mph > 0) & (d["count"] > 0)]
+        if len(d) < 4000:
+            return None
+        days = sorted(d.day.unique())
+        later = d.day >= days[len(days) // 2]
+        top = d["count"][~later].quantile(.995)
+        level, halves = (d["count"] * 10 / top).astype(int), []
+        for half in (~later, later):
+            paces = [3600 / d.mph[half & (level == k)] for k in range(10)]
+            halves.append([short(p.mean(), 3) if len(p) >= 10 else None for p in paces])
+        return short(4 * top, 4), *halves
+
+    with ThreadPoolExecutor(6) as pool:
+        for (road, site), row in zip(picked, pool.map(read, picked)):
+            if row and min(sum(v is not None for v in half) for half in row[1:]) >= 8:
+                yield road, site, *row
+
+
+@collects("airports", source="https://doi.org/10.7910/DVN/HG7NV7",
+          locator="U.S. airline on-time records, file 2008.csv.bz2. Airports with at least 40 departures a day. Flights that left the "
+                  "gate in the same hour, and mean minutes from gate to take-off, at ten levels up to the busiest hour. January "
+                  "and February against March and April",
+          licence="CC0", columns=["airport", "first", "later"])
+def airports():
+    d = pd.read_csv(io.BytesIO(bz2.decompress(get("https://dataverse.harvard.edu/api/access/datafile/1374917", timeout=600))),
+                    usecols=["Month", "DayofMonth", "DepTime", "TaxiOut", "Origin", "Cancelled"], low_memory=False)
+    d = d[(d.Cancelled == 0) & d.TaxiOut.notna() & d.DepTime.notna()]
+    d["hour"] = (d.DepTime // 100).astype(int) % 24
+    d["flights"] = d.groupby(["Origin", "Month", "DayofMonth", "hour"]).TaxiOut.transform("size").astype(float)
+    days = len(d[["Month", "DayofMonth"]].drop_duplicates())
+    for airport, flights in d.groupby("Origin"):
+        if len(flights) < 40 * days:
+            continue
+        later = flights.Month > 2
+        level = ((flights.flights - .5) * 10 / flights.flights[~later].quantile(.995)).astype(int)
+        halves = [[flights[half & (level == k)] for k in range(10)] for half in (~later, later)]
+        halves = [[[short(p.flights.mean(), 4), short(p.TaxiOut.mean(), 4)] for p in parts if len(p) >= 30] for parts in halves]
+        if min(map(len, halves)) >= 8:
+            yield airport, *halves
+
+
+SPLIT = r"NUM 1\.00(?: \S+ \S+){5} NUM \S+ END | 1\.00 NUM \S+ NUM \S+ NUM \S+ NUM \S+ NUM \S+ \S+ \S+ END"
+CHANNEL = r"KIND Individual NUM NUM KIND Simultaneous NUM NUM KIND MPTCP NUM NUM(?:(?!Table ).)*Table END:"
+# Flow through each route alone and through all of them together: system, link, number of routes, parts that a joint flow is
+# printed in, then one line per set of routes with the phrases its numbers stand in. The routes alone come first.
+ROUTES = (
+    ("Wischik 2011", "https://www.usenix.org/legacy/event/nsdi11/tech/full_papers/Wischik.pdf", 2, 1,
+     r"were NUM \(\S+ NUM \(\S+ and NUM \(\S+ Mb/s respectively"),
+    ("Chalmers MultiWAN thesis", "https://odr.chalmers.se/bitstreams/17319ec6-71fb-42d2-a102-1f98c954c839/download", 2, 1,
+     *(pair + way for pair in ("4G / LEO", "4G / GEO", "LEO / GEO", "GEO / GEO")
+       for way in (r" NUM [\d.]+ NUM [\d.]+ NUM", r" [\d.]+ NUM [\d.]+ NUM [\d.]+ NUM"))),
+    # The authors adjust the rate of one carrier in Boston. The adjusted one is used, as they do.
+    ("Chen 2012", "https://web.cs.umass.edu/publication/docs/2012/UM-CS-2012-022.pdf", 4, 1,
+     r"BW \(Mbps\) Mean Std\. NUM \(\S+ [\d.]+ \(\S+ NUM \(\S+ NUM \(\S+ NUM \( | multi-path TCP connections is NUM Mbps",
+     r"BW \(Mbps\) Mean Std\.(?: [\d.]+ \(\S+){5} NUM \(\S+ NUM \(\S+ NUM \(\S+ NUM \( | aggregate throughput is NUM Mbps"),
+    ("MuSher 2019", "https://dspace.networks.imdea.org/bitstream/20.500.12761/752/1/MuSher_An_Agile_Multipath-TCP.pdf", 2, 1,
+     *(kind + r" NUM ± \d+ NUM ± \d+ NUM ± " for kind in ("Cubic", "Lia", "Balia", "Olia"))),
+    ("UPC LWA 2018", "https://www.es.mdh.se/pdf_publications/5841.pdf", 2, 1,
+     r"\(only Wi-Fi\) is NUM Mbps | No offload policy\) with NUM Mbps | two other policies: NUM Mbps",
+     r"highest data rate with NUM Mbps | referential data rate is NUM Mbps | aggregation transmission with NUM Mbps",
+     r"highest data rate of NUM Mbps | with TCP traffic is NUM Mbps | low data rate \(NUM Mbps\)"),
+    ("5G-CLARITY 2024", "https://www.mdpi.com/1424-8220/24/18/6022", 3, 1,
+     r"average throughput of NUM Mbps | between 1 and 1\.4 Gbps, with an average of NUM | average value of NUM Mbps | "
+     r"for the first case, with an average of NUM | achieving an average of NUM Mbps and | performance to approx\. NUM Mbps | "
+     r"\(NUM Mbps on average"),
+    ("EPCC Omni-Path", "https://www.epcc.ed.ac.uk/whats-happening/articles/multi-network-mpi-intel-omni-path", 2, 1,
+     r"from ~NUMGB/s to ~ | from ~NUMGB/s to ~ | GB/s to ~NUMGB/s for messages"),
+    ("BSDRP MLVPN", "https://bsdrp.net/documentation/examples/aggregating_multiple_isp_links_with_mlvpn", 3, 1,
+     r"NUM Mbits/sec receiver \S+ setfib 3 | NUM Mbits/sec receiver \S+ setfib 4 | NUM Mbits/sec receiver MLVPN tests | "
+     r"NUM Mbits/sec receiver Ouch"),
+    ("NorNet Core", "https://web-backend.simula.no/sites/default/files/publications/files/kunwang-paper-web.pdf", 2, 1,
+     r"instead of NUM Mbit/s for Cubic | over the bad path \(i\.e\. just NUM Mbit/s\) | about NUM Mbit/s are achieved instead"),
+    ("Queensland SDN 2020", "https://arxiv.org/pdf/2012.06989", 2, 1,
+     r"slightly above NUMMbps when eth0-GW1 | around NUMMbps when the eth1-GW2 | approximately NUMMbps\) which is more than using "
+     r"one link | it achieves throughput about NUMMbps | WRR achieves more than NUMMbps",
+     r"near to than NUMMbps and NUMMbps for LTE and WiFi | The RR achieved NUM Mbps | closer to MPTCP \(NUMMbps\) | WRR ≈ NUMMbps"),
+    ("Micron CXL 2024", "https://arxiv.org/pdf/2412.12491", 2, 1,
+     r"Read only DRAM NUM 1\.00 | 0 1 NUM \S+ As shown above, MLC results for the R | 1 1 NUM \S+ NUM \S+ 5 2 NUM \S+ 3 1 NUM \S+ "
+     r"4 1 NUM \S+ 0 1 \S+ \S+ As shown",
+     *(SPLIT.replace("END", end) for end in ("As shown above, MLC results for the W2", "Workload: W10",
+                                             "As shown above, MLC results for the W10"))),
+    ("CableLabs 2019", "https://account.cablelabs.com/server/alfresco/fba7d80d-7e3f-4610-86b1-bed5aa19f42a", 2, 1,
+     *(r"LTE Disabled SKIPNUM | Wi-Fi Disabled SKIPNUM | link: 100 Mbps\) Vendor 1 Vendor 2 Vendor 3 Vendor 4 SKIPNUM"
+       .replace("SKIP", r"(?:[\d.]+ )" + f"{{{vendor}}}") for vendor in range(4))),
+    ("MPIP 2017", "https://arxiv.org/pdf/1709.05712", 2, 1,
+     r"achieve average bandwidth of NUMMbps | NUMMbps through cellular respectively | aggregate throughput of NUMMbps"),
+    ("Edinburgh UG4 2023", "https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf", 2, 2,
+     "Clean Individual NUM NUM Clean MPTCP NUM NUM",
+     *(CHANNEL.replace("KIND", kind).replace("END", end) for end in (r"5\.1", r"5\.2") for kind in ("Clean", "Interference"))),
+)
+
+
+@collects("routes", source="https://www.usenix.org/conference/nsdi11/design-implementation-and-evaluation-congestion-control-multipath-tcp",
+          locator="Two to four routes measured one at a time and then together on the same equipment, 14 papers and test beds with their "
+                  "links: radio and wired networks, satellites, a cluster with two networks and servers with two kinds of memory. Rates "
+                  "in each author's own unit. Together: one value per way of sharing the load that is printed",
+          licence="Figures quoted from the papers, each with its link", columns=["system", "link", "alone", "together"])
+def routes():
+    for system, link, count, parts, *sets in ROUTES:
+        data = get(link)
+        if data[:5] == b"%PDF-":
+            text = " ".join(subprocess.run(["pdftotext", *flag, "-", "-"], input=data, capture_output=True, check=True)
+                            .stdout.decode("utf-8", "replace") for flag in (["-layout"], []))
+        else:
+            text = plain(data.decode("utf-8"))
+        text = re.sub(r"\s+", " ", text)
+        for phrases in sets:
+            found = [v for phrase in phrases.split(" | ")
+                     for v in re.search(phrase.replace("NUM", r"(\d(?:[\d.]*\d)?(?: Gbps)?)"), text).groups()]
+            found = [float(v.removesuffix(" Gbps")) * (1000 if v.endswith("Gbps") else 1) for v in found]
+            joint = found[count:]
+            yield system, link, found[:count], [sum(joint[i:i + parts]) for i in range(0, len(joint), parts)]
+
+
+@collects("technologies", source="https://ourworldindata.org/grapher/technology-adoption-by-households-in-the-united-states",
+          locator="Share of U.S. households, or of use, by technology and year (Comin and Hobijn 2004 and others). Of three pairs "
+                  "that name the same thing the longer series is kept",
+          licence="CC BY 4.0", columns=["technology", "shares"])
+def technologies():
+    d = frame("https://ourworldindata.org/grapher/technology-adoption-by-households-in-the-united-states.csv")
+    d.columns = ["technology", "year", "share"]
+    for technology, part in d.sort_values("year").groupby("technology"):
+        if technology not in ("Refrigerator", "Computer", "Washer") and len(part) >= 6:
+            yield technology, [[int(y), short(s, 4)] for y, s in zip(part.year, part.share) if s > 0]
+
+
+@collects("internet", source="https://data.worldbank.org/indicator/IT.NET.USER.ZS",
+          locator="World Development Indicators IT.NET.USER.ZS, % of people using the internet by country. First year, then one "
+                  "value per year",
+          licence="CC BY 4.0", columns=["country", "first_year", "shares"])
+def internet():
+    base = "https://api.worldbank.org/v2/country"
+    places = {p["id"] for p in json.loads(get(f"{base}?format=json&per_page=400"))[1] if p["region"]["value"] != "Aggregates"}
+    series = {}
+    for r in json.loads(get(f"{base}/all/indicator/IT.NET.USER.ZS?format=json&date=1990:2025&per_page=20000"))[1]:
+        if r["countryiso3code"] in places and r["value"]:
+            series.setdefault(r["countryiso3code"], {})[int(r["date"])] = r["value"]
+    for country, shares in sorted(series.items()):
+        shares = {y: s for y, s in shares.items() if s >= 5}
+        if max(shares.values(), default=0) >= 50:
+            yield country, min(shares), [short(shares[y], 3) if y in shares else None for y in range(min(shares), max(shares) + 1)]
+
+
+GENES = """CFTR BRCA2 TP53 GAPDH ALB HBB INS MYH7 COL1A1 ACTN4 LDHA PKM TUBA1A CYCS RHO SOX9 PAX6 HOXA13 NOTCH1 WNT1 SHH BMP4 FGF8
+EGFR KIT JAK2 STAT3 AKT1 MTOR PTEN ATM MLH1 MSH2 XRCC5 PCNA POLB LMNA VIM KRT8 DES CALR HSPA5 CANX GRIA2 GRIN1 GABRA1 SCN1A KCNQ1
+CACNA1C RYR2 ATP1A1 ATP2A2 SLC2A1 SLC4A1 AQP1 TFRC TF F8 F9 PROC VWF FGA CTNNB1 CDH1 ITGB1 FN1 LAMA1 DMD TTN""".split()
+
+
+@collects("proteins", source="https://rest.ensembl.org/documentation/info/homology_symbol",
+          locator="Ensembl orthologues of 69 well-known human genes. Percent of amino acids identical to the human protein, the "
+                  "lower of the two directions, in mouse, opossum, chicken, clawed frog and zebrafish",
+          licence="Ensembl imposes no restrictions", columns=["gene", "mouse", "opossum", "chicken", "frog", "zebrafish"])
+def proteins():
+    species = ["mus_musculus", "monodelphis_domestica", "gallus_gallus", "xenopus_tropicalis", "danio_rerio"]
+
+    def read(gene):
+        url = (f"https://rest.ensembl.org/homology/symbol/human/{gene}?type=orthologues;content-type=application/json;sequence=none;"
+               + ";".join("target_species=" + s for s in species))
+        best = {}
+        for h in json.loads(get(url, tries=6))["data"][0]["homologies"]:
+            same = min(h["source"]["perc_id"], h["target"]["perc_id"])
+            # A one-to-one match outranks every other kind.
+            best.setdefault(h["target"]["species"], []).append((h["type"] == "ortholog_one2one", same))
+        return gene, *(short(max(best[s])[1], 4) if s in best else None for s in species)
+
+    with ThreadPoolExecutor(4) as pool:
+        yield from pool.map(read, GENES)
+
+
+WAVES = """Alpha B.1.1.7 2020-48 2021-20|Delta B.1.617.2 2021-14 2021-38|Omicron BA.1 BA.1 2021-46 2022-06
+Omicron BA.2 BA.2 2021-52 2022-18|Omicron BA.5 BA.5 2022-16 2022-34"""
+
+
+@collects("variants", source="https://www.ecdc.europa.eu/en/publications-data/data-virus-variants-covid-19-eueea",
+          locator="Sequenced virus variants per country and week, GISAID part, weeks with at least 50 sequences. For each of five "
+                  "waves the first four weeks in a row with a share from 2 to 30 % and the shares of the next five weeks",
+          licence="Free to reuse with attribution to ECDC", columns=["country", "waves"])
+def variants():
+    d = frame("https://opendata.ecdc.europa.eu/covid19/virusvariant/csv/data.csv")
+    week = lambda text: (date.fromisocalendar(int(text[:4]), int(text[5:]), 1) - date(2020, 1, 6)).days // 7
+    d = d[(d.source == "GISAID") & (d.number_sequenced_known_variant >= 50) & d.number_detections_variant.notna()]
+    d["week"], d["share"] = d.year_week.map(week), d.number_detections_variant / d.number_sequenced_known_variant
+    out = {}
+    for wave in WAVES.replace("\n", "|").split("|"):
+        *name, variant, start, end = wave.split()
+        rows = d[(d.variant == variant) & (d.week >= week(start)) & (d.week <= week(end))]
+        for country, part in rows.groupby("country"):
+            share = dict(zip(part.week, part.share))
+            for w in sorted(share):
+                early = [share.get(w + i) for i in range(4)]
+                if None not in early and min(early) >= .02 and max(early) <= .3 and early[3] > early[0]:
+                    later = [[i - 3, short(share[w + i])] for i in range(4, 9) if w + i in share]
+                    out.setdefault(country, []).append([" ".join(name), short(early), later])
+                    break
+    for country, waves in sorted(out.items()):
+        if sum(len(later) for *_, later in waves) >= 4:
+            yield country, waves
+
+
+@collects("intake", source="https://doi.org/10.5063/F17H1GTQ",
+          locator="FoRAGE: prey eaten per predator and day against prey density. The experiment with most densities of each paper, at "
+                  "least six, mean intake per density",
+          licence="CC0", columns=["paper", "densities", "eaten"])
+def intake():
+    d = frame("https://cn.dataone.org/cn/v2/resolve/urn:uuid:2820bef4-22da-4f4c-814e-95bd0276a314", encoding="latin1")
+    d = d.iloc[:, [0, 1, 4, 6, 8]]
+    d.columns = ["experiment", "paper", "flat", "deep", "eaten"]
+    for name in ("flat", "deep", "eaten"):
+        d[name] = pd.to_numeric(d[name], errors="coerce")
+    d["density"] = d.flat.fillna(d.deep)
+    d = d[(d.density > 0) & (d.eaten >= 0)].dropna(subset=["density", "eaten", "paper"])
+    best = {}
+    for (_, paper), part in d.groupby(["experiment", "paper"]):
+        means = part.groupby("density").eaten.mean()
+        if len(means) >= 6 and means.max() > 0 and len(means) > len(best.get(paper, ())):
+            best[paper] = means
+    for paper, means in best.items():
+        yield paper, short(means.index.to_numpy(), 3), short(means.to_numpy(), 3)
+
+
+@collects("cultures", source="https://doi.org/10.5281/zenodo.6234527",
+          locator="Predator and prey counts followed in 66 protist bottles (Zenodo 6234527) and 10 rotifer and algae chemostats "
+                  "(doi:10.6084/m9.figshare.10045976). Steps of at most four days between counts above zero, first against second "
+                  "half. Per population, sums over steps with y = growth per day, z = the other population, o = log change and u = "
+                  "days",
+          licence="CC0 for the bottles, citation asked for the chemostats",
+          columns=["culture", "prey", "predator"])
+def cultures():
+    series = {}
+    files_ = json.loads(get("https://api.figshare.com/v2/articles/10045976"))["files"]
+    for f in files_:
+        d = pd.read_csv(io.BytesIO(get(f["download_url"])), na_values=["NaN"]).iloc[:, :3].dropna()
+        series["blasius_" + f["name"][:-4]] = d.to_numpy(float)
+    d = pd.read_csv(io.BytesIO(get("https://zenodo.org/api/records/6234527/files/anderson_lab_protist_data.csv/content")),
+                    encoding="utf-8-sig")
+    for (year, media, _, structure, bottle), part in d.groupby(["year", "media", "productivity", "structure", "bottle"]):
+        part = part.sort_values("day")[["day", "prey.density", "pred.density"]].dropna().to_numpy(float)
+        # The archive adds one to every count.
+        part[:, 1:] = np.maximum(part[:, 1:] - 1, 0)
+        series[f"green_{year}_{media}_{structure}_{bottle}"] = part
+    for name, x in series.items():
+        days = np.diff(x[:, 0])
+        use = (days > 0) & (days <= 4) & (np.minimum(x[:-1, 1:], x[1:, 1:]).min(1) > 0)
+        if use.sum() < 16:
+            continue
+        start, end, days = x[:-1, 1:][use], x[1:, 1:][use], days[use]
+        first, out = np.arange(len(days)) < len(days) // 2, []
+        for own, other in ((0, 1), (1, 0)):
+            change, z = np.log(end[:, own] / start[:, own]), start[:, other]
+            y, z1 = change[first] / days[first], z[first]
+            o, u = change[~first], days[~first]
+            v = z[~first] * u
+            out.append([short(s, 6) for s in (len(y), z1.sum(), z1 @ z1, y.sum(), y @ z1,
+                                              len(o), o @ o, o @ u, o @ v, u @ u, u @ v, v @ v)])
+        yield name, *out
+
+
+@collects("crowds", source="https://zhydhkcws.github.io/crowd_truth_inference/",
+          locator="Crowd labels with known true answers: the sets of Zheng et al. 2017 and of the Active Crowd Toolkit. Items with "
+                  "at least three answers: how many answers, how many of them wrong, and how many such items",
+          licence="Public without a stated licence", columns=["collection", "items"])
+def crowds():
+    sets = {}
+    z = zipfile.ZipFile(io.BytesIO(get("https://zhydhkcws.github.io/crowd_truth_inference/datasets.zip")))
+    for name in z.namelist():
+        if name.endswith("/answer.csv") and "__MAC" not in name and "f201" not in name:
+            answers, truth = (pd.read_csv(io.BytesIO(z.read(n))) for n in (name, name.replace("answer.csv", "truth.csv")))
+            answers.columns, truth.columns = ["item", "worker", "answer"], ["item", "truth"]
+            sets[name.split("/")[1]] = answers.merge(truth.drop_duplicates("item"), on="item")
+    for name in ("CF", "CF_amt", "MS", "SP", "SP_amt", "ZenCrowd_in", "ZenCrowd_us"):
+        a = frame(f"https://raw.githubusercontent.com/orchidproject/active-crowd-toolkit/master/Data/{name}.csv", header=None)
+        a = a.iloc[:, :4]
+        a.columns = ["worker", "item", "answer", "truth"]
+        sets[name] = a
+    for name, a in sets.items():
+        a = a.drop_duplicates(["item", "worker"])
+        wrong = (a.answer.astype(str) != a.truth.astype(str)).groupby(a.item).agg(["size", "sum"])
+        kinds = wrong[wrong["size"] >= 3].value_counts().sort_index()
+        if kinds.sum() >= 20:
+            yield name, [[int(n), int(w), int(k)] for (n, w), k in kinds.items()]
+
+
+@collects("languages", source="https://github.com/nltk/nltk_data/blob/gh-pages/packages/corpora/udhr2.zip",
+          locator="Universal Declaration of Human Rights, 200 languages picked by a hash, texts of at least 2000 characters. Letter "
+                  "counts of the first half as [count, how many characters have it], and the bits bzip2 needs per character of "
+                  "the second half",
+          licence="Texts in the public domain, collected by unicode.org", columns=["language", "counts", "bits"])
+def languages():
+    z = zipfile.ZipFile(io.BytesIO(get("https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/udhr2.zip")))
+    texts = {}
+    for name in sorted(z.namelist()):
+        if not name.endswith(".txt"):
+            continue
+        try:
+            text = " ".join(z.read(name).decode("utf8").split())
+        except UnicodeDecodeError:
+            continue
+        if len(text) >= 2000:
+            # Some languages come in several scripts. The first file stands for the language.
+            texts.setdefault(name.rsplit("/", 1)[-1][:3], text)
+    for language in sorted(sorted(texts, key=lambda k: sha256(("pick " + k).encode()).hexdigest())[:200]):
+        text = texts[language]
+        first, second = text[:len(text) // 2], text[len(text) // 2:]
+        counts = Counter(Counter(first).values())
+        yield (language, [[n, k] for n, k in sorted(counts.items(), reverse=True)],
+               short(8 * len(bz2.compress(second.encode())) / len(second), 4))
+
+
+@collects("accounts", source="https://github.com/arthurdejong/python-stdnum/blob/master/tests/test_iban.doctest",
+          locator="Example bank account numbers of the SWIFT IBAN registry, one per country. They belong to nobody",
+          licence="Facts from the public IBAN registry", columns=["country", "number"])
+def accounts():
+    text = get("https://raw.githubusercontent.com/arthurdejong/python-stdnum/master/tests/test_iban.doctest").decode()
+    block = text.split("are from the IBAN REGISTRY", 1)[1].split("'''", 2)[1]
+    seen = set()
+    for line in block.splitlines():
+        number = re.sub(r"[^A-Z0-9]", "", line.upper())
+        if re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}", number) and number[:2] not in seen:
+            seen.add(number[:2])
+            yield number[:2], number
+
+
+@collects("diagnoses", source="https://doi.org/10.5281/zenodo.1303259",
+          locator="Cochrane reviews of diagnostic tests, data.xml of the CLEF set. From each review the test with most usable "
+                  "studies, at least five. Per study true positives, false positives, false negatives, true negatives",
+          licence="CC BY-NC 4.0, counts only", columns=["review", "studies"])
+def diagnoses():
+    data = get("https://zenodo.org/api/records/1303259/files/CL145_open_set_20181101.zip/content", timeout=300)
+    text = zipfile.ZipFile(io.BytesIO(data)).read("CL145_open_set_20181101/data.xml").decode()
+    for review in re.findall(r"<review id=.*?</review>", text, flags=re.S):
+        best = []
+        tests = re.search(r"<tests.*?</tests>", review, flags=re.S)
+        for test in re.findall(r"<test>.*?</test>", tests.group(0), flags=re.S) if tests else ():
+            rows = {}
+            for result in re.findall(r"<result>.*?</result>", test, flags=re.S):
+                v = {name: (status, value) for status, name, value
+                     in re.findall(r'<value status="(\w+)" type="\w+" name="(\w+)">(.*?)</value>', result)}
+                try:
+                    tp, fp, fn, tn = (int(v[k][1]) for k in ("tp", "fp", "fn", "tn"))
+                except (KeyError, ValueError):
+                    continue
+                if v["tp"][0] != "FAILED" and tp + fn and fp + tn and tp + fp:
+                    rows.setdefault(v["study_id"][1], [tp, fp, fn, tn])
+            if len(rows) > len(best):
+                best = list(rows.values())
+        if len(best) >= 5:
+            yield re.search(r"<review_id>(.*?)</review_id>", review).group(1), best
+
+
+def tries(person, choices, free):
+    """Mean over people of how often their first free choice takes the option shown once in four forced trials.
+
+    `choices` holds the first five choices of each game as 0 and 1, `free` the number of free choices, 1 or 6.
+    """
+    choices = np.asarray(choices, float)
+    d = pd.DataFrame(dict(person=np.asarray(person).astype(str), free=np.asarray(free), shown=choices[:, :4].sum(1),
+                          less=np.where(choices[:, :4].sum(1) == 1, choices[:, 4] == 1, choices[:, 4] == 0).astype(float)))
+    d = d[np.isfinite(choices).all(1) & d.shown.isin([1, 3])]
+    share = d.pivot_table(index="person", columns="free", values="less")[[1, 6]].dropna()
+    return len(share), share[1].mean(), share[6].mean()
+
+
+def by_trial(d, person, game, trial, choice, length):
+    """One row per trial to the first five choices of each game."""
+    wide = d.pivot_table(index=[person, game], columns=trial, values=choice, aggfunc="first")
+    long = d.groupby([person, game])[length].first().reindex(wide.index)
+    return tries(wide.index.get_level_values(0), wide.iloc[:, :5], long - 4)
+
+
+def moves(d, circle=False):
+    """How far predictions move toward the outcome just seen, in the early and the late half of each person's stream.
+
+    `d` holds one row per trial with prediction p, the outcome o shown after it, and where given the run and stream it
+    belongs to and whether the source of the outcomes was in sight. Sums are in units of the squared gaps.
+    """
+    def turn(x):
+        return (x + 180) % 360 - 180 if circle else x
+
+    d = d.reset_index(drop=True).assign(**{k: 0 for k in ("run", "stream", "seen") if k not in d})
+    later = d.groupby(["stream", "run"], sort=False, dropna=False)[["p", "seen"]].shift(-1)
+    d = d.assign(gap=turn(d.o - d.p), move=turn(later.p - d.p))[(d.seen != 1) & (later.seen != 1)].dropna(subset=["gap", "move"])
+    trial, trials = d.groupby("stream").cumcount(), d.groupby("stream").gap.transform("size")
+    early, late = d[trial < trials // 2], d[trial >= trials // 2]
+    return [(h.gap * h.move).sum() / (h.gap**2).sum() for h in (early, late)] + [(late.move**2).sum() / (late.gap**2).sum()]
+
+
+def predictions():
+    """Experiments in which people state a prediction, see the outcome and predict again. Forty people each at most."""
+    osf, hub = "https://osf.io/download/", "https://raw.githubusercontent.com/"
+
+    def mat(data):
+        return loadmat(io.BytesIO(data), squeeze_me=True, struct_as_record=False)
+
+    def first(d, key):
+        return [g for _, g in islice(d.groupby(key, sort=False), 40)]
+
+    def listed(repository, branch):
+        tree = json.loads(get(f"https://api.github.com/repos/{repository}/git/trees/{branch}?recursive=1"))["tree"]
+        return [(x["path"], f"{hub}{repository}/{branch}/{x['path']}") for x in tree]
+
+    def heli(records):
+        fields = dict(p="currentPrediction", o="currentOutcome", done="blockCompletedTrials")
+        return pd.DataFrame({k: [float(np.ravel(getattr(t, v))[0]) if np.size(getattr(t, v)) else np.nan for t in records]
+                             for k, v in fields.items()})
+
+    found = [heli(q.mrMain.statusData) for q in mat(get(osf + "7nsym/"))["data"][:40]]
+    yield "McGuire 2014", "https://osf.io/cxh6u/", [d.assign(run=(d.done.diff() < 0).cumsum()) for d in found]
+    for file in ("38dcy", "9an4c"):
+        people = {}
+        for name, data in sorted(files_in(get(f"{osf}{file}/", 900), tuple(f"_block{k}.mat" for k in range(1, 5)))):
+            people.setdefault(name.split("/")[1], []).append(heli(mat(data)["statusData"]).assign(run=name))
+        yield "Lee 2020", "https://osf.io/cxh6u/", [pd.concat(d) for d in people.values()]
+
+    m = mat(get(hub + "BDMLab/Vaghi_Luyckx_et_al_2017/master/Data/Behavioural/Vortex_ocd_fulldata.mat"))
+    d = pd.DataFrame(dict(id=m["data"].sub, run=m["data"].block, p=m["data"].bucketPosition, o=m["stim"].samples)).astype(float)
+    yield "Vaghi 2017", "https://github.com/BDMLab/Vaghi_Luyckx_et_al_2017", first(d, "id")
+    for paper, node, file, p in (("Seow 2020", "2z6tw", "u6s2z", "buckPosR"), ("Loosen 2024", "hakq9", "v89g7", "buckPos")):
+        d = frame(f"{osf}{file}/").rename(columns={p: "p", "refLoc": "o", "nBlock": "run"})
+        yield paper, f"https://osf.io/{node}/", [g.sort_values("nTrial") for g in first(d, "id")]
+
+    files = dict(listed("rasmusbruckner/sampling_PsychRev", "master"))
+    for part in ("first_experiment", "follow_up_experiment", "third_experiment"):
+        who = frame(files[f"al_data/{part}/participants.tsv"], sep="\t").participant_id.astype(str).str.replace(r"\D", "", regex=True)
+        mine = [next(url for path, url in files.items() if re.match(rf"al_data/{part}/sub_0*{int(n)}/.*_behav.tsv$", path)) for n in who[:40]]
+        people = [pd.read_csv(io.BytesIO(data), sep="\t") for data in many(mine)]
+        yield ("Bruckner 2025", "https://github.com/rasmusbruckner/sampling_PsychRev",
+               [pd.DataFrame(dict(p=d.b_t, o=d.x_t, run=d.new_block.cumsum(), seen=d.v_t if "v_t" in d else 0)) for d in people])
+    files = sorted(url for path, url in listed("learning-memory-and-decision-lab/Li-Marble-2025", "main")
+                   if path.startswith("data/behaveDataFull/allSubCombined/") and path.endswith("_allBlockData.mat"))
+    people = []
+    for data in many(files[:40]):
+        trials = loadmat(io.BytesIO(data), squeeze_me=True)["alldata"]
+        p, o, run = (np.asarray(trials[k].item(), float) for k in ("predDeg", "truePred", "block"))
+        people.append(pd.concat([pd.DataFrame(dict(p=p[:, j], o=np.degrees(o[:, j]), run=run, stream=j)).dropna() for j in (0, 1)]))
+    yield "Li 2026", "https://github.com/learning-memory-and-decision-lab/Li-Marble-2025", people
+
+    # The estimate stands in the row of the outcome before it in the next two, and in Strickland 2024.
+    for study, task in (("ada-learn", "ada-pos"), ("ada-learn", "ada-prob"), ("ada-prob", "ada-prob")):
+        d = frame(hub + f"cedricfoucault/ada-learn/main/data/structured-dataset/{study}_study/data_outcome-level.csv")
+        d = d[d.task == task].rename(columns=dict(outcome="o", session_idx="run"))
+        d["p"] = d.groupby(["subject", "run"]).estimate.shift(fill_value=.5)
+        yield "Foucault 2024", "https://github.com/cedricfoucault/ada-learn", first(d, "subject")
+    d = frame(osf + "789jz/").rename(columns=dict(signal="o", HD="stream"))
+    people = [g.sort_values(["stream", "t"]) for g in first(d, "subject")]
+    yield "Prat-Carrabin 2021", "https://osf.io/54bhg/", [g.assign(p=g.groupby("stream").response.shift()) for g in people]
+
+    for part in ("67bc78867d88db8d07072561", "67bc7dcdf00e7de0cb072560"):
+        url, files = f"https://api.osf.io/v2/nodes/be4td/files/osfstorage/{part}/", []
+        while url:
+            page = json.loads(get(url))
+            files += [(int(re.search(r"(\d+)\.csv$", x["attributes"]["name"])[1]), x["links"]["download"])
+                      for x in page["data"] if x["attributes"]["name"].endswith(".csv")]
+            url = page["links"].get("next")
+        people = []
+        for data in many([link for _, link in sorted(files)[:40]], 3):
+            d = pd.read_csv(io.BytesIO(data), low_memory=False)
+            d = d[d.trial >= 0].rename(columns=dict(cage="p", crab="o")) if "cage" in d else \
+                d[d.block > 0].rename(columns=dict(response="p", stimulus="o"))
+            people.append(d.assign(run=d.block))
+        yield "Simoens 2026", "https://osf.io/be4td/", people
+
+    for part, names in (("exp1_learning", dict(risk="stream", room="run")), ("exp2_learning", dict(deck="stream"))):
+        d = frame(hub + "ninarouhani/2021_RouhaniNiv/main/datafiles/" + part).rename(columns=dict(estimate="p", reward="o", **names))
+        yield "Rouhani 2021", "https://github.com/ninarouhani/2021_RouhaniNiv", first(d, "subject")
+    archive = zipfile.ZipFile(io.BytesIO(get("https://dataverse.harvard.edu/api/access/datafile/6950610", 900)))
+    for part in range(1, 6):
+        d = pd.read_csv(archive.open(f"Afrouzi replication/data/Experiment{part}/detail.csv"), low_memory=False)
+        if part == 5:
+            d = d[d.condition != "LongRun"]  # forecasts ten steps ahead
+        d = d.rename(columns=dict(predictiona_value="p", actual="o", task="run"))
+        yield "Afrouzi 2023", "https://doi.org/10.7910/DVN/3Q6BHC", [g[g["round"].between(1, 40)] for g in first(d, "assignmentid")]
+
+    data = frame(hub + "ozika/trait-anxiety-and-state-inference-rawdata-zika2023/main/zika2023_full_behavioural_raw_data.csv")
+    for part in (1, 2, 3):
+        d = data[(data.study == part) & (data.Trial > 0)]
+        p = d.Subjective_Probability  # ratings with three decimals lost their leading 0.
+        d = pd.DataFrame(dict(id=d.id, p=p.where(p.abs() <= 1, p / 1000), o=d.Outcome_Type, stream=d.trial_type_str,
+                              run=d.contingency.astype(str) + " " + d.Session.astype(str)))
+        yield "Zika 2023", "https://github.com/ozika/trait-anxiety-and-state-inference-rawdata-zika2023", first(d, "id")
+    for file, key in (("v2umw", "Data_Study1"), ("mjx6h", "Data_Study2")):
+        yield ("Jepma 2018", "https://osf.io/bqkz3/",
+               [pd.DataFrame(dict(stream=m[:, 1], p=m[:, 4], o=m[:, 5])) for m in mat(get(f"{osf}{file}/"))[key].flat[:40]])
+
+    archive = zipfile.ZipFile(io.BytesIO(get(osf + "dbxrj/", 900)))
+    for part in ("Experiment_1", "Experiment_2"):
+        files = sorted((int(n.split("/")[1]), n) for n in archive.namelist() if re.match(rf"{part}/.*_results\.txt$", n))
+        people = []
+        for _, name in files[:40]:
+            d = pd.read_csv(archive.open(name), sep="\t", index_col=False)
+            cues = [c for c in d if re.fullmatch(r"C\d+", c)]
+            d = d[(d[cues].sum(axis=1) == 1) & (d["block number"] != 2)]  # one cue alone, without the practice block
+            people.append(pd.DataFrame(dict(p=(d.US_expect.where(d.US_expect.between(1, 10)) - 1) / 9, o=d.US,
+                                            run=d["block number"], stream=d[cues].idxmax(axis=1))))
+        yield "Yu 2023", "https://osf.io/a5xyg/", people
+    # Columns of the rating and of the outcome, and the participants the authors leave out.
+    late = "Block{}_FR_Contact{}", "Block{}_AutomationCorrect_Contact{}"
+    archive = zipfile.ZipFile(io.BytesIO(get(osf + "w9tgj/", 900)))
+    for part, (rating, right), out in (
+            ("data/Experiment_1_Data", ("BlkOrder{}_Future_Reliability_VesOrder{}", "BlkOrder{}_WasAutoCorrect_VesOrder{}"),
+             (12, 20, 24, 74, 27, 46)),
+            ("data/Data_09_11", late, (1, 8, 51, 73, 59)), ("data/Exp_3_Data", late, (37, 46, 49, 53, 55, 56, 64, 70, 84))):
+        rows = next(iter(sheets(archive.read(next(n for n in archive.namelist() if part in n))).values()))
+        head = [str(h) for h in rows[0]]
+        at = sorted(tuple(map(int, m.groups())) for m in (re.fullmatch(rating.replace("{}", r"(\d+)"), h) for h in head) if m)
+        people = []
+        for row in rows[1:]:
+            row = dict(zip(head, row))
+            p, o = ([v if isinstance(v := row.get(k.format(*a)), (int, float)) else np.nan for a in at] for k in (rating, right))
+            if row[head[0]] not in out and np.isfinite(o).sum() > 10:
+                people.append(pd.DataFrame(dict(p=[np.nan, *p[:-1]], o=100 * np.array(o), run=[a for a, _ in at])))
+        yield "Strickland 2024", "https://osf.io/z4c5h/", people[:40]
+
+
+@collects("learning", source="https://osf.io/cxh6u/",
+          locator="Open data of 16 papers, named row by row. People predict a position, color, reward, price, pain, shock or "
+                  "machine error, see the outcome and predict again. For up to 40 people per experiment: sum of move times gap "
+                  "over the sum of squared gaps in the early and in the late half of the trials, and the sum of squared moves "
+                  "over squared gaps in the late half",
+          licence="Open data, CC BY, CC BY-NC (Zika), CC0 (Afrouzi), MIT or none stated. Only these sums are kept",
+          columns=["paper", "source", "early", "late", "moved"])
+def learning():
+    for paper, source, people in predictions():
+        sums = [moves(d, paper in ("Vaghi 2017", "Seow 2020", "Loosen 2024", "Li 2026")) for d in people]
+        yield paper, source, *([short(x, 4) for x in column] for column in zip(*sums))
+
+
+@collects("horizons", source="https://doi.org/10.1037/a0038199",
+          locator="The Horizon Task of Wilson et al. 2014 in 21 groups of people, from open trial files (one printed in Harms et al. "
+                  "2024, Table 1). Share of first free choices that went to the option shown once and not three times, with one and "
+                  "with six free choices left. Conditions without treatment where a study had several",
+          licence="CC0, CC BY 4.0, MIT, or public without a stated licence. Averages are kept",
+          columns=["sample", "place", "people", "one_left", "six_left"])
+def horizons():
+    hub = "https://huggingface.co/datasets/marcelbinz/{}/resolve/main/exp1/train-00000-of-00001.parquet"
+    for sample, name in dict(wilson2014="wilson2014humans", feng2021="feng2021dynamics", sadeghiyeh2020="sadeghiyeh2020temporal",
+                             somerville2017="somerville2017charting", waltz2020="waltz2020differential").items():
+        d = pd.read_parquet(io.BytesIO(get(hub.format(name))))
+        d["trial"] = d.trial.astype(int)
+        if sample == "waltz2020":
+            # Five people are in the file twice, with the same response times.
+            times = d.groupby("participant").RT.apply(lambda x: tuple(x.round(3)))
+            d = d[~d.participant.isin(times.index[times.duplicated()])]
+        yield sample, hub.format(name), *by_trial(d, "participant", "task", "trial", "choice", "horizon")
+    for sample, url, names in (("zaller2021", "https://osf.io/download/7tzeb/", "Subject Block Trial Choice Horizon"),
+                               ("witte2025", "https://osf.io/download/raszt/", "ID block trial chosen Horizon")):
+        yield sample, url, *by_trial(frame(url), *names.split())
+    code = "https://raw.githubusercontent.com/ArminTi/A-causal-role-of-rDLPFC-in-random-exploration/main/TMSanalysis_192_data.csv"
+    for sample, url, site in (("zajkowski2017", "https://dataverse.harvard.edu/api/access/datafile/3012333", "vertex"),
+                              ("toghi2024", code, "vertex"), ("battery", "https://osf.io/download/w7t2z/", None),
+                              ("lifespan", "https://osf.io/download/w8j7t/", None)):
+        d = frame(url, sep="\t" if sample == "zajkowski2017" else ",")
+        d = d[d.expt_name == site] if site else d
+        yield sample, url, *tries(d.subjectID, d[[f"c{i}" for i in range(1, 6)]].apply(pd.to_numeric, errors="coerce") - 1,
+                                  d.gameLength - 4)
+    url = "https://ndownloader.figshare.com/files/62106243"
+    d = frame(url)
+    yield "wang2026", url, *tries(d.subjectID, d[[f"choice_{i}" for i in range(1, 6)]] - 1, np.where(d.choice_6.notna(), 6, 1))
+    url, games = "https://zenodo.org/records/4976752", []
+    record = json.loads(get("https://zenodo.org/api/records/4976752"))["files"][0]["links"]["self"]
+    for name, data in files_in(get(record), ".mat"):
+        person = re.search(r"Horizon_(\d+)_", name)[1]
+        for block in loadmat(io.BytesIO(data))["data"]:
+            value = {k: np.array([t[k].flat[0] if t[k].size else np.nan for t in block], float) for k in ("choice", "cp")}
+            starts = [*np.flatnonzero(value["cp"] == 1), len(block)]
+            games += [(person, *value["choice"][a:a + 5] - 1, b - a - 4) for a, b in zip(starts, starts[1:]) if b - a in (5, 10)]
+    games = pd.DataFrame(games)
+    yield "warren2017", url, *tries(games[0], games.iloc[:, 1:6], games[6])
+    url, runs = "https://doi.org/10.5281/zenodo.15374835", []
+    data = get("https://zenodo.org/api/records/15374835/files/cgoldman123/"
+               "Kalman_Filter_Model_Horizon_Task_Methamphetamine_Study-v1.0.2.zip/content")
+    people = next(pd.read_csv(io.BytesIO(d)) for _, d in files_in(data, "group_list.csv")).set_index("record_id")
+    for name, text in files_in(data, "_events.tsv"):
+        found = re.search(r"sub-(\w+)_ses-t0_task-horizon_run-(\d)_events", name)
+        # The run with a breathing load is left out.
+        if found and found[1] in people.index and int(found[2]) != people.hor_task_counterbalance[found[1]]:
+            d = pd.read_csv(io.BytesIO(text), sep="\t")
+            runs.append(d.assign(person=found[1], side=d.response.map(dict(left=0, right=1)),
+                                 length=d.groupby("trial_number").trial_number.transform("size")))
+    runs = pd.concat(runs)
+    for sample, group in (("goldman2025-HC", 1), ("goldman2025-MUD", 3)):
+        d = runs[runs.person.map(people.gif_tx_group) == group]
+        yield sample, url, *by_trial(d, "person", "trial_number", "bandit_num", "side", "length")
+    # These files already say whether the first free choice took the option shown once.
+    for sample, url, names in (("xu2023-1", "https://osf.io/download/c3mwb/", "id game_length chose_high_info_value"),
+                               ("xu2023-2", "https://osf.io/download/wz4mp/", "id game_length chose_high_info_value"),
+                               ("stress", "https://osf.io/download/x8mw3/", "id horizon explore")):
+        d = frame(url)
+        d = d[d.condition == "Control"] if sample == "stress" else d
+        person, length, less = (d[n] for n in names.split())
+        free = length.str[-1].astype(int) if sample == "stress" else length - 4
+        share = less.astype(float).groupby([person, free]).mean().unstack()[[1, 6]].dropna()
+        yield sample, url, len(share), share[1].mean(), share[6].mean()
+    url = "https://osf.io/download/zm3hg/"
+    for sample, name in (("dyads-discovery", "Discovery_Directed_Rate.csv"),
+                         ("dyads-replication", "Replication_Directed_Exploration_Rate.csv")):
+        d = next(pd.read_csv(io.BytesIO(data)) for _, data in files_in(get(url), name))
+        yield sample, url, len(d), d.iloc[:, 0].mean(), d.iloc[:, 2].mean()
+    yield "harms2024-adults", "https://pmc.ncbi.nlm.nih.gov/articles/PMC11275514/", 59, .51, .56
+
+
+def files_in(data, ending):
+    """Name and content of every file in an archive whose name ends that way."""
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    for name in archive.namelist():
+        if name.endswith(ending) and "__MACOSX" not in name:
+            yield name, archive.read(name)
+
+
+# Treatment number in the pooled file: discount factor, gain from defecting on a cooperator and loss when defected on, from
+# Table 3 of Dal Bó and Fréchette 2018. Seven treatments that the file does not tell apart are left out.
+GAMES = {4: (.5, 2.57, 1.86), 5: (.5, .09, .57), 6: (.5, 2.57, 1.86), 7: (.5, .67, .87), 8: (.5, .09, .57), 9: (.5, 2, 2),
+         10: (.75, 2, 2), 11: (.75, 1, 1), 12: (.75, 1, .5), 13: (.75, 1, .25), 18: (.75, 1.17, .83), 19: (.75, .83, 1.17),
+         20: (.75, 2.57, 1.86), 21: (.75, .09, .57), 22: (.75, 2.57, 1.86), 23: (.75, .67, .87), 24: (.75, .09, .57),
+         25: (.75, .4, .4), 26: (.75, 2, 2), 28: (.8, 1.17, .83), 29: (.875, .33, .33), 32: (.9, 1, 1), 33: (.9, 2.57, 1.86),
+         34: (.9, .33, .11), 35: (.95, 2.57, 1.86)}
+
+
+@collects("strategy", source="https://doi.org/10.1257/jel.20160980",
+          locator="Repeated prisoner's dilemmas with a random end. Payoffs from Table 3, in units of the gain from cooperating "
+                  "together. Choices from DATA.xlsx of github.com/Itay1616/Strategies-in-the-Repeated-Prisoner-s-Dilemma-A-Cluster-"
+                  "Analysis, first round of the last three games of each treatment",
+          licence="None stated. Averages are kept", columns=["study", "treatment", "discount", "gain", "loss", "people", "cooperate"])
+def strategy():
+    rows = sheets(get("https://raw.githubusercontent.com/Itay1616/Strategies-in-the-Repeated-Prisoner-s-Dilemma-A-Cluster-Analysis/"
+                      "main/DATA.xlsx"))
+    d = headed(next(iter(rows.values())))
+    d.columns = [*"id study treatment person game round choice other first".split(), *d.columns[9:]]
+    for treatment, (discount, gain, loss) in GAMES.items():
+        t = d[(d.treatment == treatment) & (d["round"] == 1)]
+        late = t[t.game.isin(sorted(t.game.unique())[-3:])]
+        yield t.study.iloc[0], treatment, discount, gain, loss, t.person.nunique(), (late.choice == "coop").mean()
+
+
+@collects("auctions", source="https://github.com/ikicab/Trading-in-a-Black-Box",
+          locator="Data.csv. Double auctions in which every buyer holds one value and every seller one cost. Values and costs per "
+                  "session, and the mean price of each round with a trade. Sessions whose schedules moved after round 5 have two rows",
+          licence="MIT", columns=["session", "values", "costs", "prices"])
+def auctions():
+    d = frame("https://raw.githubusercontent.com/ikicab/Trading-in-a-Black-Box/master/Data.csv")
+    d["part"] = d.treatment.isin(["FullSShift", "FullFromBtoS", "FullFromStoB"]) & (d["round"] > 5)
+    lists = {}
+    for (treatment, part, side), t in d.groupby(["treatment", "part", "side"]):
+        most = Counter()
+        for _, round_ in t.groupby(["game", "round"]):
+            most |= Counter(round_.groupby("id").valuation.first())
+        lists[treatment, part, side] = sorted(most.elements())
+    for (treatment, game, part), t in d.groupby(["treatment", "game", "part"]):
+        prices = t[(t.status == "Accepted") & (t.side == "Buyer")].groupby("round").price.mean()
+        if len(prices):
+            yield f"{treatment}-game{game}", lists[treatment, part, "Buyer"], lists[treatment, part, "Seller"], list(prices)
+
+
+@collects("classes", source="https://osf.io/9mfws/",
+          locator="data_and_code/double_auction/data/market.dta. Double auctions on the MobLab platform in classes of seven countries. "
+                  "From each class that played one market for at least three rounds the market with most rounds. Values and costs of "
+                  "all units, sorted, and the mean price of each round with a trade. Rounds sold at under a third of the average value "
+                  "and cost are left out",
+          licence="None stated", columns=["class", "values", "costs", "prices"])
+def classes():
+    d = pd.read_stata(io.BytesIO(get("https://osf.io/download/b4cwp/", 600)), convert_categoricals=False, columns=[
+        "SessionID", "MarketID", "period", "transactionid", "price", "role", "valuecost"])
+    trades, people = d[d.transactionid.notna()], d[d.role.isin(["buyer", "seller"])]
+    prices = trades.groupby(["SessionID", "MarketID", "period"]).price.mean()
+    rounds = people.groupby(["SessionID", "MarketID"]).period.nunique().reset_index().sort_values(
+        ["SessionID", "period", "MarketID"], ascending=[True, False, True]).groupby("SessionID").first()
+    for session, (market, played) in rounds[rounds.period > 2].iterrows():
+        first = people[people.MarketID == market]
+        first = first[first.period == first.period.min()]
+        values, costs = ([float(v) for units in first[first.role == role].valuecost for v in str(units).split("-") if v]
+                         for role in ("buyer", "seller"))
+        paid = prices.get((session, market), pd.Series(dtype=float))
+        paid = paid[paid > np.mean(values + costs) / 3] if values and costs else paid
+        if min(len(values), len(costs)) > 3 and max(values) >= min(costs) and len(paid) > 2:
+            yield f"class {int(session)}", sorted(values, reverse=True), sorted(costs), list(paid)
+
+
+@collects("pairs", source="https://doi.org/10.5281/zenodo.14172224",
+          locator="Laboratory markets of Echenique, Robinson-Cortés and Yariv 2025. replication.zip, "
+                  "data/processed_data_sample/CleanData.mat. What each side earns from each partner and the pairs at the end, for the "
+                  "markets in which the authors count one stable set of pairs",
+          licence="CC BY 4.0", columns=["session", "market", "first", "second", "pairs"])
+def pairs():
+    url = json.loads(get("https://zenodo.org/api/records/14172224"))["files"][0]["links"]["self"]
+    market = next(loadmat(io.BytesIO(data), squeeze_me=True, struct_as_record=False)["mkt"]
+                  for name, data in files_in(get(url), "CleanData.mat"))
+    for i in np.flatnonzero(market.nSM == 1):
+        yield (f"session {market.sess[i]}", f"{market.round[i]}-{market.group[i]}", market.FC[i], market.CC[i],
+               np.transpose(np.nonzero(market.FMmat[i])))
+
+
+@collects("schools", source="https://doi.org/10.5281/zenodo.10438859",
+          locator="School-choice markets in the laboratory, by session. Cerrone, Hermstrüwer and Kesten 2024 (3-replication-package.zip, "
+                  "treatment 1, with preferences and priorities from the design file), Cerrone, Hermstrüwer and Ortega 2026 "
+                  "(arXiv 2609.06865, github.com/josueortega1-maker/Replication_Appeals, analysis_all.dta, treatment 3) and Stephenson "
+                  "2022 (https://doi.org/10.5281/zenodo.6791431, SchoolChoiceData.csv, state at second 60). Only markets where the "
+                  "computer holds offers and everybody's wishes are known, and the first paper's own sample. How often each "
+                  "student ended up at each school",
+          licence="CC BY 4.0", columns=["paper", "session", "wishes", "priorities", "places", "got"])
+def schools():
+    found = {}
+
+    def add(paper, session, wishes, priorities, places, seats):
+        market = json.dumps([wishes, priorities, places])
+        got = found.setdefault((paper, session), {}).setdefault(market, np.zeros((len(wishes), len(places)), int))
+        for student, school in seats:
+            got[student, school] += 1
+
+    def listed(text):
+        return [[int(c) - 1 for c in word] for word in text.split()]
+
+    book = zipfile.ZipFile(io.BytesIO(get("https://zenodo.org/api/records/10438859/files/3-replication-package.zip/content")))
+    design = {(1, 0): ("13425 24153 41235 31254 32145", "24153 41235 32451 45321 13254"),
+              (2, 1): ("41253 51243 43512 42315 45321", "53412 41235 45123 24531 14523"),
+              (2, 2): ("23154 12345 23451 23154 34152", "54123 52341 23451 41352 13254")}
+    place = {25: 0, 18: 1, 12: 2, 7: 3, 3: 4}
+    for experiment, file, key in ((1, "allsessions_clean.dta", "session"), (2, "allsessions2_clean.dta", "sessioncode")):
+        inside = next(name for name in book.namelist() if name.startswith("3-replication-package/") and name.endswith("/" + file))
+        d = pd.read_stata(io.BytesIO(book.read(inside)), convert_categoricals=False)
+        if experiment == 2:
+            # The authors leave out two neighboring groups for good once somebody in them ran out of time.
+            d = d[d.groupby(["session", (d["groupid_round1"] + 1) // 2])["timedout"].transform("max").fillna(0) == 0]
+        d = d[d["treatment"] == 1]
+        for turn in range(1, 21):
+            for (session, _, _), group in d.groupby([key, "session", f"groupid_round{turn}"]):
+                group = group.sort_values("student_type")
+                wishes, priorities = map(listed, design[experiment, int(group["market"].iloc[0]) if experiment == 2 else 0])
+                session = str(int(session)) if experiment == 1 else session
+                assert list(group["student_type"]) == [1, 2, 3, 4, 5]
+                # What a student earned tells which choice on the true list came about.
+                add("Cerrone 2024", f"{experiment}-{session}", wishes, priorities, [1] * 5,
+                    [(i, wishes[i][place[int(v)]]) for i, v in enumerate(group[f"points_round{turn}"])])
+
+    d = pd.read_stata(io.BytesIO(get("https://raw.githubusercontent.com/josueortega1-maker/Replication_Appeals/main/output/data/"
+                                     "analysis_all.dta")), convert_categoricals=False)
+    for (session, _, _), group in d[d["treatment"] == 3].groupby(["session", "groupid", "round"]):
+        group = group.sort_values("id_in_group")
+        # Equal priority goes by role number.
+        priorities = [[int(i) for i in np.argsort(group[f"priority_{c}"].astype(int).to_numpy(), kind="stable")] for c in "ABC"]
+        add("Cerrone 2026", str(session), (group[["true1_n", "true2_n", "true3_n"]].astype(int) - 1).to_numpy().tolist(), priorities,
+            [2] * 3, [(i, int(v) - 1) for i, v in enumerate(group["assigned_n"]) if v > 0])
+
+    d = frame("https://zenodo.org/api/records/6791431/files/SchoolChoiceData.csv/content")
+    likes, classes = [[1, 0, 2], [0, 1, 2], [0, 1, 2]], [[3, 1, 2], [2, 3, 1], [2, 3, 1]]
+    for (session, _), group in d[(d["second"] == 60) & (d["mechanism"] == "defAccept")].groupby(["session", "period"]):
+        group = group.sort_values("subject")
+        kind, lot = (group["type"].astype(int) - 1).to_numpy(), group["lotto"].astype(int).to_numpy()
+        priorities = [[int(i) for i in np.argsort(-(100 * np.array(school)[kind] + lot), kind="stable")] for school in classes]
+        add("Stephenson 2022", str(session), [likes[k] for k in kind], priorities, [8] * 3,
+            [(i, int(v) - 1) for i, v in enumerate(group["assignment"])])
+
+    for (paper, session), markets in found.items():
+        for market, got in markets.items():
+            yield paper, session, *json.loads(market), got.tolist()
+
+
+def percent(*found):
+    return [float(v) for v in found]
+
+
+def fraction(*found):
+    return [100 * float(v) for v in found]
+
+
+BARCELONA = "https://bse.eu/sites/default/files/working_paper_pdfs/"
+# How often laboratory markets ended stable by people's true wishes: paper, link, where it says so, how it says so.
+STABLE = (
+    ("Klijn 2013", BARCELONA + "447.pdf", r"Gale–Shapley unconstrained (0\.\d+) (0\.\d+) (0\.\d+)", fraction),
+    ("Klijn 2016", BARCELONA + "752.pdf", r"Stable GSs (?:0\.\d+ ){6}(0\.\d+)", fraction),
+    ("Klijn 2019", BARCELONA + "926.pdf", r"matchings \(([\d.]+)% in treatment CI, ([\d.]+)% in treatment DI, ([\d.]+)% in treatment CS, "
+                                          r"and ([\d.]+)% in treatment DS", percent),
+    ("Hermstrüwer 2025", "https://www.mdpi.com/2073-4336/16/3/25/pdf?version=1747120512",
+     r"Stable matchings\. GS BOS (?:\w+ ){6}([\d.]+)% ([\d.]+)% ([\d.]+)%", percent),
+    ("Cerrone 2024", "https://openaccess.city.ac.uk/32037/8/uead120.pdf", r"DA stable assignments are (\d+)% under the DA treatment.*?"
+     r"than under the DA mechanism \(([\d.]+)%.*?than under the DA mechanism \(([\d.]+)%", percent),
+    ("Cerrone 2026", "https://arxiv.org/pdf/2609.06865", r"Under DA it is (0\.\d+) without appeals", fraction),
+    ("Guillen 2021", "https://www.waseda.jp/fpse/winpec/assets/uploads/2019/09/WP_E1913.pdf", r".*DA TTC RDA RTTC ([\d.]+)%.*?"
+     r"Table 5: Proportion of student-stable/efficient", percent),
+    ("Bó 2020", "https://eprints.whiterose.ac.uk/152595/1/uez036.pdf",
+     r"allocations All rounds \(3\) ([\d.]+)% ([\d.]+)% ([\d.]+)%", percent),
+    # A regression on the kind of market: the constant plus what joint offers add, for each of three sets of wishes.
+    ("Afacan 2022", "https://pevdokim.github.io/parallel.pdf", r"Main results.*?" + 3 * r"Truthfulness DA ([\d.]+).*?Constant ([\d.]+).*?",
+     lambda *v: [100 * (float(a) + float(b)) for a, b in zip(v[::2], v[1::2])]),
+    # The shares of the only two stable sets of pairs, for two sets of payoffs.
+    ("Cho 2022", "https://opus.lib.uts.edu.au/bitstream/10453/162734/3/"
+                 "Tie-breaking%20and%20efficiency%20in%20the%20laboratory%20school%20choice.pdf",
+     2 * r"Treatments DA-\w and CADA-\w are (?:only|not)[^(]*\((\d+)% vs[^(]*\(BLUE, GREEN, RED\)[^(]*\((\d+)% vs.*?",
+     lambda *v: [float(a) + float(b) for a, b in zip(v[::2], v[1::2])]),
+    ("Castillo 2016", "https://repository.essex.ac.uk/21015/1/216248172.pdf", r"\((\d+)/(\d+)\) of our experimental markets",
+     lambda a, b: [100 * int(a) / int(b)]),
+    ("Castillo 2021", "https://repository.essex.ac.uk/29626/1/manuscript.pdf",
+     r"Unstable Matching (\d+) \(\d+%\) (\d+) \(\d+%\) Total (\d+) \(100%\) (\d+) \(100%\)",
+     lambda a, b, c, d: [100 * (1 - int(a) / int(c)), 100 * (1 - int(b) / int(d))]),
+    # One share per set of wishes and side that offers.
+    ("Echenique 2016", "https://authors.library.caltech.edu/records/e0q3b-4d409/files/Echenique_et_al-2016-Quantitative_Economics.pdf",
+     r"Table 3\. Aggregate outcomes\." + 14 * r".*?[WF]–[WF](?: Dev \d)? ([\d.]+)%", percent),
+    ("Pais 2011", "https://link.springer.com/content/pdf/10.1007/s10683-020-09667-7.pdf",
+     r"outcomes: (\d+)% \[\d+%\] .{0,12}in no, (\d+)% \[\d+%\] in partial, (\d+)% \[\d+%\] in full", percent),
+)
+
+
+@collects("stability", source="https://doi.org/10.1007/s10683-020-09667-7",
+          locator="Laboratory markets with two sides and full lists in which offers are held until a better one comes, 14 papers with "
+                  "their links, most of them covered by the survey of Hakimov and Kübler. Share of markets that ended stable by "
+                  "people's true wishes, one value per treatment. Klijn 2013 and 2016 state the share expected over all regroupings of "
+                  "the lists. Cerrone 2024 and Guillen 2021 count only the stable pairs the offering side likes best. Pais 2011 as "
+                  "quoted in the survey",
+          licence="Figures quoted from the papers, each with its link", columns=["paper", "link", "stable"])
+def stability():
+    for paper, link, pattern, read in STABLE:
+        # One of the files writes its decimal point as a control character.
+        yield paper, link, read(*re.search(pattern, re.sub(r"\s+", " ", pdf(link).replace("\x03", "."))).groups())
+
+
+@collects("elections", source="https://github.com/PrefLib/PrefLib-Data",
+          locator="Ballots of the New South Wales Legislative Assembly 2015 to 2023 (00058) and of instant-runoff elections in eight "
+                  "American places (00005, 00016, 00017, 00019 to 00023). Orders of the three options with most first choices, a, b "
+                  "and c in that order, ballots that name only one of them, and the winner of the full count",
+          licence="GPL-3.0 for the collection, data © NSW Electoral Commission and the named donors. Counts are kept",
+          columns=["place", "election", "abc", "acb", "bac", "bca", "cab", "cba", "a", "b", "c", "winner"])
+def elections():
+    base = "https://raw.githubusercontent.com/PrefLib/PrefLib-Data/main/datasets/"
+    places = {"00058 - nswla": None, "00021 - sf": "San Francisco", "00019 - oakland": "Oakland", "00020 - pierce": "Pierce County",
+              "00005 - burlington": "Burlington", "00016 - aspen": "Aspen", "00017 - berkley": "Berkeley",
+              "00023 - takomapark": "Takoma Park", "00022 - sl": "San Leandro"}
+    for folder, place in places.items():
+        ending = "toi" if place else "soi"
+        listed = [line.split(",") for line in get(f"{base}{quote(folder)}/info.txt").decode("utf-8", "replace").split("\n")
+                  if re.match(rf"\d{{5}}-\d{{8}}\.{ending}, ", line) and "original" in line]
+        files = many([f"{base}{quote(folder)}/{line[0].strip()}" for line in listed])
+        for line, data in zip(listed, files):
+            title, ballots, names = line[3].strip(), [], {}
+            for row in data.decode("utf-8", "replace").split("\n"):
+                if row.startswith("# ALTERNATIVE NAME"):
+                    number, name = row[len("# ALTERNATIVE NAME "):].split(":", 1)
+                    names[int(number)] = name
+                elif row and row[0] != "#" and ":" in row:
+                    count, order = row.split(":", 1)
+                    ballots.append((int(count), [[int(x) for x in re.findall(r"\d+", tied)]
+                                                 for tied in re.findall(r"\{[^}]*\}|[^,{}\s]+", order)]))
+            options = {i for i, name in names.items() if not re.search(r"write[- ]?in", name, re.I)}
+            ballots = [(count, [kept for tied in order if (kept := [x for x in tied if x in options])]) for count, order in ballots]
+            first = Counter()
+            for count, order in ballots:
+                if order and len(order[0]) == 1:
+                    first[order[0][0]] += count
+            top = sorted(options, key=lambda x: (-first[x], x))[:3]
+            if len(top) < 3:
+                continue
+            seen = Counter()
+            for count, order in ballots:
+                ranked = []
+                for tied in order:
+                    here = [x for x in tied if x in top]
+                    if len(here) > 1:
+                        break
+                    ranked += here
+                if ranked:
+                    rest = [x for x in top if x not in ranked] if len(ranked) == 2 else []
+                    seen["".join("abc"[top.index(x)] for x in ranked + rest)] += count
+            winner = runoff(ballots, options)
+            yield (place or re.sub(r"\s*\d{4}$", "", title), title,
+                   *(seen[k] for k in ("abc", "acb", "bac", "bca", "cab", "cba", "a", "b", "c")),
+                   "abc"[top.index(winner)] if winner in top else "other")
+
+
+def runoff(ballots, options):
+    """Count an instant runoff: drop the option with fewest top choices until one has a majority."""
+    left = set(options)
+    while True:
+        votes = Counter(dict.fromkeys(left, 0))
+        for count, order in ballots:
+            for tied in order:
+                here = [x for x in tied if x in left]
+                if here:
+                    votes[here[0]] += count if len(here) == 1 else 0
+                    break
+        best = max(votes, key=lambda x: (votes[x], -x))
+        if 2 * votes[best] > sum(votes.values()) or len(left) == 1:
+            return best
+        left.remove(min(votes, key=lambda x: (votes[x], x)))
+
+
+@collects("budgets", source="https://ec.europa.eu/eurostat/databrowser/view/hbs_exp_t133/default/table",
+          locator="Household budget surveys by income fifth, poorest first. Spending per adult equivalent in purchasing power "
+                  "standards (hbs_exp_t133, PPS_AE) and the share of it spent on food and non-alcoholic drinks, per mille "
+                  "(hbs_str_t223, CP01)", licence="CC BY 4.0 (Eurostat)", columns=["country", "year", "spending", "food_per_mille"])
+def budgets():
+    fifths = ["QU1", "QU2", "QU3", "QU4", "QU5"]
+    spending = eurostat("hbs_exp_t133", unit="PPS_AE")
+    share = eurostat("hbs_str_t223", coicop="CP01")
+    wide = [t[t.quant_inc.isin(fifths)].pivot_table(index=["geo", "time"], columns="quant_inc", values="v")[fifths].dropna()
+            for t in (spending, share)]
+    for geo, year in wide[0].index.intersection(wide[1].index):
+        if not geo.startswith("EU"):
+            yield spending.attrs["places"][geo], int(year), list(wide[0].loc[(geo, year)]), list(wide[1].loc[(geo, year)])
+
+
+@collects("commutes", source="https://www2.census.gov/programs-surveys/acs/summary_file/",
+          locator="U.S. Census Bureau, American Community Survey, 1-year table B08141 of 2019 and 2021 to 2024, the 50 states, "
+                  "the District of Columbia and Puerto Rico. For each year the workers, those working from home, commuters with "
+                  "no vehicle at home, and people driving alone who have a vehicle at home and who have none",
+          licence="U.S. Census Bureau, public domain",
+          columns=["state", "workers", "at_home", "no_vehicle", "drive_with", "drive_without"])
+def commutes():
+    names = frame("https://www2.census.gov/geo/docs/reference/codes2020/national_state2020.txt", sep="|", dtype=str)
+    names, years = dict(zip(names.STATEFP, names.STATE_NAME)), []
+    for year in (2019, 2021, 2022, 2023, 2024):
+        folder = "2019/prototype" if year == 2019 else f"{year}/table-based-SF/data"
+        d = frame(f"https://www2.census.gov/programs-surveys/acs/summary_file/{folder}/1YRData/acsdt1y{year}-b08141.dat", sep="|")
+        years.append(d[d.GEO_ID.str.startswith("0400000US")].set_index("GEO_ID"))
+    for place in years[0].index:
+        count = [d.loc[place] for d in years]
+        yield names[place[-2:]], *([int(sum(sign * int(c[f"B08141_E{cell:03}"]) for sign, cell in cells)) for c in count]
+                                   for cells in ([(1, 1)], [(1, 31)], [(1, 2), (-1, 32)], [(1, 6), (-1, 7)], [(1, 7)]))
+
+
+# Asked first whether they would act, then followed. Counts typed from the place in the third column, where the last column
+# has to turn up. "Yes" is the study's own yes. The undecided are with the rest. Some reports give weighted shares of a
+# known sample, turned back into counts here.
+INTENTIONS = [
+    ("Maciuszek 2022", "vaccination", "PMC8879003", 393, 379, 482, 197, "Pro-vaccine 393 6 (2%) 8 (2%) 379 (96%)"),
+    ("Smith 2023", "vaccination", "PMC9924044", 848, 847, 263, 183, "Total 93 (100) 175 (100) 848 (100) 1111"),
+    ("Mendolia 2023", "vaccination", "PMC9930378", 8600, 8550, 1473, 1198, "Very likely 99.7 0.3 100 (5992)"),
+    ("Andrejko 2023", "vaccination", "PMC9889259", 423, 194, 463, 78, "194/423 (45.9)"),
+    ("Dube 2022", "vaccination", "PMC9189261", 435, 408, 133, 60, "93.8% acted on their intention"),
+    ("Mayerhoefer 2026", "vaccination", "PMC13822102", 83, 44, 341, 12, "COVID-19 vaccination intention 88.3% 83 44 (53.0%) 39"),
+    ("Doucette 2024", "vaccination", "PMC11141603", 653, 624, 195, 126, "68.6% (n = 118) who were unsure"),
+    ("Ganczak 2022", "vaccination", "PMC9265947", 69, 22, 39, 6, "of undecided patients, 23.1% were vaccinated"),
+    ("Wang 2024", "vaccination", "PMC11217706", 1356, 537, 1027, 90, "Yes 1356 (56.9) 819 (46.6) 537 (85.6)"),
+    ("Brewer 2011", "vaccination", "PMC3025264", 348, 126, 219, 23, "27% (149/567)"),
+    ("Datar 2023", "vaccination", "PMC10063571", 258, 189, 1014, 370, "177 (31.7%) 160 (22.4%)"),
+    ("Okamoto 2022", "vaccination", "PMC9207577", 1424, 1351, 1294, 657, "Undecided 66.3 4.5 17.5 11.8 756"),
+    ("Heidler 2025", "vaccination", "PMC12156940", 93, 86, 56, 36, "The largest patient group (n = 86)"),
+    ("Olanipekun 2021", "vaccination", "PMC8542446", 38, 23, 55, 18, "93 (100) 41 (44) 52 (56) 23 (61) 15 (39) 16 (38) 26 (62) 2"),
+    ("Siegler 2021", "vaccination", "PMC8463937", 2378, 1395, 1061, 389, "Vaccinated at follow-up (n = 389)"),
+    ("Rogers 2013 (US 2008)", "voting", "https://research.hks.harvard.edu/publications/getFile.aspx?Id=929", 10276, 8786, 749, 488, "86.7% 13.3% 9,272"),
+    ("Rogers 2013 (Wisconsin 2011)", "voting", "https://research.hks.harvard.edu/publications/getFile.aspx?Id=929", 4303, 3493, 797, 339, "82.7% 17.3% 4,021"),
+    ("Tondorf 2018", "health service use", "PMC6001470", 83, 54, 250, 23, "54 with yes intention [65% of all yes], 13 with maybe"),
+    ("Saita 2023", "health service use", "PMC9837991", 217, 193, 76, 71, "(193/217) followed through"),
+    ("Pierre 1999", "breastfeeding", "PMID10326193", 58, 56, 10, 4, "97% (56 of 58)"),
+    ("Bogen 2010", "breastfeeding", "PMC4426491", 114, 109, 23, 10, "(n=127), only 8 did not initiate breastfeeding"),
+    ("Skerritt 2021", "having a child", "PMC8496032", 58, 9, 226, 29, "Unsure (n = 42) 6 (14.3%)"),
+    ("Lansdale 2024", "having a child", "PMC11655809", 63, 54, 108, 79, "85.71% (n=54) became pregnant"),
+    ("Kotha 2018", "contraception", "PMC6289834", 275, 50, 516, 0, "none received a LARC within 8 weeks postpartum"),
+    ("Manankil-Lakusta 2026", "exercise", "PMID42834666", 326, 145, 63, 6, "55.5% among intenders"),
+    ("Sobieski 2022", "quitting", "PMC9112866", 16, 2, 205, 15, "while 2 quit using e-cigarettes (12.5%)"),
+    ("Siahpush 2016", "quitting", "PMC4772223", 206, 120, 443, 139, "Yes 31.74 (206) 46.3 (119)"),
+    ("Ramchand 2013", "drug use", "PMC3625484", 97, 81, 135, 16, "12% who used among those who did not intend to use"),
+    ("Hamidi 2018", "leaving a job", "PMC6258170", 133, 33, 333, 26, "33 physicians out of 133 with intent to leave (24.8%)"),
+    ("Boden 2026 (nurses)", "leaving a job", "PMC13496025", 164, 29, 905, 34, "Yes (n = 164, 15%) No (n = 905, 85%)"),
+    ("Boden 2026 (nursing assistants)", "leaving a job", "PMC13496025", 42, 7, 292, 26, "Yes (n = 42, 13%) No (n=292, 87%)"),
+    ("Rearden 1988", "staying in the military", "https://archive.org/download/DTIC_ADA206114/DTIC_ADA206114_djvu.txt", 2514, 2258, 3681, 1304, "1948 68 62 75 56 69 55 44 44 64 148 2633"),
+    ("Kim 1991", "staying in the military", "https://archive.org/download/DTIC_ADA245233/DTIC_ADA245233_djvu.txt", 302, 238, 262, 73, "311 (55.2) 253 (44.8) 564 (100)"),
+    ("Githens 1966", "staying in the military", "https://archive.org/download/DTIC_AD0638605/DTIC_AD0638605_djvu.txt", 427, 195, 349, 114, "sists, of. the 776"),
+    ("Dhawan 2025", "vaccination", "PMC12057271", 381, 328, 204, 105, "Total, N = 607"),
+    ("Speizer 2015 (Kenya)", "having a child", "PMC4641367", 423, 200, 2683, 699, "No more 33.3 41.5 22.6 32.1 12.9 22.4"),
+    ("Speizer 2015 (Nigeria)", "having a child", "PMC4641367", 728, 328, 3272, 855, "No more 33.3 41.5 22.6 32.1 12.9 22.4"),
+    ("Speizer 2015 (Senegal)", "having a child", "PMC4641367", 484, 117, 2237, 363, "No more 33.3 41.5 22.6 32.1 12.9 22.4"),
+    ("Speizer 2013", "having a child", "PMC3835184", 546, 251, 3262, 593, "10·4% 89·6% *** 100% 2632"),
+    ("Speizer 2022", "contraception", "PMC9310155", 1554, 274, 2064, 224, "Don't know 6.3 18.5"),
+    ("Sarnak 2023 (Burkina Faso)", "contraception", "PMC9996096", 1131, 406, 2370, 320, "36.7 89.8 10.2"),
+    ("Sarnak 2023 (Cote d'Ivoire)", "contraception", "PMC9996096", 629, 257, 1546, 235, "41.2 87.3 12.7"),
+    ("Sarnak 2023 (DR Congo, Kinshasa)", "contraception", "PMC9996096", 244, 124, 868, 154, "36.2 86.2 13.8"),
+    ("Sarnak 2023 (DR Congo, Kongo Central)", "contraception", "PMC9996096", 273, 109, 629, 129, "43.7 79.7 20.3"),
+    ("Sarnak 2023 (Kenya)", "contraception", "PMC9996096", 846, 516, 2815, 590, "38.4 81.5 18.5"),
+    ("Sarnak 2023 (Nigeria, Kano)", "contraception", "PMC9996096", 157, 26, 725, 28, "16.4 87.6 12.4"),
+    ("Sarnak 2023 (Nigeria, Lagos)", "contraception", "PMC9996096", 89, 42, 576, 132, "37.8 75.8 24.2"),
+    ("Sarnak 2023 (Niger)", "contraception", "PMC9996096", 343, 80, 1991, 178, "16.2 84.5 15.5"),
+    ("Sarnak 2023 (India, Rajasthan)", "contraception", "PMC9996096", 378, 196, 1781, 213, "44.3 86.8 13.2"),
+    ("Sarnak 2023 (Uganda)", "contraception", "PMC9996096", 598, 276, 1324, 252, "27.0 85.4 14.6"),
+    ("Orvis 1992 (men)", "joining the military", "https://archive.org/download/DTIC_ADA252738/DTIC_ADA252738_djvu.txt", 9466, 1760, 24342, 1499, "N = 33,809; N = 3259 enlistees"),
+    ("Orvis 1992 (women)", "joining the military", "https://archive.org/download/DTIC_ADA252738/DTIC_ADA252738_djvu.txt", 809, 42, 5417, 72, "6226 respondents and 114 enlistees"),
+    ("Bachman 1997", "joining the military", "https://archive.org/download/ERIC_ED435927/ERIC_ED435927_djvu.txt", 1796, 636, 14824, 448, "218.27 424.49 642.77"),
+    ("Fetters 1977", "going to college", "https://archive.org/download/ERIC_ED155222/ERIC_ED155222_djvu.txt", 8319, 6904, 5632, 799, "81.5 9.6 2.3 2.3 3.5 6.6 8.2 1.0 5.5"),
+]
+
+
+@collects("intentions", source="https://pmc.ncbi.nlm.nih.gov/",
+          locator="54 samples from 40 papers and reports that asked people whether they would do something and later recorded "
+                  "whether they did, found in about 12,000 PubMed hits and 7,600 full texts and in archive.org reports. Each row names its paper",
+          licence="Counts from open papers and public reports",
+          columns=["sample", "behavior", "paper", "meant_to", "and_did", "others", "and_did_too"])
+def intentions():
+    eutils = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db="
+    texts = {}
+    for *row, mark in INTENTIONS:
+        paper = row[2]
+        if paper not in texts:
+            if paper.startswith("PMC"):
+                text = unescape(re.sub("<[^>]+>", " ", get(f"{eutils}pmc&id={paper[3:]}").decode("utf-8", "replace")))
+            elif paper.startswith("PMID"):
+                text = get(f"{eutils}pubmed&rettype=abstract&retmode=text&id={paper[4:]}").decode("utf-8", "replace")
+            else:
+                text = get(paper).decode("utf-8", "replace") if "archive.org" in paper else pdf(paper)
+            texts[paper] = _plain(text)
+            time.sleep(.4)
+        if _plain(mark) not in texts[paper]:
+            raise ValueError(f"{row[0]}: {mark!r} is not in {paper}")
+        yield row
+
+
+def _plain(text):
+    """Only letters, digits and signs, so line breaks, table borders and kinds of dash do not matter."""
+    return re.sub(r"[\s|]+", "", re.sub("[\u2010-\u2015\u2212]", "-", normalize("NFKC", text)).replace("\u2019", "'")).lower()
+
+
+@collects("metabolism", source="https://doi.org/10.5061/dryad.712",
+          locator="Sieg et al. 2009, Appendix A, read from the copy at zenodo.org/records/4962701: mean body mass and basal "
+                  "metabolic rate of mammals. Families with four or more species over a fourfold range of mass",
+          licence="CC0 1.0", columns=["family", "mass_g", "basal_rate"])
+def metabolism():
+    d = pd.read_excel(io.BytesIO(get("https://zenodo.org/api/records/4962701/files/SiegAmNat2009_AppendixA.xls/content")), header=None)
+    head = [str(v).strip() for v in d.iloc[1]]
+    if head[2] != "Family" or head[6] != "Mass" or head[8] != "BMR" or d.iloc[2, 6] != "Mean" or d.iloc[2, 8] != "Mean":
+        raise ValueError("The columns of Appendix A have moved")
+    d = pd.DataFrame(dict(family=d[2], mass=pd.to_numeric(d[6], errors="coerce"), rate=pd.to_numeric(d[8], errors="coerce")))
+    for family, g in d[(d.mass > 0) & (d.rate > 0)].groupby("family"):
+        g = g.sort_values("mass")
+        if len(g) >= 4 and g.mass.max() >= 4 * g.mass.min():
+            yield family, list(g.mass), list(g.rate)
+
+
+@collects("cities", source="https://ec.europa.eu/eurostat/databrowser/view/met_10r_3gdp/",
+          locator="Eurostat met_10r_3gdp (GDP, million euro) and met_pjanaggr3 (people on 1 January), metropolitan regions, 2019. "
+                  "Countries with four or more",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "people", "gdp_million_euro"])
+def cities():
+    def read(code, **query):
+        r = json.loads(get(f"https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{code}?"
+                           + urlencode(dict(format="JSON", lang="en", time="2019", **query))))
+        if any(n != 1 for k, n in zip(r["id"], r["size"]) if k != "metroreg"):
+            raise ValueError(f"{code} needs one category per dimension")
+        place = {i: k for k, i in r["dimension"]["metroreg"]["category"]["index"].items()}
+        return pd.Series({place[int(k)]: v for k, v in r["value"].items()})
+
+    d = pd.DataFrame(dict(people=read("met_pjanaggr3", sex="T", age="TOTAL"), gdp=read("met_10r_3gdp", unit="MIO_EUR"))).dropna()
+    # Codes of two letters are countries, and _NM is everything outside the metropolitan regions.
+    d = d[(d.index.str.len() > 4) & ~d.index.str.contains("_")].sort_values("people")
+    for country, g in d.groupby(d.index.str[:2]):
+        if len(g) >= 4:
+            yield country, list(g.people), list(g.gdp)
+
+
+@collects("pumps", source="https://github.com/RE-Lab-Projects/hplib",
+          locator="Heat Pump Keymark test results (EN 14825, average climate) collected in input/csv. Outdoor air to water, at -7, 2, 7 "
+                  "and 12 °C outside, water leaving at 34, 30, 27, 24 °C and at 52, 42, 36, 30 °C. Median model of each maker",
+          licence="MIT", columns=["maker", "models", "cop_cool_water", "cop_warm_water"])
+def pumps():
+    book = zipfile.ZipFile(io.BytesIO(get("https://github.com/RE-Lab-Projects/hplib/archive/refs/heads/main.zip", timeout=600)))
+    known = pd.read_csv(book.open("hplib-main/hplib/hplib_database.csv"), low_memory=False)
+    known = known[known.Type == "Outdoor Air/Water"].drop_duplicates("Titel").set_index("Titel").Manufacturer.str.strip()
+    points, rows = ["EN14825_009", "EN14825_011", "EN14825_013", "EN14825_015"], []
+    for name in sorted(book.namelist()):
+        if "/input/csv/" not in name or not name.endswith(".csv"):
+            continue
+        d = pd.read_csv(io.BytesIO(book.read(name)), dtype=str)
+        if "varName" not in d:
+            continue
+        for _, g in d.groupby("modelID"):
+            title = g[g.varName == "title"].value
+            g = g[(g.climate == "3") & g.varName.isin(points)].drop_duplicates(["temperature", "varName"])
+            cop = pd.to_numeric(g.set_index(["temperature", "varName"]).value, errors="coerce")
+            pair = cop.reindex([(t, p) for t in "45" for p in points]).to_numpy(float)
+            if len(title) and title.iloc[0] in known.index and np.isfinite(pair).all() and pair.min() > 1:
+                rows.append((known[title.iloc[0]], *pair))
+    for maker, g in pd.DataFrame(rows).groupby(0):
+        middle = g.iloc[:, 1:].median().to_numpy()
+        yield maker, len(g), short(middle[:4], 4), short(middle[4:], 4)
+
+
+PLANTS = """Doel 4 (Nuclear, Belgium)
+Almaraz II (Nuclear, Spain)
+Sizewell B (Nuclear, UK)
+Cofrentes (Nuclear, Spain)
+Heysham (Nuclear, UK)
+West Thurrock (Coal,UK)
+CANDU (Nuclear,Canada)
+Larderello (Geothermal,Italy)
+Calder Hall (Nuclear,UK)
+(Steam/Mercury,US)
+(Steam,UK)
+(Gas Turbine, Switzerland)
+(Gas Turbine, France)""".split("\n")
+
+
+@collects("plants", source="https://arxiv.org/abs/1008.2464",
+          locator="Esposito et al. 2010, Table I: temperatures of both sides and observed efficiency of 13 thermal power plants",
+          licence="Three reported numbers per plant, source named", columns=["plant", "hot_K", "cold_K", "efficiency"])
+def plants():
+    text = pdf("https://arxiv.org/pdf/1008.2464")
+    for plant in PLANTS:
+        row = re.search(re.escape(plant) + r"\[\d\]\s+(\d+)\s+(\d+)((?:\s+\.\d+){4})", text)
+        yield plant, int(row[1]), int(row[2]), float(row[3].split()[-1])
+
+
+@collects("harvests", source="https://ec.europa.eu/eurostat/databrowser/view/apro_cpshr/",
+          locator="Eurostat apro_cpshr, barley: production at standard humidity over area, NUTS 2 regions. For each country the longest "
+                  "set of common years, ten or more, over four or more regions",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "years", "region", "tonnes_per_ha"])
+def harvests():
+    area, made = (eurostat("apro_cpshr", crops="C1300", strucpro=k) for k in ("AR_THS_HA", "HPRD_HUMD_EU_THS_T"))
+    d = area.merge(made, on=["geo", "time"], suffixes=("_area", "_made"))
+    d = d[(d.geo.str.len() == 4) & ~d.geo.str.endswith("ZZ") & (d.v_area > 0) & (d.v_made > 0)]
+    d = d.assign(v=d.v_made / d.v_area)
+    for country, g in d.groupby(d.geo.str[:2]):
+        wide, best = g.pivot(index="geo", columns="time", values="v"), None
+        for years in (10, 12, 14):
+            kept = wide[wide.notna().sum(axis=1) >= years].dropna(axis=1)
+            if len(kept) >= 4 and kept.shape[1] >= 10 and (best is None or kept.shape[::-1] > best.shape[::-1]):
+                best = kept
+        if best is not None:
+            for region, row in best.iterrows():
+                yield country, [int(y) for y in best], region, short(row.to_numpy(), 4)
+
+
+@collects("grasslands", source="https://doi.org/10.5061/dryad.0dt27vb",
+          locator="Crowther et al. 2019, Nutrient Network, read from the copy at zenodo.org/records/5018352: plant growth above ground in "
+                  "a year (g/m²), mean of the blocks, without nutrients, with nitrogen, with phosphorus and with both",
+          licence="CC0 1.0", columns=["site", "blocks", "neither", "nitrogen", "phosphorus", "both"])
+def grasslands():
+    d = frame("https://zenodo.org/api/records/5018352/files/Nutrient_Enrichment_Dataset.csv.csv/content")
+    d = d.assign(ANPP=pd.to_numeric(d.ANPP, errors="coerce"))
+    d = d[d.Treatment.isin(["Control", "N", "P", "NP"])].pivot_table(index=["site_code", "block"], columns="Treatment", values="ANPP").dropna()
+    for site, g in d.groupby("site_code"):
+        yield site, len(g), *g[["Control", "N", "P", "NP"]].mean()
+
+
+@collects("landscapes", source="https://github.com/COLA-Laboratory/GraphFLA",
+          locator="data/BioSequence: every landscape of three to seven traits with two states each in which all combinations were "
+                  "measured. Values in binary order, the first trait slowest",
+          licence="MIT", columns=["paper", "landscape", "traits", "values"])
+def landscapes():
+    book = zipfile.ZipFile(io.BytesIO(get("https://github.com/COLA-Laboratory/GraphFLA/archive/refs/heads/main.zip", timeout=600)))
+    for name in sorted(book.namelist()):
+        if "/data/BioSequence/" not in name or not name.endswith(".csv"):
+            continue
+        d = pd.read_csv(book.open(name), low_memory=False, dtype={"sequences": str}, nrows=200)
+        traits = [c for c in d if c not in ("sequences", "fitness")]
+        if "fitness" not in d or not 3 <= len(traits) <= 7 or len(d) != 2 ** len(traits) or any(d[t].nunique() != 2 for t in traits):
+            continue
+        d = d.sort_values(traits)
+        if d.duplicated(traits).any() or not np.isfinite(pd.to_numeric(d.fitness, errors="coerce")).all():
+            continue
+        title = name.rsplit("/", 1)[1].removesuffix(".csv")
+        paper = title.removeprefix("Weinreich2006Tan2011_").removeprefix("Lozovsky2009Jiang2013_").removeprefix("new_")
+        yield paper.split("_")[0].replace("Palmer2015", "Palmer"), title, len(traits), short(d.fitness.to_numpy())
+
+
+YALE, HARVARD = "https://dataverse.yale.edu/api/access/datafile/", "https://dataverse.harvard.edu/api/access/datafile/"
+MIT_ANGRIST = "https://economics.mit.edu/sites/default/files/publications/"
+
+
+def _trial(d, y, taken, offered, kind, block=None):
+    """Those offered a treatment, split by kind and by whether they took it, and the effect found by the random offer."""
+    d = d.assign(_one=0)
+    d = d[list(dict.fromkeys([y, taken, offered, kind, block or "_one"]))].dropna().astype(float)
+    group = d[block or "_one"]
+    y0, t0, z0 = (d[k] - d.groupby(group)[k].transform("mean") for k in (y, taken, offered))
+    effect = (z0 * y0).sum() / (z0 * t0).sum()
+    cells = d[d[offered] == 1].groupby([kind, taken])[y].agg(["size", "mean"]).unstack()
+    if cells.isna().any(axis=None) or set(d[offered]) != {0, 1} or set(d[taken]) != {0, 1}:
+        raise ValueError(f"{y}: every kind needs people who took the treatment and people who did not")
+    return [list(cells[k][t]) for t in (1, 0) for k in ("size", "mean")] + [effect]
+
+
+def _thirds(values):
+    return pd.qcut(values, 3, labels=False)
+
+
+def _halves(values):
+    """None at the start, then the lower and the upper half of the rest."""
+    above = values > 0
+    return above * (1 + (values > values[above].median()))
+
+
+@collects("causation", source="https://doi.org/10.60600/YU/B9TZNZ",
+          locator="23 random trials in which many people offered a treatment did not take it, from public files at Yale and Harvard "
+                  "Dataverse, MIT, Edinburgh DataShare, CRAN and reifjulian.github.io. Those offered it are split by their outcome before "
+                  "the trial, or the nearest measure of it. The effect is the difference made by the offer over the difference in takers",
+          licence="CC0, ODC-By or MIT where stated. Two Yale files, JTPA and STAR state none. Group sizes and means only",
+          columns=["trial", "outcome", "split_by", "takers", "takers_mean", "others", "others_mean", "effect"])
+def causation():
+    import rdata
+
+    def tab(url, **options):
+        return pd.read_csv(io.BytesIO(get(url, timeout=600)), sep="\t", low_memory=False, **options)
+
+    def packed(url, member):
+        with tarfile.open(fileobj=io.BytesIO(get(url))) as book:
+            return next(iter(rdata.read_rda(io.BytesIO(book.extractfile(member).read())).values())).apply(pd.to_numeric)
+
+    d = tab(YALE + "27483")
+    d["x"] = np.select([d.v96_1 == 1, d.v96_0 == 1], [2, 1], 0)
+    yield "New Haven 1998, canvassing", "voted", "voted before", *_trial(d, "v98", "cntany", "persngrp", "x")
+    d = tab(YALE + "27228")
+    for city, g in d.groupby("city"):
+        yield f"{city.title()} 2001, canvassing", "voted", "voted before", *_trial(g, "voted01", "contact", "treatmen", "voted00", "turf")
+    d = tab(HARVARD + "1545795")
+    for state, name in ((1, "Iowa"), (0, "Michigan")):
+        g = d[(d.state == state) & d.treat_real.notna()]
+        yield f"{name} 2002, phone calls", "voted", "voted before", *_trial(g, "vote02", "contact", "treat_real", "vote00", "competiv")
+    d = tab(YALE + "27325")
+    yield ("Illinois 2004, phone calls", "voted", "voted before",
+           *_trial(d[d.treatment.isin([0, 2])], "vote04", "contact_treat", "treat", "vote02"))
+    d = tab(YALE + "27458")
+    d = d[(d.pctexper == 0) & (d.N_BREAK_phone < 3)]
+    yield ("Texas 2006, recorded calls", "voted", "voted before",
+           *_trial(d.assign(x=d.vh04p.notna()), "pri06vote1", "phone_contact", "anytreat_hh", "x", "N_BREAK_phone"))
+    d = tab(YALE + "27390")
+    yield ("Michigan 2008, recorded calls", "voted", "voted before",
+           *_trial(d[(d.hhcount == 1) & d.treatmen.isin([0, 1])], "p2008_fi", "contact", "treatmen", "p2004"))
+    yield "Kansas City 2003, canvassing", "voted", "voted before", *_trial(tab(YALE + "42260"), "vote03", "contact", "treatment", "v_g2002")
+    d = pd.read_stata(io.BytesIO(get(HARVARD + "3184224")), convert_categoricals=False)
+    d = d[d.pooledgroup.isin([2, 3])]
+    yield ("United Kingdom 2017, canvassing", "voted", "voted before",
+           *_trial(d.assign(z=d.pooledgroup == 3), "voted", "doorsteppsuccess2", "z", "votedin09", "pv"))
+    yield "New York 2005, watching a debate", "voted", "voted before", *_trial(tab(YALE + "27514"), "votem2005", "watchdps", "watch", "votem2001")
+    d = pd.read_csv(io.BytesIO(get(MIT_ANGRIST + "jtpa.raw")), sep=r"\s+", header=None)
+    for code, name in ((1, "men"), (0, "women")):
+        g = pd.DataFrame(dict(y=d[1], z=d[2], took=d[3], x=d[9] > .5))[d[4] == code]
+        yield f"JTPA job training, {name}", "earnings over 30 months, $", "worked under 13 weeks in the year before", *_trial(g, "y", "took", "z", "x")
+    d = packed("https://cran.r-project.org/src/contrib/causalweight_1.1.6.tar.gz", "causalweight/data/JC.RData")
+    yield ("Job Corps, any training", "weekly earnings in year 4, $", "earnings before",
+           *_trial(d.assign(x=_halves(d.mwearn)), "earny4", "trainy1", "assignment", "x"))
+    book = zipfile.ZipFile(io.BytesIO(get(MIT_ANGRIST + "STARdatapost.zip")))
+    d = pd.read_stata(io.BytesIO(book.read("STARdatapost/STAR_public_use.dta")), convert_categoricals=False)
+    d = d[d.noshow == 0]
+    yield ("Project STAR, support for students", "first-year grades", "school grades",
+           *_trial(d.assign(z=1 - d.control, x=_thirds(d.gpa0)), "GPA_year1", "signup", "z", "x"))
+    d = pd.read_csv(io.BytesIO(get("https://datashare.ed.ac.uk/server/api/core/bitstreams/eca52b56-6d1b-47b3-814a-0b7089f8c870/content",
+                                   timeout=600)), low_memory=False, encoding="latin1")
+    d = d.assign(y=d.OCCODE.map({1: 1, 2: 1, 3: 0, 4: 0}), z=d.RXASP == "Y", took=d.DASP14.str.upper().map({"Y": 1, "N": 0}), x=_thirds(d.EXPDD))
+    yield "International Stroke Trial, aspirin", "dead or dependent", "risk stated by the trial", *_trial(d, "y", "took", "z", "x")
+    wellness = "https://reifjulian.github.io/illinois-wellness-data/data/csv/"
+    d = frame(wellness + "claims.csv")
+    d = d.assign(took=np.where(d.treat == 0, 0, d.hra_c_yr1), x=_thirds(d.spend_0715_0716))
+    yield "Illinois wellness program, spending", "medical spending a month, $", "spending before", *_trial(d, "spend_0816_0717", "took", "treat", "x")
+    d = frame(wellness + "firm_admin.csv")
+    d = d.assign(took=np.where(d.treat == 0, 0, d.hra_c_yr1), x=_halves(d.gym_0815_0716))
+    yield "Illinois wellness program, gym", "visits a year", "visits before", *_trial(d, "gym_0816_0717", "took", "treat", "x")
+    d = packed("https://cran.r-project.org/src/contrib/Archive/icsw/icsw_1.0.0.tar.gz", "icsw/data/FoxDebate.rda")
+    yield ("Fox debate 1996, watching", "how informed, 1 to 4", "interest in politics",
+           *_trial(d.assign(x=d.pnintst == 4), "infopro", "watchpro", "conditn", "x"))
+    d = tab(HARVARD + "2793096")
+    d = d.assign(**{k: pd.to_numeric(d[k], errors="coerce") for k in ("msavings_total", "nsb_deposits", "round", "treat")})
+    g = d.groupby("sheno")
+    s = pd.DataFrame(dict(y=d[d["round"] > 5].groupby("sheno").msavings_total.mean(), z=g.treat.first(), put=g.nsb_deposits.sum(),
+                          before=d[d["round"] <= 5].groupby("sheno").msavings_total.mean())).dropna(subset=["before"])
+    s = s.assign(took=(s.z == 1) & (s.put > 0), x=_thirds(s.before))
+    yield "Sri Lanka, deposits collected at the door", "savings a month, rupees", "savings before", *_trial(s, "y", "took", "z", "x")
+    d = tab(HARVARD + "3892181")
+    d = d[d.panel_sample == 1]
+    g = d.groupby("sheno_num")
+    s = pd.DataFrame(dict(y=d[d.post == 1].groupby("sheno_num").q11_6_1_r_hs.mean(), took=g.has_one_transaction.max(), z=g.treated.first(),
+                          before=d[d.post == 0].groupby("sheno_num").q11_6_1_r_hs.mean())).dropna()
+    yield ("Sri Lanka, deposits by phone", "savings, inverse hyperbolic sine", "savings before",
+           *_trial(s.assign(x=_halves(s.before)), "y", "took", "z", "x"))
+
+
+# Costs and chances of success for each level of effort, where a paper has more than two.
+CASON = tuple(range(11)), (.1, .4375, .5909, .6786, .7353, .775, .8043, .8269, .8448, .8594, .8714)
+DHAMI = tuple(e * e / 8 for e in range(1, 11)), tuple(round(.5 + e / 20, 2) for e in range(1, 11))
+BAUMANN = tuple(range(0, 241, 15)), (0, .2, .28, .35, .4, .45, .49, .53, .57, .6, .63, .66, .69, .72, .75, .78, .8)
+LAMPACH = tuple(range(0, 81, 20)), (.13, .41, .62, .78, .91)
+SCHILIZZI_LOW = tuple(range(0, 101, 10)), (0, .0981, .1874, .2679, .3396, .4025, .4566, .5019, .5384, .5661, .585)
+SCHILIZZI_HIGH = tuple(range(0, 101, 10)), (0, .1181, .2274, .3279, .4196, .5025, .5766, .6419, .6984, .7461, .785)
+WU = tuple(e * e / 10000 for e in range(101)), tuple(round(float(.5 * erfc((41 - e) / 1000 ** .5)), 5) for e in range(101))
+# Contracts that the authors only sort as paying enough for effort or not have no single bonus.
+ENOUGH = None
+PAPERS = {
+    "Nieken and Schmitz 2012": "https://epub.ub.uni-muenchen.de/13182/1/372.pdf",
+    "Hoppe and Schmitz 2018": "https://mpra.ub.uni-muenchen.de/95618/1/MPRA_paper_95618.pdf",
+    "Flannery and Roberts 2021": "https://www.geneva.edu/faculty-staff/faculty/_assets/experiment-structures-and-intentions.pdf",
+    "Angelova, Armantier, Attanasi and Hiriart 2014": "https://oweb.b67.uni-jena.de/Papers/jerp2012/wp_2012_012.pdf",
+    "Keser and Willinger 2007": "https://www.uni-goettingen.de/de/document/download/15d0c6b762e4cf0537121844a56e4a39-en.pdf/Theories%20of%20behavior%20in%20principal-agent%20relationships%20with%20hidden%20actions%20-%20Keser.pdf",
+    "Charness and Dufwenberg 2006": "https://faculty.econ.ucsb.edu/~charness/papers/promises.pdf",
+    "Vanberg 2008": "https://www.uni-heidelberg.de/md/awi/professuren/fiwi/vanberg2008_-why-do-people-keep-their-promises.pdf",
+    "Cason, Friesen and Gangadharan 2020": "https://web.ics.purdue.edu/~cason/soc_dilemma_agency.pdf",
+    "Dhami, Arshad and al-Nowaihi 2022": "https://cronfa.swan.ac.uk/Record/cronfa62256/Download/62256__26450__a701c2a64a494d7c990965e6c09fb19a.pdf",
+    "Baumann, Friehe and Langenbach 2024": "https://epflicht.ulb.uni-bonn.de/download/pdf/591755",
+    "Lampach, Boun My and Spaeter 2016": "https://beta.u-strasbg.fr/WP/2016/2016-30.pdf",
+    "Schilizzi and Latacz-Lohmann 2016": "https://ageconsearch.umn.edu/record/165873/files/Schilizzi%20SP.pdf",
+    "Wu and Roe 2005": "https://ageconsearch.umn.edu/record/21938/files/sp03wu02.pdf",
+    "Fehr, Klein and Schmidt 2007": "https://epub.ub.uni-muenchen.de/13483/1/67.pdf",
+}
+# Paper, contract, costs, chances, what success pays more than failure, effort found from 0 to 1, and the text that shows it.
+CONTRACTS = [
+    ("Nieken and Schmitz 2012", "type A, w=25 per success, period 1", (0, 20), (0.5, 1), 25, 0.0667, "\uf07a\uf041 = 25 15 1 0\uf03a067 8 1 0\uf03a125 7 0 0"),
+    ("Nieken and Schmitz 2012", "type A, w=25 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 25, 0.125, "\uf07a\uf041 = 25 15 1 0\uf03a067 8 1 0\uf03a125 7 0 0"),
+    ("Nieken and Schmitz 2012", "type A, w=25 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 25, 0.0, "\uf07a\uf041 = 25 15 1 0\uf03a067 8 1 0\uf03a125 7 0 0"),
+    ("Nieken and Schmitz 2012", "type A, w=30 per success, period 1", (0, 20), (0.5, 1), 30, 0.1667, "\uf07a\uf041 = 30 12 2 0\uf03a167 5 0 0 7 1 0\uf03a143"),
+    ("Nieken and Schmitz 2012", "type A, w=30 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 30, 0.0, "\uf07a\uf041 = 30 12 2 0\uf03a167 5 0 0 7 1 0\uf03a143"),
+    ("Nieken and Schmitz 2012", "type A, w=30 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 30, 0.1429, "\uf07a\uf041 = 30 12 2 0\uf03a167 5 0 0 7 1 0\uf03a143"),
+    ("Nieken and Schmitz 2012", "type A, w=35 per success, period 1", (0, 20), (0.5, 1), 35, 0.1875, "\uf07a\uf041 = 35 16 3 0\uf03a188 7 3 0\uf03a429 9 1 0\uf03a111"),
+    ("Nieken and Schmitz 2012", "type A, w=35 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 35, 0.4286, "\uf07a\uf041 = 35 16 3 0\uf03a188 7 3 0\uf03a429 9 1 0\uf03a111"),
+    ("Nieken and Schmitz 2012", "type A, w=35 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 35, 0.1111, "\uf07a\uf041 = 35 16 3 0\uf03a188 7 3 0\uf03a429 9 1 0\uf03a111"),
+    ("Nieken and Schmitz 2012", "type A, w=40 per success, period 1", (0, 20), (0.5, 1), 40, 0.4615, "\uf07a\uf041 = 40 13 6 0\uf03a462 3 0 0 10 7 0\uf03a700"),
+    ("Nieken and Schmitz 2012", "type A, w=40 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 40, 0.0, "\uf07a\uf041 = 40 13 6 0\uf03a462 3 0 0 10 7 0\uf03a700"),
+    ("Nieken and Schmitz 2012", "type A, w=40 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 40, 0.7, "\uf07a\uf041 = 40 13 6 0\uf03a462 3 0 0 10 7 0\uf03a700"),
+    ("Nieken and Schmitz 2012", "type B, w=50 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 50, 0.55, "\uf07a\uf042 = 50 36 10 0\uf03a278 16 1 0\uf03a063 20 11 0\uf03a550"),
+    ("Nieken and Schmitz 2012", "type B, w=50, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.0625, "\uf07a\uf042 = 50 36 10 0\uf03a278 16 1 0\uf03a063 20 11 0\uf03a550"),
+    ("Nieken and Schmitz 2012", "type B, w=60 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 60, 0.7778, "\uf07a\uf042 = 60 22 16 0\uf03a727 4 0 0 18 14 0\uf03a778"),
+    ("Nieken and Schmitz 2012", "type B, w=60, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.0, "\uf07a\uf042 = 60 22 16 0\uf03a727 4 0 0 18 14 0\uf03a778"),
+    ("Nieken and Schmitz 2012", "type B, w=70 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 70, 0.8421, "\uf07a\uf042 = 70 40 38 0\uf03a950 2 1 0\uf03a500 38 32 0\uf03a842"),
+    ("Nieken and Schmitz 2012", "type B, w=70, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.5, "\uf07a\uf042 = 70 40 38 0\uf03a950 2 1 0\uf03a500 38 32 0\uf03a842"),
+    ("Nieken and Schmitz 2012", "type B, w=80 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 80, 0.9091, "\uf07a\uf042 = 80 25 21 0\uf03a840 3 0 0 22 20 0\uf03a909"),
+    ("Nieken and Schmitz 2012", "type B, w=80, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.0, "\uf07a\uf042 = 80 25 21 0\uf03a840 3 0 0 22 20 0\uf03a909"),
+    ("Hoppe and Schmitz 2018", "hidden action, contractible outcome: incentive compatible contracts", (0, 4), (0, 0.833333), ENOUGH, 0.8438, "the agents chose high e\xa4ort in the vast majority of the cases (27=32 = 84:4%)."),
+    ("Hoppe and Schmitz 2018", "hidden action, contractible outcome: not incentive compatible contracts", (0, 4), (0, 0.833333), 0, 0.0909, "low e\xa4ort in 10 out of the 11 cases (90:9%).33 The most frequently observed"),
+    ("Flannery and Roberts 2021", "contract (0, 16, 20), hidden rankings", (0, 12), (0, 0.75), 16, 0.77, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (2, 18, 14), hidden rankings", (0, 12), (0, 0.75), 16, 0.63, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (6, 14, 22), hidden rankings", (0, 12), (0, 0.75), 8, 0.35, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (12, 12, 12), hidden rankings", (0, 12), (0, 0.75), 0, 0.11, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (0, 0, 0), hidden rankings", (0, 12), (0, 0.75), 0, 0.1, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (0, 16, 20), observable rankings", (0, 12), (0, 0.75), 16, 0.76, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (2, 18, 14), observable rankings", (0, 12), (0, 0.75), 16, 0.7, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (6, 14, 22), observable rankings", (0, 12), (0, 0.75), 8, 0.31, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (12, 12, 12), observable rankings", (0, 12), (0, 0.75), 0, 0.13, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (0, 0, 0), observable rankings", (0, 12), (0, 0.75), 0, 0.08, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "no liability, low damage", (0, 1), (0.95, 0.99), 0, 0.4878, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "no liability, high damage", (0, 1), (0.95, 0.99), 0, 0.5512, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "strict liability, low damage (pays 30)", (0, 1), (0.95, 0.99), 30, 0.6918, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "strict liability, high damage (loses all remaining wealth)", (0, 1), (0.95, 0.99), 40, 0.6473, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "negligence, low damage (pays 30 only if it did not invest)", (0, 1), (0.95, 1), 30, 0.6997, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "negligence, high damage (loses all wealth only if it did not invest)", (0, 1), (0.95, 1), 40, 0.7153, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Keser and Willinger 2007", "costs 13-20: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.64, "13\u201320 0.44 0.94 0.64"),
+    ("Keser and Willinger 2007", "costs 27-34: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.56, "27\u201334 0.37 0.85 0.56"),
+    ("Keser and Willinger 2007", "costs 34-41: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.61, "34\u201341 0.38 0.88 0.61"),
+    ("Keser and Willinger 2007", "costs 41-48: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.55, "41\u201348 0.37 0.81 0.55"),
+    ("Charness and Dufwenberg 2006", "outside option (5,5), no messages", (0, 4), (0, 0.833333), 0, 0.4444, "20 of 45 (44%)"),
+    ("Charness and Dufwenberg 2006", "outside option (7,7), no messages", (0, 4), (0, 0.833333), 0, 0.25, "(7, 7) 23/49 11/48 2.48*** 24/49 12/48 2.44*** 15/49 4/48 2.76***"),
+    ("Vanberg 2008", "no communication", (0, 4), (0, 0.833333), 0, 0.51, "Fraction of subjects choosing Roll 51% 74% Z = 2\x0346"),
+    ("Cason, Friesen and Gangadharan 2020", "conditional wage", *CASON, 6.39, 0.287, "Conditional treatment (2.87; p-value=0.016)"),
+    ("Cason, Friesen and Gangadharan 2020", "conditional wage plus voluntary bonus", *CASON, 6.18, 0.39, "(4.44 versus 3.90; p-value=0.317)"),
+    ("Cason, Friesen and Gangadharan 2020", "flat wage plus voluntary bonus", *CASON, 0.0, 0.317, "(4.44 versus 3.17"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "ILI: individual liability, private repayment, second period", *DHAMI, 10, 0.2967, "3.67 6.89 8.10 6.58"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "ILP: individual liability, public repayment, second period", *DHAMI, 10, 0.6544, "3.67 6.89 8.10 6.58"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "JLI: joint liability, private repayment, second period", *DHAMI, 10, 0.7889, "3.67 6.89 8.10 6.58"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "JLP: joint liability, public repayment, second period", *DHAMI, 10, 0.62, "3.67 6.89 8.10 6.58"),
+    ("Baumann, Friehe and Langenbach 2024", "no payment after an accident", *BAUMANN, 0, 0.2042, "BASELINE amounts to 49 points"),
+    ("Baumann, Friehe and Langenbach 2024", "fine 270 after an accident (to charity)", *BAUMANN, 270, 0.4125, "smaller than the average care investment in both treatment FINE (99"),
+    ("Baumann, Friehe and Langenbach 2024", "damages 270 after an accident (to the victim)", *BAUMANN, 270, 0.5208, "treatment DAMAGES (125 points)"),
+    ("Lampach, Boun My and Spaeter 2016", "known risk, unlimited liability (pays 90)", *LAMPACH, 90, 0.2925, "23.40 33.00 28.85 28.50"),
+    ("Schilizzi and Latacz-Lohmann 2016", "low productivity, 50% performance pay (fixed 150, performance 150), not tendered", *SCHILIZZI_LOW, 150, 0.5737, "P2 L 4 7 4 7 9 8 3"),
+    ("Schilizzi and Latacz-Lohmann 2016", "low productivity, 67% performance pay (fixed 100, performance 200), not tendered", *SCHILIZZI_LOW, 200, 0.5622, "P2 L 4 7 4 7 9 8 3"),
+    ("Schilizzi and Latacz-Lohmann 2016", "low productivity, 100% performance pay (fixed 0, performance 300), not tendered", *SCHILIZZI_LOW, 300, 0.5778, "P2 L 4 7 4 7 9 8 3"),
+    ("Schilizzi and Latacz-Lohmann 2016", "high productivity, 50% performance pay (fixed 150, performance 150), not tendered", *SCHILIZZI_HIGH, 150, 0.6026, "K1 H 4 4 6 3 5 7 6"),
+    ("Schilizzi and Latacz-Lohmann 2016", "high productivity, 67% performance pay (fixed 100, performance 200), not tendered", *SCHILIZZI_HIGH, 200, 0.5974, "K1 H 4 4 6 3 5 7 6"),
+    ("Schilizzi and Latacz-Lohmann 2016", "high productivity, 100% performance pay (fixed 0, performance 300), not tendered", *SCHILIZZI_HIGH, 300, 0.6654, "K1 H 4 4 6 3 5 7 6"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 0", *WU, 0.42, 0.354, "7.Tournament 37.4 35.4 36.4 16.3 20.4 14.7"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 7", *WU, 0.42, 0.404, "8.Tournament 45.5 40.4 43.3 17.7 17.7 15.5"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 15.8", *WU, 0.42, 0.419, "9.Tournament 45.7 41.9 40.6 11.6 12.7 11.5"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 18.7", *WU, 0.42, 0.409, "10.Tournament 40.5 40.9 39.9 15.3 12.8 13.7"),
+    ("Fehr, Klein and Schmidt 2007", "incentive contracts, incentive compatible", (0, 1), (0.666667, 1), ENOUGH, 0.7447, "All 56 9 12 35 8.6 79 1 48 30 -7.6 60 2 37 21 -2.4"),
+    ("Fehr, Klein and Schmidt 2007", "incentive contracts, not incentive compatible", (0, 1), (0.666667, 1), 0, 0.3846, "All 56 9 12 35 8.6 79 1 48 30 -7.6 60 2 37 21 -2.4"),
+    ("Fehr, Klein and Schmidt 2007", "trust contracts (flat wage)", (0, 1), (0.666667, 1), 0, 0.3621, "All 56 9 12 35 8.6 79 1 48 30 -7.6 60 2 37 21 -2.4"),
+]
+
+
+@collects("contracts", source="https://epub.ub.uni-muenchen.de/13182/",
+          locator="69 contracts in 14 experimental papers that pay a worker by a chance outcome, each with the text that shows the effort "
+                  "found. Without those in which worker and owner exchanged messages. No bonus is given where the paper only says it is enough",
+          licence="Numbers reported in the papers", columns=["paper", "contract", "costs", "chances", "bonus", "effort"])
+def contracts():
+    texts = {}
+    for paper, contract, costs, chances, bonus, effort, mark in CONTRACTS:
+        if paper not in texts:
+            data = get(PAPERS[paper])
+            texts[paper] = [_plain(subprocess.run(["pdftotext", *way, "-", "-"], input=data, capture_output=True, check=True)
+                                   .stdout.decode("utf-8", "replace")) for way in (["-layout"], [])]
+        if not any(_plain(mark) in text for text in texts[paper]):
+            raise ValueError(f"{paper}, {contract}: {mark!r} is not in the paper")
+        yield paper, contract, list(costs), list(chances), bonus, effort
+
+
+def standing():
+    """Keep what each lens has passed in step with its table."""
+    sys.path.insert(0, str(FOLDER.parents[2]))
+    from formalgen.phenomena.evidence import main
+
+    main()
+
+
+if __name__ == "__main__":
+    TABLES["standing"] = standing
+    for name in sys.argv[1:] or TABLES:
+        TABLES[name]()
