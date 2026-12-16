@@ -12,7 +12,7 @@ from .manifest import digest
 from .resolvent import contribution
 from .sync import chat_database, publish_chat
 from .workbench import Conflict
-from .world import continuation
+from .world import continuation, research_state
 
 
 def main(argv=None):
@@ -47,7 +47,11 @@ def main(argv=None):
             desk.update(dict(revision=desk.revision, **event))
             if desk.book["phase"] != "ready":
                 parser.exit(1, f'Milfoil turn interrupted. {desk.book["error"]}\n')
-            print(json.dumps(desk.book["turns"][-1]["answer"], ensure_ascii=False))
+            turn = desk.book["turns"][-1]
+            # Report only this turn's work. Inherited claims belong to --state.
+            current = research_state(thread, [turn])
+            records = {key: current[key] for key in ("claims", "evidence", "sources", "coverage")}
+            print(json.dumps(turn["answer"] | records, ensure_ascii=False))
             try:
                 publish_chat(desk)
             except (OSError, RuntimeError, ValueError):
