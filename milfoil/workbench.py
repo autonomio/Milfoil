@@ -8,14 +8,16 @@ import re
 from secrets import token_hex
 import sqlite3
 from threading import Lock
-from time import time
+from time import perf_counter, time
 from typing import Literal
+from urllib.parse import parse_qs
+from weakref import WeakKeyDictionary
 
 from pydantic import Field
 
-from formalgen.phenomena import FAMILIES
+from formalgen.phenomena import FAMILIES, standing
 from formalgen.milfoil import BACKENDS
-from . import __version__
+from . import __version__, agent, presentation, rerun as reruns
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
 from .sharing import Unavailable
@@ -31,10 +33,16 @@ SYNC = INQUIRY + "/sync"
 REPOSITORIES = API + "/settings/repository"
 SHARES = API + "/shares"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
+RERUN = INQUIRY + "/rerun"
+BOARD = INQUIRY + "/board"
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
           "story.js": "text/javascript", "story.css": "text/css",
+          "notebook.js": "text/javascript", "notebook.css": "text/css",
+          "rerun.js": "text/javascript", "rerun.css": "text/css", "explore.js": "text/javascript",
+          "futures.js": "text/javascript", "futures.css": "text/css",
+          "board.js": "text/javascript", "board.css": "text/css",
           "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
           "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
@@ -114,7 +122,8 @@ def _label(key):
     return re.sub(r"_(m_s|s|kg|m|K|N|W|rad|Hz)$", "", key).replace("_", " ")
 
 
-def _figure(receipt, view, scene):
+def _figure(receipt, view, scene, prefer=None, present=False):
+    """Present shows values in the asker's terms. The experiment sheet keeps model units."""
     plan, result = receipt["plan"], receipt["result"]
     rows, cases = result["rows"], result["surfaces"]
     if not rows:
@@ -127,13 +136,35 @@ def _figure(receipt, view, scene):
     surface = cases[view.case]
     low, high = (surface["ranges"][y][key] for key in ("min", "max"))
     unit = plan["displays"][y]
+    hypotheses = plan["manifest"]["hypotheses"]
+    shown = dict(y=presentation.axis(unit, [s["ranges"][y][k]["value"] for s in cases.values() for k in ("min", "max")],
+                                prefer),
+                 x=x and presentation.axis(plan["inputs"].get(x, ""), [r["controls"][x] for r in rows], prefer))
+    names = presentation.case_names(hypotheses, plan["inputs"], prefer) if present else {k: k for k in cases}
+
+    def say(value, key, values=None):
+        if present:
+            axis = shown[key] if key in ("x", "y") else presentation.axis(plan["inputs"].get(key, ""), values, prefer)
+            return presentation.text(value, axis)
+        return f"{value:.5g} {unit if key == 'y' else plan['inputs'].get(x if key == 'x' else key, '')}".strip()
+
     label = _label(y).capitalize()
-    summary = f"{label} ranges from {low['value']:.5g} to {high['value']:.5g} {unit}."
+    summary = f"{label} ranges from {say(low['value'], 'y')} to {say(high['value'], 'y')}."
     ends = []
     if x and high["value"] != low["value"]:
-        xunit = plan["inputs"].get(x, "")
-        summary = f"{label} peaks at {high['value']:.5g} {unit} when {_label(x)} is {high['controls'][x]:.5g} {xunit}."
-        hypotheses = plan["manifest"]["hypotheses"]
+        xs = [r["controls"][x] for r in rows] + [high["controls"][x], low["controls"][x]]
+        start, end, peak, trough = min(xs), max(xs), high["controls"][x], low["controls"][x]
+        span = (f"over {say(end, 'x')}" if start == 0 and plan["inputs"].get(x) == "s"
+                else f"as {_label(x)} goes from {say(start, 'x')} to {say(end, 'x')}")
+        # An extreme at the edge of the sweep is where it starts or ends, not a peak.
+        if {peak, trough} == {start, end}:
+            move = "falls" if peak == start else "rises"
+            first, last = (high, low) if peak == start else (low, high)
+            summary = f"{label} {move} from {say(first['value'], 'y')} to {say(last['value'], 'y')} {span}."
+        elif peak not in (start, end):
+            summary = f"{label} peaks at {say(high['value'], 'y')} when {_label(x)} is {say(peak, 'x')}."
+        else:
+            summary = f"{label} bottoms out at {say(low['value'], 'y')} when {_label(x)} is {say(trough, 'x')}."
         if len(cases) > 1 and len(hypotheses[view.case]) == 1:
             key = next(iter(hypotheses[view.case]))
             ordered = sorted(cases, key=lambda k: hypotheses[k][key])
@@ -141,16 +172,25 @@ def _figure(receipt, view, scene):
             a, b = (cases[k]["ranges"][y]["max"]["controls"][x] for k in (first, last))
             if a != b:
                 ends = [first, last]
-                summary = (f"As {_label(key)} rises from {hypotheses[first][key]:g} to "
-                           f"{hypotheses[last][key]:g} {plan['inputs'][key]}, the {_label(y)} peak "
-                           f"moves from {a:.5g} to {b:.5g} {xunit}.")
+                levels = [hypotheses[k][key] for k in ordered]
+                summary = (f"As {_label(key)} rises from {say(levels[0], key, levels)} to "
+                           f"{say(levels[-1], key, levels)}, the {_label(y)} peak "
+                           f"moves from {say(a, 'x')} to {say(b, 'x')}.")
+        if present and len(cases) > 1:
+            final = rows[-1]
+            spread = sorted(cases, key=lambda k: final["predictions"][k][y])
+            lo, hi = (say(final["predictions"][k][y], "y") for k in (spread[0], spread[-1]))
+            count = presentation.count(len(cases))
+            at = f" At {say(final['controls'][x], 'x')}"
+            summary += (f"{at}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
+                        f"{at}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
     if result.get("targets"):
-        prefix = f"At {view.case}, " if len(cases) > 1 else ""
+        prefix = f"{'For' if present else 'At'} {names[view.case]}, " if len(cases) > 1 else ""
         summary += f" {prefix}{surface['hits']:,} of {surface['count']:,} settings meet the targets."
     design = result.get("design", {})
     if design.get("next_test"):
         test = design["tests"][design["next_test"]]
-        setting = ", ".join(f"{_label(k)} {v:g} {plan['inputs'].get(k, '')}" for k, v in test["controls"].items())
+        setting = ", ".join(f"{_label(k)} {say(v, k, [v])}" for k, v in test["controls"].items())
         summary += f" Next measurement · {_label(test['readout'])}" + (f" at {setting}." if setting else ".")
     if scene.frame:
         a, b, c, d = scene.frame
@@ -172,17 +212,18 @@ def _figure(receipt, view, scene):
             if not connected or len(rows) <= 24:
                 marks.append(Mark(kind="points", at="series", case=case, pen=pen, points=[["x", "y"]]))
             if case in ends and connected and cases[case]["ranges"][y]["max"]["index"] < len(rows):
-                marks.append(Mark(kind="label", at="high", case=case, text=case, points=[["x", "y"]]))
+                marks.append(Mark(kind="label", at="high", case=case, text=names[case], points=[["x", "y"]]))
         for side, value in (plan["manifest"]["targets"].get(y) or {}).items():
             if value is not None:
+                limit = say(value, "y") if present else f"{value:g} {unit}"
                 marks += [Mark(kind="path", dashed=True, points=[["min", value], ["max", value]]),
-                          Mark(kind="label", points=[["max", value]], text=f"{side} {value:g} {unit}")]
+                          Mark(kind="label", points=[["max", value]], text=f"{side} {limit}")]
         verdict = result.get("targets", {}).get("cases", {}).get(view.case, {})
         if verdict.get("display") == y and verdict["witness"]["index"] < len(rows):
             marks.append(Mark(kind="witness", at=verdict["witness"]["index"], points=[["x", "y"]]))
         marks += [Mark(kind="path", pen=6, points=[["x", "min"], ["x", "y"]]),
                   Mark(kind="points", pen=6, points=[["x", "y"]]),
-                  Mark(kind="label", points=[["x", "y"]], text="{y} " + unit)]
+                  Mark(kind="label", points=[["x", "y"]], text="{y} " + (shown["y"]["unit"] if present else unit))]
     total = 0
     for mark in marks:
         if mark.case is not None and mark.case not in cases:
@@ -198,8 +239,54 @@ def _figure(receipt, view, scene):
         total += len(mark.points) * (len(rows) if mark.at == "series" else 1)
     if total > 200_000:
         raise ValueError("Reduce the number of drawing points or retained rows")
-    return dict(x=x, y=y, note=scene.note or summary, marks=[mark.model_dump() for mark in marks],
-                frame=scene.frame, axes=scene.axes)
+    figure = dict(x=x, y=y, note=scene.note or summary, marks=[mark.model_dump() for mark in marks],
+                  frame=scene.frame, axes=scene.axes)
+    return figure | dict(display=shown, cases=names) if present else figure
+
+
+def _previews(turn, prefer):
+    """One line and the curves of each experiment, for the notebook of how a turn formed."""
+    previews = {}
+    for i, check in enumerate(turn["checks"]):
+        receipt = check["response"].get("result") or {}
+        if receipt.get("version") != RECEIPT or not receipt["result"]["rows"]:
+            continue
+        display = next(iter(receipt["plan"]["manifest"]["displays"]), None)
+        case = next(iter(receipt["result"]["surfaces"]), None)
+        if display is None or case is None:
+            continue
+        try:
+            figure = _figure(receipt, View(case=case, display=display), Scene(), prefer, present=True)
+        except ValueError:
+            continue
+        previews[str(i)] = dict(case=case, x=figure["x"], y=figure["y"], note=figure["note"])
+    return previews
+
+
+def _rerun(turn, i, fixed, case=None, index=0, prefer=None):
+    """What the engine says with other givens. The saved turn, its receipts and its answer stay as they are."""
+    element = turn["answer"]["elements"][i]
+    if element["kind"] != "plot":
+        raise ValueError("Only a plotted experiment can be rerun")
+    check = turn["checks"][element["check"]]
+    request = reruns.request(check["request"], fixed)
+    started = perf_counter()
+    response = agent.run(request)
+    ms = round((perf_counter() - started) * 1000, 1)
+    if not response.get("ok"):
+        raise ValueError(reruns.refusal(response.get("message"), check["response"]["result"], prefer))
+    receipt = response["result"]
+    surfaces, rows = receipt["result"]["surfaces"], receipt["result"]["rows"]
+    case = case if case in surfaces else next(iter(surfaces))
+    view = View(case=case, display=element["display"], index=min(index, max(0, len(rows) - 1)))
+    return dict(fixed=fixed, case=case, figure=_figure(receipt, view, Scene(), prefer, present=True),
+                receipt=receipt, ms=ms)
+
+
+def _prefer(book):
+    turns = book.get("turns") or []
+    return presentation.preference(" ".join([book.get("title") or "", (book.get("design") or {}).get("rubric") or "",
+                                             *(t.get("input") or "" for t in turns)]))
 
 
 class Conflict(Exception):
@@ -306,15 +393,113 @@ def _sections(turn, review, has_files):
         yield dict(kind="review", title="Your input")
 
 
+# A thumbnail keeps the shape of a curve, so a few dozen points and cases are enough.
+_THUMB_POINTS, _THUMB_CASES = 40, 8
+
+
+def _lead(answer):
+    return next((i for i, e in enumerate((answer or {}).get("elements", [])) if e["kind"] != "text"), None)
+
+
+def _thumb(turn, prefer):
+    """What a board card draws for a turn: the curves of its lead plot, the links of a map, or the kind of figure."""
+    i = _lead(turn["answer"])
+    if i is None:
+        return None
+    element = turn["answer"]["elements"][i]
+    found = {k: element[k] for k in ("kind", "form", "basis") if k in element}
+    if element["kind"] == "map":
+        return found | dict(nodes=[[j for j in n["related"] if j < 24] for n in element["nodes"][:24]])
+    if element["kind"] != "plot":
+        return found
+    check = turn["checks"][element["check"]]
+    receipt = check["response"]["result"]
+    rows, cases, y = receipt["result"]["rows"], list(receipt["result"]["surfaces"]), element["display"]
+    if not rows or y not in receipt["plan"]["displays"]:
+        return found | dict(error=True)
+    controls = list(receipt["plan"]["manifest"]["controls"])
+    x = controls[0] if len(controls) == 1 else None
+    step = -(-len(rows) // _THUMB_POINTS)
+    picked = [*range(0, len(rows), step), *([len(rows) - 1] if (len(rows) - 1) % step else [])]
+    # Many futures read as a fan: the lead case and an even spread of the rest keep its edges.
+    shown = cases
+    if len(cases) > _THUMB_CASES:
+        rest = sorted(cases[1:], key=lambda k: rows[-1]["predictions"][k][y])
+        shown = [cases[0], *dict.fromkeys(rest[round(j * (len(rest) - 1) / (_THUMB_CASES - 2))]
+                                          for j in range(_THUMB_CASES - 1))]
+    series = [[[float(f"{rows[n]['controls'][x] if x else n:.5g}"), float(f"{rows[n]['predictions'][k][y]:.5g}")]
+               for n in picked] for k in shown]
+    return found | dict(series=series, cases=len(cases),
+                        givens=bool(reruns.givens(check["request"], receipt, prefer)))
+
+
+def _summary(book, updated):
+    """One inquiry as the board draws it. Turns never change once answered, so this is kept until the next save."""
+    kept, prefer = [k["turn"] for k in book.get("kept", [])], _prefer(book)
+    return dict(id=book["id"], title=book["title"], origin=book.get("origin"), phase=book["phase"], updated=updated,
+                turns=[dict(at=t["at"], input=t["input"], selected=t["selected"], kept=kept.count(n),
+                            answer=t["answer"] and {k: t["answer"].get(k) for k in ("title", "insight", "question", "choices")},
+                            lead=_thumb(t, prefer) if t["answer"] else None)
+                       for n, t in enumerate(book["turns"])])
+
+
+_BOARDS, _BOARD_LOCK = WeakKeyDictionary(), Lock()
+
+
+def board_view(desk):
+    """Every saved inquiry, newest first, with its turns, their choices and a thumbnail of each lead figure."""
+    with _BOARD_LOCK:
+        cache = _BOARDS.setdefault(desk, {})
+        inquiries = []
+        for key, updated, book in desk.saved(cache):
+            if book is not None:
+                cache[key, updated] = _summary(book, updated)
+            inquiries.append(cache[key, updated])
+        for stale in cache.keys() - {(i["id"], i["updated"]) for i in inquiries}:
+            del cache[stale]
+    # The open inquiry's phase is live; a saved one may still say it is thinking after its process stopped.
+    return dict(inquiries=inquiries, open=desk.book["id"], phase=desk.book["phase"])
+
+
+def board_turn(desk, query):
+    """The lead figure of one saved turn, drawn as the canvas draws it, for the board's side panel."""
+    asked = {k: v[0] for k, v in parse_qs(query).items()}
+    if not asked.get("turn", "").isdigit():
+        raise ValueError("Unknown turn")
+    book, n = desk.saved_book(asked.get("thread", "")), int(asked["turn"])
+    if book is None or n >= len(book["turns"]) or not book["turns"][n]["answer"]:
+        raise ValueError("Unknown turn")
+    turn = book["turns"][n]
+    i = _lead(turn["answer"])
+    if i is None:
+        return dict(element=None)
+    element = turn["answer"]["elements"][i]
+    found = dict(element=element, index=i, replayed=bool(turn.get("replayed")))
+    if element["kind"] == "plot":
+        receipt = turn["checks"][element["check"]]["response"]["result"]
+        case = asked.get("case", next(iter(receipt["result"]["surfaces"])))
+        index = int(asked["index"]) if asked.get("index", "").isdigit() else 0
+        try:
+            figure = _figure(receipt, View(case=case, display=element["display"], index=index), Scene(),
+                             _prefer(book), present=True)
+            found |= dict(drawing=dict(case=case, index=index, figure=figure), receipt=receipt)
+        except ValueError as error:
+            found |= dict(drawing=dict(error=str(error)[:800]))
+    return found
+
+
 def inquiry_view(state):
     """Derive the sections, plots and older files without modifying saved turns."""
     turns, layout = state["thread"]["turns"], state["layout"]
     artifacts = {str(i): files for i, t in enumerate(turns)
                  if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
-    drawings, sections = {}, []
+    drawings, sections, previews, givens = {}, [], {}, {}
+    book = state["thread"]
+    prefer = _prefer(book)
     if turns and layout["page"] == "current":
         active = layout["focus"] if layout["focus"] is not None else len(turns) - 1
         turn = turns[active]
+        previews = _previews(turn, prefer)
         if turn["answer"]:
             review = layout["focus"] is not None or state["thread"]["phase"] == "finished"
             sections = list(_sections(turn, review, turn["answer"].get("files") or str(active) in artifacts))
@@ -328,11 +513,21 @@ def inquiry_view(state):
             index = selected.get("index", 0)
             view = View(case=case, display=element["display"], index=index)
             try:
-                drawings[str(i)] = dict(case=case, index=index, figure=_figure(receipt, view, Scene()))
+                drawings[str(i)] = dict(case=case, index=index,
+                                        figure=_figure(receipt, view, Scene(), prefer, present=True))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
-    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections,
-                        execution=[turn_record(t) for t in turns])
+                continue
+            if found := reruns.givens(turn["checks"][element["check"]]["request"], receipt, prefer):
+                givens[str(i)] = found
+            # A rerun the reader left on this figure. The engine answers again; nothing is saved.
+            if fixed := selected.get("fixed"):
+                try:
+                    drawings[str(i)]["rerun"] = _rerun(turn, i, fixed, case, index, prefer)
+                except ValueError as error:
+                    drawings[str(i)]["rerun"] = dict(fixed=fixed, error=str(error)[:800])
+    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections, previews=previews,
+                        givens=givens, execution=[turn_record(t) for t in turns])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -399,6 +594,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == INQUIRY + "/repository":
             return self.send(self.workspace.inquiry.repository())
         path, _, query = self.path.partition("?")
+        if path == BOARD:
+            return self.send(board_view(self.workspace.inquiry))
+        if path == BOARD + "/turn":
+            try:
+                return self.send(board_turn(self.workspace.inquiry, query))
+            except ValueError as error:
+                return self.send({"error": str(error)[:800]}, 400)
         if path == INQUIRY + "/file":
             from .portable import pack
 
@@ -431,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
                                   visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
                                   sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))
         if self.path == API + "/catalog":
-            lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
+            lenses = {k: dict(name=v["name"], number=v["number"], standing=standing(k)["lines"], template=template(k))
                       for k, v in FAMILIES.items()}
             return self.send(dict(version=__version__, lenses=lenses, experiments=experiments(),
                                   solvers={k: kind for k, (_, kind) in BACKENDS.items()}))
@@ -450,7 +652,7 @@ class Handler(BaseHTTPRequestHandler):
         settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
         repos = self.path == REPOSITORIES and getattr(self.workspace, "repositories", None)
         sharing = self.path == SHARES and hasattr(self.workspace, "shares")
-        if not settings and not repos and not sharing and self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
+        if not settings and not repos and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
@@ -491,6 +693,8 @@ class Handler(BaseHTTPRequestHandler):
                 state = inquiry_view(desk.import_file(request, revision))
             elif self.path in FILE_ACTIONS:
                 return self.send(verify(request, replay=self.path.endswith("/replay")))
+            elif self.path == RERUN:
+                return self.send(self._rerun(request))
             elif self.path == INQUIRY:
                 state = inquiry_view(self.workspace.inquiry.update(request))
             else:
@@ -505,6 +709,27 @@ class Handler(BaseHTTPRequestHandler):
             message = "Check your settings and connection, then try again." if settings else str(error)[:800]
             return self.send({"error": message}, 400)
         self.send(state, revision=state["revision"])
+
+    def _rerun(self, request):
+        """Rerun one figure of a saved turn while the reader adjusts its givens. Nothing changes state."""
+        if not isinstance(request, dict) or request.keys() - {"thread", "turn", "element", "fixed", "case", "index"}:
+            raise ValueError("Expected thread, turn, element and fixed givens")
+        book = self.workspace.inquiry.state()["thread"]
+        if request.get("thread") != book["id"]:
+            raise Conflict("The inquiry changed. Rerun from the current canvas.")
+        turn, element, index = (request.get(k, 0) for k in ("turn", "element", "index"))
+        if not all(type(n) is int and n >= 0 for n in (turn, element, index)) or turn >= len(book["turns"]):
+            raise ValueError("Unknown turn")
+        answer = book["turns"][turn]["answer"]
+        if not answer or element >= len(answer["elements"]):
+            raise ValueError("Unknown figure")
+        case, fixed = request.get("case"), request.get("fixed")
+        if not isinstance(fixed, dict) or (case is not None and not isinstance(case, str)):
+            raise ValueError("Expected fixed givens")
+        try:
+            return dict(ok=True) | _rerun(book["turns"][turn], element, fixed, case, index, _prefer(book))
+        except ValueError as error:
+            return dict(ok=False, fixed=fixed, message=str(error)[:800])
 
     def log_message(self, *args):
         pass
@@ -524,7 +749,8 @@ class Server(ThreadingHTTPServer):
 def serve(port, document=None, *, database=":memory:", responder=None, no_sync=False, repository=None):
     server = Server(("127.0.0.1", port), Handler)
     try:
-        server.inquiry = Inquiry(database, responder)
+        # Local databases can be shared, so leave other processes' attempts open.
+        server.inquiry = Inquiry(database, responder, monitored=responder is codex_turn, recover=False)
         if isinstance(document, dict) and ("thread" in document or "turns" in document):
             server.inquiry.import_file(document, server.inquiry.revision)
             document = None

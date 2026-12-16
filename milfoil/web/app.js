@@ -99,6 +99,7 @@ function library() {
     const button=add(parent,"button");
     add(button,"small",lens.number);
     add(button,"span",lens.name);
+    button.title=lens.standing.join(" ");
     button.onclick=()=>load({lens:id});
   }
 }

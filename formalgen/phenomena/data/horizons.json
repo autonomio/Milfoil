@@ -1,0 +1,31 @@
+{
+ "source": "https://doi.org/10.1037/a0038199",
+ "locator": "The Horizon Task of Wilson et al. 2014 in 21 groups of people, from open trial files (one printed in Harms et al. 2024, Table 1). Share of first free choices that went to the option shown once and not three times, with one and with six free choices left. Conditions without treatment where a study had several",
+ "licence": "CC0, CC BY 4.0, MIT, or public without a stated licence. Averages are kept",
+ "retrieved": "2026-12-15",
+ "raw_sha256": "9eacd5c9a3ecc6db4b254413fe2715c0abff7949d03146b60b76d825293684b4",
+ "columns": ["sample", "place", "people", "one_left", "six_left"],
+ "rows": [
+  ["wilson2014","https://huggingface.co/datasets/marcelbinz/wilson2014humans/resolve/main/exp1/train-00000-of-00001.parquet",31,0.47177,0.57863],
+  ["feng2021","https://huggingface.co/datasets/marcelbinz/feng2021dynamics/resolve/main/exp1/train-00000-of-00001.parquet",29,0.52716,0.60172],
+  ["sadeghiyeh2020","https://huggingface.co/datasets/marcelbinz/sadeghiyeh2020temporal/resolve/main/exp1/train-00000-of-00001.parquet",91,0.51641,0.54913],
+  ["somerville2017","https://huggingface.co/datasets/marcelbinz/somerville2017charting/resolve/main/exp1/train-00000-of-00001.parquet",92,0.56739,0.58315],
+  ["waltz2020","https://huggingface.co/datasets/marcelbinz/waltz2020differential/resolve/main/exp1/train-00000-of-00001.parquet",33,0.39812,0.53636],
+  ["zaller2021","https://osf.io/download/7tzeb/",99,0.46566,0.5904],
+  ["witte2025","https://osf.io/download/raszt/",236,0.52034,0.51081],
+  ["zajkowski2017","https://dataverse.harvard.edu/api/access/datafile/3012333",29,0.47759,0.54138],
+  ["toghi2024","https://raw.githubusercontent.com/ArminTi/A-causal-role-of-rDLPFC-in-random-exploration/main/TMSanalysis_192_data.csv",25,0.45524,0.56444],
+  ["battery","https://osf.io/download/w7t2z/",236,0.37974,0.53797],
+  ["lifespan","https://osf.io/download/w8j7t/",113,0.38038,0.47512],
+  ["wang2026","https://ndownloader.figshare.com/files/62106243",82,0.45454,0.55127],
+  ["warren2017","https://zenodo.org/records/4976752",26,0.46751,0.63463],
+  ["goldman2025-HC","https://doi.org/10.5281/zenodo.15374835",58,0.51983,0.56293],
+  ["goldman2025-MUD","https://doi.org/10.5281/zenodo.15374835",56,0.47768,0.49375],
+  ["xu2023-1","https://osf.io/download/c3mwb/",78,0.50028,0.53455],
+  ["xu2023-2","https://osf.io/download/wz4mp/",84,0.46815,0.50089],
+  ["stress","https://osf.io/download/x8mw3/",39,0.6391,0.68077],
+  ["dyads-discovery","https://osf.io/download/zm3hg/",9,0.53472,0.62778],
+  ["dyads-replication","https://osf.io/download/zm3hg/",17,0.50294,0.55515],
+  ["harms2024-adults","https://pmc.ncbi.nlm.nih.gov/articles/PMC11275514/",59,0.51,0.56]
+ ]
+}

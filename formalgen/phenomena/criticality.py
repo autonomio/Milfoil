@@ -1,44 +1,145 @@
 """Collective criticality."""
 
-from math import exp, log, log1p, tanh
+from itertools import product
+from math import asinh, cos, exp, expm1, fsum, log, log1p, pi, sinh, sqrt, tanh
 
-from . import compare
+from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
+
+CRITICAL = asinh(1) / 2  # Coupling at which an infinite square lattice orders, log(1 + sqrt(2)) / 2.
 
 
 SPEC = {
+    "basis": "theorem",
     "title": "Collective criticality",
-    "native": "An infinite one-dimensional zero-field Ising chain has a diverging correlation length "
-              "only at zero temperature.",
-    "relation": "For K = J/(kBT), correlation at separation r is tanh(K)^r and ξ = −1/log(tanh K).",
-    "inputs": {"coupling": "K dimensionless positive reduced coupling", "separation": "integer lattice spacings"},
-    "outputs": {"correlation": "dimensionless", "length": "lattice spacings"},
-    "domain": "0 < K ≤ 15 and integer 0 ≤ separation ≤ 1000000. Nearest-neighbor ferromagnet in "
-              "equilibrium. No finite-temperature singularity.",
-    "example": {"coupling": 1, "separation": 3},
+    "native": "Binary spins on an endless strip, each pulled toward its neighbors, with no outside field. A chain has a "
+              "diverging correlation length only at zero temperature. The wider the strip, the closer it comes to the sharp "
+              "transition of a plane at K = log(1 + √2)/2.",
+    "relation": "For K = J/(kBT), a chain has correlation tanh(K)^r at separation r and ξ = −1/log(tanh K). A strip L spins around "
+                "has 1/ξ = ½ Σ (γ₂ᵣ₊₁ − γ₂ᵣ) over r < L, with cosh γᵣ = cosh 2K coth 2K − cos(πr/L) and γ₀ = 2K + log tanh K. "
+                "An infinite plane orders to (1 − sinh(2K)⁻⁴)^⅛ above the transition.",
+    "inputs": {"coupling": "K dimensionless positive reduced coupling", "separation": "integer lattice spacings",
+               "width": "integer spins around the strip, 1 for a chain"},
+    "outputs": {"correlation": "dimensionless, exact for a chain and the long-distance decay on a strip",
+                "length": "lattice spacings", "order": "share of spins that line up in an infinite plane at this coupling"},
+    "domain": "0 < K ≤ 15, integer 0 ≤ separation ≤ 1000000 and integer 1 ≤ width ≤ 512. Nearest-neighbor ferromagnet in "
+              "equilibrium. A chain has no finite-temperature singularity. Strips with correlations beyond a million spacings "
+              "are out of numerical range.",
+    "example": {"coupling": 0.44, "separation": 3, "width": 8},
     "transfers": [{
         "target": "Binary persistence",
         "mapping": "For a stationary symmetric two-state chain, use stay probability (1 + tanh K)/2.",
         "limit": "The equality concerns two-point correlations. A time series does not by itself "
                  "establish collective criticality.",
+    }, {
+        "target": "Layered magnets",
+        "mapping": "Order is the magnetization left as the material warms toward its critical temperature.",
+        "limit": "Spins that point along one line. Spins free to turn in a plane lose their order more steeply.",
     }],
     "sources": [
+        "https://doi.org/10.1103/PhysRev.65.117",
+        "https://doi.org/10.1103/PhysRev.85.808",
         "https://assets.press.princeton.edu/chapters/s5_9634.pdf#page=17",
         "https://ocw.mit.edu/courses/8-334-statistical-mechanics-ii-statistical-physics-of-fields-spring-2014/pages/syllabus/",
     ],
 }
 
 
-def predict(coupling, separation):
-    if not 0 < coupling <= 15 or not 0 <= separation <= 1_000_000 or int(separation) != separation:
-        raise ValueError(SPEC["domain"])
+def _log_tanh(coupling):
     # Preserve the small negative logarithm at strong coupling.
-    log_corr = (log(tanh(coupling)) if coupling < 1
-                else log1p(-2 / (exp(2 * coupling) + 1)))
-    return dict(correlation=exp(separation * log_corr), length=-1 / log_corr)
+    return log(tanh(coupling)) if coupling < 1 else log1p(-2 / (exp(2 * coupling) + 1))
+
+
+@finite_inputs(SPEC)
+def predict(coupling, separation, width=1):
+    if (not 0 < coupling <= 15 or not 0 <= separation <= 1_000_000 or int(separation) != separation
+            or not 1 <= width <= 512 or int(width) != width):
+        raise ValueError(SPEC["domain"])
+    log_corr, double = _log_tanh(coupling), 2 * coupling
+    if width > 1:
+        # cosh γ − 1 = 2 sinh²(γ/2) keeps digits where γ is small.
+        base = (sinh(double) - 1) ** 2 / sinh(double)
+        levels = [double + log_corr] + [2 * asinh(sqrt((base + 1 - cos(pi * r / width)) / 2)) for r in range(1, 2 * width)]
+        log_corr = -fsum(level if r % 2 else -level for r, level in enumerate(levels)) / 2
+        if log_corr > -1e-6:
+            raise ValueError(SPEC["domain"])
+    order = (-expm1(-4 * log(sinh(double)))) ** .125 if coupling > CRITICAL else 0
+    return dict(correlation=exp(separation * log_corr), length=-1 / log_corr, order=order)
+
+
+def sample(r):
+    return dict(coupling=r.uniform(.05, .6), separation=r.randint(0, 8), width=r.choice([1, 1, 2, 3, 5, 8]))
+
+
+def own_test():
+    def spread(coupling, width):
+        """Correlation length in strip widths."""
+        return predict(coupling, 0, width)["length"] / width
+
+    at, warm = ([spread(k, width) for width in (32, 64)] for k in (CRITICAL, .35))
+    near = [spread(CRITICAL - 2 / width, width) for width in (256, 512)]
+    return [
+        shows("At the transition the correlation length grows with the strip", abs(at[1] / at[0] - 1), "<", .001),
+        shows("Away from it a wider strip adds nothing", abs(warm[0] / (2 * warm[1]) - 1), "<", .001),
+        shows("Closer to the transition in step with width, strips look the same", abs(near[1] / near[0] - 1), "<", .01),
+        shows("A plane has no order just below the transition", predict(CRITICAL - .001, 0)["order"], "=", 0),
+        shows("And is mostly ordered just above", predict(CRITICAL + .001, 0)["order"], ">", .4),
+    ]
+
+
+def invariants():
+    def reversed_spins(x):
+        """Average of the end spins' product in an open chain, weighing every state and reading all its spins reversed."""
+        total = agreement = 0
+        for spins in product((-1, 1), repeat=x["separation"] + 1):
+            weight = exp(x["coupling"] * sum(a * b for a, b in zip(spins, spins[1:])))
+            total, agreement = total + weight, agreement + weight * -spins[0] * -spins[-1]
+        return predict(x["coupling"], x["separation"])["correlation"], agreement / total
+
+    def chained(x):
+        one, rest, both = (predict(**x | dict(separation=r))["correlation"] for r in (3, x["separation"], x["separation"] + 3))
+        return both, one * rest
+
+    def dual(x):
+        # Weak coupling K* with sinh 2K · sinh 2K* = 1.
+        other = asinh(1 / sinh(2 * x["coupling"])) / 2
+        here, there = (1 / predict(**x | dict(coupling=k))["length"] for k in (x["coupling"], other))
+        return there - here, 2 * x["coupling"] + _log_tanh(x["coupling"])
+
+    return [holds("Global spin reversal preserves pair products", sample, reversed_spins),
+            holds("Correlation over two stretches is the product of both", sample, chained),
+            holds("Strong and weak coupling mirror each other (Kramers and Wannier)", sample, dual)]
+
+
+def evidence():
+    """How steeply layered magnets lose their order at the critical temperature. Nothing is fitted."""
+    near, far = (log(predict(CRITICAL * (1 + x), 0)["order"]) for x in (1e-9, 1e-6))
+    exponent, data = (far - near) / log(1e3), table("criticality")
+    errors = {row["magnet"]: [abs(exponent - row["exponent"]), abs(.5 - row["exponent"])] for row in data["rows"]}
+    return [versus(errors, rival="spins that feel only the average of all others, exponent one half", unit="layered magnets",
+                   error="off the measured exponent", source=data["source"], locator=data["locator"],
+                   scope="The exponent with which order vanishes, one eighth for this lens. About half of these magnets lie near "
+                         "0.23, the value for spins free to turn in a plane, which this lens leaves out.")]
+
+
+def _strip(coupling, width):
+    """Correlation length from the two largest eigenvalues of the full transfer matrix."""
+    import numpy as np
+
+    states = np.array(list(product((-1, 1), repeat=width)))
+    around = (states * np.roll(states, 1, axis=1)).sum(1)
+    matrix = np.exp(coupling * (states @ states.T + (around[:, None] + around) / 2))
+    values = np.sort(np.linalg.eigvalsh(matrix))
+    return 1 / log(values[-1] / values[-2])
 
 
 def checks():
     return [
+        *(compare(f"Strip {width} spins around at K = {k}", predict(k, 1, width)["length"], _strip(k, width), atol=1e-8,
+                  method=f"eigenvalues of the {2 ** width} by {2 ** width} transfer matrix")
+          for k, width in ((.3, 3), (.5, 4), (.44, 6))),
+        compare("Length at the transition in widths", predict(CRITICAL, 0, 512)["length"] / 512, 4 / pi, atol=1e-4,
+                method="conformal invariance with correlations falling as distance to the power −1/4"),
         compare("Unit self-correlation", predict(1, 0)["correlation"], 1,
                 method="each spin squared equals one"),
         compare("Length at tanh K = 1/2", predict(log(3) / 2, 1)["length"], 1 / log(2),

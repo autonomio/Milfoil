@@ -7,6 +7,7 @@ from math import exp, expm1
 from statistics import mean
 
 from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
 from ..equation_catalog import check_equation, lookup
 from ..unit_catalog import check_dimensions
 
@@ -16,6 +17,7 @@ SLAB = "srsd-feynman/feynman-ii.2.42"
 STUDY = "https://doi.org/10.6028/NIST.TN.2059"
 SPEC = {
     "title": "Heat transfer",
+    "basis": "law",
     "native": "Heat flows out of a uniform body into a fixed bath. Positive heater power enters the body.",
     "relation": "C dx/dt = P - G x, x = T - T_bath. With P = 0 and G > 0 the excess decays exponentially.",
     "inputs": {"initial_K": "K", "bath_K": "K", "G": "W/K", "C": "J/K", "power_W": "W", "time_s": "s"},
@@ -47,6 +49,63 @@ def predict(initial_K, bath_K, G, C, power_W, time_s):
     # Retain small fluxes even when the final temperature rounds to the bath value.
     outflow = G * ((initial_K - bath_K) * decay) + power_W * gain
     return {"temperature_K": temperature, "outflow_W": outflow}
+
+
+def sample(r):
+    return dict(initial_K=r.uniform(250, 400), bath_K=r.uniform(250, 350), G=r.choice([0, r.uniform(.1, 10)]),
+                C=r.uniform(10, 50), power_W=r.uniform(0, 100), time_s=r.uniform(0, 15))
+
+
+def own_test():
+    body = dict(initial_K=320, bath_K=300, G=2, power_W=0)
+    left = predict(**body, C=20, time_s=10)["temperature_K"]
+    return [
+        shows("Twice the capacity takes twice the time", predict(**body, C=40, time_s=20)["temperature_K"], "=", left),
+        shows("Twice the capacity is still warmer at the old time", predict(**body, C=40, time_s=10)["temperature_K"], ">", left),
+        shows("Without a conductor nothing relaxes", predict(**body | dict(G=0), C=20, time_s=10)["temperature_K"], "=", 320),
+    ]
+
+
+def invariants():
+    from numpy.polynomial.legendre import leggauss
+
+    nodes, weights = leggauss(24)
+
+    def energy(x):
+        out = sum(w * predict(**x | dict(time_s=x["time_s"] * (1 + n) / 2))["outflow_W"] for n, w in zip(nodes, weights))
+        stored = x["C"] * (predict(**x)["temperature_K"] - x["initial_K"])
+        return stored, x["power_W"] * x["time_s"] - out * x["time_s"] / 2
+
+    def warmer(x):
+        shift = predict(**x | dict(initial_K=x["initial_K"] + 25, bath_K=x["bath_K"] + 25))
+        return shift["outflow_W"], predict(**x)["outflow_W"]
+
+    return [holds("Stored energy changes by net heat input", sample, energy, rtol=1e-8),
+            holds("Only temperature differences drive the flow", sample, warmer)]
+
+
+def evidence():
+    """Gas burned by whole countries follows the temperature drop. One year calibrates, the next is forecast."""
+    data, years = table("heat"), {}
+    for row in data["rows"]:
+        years.setdefault(row["country"], {})[row["year"]] = row["gas_TJ_per_day"], row["degrees_below_18C"]
+    errors = {}
+    for country, seen in years.items():
+        off = []
+        for year in sorted(seen.keys() & {y + 1 for y in seen}):
+            (gas, cold), (actual, now) = seen[year - 1], seen[year]
+            g, c = mean(gas), mean(cold)
+            spread = sum((b - c) ** 2 for b in cold)
+            G = max(0, sum((a - g) * (b - c) for a, b in zip(gas, cold)) / spread) if spread else 0
+            rest = g - G * c
+            lens = [rest + predict(291.15, 291.15 - d, G, 1, 0, 0)["outflow_W"] for d in now]
+            off.append([100 * mean(abs(p - a) for p, a in zip(guess, actual)) / mean(actual) for guess in (lens, gas)])
+        if len(off) >= 3:
+            errors[country] = [mean(e) for e in zip(*off)]
+    return [versus(errors, rival="the same month a year earlier", unit="countries", error="% of gas use off",
+                   source=data["source"], locator=data["locator"],
+                   scope="Monthly gas use from outdoor temperature alone, a steady loss through the same walls. "
+                         "Other gas uses are one constant per year.")]
 
 
 def conductance(power, drop):

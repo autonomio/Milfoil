@@ -1,0 +1,57 @@
+/* Rerun: the givens under a computed figure, and what the engine says when they change. */
+.givens { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin:8px 0 0; font-size:16px; color:var(--muted) }
+.given-part { display:inline-flex; align-items:baseline; gap:6px; white-space:nowrap }
+.given-sep { color:var(--edge) }
+.givens .given {
+  min-height:0; min-width:0; margin:0; padding:1px 3px; border:0; border-bottom:1px dashed var(--blue); border-radius:3px;
+  background:none; color:var(--ink); font:inherit; font-variant-numeric:tabular-nums; cursor:ew-resize; touch-action:none;
+  transition:background .15s, border-color .15s
+}
+.givens .given:enabled:hover, .givens .given.scrubbing { background:color-mix(in srgb,var(--blue) 16%,transparent); color:var(--ink) }
+.givens .given.moved { border-bottom:1.5px solid var(--pink) }
+.given-input {
+  min-width:3ch; padding:0 4px; border:1px solid var(--blue); border-radius:4px; background:var(--panel); color:var(--ink);
+  font:inherit; font-variant-numeric:tabular-nums
+}
+.rerun-bar {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; margin:10px 0 0; padding:4px 4px 4px 10px;
+  border-radius:9px; background:color-mix(in srgb,var(--blue) 9%,var(--paper)); font-size:15px
+}
+.rerun-status { display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; min-width:0 }
+.rerun-label { display:inline-flex; align-items:center; gap:7px; color:var(--blue) }
+.rerun-label .icon { width:16px; height:16px }
+.rerun-what { color:var(--ink) }
+.rerun-time { color:var(--muted); font-variant-numeric:tabular-nums }
+.rerun-error { color:var(--pink) }
+.rerun-tools { margin-left:auto; display:flex; align-items:center; gap:2px }
+.rerun-tools button { min-height:30px; margin:0; padding:0 9px; gap:6px; font-size:15px; color:var(--muted) }
+.rerun-tools button .icon { width:15px; height:15px }
+.rerun-tools .ask { color:var(--ink) }
+.rerun-tools .ask .icon { color:var(--pink) }
+.rerun-tools .keep.on { color:var(--ink) }
+.rerun-tools .keep.on .icon { color:var(--pink); stroke-width:2 }
+.rerun-tools .keep:disabled { opacity:.5 }
+/* Reruns kept on the turn, under the givens they change. */
+.kept { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:8px 0 0; font-size:15px; color:var(--muted) }
+.kept-lead { margin-right:2px }
+.kept .kept-chip {
+  min-height:28px; min-width:0; margin:0; padding:0 11px; border:1px solid var(--edge); border-radius:14px;
+  background:none; color:var(--ink); font:inherit; font-variant-numeric:tabular-nums; transition:background .15s, border-color .15s
+}
+.kept .kept-chip:hover { border-color:var(--blue) }
+.kept .kept-chip[aria-pressed=true] { border-color:var(--pink); background:color-mix(in srgb,var(--pink) 12%,transparent) }
+.kept-count { display:flex; align-items:center; gap:8px }
+.kept-count svg { width:15px; height:15px; color:var(--pink) }
+.mf-figure:has(.givens) .mf-stamp { margin-top:8px }
+.story-section .mf-figure:has(.givens) .mf-chart { height:clamp(180px,45cqh,470px) }
+.written-note { margin:14px 0 0; max-width:46ch; padding-left:10px; border-left:2px solid var(--pink); font-size:15px; line-height:1.4; color:var(--muted) }
+.story-copy :is(h1,h2,.insight) { transition:opacity .35s }
+.story-copy.rerun-active :is(h1,h2,.insight) { opacity:.5 }
+@media (prefers-reduced-motion:no-preference) {
+  .rerun-bar.fresh, .kept-chip.fresh { animation:rerun-in .3s ease-out }
+}
+@keyframes rerun-in { from { opacity:0; transform:translateY(-3px) } }
+@media (max-width:720px) {
+  .givens { font-size:15px }
+  .rerun-tools { margin-left:0 }
+}

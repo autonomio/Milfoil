@@ -1,0 +1,134 @@
+"""Complements and substitutes."""
+
+from math import exp, expm1, log, log1p
+
+from . import compare, finite_inputs
+from .evidence import held_back, holds, shows, table, versus
+
+
+SPEC = {
+    "basis": "model",
+    "title": "Complements and substitutes",
+    "native": "Two ingredients make one product. They may replace each other, or each may be worth more the more there is of the other.",
+    "relation": "Y = (wA^r + (1−w)B^r)^(1/r). At r = 1 they replace each other at a fixed rate. At r = 0 it is A^w B^(1−w). Far below 0 the "
+                "scarcer one sets the output. One more of each together adds (1−r)Y_A Y_B/Y beyond one more of either alone.",
+    "inputs": {
+        "amount_a": "ingredient units",
+        "amount_b": "ingredient units",
+        "weight_a": "weight of A, between 0 and 1",
+        "substitution": "r, at most 1. The elasticity of substitution is 1/(1−r)",
+    },
+    "outputs": {"output": "product units", "worth_a": "product per further unit of A", "worth_b": "product per further unit of B",
+                "boost": "rise in the worth of A for each further unit of B"},
+    "domain": "Positive finite amounts, weight strictly between 0 and 1, substitution in [−100,1]. Twice of both makes twice the product.",
+    "example": {"amount_a": 4, "amount_b": 1, "weight_a": 0.5, "substitution": 0},
+    "transfers": [{
+        "target": "Staff and software",
+        "mapping": "A is hours of work, B licences. Find r from what each brings alone and together.",
+        "limit": "One fixed r over the whole range. Learning, fixed costs and limits of scale are excluded.",
+    }, {
+        "target": "Two nutrients and the growth of a meadow",
+        "mapping": "A and B are the nitrogen and phosphorus the plants can reach. A trial adds neither, one, the other and both.",
+        "limit": "Says nothing about a third shortage, such as water, which can hold growth back whatever is added.",
+    }],
+    "sources": [
+        "https://doi.org/10.2307/1927286",
+        "https://en.wikipedia.org/wiki/Constant_elasticity_of_substitution",
+        "https://doi.org/10.1111/j.1461-0248.2011.01651.x",
+    ],
+}
+
+
+@finite_inputs(SPEC)
+def predict(amount_a, amount_b, weight_a, substitution):
+    if min(amount_a, amount_b) <= 0 or not 0 < weight_a < 1 or not -100 <= substitution <= 1:
+        raise ValueError(SPEC["domain"])
+    r, w = substitution, weight_a
+    apart = log(amount_a) - log(amount_b)
+    if abs(r * apart) > 600 or max(abs(log(amount_a)), abs(log(amount_b))) > 200:
+        raise ValueError(SPEC["domain"])
+    # In logarithms, so that r = 0 is the limit of its neighbours and not a division by zero.
+    above = log1p(w * expm1(r * apart)) / r if r else w * apart
+    output = amount_b * exp(above)
+    worth_a, worth_b = w * exp((1 - r) * (above - apart)), (1 - w) * exp((1 - r) * above)
+    return dict(output=output, worth_a=worth_a, worth_b=worth_b, boost=(1 - r) * worth_a * worth_b / output)
+
+
+def sample(r):
+    return dict(amount_a=r.uniform(.2, 10), amount_b=r.uniform(.2, 10), weight_a=r.uniform(.1, .9), substitution=r.choice([0, 1, r.uniform(-3, 1)]))
+
+
+def own_test():
+    def more(r):
+        base, a, b, both = (predict(x, y, .5, r)["output"] for x, y in ((1, 1), (2, 1), (1, 2), (2, 2)))
+        return (a - base) + (b - base), both - base
+    (replaced, together), (apart, paired) = more(1), more(-2)
+    return [
+        shows("Substitutes bring together what they bring apart", together, "=", replaced),
+        shows("Complements bring more together", paired, ">", apart),
+        shows("Nearly fixed proportions leave more of one almost useless", predict(8, 1, .5, -20)["worth_a"], "<", 1e-9),
+    ]
+
+
+def invariants():
+    def twice(x):
+        return 2 * predict(**x)["output"], predict(**x | dict(amount_a=2 * x["amount_a"], amount_b=2 * x["amount_b"]))["output"]
+
+    def paid_out(x):
+        y = predict(**x)
+        return y["worth_a"] * x["amount_a"] + y["worth_b"] * x["amount_b"], y["output"]
+
+    def renamed(x):
+        y = predict(x["amount_b"], x["amount_a"], 1 - x["weight_a"], x["substitution"])
+        return predict(**x)["worth_a"], y["worth_b"]
+
+    def slope(x):
+        h = 1e-5 * x["amount_b"]
+        up, down = (predict(**x | dict(amount_b=x["amount_b"] + d))["worth_a"] for d in (h, -h))
+        return predict(**x)["boost"], (up - down) / (2 * h)
+
+    return [holds("Twice of both makes twice the product", sample, twice),
+            holds("Each unit paid its worth uses up the product", sample, paid_out),
+            holds("Exchanging the names of the ingredients changes nothing", sample, renamed),
+            holds("The boost is how fast the worth of one rises with the other", sample, slope, rtol=1e-6)]
+
+
+def _reach(gain, r):
+    """How many times as much of one nutrient there must be if adding it multiplies growth by `gain`, with equal weights."""
+    if not r:
+        return gain ** 2
+    inside = 2 * gain ** r - 1
+    # With complements no amount of one explains a gain this large. Take a great deal of it.
+    return min(1e6, max(1e-6, inside ** (1 / r))) if inside > 0 else (1e6 if gain > 1 else 1e-6)
+
+
+def _both(row, r):
+    a, b = (_reach(row[k] / row["neither"], r) for k in ("nitrogen", "phosphorus"))
+    return row["neither"] * predict(a, b, .5, r)["output"]
+
+
+def evidence():
+    """Meadows given neither nutrient, one, the other or both. Sites not held back choose r from −1, −0.5, 0 and 0.5."""
+    data = table("grasslands")
+
+    def off(row, guess):
+        return 100 * abs(guess / row["both"] - 1)
+
+    def open_error(r):
+        return sum(off(row, _both(row, r)) for row in data["rows"] if not held_back(row["site"]))
+    r = min((-1, -.5, 0, .5), key=open_error)
+    return [versus({row["site"]: (off(row, _both(row, r)), off(row, row["nitrogen"] + row["phosphorus"] - row["neither"])) for row in data["rows"]},
+                   rival="gains that simply add up", unit="grasslands", error="% off the growth with both",
+                   source=data["source"], locator=data["locator"],
+                   scope=f"Growth with nitrogen and phosphorus together from growth with each alone, with r = {r:g} chosen on the sites not held back.")]
+
+
+def checks():
+    return [
+        compare("A square root of each", predict(4, 1, .5, 0)["output"], 2, method="the root of four times one"),
+        compare("Plain substitutes", predict(4, 2, .25, 1)["output"], 2.5, method="a quarter of four and three quarters of two"),
+        compare("Harmonic mean", predict(1, 3, .5, -1)["output"], 1.5, method="two over one plus a third"),
+        compare("Worth of A", predict(4, 1, .5, 0)["worth_a"], .25, method="slope of the square root at four"),
+        compare("Worth of B", predict(1, 3, .5, -1)["worth_b"], .125, method="half of (1.5/3) squared"),
+        compare("Boost", predict(1, 1, .5, -1)["boost"], .5, method="twice a half times a half"),
+    ]

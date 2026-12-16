@@ -1,28 +1,37 @@
 """Aggregation and fragmentation."""
 
-from math import comb
+from math import comb, exp, fsum, lgamma, log
 
 from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
 
 
 SPEC = {
+    "basis": "model",
     "title": "Aggregation and fragmentation",
-    "native": "Single units join in pairs and pairs split. Compute the instantaneous rates of both counts.",
-    "relation": "Join rate = k n(n−1)/2. Split rate = b d. Each net pair formed removes two singles.",
+    "native": "Single units join each other or a group, and members leave groups. Compute the instantaneous rates and the "
+              "counts by size that settle.",
+    "relation": "Pairs form at k n(n−1)/2 and split at b d. A single joins a group at k/2 per group, and each member leaves "
+                "at b/2. Settled counts of size m then follow λᵐ/m! with λ = k × singles / b.",
     "inputs": {
         "singles": "count",
         "pairs": "count",
         "join": "1/s per unordered pair of singles",
         "split": "1/s per existing pair",
+        "largest": "units in the largest group allowed",
     },
     "outputs": {
         "singles_rate": "expected singles per second signed",
         "pairs_rate": "expected pairs per second signed",
+        "triples_rate": "expected triples per second",
         "units": "conserved building blocks",
+        "settled_singles": "expected count once joining and leaving balance",
+        "settled_pairs": "expected count once joining and leaving balance",
+        "settled_groups": "expected count of all sizes, singles included",
     },
-    "domain": "Integer counts between 0 and 1000000, nonnegative rates. Well mixed, only singles and "
-              "pairs. Instantaneous conditional rates.",
-    "example": {"singles": 4, "pairs": 2, "join": 0.5, "split": 1},
+    "domain": "Integer counts between 0 and 1000000, nonnegative rates, largest group an integer from 2 to 100. Well "
+              "mixed. Rates are conditional on the counts, and settled counts are those of a large crowd.",
+    "example": {"singles": 4, "pairs": 2, "join": 0.5, "split": 1, "largest": 2},
     "transfers": [{
         "target": "Formation and breakup of two-person teams",
         "mapping": "Singles form teams at the given per-pair rate. Each existing team can disband.",
@@ -35,12 +44,92 @@ SPEC = {
 }
 
 
+def _sizes(x, largest):
+    """Counts of groups of 1, 2, … units per single unit, once joining and leaving balance."""
+    return [exp(m * log(x) - lgamma(m + 2)) if x else float(not m) for m in range(int(largest))]
+
+
+def _settle(units, join, split, largest):
+    """Find λ where the groups of every size hold all units, as a root in its logarithm."""
+    target = log(units * join / split)
+    low, high = target - units * join / split, target
+    for _ in range(200):
+        middle = (low + high) / 2
+        steps = [m * middle - lgamma(m + 1) for m in range(int(largest))]
+        top = max(steps)
+        low, high = (low, middle) if middle + top + log(fsum(exp(s - top) for s in steps)) > target else (middle, high)
+    return exp((low + high) / 2)
+
+
 @finite_inputs(SPEC)
-def predict(singles, pairs, join, split):
-    if min(join, split) < 0 or any(int(n) != n or not 0 <= n <= 1_000_000 for n in (singles, pairs)):
+def predict(singles, pairs, join, split, largest=2):
+    if min(join, split) < 0 or any(int(n) != n or not 0 <= n <= 1_000_000 for n in (singles, pairs)) or not (
+            2 <= largest <= 100 and int(largest) == largest):
         raise ValueError(SPEC["domain"])
     net = join * comb(int(singles), 2) - split * pairs
-    return dict(singles_rate=-2 * net, pairs_rate=net, units=singles + 2 * pairs)
+    grown = join / 2 * singles * pairs if largest > 2 else 0
+    units = singles + 2 * pairs
+    if not units * join or not split:
+        # Nothing joins, nothing leaves, or both. Only the last keeps the counts as they are.
+        alone, twos, groups = ((singles, pairs, singles + pairs) if not join and not split else
+                               (units, 0, units) if split or not units else (0, units / 2 * (largest == 2), units / largest))
+    else:
+        x = _settle(units, join, split, largest)
+        alone = x * split / join
+        sizes = _sizes(x, largest)
+        twos, groups = alone * sizes[1], alone * fsum(sizes)
+    return dict(singles_rate=-2 * net - grown, pairs_rate=net - grown, triples_rate=grown, units=units,
+                settled_singles=alone, settled_pairs=twos, settled_groups=groups)
+
+
+def sample(r):
+    return dict(singles=r.randint(0, 60), pairs=r.randint(0, 40), join=r.uniform(.01, 2), split=r.uniform(.05, 5),
+                largest=r.choice([2, r.randint(3, 40)]))
+
+
+def own_test():
+    calm, busy = (predict(4, 2, .5, split, largest=20) for split in (1, 3))
+    return [
+        shows("The units stay the same", calm["units"], "=", busy["units"]),
+        shows("Faster breakup leaves more of them alone", busy["settled_singles"], ">", calm["settled_singles"]),
+        shows("And in more, smaller groups", busy["settled_groups"], ">", calm["settled_groups"]),
+    ]
+
+
+def invariants():
+    def units(x):
+        y = predict(**x)
+        return y["singles_rate"] + 2 * y["pairs_rate"] + 3 * y["triples_rate"], 0
+
+    def steady(x):
+        y = predict(**x)
+        return x["join"] * y["settled_singles"] ** 2 / 2, x["split"] * y["settled_pairs"]
+
+    return [holds("Units in singles, pairs and triples fixed", sample, units),
+            holds("Once settled, as many pairs form as split", sample, steady)]
+
+
+def evidence():
+    """Households by size. The average size sets λ, and the share of every size is forecast."""
+    errors, data = {}, table("aggregation")
+    for row in data["rows"]:
+        low, high = 1e-9, 50.
+        for _ in range(80):
+            x = (low + high) / 2
+            sizes = _sizes(x, 100)
+            average = sum(m * c for m, c in enumerate(sizes, 1)) / sum(sizes)
+            low, high = (low, x) if average > row["average"] else (x, high)
+        more = 1 - 1 / row["average"]
+        seen = [s / sum(row["shares"]) for s in row["shares"]]
+        errors[row["country"]] = []
+        for counts in (sizes, [more ** m for m in range(400)]):
+            share = [c / sum(counts) for c in counts]
+            guess = share[:5] + [sum(share[5:])]
+            errors[row["country"]].append(50 * sum(abs(g - s) for g, s in zip(guess, seen)))
+    return [versus(errors, rival="the same chance of one more member at every size", unit="countries",
+                   error="% of households put in the wrong size", source=data["source"], locator=data["locator"],
+                   scope="Households of 1 to 6 or more people from their average size. This tests the spread of sizes, not "
+                         "that people joined and left in this way.")]
 
 
 def checks():
@@ -51,4 +140,10 @@ def checks():
                 method="one pair splits per second in expectation"),
         compare("Balanced team flows", predict(4, 3, 0.5, 1)["pairs_rate"], 0,
                 method="three expected formations and three expected breakups per second"),
+        compare("Members of all groups", predict(4, 3, 1, 1)["units"], 10, method="four singles and three pairs"),
+        compare("Settled pairs only", predict(12, 0, 1, 1)["settled_singles"], 3,
+                method="three singles and nine paired units balance, 3²/2 = 4.5"),
+        compare("Groups once settled", predict(12, 0, 1, 1)["settled_groups"], 7.5, method="three singles and four and a half pairs"),
+        compare("Settled groups of any size", predict(10, 0, 0.1, 1, largest=100)["settled_singles"], 5.671432904097838,
+                method="ten times the omega constant, the root of x eˣ = 1"),
     ]

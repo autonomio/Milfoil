@@ -9,7 +9,7 @@ const capitals = {
   Y:"002340 2326", Z:"00400646", 0:"103041453616050110 0541", 1:"122026 1636",
   2:"01103041420646", 3:"004023334445361605", 4:"3036 300444", 5:"4000033344453606",
   6:"4030100105163645443303", 7:"004016", 8:"130201103041423313041636454433",
-  9:"430301103041453606", "/":"0640", "-":"0343", ".":"2526", "·":"2323", " ":""
+  9:"430301103041453606", "/":"0640", "-":"0343", ".":"2526", "·":"2323", "°":"1020211110", " ":""
 };
 const ns = "http://www.w3.org/2000/svg";
 export function svg(type, attrs = {}, parent, text) {
@@ -36,12 +36,34 @@ function letters(parent, text, x, y, end = false) {
   svg("path",{d, transform:"translate("+(x-(end?chars.length*10:0))+" "+(y-10)+") scale(1.66667)",
     "stroke-width":.6},parent);
 }
+// Pen lettering that scales with CSS height, for stamps and small labels.
+export function lettering(parent, text, cls = "") {
+  const node = svg("svg",{viewBox:"0 0 "+(text.length*10+2)+" 14",class:cls,"aria-hidden":true},parent);
+  letters(node,text,1,12);
+  return node;
+}
 export function caption(parent, text) {
   const node = svg("svg",{width:text.length*10,height:14,"aria-label":text,role:"img"});
   letters(node,text,1,12);
   parent.replaceChildren(node);
 }
 export const number = n => Number(n.toPrecision(5)).toString();
+// A display axis converts engine units for reading only: 294.15 K is shown as 21.0 °C.
+export const toShown = (v, a) => a ? v*a.scale + a.offset : v;
+export function shown(v, a, unit = true) {
+  if (!a) return number(v);
+  v = toShown(v, a);
+  if (a.duration && unit) {
+    const [whole, small] = a.unit === "h" ? ["h","min"] : ["min","s"];
+    const total = Math.round(Math.abs(v)*60), major = Math.floor(total/60), minor = total % 60;
+    return (v < 0 ? "−" : "") + (major && minor ? major+" "+whole+" "+minor+" "+small :
+      minor ? minor+" "+small : major+" "+whole);
+  }
+  let text = v.toFixed(a.digits);
+  if (!/[1-9]/.test(text)) text = text.replace("-","");
+  text = text.replace("-","−");
+  return unit && a.unit ? text+" "+a.unit : text;
+}
 export const name = key => key.replace(/_(m_s|s|kg|m|K|N|W|rad|Hz)$/,"").replaceAll("_"," ");
 export const axis = (row, x) => x === null ? row.index+1 : row.controls[x];
 
@@ -62,6 +84,7 @@ function range(values) {
 export function draw(plot, state) {
   const {receipt:{plan,result}, figure, view} = state;
   const {rows, surfaces} = result, {x,y,marks} = figure;
+  const sx = figure.display?.x, sy = figure.display?.y;
   const w = plot.clientWidth, h = plot.clientHeight;
   const small = w < 520;
   const left = figure.axes ? (small ? 39 : 65) : 10, right=w-(small?14:32);
@@ -94,15 +117,18 @@ export function draw(plot, state) {
     }
     const path = (d,pen) => svg("path",{d,class:pen},plot);
     path("M"+left+" "+top+"V"+bottom+"H"+right,"p2");
-    letters(plot,name(y)+" / "+plan.displays[y],left,14);
-    letters(plot,x===null?"ROW":name(x)+" / "+(plan.inputs[x]||"1"),right,h-3,true);
-    for(const v of ticks(ymin,ymax,Math.max(2,Math.floor((bottom-top)/46)))) {
-      path("M"+left+" "+Y(v)+"h-6","p1");
-      svg("text",{x:left-11,y:Y(v)+5,"text-anchor":"end",class:"muted"},plot,number(v));
+    letters(plot,name(y)+" / "+(sy?.unit ?? plan.displays[y]),left,14);
+    letters(plot,x===null?"ROW":name(x)+" / "+(sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,true);
+    // Ticks fall on round values of the shown unit, then map back to engine units.
+    const back = (v,a) => a ? (v-a.offset)/a.scale : v;
+    const tick = v => number(v).replace("-","−");
+    for(const v of ticks(toShown(ymin,sy),toShown(ymax,sy),Math.max(2,Math.floor((bottom-top)/46)))) {
+      path("M"+left+" "+Y(back(v,sy))+"h-6","p1");
+      svg("text",{x:left-11,y:Y(back(v,sy))+5,"text-anchor":"end",class:"muted"},plot,tick(v));
     }
-    for(const v of ticks(xmin,xmax,Math.max(2,Math.floor((right-left)/75)))) {
-      path("M"+X(v)+" "+bottom+"v6","p1");
-      svg("text",{x:X(v),y:bottom+22,"text-anchor":"middle",class:"muted"},plot,number(v));
+    for(const v of ticks(toShown(xmin,sx),toShown(xmax,sx),Math.max(2,Math.floor((right-left)/75)))) {
+      path("M"+X(back(v,sx))+" "+bottom+"v6","p1");
+      svg("text",{x:X(back(v,sx)),y:bottom+22,"text-anchor":"middle",class:"muted"},plot,tick(v));
     }
     path("M"+left+" "+(bottom+30)+"v4H"+right+"v-4","p5");
   }
@@ -115,7 +141,8 @@ export function draw(plot, state) {
     const source = mark.at==="series" ? rows : [rows[i]].filter(Boolean);
     const attrs = {class:"p"+mark.pen};
     if(mark.case!==null) attrs["data-case"]=mark.case;
-    if (mark.dashed) attrs["stroke-dasharray"]="6 5";
+    // A figure on the page may ask for its own pattern, such as the dotted trace of a saved curve.
+    if (mark.dashed) attrs["stroke-dasharray"]=typeof mark.dashed==="string"?mark.dashed:"6 5";
     let d = "";
     for(const row of source) {
       const values = {x:axis(row,x),y:row.predictions[key][y]};
@@ -125,7 +152,7 @@ export function draw(plot, state) {
         if(mark.kind==="points") {
           svg("circle",{...attrs,cx:px,cy:py,r:mark.at==="cursor"?5:3.3,fill:"var(--paper)"},parent);
         } else if (mark.kind==="label") {
-          const label=mark.text.replaceAll("{x}",number(values.x)).replaceAll("{y}",number(values.y));
+          const label=mark.text.replaceAll("{x}",shown(values.x,sx,false)).replaceAll("{y}",shown(values.y,sy,false));
           const end=px>w*.72;
           svg("text",{x:px+(end?-10:10),y:py-10,"text-anchor":end?"end":"start"},parent,label);
         } else if (mark.kind==="witness") {

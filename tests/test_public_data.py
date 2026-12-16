@@ -3,7 +3,6 @@
 from contextlib import closing
 from copy import deepcopy
 import json
-from pathlib import Path
 import socket
 import unittest
 from unittest.mock import MagicMock, patch
@@ -11,7 +10,7 @@ from unittest.mock import MagicMock, patch
 from milfoil.inquiry import Inquiry, codex_turn, parse_reply
 from milfoil.portable import pack, replay, unpack
 from milfoil.public_data import _public_socket, fetch
-from test_inquiry import DESIGN, answer, checks, send, wait_for_answer
+from test_inquiry import DESIGN, automatic, checks, codex_calls, fake_codex, send, wait_for_answer
 
 
 URL = "https://data.example/levels.csv"
@@ -76,43 +75,32 @@ class PublicDataTests(unittest.TestCase):
     @patch("aiohttp.ClientSession.get")
     def test_read_retry_calculate_and_replay_offline(self, get):
         get.return_value = response(b"initial\n", b"11\n")
+        batch = checks()
+        check, = batch["checks"]
+        request = json.loads(check["request_json"])
+        request["document"]["fixed"]["initial"] = 11  # The value the agent reads from the source.
+        request["document"]["claims"] = []
+        batch["limits"] = [dict(item="interval", reason="The original bound uses different inputs.")]
+        check["request_json"] = json.dumps(request)
+        home = fake_codex(self, dict(reply=READ), dict(exit=1), dict(reply=batch),
+                          dict(reply=automatic(discussion=False)))
         desk = Inquiry(responder=codex_turn)
         self.enterContext(closing(desk.db))
-        prompts = []
-
-        def cli(command, prompt, *args, **kwargs):
-            self.assertIn('web_search="live"', command)
-            self.assertIn("shell_tool", command)
-            self.assertIn("mcp_servers={}", command)
-            self.assertIn("fetch", json.loads(Path(command[command.index("--output-schema") + 1])
-                                              .read_text())["required"])
-            context = json.loads(prompt.splitlines()[-1])
-            prompts.append(context)
-            if not context["sources"]:
-                reply = READ
-            elif len(prompts) == 2:
-                return 1
-            elif not context["checks"]:
-                reply = checks()
-                check, = reply["checks"]
-                request = json.loads(check["request_json"])
-                request["document"]["fixed"]["initial"] = int(context["sources"][0]["text"].splitlines()[1])
-                request["document"]["claims"] = []
-                reply["limits"] = [dict(item="interval", reason="The original bound uses different inputs.")]
-                check["request_json"] = json.dumps(request)
-            else:
-                reply = answer(discussion=False)
-                reply["answer"]["derivations"] = []
-                reply["answer"]["choices"] = ["Raise inflow", "Lower outflow", "Extend run", "Drain tank"]
-            Path(command[command.index("--output-last-message") + 1]).write_text(json.dumps(reply))
-            return 0
-
-        with patch("milfoil.inquiry.run_codex", side_effect=cli):
-            send(desk, "turn", text="Check reservoir capacity", design=DESIGN)
-            self.assertEqual(wait_for_answer(desk)["phase"], "interrupted")
-            send(desk, "retry")
-            book = wait_for_answer(desk)
+        send(desk, "turn", text="Check reservoir capacity", design=DESIGN)
+        self.assertEqual(wait_for_answer(desk)["phase"], "interrupted")
+        send(desk, "retry")
+        book = wait_for_answer(desk)
         self.assertEqual(book["phase"], "ready", book["error"])
+        calls = codex_calls(home)
+        for call in calls:
+            self.assertIn('web_search="live"', call["args"])
+            self.assertIn("shell_tool", call["args"])
+            self.assertIn("mcp_servers={}", call["args"])
+            self.assertIn("fetch", call["schema"]["required"])
+        prompts = [json.loads(call["prompt"].splitlines()[-1]) for call in calls]
+        self.assertEqual([(bool(p["sources"]), bool(p["checks"])) for p in prompts],
+                         [(False, False), (True, False), (True, False), (True, True)])
+        self.assertEqual(prompts[2]["sources"][0]["text"].splitlines()[1], "11")
         thread = unpack(pack(book, desk.layout))[0]
         turn, = thread["turns"]
         self.assertEqual(turn["sources"], prompts[-1]["sources"])

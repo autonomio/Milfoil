@@ -8,7 +8,8 @@ class LearningTests(unittest.TestCase):
         for outcome in (0, 1):
             for rate, expected in ((0, 0.25), (0.5, 0.125 + outcome / 2), (1, outcome)):
                 result = predict("learning", dict(prior=0.25, rate=rate, outcome=outcome))
-                self.assertEqual(result, dict(prediction_error=outcome - 0.25, next_expectation=expected))
+                self.assertEqual(result, dict(prediction_error=outcome - 0.25, next_expectation=expected,
+                                              expected_all=expected))
 
     def test_invalid_trial(self):
         for change in (dict(rate=-1), dict(rate=1.1), dict(prior=-0.1), dict(prior=2),

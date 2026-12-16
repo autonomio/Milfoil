@@ -4,6 +4,11 @@ import {mountSettings} from "./settings.js";
 import {caption, svg} from "./plot.js";
 import {field} from "./field.js";
 import {figure, disposeFigures} from "./figures.js";
+import {notebook, history} from "./notebook.js";
+import {rerun} from "./rerun.js";
+import {futures} from "./futures.js";
+import {stage} from "./explore.js";
+import {board} from "./board.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -12,6 +17,7 @@ const icons = {
   canvas:"M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M7 12l5-5 5 5-5 5z",
   path:"M7 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9",
   journal:"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  board:"M2 8h2M8 8h4M16 8h6M8 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 10v2a5 5 0 0 0 5 5h3M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17h4",
   plus:"M12 4v16M4 12h16", close:"M6 6l12 12M6 18 18 6", check:"M4 12l5 5L20 6",
   up:"M12 20V4m-7 7 7-7 7 7", arrow:"M4 12h16m-7-7 7 7-7 7",
   sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.2 2.2m11.6 11.6L20 20M4 20l2.2-2.2M17.8 6.2 20 4",
@@ -21,12 +27,14 @@ const icons = {
   fork:"M6 4v13m0-4c0-6 12 0 12-7M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M14 7l4-4 4 4",
   repo:"M5 18V6a3 3 0 0 1 3-3h11v18H8a3 3 0 0 1 0-6h11M10 3v6l2-1 2 1V3",
   download:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
-  retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6",
+  retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6", rerun:"M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5", back:"M20 12H4m7-7-7 7 7 7",
+  keep:"M6 3h12v18l-6-4.5L6 21z",
   lens:"M17 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0M19 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0",
   solver:"M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
   rubric:"M3 6l1.5 1.5L8 4m3 2h10M3 12l1.5 1.5L8 10m3 2h10M3 18l1.5 1.5L8 16m3 2h10",
   write:"M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z",
-  down:"M6 9l6 6 6-6"
+  down:"M6 9l6 6 6-6",
+  formed:"M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"
 };
 function icon(key) {
   const shape = svg("svg", {viewBox:"0 0 24 24", width:19, height:19, "aria-hidden":true, class:"icon"});
@@ -39,6 +47,32 @@ function add(parent, tag, cls="", text="") {
   node.textContent=text;
   parent.append(node);
   return node;
+}
+// The composer, Setup and the docs call the rubric Conditions.
+const setupName=key=>key==="rubric"?"Conditions":key[0].toUpperCase()+key.slice(1);
+// Everyday questions that each exercise a different lens, as on autonom.io/milfoil.
+const starters=[
+  "Our café gets about 40 customers an hour at lunch and one barista takes 80 seconds per order. Would a second barista or a faster machine cut the wait more?",
+  "When my partner is in a bad mood, does it pull mine down, and does mine lift theirs?",
+  "If each person with a cold passes it to more than one other on average, why do some outbreaks die out on their own?",
+  "My test came back positive for something rare. Should I worry, and does retesting the same sample help?",
+  "When should I push the swing so my kid goes highest for the least effort?",
+  "Nine of us are choosing where to go for the team lunch. How should we vote?",
+  "Why do car wheels in videos sometimes seem to spin backwards?",
+  "Why won’t a file that’s already zipped get any smaller when I zip it again?"
+].map(q=>[Math.random(),q]).sort((a,b)=>a[0]-b[0]).slice(0,3).map(([,q])=>q);
+function starts(show) {
+  const box=$("starts");
+  box.hidden=!show;
+  if (!show || box.childElementCount) return;
+  add(box,"p","","Or begin with");
+  for (const question of starters) button(box,question,()=>{
+    const input=$("input");
+    input.value=question;
+    resizeInput();
+    input.focus({preventScroll:true});
+    input.setSelectionRange(question.length,question.length);
+  });
 }
 function button(parent, text, run, cls="") {
   const b=add(parent,"button",cls,text);
@@ -56,7 +90,7 @@ const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
 const draftKey=book=>book.turns.length ? book.id : "untitled";
-let state, catalog, design, choice=null, writing=false, reading=false;
+let state, catalog, design, choice=null, writing=false, reading=false, boardView=null, arrival=null;
 
 function notice(message) {
   $("notice").textContent=message;
@@ -129,6 +163,7 @@ async function read() {
         if (writing || state.revision!==before) return;
         if (next.revision===before && next.progress) {
           showProgress(next.progress);
+          updateFormed(next.progress);
           return;
         }
       }
@@ -144,8 +179,11 @@ async function read() {
   } catch (error) { notice(error.message+" · Retrying"); }
   finally { reading=false; }
 }
-async function send(action, data={}) {
-  if (writing || !state || (action==="turn" || action==="retry") && !canAnswer()) return;
+// Actions a reader cannot repeat, such as keeping a rerun, wait for the one in flight instead of being dropped.
+const queued=[];
+async function send(action, data={}, {wait=false}={}) {
+  if (writing && wait) return new Promise(done => queued.push(() => send(action,data,{wait}).then(done)));
+  if (writing || !state || (action==="turn" || action==="retry" || action==="fork" && data.choice!=null) && !canAnswer()) return;
   writing=true;
   notice("");
   try {
@@ -160,7 +198,10 @@ async function send(action, data={}) {
     }
     render(result);
   } catch (error) { notice(error.message); }
-  finally { writing=false; }
+  finally {
+    writing=false;
+    queued.shift()?.();
+  }
 }
 const view=layout => send("view",{layout});
 const show=focus => view({page:"current",focus});
@@ -178,6 +219,7 @@ $("path").onclick=()=>{
   view({page:"path",focus:state.layout.focus??forkStart(origin,turns.length)});
 };
 $("journal").onclick=()=>view({page:"journal"});
+$("board").onclick=()=>view({page:"board"});
 $("new").onclick=()=>send("new");
 $("theme").onclick=toggleTheme;
 $("status").onclick=()=>view({status:!state.layout.status});
@@ -186,8 +228,6 @@ $("setup").onclick=()=>view({right:!state.layout.right,left:false});
 $("close-left").onclick=()=>view({left:false});
 $("close-right").onclick=()=>view({right:false});
 $("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
-$("retry").onclick=()=>send("retry");
-$("cancel-turn").onclick=()=>send("cancel");
 $("retry-sync").onclick=()=>send("sync");
 const lensTip=add(document.body,"div","lens-tip");
 lensTip.role="tooltip";
@@ -198,13 +238,14 @@ function hideLensTip() {
   lensTarget=null;
   lensTip.hidden=true;
 }
-function showLensTip(item,detail) {
+function showLensTip(item,lines) {
   hideLensTip();
   lensTarget=item;
   lensTimer=setTimeout(()=>{
     const row=item.getBoundingClientRect();
     if (!row.height) return;
-    lensTip.textContent=detail;
+    lensTip.replaceChildren();
+    for (const line of lines) add(lensTip,"p","",line);
     lensTip.hidden=false;
     const {width,height}=lensTip.getBoundingClientRect();
     const beside=row.left>width+20;
@@ -392,8 +433,9 @@ function options() {
   const names=Object.keys(catalog[section]).sort((a,b)=>a.localeCompare(b));
   for (const id of names) {
     const name=section==="lenses"?catalog.lenses[id].name:solverNames[id]||id;
-    const detail=section==="lenses"?catalog.lenses[id].question:catalog.guide[id];
-    if (!(id+" "+name+" "+detail).toLowerCase().includes(query)) continue;
+    const {question,standing}=section==="lenses"?catalog.lenses[id]:{};
+    const detail=question||catalog.guide[id];
+    if (!(id+" "+name+" "+detail+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
     const item=add(list,"label","item");
     const box=add(item,"input");
     box.type="checkbox";
@@ -404,9 +446,13 @@ function options() {
       countSetup();
     };
     const copy=add(item,"div","",name);
-    if (section==="lenses") {
-      box.setAttribute("aria-description",detail);
-      item.onpointerenter=()=>showLensTip(item,detail);
+    if (standing) {
+      const lines=[question,...standing.lines];
+      const grade=add(item,"small","",standing.grade);
+      // Most lenses hold up, so a check mark leaves the exceptions readable.
+      if (standing.grade==="holds up") grade.replaceChildren(icon("check"));
+      box.setAttribute("aria-description",lines.join(" "));
+      item.onpointerenter=()=>showLensTip(item,lines);
       item.onpointerleave=box.onblur=ev=>{
         if (lensTarget===item && ev.pointerType!=="touch") hideLensTip();
       };
@@ -417,7 +463,7 @@ function options() {
       item.onpointercancel=hideLensTip;
       // Tab may scroll the row into view before the next frame.
       box.onfocus=()=>requestAnimationFrame(()=>{
-        if (box.matches(":focus-visible")) showLensTip(item,detail);
+        if (box.matches(":focus-visible")) showLensTip(item,lines);
       });
     } else add(copy,"p","",detail);
   }
@@ -426,7 +472,7 @@ function options() {
 function countSetup() {
   for (const b of document.querySelectorAll("[data-section]")) {
     const key=b.dataset.section, value=design[key];
-    b.textContent=(key==="rubric"?"Conditions":key[0].toUpperCase()+key.slice(1))+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
+    b.textContent=setupName(key)+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
   }
 }
 $("filter").oninput=options;
@@ -440,6 +486,9 @@ $("clear").onclick=()=>{
 $("save").onclick=()=>send("configure",{design,layout:{right:false}});
 
 let reader, replyMode="", decisionKey;
+// The notebook of how a turn formed: shown while a turn runs, kept until its answer is
+// opened, and reopened for any turn from How this formed.
+let formedFor=null, formed=null, formedKey="", formedSteps=[], shownForming=false;
 function revealReply(mode) {
   replyMode=mode;
   const open=mode==="manual" || mode==="end";
@@ -506,11 +555,21 @@ function decision(answer) {
   input.placeholder=answer?"Reply or take this in a different direction…":"Ask a question…";
   for(const b of document.querySelectorAll("[data-setup]")) {
     const k=b.dataset.setup, value=state.thread.design[k];
-    b.replaceChildren(icon(b.dataset.icon),k[0].toUpperCase()+k.slice(1));
+    b.replaceChildren(icon(b.dataset.icon),setupName(k));
     if (value.length) add(b,"span","count",k==="rubric"?"✓":value.length);
     else b.append(icon("down"));
   }
   resizeInput();
+}
+// A rerun the reader wants to discuss goes into the reply, ready to edit or send.
+function draftAbout(text) {
+  const input=$("input");
+  const draft=input.value.trim()?input.value.trimEnd()+"\n\n"+text:text;
+  if (draft.length>input.maxLength) return notice("Shorten your reply before adding this rerun.");
+  input.value=draft;
+  revealReply("manual");
+  input.focus({preventScroll:true});
+  input.setSelectionRange(draft.length,draft.length);
 }
 function approach(parent, spec) {
   if (spec.lenses.length) add(parent,"p","",spec.lenses.map(id=>catalog.lenses[id].name).join(" · "));
@@ -668,6 +727,7 @@ function canvas(parent,turn,index,anchor) {
   nav.role="navigation";
   nav.ariaLabel="Answer sections";
   const actions=add(tools,"div","story-actions");
+  button(actions,"How this formed",()=>{ formedFor=thread.id+":"+index; render(state); },"link").append(icon("formed"));
   if (past) button(actions,"Latest",()=>show(null),"link").append(icon("arrow"));
   else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
   forkButton(actions).id="fork";
@@ -677,10 +737,49 @@ function canvas(parent,turn,index,anchor) {
   function illustration(copy,frame,i,lead) {
     const item=answer.elements[i];
     const selected=layout.inspect.element===i?layout.inspect:{};
-    const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}),catalog.visuals);
-    drawing.dataset.element=i;
-    const caption=drawing.querySelector("figcaption");
-    if (!lead || item.title===answer.title) caption.classList.add("story-alt");
+    const drawn={...drawings[i]};
+    delete drawn.rerun;
+    let scene=null;
+    // A case or point chosen on an explored figure keeps its rerun and the reader's reading.
+    const inspect=value=>scene?scene.commit(value):view({inspect:{element:i,...value}});
+    const make=(extra={})=>{
+      const node=figure({...item,...drawn,...extra},turn,selected,inspect,catalog.visuals);
+      node.dataset.element=i;
+      if (!lead || item.title===answer.title) node.querySelector("figcaption").classList.add("story-alt");
+      return node;
+    };
+    const givens=state.givens?.[i];
+    const check=item.kind==="plot" && !drawn.error ? turn.checks[item.check] : null;
+    const saved=check?.response.result;
+    const several=saved && Object.keys(saved.result.surfaces).length>1;
+    if (saved && (givens || several)) {
+      const settle=explored=>({inspect:{element:i,index:drawn.index,case:drawn.case,...explored}});
+      // Keeping a rerun also keeps the view, so the figure still shows it once the shelf redraws.
+      const shelve=action=>fixed=>send(action,{kept:{turn:index,element:i,fixed},layout:settle(scene.explored())},{wait:true});
+      scene=stage(frame,make,{saved:{...(selected.fixed && {fixed:selected.fixed}),...(selected.reading && {reading:selected.reading})},
+        keep:explored=>view(settle(explored))});
+      if (givens) {
+        const note=document.createElement("p");
+        note.className="written-note";
+        note.hidden=true;
+        (copy.querySelector(".insight")??copy.firstElementChild).after(note);
+        rerun({key:thread.id+":"+index+":"+i,stage:scene,note,givens,drawing:drawings[i],saved,purpose:check.purpose,
+          kept:(thread.kept??[]).filter(k=>k.turn===index && k.element===i).map(k=>k.fixed),
+          keep:shelve("keep"),unkeep:shelve("unkeep"),
+          add,button,icon,ask:$("composer").hidden?null:draftAbout,
+          post:async asked=>{
+            const res=await request(api+"/rerun",{method:"POST",headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({thread:thread.id,turn:index,element:i,...asked})});
+            const body=await res.json();
+            return res.ok?body:{ok:false,message:body.error};
+          }});
+      }
+      if (several) futures({key:thread.id+":"+index+":"+i,stage:scene,drawing:drawings[i],saved,reading:selected.reading??null,
+        ask:$("composer").hidden?null:draftAbout,add,button,icon});
+      scene.paint();
+      return;
+    }
+    const drawing=make();
     if (!lead) {
       const note=drawing.querySelector(".mf-visual-note");
       if (note) copy.append(note);
@@ -747,6 +846,52 @@ function canvas(parent,turn,index,anchor) {
   reader=story({surface:$("surface"),page:parent,nav,sections,icon,button,add,bottom:atEnd,away:leaveEnd,anchor});
 }
 
+function formedPage(parent,turn,index) {
+  const book=state.thread, tools=$("story-tools");
+  tools.hidden=false;
+  const origin=add(tools,"div","story-origin");
+  label(origin,"Turn "+(index+1));
+  add(origin,"span","nb-clock");
+  add(tools,"div","section-nav");
+  const actions=add(tools,"div","story-actions");
+  const open=()=>{ formedFor=null; render(state); };
+  button(actions,"Open the answer",open,"link nb-open").append(icon("arrow"));
+  button(actions,"Cancel turn",()=>send("cancel"),"link nb-cancel").prepend(icon("close"));
+  formed=notebook(parent,{surface:$("surface"),add,button,icon,stages,onOpen:open,onRetry:()=>send("retry"),
+    lensName:id=>catalog.lenses[id]?.name||id, solverName:id=>solverNames[id]||id});
+  formedKey=book.id+":"+index;
+  formedSteps=[];
+  updateFormed(state.progress);
+  if (turn.answer || !state.progress) loadSteps();
+}
+// A finished turn's step times come from this desk's event log, for as long as it keeps them.
+async function loadSteps() {
+  const key=formedKey, [id,index]=key.split(":");
+  try {
+    const response=await request(api+"/events");
+    if (!response.ok) return;
+    const steps=history((await response.json()).events,id,+index);
+    if (formed && formedKey===key && steps.length) {
+      formedSteps=steps;
+      updateFormed(null);
+    }
+  } catch {}
+}
+function updateFormed(progress) {
+  if (!formed || !state) return;
+  const book=state.thread, index=state.layout.focus??book.turns.length-1, turn=book.turns[index];
+  if (!turn || formedKey!==book.id+":"+index) return;
+  if (progress?.steps) formedSteps=progress.steps;
+  formed.update({turn,phase:book.phase,error:book.error,previews:state.previews,progress,steps:formedSteps});
+  const tools=$("story-tools"), live=!turn.answer && progress;
+  tools.querySelector(".nb-clock").textContent=live?" · "+Math.floor(progress.elapsed/60)+":"+
+    String(progress.elapsed%60).padStart(2,"0"):"";
+  tools.querySelector(".nb-open").hidden=!turn.answer;
+  const cancel=tools.querySelector(".nb-cancel");
+  cancel.hidden=!live;
+  cancel.disabled=!!progress?.cancelling;
+}
+
 function forkLink(step,entry,text,focus) {
   const link=button(step,"",()=>openPath(entry,focus),"fork-link"), name=threadName(entry);
   link.append(icon("fork"));
@@ -802,9 +947,12 @@ function thread(parent) {
       const ref=turn.inspected;
       const at=ref.form ? [ref.item?.label,...Object.entries(ref.settings).map(([k,v])=>k+" "+v),
         ref.progress<100?ref.progress+"%":""].filter(Boolean).join(" · ") :
-        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+ref.value+" "+ref.unit : ref.progress+"%");
+        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+(ref.rerun ? "rerun" : ref.value+" "+ref.unit)+
+          (ref.reading ? " · your reading" : "") : ref.progress+"%");
       add(step,"div","reference",ref.title+" · "+at);
     }
+    const shelved=(book.kept??[]).filter(k=>k.turn===i).length;
+    if(shelved) add(step,"div","reference kept-count",plural(shelved,"kept rerun")).prepend(icon("keep"));
     if(turn.input) add(step,"p","input",turn.input);
     if(answer) {
       button(step,answer.title,()=>show(next?i:null),"finding").append(icon("arrow"));
@@ -836,6 +984,38 @@ function thread(parent) {
   });
 }
 
+// The board shows every saved inquiry. Its turns open, fork or go on from here.
+const boardKey=s=>JSON.stringify([s.library,s.thread.id,s.thread.phase,s.thread.turns.length,s.thread.kept?.length??0]);
+async function boardGet(path) {
+  const res=await request(api+path);
+  const body=await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+function boardPage(parent) {
+  boardView=board(parent,{
+    load:()=>boardGet("/board"),
+    loadTurn:(thread,turn,asked)=>boardGet("/board/turn?"+new URLSearchParams(
+      {thread,turn,...(asked.case!=null && {case:asked.case}),...(asked.index!=null && {index:asked.index})})),
+    catalog,add,button,icon,
+    act:{
+      busy:pending,
+      current:()=>state.thread.id,
+      async open(thread,turn,last,control) {
+        arrival=control?{thread,control}:null;
+        const layout={page:"current",focus:last?null:turn};
+        await (thread===state.thread.id?view(layout):send("open",{thread,layout}));
+        arrival=null;
+      },
+      fork:(thread,turn,choice)=>send("fork",{thread,choice,layout:{focus:turn,inspect:{}}}),
+      async carry(thread,choice) {
+        if (!canAnswer()) return;
+        if (thread!==state.thread.id) await send("open",{thread});
+        if (thread===state.thread.id) send("turn",{choice});
+      }
+    }
+  });
+}
 function journal(parent) {
   const {title,turns,id}=state.thread;
   const entries=[];
@@ -906,15 +1086,7 @@ const stages={
   provider_warning:"Provider reported an issue",cancelling:"Cancelling"
 };
 function showProgress(progress) {
-  $("running").hidden=!progress;
-  if (!progress) return;
-  const {status,elapsed,idle,cancelling}=progress;
-  const stage=cancelling?"Cancelling":stages[status]||"Working";
-  $("stage").textContent=stage;
-  $("elapsed").textContent=Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0")+
-    (idle>=15&&!cancelling?" · Last activity "+idle+"s ago":"");
-  $("cancel-turn").disabled=cancelling;
-  $("phase").textContent=stage;
+  if (progress) $("phase").textContent=progress.cancelling?"Cancelling":stages[progress.status]||"Working";
 }
 
 function render(next) {
@@ -925,11 +1097,16 @@ function render(next) {
   const fresh=changed || old.thread.turns.length!==turns.length;
   const pageChanged=fresh || old.layout.page!==l.page || old.layout.focus!==l.focus;
   const empty=!turns.length, latest=l.focus===null;
-  const current=empty||l.page==="current", path=!empty&&l.page==="path";
+  const onBoard=l.page==="board" && next.library.length>0;
+  const current=!onBoard && (empty||l.page==="current"), path=!empty&&l.page==="path";
   const index=l.focus??turns.length-1, turn=turns[index];
   const pendingTurn=!turn?.answer && !empty;
   const editable=phase==="ready"||phase==="empty";
-  const starting=current&&(empty||pendingTurn);
+  const key=book.id+":"+index;
+  if (changed || !current || formedFor!==key) formedFor=null;
+  if (current && latest && pendingTurn) formedFor=key;
+  const forming=current && formedFor===key;
+  const starting=current&&empty;
   const surface=$("surface"), page=$("page");
   document.documentElement.dataset.theme=l.theme;
   document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
@@ -941,6 +1118,8 @@ function render(next) {
     $(tab).ariaPressed=!empty&&l.page===tab;
     $(tab).disabled=empty;
   }
+  $("board").ariaPressed=onBoard;
+  $("board").disabled=!next.library.length;
   $("new").disabled=pending();
   $("library").ariaExpanded=l.left;
   $("setup").ariaExpanded=l.right;
@@ -984,43 +1163,69 @@ function render(next) {
     choice=draft?.choice??null;
   }
   $("start").hidden=!starting;
-  $("start").classList.toggle("pending",pendingTurn);
   document.querySelector("main").classList.toggle("opening",starting);
   page.hidden=starting;
-  $("composer").hidden=!current||!latest||!editable;
+  $("composer").hidden=!current||!latest||!editable||forming;
   if (!$("composer").hidden) decision(turn?.answer);
+  starts(empty && !$("composer").hidden);
   if (starting) {
-    $("prompt").textContent=empty?"What do you want to find out?":phase==="interrupted"?"This turn paused":
-      phase==="waiting"?"Waiting for your agent":phase==="checking"?"Interpreting the results…":
-      turns.length>1?"Following your lead…":"Exploring your question…";
-    $("activity").textContent=book.error||[turn?.selected,turn?.input].filter(Boolean).join(" · ");
-    $("retry").hidden=phase!=="interrupted";
-    animate($("input").value||book.title,selected.lenses.length,pending());
+    $("prompt").textContent="What do you want to find out?";
+    $("activity").textContent=book.error;
+    animate($("input").value||book.title,selected.lenses.length,false);
   }
-  const redraw=pageChanged || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
-    || !same(old.thread.design,book.design) || turn?.checks.length!==old.thread.turns[index]?.checks.length;
+  // A running notebook updates in place, so its scroll position and open details survive.
+  const keep=forming && formed && formedKey===key && !pageChanged;
+  // The board stays where the reader left it and redraws its lanes only when the library changes.
+  const stay=onBoard && boardView && old.layout.page==="board";
+  if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
+  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+    || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
+    || turn?.checks.length!==old.thread.turns[index]?.checks.length);
+  if (keep) {
+    updateFormed(next.progress);
+    // Without live progress, such as with an attached agent, the log times each step as it lands.
+    const was=old.thread.turns[index];
+    if (turn.answer && !was?.answer || !next.progress && (!!turn.formulation!==!!was?.formulation
+      || turn.checks.length!==was?.checks.length || turn.sources?.length!==was?.sources?.length)) loadSteps();
+  }
   if (redraw) {
     const top=surface.scrollTop;
-    const reset=pageChanged || old?.thread.phase!==phase;
+    const reset=pageChanged || forming!==shownForming || old?.thread.phase!==phase;
     const anchor=!reset && reader ? reader.position() : null;
     reader?.dispose();
     reader=null;
+    boardView?.dispose();
+    boardView=null;
+    formed=null;
+    formedKey="";
     $("story-tools").replaceChildren();
     $("story-tools").hidden=true;
     surface.classList.toggle("reading",current && !starting);
+    surface.classList.toggle("boarding",onBoard);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
     disposeFigures();
     page.replaceChildren();
-    page.className=current?"answer":path?"timeline":"journal";
+    page.className=forming?"notebook":current?"answer":path?"timeline":onBoard?"board-page":"journal";
     if (path) thread(page);
+    else if (onBoard) boardPage(page);
     else if (!current) journal(page);
     if (reset) surface.scrollTop=0;
-    if (!starting && current) canvas(page,turn,index,anchor);
+    if (forming) formedPage(page,turn,index);
+    else if (!starting && current) canvas(page,turn,index,anchor);
     else if (!reset) surface.scrollTop=top;
-    if (!current && pageChanged && !latest) {
+    if (!current && !onBoard && pageChanged && !latest) {
       const entry=path?page.querySelector(".rail").children[index]:page.querySelector('[data-turn="'+index+'"]');
       entry?.scrollIntoView({block:"start"});
+    }
+    // Arriving from the board at a rerun or at the futures puts the reader on its first control.
+    if (arrival && current && arrival.thread===book.id) {
+      const target=page.querySelector(arrival.control==="futures"?'[data-figure-control="future-next"]':'[data-figure-control^="given-"]');
+      arrival=null;
+      if (target) requestAnimationFrame(()=>{
+        target.scrollIntoView({block:"center"});
+        target.focus({preventScroll:true});
+      });
     }
     if (control && selected!==undefined) {
       const restore=()=>page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
@@ -1028,6 +1233,7 @@ function render(next) {
       requestAnimationFrame(()=>{if(document.activeElement===document.body) restore();});
     }
   }
+  shownForming=forming;
   if (!old || $("notice").textContent.endsWith("Retrying")) notice("");
   document.body.inert=false;
 }

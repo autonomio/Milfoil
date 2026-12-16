@@ -133,6 +133,26 @@ fn main() {{
                 self.compare(doc | dict(controls={key: dict(start=1, step=1, count=31)},
                                         fixed=args, targets={}))
 
+    def test_later_inputs_and_outputs_use_the_model_itself(self):
+        grid, links = dict(start=0, step="1/32", count=32), dict(start=0, step="1/4", count=32)
+        for name, fixed, controls, *displays in (
+                ("extremes", dict(draws=100, independent=.25), dict(tail=grid), "exceedance"),
+                ("extremes", dict(draws=100, excess_scale=2), dict(tail=grid), "worst_excess"),
+                ("extremes", dict(draws=100, excess_scale=2), dict(tail=grid), "exceedance", "worst_excess"),
+                ("extremes", dict(tail=.01, draws=100), dict(independent=grid | dict(start="1/32")), "exceedance"),
+                ("percolation", dict(length=2, paths=2, links=4), dict(p=grid), "largest"),
+                ("percolation", dict(p=.5, length=2, paths=2), dict(links=links), "largest")):
+            doc = SHUTTLE | dict(model=name, fixed=fixed, controls=controls, displays=displays, targets={}, crossing=None)
+            with patch.object(numerics, "series", None):
+                reference = run_experiment(doc)
+            with patch.object(numerics, "series", self.series):
+                actual = run_experiment(doc)
+            self.assertEqual(canonical(actual["result"]), canonical(reference["result"]))
+            self.assertNotIn("batches", actual["plan"]["engine"]["kernels"])
+        # Spelled out at their neutral values they change nothing, so the batch stays.
+        self.compare(SHUTTLE | dict(model="extremes", fixed=dict(draws=100, independent=1, excess_scale=0, tail_shape=0),
+                                    controls=dict(tail=grid), displays=["exceedance"], targets={}, crossing=None))
+
     def test_real_batch_and_budget(self):
         doc = SHUTTLE | dict(controls=dict(age=dict(start=0, step=".01", count=60001)),
                              sweep=dict(budget=61000, retain=2), crossing=dict(places=4))
