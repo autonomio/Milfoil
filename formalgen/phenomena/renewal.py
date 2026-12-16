@@ -21,6 +21,12 @@ SPEC = {
               "0.1 to 10. Independent intervals.",
     "example": {"age": 4, "horizon": 2, "scale": 10, "shape": 2},
     "transfers": [{
+        "target": "Return to practice after a lapse",
+        "mapping": "Start the clock at the lapse. Given no return so far, compare the chance of returning in the next "
+                   "day at different ages of the lapse. Supply all times in seconds.",
+        "limit": "Comparable independent spells under unchanged support. Retain unfinished spells as censored when fitting. "
+                 "Use switching for linked practice opportunities instead of elapsed time.",
+    }, {
         "target": "Waiting for equipment replacement",
         "mapping": "Time since installation becomes age, and an event means replacement.",
         "limit": "Identically distributed lifetimes after full renewal. Repairs that retain age need "

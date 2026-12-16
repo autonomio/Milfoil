@@ -22,6 +22,22 @@
       "source": {"url": "https://online.stat.psu.edu/stat414/Lesson04", "revision": "STAT 414 lesson 4", "locator": "Milfoil decomposition by eligibility and binary state using the conditional probability multiplication rule"}
     },
     {
+      "id": "report",
+      "output": {"symbol": "reported", "unit": "1"},
+      "expression": ["*", "opportunity", ["+", ["*", "state", "sensitivity"], ["*", ["-", "1", "state"], "false_positive"]]],
+      "variables": {
+        "opportunity": {"unit": "1", "description": "Probability a window is eligible"},
+        "state": {"unit": "1", "description": "State probability given eligibility"},
+        "sensitivity": {"unit": "1", "description": "Probability of a positive report when eligible and the state is present"},
+        "false_positive": {"unit": "1", "description": "Probability of a positive report when eligible and the state is absent"}
+      },
+      "conditions": [
+        "Inputs are probabilities on a common clock. Only eligible windows generate reports. Missing responses are not negative reports.",
+        "The report rate cannot identify both the underlying state rate and the reporting mechanism."
+      ],
+      "source": {"url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7619182/", "revision": "PMC7619182", "locator": "Rogan–Gladen measurement model, forward relation with an additional eligibility factor in Milfoil"}
+    },
+    {
       "id": "transition",
       "output": {"symbol": "active", "unit": "1"},
       "expression": ["+", ["*", ["-", "1", "initial"], "enter"], ["*", "initial", ["-", "1", "leave"]]],

@@ -32,8 +32,10 @@ SPEC = {
     "example": {"prior": 0.25, "rate": 0.4, "outcome": 1, "trials": 1, "other": 0},
     "transfers": [
         {"target": "Repetition in one context",
-         "mapping": "For behavior/habit, substitute observed action for reward and read the update as a repetition trace.",
-         "limit": "Update only on observed opportunities in this context. The trace alone cannot identify automaticity."},
+         "mapping": "Run once with observed reward for expectation and again with action for a repetition trace. "
+                    "When an unrewarded action repeats, expectation falls while the trace rises.",
+         "limit": "Set other=0 for behavior/habit. Only count observed opportunities in this context. "
+                  "Identical signals cannot distinguish these mechanisms at equal rates and priors."},
         {"target": "Partner reciprocation",
          "mapping": "Prior is the probability assigned to a partner returning a benefit. Outcome records return.",
          "limit": "One observed trial per update. Rates can change. A missing observation cannot count as zero."},
