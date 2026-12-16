@@ -9,6 +9,21 @@ from formalgen import kernels, numerics, phenomena
 
 
 @dataclass
+class _Constant:
+    """Expose one invariant prediction at every position without copying it."""
+    value: float
+    count: int
+
+    def __len__(self):
+        return self.count
+
+    def __getitem__(self, i):
+        if not -self.count <= i < self.count:
+            raise IndexError(i)
+        return self.value
+
+
+@dataclass
 class Packed:
     control: str
     name: str
@@ -21,19 +36,31 @@ class Packed:
     direct: bool
     simple: bool
 
-    def profile(self):
-        width = numerics.series.width
-        points = sum((b - a) // width * width for a, b, kernel, axis, _ in self.spans
-                     if axis < kernel.arity and width > 1)
-        return dict(width=width, batches=len(self.spans), vector_points=points)
+    @property
+    def constant(self):
+        begin, end, kernel, axis, _ = self.spans[0]
+        return begin == 0 and end == self.count and axis == kernel.arity
 
-    def execute(self, grid, surface, display, retain, crossing):
-        values = array("d", [0.0]) * self.count
+    def profile(self):
+        points = 1 if self.constant else sum(b - a for a, b, *_ in self.spans)
+        return dict(batches=len(self.spans), batch_points=points)
+
+    def _column(self):
+        constant = self.constant
+        values = array("d", [0.0]) * (1 if constant else self.count)
         for begin, end, kernel, axis, args in self.spans:
-            numerics.series.fill(values, begin, end - begin, kernel, axis, args,
+            numerics.series.fill(values, begin, 1 if constant else end - begin, kernel, axis, args,
                                  self.start + begin * self.step, self.step, self.den)
+        if constant:
+            if not isfinite(values[0]):
+                raise ValueError("Non-finite model prediction at point 0")
+            return _Constant(values[0], self.count), 1
         if self.certain is not None:
             values[self.certain] = 1
+        return values, numerics.series.ordered_levels(values)
+
+    def execute(self, grid, surface, display, retain, crossing):
+        values, levels = self._column()
 
         def at(i):
             numerator = self.start + i * self.step
@@ -45,9 +72,8 @@ class Packed:
         def prediction(i):
             return 1 if i == self.certain else values[i]
 
-        runs = numerics.series.runs(values)
-        if runs:
-            interval = surface.ordered(display, values, runs, controls, prediction)
+        if levels:
+            interval = surface.ordered(display, values, levels, controls, prediction)
             if crossing:
                 crossing.observe_ordered(values, *interval)
         else:
@@ -76,7 +102,7 @@ def compile_series(m, model, grid):
     if not linear:
         return None
     control, name, first, spacing, count = linear
-    # Keep temporary storage bounded to 12 MiB. Other grids use the streaming evaluator.
+    # Keep the single temporary column bounded to 8 MiB.
     if not 16 <= count <= 2**20 or spacing <= 0:
         return None
     den = lcm(first.denominator, spacing.denominator)

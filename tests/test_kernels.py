@@ -105,7 +105,7 @@ class CrossingTests(unittest.TestCase):
             self.assertTrue(response["ok"], response.get("message"))
             receipt = response["result"]
             plan, result = receipt["plan"], receipt["result"]
-            if "width" in plan["engine"]["kernels"]:
+            if "batches" in plan["engine"]["kernels"]:
                 self.assertEqual(predict.call_count, result["crossing"]["probes"])
             else:
                 self.assertEqual(predict.call_count, result["model_calls"])
@@ -122,6 +122,9 @@ class CrossingTests(unittest.TestCase):
         check = check_record(dict(request=request, response=response, receipt_id=digest([request, response])))
         self.assertEqual(check["crossing_probes"], 8)
         self.assertEqual(check["kernel_backend"], numerics.BACKEND["backend"])
+        if numerics.series:
+            self.assertEqual(check["batch_points"], 21)
+            self.assertEqual(check["kernel_batches"], 2)
         self.assertEqual(replay(receipt), receipt)
         with patch.dict(numerics.BACKEND, backend="changed"):
             with self.assertRaisesRegex(ValueError, "runtime"):

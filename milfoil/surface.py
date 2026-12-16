@@ -6,6 +6,7 @@ from copy import deepcopy
 from fractions import Fraction
 from itertools import combinations, islice
 from math import inf, ulp
+from operator import neg
 
 
 # Bound pair storage even if the caller declares many controls.
@@ -172,12 +173,26 @@ class Surface:
             if self._axis is not None:
                 self._scan(point, hit)
 
-    def ordered(self, display, values, runs, controls_at, value_at):
-        """Summarize one verified monotone column. Run starts preserve first witnesses."""
+    def ordered(self, display, values, count, controls_at, value_at):
+        """Find only the retained witnesses in a verified monotone column."""
         n = len(values)
         self._count = n
         ascending = values[0] <= values[-1]
-        first, last = (0, runs[-1]) if ascending else (runs[-1], 0)
+        key = None if ascending else neg
+        sign = 1 if ascending else -1
+
+        def first_at(i):
+            if i and values[i - 1] == values[i]:
+                return bisect_left(values, sign * values[i], hi=i, key=key)
+            return i
+
+        def after(i):
+            if i + 1 < n and values[i + 1] == values[i]:
+                return bisect_right(values, sign * values[i], lo=i + 1, key=key)
+            return i + 1
+
+        end = first_at(n - 1)
+        first, last = (0, end) if ascending else (end, 0)
 
         def point(i):
             return dict(index=i, controls=controls_at(i))
@@ -189,25 +204,29 @@ class Surface:
         self._endpoints[axis] = controls_at(n - 1)[axis]
         self._corners = {i: {display: value_at(i)} for i in (0, n - 1)}
         changes = self._changes[display]
-        changes["rises" if ascending else "falls"] = len(runs) - 1
-        changes["ties"] = n - len(runs)
+        changes["rises" if ascending else "falls"] = count - 1
+        changes["ties"] = n - count
         # Descending levels need only the retained prefix, even at zero retention.
         self._levels[display] = None
-        if len(runs) <= 100_000:
+        if count <= 100_000:
             levels = []
-            for j in range(min(self._retain, len(runs))):
-                i = len(runs) - 1 - j if ascending else j
-                hits = n - runs[i] if ascending else runs[i + 1] if i + 1 < len(runs) else n
-                levels.append(dict(threshold=value_at(runs[i]), hits=hits))
-            self._ordered_levels = dict(count=len(runs), levels=levels, omitted=len(runs) - len(levels))
+            i = n if ascending else 0
+            for _ in range(min(self._retain, count)):
+                if ascending:
+                    i = first_at(i - 1)
+                    levels.append(dict(threshold=value_at(i), hits=n - i))
+                else:
+                    threshold = value_at(i)
+                    i = after(i)
+                    levels.append(dict(threshold=threshold, hits=i))
+            self._ordered_levels = dict(count=count, levels=levels, omitted=count - len(levels))
 
         if display not in self._bounds:
             return None
         lo, hi = self._bounds[display]
-        sign = 1 if ascending else -1
         left, right = (lo, hi) if ascending else (-hi, -lo)
-        start = bisect_left(values, left, key=lambda x: sign * x)
-        stop = bisect_right(values, right, key=lambda x: sign * x)
+        start = bisect_left(values, left, key=key)
+        stop = bisect_right(values, right, key=key)
         self._hits = stop - start
         if self._hits:
             self._region_count = 1
@@ -225,14 +244,13 @@ class Surface:
                 continue  # These columns are probabilities.
             # Across a power of two, spacing may double. Check the original four-ULP rule.
             radius = 8 * ulp(bound)
-            j = bisect_left(runs, sign * bound - radius, key=lambda i: sign * values[i])
-            while j < len(runs) and sign * values[runs[j]] <= sign * bound + radius:
-                i = runs[j]
+            i = bisect_left(values, sign * bound - radius, key=key)
+            while i < n and sign * values[i] <= sign * bound + radius:
                 v = value_at(i)
                 if (isinstance(v, float) and 0 < abs(v - bound) <= 4 * ulp(v)
                         and (display not in self._near or i < self._near[display]["index"])):
                     self._near[display] = dict(value=v, bound=bound, **point(i))
-                j += 1
+                i = after(i)
         return start, stop
 
     def _thresholds(self, levels):

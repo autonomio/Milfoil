@@ -49,7 +49,6 @@ py-modules = ["codex_world"]
 version = {attr = "milfoil.__version__"}
 
 [tool.setuptools.package-data]
-kernelplan = ["vector.rs"]
 "milfoil.studies" = ["*.yaml"]
 milfoil = ["web/*.js", "web/*.css", "web/*.html", "web/*.woff2", "web/OFL.txt", "data/symbolic.json", "data/resolvent-1.5.json", "data/RESOLVENT-LICENSE.txt", "data/Eight-Characters-MIT.txt"]
 "formalgen.phenomena" = ["npl.csv"]
