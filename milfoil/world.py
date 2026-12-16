@@ -12,6 +12,11 @@ def size(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
 
 
+def _claim(check):
+    # Supplemental point predictions and test rankings are inputs, not independent claims.
+    return check["response"]["ok"] and check["request"]["operation"] in ("experiment", "evaluate")
+
+
 def _records(turn, *, legacy=False):
     checks = turn["checks"]
     # Older turns predate finding selection. Keep their projections byte-stable.
@@ -24,7 +29,7 @@ def _records(turn, *, legacy=False):
         if len(selected) != len(findings) or selected.keys() != experiments:
             raise ValueError(f"Give exactly one finding per experiment check: {sorted(experiments)}")
     for i, check in enumerate(checks):
-        if check["response"]["ok"]:
+        if _claim(check):
             yield record_for(check, turn.get("replayed"), finding=selected.get(i), legacy=legacy)
 
 
@@ -36,7 +41,7 @@ def check_update(turn, previous):
         current = set()
         for prior in previous:
             current.difference_update(prior["answer"].get("supersedes", []))
-            current.update(record_ids(c)[0] for c in prior["checks"] if c["response"]["ok"])
+            current.update(record_ids(c)[0] for c in prior["checks"] if _claim(c))
         if len(set(removed)) != len(removed) or not set(removed) <= current:
             raise ValueError("Only supersede distinct active claim IDs from this thread")
     for record in _records(turn):

@@ -24,7 +24,7 @@ def dispatch(action, document=None, *, name=None, other=None, observation=None, 
         return template(name) if action == "template" else intervention(name)
     if name is not None or not isinstance(document, dict) or (action == "compare") != (other is not None):
         raise ValueError("Provide one document, or two receipts for compare")
-    from .experiments import compare, compile_experiment, fork, replay, run_experiment
+    from . import compare, compile_experiment, fork, replay, run_experiment
 
     if action == "run":
         return run_experiment(document, trusted_base=trusted_base, limit=limit)

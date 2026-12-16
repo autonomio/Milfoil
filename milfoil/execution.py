@@ -1,6 +1,7 @@
 """Reconstruct execution from saved receipts. Never dispatch a check or trust an agent's counts."""
 
 from collections import Counter
+import re
 from typing import Literal
 
 from .findings import evidence_rows
@@ -52,6 +53,44 @@ def match_work(derivations, justifications):
     if [d.model_dump(include=fields) for d in derivations] != [
             {k: j[k] for k in fields} for j in justifications]:
         raise ValueError("Justify each calculation before doing it. Match kind, checks and method in order.")
+
+
+def resolve(template, checks):
+    """Bind only numbers from successful earlier checks. No expressions or dispatch."""
+    sources = {}
+
+    def visit(node):
+        if isinstance(node, list):
+            return [visit(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$check" not in node:
+            return {key: visit(value) for key, value in node.items()}
+        index, path = node["$check"], node.get("path")
+        if (node.keys() - {"$check", "path", "decimal"} or type(node.get("decimal", False)) is not bool
+                or type(index) is not int or not 0 <= index < len(checks)
+                or not checks[index]["response"]["ok"] or not isinstance(path, list)):
+            raise ValueError("Reference a successful earlier check by zero-based index and path")
+        source = checks[index]
+        value = source["response"]["result"]
+        for key in path:
+            if isinstance(value, dict) and isinstance(key, str) and key in value:
+                value = value[key]
+            elif isinstance(value, list) and type(key) is int and 0 <= key < len(value):
+                value = value[key]
+            else:
+                raise ValueError(f"Unknown result path in check {index}")
+        # Interval enclosures encode integral endpoints as exact strings.
+        if isinstance(value, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]*)", value):
+            value = int(value)
+        if type(value) not in (int, float):
+            raise ValueError("Select a numeric receipt value")
+        sources[index] = source["receipt_id"]
+        return str(value) if node.get("decimal") else value
+
+    request = visit(template)
+    links = dict(template=template, source_receipt_ids=[sources[i] for i in sorted(sources)]) if sources else {}
+    return request, links
 
 
 def setup(turn):
@@ -108,12 +147,18 @@ def check_record(check):
     request, response = check["request"], check["response"]
     record = dict(operation=request["operation"], request_id=digest(request),
                   receipt_id=check["receipt_id"], ok=response["ok"])
+    if "source_receipt_ids" in check:
+        record["source_receipt_ids"] = check["source_receipt_ids"]
     if not response["ok"]:
         return record
     result = response["result"]
     outcomes = Counter((row["solver"], row["status"]) for row in evidence_rows(result))
     record["solvers"] = [dict(solver=k, status=s, count=n) for (k, s), n in sorted(outcomes.items())]
-    if request["operation"] == "experiment":
+    if request["operation"] == "investigate":
+        record["analyses"] = dict(measurement_ranking="conflicting_observations" if result["conflict"] else "ran")
+    elif request["operation"] == "phenomenon":
+        record.update(models=[request["name"]], model_calls=1)
+    elif request["operation"] == "experiment":
         plan, values = result["plan"], result["result"]
         manifest = plan["manifest"]
         cutoffs = [row for group in values.get("cutoffs", {}).values() for row in group.values()]

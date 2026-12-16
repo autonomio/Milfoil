@@ -5,14 +5,17 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from formalgen.inference import distribution
+
 from . import __version__, agent
-from .execution import Justification, match_work, turn_record
+from .execution import Justification, match_work, resolve, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
-from .inquiry import (Answer, Calculation, Design, Formulation, KeptRerun, Layout, Limit, NoRun,
+from .inquiry import (Answer, Design, Formulation, KeptRerun, Layout, Limit, NoRun,
                       _coverage, _design, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .public_data import MAX_SOURCES, Source
+from .tracing import destination
 from .world import check_update
 
 VERSION = "milfoil/inquiry-file/v1"
@@ -31,6 +34,8 @@ class _Check(Record):
     request: dict
     response: agent.Success | agent.Failure
     receipt_id: str
+    template: dict | None = None
+    source_receipt_ids: list[str] = []
 
 
 class _Turn(Record):
@@ -39,6 +44,7 @@ class _Turn(Record):
     design: Design
     formulation: Formulation | None = None
     limits: list[Limit] = []
+    partial: bool = False
     replayed: bool | None = None
     no_run: NoRun | None = None
     at: float
@@ -130,12 +136,16 @@ def _check_rows(plan, data):
                 raise ValueError("Invalid experiment prediction")
 
 
-def _check_receipt(check, design):
+def _check_receipt(check, design, previous):
     request, response = check["request"], check["response"]
     if "version" not in response or check["receipt_id"] != digest([request, response]):
         raise ValueError("Check receipt integrity failed")
     # Apply the same lens and solver limits as a live turn. No dispatch on open.
-    _request(Calculation(purpose=check["purpose"], request_json=canonical(request)), design)
+    if "template" in check or "source_receipt_ids" in check:
+        bound, links = resolve(check.get("template"), previous)
+        if not links or links["source_receipt_ids"] != check.get("source_receipt_ids") or canonical(bound) != canonical(request):
+            raise ValueError("Invalid receipt binding")
+    _request(request, design)
     if not response["ok"]:
         return
     result = response["result"]
@@ -150,6 +160,19 @@ def _check_receipt(check, design):
             raise ValueError("Experiment receipt belongs to a different request")
         _check_rows(plan, result["result"])
         claims = manifest["claims"]
+    elif request["operation"] == "phenomenon":
+        prediction = result.get("prediction", {})
+        if (result.get("id") != request["name"] or not isinstance(prediction.get("outputs"), dict)
+                or not request["inputs"].items() <= prediction["inputs"].items()
+                or {"plan", "profiles"} & result.keys()):
+            raise ValueError("Expected a matching prediction")
+        return
+    elif request["operation"] == "investigate":
+        if (result.get("prior") != distribution(request["prior"]) or result.get("cost_unit") != request["cost_unit"]
+                or not isinstance(result.get("ranking"), list) or not isinstance(result["conflict"], (str, type(None)))
+                or {"plan", "profiles"} & result.keys()):
+            raise ValueError("Expected a matching test ranking")
+        return
     else:
         agent.Evaluate.model_validate(request)
         if set(result) != {"profiles"}:
@@ -200,10 +223,13 @@ def _check_thread(thread):
             _check_reference(previous, turn.inspected)
         turn.design.check()
         design = _design(raw)
-        for check in raw["checks"]:
-            _check_receipt(check, design)
-        if "limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks):
-            _coverage(design, [c.request for c in turn.checks], turn.limits)
+        if turn.partial and (turn.answer or turn.limits or not 0 < len(turn.checks) < 12):
+            raise ValueError("Only unfinished turns can have partial checks")
+        for i, check in enumerate(raw["checks"]):
+            _check_receipt(check, design, raw["checks"][:i])
+        if ("limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks)
+                or any(c.template or c.request["operation"] in ("investigate", "phenomenon") for c in turn.checks)):
+            _coverage(design, [c.request for c in turn.checks], turn.limits, partial=turn.partial)
             if any(not c.response.ok for c in turn.checks):
                 raise ValueError("A failed request cannot establish a completed run")
         if turn.no_run and (turn.checks or not turn.answer or not turn.no_run.reason.strip()):
@@ -265,14 +291,15 @@ def unpack(document):
         raise ValueError("Invalid inquiry data") from error
 
 
-def replay(thread):
+def replay(thread, *, events="local"):
     """Explicit local verification of check receipts. Never call the language model."""
     unpack(thread)
     reports = []
     for n, turn in enumerate(thread["turns"], 1):
         for i, check in enumerate(turn["checks"], 1):
             request = check["request"]
-            response = agent.run(request)
+            with destination(events, route="verification", thread=thread["id"], turn=n, index=i):
+                response = agent.run(request)
             matched = False
             if not response["ok"]:
                 reason = response["message"]

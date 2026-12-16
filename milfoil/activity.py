@@ -17,7 +17,7 @@ class EventLog:
         last = db.execute("SELECT body FROM events ORDER BY seq DESC LIMIT 1").fetchone()
         if last and recover:
             event = json.loads(last[0])
-            if event["status"] not in ("ready", "interrupted", "cancelled", "service_interrupted"):
+            if "attempt" in event and event["status"] not in ("ready", "interrupted", "cancelled", "service_interrupted"):
                 self.write(event | dict(status="service_interrupted"))
 
     def write(self, entry):
@@ -58,6 +58,7 @@ class Activity:
         self.status = None
         self.steps = []
         self.batch = None
+        self.call_id = None
         self.report(action, **setup)
 
     def snapshot(self):
@@ -90,6 +91,10 @@ class Activity:
                 return
             self.recorded = self.last
             self.status = status
+            if status in ("checking", "replaying"):
+                self.call_id = token_hex(12)
+            if status in ("checking", "replaying", "executed", "check_failed", "replayed", "replay_failed"):
+                fields["call_id"] = self.call_id
             self.log.write(dict(**self.meta, elapsed=round(self.last - self.started, 3), status=status, **fields))
             step = dict(status=status, elapsed=round(self.last - self.started, 1),
                         **{k: fields[k] for k in _STEP_FIELDS if k in fields})

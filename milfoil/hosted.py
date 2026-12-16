@@ -56,7 +56,7 @@ class Workspace:
         self.repositories = Repositories(self.inquiry, path / "desk.sqlite", self.user)
         self.inquiry.agent_label = self.label
         self.inquiry.layout["theme"] = self.prefs.theme
-        self.workbench = Workbench()
+        self.workbench = Workbench(events=self.inquiry.events)
 
     @property
     def label(self):

@@ -131,4 +131,4 @@ class Shares:
                 result = desk.fork_shared(book, request["turn"], summary["sender"]["login"], file_id)
             else:
                 raise ValueError("Invalid sharing action.")
-        return inquiry_view(result)
+        return inquiry_view(result, events=desk.events)

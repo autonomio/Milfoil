@@ -200,6 +200,7 @@ def evaluate_plan(document, *, base=None, evaluate_claim=None):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     from milfoil.experiment_cli import COMMANDS
+    from milfoil.tracing import traced
 
     if argv and argv[0] in COMMANDS:
         from milfoil.experiment_cli import main as experiments
@@ -223,7 +224,8 @@ def main(argv=None):
         parser.add_argument("plan", type=Path, help="Prior, cost unit, likelihoods and optional observations")
         args = parser.parse_args(argv[1:])
         try:
-            report = investigate(**json.loads(args.plan.read_text()))
+            import milfoil
+            report = milfoil.investigate(**json.loads(args.plan.read_text()))
         except (OSError, ValueError, TypeError) as error:
             parser.exit(2, f"{parser.prog}: {error}\n")
         print(json.dumps(report, indent=2, allow_nan=False))
@@ -231,31 +233,31 @@ def main(argv=None):
     if argv[:1] == ["phenomena"]:
         from .phenomena import main as phenomena
 
-        return phenomena(argv[1:])
+        return traced(phenomena, operation="phenomena")(argv[1:])
     if argv[:1] == ["relationships"]:
         from .relationships import main as relationships
 
-        return relationships(argv[1:])
+        return traced(relationships, operation="relationships")(argv[1:])
     if argv[:1] == ["training"]:
         from .training import main as training
 
-        return training(argv[1:])
+        return traced(training, operation="training")(argv[1:])
     if argv[:1] == ["fluids"]:
         from .solver_thermo import main as fluids
 
-        return fluids(argv[1:])
+        return traced(fluids, operation="fluids")(argv[1:])
     if argv[:1] == ["compose"]:
         from .compose_cli import main as compose
 
-        return compose(argv[1:])
+        return traced(compose, operation="compose")(argv[1:])
     if argv[:1] == ["equations"]:
         from .equation_catalog import main as equations
 
-        return equations(argv[1:])
+        return traced(equations, operation="equations")(argv[1:])
     if argv[:1] == ["units"]:
         from .unit_catalog import main as units
 
-        return units(argv[1:])
+        return traced(units, operation="units")(argv[1:])
     if argv[:1] == ["verify"]:
         from milfoil.workbench import verify_main
 
@@ -287,7 +289,8 @@ def main(argv=None):
             print(install_skill("milfoil"))
             return
         plan = args.plan.resolve()
-        result = evaluate_plan(json.loads(plan.read_text()), base=plan.parent)
+        import milfoil
+        result = milfoil.evaluate_plan(json.loads(plan.read_text()), base=plan.parent)
     except (OSError, ValueError, TypeError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
     json.dump(result, sys.stdout, indent=2, allow_nan=False)

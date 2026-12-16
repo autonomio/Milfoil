@@ -541,4 +541,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(request(API + "/inquiry/export"), ready["thread"])
         events = request(API + "/inquiry/events")["events"]
         self.assertEqual(events[0]["route"], "attached")
-        self.assertEqual(events[-1]["receipt_ids"], ready["execution"][0]["receipt_ids"])
+        self.assertEqual(events[-3]["receipt_ids"], ready["execution"][0]["receipt_ids"])
+        self.assertEqual([e["route"] for e in events[-2:]], ["rerun", "rerun"])
+        self.assertEqual([e["status"] for e in events[-2:]], ["executed", "invalid_request"])
+        self.assertEqual(events[-2]["run_id"], again["receipt"]["run_id"])

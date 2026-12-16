@@ -25,6 +25,7 @@ from .findings import evidence_rows, excerpt, ranges
 from .public_data import MAX_SOURCES, fetch
 from .rerun import adjustable, request as rerun_request
 from .research_models import ASTRA, MODELS, model_args
+from .tracing import destination
 from .turn_stream import TurnStream, _MESSAGES
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
 from .world import check_update, continuation
@@ -186,6 +187,7 @@ class Calculation(Record):
 
 
 class Reply(Record):
+    partial: bool = False
     justify: list[execution.Justification] = []
     prepare: Formulation | None = None
     limits: list[Limit] = []
@@ -216,6 +218,7 @@ class _Read(Reply):
 
 class _Completion(_Read):
     # Native providers require every property, including nullable fields.
+    partial: bool
     justify: list[execution.Justification]
     prepare: Formulation | None
     limits: list[Limit]
@@ -330,7 +333,14 @@ the suggested next design, or the current one when unchanged. The context is a c
 running synthesis retaining key facts, decisions, assumptions, contradictions and open
 questions for the next turn. No private reasoning. Never invent observations, citations,
 solver results or numerical assertions. Separate interpretation from evidence.
-Before giving findings, submit one batch of up to 12 checks, answer null. For each,
+Before giving findings, submit up to 12 checks total, answer null. Batch independent checks.
+Use partial=true only when a later batch depends on these results, false otherwise.
+Send only new checks. To reuse a number in request_json use
+{"$check":0,"path":["result","rows",0,"predictions","baseline","volume"]} from a saved
+zero-based check, starting at response.result. Add "decimal":true for a solver string.
+For independent claims about prior results send an evaluate check. Point predictions
+(phenomenon with explicit inputs) and investigate rankings are supplemental checks.
+At least one experiment is required. Put limits on the final batch only. For each,
 purpose explains its mapping, assumptions and observable. request_json encodes
 {"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}.
 Use templates as syntax only. Replace the question and all example inputs. Use models'
@@ -340,7 +350,7 @@ root in steps. Only downstream lenses go in steps=[{"name":"stage","model":"ID",
 "links":{"downstream_input":"root_output"}}]. Use stage.other_input and stage.display.
 Use exact matching unit strings. No formulas, expressions or arrays inside links.
 Otherwise run parallel manifests under the same conditions. Include every selected lens
-and solver in the batch. For each genuinely inapplicable ID alone supply a limits entry
+and solver across the turn. For each genuinely inapplicable ID alone supply a limits entry
 {"item":"ID","reason":"specific failed assumption or missing input"}. Do useful work
 with the remainder. No implicit conversions or unsupported links.
 
@@ -376,7 +386,7 @@ For independent verification place claims in the manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
-After checks, justify any necessary outside work before doing it, then answer without further checks or no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
+After the last batch, justify any necessary outside work before doing it, then answer without no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
 coverage, numerical precision near thresholds and any omissions. Use the actual retained
 results for the main finding and include the decisive setting and scope in the journal.
 Interpret real outcomes including errors and limits. If plot_sources is nonempty,
@@ -386,7 +396,7 @@ Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
 In answer.findings give one finding per experiment check, keyed by its zero-based
-check index. Skip supplemental solver evaluations. Use [] for a no_run answer.
+check index. Skip supplemental checks. Use [] for a no_run answer.
 Each statement must stand alone as the actual finding of that check. Name the case,
 rule, decisive values with units and conclusion, including ties, failures or limits.
 Distinguish a requested endpoint from a condition over the whole sweep. Report
@@ -529,8 +539,8 @@ def _plot_sources(checks):
 def context_for(book):
     turns = book["turns"]
     current = turns[-1]
-    checks = [dict(purpose=item["purpose"], request=item["request"], result_excerpt=excerpt(item["response"]),
-                   give_or_take=ranges(item["response"]))
+    checks = [dict(purpose=item["purpose"], receipt_id=item["receipt_id"], request=item["request"],
+                   result_excerpt=excerpt(item["response"]), give_or_take=ranges(item["response"]))
               for item in current["checks"]]
     design = _design(current)
     memory = continuation(book)
@@ -566,9 +576,8 @@ def _kept_runs(turns, kept, sources):
     return runs[-24:]
 
 
-def _request(check, design):
+def _request(request, design):
     """Validate the entire batch before running even the first check."""
-    request = json.loads(check.request_json, object_pairs_hook=unique)
     if not isinstance(request, dict):
         raise ValueError("Expected a Milfoil request")
     canonical(request)  # Reject non-finite JSON numbers before logging request IDs.
@@ -584,17 +593,24 @@ def _request(check, design):
         agent.Evaluate.model_validate(request)
         claims = request.get("claims")
     else:
-        raise ValueError("Use an experiment run or an explicit solver evaluation")
+        if operation == "phenomenon":
+            point = agent.Phenomenon.model_validate(request)
+            if point.name not in design["lenses"] or point.inputs is None or point.check:
+                raise ValueError("Predict with a selected lens, explicit inputs and no example checks")
+        elif operation == "investigate":
+            agent.Investigate.model_validate(request)
+        else:
+            raise ValueError("Use an experiment run, evaluate, phenomenon or investigate")
+        return
     if claims or operation == "evaluate":
         plan = agent.Evaluate(version="milfoil/v1", operation="evaluate", claims=claims)
         for claim in plan.claims:
             for stage in claim.stages:
                 if set(stage.solvers) - set(design["solvers"]):
                     raise ValueError("Select the requested solvers before running")
-    return request
 
 
-def _coverage(design, requests, limits):
+def _coverage(design, requests, limits, *, partial=False):
     """Selected models may be connected or parallel. Account for each one exactly."""
     lenses, solvers = set(), set()
     for request in requests:
@@ -614,6 +630,10 @@ def _coverage(design, requests, limits):
                     if not claim["parameters"].get(solver):
                         raise ValueError(f"Supply a binding for {solver} on {claim['id']}")
                     solvers.add(solver)
+    if partial:
+        if not design["lenses"]:
+            raise ValueError("Select a lens with prepare before submitting intermediate checks")
+        return
     if not lenses:
         raise ValueError("A run requires a Milfoil experiment manifest. Include solver claims in it.")
     missing = (set(design["lenses"]) - lenses) | (set(design["solvers"]) - solvers)
@@ -625,10 +645,11 @@ def _coverage(design, requests, limits):
         raise ValueError(f"Run {sorted(missing)} or explain each incompatible selection in limits")
 
 
-def _calculate(check, request, activity, index):
-    response = agent.run(request)
+def _calculate(check, request, activity, index, **links):
+    with destination():
+        response = agent.run(request)
     record = dict(purpose=check.purpose, request=request, response=response,
-                  receipt_id=digest([request, response]))
+                  receipt_id=digest([request, response]), **links)
     summary = execution.check_record(record)
     if not response["ok"]:
         activity.report("check_failed", index=index, reason=response["error"], **summary)
@@ -1143,6 +1164,8 @@ class Inquiry:
         turn = turns[-1].copy()
         if reply.no_run and (not reply.answer or turn["checks"] or not reply.no_run.reason.strip()):
             raise ValueError("Give a specific no_run reason only with an answer without any calculations")
+        if reply.partial and (not reply.checks or reply.limits):
+            raise ValueError("Only intermediate checks can be partial. Give limits on the final batch.")
         if reply.limits and not reply.checks:
             raise ValueError("Supply limits with checks only")
         if reply.justify:
@@ -1177,22 +1200,38 @@ class Inquiry:
             turn["sources"] = sources + fetched
             phase = "thinking"
         elif reply.checks:
-            if reply.answer is not None or turn["checks"] or len(reply.checks) > 12:
-                raise ValueError("Send one batch of up to 12 checks, then interpret the results")
+            saved = turn["checks"]
+            total = len(saved) + len(reply.checks)
+            if reply.answer is not None or total > 12 or (reply.partial and total == 12):
+                raise ValueError("Send up to 12 checks in total, then interpret the results")
             design = _design(turn)
-            requests = []
-            for index, c in enumerate(reply.checks, 1):
+            requests, links = [], []
+            previous = [c["request"] for c in saved]
+            seen = {digest(req): i for i, req in enumerate(previous)}
+            for index, c in enumerate(reply.checks, len(saved) + 1):
                 try:
-                    requests.append(_request(c, design))
+                    template = json.loads(c.request_json, object_pairs_hook=unique)
+                    request, sources = execution.resolve(template, saved)
+                    _request(request, design)
+                    key = digest(request)
+                    if key in seen:
+                        raise ValueError(f"Reuse check {seen[key]} instead of repeating it")
+                    seen[key] = index - 1
+                    requests.append(request)
+                    links.append(sources)
                 except ValueError:
                     activity.report("check_rejected", index=index, reason="request_validation",
                                     draft_id=digest(c.request_json))
                     raise
             try:
-                _coverage(design, requests, reply.limits)
+                _coverage(design, previous + requests, reply.limits, partial=reply.partial)
             except ValueError:
                 activity.report("batch_rejected", reason="selection_coverage", request_ids=list(map(digest, requests)))
                 raise
+            if reply.partial:
+                turn["partial"] = True
+            else:
+                turn.pop("partial", None)
             turn["limits"] = [limit.model_dump() for limit in reply.limits]
             phase = "checking" if self.responder else "waiting"
             if self.responder:
@@ -1200,19 +1239,20 @@ class Inquiry:
                 # the canvas responsive while the local engine runs the batch.
                 with self.lock:
                     self._commit(self.book | dict(phase=phase), self.layout)
-            turn["checks"] = []
+            turn["checks"] = saved.copy()
             # The canvas lists the experiments while they run, before the batch is saved.
-            activity.plan([c.purpose for c in reply.checks])
+            activity.plan([c["purpose"] for c in saved] + [c.purpose for c in reply.checks])
             try:
-                for index, (c, request) in enumerate(zip(reply.checks, requests), 1):
+                for index, (c, request, refs) in enumerate(zip(reply.checks, requests, links), len(saved) + 1):
                     activity.check()
-                    activity.report("checking", index=index, count=len(requests), request_id=digest(request))
-                    turn["checks"].append(_calculate(c, request, activity, index))
-                complete = True
-                for index, check in enumerate(turn["checks"], 1):
+                    activity.report("checking", index=index, count=total, request_id=digest(request))
+                    turn["checks"].append(_calculate(c, request, activity, index, **refs))
+                complete = turn.get("replayed", True)
+                for index, check in enumerate(turn["checks"][len(saved):], len(saved) + 1):
                     activity.check()
-                    activity.report("replaying", index=index, count=len(requests), receipt_id=check["receipt_id"])
-                    repeat = agent.run(check["request"])
+                    activity.report("replaying", index=index, count=total, receipt_id=check["receipt_id"])
+                    with destination():
+                        repeat = agent.run(check["request"])
                     repeated_id = digest([check["request"], repeat])
                     if repeated_id != check["receipt_id"]:
                         activity.report("replay_failed", index=index, receipt_id=check["receipt_id"],
@@ -1228,6 +1268,8 @@ class Inquiry:
         elif reply.answer:
             if activity:
                 activity.report("validating")
+            if turn.pop("partial", False):
+                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [])
             if not turn["checks"]:
                 if not reply.no_run:
                     raise ValueError("Run a compiled experiment before giving findings. For a clarification, "
@@ -1260,7 +1302,7 @@ class Inquiry:
                 activity.report("prepared", **execution.setup(turn))
             elif reply.checks:
                 activity.plan(None)
-                activity.report("checks_saved", receipt_ids=[c["receipt_id"] for c in turn["checks"]],
+                activity.report("checks_saved", receipt_ids=[c["receipt_id"] for c in turn["checks"][len(saved):]],
                                 omitted=[limit.item for limit in reply.limits])
             elif activity and phase == "ready":
                 activity.report("ready", **execution.conclusion(turn))
