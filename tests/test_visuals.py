@@ -292,6 +292,60 @@ class RenderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _read(figure, checks, derivations)
 
+    def test_reference_lines_stand_on_the_axes_a_form_reads(self):
+        cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
+
+        def check(title, *references):
+            Visual.model_validate(dict(cases[title], references=[
+                dict(axis=axis, value=value, label=label) for axis, value, label in references])).check()
+
+        tank = Visual.model_validate(cases["Tank level after a pump failure"])
+        self.assertEqual([(r.axis, r.value) for r in tank.references], [("x", 25), ("y", 85), ("y", 30)])
+        self.assertEqual(tank.span(), (0, 60))
+        # An event stands within the positions, edges included; a level may lie past the data.
+        check("Tank level after a pump failure", ("x", 0, "Start"), ("x", 60, "End"), ("y", -5, "Floor"))
+        allowed = [
+            ("Reservoir level through the year", ("y", 50, "Restrictions")),
+            ("Wait changes against the target", ("x", -20, "Target")),
+            ("Demand against capacity, with the policy change", ("x", 2015, "Start"), ("y", 90, "Floor")),
+            ("Energy use against the efficiency limit", ("x", 20, "Top bin"), ("y", 0, "None")),
+            ("Rain forecasts against even odds", ("x", 0, "Never"), ("y", 1, "Always")),
+            ("Outbreak regimes at the current contact rate", ("x", .1, "Lowest"), ("y", .1, "Lowest"), ("y", 1, "Top")),
+        ]
+        for title, *references in allowed:
+            with self.subTest(title=title, references=references):
+                check(title, *references)
+        rejected = [
+            ("Tank level after a pump failure", [("x", 61, "Late")], "within its positions"),
+            ("Tank level after a pump failure", [("y", 1, "Level")] * 5, "up to four"),
+            ("Tank level after a pump failure", [("y", 1, " ")], "label of up to 48"),
+            ("Tank level after a pump failure", [("y", 1, "x" * 49)], "label of up to 48"),
+            ("Tank level after a pump failure", [("y", float("inf"), "Level")], "finite"),
+            ("Tank level after a pump failure", [("y", 1e16, "Level")], "finite"),
+            ("Reservoir level through the year", [("x", 3, "March")], "ascending numbers"),
+            ("Wait changes against the target", [("y", 1, "Level")], "on x for bars"),
+            ("Demand against capacity, with the policy change", [("x", 2014, "Before")], "within its positions"),
+            ("Energy use against the efficiency limit", [("x", 21, "Past the bins")], "within its positions"),
+            ("Rain forecasts against even odds", [("x", 1.2, "Past certain")], "probability"),
+            ("Outbreak regimes at the current contact rate", [("y", 1.5, "Above")], "within its boundaries"),
+            ("Outbreak regimes at the current contact rate", [("y", .05, "Below")], "within its boundaries"),
+            ("Outbreak regimes at the current contact rate", [("x", 1.1, "Past")], "within its positions"),
+        ]
+        for title, references, message in rejected:
+            with self.subTest(title=title, references=references), self.assertRaisesRegex(ValueError, message):
+                check(title, *references)
+        for form in ("slope", "heatmap", "dots", "treemap", "funnel", "allocation", "sequence", "tradeoff", "balance"):
+            visual = dict(example(form), references=[dict(axis="y", value=1, label="Level")])
+            with self.subTest(form=form), self.assertRaisesRegex(ValueError, "takes no references"):
+                Visual.model_validate(visual).check()
+        with self.assertRaises(ValueError):
+            check("Tank level after a pump failure", ("z", 1, "Depth"))
+        # The model writes every field; a stored figure from before keeps no references.
+        schema = _Completion.model_json_schema()["$defs"]
+        self.assertIn("references", schema["_Visual"]["required"])
+        self.assertEqual(sorted(schema["Reference"]["required"]), ["axis", "label", "value"])
+        self.assertEqual(Visual.model_validate(example("line")).references, [])
+
     def test_models_take_their_time_unit_criteria_and_breach_side_from_labels(self):
         cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
         coffee, oxygen, site = (cases[title] for title in (
