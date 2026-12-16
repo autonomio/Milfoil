@@ -1,4 +1,5 @@
-import {svg, number} from "./plot.js";
+import {svg} from "./plot.js";
+import {number, reading} from "./visual-kit.js";
 import {renderData} from "./visual-data.js";
 import {renderDiagrams} from "./visual-diagrams.js";
 import {renderLab} from "./visual-lab.js";
@@ -25,18 +26,24 @@ export function visual(root,element,selection,inspect,info) {
   const note=add(root,"div","mf-visual-note");
   if (!root.dataset.basis) add(note,"span","",info.group==="model"?"Illustrative model":basis[element.basis]);
   note.append(element.description);
-  let frame=0, stop=()=>{}, selector, data, detail, slider, position;
+  let frame=0, stop=()=>{}, selector, data, detail, slider, position, locate=null, drawnWidth=0;
   const controls=[];
   const save=()=>inspect({selected,progress,parameters:[...parameters]});
+  // Focus follows the selection into the redrawn figure before it is saved,
+  // so a page that redraws on save finds the same control to return to.
   function select(index) {
     stop();
+    const focused=chart.contains(document.activeElement);
     selected=index;
     paint();
+    if (focused) chart.querySelector('[data-figure-control="item-'+index+'"]')?.focus({preventScroll:true});
     save();
   }
   function paint() {
     if (!root.isConnected || !root.clientWidth) return;
     const width=Math.max(260,Math.floor(root.clientWidth));
+    // A redraw keeps the reader's place: the focused control is focused again.
+    const control=chart.contains(document.activeElement)?document.activeElement.dataset?.figureControl:undefined;
     chart.replaceChildren();
     function height(h) {
       chart.setAttribute("viewBox","0 0 "+width+" "+h);
@@ -46,15 +53,18 @@ export function visual(root,element,selection,inspect,info) {
     // Reserve room for the legend, playback and caption before sizing the axes.
     const available=surface && surface.clientWidth>=920
       ? Math.floor(surface.clientHeight*.89)-root.offsetHeight+chart.clientHeight : undefined;
-    renderers[info.group]({chart,width,height,available,element,selected,select,progress,parameters});
+    const drawn=renderers[info.group]({chart,width,height,available,element,selected,select,progress,parameters});
+    // A figure with items to inspect is a group of buttons, not one image.
+    chart.setAttribute("role",chart.querySelector(".mf-item")?"group":"img");
+    locate=drawn?.locate??null;
+    drawnWidth=width;
+    chart.style.touchAction=locate?"pan-y":"";
+    if (control) chart.querySelector('[data-figure-control="'+control+'"]')?.focus({preventScroll:true});
     if (selector) selector.value=String(selected);
     if (data) {
       const row=items[selected];
-      const values=row.values;
-      const column=form==="line"?Math.round(progress*(values.length-1)/100):null;
-      data.textContent=column===null ?
-        values.map(number).join(" · ")+(values.length&&element.unit?" "+element.unit:"") :
-        (element.labels[column]??String(column+1))+" · "+number(values[column])+" "+element.unit;
+      const column=form==="line"?Math.round(progress*(row.values.length-1)/100):undefined;
+      data.textContent=reading(element,selected,column);
       detail.textContent=row.detail;
     }
     if (slider) {
@@ -63,9 +73,38 @@ export function visual(root,element,selection,inspect,info) {
     }
     controls.forEach(({input,output},i)=>{
       input.value=parameters[i];
-      output.textContent=String(parameters[i]);
+      output.textContent=number(parameters[i]);
     });
   }
+  // Pointing along a trace moves its cursor, the same setting playback moves.
+  let pressed=null, dragged=false;
+  function scrub(event) {
+    const box=chart.getBoundingClientRect();
+    if (!locate || !box.width) return;
+    stop();
+    const next=locate((event.clientX-box.left)*drawnWidth/box.width);
+    if (next!==progress) {progress=next;paint();}
+  }
+  chart.addEventListener("pointerdown",event=>{
+    if (locate && !event.button) {pressed=event.pointerId;dragged=false;}
+  });
+  chart.addEventListener("pointermove",event=>{
+    if (pressed!==event.pointerId) return;
+    dragged=true;
+    scrub(event);
+  });
+  const lift=event=>{
+    if (pressed!==event.pointerId) return;
+    pressed=null;
+    if (dragged) save();
+  };
+  chart.addEventListener("pointerup",lift);
+  chart.addEventListener("pointercancel",lift);
+  chart.addEventListener("click",event=>{
+    if (!locate || dragged) return;
+    scrub(event);
+    save();
+  });
   if (items.length) {
     const row=add(root,"div","mf-values");
     selector=add(row,"select");

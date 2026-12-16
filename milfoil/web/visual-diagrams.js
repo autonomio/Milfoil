@@ -1,4 +1,5 @@
-import {number, svg} from "./plot.js";
+import {svg} from "./plot.js";
+import {figures, number} from "./visual-kit.js";
 
 // Relationships and quantities take the figure's certainty pen (--mark, class
 // mf-mark). Nodes, arrows, guides, selection and hit areas never do.
@@ -46,7 +47,7 @@ function label(g, value, x, y, width, anchor = "start", color = ink, limit = 1, 
 
 // Never ellipsize a magnitude. The inspector retains the full stored value.
 function amount(g, value, x, y, width, anchor, color) {
-  for (const s of [number(value), value.toExponential(2), value.toExponential(1), value.toExponential(0)]) {
+  for (const s of [4, 3, 2, 1].map(digits => figures(value, digits))) {
     if (lines(s,width,1,14)[0] === s) {
       label(g,s,x,y,width,anchor,color);
       return;
@@ -185,6 +186,19 @@ function tree(ctx) {
   });
 }
 
+// The point `back` px before the end of a cubic route, with the route's
+// heading there, so an arrowhead sits on the curve without measuring the DOM.
+function along(p0, p1, p2, p3, back) {
+  const at = t => [0, 1].map(k => (1-t)**3*p0[k] + 3*(1-t)**2*t*p1[k] + 3*(1-t)*t*t*p2[k] + t**3*p3[k]);
+  const points = Array.from({length:97}, (_, j) => at(j/96)), lengths = [0];
+  for (let j = 1; j < points.length; j++)
+    lengths.push(lengths[j-1] + Math.hypot(points[j][0]-points[j-1][0], points[j][1]-points[j-1][1]));
+  const target = Math.max(0, lengths.at(-1) - back);
+  const j = Math.max(1, lengths.findIndex(l => l >= target));
+  const [a, b] = [points[j-1], points[j]], f = (target - lengths[j-1]) / ((lengths[j] - lengths[j-1]) || 1);
+  return {x:a[0] + f*(b[0]-a[0]), y:a[1] + f*(b[1]-a[1]), angle:Math.atan2(b[1]-a[1], b[0]-a[0])};
+}
+
 function decision(ctx) {
   const {chart,width,element:{items},selected} = ctx;
   const x = Math.round(width*.34), room = width-x-20;
@@ -196,10 +210,9 @@ function decision(ctx) {
     const active = selected === i, y = (i+.5)*pitch, g = itemGroup(ctx,i);
     const d = `M14 ${mid} C${x*.57} ${mid} ${x*.5} ${y} ${x} ${y}`;
     hit(g,x-11,y-pitch/2,width-x+11,pitch);
-    const route = content(path(g,d,active ? blue : muted,active ? 1.4 : .7));
-    const tick = route.getTotalLength()-18;
-    const a = route.getPointAtLength(tick-1), b = route.getPointAtLength(tick);
-    arrow(g,b.x,b.y,Math.atan2(b.y-a.y,b.x-a.x),active?blue:ink);
+    content(path(g,d,active ? blue : muted,active ? 1.4 : .7));
+    const tip = along([14,mid],[x*.57,mid],[x*.5,y],[x,y],18);
+    arrow(g,tip.x,tip.y,tip.angle,active?blue:ink);
     marker(g,x,y,active);
     label(g,item.label,x+16,y,room,"start",active?blue:ink,limit,16);
   });
