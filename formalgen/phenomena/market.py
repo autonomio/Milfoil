@@ -1,6 +1,7 @@
 """Exchange and price formation."""
 
-from statistics import linear_regression, mean
+from math import isfinite
+from statistics import linear_regression, mean, median
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -35,9 +36,11 @@ SPEC = {
         "limit": "Straight schedules close to the old price. A single large seller sets prices differently.",
     }, {
         "target": "Repeated auctions",
-        "mapping": "Add a share of the last observed price minus its clearing price to the new clearing price, bounded below "
-                   "by zero. The measured shares are 0.8 for lab sessions and 0.3 for classes.",
-        "limit": "Requires a previous round. The returned price itself is the immediate clearing price.",
+        "mapping": "In the laboratory, start at the first price, move three quarters of the way to each later observation, "
+                   "then add a quarter of the change in clearing price for the next round. In classes carry forward 30% of "
+                   "the last gap from clearing at the midpoint.",
+        "limit": "Requires earlier prices. The returned price itself is immediate clearing. Recent prices alone did about "
+                 "as well in the laboratory.",
     }],
     "sources": [
         "https://www.core-econ.org/wp-content/uploads/2018/01/L8.6.1-Shifts-in-demand-and-supply.pdf#page=1",
@@ -101,18 +104,36 @@ def invariants():
             holds("Counting in cents changes no quantity", sample, recounted)]
 
 
+def next_price(prices, previous_clearing, clearing):
+    """Estimate the next laboratory round from completed rounds and the two schedules' clearing prices."""
+    prices = tuple(prices)
+    if not prices or not all(isfinite(x) and x >= 0 for x in (*prices, previous_clearing, clearing)):
+        raise ValueError("Supply earlier prices and both clearing prices as finite nonnegative numbers.")
+    recent = prices[0]
+    for price in prices[1:]:
+        recent = .25 * recent + .75 * price
+    return max(0, recent + .25 * (clearing - previous_clearing))
+
+
 def evidence():
     """Where prices settle in double auctions, in the laboratory and in classes."""
     found = []
     crossing = "immediate clearing"
     for data, unit, keep, scope in (
         (table("auctions"), "laboratory markets", .8,
-         "Keep 80 % of the last first-half price gap from clearing, even if schedules shift. Omit the single-round session "
-         "because it has no earlier price."),
+         "Forecast each later round using only completed rounds and the scheduled change in clearing price. Give the most "
+         "recent price 75% weight and pass on 25% of a schedule change. Count each trade once at the price paid by the buyer."),
         (table("classes"), "classroom markets", .3,
          "Keep 30 % of the gap on one teaching platform. Seven countries, mostly the U.S. and Canada."),
     ):
         sources, errors = {}, {}
+        laboratory = unit == "laboratory markets"
+        rivals = [crossing, "the average of all values and costs", "the last price of the first half",
+                  "the mean price of the first half"]
+        if laboratory:
+            rivals[:0] = ["80% of the last first-half gap carried forward from clearing", "the last completed round",
+                          "the mean of the last two rounds", "the mean of the last three rounds", "the median of the last three rounds",
+                          "recent prices without the schedule change"]
         for row in data["rows"]:
             guesses = _settles(row["values"], row["costs"]), mean(row["values"] + row["costs"])
             sources.setdefault(row[data["columns"][0]], []).extend((*guesses, price) for price in row["prices"])
@@ -122,13 +143,21 @@ def evidence():
                 continue
             old, _, last = rounds[half - 1]
             gap = keep * (last - old)
-            average = mean(p for _, _, p in rounds[:half])
-            errors[source] = [[100 * abs(guess / price - 1) for guess in (max(0, target + gap), target, middle, last, average)]
-                              for target, middle, price in rounds[half:]]
-        found.append(versus(errors, rivals=[crossing, "the average of all values and costs", "the last price of the first half",
-                                            "the mean price of the first half"], unit=unit,
+            prices = [p for _, _, p in rounds[:half]]
+            average = mean(prices)
+            errors[source] = []
+            for target, middle, price in rounds[half:]:
+                frozen = max(0, target + gap)
+                estimates = [frozen]
+                if laboratory:
+                    estimates = [next_price(prices, old, target), frozen, prices[-1], mean(prices[-2:]),
+                                 mean(prices[-3:]), median(prices[-3:]), next_price(prices, old, old)]
+                    old = target
+                    prices.append(price)
+                errors[source].append([100 * abs(guess / price - 1) for guess in (*estimates, target, middle, last, average)])
+        found.append(versus(errors, rivals=rivals, unit=unit,
                             error="% off the price", source=data["source"], locator=data["locator"], gives="price",
-                            variants={crossing: {}}, scope=scope + " The share comes from development markets. The price "
+                            variants={crossing: {}}, scope=scope + " Weights come from development markets. The price "
                             "output itself and its range describe immediate clearing."))
     return found
 
