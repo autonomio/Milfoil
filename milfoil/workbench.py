@@ -498,7 +498,8 @@ class Server(ThreadingHTTPServer):
 def serve(port, document=None, *, database=":memory:", responder=None):
     server = Server(("127.0.0.1", port), Handler)
     try:
-        server.inquiry = Inquiry(database, responder)
+        # Local databases can be shared, so leave other processes' attempts open.
+        server.inquiry = Inquiry(database, responder, monitored=responder is codex_turn, recover=False)
         if isinstance(document, dict) and ("thread" in document or "turns" in document):
             server.inquiry.import_file(document, server.inquiry.revision)
             document = None

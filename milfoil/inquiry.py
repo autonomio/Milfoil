@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from secrets import token_hex
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import RLock, Thread
 from time import time
@@ -13,7 +14,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from formalgen.codex_client import read_reply, run_codex
+from formalgen.codex_client import read_reply, stop_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
@@ -23,6 +24,7 @@ from .manifest import Manifest, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt
 from .public_data import MAX_SOURCES, fetch
 from .research_models import ASTRA, MODELS, model_args
+from .turn_stream import TurnStream, _MESSAGES
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
 
 SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
@@ -393,8 +395,18 @@ def parse_reply(raw, context):
     return reply
 
 
-def codex_turn(context):
-    """Request a structured completion using the local Codex sign-in."""
+# As on hosted desks: five minutes without provider activity, never a fixed duration.
+_IDLE_SECONDS = 300
+_OUTPUT_LIMIT = 8 * 1024 * 1024
+# The local desk has no Settings. Point to the Codex CLI instead.
+_LOCAL_ERRORS = _MESSAGES | dict(
+    authentication="Sign in again with codex login and retry.",
+    access=f"Codex denied access to {MODELS['codex'][ASTRA]['label']}. Check your plan and Codex CLI version.",
+    selection=f"Codex could not honor {MODELS['codex'][ASTRA]['label']}. Update the Codex CLI and retry.")
+
+
+def codex_turn(context, activity=None):
+    """Request a structured completion using the local Codex sign-in. Report to activity, if any."""
     with TemporaryDirectory(prefix="milfoil-") as directory:
         root = Path(directory)
         schema, output = root / "reply.json", root / "answer.json"
@@ -403,11 +415,27 @@ def codex_turn(context):
                "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only",
                "-c", "mcp_servers={}", "-c", 'web_search="live"', "--json",
                "--output-schema", str(schema), "--output-last-message", str(output),
-               *model_args("codex", ASTRA)]
+               *model_args("codex", ASTRA), "-"]
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
-        if run_codex([*cmd, "-"], prompt, root, 300, cwd=root):
-            raise RuntimeError("Codex could not answer. Check codex login status and retry.")
-        return parse_reply(read_reply(output), context)
+        stream = TurnStream(ASTRA, MODELS["codex"][ASTRA]["effort"], activity, messages=_LOCAL_ERRORS)
+        try:
+            process = subprocess.Popen(cmd, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+        except OSError:
+            stream.report("launch_failed")
+            raise RuntimeError("The Codex CLI is unavailable. Install it and sign in with codex login.") from None
+        with process:
+            try:
+                stream.read(process, prompt, _IDLE_SECONDS, _OUTPUT_LIMIT, claude=False)
+            except (TypeError, KeyError, AttributeError, RecursionError):
+                stream.fail("protocol")
+            finally:
+                stop_codex(process)
+        try:
+            raw = read_reply(output)
+        except OSError:
+            raise ValueError("Return the structured Milfoil reply as your final message.") from None
+        return parse_reply(raw, context)
 
 
 def _design(turn):
@@ -708,7 +736,7 @@ def _reference(turn, selection):
 
 class Inquiry:
     """One current inquiry per desk. Completed turns are immutable and digest-linked."""
-    def __init__(self, path=":memory:", responder=None, *, monitored=False):
+    def __init__(self, path=":memory:", responder=None, *, monitored=False, recover=None):
         self.lock = RLock()
         self.responder = responder
         self.agent_label = MODELS["codex"][ASTRA]["label"] if responder is codex_turn else (
@@ -716,7 +744,9 @@ class Inquiry:
         self.mirror = None
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.monitored = monitored
-        self.events = EventLog(self.db, self.lock, recover=monitored)
+        # Only a desk that owns its database may close attempts left open by a stopped
+        # process. Another process can still be answering in a shared local database.
+        self.events = EventLog(self.db, self.lock, recover=monitored if recover is None else recover)
         self.activity = None
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
         row = self.db.execute("SELECT body FROM inquiries ORDER BY updated DESC LIMIT 1").fetchone()
@@ -826,10 +856,10 @@ class Inquiry:
             return self._copy(source, "import", layout, file_id=report["file_id"])
 
     def _start_attempt(self, action):
-        if self.monitored and self.responder:
-            selection = self.responder.selection() | dict(route="hosted")
-        elif self.responder is codex_turn:
+        if self.responder is codex_turn:
             selection = dict(route="local", provider="codex", model=ASTRA, effort=MODELS["codex"][ASTRA]["effort"])
+        elif self.monitored and self.responder:
+            selection = self.responder.selection() | dict(route="hosted")
         else:
             selection = dict(route="automatic" if self.responder else "attached")
         self.activity = Activity(self.events, self.book, selection, action,
@@ -1055,7 +1085,9 @@ class Inquiry:
                     context["rejected_reply"] = rejected
                 reply = None
                 try:
-                    reply = self.responder(context)
+                    # A hosted workspace reads the attempt from its inquiry.
+                    reply = (codex_turn(context, activity) if self.responder is codex_turn
+                             else self.responder(context))
                     if self._respond(reply)["thread"]["phase"] == "ready":
                         return
                     correction, rejected, retries = None, None, 0
