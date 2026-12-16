@@ -27,7 +27,7 @@ For a hosted client, use the same authenticated session on all API calls. Read `
 
 ### Hosted turn progress
 
-The canvas shows the current activity and elapsed time. The five-minute timeout counts provider inactivity. A turn can run longer while the provider reports progress. **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
+On hosted desks and local desks with automatic Codex replies, the canvas shows the current activity and elapsed time. The five-minute timeout counts provider inactivity. A turn can run longer while the provider reports progress. **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
 
 Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
 
