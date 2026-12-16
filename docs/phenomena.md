@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 25 were great, 33 level, 2 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 29 were great, 29 level, 2 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -111,10 +111,18 @@ Phase, feedback, memory, hysteresis and growth moved to great. A second pass use
 - **Chaos.** Fit a one-step logistic map on the first half of each count series. Keep its forecast between the latest count and the median so far. The ten held-back sources favor this rule over the map alone. The 90th percentile error still reaches 156% of the mean count. The grade applies only to this one-step forecast and says nothing about whether the observed system is chaotic.
 - **Delay and radiation.** The river forecast combines local travel time with travel time estimated from other rivers. The light forecast combines local absorption with absorption estimated from other cruises. Both remain level.
 
+### Four applications with more information
+
+The same split and grading rule apply. The previous results on these sources were known. The original forecasts remain in each comparison. The new grades apply when the extra information is available.
+
+- **Aggregation.** Given the latest mean household size and one earlier survey, multiply the share at size `m` by `r^m` and normalize. The factors specific to each size cancel between equilibria. Solve for `r` so the adjusted mean matches, counting six or more as 6.5. Each earlier survey supplies a separate estimate of the latest distribution. Each country carries equal weight. On 18 held-back countries the average miss was 3.17% against 5.39% for a linear adjustment. Using only the most recent prior survey, carrying its shares forward did just as well.
+- **Percolation.** Use mean degree discounted for clustering and positive degree assortativity, and start with a connected tenth. This lowered the 90th percentile error from 39.2 to 24.4 percentage points across 61 network collections. The direct random-graph output keeps the 39.2-point range. Repeated contacts can inflate the degree.
+- **Sorting.** A group with initial share `p` and threshold distribution `Pr(T ≤ p) = p⁵` has a share `p(1 − p⁵)` of the total below threshold. Fit a nonpositive slope on alternating tracts. Add half the mean residual from up to four nearby entries in file order. The other tracts test the estimate. The average regional error fell from 6.41 to 6.09 points compared with using the same local adjustment alone. The 90th percentiles were close, 9.22 and 9.20. File order does not guarantee adjacency. This cannot identify individual choices.
+- **Interaction.** All 1,405 eligible feeding experiments are included. One had no feeding in the fitting half. The handling curve takes three quarters of the weight and local interpolation one quarter. On 168 held-back papers the average error fell from 22.3% to 21.4% of mean intake. On just the longest series per paper the improvement in the 90th percentile did not hold.
+
 ### What still needs data
 
-- **Interaction** is level on feeding rates. The second comparison used to count connected bottles separately. Grouping them by network design, year and medium leaves only 5 of 15 sources held back. This change in grade reflects fewer independent sources, with no improvement demonstrated on that comparison.
-
+- **Interaction** still has only 5 of 15 culture series or networks held back. Connected bottles count together. The feeding result does not establish accuracy on population changes.
 - **Routing** now has six held-back sources after adding the [Wi-Fi and LTE measurements in test scenario 1](https://patents.google.com/patent/WO2021129861A1/en). The gain is inconclusive. Adding the separate capacities can greatly overstate the flow achieved together.
 - **Quantum and delegation** have 12 and 14 sources, with only 5 and 2 held back. Even a clean sweep of five could be luck. The [photon experiment in Table I of Moreva et al.](https://arxiv.org/abs/1710.00707) counts once.
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).

@@ -38,7 +38,9 @@ SPEC = {
                  "require independent estimates.",
     }, {
         "target": "Predators that get full",
-        "mapping": "Handling is the time spent on each catch. Its inverse is the most one consumer can take per day.",
+        "mapping": "Handling is the time spent on each catch. Its inverse is the most one consumer can take per day. "
+                   "When estimating a missing intake, move the curve a quarter of the way toward the line between "
+                   "the nearest measured densities, using the endpoint outside the measured interval.",
         "limit": "One kind of prey and consumers that ignore each other.",
     }],
     "sources": [
@@ -160,9 +162,12 @@ def evidence():
         n, sx, sy = len(near), sum(d for d, _ in near), sum(e for _, e in near)
         slope = (n * sum(d * e for d, e in near) - sx * sy) / (n * sum(d * d for d, _ in near) - sx * sx)
         seen = sum(e for _, e in other) / len(other) or max(e for _, e in pairs)
-        errors[row["paper"]] = [[100 * abs(guess - e) / seen for guess in (
-            -predict(d, 1, 0, contact, 1, 0, handling)["resource_rate"], max(0, (sy - slope * sx) / n + slope * d),
-            float(np.interp(d, *zip(*near))))] for d, e in other]
+        cases = errors.setdefault(row["paper"], [])
+        for d, e in other:
+            curve = -predict(d, 1, 0, contact, 1, 0, handling)["resource_rate"]
+            local = float(np.interp(d, *zip(*near)))
+            guesses = .75 * curve + .25 * local, curve, max(0, (sy - slope * sx) / n + slope * d), local
+            cases.append([100 * abs(guess - e) / seen for guess in guesses])
     series, cultures = {}, table("cultures")
     for row in cultures["rows"]:
         squares = [0, 0, 0]
@@ -177,10 +182,12 @@ def evidence():
         if name.startswith("green_") and "_isolated_" not in name:
             name = name.rsplit("_", 1)[0]
         series.setdefault(name, []).append([sqrt(max(s, 0) / 2) / log(10) for s in squares])
-    return [versus(errors, rivals=["an intake that grows in a straight line", "a straight line between the two nearest densities"],
+    return [versus(errors, rivals=["the handling curve alone", "an intake that grows in a straight line",
+                                   "a straight line between the two nearest densities"],
                    unit="papers on feeding rates", error="% of mean intake off", source=data["source"], locator=data["locator"],
-                   scope="The encounter term with handling, two numbers per experiment, between densities that were tried. Beyond the "
-                         "highest density tried it was no better than a line."),
+                   scope="Fit contact and handling on alternate densities, starting with the lowest. Give that curve three "
+                         "quarters of the weight and linear interpolation one quarter, holding the last observation beyond "
+                         "the fitted densities. Skip a fit with no feeding. All experiments in a paper count together."),
             versus(series, rivals=["each population keeping its own rate", "unchanged counts"], unit="culture series or networks",
                    error="orders of magnitude off the next count", source=cultures["source"], locator=cultures["locator"],
                    scope="Rates and coupling from the first half of each series. Connected bottles of one design in the same year "

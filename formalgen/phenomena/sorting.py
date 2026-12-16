@@ -40,8 +40,9 @@ SPEC = {
                  "layout and a mixing baseline.",
     }, {
         "target": "Tipping of neighborhoods",
-        "mapping": "Sites become homes. Below a share of similar neighbors people leave.",
-        "limit": "One threshold for all. Prices, income and discrimination in housing also separate groups.",
+        "mapping": "For a group with share p and thresholds distributed as Pr(T ≤ p) = p⁵, the share of the whole "
+                   "population in that group below its threshold is p(1 − p⁵).",
+        "limit": "This tests an aggregate pattern. Changes in a tract do not identify individual moves or motives.",
     }],
     "sources": [
         "https://doi.org/10.1080/0022250X.1971.9989794",
@@ -157,8 +158,34 @@ def invariants():
             holds("Nobody moves to a place they would not accept", sample, content)]
 
 
+def _moments(share, change):
+    """Keep enough cross products to fit on alternating tracts and test on the others, without storing tract records."""
+    import numpy as np
+
+    exposed = share * (1 - share ** 5)
+    tracts = np.column_stack((exposed, change))
+    first, other = tracts[::2], tracts[1::2]
+    center = first.mean(axis=0)
+
+    def nearby(side):
+        # Two (or four) observations on either side in the source order, truncated at the region's ends.
+        return np.array([first[max(0, i + 1 - side):i + 1 + side].mean(axis=0) for i in range(len(other))])
+
+    fit = first - center
+    test = other - (center + nearby(2)) / 2
+    eight = other[:, 1] - nearby(4)[:, 1]
+    return [*(fit.T @ fit)[0], *(test.T @ test)[0], test[:, 1] @ test[:, 1], eight @ eight]
+
+
+def _losses(moments):
+    """Fit the decline per exposed resident on the first half alone. A positive slope implies no decline."""
+    xx, xy, uu, uv, vv, eight = moments
+    slope = min(0, xy / xx) if xx else 0
+    return vv - 2 * slope * uv + slope * slope * uu, vv, eight
+
+
 def evidence():
-    """Neighborhoods of U.S. regions, 2000 to 2010. Do those below a share of white residents lose more of them?"""
+    """Forecast 2000–2010 changes in the white share of U.S. census tracts within each commuting zone."""
     errors, data = {}, table("sorting")
     for row in data["rows"]:
         classes = [(share, part[:3], part[3:]) for share, *part in row["classes"]]
@@ -175,17 +202,22 @@ def evidence():
                 left = sum(part[2] - 2 * f * part[1] + f * f * part[0] for part, f in zip((below, above), falls))
                 best = min(best, (left, share, *falls))
         _, share, low, high = best
-        off, count = [0, 0], 0
+        off, count = [0, 0, 0], 0
         for at, _, (n, change, square) in classes:
             count += n
-            # Leaving needs a share below the threshold, which is the lens's rule with a better place elsewhere.
-            for i, guess in enumerate((low if _moves(at, 1, share) else high, same)):
+            near = [part for start, part, _ in classes if abs(start - at) < .16]
+            local = (sum(part[1] for part in near) + 3 * same) / (sum(part[0] for part in near) + 3)
+            for i, guess in enumerate((low if _moves(at, 1, share) else high, same, local)):
                 off[i] += square - 2 * guess * change + guess ** 2 * n
-        errors[row["zone"]] = [[sqrt(max(v, 0) / count) for v in off]]
-    return [versus(errors, rivals=["the same change everywhere"], unit="U.S. regions", error="points off the change in share",
+        losses = [*_losses(row["moments"]), *off]
+        errors[row["zone"]] = [[sqrt(max(v, 0) / count) for v in losses]]
+    return [versus(errors, rivals=["the same local adjustment without a threshold effect", "the eight nearby entries alone",
+                                   "one threshold per region", "the same change everywhere", "tracts of similar initial share"],
+                   unit="U.S. regions", error="points off the change in share",
                    source=data["source"], locator=data["locator"],
-                   scope="One threshold and two mean changes per region from every other tract, judged on the rest. The gain is small. "
-                         "It shows leaving below a threshold, not why people left, and not the crowd's separation.")]
+                   scope="Every other tract supplies the regional trend with p(1 − p⁵) and half the average residual of up "
+                         "to four nearby entries in file order. The other tracts test it. This estimates missing changes "
+                         "in the same decade. It cannot establish individual preferences or predict another decade.")]
 
 
 def checks():

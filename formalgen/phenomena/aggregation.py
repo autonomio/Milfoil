@@ -37,6 +37,12 @@ SPEC = {
         "mapping": "Singles form teams at the given per-pair rate. Each existing team can disband.",
         "limit": "All pairs equally eligible. No larger teams or arrivals. Rates describe a "
                  "hypothetical random matching model.",
+    }, {
+        "target": "Households by size",
+        "mapping": "With size-specific joining factors fixed, changing λ by a factor r multiplies the weight of size m "
+                   "by r to the power m. Start from an earlier survey and choose r to match the new mean size.",
+        "limit": "One earlier distribution and the current mean are required. The last class, six or more, counts as "
+                 "6.5 people. This estimates a distribution, not the reasons for moving.",
     }],
     "sources": [
         "https://www.sciencedirect.com/science/article/pii/S0167278906003022",
@@ -109,12 +115,34 @@ def invariants():
             holds("Once settled, as many pairs form as split", sample, steady)]
 
 
+_PEOPLE = (1, 2, 3, 4, 5, 6.5)
+
+
+def _shares(counts):
+    total = sum(counts)
+    return [c / total for c in counts]
+
+
+def _adjust(prior, average):
+    """The ratio of two settled distributions cancels each size's fixed propensity and factorial."""
+    low, high = -10., 10.
+    for _ in range(50):
+        shift = (low + high) / 2
+        share = _shares([p * exp(shift * m) for p, m in zip(prior, _PEOPLE, strict=True)])
+        if sum(m * p for m, p in zip(_PEOPLE, share)) < average:
+            low = shift
+        else:
+            high = shift
+    return share
+
+
 def evidence():
-    """Households by size. The average size sets λ, and the share of every size is forecast."""
+    """Estimate the latest distribution from one earlier survey and the latest mean. Try every available earlier year."""
     errors, data = {}, table("aggregation")
+    centered = [m - sum(_PEOPLE) / len(_PEOPLE) for m in _PEOPLE]
     for row in data["rows"]:
-        alike = min((other for other in data["rows"] if other is not row and not held_back(other["country"])),
-                    key=lambda other: abs(other["average"] - row["average"]))
+        alike = sorted((other for other in data["rows"] if other is not row and not held_back(other["country"])),
+                       key=lambda other: abs(other["average"] - row["average"]))
         low, high = 1e-9, 50.
         for _ in range(80):
             x = (low + high) / 2
@@ -122,16 +150,30 @@ def evidence():
             average = sum(m * c for m, c in enumerate(sizes, 1)) / sum(sizes)
             low, high = (low, x) if average > row["average"] else (x, high)
         more = 1 - 1 / row["average"]
-        found, off = [s / sum(row["shares"]) for s in row["shares"]], []
-        for counts in (sizes, [more ** m for m in range(400)], alike["shares"]):
-            share = [c / sum(counts) for c in counts]
-            guess = share[:5] + [sum(share[5:])]
-            off.append(50 * sum(abs(g - s) for g, s in zip(guess, found)))
-        errors[row["country"]] = [off]
-    return [versus(errors, rivals=["the same chance of one more member at every size", "the country with the nearest average"],
+        found = _shares(row["shares"])
+
+        def miss(share):
+            return 50 * sum(abs(g - s) for g, s in zip(share[:5] + [sum(share[5:])], found))
+
+        nearest = [_shares(other["shares"]) for other in alike[:3]]
+        fixed = [miss(_shares(sizes)), miss(_shares([more ** m for m in range(400)])), miss(nearest[0]),
+                 miss([sum(part) / len(nearest) for part in zip(*nearest)])]
+        cases = []
+        for _, *counts in row["earlier"]:
+            prior = _shares(counts)
+            gap = row["average"] - sum(m * p for m, p in zip(_PEOPLE, prior))
+            slope = gap / sum(x * x for x in centered)
+            linear = _shares([max(0, p + slope * x) for p, x in zip(prior, centered)])
+            cases.append([miss(_adjust(prior, row["average"])), *fixed, miss(prior), miss(linear)])
+        # Without a previous survey every history-based method falls back to the original equilibrium.
+        errors[row["country"]] = cases or [[fixed[0], *fixed, fixed[0], fixed[0]]]
+    return [versus(errors, rivals=["the same joining rule for all sizes", "the same chance of one more member at every size",
+                                   "the country with the nearest average", "the three nearest averages",
+                                   "the earlier shares unchanged", "a linear adjustment to the earlier shares"],
                    unit="countries", error="% of households off", source=data["source"], locator=data["locator"],
-                   scope="Households of 1 to 6 or more people from their average size. This tests the spread of sizes, not "
-                         "that people joined and left in this way.")]
+                   scope="Estimate sizes 1 to 6+ from the latest mean and one earlier distribution, weighting each country "
+                         "equally across all earlier surveys. Count 6+ as 6.5. The gain does not hold reliably for the "
+                         "most recent survey alone. The comparison cannot identify how households formed.")]
 
 
 def checks():
