@@ -1,6 +1,10 @@
 import {number, svg} from "./plot.js";
 
+// Relationships and quantities take the figure's certainty pen (--mark, class
+// mf-mark). Nodes, arrows, guides, selection and hit areas never do.
 const ink = "var(--ink)", blue = "var(--blue)", muted = "var(--muted)", paper = "var(--paper)";
+const inked = "var(--mark,var(--ink))";
+const content = node => (node.classList.add("mf-mark"), node);
 const tau = 2 * Math.PI;
 let ruler;
 
@@ -75,8 +79,9 @@ function path(g, d, stroke = ink, weight = 1) {
 }
 function marker(g, cx, cy, active, r = 4) {
   const stroke = active ? blue : ink;
-  svg("circle", {cx,cy,r,stroke,fill:paper}, g);
+  const node = svg("circle", {cx,cy,r,stroke,fill:paper}, g);
   if (active) svg("circle", {cx,cy,r:r+3,stroke,"stroke-width":1.4}, g);
+  return node;
 }
 function arrow(g, x, y, angle, stroke = ink) {
   svg("path", {d:"M-4 -3L1 0L-4 3",stroke,transform:`translate(${x} ${y}) rotate(${angle*360/tau})`}, g);
@@ -97,11 +102,11 @@ function sequence(ctx) {
     const {x:a,y:b} = stations[i-1];
     if (a === x) {
       const edge = x < width/2 ? 4 : width-4;
-      path(chart, `M${a} ${b}H${edge}V${y}H${x}`, muted, .7);
+      content(path(chart, `M${a} ${b}H${edge}V${y}H${x}`, muted, .7));
       arrow(chart, edge, (b+y)/2, Math.PI/2);
     } else {
       const mid = (a+x)/2;
-      path(chart, `M${a} ${b}C${mid} ${b} ${mid} ${y} ${x} ${y}`, muted, .7);
+      content(path(chart, `M${a} ${b}C${mid} ${b} ${mid} ${y} ${x} ${y}`, muted, .7));
       arrow(chart, mid, (b+y)/2, Math.atan2(2*(y-b), x-a));
     }
   });
@@ -120,7 +125,7 @@ function cycle(ctx) {
   const half = Math.ceil(items.length/2), cy = Math.max(106, half*24+18), cx = width/2;
   const rx = Math.min(width*.175, cy-25), ry = cy-20;
   ctx.height(2*cy);
-  svg("ellipse", {cx,cy,rx,ry,stroke:muted,"stroke-width":.7}, chart);
+  content(svg("ellipse", {cx,cy,rx,ry,stroke:muted,"stroke-width":.7}, chart));
   // Equal spacing along y on each side keeps adjacent labels apart near the poles.
   const angles = items.map((item,i) => i < half ? Math.asin((2*i+1)/half-1)
     : Math.PI + Math.asin((2*(i-half)+1)/(items.length-half)-1));
@@ -167,8 +172,8 @@ function tree(ctx) {
     if (!i) return;
     const {x:a,y:b} = positions[items[i].links[0]], {x,y} = positions[i];
     const mid = (a+x)/2;
-    path(chart, wide ? `M${a} ${b}C${mid} ${b} ${mid} ${y} ${x} ${y}`
-      : `M${a} ${b}V${y-8}Q${a} ${y} ${a+8} ${y}H${x}`,focus.has(i)?blue:muted);
+    content(path(chart, wide ? `M${a} ${b}C${mid} ${b} ${mid} ${y} ${x} ${y}`
+      : `M${a} ${b}V${y-8}Q${a} ${y} ${a+8} ${y}H${x}`,focus.has(i)?blue:muted));
   });
   order.forEach(i => {
     const {x,y} = positions[i], g = itemGroup(ctx,i);
@@ -191,7 +196,7 @@ function decision(ctx) {
     const active = selected === i, y = (i+.5)*pitch, g = itemGroup(ctx,i);
     const d = `M14 ${mid} C${x*.57} ${mid} ${x*.5} ${y} ${x} ${y}`;
     hit(g,x-11,y-pitch/2,width-x+11,pitch);
-    const route = path(g,d,active ? blue : muted,active ? 1.4 : .7);
+    const route = content(path(g,d,active ? blue : muted,active ? 1.4 : .7));
     const tick = route.getTotalLength()-18;
     const a = route.getPointAtLength(tick-1), b = route.getPointAtLength(tick);
     arrow(g,b.x,b.y,Math.atan2(b.y-a.y,b.x-a.x),active?blue:ink);
@@ -221,7 +226,7 @@ function timeline(ctx) {
     const value = number(positions[i]);
     label(g,unit && item.values.length ? value+" "+unit : value,x,y,gutter-3,"start",active?blue:muted,2);
     label(g,item.label,x+gutter,y,width-x-gutter-4,"start",active?blue:ink,2);
-    marker(g,left,ys[i],active,3);
+    content(marker(g,left,ys[i],active,3));
   });
 }
 
@@ -234,7 +239,7 @@ function venn(ctx) {
   const region = (outer, sweep, back) =>
     `M${cx} ${cy-dy}a${r} ${r} 0 ${outer} ${sweep} 0 ${2*dy}a${r} ${r} 0 0 ${back} 0 ${-2*dy}Z`;
   const paths = [region(1,0,1),region(0,1,1),region(1,1,0)];
-  for (const x of [cx-r/2,cx+r/2]) svg("circle",{cx:x,cy,r,stroke:ink},chart);
+  for (const x of [cx-r/2,cx+r/2]) content(svg("circle",{cx:x,cy,r,stroke:inked},chart));
   items.forEach((item,i) => {
     const g = itemGroup(ctx,i), x = cx+(i-1)*r, active = selected===i;
     svg("path",{d:paths[i],fill:"transparent",stroke:active?blue:"none","stroke-width":1.4},g);
@@ -260,7 +265,7 @@ function dots(ctx) {
   const offset = i => (i+.5+Math.floor(i/5)*.4)*pitch;
   for (let i=0;i<total;i++) {
     const cx = (width-slots(cols)*pitch)/2 + offset(i%cols), cy = top + offset(Math.floor(i/cols));
-    svg("circle",{cx,cy,r:pitch*.285,stroke:i<yes?blue:muted,fill:i<yes?blue:"none"},g);
+    content(svg("circle",{cx,cy,r:pitch*.285,stroke:i<yes?blue:muted,fill:i<yes?blue:"none"},g));
   }
   label(g,`${yes} of ${total} · ${number(yes*100/total)}%`,width/2,h-15,width-8,"middle",blue,1,16);
 }
@@ -290,7 +295,7 @@ function treemap(ctx) {
   order.filter(i=>i!==selected).concat(selected).forEach(i => {
     const {x,y,w,h} = tiles[i], active = i===selected, color = active ? blue : ink;
     const g = itemGroup(ctx,i);
-    svg("rect",{x,y,width:w,height:h,fill:"transparent",stroke:active?blue:muted,"stroke-width":active?1.4:.7},g);
+    content(svg("rect",{x,y,width:w,height:h,fill:"transparent",stroke:active?blue:inked,"stroke-width":active?1.4:.7},g));
     if (w<22 || h<20) return;
     const room = h>=46 && w>=46;
     if (w>=46) label(g,items[i].label,x+w/2,y+h/2-(room ? 10 : 0),w-10,"middle",color,h>=66?2:1);
@@ -310,7 +315,7 @@ function funnel(ctx) {
     if (i) {
       for (const side of [-1,1]) path(g,`M${cx+side*radii[i-1]} ${y-step}L${cx+side*r} ${y}`,muted,.7);
     }
-    path(g,`M${cx-r} ${y}h${r*2}`,active?blue:ink,active?1.4:1);
+    content(path(g,`M${cx-r} ${y}h${r*2}`,active?blue:inked,active?1.4:1));
     marker(g,cx+r,y,active,3);
     label(g,item.label,3,y,cx-half-12,"start",active?blue:ink,2);
     amount(g,item.values[0],width-3,y,width-cx-half-12,"end",active?blue:ink);
@@ -330,7 +335,7 @@ function allocation(ctx) {
     const g = itemGroup(ctx,i), active = selected===i, v = item.values[0];
     const span = length*v/total, baseline = top+(i+.5)*length/items.length;
     hit(g,x-4,baseline-17,width-x+4,34);
-    svg("rect",{x:4,y,width:bar,height:span,fill:"transparent",stroke:active?blue:ink,"stroke-width":active?1.4:.7},g);
+    content(svg("rect",{x:4,y,width:bar,height:span,fill:"transparent",stroke:active?blue:inked,"stroke-width":active?1.4:.7},g));
     path(g,`M${bar+4} ${y+span/2}L${x-9} ${baseline}`,active?blue:muted,.7);
     if (active) marker(g,bar+4,y+span/2,true,2.5);
     label(g,item.label,x,baseline,width*.73-x-3,"start",active?blue:ink,2);
