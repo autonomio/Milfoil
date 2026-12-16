@@ -12,25 +12,28 @@ def _specialize(kernel, axis):
     broadcast = set()
     fixed = [f"let r{i} = x{i};" for i in range(kernel.arity) if i != axis]
     hot = []
-    for i, args, statement in kernel.instructions():
+    for i, name, args, statement in kernel.instructions():
         if varying.isdisjoint(args):
             fixed.append(statement)
         else:
             varying.add(i)
             broadcast.update(set(args) - varying)
-            hot.append(statement)
+            op = "$" + name if name in {"add", "sub", "mul", "div", "neg"} else name
+            operands = ", ".join(f"r{j}" for j in args)
+            hot.append(f"let r{i} = {op}({operands});")
     if kernel.output not in varying:
         return f"{axis} => {{ {' '.join(fixed)} out.fill(r{kernel.output}); return out.len(); }}"
-    fixed.extend(f"let r{i} = V::splat(r{i});" for i in sorted(broadcast))
+    fixed.extend(f"let r{i} = $splat(r{i});" for i in sorted(broadcast))
     return f"""
         {axis} => {{
             {' '.join(fixed)}
-            let offsets = V::ticks(0.0, step);
-            let denominator = V::splat(den);
+            let offsets: $raw = transmute(std::array::from_fn::<f64, WIDTH, _>(|j| j as f64 * step));
+            let denominator = $splat(den);
             for dst in out.chunks_exact_mut(WIDTH) {{
-                let r{axis} = (V::splat(start + (i as f64) * step) + offsets) / denominator;
+                let base = $splat(start + (i as f64) * step);
+                let r{axis} = $div($add(base, offsets), denominator);
                 {' '.join(hot)}
-                r{kernel.output}.store(dst);
+                dst.copy_from_slice(&transmute::<$raw, [f64; WIDTH]>(r{kernel.output}));
                 i += WIDTH;
             }}
         }}"""
@@ -47,7 +50,7 @@ def source(kernels):
         scalar = ", ".join(f"if axis == {i} {{ tick }} else {{ x{i} }}" for i in range(k.arity))
         arms = [_specialize(k, i) for i in range(k.arity)]
         loops.append(f"""
-        #[inline(always)]
+        #[target_feature(enable = $feature)]
         pub unsafe fn {ident}(out: &mut [f64], {formals}) -> usize {{
             let mut i = 0;
             match axis {{
@@ -57,18 +60,12 @@ def source(kernels):
             i
         }}""")
         exports.append(f"""
-        #[cfg(target_arch = "x86_64")]
-        #[target_feature(enable = "avx")]
-        unsafe fn avx_{ident}(out: &mut [f64], {formals}) -> usize {{
-            avx::{ident}({actuals})
-        }}
-
         #[no_mangle]
         pub unsafe extern "C" fn {ident}_series(dst: *mut f64, n: usize, {formals}) {{
             let out = std::slice::from_raw_parts_mut(dst, n);
             let first = match kernel_width() {{
                 #[cfg(target_arch = "x86_64")]
-                4 => avx_{ident}({actuals}),
+                4 => avx::{ident}({actuals}),
                 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
                 2 => base::{ident}({actuals}),
                 _ => 0,

@@ -1,99 +1,66 @@
 // Each generated graph is inlined into the loop for the selected hardware.
 // No fast-math reassociation or approximate transcendental operations.
+// The macro expands arithmetic directly inside feature-qualified loops.
+// Only the dispatcher can reach AVX, after checking support at runtime.
 macro_rules! vectors {
-    ($raw:ty, $width:literal, $splat:ident, $add:ident, $sub:ident, $mul:ident, $div:ident, $neg:expr) => {
+    ($feature:literal, $raw:ty, $width:literal, $splat:ident, $add:ident, $sub:ident,
+     $mul:ident, $div:ident, $neg:ident) => {
         use std::mem::transmute;
         pub const WIDTH: usize = $width;
 
-        #[derive(Clone, Copy)]
-        pub struct V($raw);
-
-        impl V {
-            #[inline(always)]
-            pub unsafe fn splat(x: f64) -> Self {
-                Self($splat(x))
-            }
-
-            #[inline(always)]
-            pub unsafe fn ticks(first: f64, step: f64) -> Self {
-                let lanes: [f64; WIDTH] = std::array::from_fn(|i| first + i as f64 * step);
-                Self(transmute(lanes))
-            }
-
-            #[inline(always)]
-            pub unsafe fn store(self, dst: &mut [f64]) {
-                let lanes: [f64; WIDTH] = transmute(self.0);
-                dst.copy_from_slice(&lanes);
-            }
-
-            #[inline(always)]
-            fn lanes(self) -> [f64; WIDTH] {
-                unsafe { transmute(self.0) }
-            }
-
-            #[inline(always)]
-            pub fn powf(self, other: Self) -> Self {
-                let (x, y) = (self.lanes(), other.lanes());
-                let r: [f64; WIDTH] = std::array::from_fn(|i| x[i].powf(y[i]));
-                unsafe { Self(transmute(r)) }
-            }
-
-            #[inline(always)]
-            pub fn exp_m1(self) -> Self {
-                unsafe { Self(transmute(self.lanes().map(f64::exp_m1))) }
-            }
-
-            #[inline(always)]
-            pub fn ln_1p(self) -> Self {
-                unsafe { Self(transmute(self.lanes().map(f64::ln_1p))) }
-            }
+        #[inline]
+        #[target_feature(enable = $feature)]
+        unsafe fn pow(x: $raw, y: $raw) -> $raw {
+            let a: [f64; WIDTH] = transmute(x);
+            let b: [f64; WIDTH] = transmute(y);
+            let result: [f64; WIDTH] = std::array::from_fn(|i| a[i].powf(b[i]));
+            transmute(result)
         }
 
-        impl std::ops::Neg for V {
-            type Output = Self;
-            #[inline(always)]
-            fn neg(self) -> Self {
-                unsafe { Self(($neg)(self.0)) }
-            }
+        #[inline]
+        #[target_feature(enable = $feature)]
+        unsafe fn expm1(x: $raw) -> $raw {
+            transmute(transmute::<_, [f64; WIDTH]>(x).map(f64::exp_m1))
         }
-        arithmetic!(Add, add, $add);
-        arithmetic!(Sub, sub, $sub);
-        arithmetic!(Mul, mul, $mul);
-        arithmetic!(Div, div, $div);
+
+        #[inline]
+        #[target_feature(enable = $feature)]
+        unsafe fn log1p(x: $raw) -> $raw {
+            transmute(transmute::<_, [f64; WIDTH]>(x).map(f64::ln_1p))
+        }
+
         // GENERATED LOOPS
-    };
-}
-
-macro_rules! arithmetic {
-    ($trait:ident, $method:ident, $op:ident) => {
-        impl std::ops::$trait for V {
-            type Output = Self;
-            #[inline(always)]
-            fn $method(self, rhs: Self) -> Self {
-                unsafe { Self($op(self.0, rhs.0)) }
-            }
-        }
     };
 }
 
 #[cfg(target_arch = "aarch64")]
 mod base {
     use std::arch::aarch64::*;
-    vectors!(float64x2_t, 2, vdupq_n_f64, vaddq_f64, vsubq_f64, vmulq_f64, vdivq_f64, vnegq_f64);
+    vectors!("neon", float64x2_t, 2, vdupq_n_f64, vaddq_f64, vsubq_f64, vmulq_f64, vdivq_f64, vnegq_f64);
 }
 
 #[cfg(target_arch = "x86_64")]
 mod base {
     use std::arch::x86_64::*;
-    vectors!(__m128d, 2, _mm_set1_pd, _mm_add_pd, _mm_sub_pd, _mm_mul_pd, _mm_div_pd,
-             |x| _mm_xor_pd(x, _mm_set1_pd(-0.0)));
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    unsafe fn negate(x: __m128d) -> __m128d {
+        _mm_xor_pd(x, _mm_set1_pd(-0.0))
+    }
+    vectors!("sse2", __m128d, 2, _mm_set1_pd, _mm_add_pd, _mm_sub_pd, _mm_mul_pd,
+             _mm_div_pd, negate);
 }
 
 #[cfg(target_arch = "x86_64")]
 mod avx {
     use std::arch::x86_64::*;
-    vectors!(__m256d, 4, _mm256_set1_pd, _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd,
-             _mm256_div_pd, |x| _mm256_xor_pd(x, _mm256_set1_pd(-0.0)));
+    #[inline]
+    #[target_feature(enable = "avx")]
+    unsafe fn negate(x: __m256d) -> __m256d {
+        _mm256_xor_pd(x, _mm256_set1_pd(-0.0))
+    }
+    vectors!("avx", __m256d, 4, _mm256_set1_pd, _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd,
+             _mm256_div_pd, negate);
 }
 
 #[no_mangle]

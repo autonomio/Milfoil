@@ -4,7 +4,9 @@ from array import array
 import ctypes
 from math import inf, nextafter
 from pathlib import Path
+import platform
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,7 +25,8 @@ class PackedTests(unittest.TestCase):
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
-        output = Path(temp.name) / "kernels.so"
+        cls.directory = Path(temp.name)
+        output = cls.directory / "kernels.so"
         build(kernels.KERNELS, temp.name, output)
         cls.series = Series(ctypes.CDLL(str(output)))
 
@@ -55,6 +58,37 @@ class PackedTests(unittest.TestCase):
                         values[axis] = (1 + 3 * i) / 101
                         expected.append(k(*values))
                     self.assertEqual(output.tolist(), expected + [-1])
+
+    def test_feature_dispatch_from_baseline_build(self):
+        # Exercise the baseline even when the host normally selects AVX.
+        symbol = kernels.wide_window.symbol
+        source = self.directory / "check.rs"
+        source.write_text(f"""
+include!("kernels.rs");
+fn main() {{
+    let mut out = [0.0; 8];
+    let expected: [f64; 8] = std::array::from_fn(|i| {symbol}(i as f64, 10.0, 20.0, 1.5));
+    #[cfg(any(target_arch="x86_64", target_arch="aarch64"))]
+    unsafe {{
+        base::{symbol}(&mut out, 0., 1., 1., 0, 0., 10., 20., 1.5);
+        assert_eq!(out, expected);
+    }}
+    #[cfg(target_arch="x86_64")]
+    if is_x86_feature_detected!("avx") {{
+        assert_eq!(kernel_width(), 4);
+        out.fill(-1.0);
+        unsafe {{ avx::{symbol}(&mut out, 0., 1., 1., 0, 0., 10., 20., 1.5); }}
+        assert_eq!(out, expected);
+    }} else {{
+        assert_eq!(kernel_width(), 2);
+    }}
+    println!("Native dispatch width {{}}", kernel_width());
+}}
+""")
+        binary = self.directory / "check"
+        flags = ["-C", "target-feature=-avx,-avx2"] if platform.machine() == "x86_64" else []
+        subprocess.run(["rustc", *flags, "-O", source, "-o", binary], check=True)
+        subprocess.run([binary], check=True)
 
     def test_span_validation_and_reversals(self):
         data = array("d", [0, 0, 1, 1, 2])

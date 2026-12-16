@@ -92,12 +92,12 @@ class Kernel:
     def instructions(self):
         for i, (name, args) in enumerate(self.steps, self.arity):
             expression = _OPS[name][1].format(*(f"r{j}" for j in args))
-            yield i, args, f"let r{i} = {expression};"
+            yield i, name, args, f"let r{i} = {expression};"
 
     def _body(self):
         params = ", ".join(f"r{i}: f64" for i in range(self.arity))
         lines = [f"({params}) -> f64 {{"]
-        lines.extend("    " + statement for _, _, statement in self.instructions())
+        lines.extend("    " + statement for _, _, _, statement in self.instructions())
         return "\n".join([*lines, f"    r{self.output}", "}"])
 
     def bind(self, library):
