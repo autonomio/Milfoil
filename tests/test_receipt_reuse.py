@@ -5,12 +5,12 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Barrier, Thread
 import unittest
 from unittest.mock import patch
 
 import milfoil
-from milfoil import agent
+from milfoil import agent, tracing
 from milfoil.execution import resolve
 from milfoil.inquiry import Inquiry, Reply, context_for
 from milfoil.manifest import canonical, digest
@@ -181,8 +181,16 @@ class ReceiptTests(unittest.TestCase):
 
     def test_bounded_concurrent_local_history(self):
         inputs = point()["inputs"]
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(lambda _: milfoil.predict("balance", inputs), range(1004)))
+        start = Barrier(4)
+
+        def predict(i):
+            if i < start.parties:
+                start.wait(timeout=10)
+            milfoil.predict("balance", inputs)
+
+        with patch.object(tracing, "EventLog", wraps=tracing.EventLog) as writer, ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(predict, range(1004)))
+            writer.assert_called_once()
         events = cli("", "--events")[1]["events"]
         self.assertEqual((events[0]["seq"], events[-1]["seq"]), (5, 1004))
         self.assertEqual(len({event["call_id"] for event in events}), 1000)
