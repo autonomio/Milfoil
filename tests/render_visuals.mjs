@@ -141,11 +141,17 @@ function numbers(element, value, where) {
   }
 }
 
-// The straight runs of a content mark, from its path, line or rect. Curves
-// count by their chords; dots are kept as circles.
+// The straight runs of a content mark, from its path, rect, ring or loop.
+// Curves are flattened; filled dots are kept as discs.
+const ring = (cx, cy, rx, ry) => Array.from({length: 48}, (_, k) => {
+  const a = k * Math.PI / 24, b = (k + 1) * Math.PI / 24;
+  return [cx + rx * Math.cos(a), cy + ry * Math.sin(a), cx + rx * Math.cos(b), cy + ry * Math.sin(b)];
+});
 function shapes(node) {
   const n = name => Number(node.getAttribute(name));
-  if (node.tagName === "circle") return [{circle: [n("cx"), n("cy"), n("r")]}];
+  const filled = !["none", "transparent", null].includes(node.getAttribute("fill"));
+  if (node.tagName === "circle") return filled ? [{circle: [n("cx"), n("cy"), n("r")]}] : ring(n("cx"), n("cy"), n("r"), n("r"));
+  if (node.tagName === "ellipse") return ring(n("cx"), n("cy"), n("rx"), n("ry"));
   if (node.tagName === "rect") {
     const [x, y, w, h] = [n("x"), n("y"), n("width"), n("height")];
     return [[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]];
@@ -163,7 +169,14 @@ function shapes(node) {
     else if (/[Hh]/.test(op)) for (const a of v) to(rel ? x + a : a, y);
     else if (/[Vv]/.test(op)) for (const a of v) to(x, rel ? y + a : a);
     else if (/[CcQq]/.test(op)) { const k = /[Cc]/.test(op) ? 6 : 4;
-      for (let i = 0; i + k <= v.length; i += k) to(rel ? x + v[i + k - 2] : v[i + k - 2], rel ? y + v[i + k - 1] : v[i + k - 1]); }
+      for (let i = 0; i + k <= v.length; i += k) {
+        const p = [[x, y]];
+        for (let j = 0; j < k; j += 2) p.push(rel ? [x + v[i + j], y + v[i + j + 1]] : [v[i + j], v[i + j + 1]]);
+        const at = t => k === 6
+          ? [0, 1].map(c => (1-t)**3*p[0][c] + 3*(1-t)**2*t*p[1][c] + 3*(1-t)*t*t*p[2][c] + t**3*p[3][c])
+          : [0, 1].map(c => (1-t)**2*p[0][c] + 2*(1-t)*t*p[1][c] + t*t*p[2][c]);
+        for (let s = 1; s <= 16; s++) to(...at(s / 16));
+      } }
     else if (/[Zz]/.test(op)) to(sx, sy);
   }
   return runs;
@@ -208,10 +221,10 @@ function rows(t) {
 }
 
 // Items whose names a chart letters at the data. Bins and categories are
-// named by their axis instead.
+// named by their axis instead, and a lone dot grid is named beside its readout.
 function promised(element, selected) {
   const {form, items} = element;
-  if (["band", "histogram"].includes(form)) return [];
+  if (["band", "histogram", "dots"].includes(form)) return [];
   if (form === "line") return items.length === 1 ? [] : items.length <= 10 ? items : [items[selected]];
   return items;
 }
@@ -242,7 +255,7 @@ for (const element of cases) {
         if (/NaN|undefined|Infinity/.test(value)) fail(`${where}: ${node.tagName} ${name}="${value.slice(0, 60)}"`);
       }
     }
-    const strict = info.group === "data";
+    const strict = info.group !== "model";
     const texts = [...chart.descendants()].filter(n => n.tagName === "text"), boxes = texts.flatMap(rows);
     for (const t of texts) numbers(element, full(t), where);
     const readout = root.querySelector("output");
@@ -267,6 +280,9 @@ for (const element of cases) {
       const shown = texts.map(full);
       for (const it of promised(element, 0)) {
         if (!shown.some(s => s.includes(it.label))) fail(`${where}: label "${it.label}" is dropped`);
+      }
+      if (element.form === "venn") for (const name of element.labels) {
+        if (!shown.includes(name)) fail(`${where}: set name "${name}" is dropped`);
       }
       // Every item is a button, one tab stop, and the arrow keys move between them.
       const buttons = chart.querySelectorAll(".mf-item");

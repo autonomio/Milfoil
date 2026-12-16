@@ -96,7 +96,7 @@ export const letterSize = width => width < 420 ? 12.5 : width < 640 ? 14 : width
 
 // Wrap on spaces into at most `lines` rows. A row ends in an ellipsis only
 // when the words still do not fit. Numbers never come through here.
-function wrap(value, width, size, lines = 1) {
+export function wrap(value, width, size, lines = 1) {
   width += 1e-6;
   const words = String(value).trim().split(/\s+/u).filter(Boolean);
   const rows = [];
@@ -191,6 +191,16 @@ export function flag(parent, value, candidates, {frame: [left, top, right, botto
   }
   const w = Math.min(measure(value, size), right - left), x = Math.max(left + w / 2, Math.min(right - w / 2, candidates[0].x));
   return text(parent, value, x, top - size * .6, {anchor: "middle", size, fill, width: right - left});
+}
+
+// A value with the most significant figures that fit a width, or null. A
+// number drops digits, never to an ellipsis; the readout keeps it whole.
+export function compact(v, unit, width, size) {
+  for (const digits of [4, 3, 2, 1]) {
+    const s = quantity(v, unit, digits);
+    if (measure(s, size) <= width) return s;
+  }
+  return null;
 }
 
 // Round steps of 1, 2, 2.5 and 5. The domain grows to whole steps, as little
@@ -380,7 +390,23 @@ export function reading(element, i, column) {
       return q(v[0]) + share(v[0], first) + (first ? " of the first stage" : "")
         + share(v[0], before) + (before ? " of the stage before" : "");
     }
-    case "timeline": return v.length ? q(v[0]) : "Step " + (i + 1);
+    case "timeline": return v.length ? q(v[0]) : "Event " + (i + 1) + " of " + items.length;
+    case "cycle": {
+      if (!v.length) return "";
+      const loop = items.reduce((sign, it) => sign * Math.sign(it.values[0]), 1) > 0 ? "reinforcing" : "balancing";
+      return "Moves " + items[(i + 1) % items.length].label + (v[0] > 0 ? " the same way" : " the opposite way")
+        + " · " + loop + " loop";
+    }
+    case "tree": {
+      const parent = items[items[i].links[0]];
+      if (!v.length) return "";
+      return q(v[0]) + (parent?.values[0] ? share(v[0], parent.values[0]) + " of " + parent.label : "");
+    }
+    case "venn": {
+      const [left, right] = labels;
+      if (i === 1) return "In both";
+      return left && right ? "Only in " + (i ? right : left) : i ? "Right only" : "Left only";
+    }
     default: return v.length ? v.map(n => number(n)).join(" · ") + (unit ? SPACE + unit : "") : "";
   }
 }
