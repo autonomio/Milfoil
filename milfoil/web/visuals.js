@@ -2,7 +2,7 @@ import {svg} from "./plot.js";
 import {number, reading} from "./visual-kit.js";
 import {renderData} from "./visual-data.js";
 import {renderDiagrams} from "./visual-diagrams.js";
-import {renderLab} from "./visual-lab.js";
+import {controlLabel, controlRange, renderLab} from "./visual-lab.js";
 
 const renderers={data:renderData,diagram:renderDiagrams,model:renderLab};
 const basis={conceptual:"Conceptual diagram",illustrative:"Illustration",reported:"Reported data",derived:"Derived values"};
@@ -26,7 +26,7 @@ export function visual(root,element,selection,inspect,info) {
   const note=add(root,"div","mf-visual-note");
   if (!root.dataset.basis) add(note,"span","",info.group==="model"?"Illustrative model":basis[element.basis]);
   note.append(element.description);
-  let frame=0, stop=()=>{}, selector, data, detail, slider, position, locate=null, drawnWidth=0;
+  let frame=0, stop=()=>{}, selector, data, detail, result, slider, position, locate=null, drawnWidth=0;
   const controls=[];
   const save=()=>inspect({selected,progress,parameters:[...parameters]});
   // Focus follows the selection into the redrawn figure before it is saved,
@@ -64,8 +64,14 @@ export function visual(root,element,selection,inspect,info) {
     if (data) {
       const row=items[selected];
       const column=form==="line"?Math.round(progress*(row.values.length-1)/100):undefined;
-      data.textContent=reading(element,selected,column);
+      data.textContent=drawn?.readout??reading(element,selected,column);
       detail.textContent=row.detail;
+    }
+    // A model reads out what it computes where other figures read an item.
+    if (result) {
+      result.name.textContent=drawn.name;
+      result.value.textContent=drawn.value;
+      chart.setAttribute("aria-label",element.title+". "+drawn.name+" "+drawn.value);
     }
     if (slider) {
       slider.value=progress;
@@ -118,6 +124,9 @@ export function visual(root,element,selection,inspect,info) {
     }
     data=add(row,"output");
     detail=add(root,"p","mf-detail-text");
+  } else if (info.group==="model") {
+    const row=add(root,"div","mf-values");
+    result={name:add(row,"span"),value:add(row,"output")};
   }
   if (info.motion) {
     const row=add(root,"div","mf-timeline");
@@ -152,11 +161,12 @@ export function visual(root,element,selection,inspect,info) {
   }
   if (parameters.length) {
     const panel=add(root,"div","mf-controls");
-    info.controls.forEach(({label,min,max,step},i)=>{
-      const row=add(panel,"label");
+    // Each slider is named in the answer's units and spans its neighbourhood.
+    info.controls.forEach((control,i)=>{
+      const row=add(panel,"label"), label=controlLabel(element,control.label);
       add(row,"span","",label);
       const input=add(row,"input");
-      Object.assign(input,{type:"range",min,max,step});
+      Object.assign(input,{type:"range",...controlRange(control,element.parameters[i],parameters[i])});
       input.dataset.figureControl="parameter-"+i;
       input.setAttribute("aria-label",label);
       const output=add(row,"output");
@@ -188,7 +198,7 @@ export function visual(root,element,selection,inspect,info) {
   document.fonts.ready.then(()=>{
     if (!root.isConnected) return;
     const surface=root.closest("#surface.reading");
-    if (surface && info.group==="data") observer.observe(surface);
+    if (surface && info.group!=="diagram") observer.observe(surface);
     paint();
   });
   return {disconnect(){observer.disconnect();stop();}};

@@ -5,32 +5,38 @@ from typing import Literal
 
 from .manifest import Record
 
-# These are the units and domains of the built-in equations. The agent chooses
-# initial conditions, never executable expressions or markup.
+# These are the domains of the built-in equations. The agent chooses initial
+# conditions, never executable expressions or markup. Rates and durations are
+# per the model's time unit, which the answer names in labels.
+TIME = ". labels: [time unit] such as min, h or day, or [] for seconds"
 LAB = {
-    "balance": ("Net flow over time, volume floored at zero", True, [
-        ("Initial volume", 0, 100, .1, 12), ("Inflow per second", 0, 20, .05, 4),
-        ("Outflow per second", 0, 20, .05, 2), ("Seconds", 0, 60, .1, 4)]),
-    "queue": ("M/M/1 mean delay, unstable when arrivals reach service", False, [
-        ("Arrivals per second", 0, 2000, 1, 950), ("Service per second", 1, 2000, 1, 1000)]),
-    "oscillator": ("Damped cosine over four seconds", True, [
-        ("Amplitude", 0, 100, .1, 1), ("Frequency · Hz", .1, 5, .01, 1.5), ("Decay rate", 0, 3, .01, .4)]),
-    "cooling": ("Newton cooling over ten seconds", True, [
+    "balance": ("Net flow over time, volume floored at zero" + TIME, True, [
+        ("Initial volume", 0, 100, .1, 12), ("Inflow per time unit", 0, 20, .05, 4),
+        ("Outflow per time unit", 0, 20, .05, 2), ("Duration · time units", 0, 60, .1, 4)]),
+    "queue": ("M/M/1 mean delay, unstable when arrivals reach service" + TIME, False, [
+        ("Arrivals per time unit", 0, 2000, 1, 950), ("Service per time unit", .01, 2000, .01, 1000)]),
+    "oscillator": ("Damped cosine over a few cycles" + TIME, True, [
+        ("Amplitude", 0, 100, .1, 1), ("Cycles per time unit", .1, 5, .01, 1.5),
+        ("Decay rate per time unit", 0, 3, .01, .4)]),
+    "cooling": ("Newton cooling toward ambient" + TIME, True, [
         ("Initial temperature", -100, 300, .5, 90), ("Ambient temperature", -100, 300, .5, 20),
-        ("Cooling rate", 0, 1, .01, .25)]),
-    "sampling": ("One second of a sampled sinusoid and its alias", True, [
-        ("Signal · Hz", 0, 30, .1, 7), ("Samples per second", 1, 60, 1, 10)]),
-    "growth": ("Logistic population over ten time units", True, [
-        ("Initial population", 0, 1000, 1, 5), ("Growth rate", 0, 2, .01, .8), ("Capacity", 1, 1000, 1, 100)]),
+        ("Cooling rate per time unit", 0, 1, .01, .25)]),
+    "sampling": ("One time unit of a sampled sinusoid and its alias" + TIME, True, [
+        ("Signal cycles per time unit", 0, 30, .1, 7), ("Samples per time unit", 1, 60, 1, 10)]),
+    "growth": ("Logistic population toward capacity" + TIME, True, [
+        ("Initial population", 0, 1000, 1, 5), ("Growth rate per time unit", 0, 2, .01, .8),
+        ("Capacity", 1, 1000, 1, 100)]),
     "bayes": ("Posterior probability after a positive test", False, [
         ("Prevalence", 0, 1, .001, .1), ("Sensitivity", 0, 1, .001, .9), ("Specificity", 0, 1, .001, .95)]),
-    "threshold": ("Linear response against a limit for x from zero to ten", True, [
+    "threshold": ("Linear response against a limit for x from zero to ten. labels: [\"below\"] when falling under"
+                  " the limit is the breach, or [] when rising over it is", True, [
         ("Intercept", -100, 100, .1, 12), ("Slope", -20, 20, .1, 2), ("Limit", -100, 100, .1, 19)]),
-    "diffusion": ("One-dimensional Gaussian spreading with variance 2Dt", True, [
-        ("Diffusivity", 0, 10, .01, 1), ("Elapsed time", 0, 20, .1, 4)]),
-    "tradeoff": ("Weighted ranking. Each item has [score A,score B] in 0..100, higher is better", False, [
-        ("Weight of A", 0, 1, .01, .5)]),
+    "diffusion": ("One-dimensional Gaussian spreading with variance 2Dt" + TIME, True, [
+        ("Diffusivity", 0, 10, .01, 1), ("Elapsed · time units", 0, 20, .1, 4)]),
+    "tradeoff": ("Weighted ranking. Each item has [score A,score B] in 0..100, higher is better."
+                 " labels: the names of A and B", False, [("Weight of A", 0, 1, .01, .5)]),
 }
+TIMED = [form for form, (purpose, _, _) in LAB.items() if purpose.endswith(TIME)]
 
 DIAGRAMS = {
     "sequence": "Ordered process or argument, one item per stage",
@@ -132,6 +138,12 @@ class Visual(Record):
             raise ValueError("Provide one column label per value or leave labels empty")
         if form == "venn" and self.labels and len(self.labels) != 2:
             raise ValueError("Name the two sets in labels, left then right, or leave labels empty")
+        if form in TIMED and (len(self.labels) > 1 or any(not 0 < len(u.strip()) <= 12 for u in self.labels)):
+            raise ValueError(f"Give the {form} model one short time unit in labels, such as [\"min\"], or [] for seconds")
+        if form == "tradeoff" and self.labels and len(self.labels) != 2:
+            raise ValueError("Name the two criteria in labels, A then B, or leave labels empty")
+        if form == "threshold" and self.labels not in ([], ["above"], ["below"]):
+            raise ValueError('Give a threshold labels ["below"] when falling under the limit is the breach, else []')
         for i, item in enumerate(items):
             v = item.values
             length = LENGTHS.get(form, 0)
