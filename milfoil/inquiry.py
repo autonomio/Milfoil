@@ -20,7 +20,7 @@ from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, files_for, validate_files
-from .manifest import Manifest, Record, canonical, digest, template, unique
+from .manifest import Manifest, Number, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt
 from .public_data import MAX_SOURCES, fetch
 from .rerun import request as rerun_request
@@ -224,6 +224,8 @@ Honor the latest input and any selected route. Combine the chosen lenses as one 
 under the researcher's shared rubric. Keep their choices distinct from your recommendations.
 Use inspected to resolve references like "this point". Inspecting is not accepting a proposal.
 A rerun in inspected replaced the givens in written_for. Run them as a check before citing values.
+A reading in inspected is the researcher's own observation at one sweep point, in the display's
+unit. fits names the cases within its tolerance. Without fits, run the rerun to tell them apart.
 End with one short question about the next decision and exactly four distinct choices.
 Each choice is a concrete action the researcher can take now, specific to this finding.
 Make the difference between actions clear in a few words (64 characters maximum).
@@ -635,12 +637,20 @@ class MapFocus(Record):
     node: int = Field(ge=0)
 
 
+class Reading(Record):
+    """What the reader observed at one sweep point, in the display's engine unit, and how closely."""
+    index: int = Field(ge=0)
+    value: Number
+    tolerance: Number = Field(gt=0)
+
+
 class PlotFocus(Record):
     element: int = Field(ge=0)
     index: int = Field(ge=0)
     case: str
     # Givens the reader changed to rerun this experiment. The saved turn keeps its own.
     fixed: dict[str, int | float] | None = None
+    reading: Reading | None = None
 
 
 class DrawingFocus(Record):
@@ -696,11 +706,15 @@ class Layout(Record):
                     raise ValueError("Unknown plot sample")
                 if selected.fixed is not None:
                     rerun_request(turn["checks"][element["check"]]["request"], selected.fixed)
+                if selected.reading is not None and selected.reading.index >= len(data["rows"]):
+                    raise ValueError("Unknown reading point")
         layout = self.model_dump()
         if isinstance(selected, DrawingFocus) and selected.started is None:
             layout["inspect"].pop("started")
-        if isinstance(selected, PlotFocus) and selected.fixed is None:
-            layout["inspect"].pop("fixed")
+        if isinstance(selected, PlotFocus):
+            for key in ("fixed", "reading"):
+                if layout["inspect"][key] is None:
+                    layout["inspect"].pop(key)
         return layout
 
 
@@ -718,6 +732,12 @@ class Action(Record):
 def blank():
     return dict(id=token_hex(12), title="", turns=[], phase="empty",
                 design=dict(lenses=[], solvers=[], rubric=""), error="")
+
+
+def fits(point, display, reading):
+    """The cases whose prediction at this point lies within the reading's tolerance."""
+    return [case for case, values in point["predictions"].items()
+            if abs(values[display] - reading["value"]) <= reading["tolerance"] * (1 + 1e-9)]
 
 
 def _reference(turn, selection):
@@ -738,6 +758,12 @@ def _reference(turn, selection):
         display = element["display"]
         reference |= dict(case=selection["case"], index=selection["index"], controls=row["controls"],
                           display=display, unit=receipt["plan"]["displays"][display])
+        if reading := selection.get("reading"):
+            # The saved predictions say which cases the reading leaves. A rerun's would need the engine.
+            point = receipt["result"]["rows"][reading["index"]]
+            reference["reading"] = dict(reading, controls=point["controls"])
+            if not selection.get("fixed"):
+                reference["reading"]["fits"] = fits(point, display, reading)
         if fixed := selection.get("fixed"):
             # What the reader saw came from these givens, not from the saved receipt.
             written = check["request"]["document"]["fixed"]

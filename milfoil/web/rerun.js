@@ -1,4 +1,4 @@
-import {SAVED, release} from "./figures.js";
+import {SAVED} from "./figures.js";
 import {shown, toShown} from "./plot.js";
 
 // Rerun: change what an experiment held fixed and the engine answers at once. The turn's
@@ -16,7 +16,7 @@ export function compact(v, a) {
   return a.unit ? text+" "+a.unit : text;
 }
 
-// The saved curves stay in the figure as faint dashes, so the change reads against the answer.
+// The saved curves stay in the figure as faint dots, so the change reads against the answer.
 function ghosted(latest, saved, drawing) {
   const receipt = structuredClone(latest.receipt), was = saved.result;
   const at = new Map(was.rows.map(row => [JSON.stringify(row.controls), row.predictions]));
@@ -28,14 +28,14 @@ function ghosted(latest, saved, drawing) {
     for (const [k, v] of Object.entries(at.get(JSON.stringify(row.controls)))) row.predictions[SAVED+k] = v;
   }
   const ghosts = drawing.figure.marks.filter(m => m.kind==="path" && m.at==="series")
-    .map(m => ({...m, case:SAVED+(m.case ?? drawing.case), pen:4, dashed:true}));
+    .map(m => ({...m, case:SAVED+(m.case ?? drawing.case), pen:4, dashed:"2 4"}));
   return {receipt, figure:{...latest.figure, marks:[...ghosts, ...latest.figure.marks]}};
 }
 
-export function rerun({frame, note, givens, drawing, saved, purpose, make, add, button, icon, post, commit, ask}) {
+export function rerun({stage, note, givens, drawing, saved, purpose, add, button, icon, post, ask}) {
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
-  let busy = false, queued = false, settle = 0, node = null, ready = false;
+  let busy = false, queued = false, ready = false;
   const sentence = document.createElement("div");
   sentence.className = "givens";
   const bar = document.createElement("div");
@@ -51,29 +51,25 @@ export function rerun({frame, note, givens, drawing, saved, purpose, make, add, 
   const list = (some, from) => some.map(g => g.label+" "+say(g, from[g.key])).join(" · ");
   const token = g => sentence.querySelector('[data-figure-control="given-'+g.key+'"]');
 
-  function paint() {
-    const active = latest && !latest.error;
-    const next = make(active ? {...ghosted(latest, saved, drawing), case:latest.case, rerun:true} : {});
-    const parts = [...next.children], head = Math.max(0, parts.findIndex(p => p.classList.contains("mf-stamp")));
-    if (!node) {
-      node = next;
-      frame.append(node);
-      parts[head].after(sentence, bar);
-    } else {
-      // The givens stay in the page, so a drag keeps hold of its value while the figure redraws.
-      for (const part of [...node.children]) {
-        if (part === sentence || part === bar) continue;
-        release(part);
-        part.remove();
-      }
-      sentence.before(...parts.slice(0, head+1));
-      bar.after(...parts.slice(head+1));
-    }
-    note.textContent = active ? "Written for "+list(moved(), start)+". The figure shows your rerun." : "";
-    note.hidden = !active;
+  const active = () => latest && !latest.error;
+  stage.add([sentence, bar], {
+    look: extra => active() ?
+      {...extra, ...ghosted(latest, saved, drawing), case:latest.case, rerun:true, assumed:list(moved(), values)} : extra,
+    after: drawn,
+    kept: () => fixed() ? {fixed:fixed()} : {},
+    // The canvas keeps a rerun once the engine has answered for the newest givens.
+    busy: () => busy || queued
+  });
+  // Once the reader lets go, the canvas keeps the rerun.
+  const later = delay => stage.later(delay);
+
+  function drawn() {
+    note.textContent = active() ? "Written for "+list(moved(), start)+". The figure shows your rerun." : "";
+    note.hidden = !active();
     // The words were written for the saved givens. They step back while the figure shows others.
-    note.closest(".story-copy")?.classList.toggle("rerun-active", !!active);
+    note.closest(".story-copy")?.classList.toggle("rerun-active", !!active());
     state();
+    ready = true;
   }
 
   function line() {
@@ -155,7 +151,8 @@ export function rerun({frame, note, givens, drawing, saved, purpose, make, add, 
     const done = keep => {
       if (finished) return;
       finished = true;
-      const n = parseFloat(input.value.trim().replace("−","-").replace(",","."));
+      const text = input.value.trim().replace("−","-").replace(",",".");
+      const n = text ? Number(text) : NaN;
       input.replaceWith(b);
       if (keep && isFinite(n)) set(g, (n-g.shown.offset)/g.shown.scale, true);
       b.focus();
@@ -182,26 +179,14 @@ export function rerun({frame, note, givens, drawing, saved, purpose, make, add, 
     }
     busy = false;
     if (queued) { queued = false; return run(); }
-    paint();
-  }
-
-  // Once the reader lets go, the canvas keeps the rerun.
-  function later(delay) {
-    clearTimeout(settle);
-    settle = setTimeout(() => {
-      if (busy || queued) return later(120);
-      // A redraw replaced this figure, and the new one holds the settled givens.
-      if (!node?.isConnected) return;
-      const now = fixed();
-      if (JSON.stringify(now) !== JSON.stringify(drawing.rerun?.fixed ?? null)) commit(now);
-    }, delay);
+    stage.paint();
   }
 
   function reset() {
     values = {...start};
     for (const g of givens) if (token(g)) mark(token(g), g);
     latest = null;
-    paint();
+    stage.paint();
     sentence.querySelector(".given")?.focus();
     later(0);
   }
@@ -225,7 +210,4 @@ export function rerun({frame, note, givens, drawing, saved, purpose, make, add, 
   }
 
   line();
-  paint();
-  ready = true;
-  return {fixed};
 }
