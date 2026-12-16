@@ -1,11 +1,11 @@
 """Collective criticality."""
 
 from itertools import product
-from math import asinh, cos, exp, expm1, fsum, log, log1p, pi, sinh, sqrt, tanh
-from statistics import mean
+from math import asinh, cos, exp, expm1, fsum, isfinite, log, log1p, pi, sinh, sqrt, tanh
+from statistics import mean, median
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 CRITICAL = asinh(1) / 2  # Coupling at which an infinite square lattice orders, log(1 + sqrt(2)) / 2.
 
@@ -37,10 +37,16 @@ SPEC = {
         "mapping": "Order is the magnetization left as the material warms toward its critical temperature.",
         "limit": "The order equation assumes one axis. A layered structure alone does not establish spin symmetry. "
                  "Check the easy direction and the applied field independently.",
+    }, {
+        "target": "Recover the order exponent at a continuous magnetic transition",
+        "mapping": "With susceptibility exponent γ and critical isotherm M ∝ H^(1/δ), Widom scaling gives β = γ/(δ−1).",
+        "limit": "Use a separate field fit at the same transition. A δ calculated from β is circular. "
+                 "This tests scaling between measured exponents, not the strip or plane equations.",
     }],
     "sources": [
         "https://doi.org/10.1103/PhysRev.65.117",
         "https://doi.org/10.1103/PhysRev.85.808",
+        "https://arxiv.org/pdf/1803.01326v1#page=5",
         "https://assets.press.princeton.edu/chapters/s5_9634.pdf#page=17",
         "https://ocw.mit.edu/courses/8-334-statistical-mechanics-ii-statistical-physics-of-fields-spring-2014/pages/syllabus/",
     ],
@@ -133,9 +139,53 @@ def order_exponent(spins):
     return {"axis": axis, "weak axis": .75 * axis + .25 * .23, "plane": .23}[spins]
 
 
+def widom_beta(gamma, delta):
+    """Order exponent from the susceptibility and a separately fitted critical isotherm."""
+    if not (isfinite(gamma) and gamma > 0 and isfinite(delta) and delta > 1):
+        raise ValueError("Need positive finite gamma and finite delta greater than one.")
+    beta = gamma / (delta - 1)
+    if not isfinite(beta) or beta <= 0:
+        raise ValueError("The order exponent is out of numerical range.")
+    return beta
+
+
+def _alternatives(families, name, gamma, delta):
+    """Use other development families only. Give each family equal weight in the regressions."""
+    import numpy as np
+
+    refs = [cases for k, cases in families.items() if k != name and not held_back(k)]
+    b, g, d = np.array([case for cases in refs for case in cases]).T
+    weights = np.sqrt([1 / len(cases) for cases in refs for _ in cases])
+    guesses = {
+        "the median order exponent across families": median(mean(row[0] for row in cases) for cases in refs),
+        "a three-dimensional Heisenberg magnet": .365,
+        "unit susceptibility exponent": 1 / (delta - 1),
+        "the typical susceptibility exponent": median(g) / (delta - 1),
+    }
+
+    def fit(label, features, power=False):
+        x, y = np.column_stack(features(g, d)), features(gamma, delta)
+        design = np.column_stack((np.ones(len(b)), x))
+        coef = np.linalg.lstsq(design * weights[:, None], (np.log(b) if power else b) * weights, rcond=None)[0]
+        value = coef[0] + coef[1:] @ y
+        guesses["a fit to " + label] = exp(value) if power else value
+        distances = (((x - y) / x.std(axis=0)) ** 2).sum(axis=1)
+        guesses["three nearest by " + label] = median(b[np.argsort(distances)[:3]])
+
+    fit("γ", lambda g, d: [g])
+    fit("δ", lambda g, d: [d])
+    fit("γ and δ", lambda g, d: [g, d])
+    fit("1/(δ−1)", lambda g, d: [1 / (d - 1)])
+    fit("γ and 1/δ", lambda g, d: [g, 1 / d])
+    fit("γ and 1/(δ−1)", lambda g, d: [g, 1 / (d - 1)])
+    fit("log γ and log δ", lambda g, d: [np.log(g), np.log(d)], power=True)
+    fit("log γ and log(δ−1)", lambda g, d: [np.log(g), np.log(d - 1)], power=True)
+    return guesses
+
+
 def evidence():
-    """Estimate the order exponent using spin constraints where documented."""
-    data = table("criticality")
+    """Estimate beta from separately measured exponents, falling back to the original spin comparison."""
+    data, exponents = table("criticality"), table("exponents")
     estimates = {group: order_exponent(group) for group in _SPINS}
     groups = {magnet: group for group, magnets in _SPINS.items() for magnet in magnets}
     found, by_group = {}, {}
@@ -145,21 +195,35 @@ def evidence():
         found.setdefault(name, []).append((group, row["exponent"]))
         by_group.setdefault(group, {})[name] = row["exponent"]
     averages = {name: mean(y for _, y in pairs) for name, pairs in found.items()}
-    errors = {}
+    families, errors, others = {}, {}, {}
+    for row in exponents["rows"]:
+        families.setdefault(row["family"], []).append((row["beta"], row["gamma"], row["delta"]))
+    for name, cases in families.items():
+        group = groups.get(name)
+        typical = usual(averages, name)
+        previous = estimates.get(group, typical)
+        errors[name] = []
+        for seen, gamma, delta in cases:
+            others = _alternatives(families, name, gamma, delta)
+            guesses = (widom_beta(gamma, delta), estimates["axis"], .5, typical, .23, usual(by_group[group], name),
+                       previous, *others.values())
+            errors[name].append([abs(guess - seen) for guess in guesses])
+    # Keep both cases for Cr2 Si2 Te6 together. The original measurements have no gamma or delta.
     for name, pairs in found.items():
         typical = usual(averages, name)
-        errors[name] = [[abs(guess - seen) for guess in (
-            estimates.get(group, typical), estimates["axis"], .5, typical, .23, usual(by_group[group], name))]
-            for group, seen in pairs]
+        for group, seen in pairs:
+            previous = estimates.get(group, typical)
+            guesses = (previous, estimates["axis"], .5, typical, .23, usual(by_group[group], name))
+            misses = [abs(guess - seen) for guess in guesses]
+            errors.setdefault(name, []).append(misses + [misses[0]] * (1 + len(others)))
     return [versus(errors, rivals=["one axis for every magnet", "spins that feel only the average of all others, exponent one half",
                                    "the usual exponent of other magnets", "spins free to turn in a plane, exponent 0.23",
-                                   "the median for the same spin group elsewhere"],
-                   unit="layered magnets", error="off the measured exponent",
-                   source=data["source"], locator=data["locator"],
-                   scope="Use one eighth for one axis and 0.23 for a plane. For a weak axis move a quarter of the way from "
-                         "one eighth toward 0.23, a development estimate. For the 31 unassigned settings use the median "
-                         "of other development magnets. Both fields on one material count together. Only the one-axis "
-                         "exponent follows from the theorem.")]
+                                   "the median for the same spin group elsewhere", "spin constraints alone", *others],
+                   unit="magnet families", error="off the order exponent (gain with susceptibility and field fits)",
+                   source=exponents["source"], locator=exponents["locator"] + " " + data["source"] + " " + data["locator"],
+                   scope="Use Widom scaling with a separately measured critical isotherm. The fits may share underlying "
+                         "data. Without the two exponents use spin constraints or the median of other development magnets. "
+                         "The original layered magnets alone remain level. No range for order itself.")]
 
 
 def _strip(coupling, width):

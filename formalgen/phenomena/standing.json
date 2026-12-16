@@ -304,10 +304,10 @@
   "ranges": []
  },
  "criticality": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over the median for the same spin group elsewhere on 23 layered magnets it had not seen. In nine of ten forecasts it was at most 0.085 off the measured exponent, against 0.09."
+   "Beats a fit to log γ and log δ on 66 magnet families it had not seen. In nine of ten forecasts it was at most 0.0788 off the order exponent (gain with susceptibility and field fits), against 0.08."
   ],
   "ranges": []
  },

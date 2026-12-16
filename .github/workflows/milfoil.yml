@@ -15,7 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the hosted image
-        run: docker build -t milfoil:test .
+        shell: bash
+        run: |
+          docker build -t milfoil:test . 2>&1 | tee "$RUNNER_TEMP/build.log" && exit 0
+          # Both base images are public. Retry without the runner's credentials only if Docker Hub rejects them.
+          grep -Eq 'failed to fetch oauth token: .*auth\.docker\.io/token.*(401 Unauthorized|429 Too Many Requests)' "$RUNNER_TEMP/build.log"
+          docker --config "$(mktemp -d)" build -t milfoil:test .
       - name: Verify the installed experiments and parse every workbench module
         run: |
           docker run --rm milfoil:test sh -ec '

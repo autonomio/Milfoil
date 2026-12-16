@@ -777,6 +777,194 @@ def criticality():
             yield re.sub(r"\s+", " ", re.sub(r"[∗†‡§¶]", "", m[1])).strip(), float(m[2])
 
 
+# Paper, PDF page(s) or XML table/figure, family (- for a single material), material, beta, gamma, delta.
+# Use the fitted isotherm slope for delta, never the Widom column. For beta and gamma prefer
+# Kouvel-Fisher fits, then independent fits to magnetization and susceptibility. Keep disagreeing values.
+_EXPONENTS = """
+1111.6343v1 7 - Y2Ni7 0.306 1.401 5.35
+cond-mat/9812433v1 7,8 - La0.5Sr0.5CoO3 0.321 1.351 4.39
+1810.07602v1 1 - Pr2CoMnO6 0.533 0.932 2.763
+2004.12614v1 12 Mn1+xFe4-xSi3 MnFe4Si3 0.303 1.451 5.644
+2004.12614v1 12 Mn1+xFe4-xSi3 Mn1.2Fe3.8Si3 0.301 1.45 5.64
+1803.01326v1 1 - CrI3 0.26 1.136 5.32
+1801.08048v1 3 - Co3Sn2S2 0.358 1.311 4.52
+1209.4790v2 5,6 - Eu0.5Sr0.5CoO3 0.415 1.044 3.06
+2003.06825v1 8 - Fe5GeTe2 0.346 1.364 5.02
+1904.04807v1 14 RIr3 GdIr3 0.45 1.06 3.33
+1904.04807v1 14 RIr3 TbIr3 0.32 1.32 5.1
+1904.04807v1 14 RIr3 HoIr3 0.2 1.0 5.7
+cond-mat/0304067v1 1 - Nd0.6Pb0.4MnO3 0.374 1.329 4.547
+1803.04482v1 1 - Cr0.62Te 0.315 1.81 6.35
+cond-mat/0407486v1 1,9 - La0.67Ca0.33Mn0.9Ga0.1O3 0.387 1.362 4.6
+1706.07324v1 4 - CrGeTe3 0.2 1.28 7.96
+1808.09949v1 1 - Mn3Si2Te6 0.41 1.21 4.29
+1801.09878v1 9 - CrI3 0.323 0.835 3.569
+2406.16831v1 12 - Cr1.38Te2 0.429 1.123 3.662
+1304.6964v1 9 - Nd0.4Sr0.6MnO3 0.933 0.81 1.976
+2008.12061v1 8 UTX URhGa 0.42 1.21 3.89
+2008.12061v1 8 UTX UCoGa 0.4 1.29 4.32
+2008.12061v1 9 UTX UCo0.98Ru0.02Al 0.33 1.24 4.92
+1706.03239v1 5 - CrGeTe3 0.24 1.0 5.032
+1903.10987v1 4,6 - Co2TiGe 0.495 1.324 3.671
+2407.17845v1 8 - Cr2Te3 0.353 1.213 4.275
+2005.13920v2 18 - Co3Sn2S2 0.338 1.137 4.441
+1403.6197v1 3 UGe2_and_URhGe UGe2 0.331 1.03 4.16
+1403.6197v1 3 UGe2_and_URhGe URhGe 0.303 1.01 4.41
+1807.01445v1 8 SrRu1-xTixO3 SrRuO3 0.542 0.753 2.389
+1807.01445v1 8 SrRu1-xTixO3 SrRu0.9Ti0.1O3 0.592 0.574 1.974
+1807.01445v1 8 SrRu1-xTixO3 SrRu0.7Ti0.3O3 0.747 0.54 1.729
+1807.01445v1 8 SrRu1-xTixO3 SrRu0.6Ti0.4O3 0.825 0.419 1.492
+1807.01445v1 8 SrRu1-xTixO3 SrRu0.5Ti0.5O3 1.121 0.357 1.325
+1807.01445v1 8 SrRu1-xTixO3 SrRu0.3Ti0.7O3 0.978 0.447 1.454
+1803.00145v1 5,7 - URhAl 0.287 1.46 6.08
+2310.01790v1 7,8 - CoFeV0.8Mn0.2Si 0.369 1.445 4.894
+1803.05905v1 1 - Fe3-xGeTe2 0.372 1.265 4.5
+1902.07924v1 3 - Lu2V2O7 0.322 1.417 5.38
+1903.06841v1 8 - URhSi 0.296 1.0 4.38
+1907.06114v1 7 - Co2Cr0.25Mn0.75Al 0.507 1.056 2.903
+1912.03568v1 13,14 - (La0.5Pr0.5)0.6Ba0.4MnO3 0.514 1.164 3.3
+2407.02149v2 8 - Al2MnFe 0.37 1.4 4.756
+2010.07709v1 11 - LiNi0.5Mn1.5O4 0.352 1.314 4.77
+1711.09816v1 4,5 - Gd2Cu2In 0.331 1.034 3.711
+cond-mat/0610252v1 7 Pr1-xPbxMnO3 Pr0.77Pb0.23MnO3 0.344 1.352 4.69
+cond-mat/0610252v1 7 Pr1-xPbxMnO3 Pr0.70Pb0.30MnO3 0.404 1.357 4.73
+cond-mat/0305598v1 2 - La0.875Sr0.125MnO3 0.372 1.38 4.72
+2203.12778v1 7 - Mn5Ge3 0.332 1.18 4.61
+2407.20393v1 9,10 - (Ni0.2Mg0.2Co0.2Cu0.2Zn0.2)(Mn0.66Fe0.66Cr0.66)O4 0.5 1.13 3.43
+2007.07159v1 5 - CrCl3 0.28 0.89 4.6
+2007.08624v1 4,5 CrSbSe3 CrSbSe3-a 0.26 1.33 6.17
+2007.08624v1 4,5 CrSbSe3 CrSbSe3-b 0.32 1.03 4.14
+2007.08624v1 4,5 CrSbSe3 CrSbSe3-c 0.25 1.19 5.35
+1809.05827v1 4,6 CrTe1-xSbx CrTe0.8Sb0.2 0.6 1.0 3.22
+2012.09453v1 10 Fe2-xMnxCrAl Fe2CrAl 0.273 1.35 5.69
+2012.09453v1 10 Fe2-xMnxCrAl Fe1.75Mn0.25CrAl 0.282 1.41 5.94
+2012.09453v1 10 Fe2-xMnxCrAl Fe1.5Mn0.5CrAl 0.326 1.47 5.28
+2012.09453v1 10 Fe2-xMnxCrAl Fe1.25Mn0.75CrAl 0.345 1.61 5.56
+2105.03912v1 18 CrTe1-xSbx CrTe 0.49 0.94 2.95
+2105.03912v1 18 CrTe1-xSbx CrTe0.9Sb0.1 0.48 1.0 3.11
+2105.03912v1 18 CrTe1-xSbx CrTe0.8Sb0.2 0.46 0.98 2.9
+1907.10344v2 18 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4MnO3 0.357 1.334 4.7
+1907.10344v2 18 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4Mn0.95Ni0.05O3 0.49 1.02 3.1
+1907.10344v2 18 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4Mn0.90Ni0.10O3 0.44 0.82 2.9
+1907.10344v2 18 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4Mn0.85Ni0.15O3 0.36 0.83 3.3
+1907.10344v2 18 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4Mn0.80Ni0.20O3 0.48 1.03 3.1
+2107.08222v1 6 - CrGe(x)Si(1-x)Te3 0.162 1.371 9.484
+2110.11350v1 4 - 2H-Co0.22TaS2 0.43 1.15 3.54
+PMC13191581 T4 - La0.57Nd0.1Sr0.23Ag0.1MnO3 0.322 1.234 4.33
+PMC13134005 T2 La0.8Sr0.2Mn0.8Co0.2O3 La0.8Sr0.2Mn0.8Co0.2O3-LS1 0.354 1.2026 4.59
+PMC13134005 T2 La0.8Sr0.2Mn0.8Co0.2O3 La0.8Sr0.2Mn0.8Co0.2O3-LS2 0.359 0.927 3.9
+PMC13134005 T2 La0.8Sr0.2Mn0.8Co0.2O3 La0.8Sr0.2Mn0.8Co0.2O3-LS3 0.359 1.091 4.66
+PMC12638982 T1 EuIn2X2 EuIn2P2-c 0.257 0.864 4.42
+PMC12638982 T1 EuIn2X2 EuIn2P2-ab 0.227 1.09 5.85
+PMC12638982 T1 EuIn2X2 EuIn2As2-c 0.253 0.819 4.59
+PMC12638982 T1 EuIn2X2 EuIn2As2-ab 0.243 0.887 4.3
+PMC13325516 F4 - Nd2(Co0.5Fe0.5)13.7Cr3.3 0.54 0.92 2.79
+PMC12234888 T3 Fe-Zr-B-Cu-Hf Fe-Zr-B-Cu-Hf4 0.471 1.297 4.95
+PMC12234888 T3 Fe-Zr-B-Cu-Hf Fe-Zr-B-Cu-Hf6 0.522 1.031 3.67
+PMC12079266 F5,6 - NdSmNiMnO6 0.469 0.978 3.01
+PMC9190788 T2 Co1-xCrxFe2O4 CoFe2O4 0.325 1.17 3.23
+PMC9190788 T2 Co1-xCrxFe2O4 Co0.875Cr0.125Fe2O4 0.461 0.998 3.61
+PMC9190788 T2 Co1-xCrxFe2O4 Co0.750Cr0.250Fe2O4 0.464 1.03 3.62
+PMC9190788 T2 Co1-xCrxFe2O4 Co0.625Cr0.375Fe2O4 0.466 1.01 3.6
+PMC9190788 T2 Co1-xCrxFe2O4 Co0.5Cr0.5Fe2O4 0.331 1.08 3.5
+PMC10483617 T1 CoS2 Co0.89Fe0.11S2 0.323 1.308 5.05
+PMC10483617 T1 - CoS2 0.196 0.925 5.275
+PMC10483617 T1 CoS2 Co0.94Ni0.06S2 0.307 0.609 3.363
+PMC9037015 T4 - Cu1.5Mn1.5O4 0.33 1.18 4.54
+PMC9161421 T2 - MnNi0.7Fe0.3Ge 0.406 1.293 4.176
+PMC7601455 T3 - Fe72Nb8B20 0.432 1.002 3.09
+PMC9059742 T3 Ni0.6Cd0.2Cu0.2Fe2O4 Ni0.6Cd0.2Cu0.2Fe2O4-S1000 0.443 1.032 3.311
+PMC9059742 T3 Ni0.6Cd0.2Cu0.2Fe2O4 Ni0.6Cd0.2Cu0.2Fe2O4-S1200 0.403 1.073 3.65
+PMC9055391 T1 La0.67Ba0.25Ca0.08Mn1-xTixO3 La0.67Ba0.25Ca0.08MnO3 0.47 1.13 3.31
+PMC9055391 T1 La0.67Ba0.25Ca0.08Mn1-xTixO3 La0.67Ba0.25Ca0.08Mn0.95Ti0.05O3 0.46 1.03 3.25
+PMC9055391 T1 La0.67Ba0.25Ca0.08Mn1-xTixO3 La0.67Ba0.25Ca0.08Mn0.90Ti0.10O3 0.478 1.12 3.22
+PMC8694946 T4 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4MnO3-AC 0.621 1.123 2.516
+PMC8694946 T4 Nd0.6Sr0.4Mn1-xNixO3 Nd0.6Sr0.4MnO3-SG 0.323 1.235 4.831
+PMC9080518 T1 Pr0.5Sr0.5-xAgxMnO3 Pr0.5Sr0.5MnO3 0.43 1.296 4.383
+PMC9080518 T1 Pr0.5Sr0.5-xAgxMnO3 Pr0.5Sr0.4Ag0.1MnO3 0.363 1.33 4.037
+PMC9080518 T1 Pr0.5Sr0.5-xAgxMnO3 Pr0.5Sr0.3Ag0.2MnO3 0.328 1.236 3.775
+PMC5522457 T1 Fe3-xGeTe2 Fe3GeTe2 0.322 1.063 4.261
+PMC9077551 T2 - La0.7Ca0.1Pb0.2Mn0.95Al0.025Sn0.025O3 0.44 1.0 2.94
+PMC9078105 T6 - La0.5Sm0.1Sr0.4Mn0.975In0.025O3 0.327 1.259 4.81
+PMC5030636 T1 Cr2_Si2_Te6 CrSiTe3 0.175 1.562 9.917
+PMC6753156 T1 CrI3 CrI3-S2 0.41 0.87 3.12
+PMC5171854 T1 - Cr11Ge19 0.345 1.062 4.821
+PMC9069927 F6 - La0.55Bi0.05Sr0.4CoO3 0.482 0.965 3.125
+PMC9063876 T1 - La0.75Ca0.05Na0.20MnO3 0.22 1.034 4.86
+PMC10856780 F3 - Rb(Zn0.83Li0.10Mn0.07)4As3 0.638 1.103 2.705
+PMC8746007 7 - Fe60Co12Gd4Mo3B21 0.361 1.263 4.52
+PMC7795988 T2 - Gd75Ge15Si5Pr5 0.353 1.174 4.252
+PMC4300457 3 Cu1-xNMn3+x Cu0.9NMn3.1 0.532 1.63 3.84
+PMC4300457 3 Cu1-xNMn3+x Cu0.7NMn3.3 0.546 1.31 3.57
+PMC4300457 3 Cu1-xNMn3+x Cu0.6NMn3.4 0.481 1.09 3.22
+2209.08477v1 4,5 - Cr4Te5 0.479 1.196 3.52
+1512.02041v1 5 - Sr2IrO4 0.551 1.143 3.08
+1403.0453v1 9 - Y2NiMnO6 0.375 1.331 4.31
+1903.05477v3 1 - VI3 0.244 1.028 5.24
+2512.13611v1 1 - CrFe2Ge2 0.392 1.309 4.26
+1107.0866v1 11 TbCo2-xFex TbCo2 0.38 1.407 4.85
+1107.0866v1 11,12 TbCo2-xFex TbCo1.9Fe0.1 0.541 1.023 2.75
+1608.02726v1 4 - Sr2IrO4 0.77 1.59 3.1
+2609.14994v1 1 - LaCrSb3 0.376 1.417 4.76
+0807.4411v1 2,3 - UIr 0.355 1.07 4.04
+PMC5361157 T1 (Sm1-yNdy)0.52Sr0.48MnO3 y0.5 0.16 1.27 9.3
+PMC5361157 T1 (Sm1-yNdy)0.52Sr0.48MnO3 y0.6 0.23 1.3 6.31
+PMC5361157 T1 (Sm1-yNdy)0.52Sr0.48MnO3 y0.8 0.31 1.32 5.14
+PMC5361157 T1 (Sm1-yNdy)0.52Sr0.48MnO3 y1.0 0.36 1.38 4.72
+cond-mat/0108156v1 1 - TDAE-C60 0.75 1.22 2.28
+0904.3481v1 9 AuFe-NiMn Au0.81Fe0.19 0.54 1.64 4.73
+0904.3481v1 9 AuFe-NiMn Ni0.78Mn0.22 0.55 1.71 4.61
+1711.06342v1 1 - CrSbSe3 0.25 1.38 6.6
+2003.07617v3 28 (Ca0.9Na0.1)(Zn1-xMnx)2Sb2 x0.05 0.322 1.385 5.078
+2003.07617v3 28 (Ca0.9Na0.1)(Zn1-xMnx)2Sb2 x0.10 0.352 1.344 4.821
+2003.07617v3 28 (Ca0.9Na0.1)(Zn1-xMnx)2Sb2 x0.15 0.483 1.134 3.064
+1709.07740v1 8 - Cr1/3NbS2 0.37 1.38 4.853
+0804.3641v1 1 - La0.67Ca0.33MnO3 0.47 1.06 3.1
+1908.07652v1 5 UTeS-USeS UTeS 0.315 0.996 4.21
+1908.07652v1 5 UTeS-USeS USeS 0.293 0.989 4.34
+2608.12639v1 4,5 - Eu2MnSi2O7 0.423 0.894 3.129
+2411.15842v1 6 - FePd2Te2 0.95 1.34 2.49
+2210.07507v1 6 - Ce2Te5 0.31 0.99 4.46
+"""
+
+
+@collects("exponents", source="https://arxiv.org/abs/1803.01326",
+          locator="Critical exponents from magnetization and susceptibility, with a separate fit to the critical "
+                  "isotherm. Each row gives the paper and PDF pages or table (T) or figure (F).",
+          licence="Reported measurements with individual source locators",
+          columns=["family", "magnet", "paper", "where", "beta", "gamma", "delta"])
+def exponents():
+    """Check transcriptions against the cited pages or article text before accepting them."""
+    previous = None
+    for line in _EXPONENTS.strip().splitlines():
+        paper, where, family, magnet, *values = line.split()
+        if paper != previous:
+            if paper.startswith("PMC"):
+                kind = "pdf" if where[0].isdigit() else "xml"
+                link = f"https://pmc-oa-opendata.s3.amazonaws.com/{paper}.1/{paper}.1.{kind}"
+            else:
+                if previous:
+                    time.sleep(3)  # Space arXiv requests.
+                link = "https://arxiv.org/pdf/" + paper
+            if link.endswith(".xml"):
+                tree = ElementTree.fromstring(get(link))
+                text = " ".join(" ".join(e.itertext()) for tag in ("body", "table-wrap") for e in tree.iter(tag))
+            elif paper == "PMC4300457":
+                # Only printed inside the raster image in Figure 2(b,c), page 3. Pin the inspected PDF.
+                if sha256(get(link)).hexdigest() != "0895e445086a3dd26419cb45bca06c4b185aab958be5f3793f923b0ada2ea734":
+                    raise ValueError("Check Figure 2 again")
+            else:
+                pages = pdf(link).split("\f")
+            previous = paper
+        if paper != "PMC4300457":
+            if where[0].isdigit():
+                text = " ".join(pages[int(n) - 1] for n in where.split(","))
+            for val in values:
+                if not re.search(r"(?<![.0-9])" + re.escape(val) + r"0*(?![0-9])", text):
+                    raise ValueError(f"Check {val} for {magnet} in {link} at {where}")
+        yield magnet if family == "-" else family.replace("_", " "), magnet, link, where, *map(float, values)
+
+
 @collects("chaos", source="https://doi.org/10.5063/F1BZ63Z8",
           locator="Global Population Dynamics Database: insect counts of one generation a year, the longest unbroken run of "
                   "at least 25 years in each series",
