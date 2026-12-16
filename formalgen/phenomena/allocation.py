@@ -1,6 +1,7 @@
 """Allocation under scarcity."""
 
 from fractions import Fraction
+from math import exp, log, log1p
 from statistics import linear_regression, mean
 
 from . import compare, finite_inputs
@@ -12,9 +13,9 @@ SPEC = {
     "title": "Allocation under scarcity",
     "native": "Allocate a divisible budget across two activities. The first has a need that comes before everything else, and a cap. "
               "Each further unit is worth less than the one before.",
-    "relation": "A further unit is worth w₁(x−n)^−s in the first activity and w₂y^−s in the second, with x+y = B and x ≤ cap. "
-                "Equal worth gives x = n + (B−n)a/(a+b) with a = w₁^(1/s) and b = w₂^(1/s). For s = 1 this maximizes "
-                "w₁ log(x−n) + w₂ log y.",
+    "relation": "A further unit is worth w₁(x−n)^−t in the first activity and w₂y^−s in the second, with x+y = B and x ≤ cap. "
+                "Equal worth gives x = n + (B−n)a/(a+b) with a = w₁^(1/s) and b = w₂^(1/s) when t = s. "
+                "When t > s the first activity takes a declining share of each further unit.",
     "inputs": {
         "budget": "resource units",
         "weight_a": "positive utility weight",
@@ -22,6 +23,7 @@ SPEC = {
         "cap_a": "resource units",
         "need_a": "resource units that A takes before anything is weighed",
         "curvature": "how fast further units lose worth, 1 for logarithms",
+        "curvature_a": "curvature t for A alone, 0 to use the common curvature s",
     },
     "outputs": {
         "amount_a": "resource units",
@@ -31,7 +33,7 @@ SPEC = {
     },
     "domain": "Positive finite budget, weights, cap and curvature. Need at least 0 and below both budget and cap. Divisible goods "
               "and positive final allocations.",
-    "example": {"budget": 12, "weight_a": 2, "weight_b": 1, "cap_a": 6, "need_a": 0, "curvature": 1},
+    "example": {"budget": 12, "weight_a": 2, "weight_b": 1, "cap_a": 6, "need_a": 0, "curvature": 1, "curvature_a": 0},
     "transfers": [{
         "target": "Compute budget",
         "mapping": "Use divisible compute hours and a limit on the first workload. Weights represent "
@@ -40,8 +42,8 @@ SPEC = {
                  "jobs and interactions are excluded.",
     }, {
         "target": "Food in a household budget",
-        "mapping": "Food has a need. What is left is shared in fixed proportions, so the share of food falls as the budget grows.",
-        "limit": "Prices are the same for all. Households of one income differ.",
+        "mapping": "Food is A. With s = 1 and t = 1/0.325, set w₁/w₂ = food^t / (budget − food) at the middle income fifth.",
+        "limit": "Prices are the same for all. When curvatures differ the weights depend on the units of the budget.",
     }],
     "sources": [
         "https://en.wikipedia.org/wiki/Stone%E2%80%93Geary_utility_function",
@@ -51,21 +53,36 @@ SPEC = {
 
 
 @finite_inputs(SPEC)
-def predict(budget, weight_a, weight_b, cap_a, need_a=0, curvature=1):
-    if min(budget, weight_a, weight_b, cap_a, curvature) <= 0 or not 0 <= need_a < min(budget, cap_a):
+def predict(budget, weight_a, weight_b, cap_a, need_a=0, curvature=1, curvature_a=0):
+    if min(budget, weight_a, weight_b, cap_a, curvature) <= 0 or curvature_a < 0 or not 0 <= need_a < min(budget, cap_a):
         raise ValueError(SPEC["domain"])
-    if curvature == 1:
-        a, b = Fraction(weight_a), Fraction(weight_b)
+    if curvature_a and curvature_a != curvature:
+        # Solve equal marginal worth in log odds so even a very small share survives subtraction.
+        free = budget - need_a
+        target = log(weight_a) - log(weight_b) + (curvature - curvature_a) * log(free)
+        lo, hi = -745., 745.
+        for _ in range(65):
+            odds = (lo + hi) / 2
+            scale = log1p(exp(-abs(odds)))
+            if curvature_a * (min(0, odds) - scale) - curvature * (min(0, -odds) - scale) < target:
+                lo = odds
+            else:
+                hi = odds
+        first = need_a + free * exp(min(0, odds) - scale)
+        second = free * exp(min(0, -odds) - scale)
     else:
-        a, b = (Fraction((weight / max(weight_a, weight_b)) ** (1 / curvature)) for weight in (weight_a, weight_b))
-    # Decide strict inequality on the supplied values before rounding either share.
-    unit = (Fraction(budget) - Fraction(need_a)) / (a + b)
-    first = Fraction(need_a) + unit * a
+        if curvature == 1:
+            a, b = Fraction(weight_a), Fraction(weight_b)
+        else:
+            a, b = (Fraction((weight / max(weight_a, weight_b)) ** (1 / curvature)) for weight in (weight_a, weight_b))
+        # Decide strict inequality on the supplied values before rounding either share.
+        unit = (Fraction(budget) - Fraction(need_a)) / (a + b)
+        first, second = Fraction(need_a) + unit * a, unit * b
     binding = first > cap_a
     if binding:
         first, second = cap_a, budget - cap_a
     else:
-        first, second = float(first), float(unit * b)
+        first, second = float(first), float(second)
     if min(first - need_a, second) <= 0:
         raise ValueError(SPEC["domain"])
     return dict(amount_a=first, amount_b=second, binding=int(binding), worth=weight_b * second ** -curvature)
@@ -75,7 +92,7 @@ def sample(r):
     budget = r.uniform(5, 50)
     need = r.choice([0, r.uniform(0, .6) * budget])
     return dict(budget=budget, weight_a=r.uniform(.2, 5), weight_b=r.uniform(.2, 5), cap_a=need + r.uniform(.1, 1.5) * budget,
-                need_a=need, curvature=r.choice([1, r.uniform(.4, 4)]))
+                need_a=need, curvature=r.choice([1, r.uniform(.4, 4)]), curvature_a=r.choice([0, r.uniform(.4, 4)]))
 
 
 def own_test():
@@ -90,13 +107,11 @@ def own_test():
 
 def _total(x, amount):
     """Worth of everything when the first activity gets this amount."""
-    from math import log
-
     s = x["curvature"]
 
-    def value(z):
-        return log(z) if s == 1 else z ** (1 - s) / (1 - s)
-    return x["weight_a"] * value(amount - x["need_a"]) + x["weight_b"] * value(x["budget"] - amount)
+    def value(z, power):
+        return log(z) if power == 1 else z ** (1 - power) / (1 - power)
+    return x["weight_a"] * value(amount - x["need_a"], x.get("curvature_a") or s) + x["weight_b"] * value(x["budget"] - amount, s)
 
 
 def invariants():
@@ -114,17 +129,22 @@ def invariants():
         return predict(**x)["amount_a"], predict(**x | dict(weight_a=7 * x["weight_a"], weight_b=7 * x["weight_b"]))["amount_a"]
 
     def rescaled(x):
-        larger = predict(**x | {k: 3 * x[k] for k in ("budget", "cap_a", "need_a")})
+        larger = x | {k: 3 * x[k] for k in ("budget", "cap_a", "need_a")}
+        if x["curvature_a"]:
+            larger["weight_a"] *= 3 ** (x["curvature_a"] - x["curvature"])
+        larger = predict(**larger)
         return 3 * predict(**x)["amount_a"], larger["amount_a"]
 
     return [holds("Allocations sum to budget", sample, spent),
             holds("No other split is worth more", sample, best),
             holds("Only the ratio of the weights matters", sample, reweighted),
-            holds("Three times the budget, need and cap triple both amounts", sample, rescaled)]
+            holds("Changing budget units and weights together preserves the split", sample, rescaled)]
 
 
 def evidence():
-    """Household budgets. The three poorer fifths give the need for food and its share of the rest, and forecast the two richer."""
+    """The middle fifth anchors unequal curvatures. The two richer fifths test them."""
+    power = 1 / .325
+    fixed = "a need and a fixed share of the rest"
     errors, data, surveys = {}, table("budgets"), {}
     for row in data["rows"]:
         food = [amount * share / 1000 for amount, share in zip(row["spending"], row["food_per_mille"])]
@@ -136,15 +156,18 @@ def evidence():
             same = mean(food[:3])
             share = min(max(linear_regression(spending[:3], food[:3]).slope, 1e-9), 1 - 1e-9)
             need = max(0, (same - share * mean(spending[:3])) / (1 - share))
+            weight = food[2] ** power / (spending[2] - food[2])
             for i, (budget, eaten) in enumerate(zip(spending[3:], food[3:])):
                 errors[country].append([100 * abs(guess / eaten - 1) for guess in (
+                    predict(budget, weight, 1, budget, curvature_a=power)["amount_a"],
                     predict(budget, share, 1 - share, budget, need)["amount_a"], same, food[2] + (i + 1) * (food[2] - food[1]),
                     food[2] * usual(more[i], country))])
-    return [versus(errors, rivals=["the same amount of food whatever the budget", "the same step up from fifth to fifth",
+    return [versus(errors, rivals=[fixed, "the same amount of food whatever the budget", "the same step up from fifth to fifth",
                                    "the usual ratio to the middle fifth elsewhere"], unit="countries' household budgets",
+                   variants={"lens": dict(curvature_a=power, curvature=1, need_a=0), fixed: dict(curvature_a=0)},
                    error="% off the spending on food", source=data["source"], locator=data["locator"], gives="amount_a",
-                   scope="Averages of income fifths in surveys from 1988 to 2020. Tests the need and the fixed share of the rest. Nothing "
-                         "here tests the cap or the curvature.")]
+                   scope="Income fifths from 1988 to 2020. The middle fifth sets the weights, then the two richer fifths test "
+                         "the split. Food grows as other spending to the power 0.325, chosen on development countries. No cap.")]
 
 
 def checks():

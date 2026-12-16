@@ -4,7 +4,7 @@ from itertools import permutations
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 HOFMANN = "https://doi.org/10.1037/a0026545"
@@ -192,16 +192,23 @@ def evidence():
             within[row["state"]].append([100 * abs(guess - drive) for guess in (
                 x["action"] + x["change"], drove + going, drove * now["opportunity"] / before["opportunity"])])
 
-    known = [row for row in intentions["rows"] if not held_back(row["sample"])]
+    # Several papers report separate samples. A paper must never help forecast another of its own samples.
+    papers = {}
     for row in intentions["rows"]:
-        others = [other for other in known if other is not row]
-        alike = [other for other in others if other["behavior"] == row["behavior"]]
-        pool = alike if len(alike) > 2 else others
         people = row["meant_to"] + row["others"]
         meant, did = row["meant_to"] / people, (row["and_did"] + row["and_did_too"]) / people
-        guess = predict(1, meant, mean(other["and_did"] / other["meant_to"] for other in pool),
-                        mean(other["and_did_too"] / other["others"] for other in pool))["action"]
-        between[row["sample"]] = [[100 * abs(guess - did), 100 * abs(meant - did)]]
+        papers.setdefault(row["paper"], []).append((row["behavior"], meant, did, row["and_did"] / row["meant_to"],
+                                                   row["and_did_too"] / row["others"]))
+    rates = {paper: mean(did for _, _, did, *_ in samples) for paper, samples in papers.items()}
+    for paper, samples in papers.items():
+        others = [v for k, v in papers.items() if k != paper and not held_back(k)]
+        between[paper] = []
+        for behavior, meant, did, *_ in samples:
+            alike = [group for group in others if group[0][0] == behavior]
+            pool = alike if len(alike) >= 3 else others
+            present, absent = (mean(mean(s[i] for s in group) for group in pool) for i in (3, 4))
+            guess = predict(1, meant, present, absent)["action"]
+            between[paper].append([100 * abs(g - did) for g in (guess, meant, usual(rates, paper))])
     return [
         versus(within, rivals=["solo driving that falls point for point with commuting", "the same share of those who go out"],
                unit="U.S. states' commuters", error="points off the share driving alone", source=commutes["source"], locator=commutes["locator"],
@@ -209,12 +216,11 @@ def evidence():
                scope="Each state's rates of 2019 forecast the share of workers driving alone in 2021 to 2024, after many began to "
                      "work from home. The opportunity is going out to work, the state is having a vehicle at home. The national "
                      "totals were known when the test was chosen."),
-        versus(between, rivals=["counting everyone who said they would"], unit="samples of people",
+        versus(between, rivals=["counting everyone who said they would", "the usual action rate in other papers"], unit="papers",
                error="points off the share that did it", source=intentions["source"], locator=intentions["locator"],
                gives="action", times=(.01,),
-               scope="The state is having said yes. The rates of acting with and without it come from other samples, of the same "
-                     "behavior where there are at least three. They differ too much between behaviors and populations to be "
-                     "borrowed. Measure them where they will be used."),
+               scope="The state is having said yes. Estimate action with and without it from other development papers, each "
+                     "counting once. Use the same behavior if at least three papers cover it. Measure local rates when available."),
     ]
 
 

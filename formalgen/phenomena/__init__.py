@@ -109,6 +109,8 @@ def give_or_take(name, inputs, output, value):
     for known in standing(name)["ranges"]:
         if known["output"] != output:
             continue
+        if any(k not in inputs or not isclose(inputs[k], v, rel_tol=1e-14) for k, v in known.get("when", {}).items()):
+            continue
         if known["times"] is None:  # The miss is a share of the value found, so the far end reaches further.
             ends = [value / (1 + side * known["within"] / 100) for side in (1, -1)]
         else:

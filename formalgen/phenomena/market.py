@@ -33,6 +33,11 @@ SPEC = {
         "target": "Who pays a fee",
         "mapping": "The fee is the tax. The side that reacts less to price carries the larger part, whoever hands it over.",
         "limit": "Straight schedules close to the old price. A single large seller sets prices differently.",
+    }, {
+        "target": "Repeated auctions",
+        "mapping": "Add a share of the last observed price minus its clearing price to the new clearing price, bounded below "
+                   "by zero. The measured shares are 0.8 for lab sessions and 0.3 for classes.",
+        "limit": "Requires a previous round. The returned price itself is the immediate clearing price.",
     }],
     "sources": [
         "https://www.core-econ.org/wp-content/uploads/2018/01/L8.6.1-Shifts-in-demand-and-supply.pdf#page=1",
@@ -99,14 +104,13 @@ def invariants():
 def evidence():
     """Where prices settle in double auctions, in the laboratory and in classes."""
     found = []
-    for data, unit, scope in (
-        (table("auctions"), "laboratory markets",
-         "Second half of each session, when traders know the market. One team and one trading rule. Shows where prices settle, not how "
-         "fast."),
-        (table("classes"), "classroom markets",
-         "The same test on one teaching platform, second half of at least three rounds. Seven countries, mostly the U.S. and Canada. In "
-         "most classes the forecast lies less than 5 % from the average of all values and costs, and prices scatter too much to tell "
-         "the two apart."),
+    crossing = "immediate clearing"
+    for data, unit, keep, scope in (
+        (table("auctions"), "laboratory markets", .8,
+         "Keep 80 % of the last first-half price gap from clearing, even if schedules shift. Omit the single-round session "
+         "because it has no earlier price."),
+        (table("classes"), "classroom markets", .3,
+         "Keep 30 % of the gap on one teaching platform. Seven countries, mostly the U.S. and Canada."),
     ):
         sources, errors = {}, {}
         for row in data["rows"]:
@@ -114,10 +118,18 @@ def evidence():
             sources.setdefault(row[data["columns"][0]], []).extend((*guesses, price) for price in row["prices"])
         for source, rounds in sources.items():
             half = len(rounds) // 2
-            errors[source] = [[100 * abs(guess / price - 1) for guess in (*guesses, rounds[half - 1][-1])]
-                              for *guesses, price in rounds[half:]]
-        found.append(versus(errors, rivals=["the average of all values and costs", "the last price of the first half"], unit=unit,
-                            error="% off the price", source=data["source"], locator=data["locator"], gives="price", scope=scope))
+            if not half:
+                continue
+            old, _, last = rounds[half - 1]
+            gap = keep * (last - old)
+            average = mean(p for _, _, p in rounds[:half])
+            errors[source] = [[100 * abs(guess / price - 1) for guess in (max(0, target + gap), target, middle, last, average)]
+                              for target, middle, price in rounds[half:]]
+        found.append(versus(errors, rivals=[crossing, "the average of all values and costs", "the last price of the first half",
+                                            "the mean price of the first half"], unit=unit,
+                            error="% off the price", source=data["source"], locator=data["locator"], gives="price",
+                            variants={crossing: {}}, scope=scope + " The share comes from development markets. The price "
+                            "output itself and its range describe immediate clearing."))
     return found
 
 

@@ -102,6 +102,7 @@ def invariants():
 def evidence():
     """Rain at one station per country. A level passed on one day in a hundred, and the wettest of 10, 30 and 90 later days."""
     errors, data = {}, table("rain")
+    separate = "independent days"
     shares = {}
     for row in data["rows"]:
         for size, n, seen in row["later_windows"] or ():
@@ -110,13 +111,15 @@ def evidence():
         if row["later_windows"]:
             days, above = row["first_days"]
             errors[row["station"]] = [[100 * abs(guess - seen / n) for guess in (
-                predict(above / days, size)["exceedance"], min(1, size * above / days), usual(shares[size], row["station"]))]
+                predict(above / days, size, independent=.84)["exceedance"], predict(above / days, size)["exceedance"],
+                min(1, size * above / days), usual(shares[size], row["station"]))]
                 for size, n, seen in row["later_windows"]]
-    return [versus(errors, rivals=["a risk in proportion to the days", "the usual share at other stations"], unit="weather stations",
+    return [versus(errors, rivals=[separate, "a risk in proportion to the days", "the usual share at other stations"],
+                   variants={"lens": dict(independent=.84), separate: dict(independent=1)}, unit="weather stations",
                    error="points off the share of windows", source=data["source"], locator=data["locator"],
                    gives="exceedance", times=(.01,),
-                   scope="Share of windows whose wettest day passes the level, taking days as independent. Heavy days come in "
-                         "runs, so the lens overshoots somewhat.")]
+                   scope="Share of windows whose wettest day passes the level. Heavy days come in runs. Development stations "
+                         "set the effective number of independent draws at 84 % of the days.")]
 
 
 def checks():

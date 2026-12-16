@@ -100,6 +100,32 @@ class LensTests(TestCase):
             judged = self.judge({n: [[1, 2, 3]] for n in some})
             self.assertEqual((judged["verdict"], judged["held_back"]["sources"]), (verdict, len(set(some) & set(held))))
 
+    def test_related_observations_stay_together(self):
+        def cases(name):
+            module = model(name)
+            with patch.object(module, "versus", lambda errors, **kwargs: errors):
+                return module.evidence()
+
+        _, actions = cases("behavior")
+        self.assertEqual(set(actions), {r["paper"] for r in evidence.table("intentions")["rows"]})
+        self.assertEqual(sum(map(len, actions.values())), 54)
+        magnets, = cases("criticality")
+        self.assertEqual(len(magnets["Rb2 MnCl4"]), 2)
+        _, networks = cases("interaction")
+        self.assertEqual(sum(map(len, networks.values())), len(evidence.table("cultures")["rows"]))
+        self.assertEqual(len(networks["green_2019_high_lattice"]), 42)
+
+    def test_one_round_cannot_forecast_itself(self):
+        market = model("market")
+        auctions = evidence.table("auctions")
+        row = auctions["rows"][0]
+        data = auctions | dict(rows=[row | dict(session="alone", prices=[1]), row | dict(session="pair", prices=[1, 2])])
+        with patch.object(market, "table", side_effect=[data, evidence.table("classes")]), \
+                patch.object(market, "versus", lambda errors, **kwargs: errors):
+            lab, _ = market.evidence()
+        self.assertEqual(list(lab), ["pair"])
+        self.assertEqual(lab["pair"][0][-2:], [50, 50])
+
     def test_the_range_holds_nine_in_ten_and_counts_each_source_the_same(self):
         held = [n for n in (f"source {i}" for i in range(200)) if evidence.held_back(n)][:20]
         rest = [n for n in (f"source {i}" for i in range(200)) if not evidence.held_back(n)][:20]
@@ -115,6 +141,19 @@ class LensTests(TestCase):
 
 
 class RangeTests(TestCase):
+    def test_only_the_calibrated_equation_gets_its_range(self):
+        for name in ("allocation", "growth", "memory", "extremes"):
+            initial = model(name).SPEC["example"]
+            for record in standing(name)["ranges"]:
+                with self.subTest(name=name, when=record["when"]):
+                    forecast = phenomena.report(name, initial | record["when"])["prediction"]
+                    self.assertIn(record["output"], forecast["give_or_take"])
+        growth = model("growth").SPEC["example"]
+        for change in (dict(shape=.3), dict(external_per_year=.02)):
+            self.assertEqual(phenomena.report("growth", growth | change)["prediction"]["give_or_take"], {})
+        self.assertRaises(ValueError, predict, "growth", growth | dict(shape=.05, external_per_year=.01))
+        self.assertRaises(ValueError, predict, "phase", model("phase").SPEC["example"] | dict(latent_slope=-5))
+
     def test_a_forecast_lies_in_its_range_and_the_ends_miss_by_as_much_as_measured(self):
         for name in MODELS:
             inputs = phenomena.complete(name, model(name).SPEC["example"])

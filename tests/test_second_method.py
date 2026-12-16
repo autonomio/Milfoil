@@ -1,7 +1,6 @@
 """Recompute every lens by a second method at random settings.
 
-Solve the differential equation, count the states, add up the pulls or search the optimum, and compare. Inputs a lens
-gained later keep their neutral values here. The lens modules check those themselves.
+Solve the differential equation, count the states, add up the pulls or search the optimum, and compare.
 """
 
 from importlib.util import find_spec
@@ -207,12 +206,18 @@ def _():
 @lens("phase")
 def _():
     def draw():
-        m, L, f, g = U(.1, 10), U(1e4, 3e6), U(0, 1), U(0, 1)
-        return dict(mass=m, latent_heat=L, initial_fraction=f, energy=(g - f) * m * L)
+        m, L, f, g = U(.1, 10), U(1e5, 3e6), U(0, 1), U(0, 1)
+        return dict(mass=m, latent_heat=L, initial_fraction=f, energy=(g - f) * m * L,
+                    reference_K=U(250, 500), gas=U(100, 500), pressure=U(.1, 1), latent_slope=R.choice([0, -U(100, 2000)]))
 
-    def second(mass, latent_heat, initial_fraction, energy):
-        f = brentq(lambda f: (f - initial_fraction) * mass * latent_heat - energy, -1, 2, xtol=1e-14)
-        return dict(fraction=f, converted_mass=(f - initial_fraction) * mass)
+    def second(mass, latent_heat, initial_fraction, energy, reference_K, gas, pressure, latent_slope):
+        def latent(t):
+            return latent_heat + latent_slope * (t - reference_K)
+
+        # Integrate dT/d(−ln p) instead of inverting the integrated pressure law.
+        t = ode(lambda _, y: -gas * y ** 2 / latent(y), [reference_K], -math.log(pressure))[0]
+        converted = energy / latent(t)
+        return dict(fraction=initial_fraction + converted / mass, converted_mass=converted, transition_K=t)
     return draw, second
 
 
@@ -254,11 +259,14 @@ def _():
 def _():
     def draw():
         a, b = sorted((U(.2, 10), U(.2, 10)))
-        return dict(fast_weight=U(0, 1), fast_s=a, slow_s=b, time_s=U(0, 20))
+        return dict(fast_weight=U(0, 1), fast_s=a, slow_s=b, time_s=U(0, 20), power=R.choice([0, U(.05, 2)]))
 
-    def second(fast_weight, fast_s, slow_s, time_s):
-        a, b = ode(lambda t, y: [-y[0] / fast_s, -y[1] / slow_s], [fast_weight, 1 - fast_weight], time_s)
-        return dict(residual=a + b, stress_rate=-a / fast_s - b / slow_s)
+    def second(fast_weight, fast_s, slow_s, time_s, power):
+        def change(t, y):
+            return [-v * power / (scale + t) if power else -v / scale for v, scale in zip(y, (fast_s, slow_s))]
+
+        values = ode(change, [fast_weight, 1 - fast_weight], time_s)
+        return dict(residual=sum(values), stress_rate=sum(change(time_s, values)))
     return draw, second
 
 
@@ -590,10 +598,10 @@ def _():
 def _():
     def draw():
         K = U(1, 200)
-        return dict(initial=U(0, 1) * K, capacity=K, rate_per_year=U(0, 2), years=U(0, 10))
+        return dict(initial=U(0, 1) * K, capacity=K, rate_per_year=U(0, 2), years=U(0, 10), shape=R.choice([1, .05, U(.05, 1)]))
 
-    def second(initial, capacity, rate_per_year, years):
-        n = ode(lambda t, y: [rate_per_year * y[0] * (1 - y[0] / capacity)], [initial], years)[0]
+    def second(initial, capacity, rate_per_year, years, shape):
+        n = ode(lambda t, y: [rate_per_year * y[0] * (1 - (y[0] / capacity) ** shape)], [initial], years)[0]
         return dict(population=n, saturation=n / capacity)
     return draw, second
 
@@ -823,11 +831,15 @@ def _():
 @lens("allocation", tol=1e-5)
 def _():
     def draw():
-        return dict(budget=U(1, 50), weight_a=U(.1, 5), weight_b=U(.1, 5), cap_a=U(.5, 60))
+        return dict(budget=U(1, 50), weight_a=U(.1, 5), weight_b=U(.1, 5), cap_a=U(.5, 60),
+                    curvature_a=R.choice([0, U(1.1, 4)]))
 
-    def second(budget, weight_a, weight_b, cap_a):
+    def second(budget, weight_a, weight_b, cap_a, curvature_a):
+        def utility(a):
+            return a ** (1 - curvature_a) / (1 - curvature_a) if curvature_a else math.log(a)
+
         top = min(cap_a, budget * (1 - 1e-12))
-        x = minimize_scalar(lambda x: -weight_a * math.log(x) - weight_b * math.log(budget - x), bounds=(1e-12, top),
+        x = minimize_scalar(lambda x: -weight_a * utility(x) - weight_b * math.log(budget - x), bounds=(1e-12, top),
                             method="bounded", options=dict(xatol=1e-11)).x
         return dict(amount_a=x, amount_b=budget - x, binding=int(x > cap_a * (1 - 1e-6)))
     return draw, second
