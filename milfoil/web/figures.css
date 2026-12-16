@@ -67,7 +67,7 @@
 .mf-drawing [data-pen="4"] { fill:var(--muted) }
 .mf-drawing [data-pen="5"] { fill:var(--blue) }
 .mf-drawing [data-pen="6"] { fill:var(--pink) }
-.mf-timeline { display:flex; align-items:center; gap:16px }
+.mf-timeline { display:flex; align-items:center; gap:16px; margin-top:12px }
 .mf-timeline button { color:var(--blue); min-width:70px; white-space:nowrap; font-size:16px }
 .mf-timeline input { min-width:0 }
 .mf-timeline span { text-align:end; min-width:5ch; font-size:16px }
@@ -116,7 +116,6 @@
 .mf-controls input { min-width:0 }
 .mf-controls output { text-align:end; color:var(--ink); min-width:5ch }
 .mf-controls .link { padding-left:0; font-size:15px }
-.mf-visual ~ .mf-timeline { margin-top:12px; font-size:15px }
 /* Items in a figure are buttons: the pointer and keyboard select the same way. */
 .mf-visual .mf-item { cursor:pointer; outline:none }
 .mf-visual .mf-item:focus-visible .mf-hit { stroke:var(--blue); stroke-width:1 }

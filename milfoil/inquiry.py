@@ -909,6 +909,7 @@ class VisualFocus(Record):
     selected: int = Field(ge=0)
     progress: int = Field(ge=0, le=100)
     parameters: list[float]
+    started: float | None = Field(default=None, ge=0)
 
 
 class Layout(Record):
@@ -935,7 +936,7 @@ class Layout(Record):
                 if element["kind"] != "visual" or selected.selected >= max(1, len(element["items"])):
                     raise ValueError("Unknown visual item")
                 check_parameters(element["form"], selected.parameters)
-                if not CATALOG[element["form"]]["motion"] and selected.progress != 100:
+                if not CATALOG[element["form"]]["motion"] and (selected.progress != 100 or selected.started is not None):
                     raise ValueError("This figure has no timeline")
             elif isinstance(selected, MapFocus):
                 if element["kind"] != "map" or selected.node >= len(element["nodes"]):
@@ -954,7 +955,7 @@ class Layout(Record):
                 if selected.reading is not None and selected.reading.index >= len(data["rows"]):
                     raise ValueError("Unknown reading point")
         layout = self.model_dump()
-        if isinstance(selected, DrawingFocus) and selected.started is None:
+        if isinstance(selected, (DrawingFocus, VisualFocus)) and selected.started is None:
             layout["inspect"].pop("started")
         if isinstance(selected, PlotFocus):
             for key in ("fixed", "reading"):
@@ -1025,6 +1026,12 @@ def fits(point, display, reading):
             if abs(values[display] - reading["value"]) <= reading["tolerance"] * (1 + 1e-9)]
 
 
+def _played(selection):
+    """Where a shared timeline stands: 25 points a second on from its position at `started`, stopping at 100."""
+    elapsed = max(0, time() - selection["started"]) if "started" in selection else 0
+    return min(100, selection["progress"] + int(elapsed * 25))
+
+
 def _reference(turn, selection):
     """Resolve the live cursor before starting a new turn."""
     element = turn["answer"]["elements"][selection["element"]]
@@ -1033,7 +1040,8 @@ def _reference(turn, selection):
         form = element["form"]
         row = element["items"][selection["selected"]] if element["items"] else None
         settings = {c["label"]: p for c, p in zip(CATALOG[form]["controls"], selection["parameters"])}
-        return reference | selection | dict(form=form, item=row, settings=settings, basis=element["basis"])
+        live = {k: v for k, v in selection.items() if k != "started"} | dict(progress=_played(selection))
+        return reference | live | dict(form=form, item=row, settings=settings, basis=element["basis"])
     if "node" in selection:
         return reference | dict(node=element["nodes"][selection["node"]])
     if "case" in selection:
@@ -1054,8 +1062,7 @@ def _reference(turn, selection):
             written = check["request"]["document"]["fixed"]
             return reference | dict(rerun=dict(fixed=fixed, written_for={k: written[k] for k in fixed}))
         return reference | dict(value=row["predictions"][selection["case"]][display])
-    elapsed = max(0, time() - selection["started"]) if "started" in selection else 0
-    return reference | dict(progress=min(100, selection["progress"] + int(elapsed * 25)))
+    return reference | dict(progress=_played(selection))
 
 
 class Inquiry:

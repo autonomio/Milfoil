@@ -1,6 +1,5 @@
 """Portable Milfoil inquiries. Opening validates recorded data without executing it."""
 
-from time import time
 from typing import Literal
 
 from pydantic import Field, ValidationError
@@ -12,7 +11,7 @@ from .execution import Justification, match_work, resolve, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
 from .inquiry import (Answer, Design, Formulation, KeptRerun, Layout, Limit, NoRun,
-                      _coverage, _design, _reference, _request, check_kept, validate_answer)
+                      _coverage, _design, _played, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .public_data import MAX_SOURCES, Source
 from .tracing import destination
@@ -79,9 +78,8 @@ def pack(thread, layout):
         view["page"] = "current"
     inspected = view["inspect"]
     if "started" in inspected:
-        elapsed = max(0, time() - inspected["started"])
-        view["inspect"] = dict(element=inspected["element"],
-                               progress=min(100, inspected["progress"] + int(elapsed * 25)))
+        # A file opens paused where the timeline stood, on the same item and settings.
+        view["inspect"] = {k: v for k, v in inspected.items() if k != "started"} | dict(progress=_played(inspected))
     body = dict(version=VERSION, milfoil_version=__version__, thread=thread, view=view)
     return body | dict(file_id=digest(body))
 
