@@ -1,14 +1,16 @@
 """One event per public calculation, outside the prediction and solver loops."""
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import wraps
+from functools import lru_cache, wraps
+import os
 from pathlib import Path
 from secrets import token_hex
 import sqlite3
 import sys
 from threading import Lock
 from time import monotonic
+from weakref import finalize
 
 from .activity import EventLog
 from .manifest import digest
@@ -28,15 +30,29 @@ def destination(log=None, **metadata):
         _destination.reset(token)
 
 
-def local_events(entry=None):
-    path = Path.home() / ".local" / "share" / "milfoil" / "calls.sqlite"
+@lru_cache(maxsize=1)
+def _local_log(home, pid):
+    """Reuse the writer within a process. A fork or a change of home opens a new one."""
+    path = home / ".local" / "share" / "milfoil" / "calls.sqlite"
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.touch(mode=0o600, exist_ok=True)
-    with closing(sqlite3.connect(path)) as db:
+    db = sqlite3.connect(path, check_same_thread=False)
+    try:
         log = EventLog(db, Lock(), recover=False)
-        if entry is None:
-            return log.read()
-        log.write(entry)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.Error:
+        db.close()
+        raise
+    finalize(log, db.close)
+    return log
+
+
+def local_events(entry=None):
+    log = _local_log(Path.home(), os.getpid())
+    if entry is None:
+        return log.read()
+    log.write(entry)
 
 
 def _identity(value):

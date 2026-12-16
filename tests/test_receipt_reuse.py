@@ -1,5 +1,6 @@
 """Reproduce the dependent-check pattern and audit the public calculation boundaries."""
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -89,6 +90,27 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "binding"):
                 unpack(book)
 
+    def test_solver_uses_saved_prediction_and_selection_still_applies(self):
+        desk = self.desk()
+        send(desk, "respond", reply=checks())
+        claim = dict(id="bound", statement="The first saved prediction is inside the tank.",
+                     stages=[dict(solvers=["interval"])], parameters={"interval": dict(
+                         box={"x": [0, 0]}, target=[0, 20], expression={"$check": 0, "decimal": True,
+                             "path": ["result", "rows", 0, "predictions", "baseline", "volume"]})})
+        plan = request("evaluate", claims=[claim])
+        with patch.object(agent, "run", wraps=agent.run) as run:
+            claim["stages"][0]["solvers"] = ["z3"]
+            with self.assertRaisesRegex(ValueError, "requested solvers"):
+                send(desk, "respond", reply=batch(plan, True))
+            run.assert_not_called()
+            claim["stages"][0]["solvers"] = ["interval"]
+            send(desk, "respond", reply=batch(plan))
+            self.assertEqual([call.args[0]["operation"] for call in run.call_args_list], ["evaluate"] * 2)
+        source, derived = desk.book["turns"][0]["checks"]
+        value = source["response"]["result"]["result"]["rows"][0]["predictions"]["baseline"]["volume"]
+        self.assertEqual(derived["request"]["claims"][0]["parameters"]["interval"]["expression"], str(value))
+        self.assertEqual(derived["source_receipt_ids"], [source["receipt_id"]])
+
     def test_automatic_ranking_then_experiment(self):
         ranking = request("investigate", **example("investigation"))
         replies = iter([batch(ranking, True), checks(), answer(discussion=False)])
@@ -113,17 +135,26 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(len(desk.book["turns"][0]["checks"]), 1)
         self.assertEqual(cli("", "--events")[1]["events"], [])
 
+    def test_bounded_concurrent_local_history(self):
+        inputs = point()["inputs"]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda _: milfoil.predict("balance", inputs), range(1004)))
+        events = cli("", "--events")[1]["events"]
+        self.assertEqual((events[0]["seq"], events[-1]["seq"]), (5, 1004))
+        self.assertEqual(len({event["call_id"] for event in events}), 1000)
+
     def test_distinct_calls_same_receipt_no_payload_or_nested_calls(self):
         doc = point()
         result = agent.run(doc)
         self.assertEqual(cli(canonical(doc)), (0, result))
         agent.run(dict(operation="Private operation"))
-        milfoil.run_experiment(bound_for_cli := json.loads(checks()["checks"][0]["request_json"])["document"])
+        manifest = json.loads(checks()["checks"][0]["request_json"])["document"]
+        milfoil.run_experiment(manifest)
         events = cli("", "--events")[1]["events"]
         self.assertEqual(len(events), 4)
         self.assertEqual(len({e["call_id"] for e in events}), 4)
         self.assertEqual([e["receipt_id"] for e in events[:2]], [digest([doc, result])] * 2)
         self.assertEqual(events[2]["status"], "invalid_request")
         self.assertEqual(events[3]["operation"], "run_experiment")
-        for secret in ("Private", "duration", bound_for_cli["question"]):
+        for secret in ("Private", "duration", manifest["question"]):
             self.assertNotIn(secret, canonical(events))
