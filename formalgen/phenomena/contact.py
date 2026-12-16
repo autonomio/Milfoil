@@ -85,8 +85,8 @@ def evidence():
     for row in data["rows"]:
         total = row["change_a"] + row["change_b"]
         lens = 1 - predict(row["mass_a_kg"], row["mass_b_kg"], 1, 0, 0)["left_after"]
-        errors[row["crash"]] = [100 * abs(guess - row["change_a"] / total) for guess in (lens, .5)]
-    return [versus(errors, rival="an equal change for both cars", unit="crashes", error="points of the total change of speed off",
+        errors[row["crash"]] = [[100 * abs(guess - row["change_a"] / total) for guess in (lens, .5)]]
+    return [versus(errors, rivals=["an equal change for both cars"], unit="crashes", error="points of the total change of speed off",
                    source=data["source"], locator=data["locator"],
                    scope="How two cars share their total change of speed in head-on and rear-end crashes, from curb weights "
                          "alone. Cargo and passengers are left out.")]

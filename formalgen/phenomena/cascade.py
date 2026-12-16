@@ -127,8 +127,8 @@ def evidence():
         ready = [s for s in left if _ready(sum(n in early for n in borders[s]), len(borders[s]), .5)] or left
         # As many states as the rule picks, taken from those that were early most often with other laws.
         usual = sorted(left, key=lambda s: -often[s])[:len(ready)]
-        errors[law] = [100 - 100 * sum(s in following for s in guess) / len(guess) for guess in (ready, usual)]
-    return [versus(errors, rival="states that are usually early", unit="state laws", error="% of picks that were not next",
+        errors[law] = [[100 - 100 * sum(s in following for s in guess) / len(guess) for guess in (ready, usual)]]
+    return [versus(errors, rivals=["states that are usually early"], unit="state laws", error="% wrong",
                    source=data["source"], locator=data["locator"],
                    scope="The rule picks states where at least half of the neighbors have the law. All laws share one map, and "
                          "neighbors are alike in other ways too.")]

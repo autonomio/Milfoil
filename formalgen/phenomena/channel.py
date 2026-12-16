@@ -7,7 +7,7 @@ from ..equation_catalog import lookup
 from ..information import calculate
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -89,14 +89,18 @@ def invariants():
 
 def evidence():
     """Answers of crowd workers with known truth. The error of single answers forecasts that of a vote of three."""
-    errors, data = {}, table("crowds")
+    found, data = {}, table("crowds")
     for row in data["rows"]:
         items = [(answers, wrong) for answers, wrong, times in row["items"] for _ in range(times)]
         alone = mean(wrong / answers for answers, wrong in items)
         voted = mean((comb(wrong, 2) * (answers - wrong) + comb(wrong, 3)) / comb(answers, 3) for answers, wrong in items)
-        errors[row["collection"]] = [100 * abs(predict(.5, alone, 3)["vote_wrong"] - voted), 100 * abs(alone - voted)]
-    return [versus(errors, rival="three answers that are no better than one", unit="collections of crowd answers",
-                   error="points off the errors of the vote", source=data["source"], locator=data["locator"],
+        found[row["collection"]] = alone, voted
+    gain = {name: voted / alone for name, (alone, voted) in found.items() if alone}
+    errors = {name: [[100 * abs(guess - voted) for guess in (predict(.5, alone, 3)["vote_wrong"], alone, alone * usual(gain, name))]]
+              for name, (alone, voted) in found.items()}
+    return [versus(errors, rivals=["three answers that are no better than one", "the usual gain from a vote elsewhere"],
+                   unit="collections of crowd answers", error="points off the errors of the vote", source=data["source"],
+                   locator=data["locator"], gives="vote_wrong", times=(.01,),
                    scope="Tests that errors of different people are independent. Where a question is hard for everybody they are not, "
                          "and a vote helps less than forecast.")]
 

@@ -1,10 +1,9 @@
 """Instability, bifurcation and multiple equilibria."""
 
 from math import acos, cbrt, cos, sqrt
-from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -102,18 +101,19 @@ def invariants():
 
 def evidence():
     """Liquid and vapor become one at the critical point. One point 5% below it sets the scale for the rest."""
-    errors, data = {}, table("bifurcation")
+    errors, data, known = {}, table("bifurcation"), 4  # All fluids have the same ten distances, the fifth is 5%.
+    others = [{row["fluid"]: row["gap"][i] / row["gap"][known] for row in data["rows"]} for i in range(10)]
     for row in data["rows"]:
-        points = list(zip(row["below"], row["gap"]))
-        anchor = min(points, key=lambda p: abs(p[0] - .05))
-        unit = anchor[1] / predict(anchor[0], 0)["stable_amplitude"]
-        errors[row["fluid"]] = [mean(100 * abs(guess(b) / gap - 1) for b, gap in points if b != anchor[0]) for guess in (
-            lambda b: unit * predict(b, 0)["stable_amplitude"], lambda b: anchor[1] * b / anchor[0])]
-    return [versus(errors, rival="a gap that closes in proportion to the distance", unit="fluids", error="% off",
-                   source=data["source"], locator=data["locator"],
+        fluid, below, gap = row["fluid"], row["below"], row["gap"]
+        unit = gap[known] / predict(below[known], 0)["stable_amplitude"]
+        errors[fluid] = [[100 * abs(guess / gap[i] - 1) for guess in (
+            unit * predict(below[i], 0)["stable_amplitude"], gap[known] * below[i] / below[known], gap[known] * usual(others[i], fluid))]
+            for i in range(10) if i != known]
+    return [versus(errors, rivals=["a gap that closes in proportion to the distance", "the usual ratio in other fluids"],
+                   unit="fluids", error="% off the gap", source=data["source"], locator=data["locator"], gives="stable_amplitude",
                    scope="1 to 10% below the critical temperature. The densities come from equations of state fitted to "
-                         "measurements. A power of one third instead of one half would come closer still, because fluctuations "
-                         "matter near the critical point and this lens leaves them out.")]
+                         "measurements. A power of one third instead of one half fits better, because fluctuations matter "
+                         "near the critical point and this lens leaves them out.")]
 
 
 def checks():

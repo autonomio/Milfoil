@@ -4,7 +4,7 @@ Run `milfoil phenomena NAME` to see the domain, input and output quantities, rel
 
 1. **Analogy.** State which quantities correspond, which assumptions transfer and what would break the mapping.
 2. **Model verification.** Run `--check`. Each fixed case reports a method, actual value, expected value and absolute tolerance. These checks are independent of any custom inputs. A successful numerical comparison has the scope of its test cases.
-3. **Empirical validation.** `standing` says how the lens did against its simplest rival on measurements held back while it was built, and `--check` repeats that comparison in full under `evidence`. For single cases `observations.kind` distinguishes a `comparison` against measurements from `calibration` using published parameter estimates. A failed prediction remains visible even if the mathematics checks out.
+3. **Empirical validation.** `standing` says how the lens did against simpler guesses on measurements it had not seen, and `--check` repeats that comparison in full under `evidence`. For single cases `observations.kind` distinguishes a `comparison` against measurements from `calibration` using published parameter estimates. A failed prediction remains visible even if the mathematics checks out.
 
 The reports are ordinary JSON. Existing Milfoil claim plans and their solver receipts remain separate.
 
@@ -72,30 +72,37 @@ Each lens has to show three things.
 
 1. **Its own test.** The equation can return both outcomes of the distinguishing test in the canon.
 2. **Its invariants.** Both sides of every stated invariant agree at 48 random settings.
-3. **Evidence.** It comes closer to measurements than its simplest rival, across at least ten independent sources such as studies, countries, species or rivers. A fixed hash of its name decides whether a source is held back, which is about half of them. The rival, the units and the scope were chosen on the others. The sources held back then settled it once.
+3. **Evidence.** It forecasts measurements from at least ten independent sources, such as studies, countries, species or rivers, and so does every simpler guess. Two guesses face it wherever they apply, that things stay as they were and that they go as usual elsewhere. A fixed hash of its name decides whether a source is held back, which is about half of them. Everything is chosen on the others, the strongest guess included. The sources held back then settle it.
 
-`milfoil phenomena --standing` prints the result for all 64. `--check` adds the source, the scope, the errors on both halves and the 95% range of the difference.
+A great lens gives a tighter range than anything simpler, on cases it has not seen. The range is how far off nine in ten of its forecasts are at most, with each source counting the same.
 
-| Grade | Meaning | Lenses |
-|---|---|---|
-| holds up | Closer than its rival in every comparison | The other 40 |
-| mixed | Closer in one comparison but not in another | congestion, growth, interaction, market, matching, behavior, scaling, work |
-| unclear | No clear difference | diffusion, dissipation, phase, chaos, routing, channel, decision, strategy, allocation, causation, pooling, landscape |
-| falls short | Further off than its rival and never closer | complementarity |
-| untested | Too little data to judge | pattern, signaling, delegation |
+| Grade | Meaning |
+|---|---|
+| great | A tighter range than every simpler guess. Luck alone would open the gap less than one time in twenty |
+| level | No better than the best of the guesses, or not in every comparison |
+| behind | A guess does clearly better in at least one comparison |
+| untested | No measurements yet, or too few sources to rule out luck |
 
-Not every judgement was blind. For 19, 25–27, 39, 47, 49, 50, 53, 54 and 57 some of the sources held back had been visible while their data were being read. Two were judged twice. The rival of 36 was made stricter after its first judgement, and two reading errors in the school data of 54 were corrected after its verdict had been seen. Both verdicts stayed the same.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 18 were great, 32 level, 9 behind and 5 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
-The rules for 58–64 were written down before any score was seen, and all but one set of their sources held back were judged blind. The 13 power plants of 60 had been read before. Three designs changed after a look at the sources that are not held back. 61 now gives both sides the spread of a single region in the later years. 62 had a rounding error that made a bonus which is just enough fall short. 63 chooses its exponent from four values where it first had two.
+A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
-Which half is held back is an accident. Each comparison is therefore repeated on 400 other random halves, and the result is called a close call if more than a third of them would have given another verdict. That alone changes no grade. It marks balance, feedback, quantum and selection among the lenses that hold up, and also pooling and complementarity.
+### The range around a forecast
 
-A grade speaks only for the comparison it names. An unclear law of nature is not in doubt. Its simplest form did no better than the rival on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
+If a comparison concerns an output of the lens, its range goes with every forecast of that output. That holds for 28 lenses. For the others, what could be measured is not one of their outputs, or nobody has measured how far off the forecast can be. The report has it under `prediction.give_or_take`, the research agent gets it beside each result, and a figure draws it as a band.
 
-Three lenses still need data.
+On cases the lens had not seen, a range this wide held nine in ten measurements. It takes your inputs as exact, and your case as one like those it was judged on, which it names. With only a dozen sources, expect it to hold a little less often for the next one, about 85% of the time. Of two ranges for one output the wider counts. A linked lens has none, because it also carries the error of the lens before it.
 
+### What was not blind
+
+The sources held back had judged each lens once before, against a single guess. The other guesses were then chosen without them and judged once. One detail was settled after that. Ranges are compared at the three digits shown, which moved 37 from great to level, as both read 10.1.
+
+For 19, 25–27, 39, 47, 49, 50, 53, 54, 57 and the power plants of 60, some of the sources held back had been visible while their data were being read. Two reading errors in the school data of 54 were corrected after its first verdict had been seen.
+
+### What still needs data
+
+- **Quantum, routing and delegation** have 11, 14 and 14 sources, but only 4, 5 and 2 of them are held back. It takes six, since even a clean sweep of five could be luck. On the other sources routing is ahead of its guesses. Quantum and delegation trail one. People often try without being paid enough to, and often do not when they are.
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).
-- **Delegation** has 14 papers, but only two of them fell in the half that judges. On those two the lens was 13 points off the effort found and its rival 19. On the other twelve it was 29 off and the rival 17. By the rule alone that is a pass, and 90% of other halves would have said otherwise, so it is left open. People often try without being paid enough to, and often do not when they are.
 - **Signaling** needs experiments that print the premium, both costs, the share of high types and how often each type sent the message. Seven papers by five teams do so, for example [Szamado and others](https://doi.org/10.1098/rsos.220335) and [Potters and van Winden](https://pure.uva.nl/ws/files/2211444/26390_6.pdf).
 
 The measurements are small tables in [`formalgen/phenomena/data`](../formalgen/phenomena/data), each with its source, locator, licence and retrieval date. They keep the terms of their sources, some of which are stricter than this repository's licence or not stated. Read one from its source again with `python scripts/collect_lens_evidence.py NAME`, then judge the lenses again with `python scripts/collect_lens_evidence.py standing`. The [tests](../tests/test_lenses.py) compare the stored grades with a fresh measurement and [recompute every lens by a second method](../tests/test_second_method.py).
@@ -116,7 +123,7 @@ An `observations` field adds one worked case. None of these settles anything alo
 
 Household data from the Office for National Statistics, Table 24. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
-To add an area, start with one bounded problem and its assumptions. Supply the same fields as [heat](../formalgen/phenomena/heat.py), a predictor, a reference calculation by a second method and a transfer with a stated limit. Test boundary cases and rejected inputs. Add the model to [the catalog](../formalgen/phenomena/catalog.py) with the next stable number, a distinguishing test and the other eleven descriptors. Update the inventory test and installed checks. Preserve numbers when adding another application of the same family. State the `basis` and write `own_test` and `invariants`. Where ten independent sources exist, add a collector, its table and `evidence` against the strongest simple rival. Choose everything on the sources that are not held back. Otherwise say in `UNTESTED` what is missing.
+To add an area, start with one bounded problem and its assumptions. Supply the same fields as [heat](../formalgen/phenomena/heat.py), a predictor, a reference calculation by a second method and a transfer with a stated limit. Test boundary cases and rejected inputs. Add the model to [the catalog](../formalgen/phenomena/catalog.py) with the next stable number, a distinguishing test and the other eleven descriptors. Update the inventory test and installed checks. Preserve numbers when adding another application of the same family. State the `basis` and write `own_test` and `invariants`. Where ten independent sources exist, add a collector, its table and `evidence` against every simple guess you can think of. Choose everything on the sources that are not held back. If an output of the model was compared, name it in `gives`, so that its forecasts carry a range. Otherwise say in `UNTESTED` what is missing.
 
 ## Example of a connected system
 

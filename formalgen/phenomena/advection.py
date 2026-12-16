@@ -1,7 +1,6 @@
 """Advection by a moving medium."""
 
 from math import exp, sqrt
-from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -80,25 +79,25 @@ def evidence():
 
     arrival, length, data = {}, {}, table("rivers")
     for river, dye in data_by_dye(data["rows"]).items():
-        times, spans = [], []
+        arrival[river], length[river] = [], []
         for stations in dye:
             (a, b), c = stations[:2], stations[-1]
             hours = b["peak_h"] - a["peak_h"]
             speed = (b["km"] - a["km"]) / hours
             root = (b["km"] ** 2 - a["km"] ** 2) / hours
             lens = b["peak_h"] + (c["km"] - b["km"]) / speed
-            times.append([100 * abs(guess / c["peak_h"] - 1) for guess in
-                          (lens, b["peak_h"] + (c["km"] ** 2 - b["km"] ** 2) / root)])
+            arrival[river].append([100 * abs(guess / c["peak_h"] - 1) for guess in (
+                lens, b["peak_h"] + (c["km"] ** 2 - b["km"] ** 2) / root, b["peak_h"] * c["km"] / b["km"])])
             first, second, third = (s["last_h"] - s["first_h"] for s in (a, b, c))
             mixing = max(0, (second ** 2 - first ** 2) / (2 * hours))
             wide = predict(0, speed, c["peak_h"] - b["peak_h"], second, 1, 0, mixing=mixing)["width"]
-            spans.append([100 * abs(guess / third - 1) for guess in (wide, second)])
-        arrival[river], length[river] = ([mean(e) for e in zip(*off)] for off in (times, spans))
+            length[river].append([100 * abs(guess / third - 1) for guess in (wide, second)])
     head = dict(unit="rivers", source=data["source"], locator=data["locator"])
     return [
-        versus(arrival, rival="distance growing as the root of time", error="% of arrival time off",
+        versus(arrival, rivals=["distance growing as the root of time", "the same speed since the start"],
+               error="% of arrival time off",
                scope="When the peak of a dye cloud reaches the last station.", **head),
-        versus(length, rival="a pulse that never broadens", error="% of passing time off",
+        versus(length, rivals=["a pulse that never broadens"], error="% of passing time off", gives="width",
                scope="How long the cloud takes to pass the last station.", **head),
     ]
 

@@ -1,11 +1,10 @@
 """Extremes and rare events."""
 
 from math import expm1, log
-from statistics import mean
 
 from .. import numerics
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -103,14 +102,19 @@ def invariants():
 def evidence():
     """Rain at one station per country. A level passed on one day in a hundred, and the wettest of 10, 30 and 90 later days."""
     errors, data = {}, table("rain")
+    shares = {}
+    for row in data["rows"]:
+        for size, n, seen in row["later_windows"] or ():
+            shares.setdefault(size, {})[row["station"]] = seen / n
     for row in data["rows"]:
         if row["later_windows"]:
             days, above = row["first_days"]
-            off = [[100 * abs(guess - seen / n) for guess in (predict(above / days, size)["exceedance"], min(1, size * above / days))]
-                   for size, n, seen in row["later_windows"]]
-            errors[row["station"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="a risk in proportion to the days", unit="weather stations", error="points off the share of windows",
-                   source=data["source"], locator=data["locator"],
+            errors[row["station"]] = [[100 * abs(guess - seen / n) for guess in (
+                predict(above / days, size)["exceedance"], min(1, size * above / days), usual(shares[size], row["station"]))]
+                for size, n, seen in row["later_windows"]]
+    return [versus(errors, rivals=["a risk in proportion to the days", "the usual share at other stations"], unit="weather stations",
+                   error="points off the share of windows", source=data["source"], locator=data["locator"],
+                   gives="exceedance", times=(.01,),
                    scope="Share of windows whose wettest day passes the level, taking days as independent. Heavy days come in "
                          "runs, so the lens overshoots somewhat.")]
 

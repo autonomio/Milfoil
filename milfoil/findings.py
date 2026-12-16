@@ -1,8 +1,10 @@
 """Fit complete observations into the model context. The saved receipt stays intact."""
 
 from collections import Counter
+from fractions import Fraction
 from itertools import islice
 
+from formalgen import phenomena
 from formalgen.solver_evidence import STATUSES
 from .manifest import canonical
 
@@ -55,6 +57,34 @@ def _sample(mapping, width):
             value = value[:width]
         out[key] = value
     return out
+
+
+def give_or_take(manifest, case, controls, display, value):
+    """The range around one forecast, if it has one. A linked lens also carries the error of its source, which nobody measured."""
+    model = manifest["model"]
+    inputs = phenomena.neutral(model) | manifest["fixed"] | manifest["hypotheses"].get(case, {}) | controls
+    for name, line in manifest["projections"].items():
+        parts = (Fraction(step) * Fraction(controls[k]) for k, step in line["terms"].items())
+        inputs[name] = float(sum(parts, Fraction(line["offset"])))
+    return phenomena.give_or_take(model, inputs, display, value)
+
+
+def ranges(response):
+    """The range around the lowest, highest and last forecast of every case, beside the excerpt."""
+    result = response.get("result", {})
+    if result.get("version") != "milfoil/receipt/v1":
+        return {}
+    manifest, values, found = result["plan"]["manifest"], result["result"], {}
+    for case, surface in islice(values["surfaces"].items(), 12):
+        for display, ends in surface["ranges"].items():
+            told = dict(lowest=ends["min"], highest=ends["max"])
+            if values["rows"]:
+                told["last"] = dict(values["rows"][-1], value=values["rows"][-1]["predictions"][case][display])
+            for name, point in told.items():
+                if span := give_or_take(manifest, case, point["controls"], display, point["value"]):
+                    found.setdefault(case, {}).setdefault(display, dict(judged_on=span["on"]))[name] = dict(
+                        at=point["controls"], **{"from": float(f"{span['low']:.4g}"), "to": float(f"{span['high']:.4g}")})
+    return found
 
 
 def excerpt(response) -> str:

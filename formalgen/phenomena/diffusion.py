@@ -1,7 +1,6 @@
 """Spatial diffusion."""
 
 from math import cos, exp, pi, sqrt
-from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -96,15 +95,15 @@ def evidence():
     """Dye clouds in rivers. The second station sets the spread, and the last one is forecast."""
     errors, data = {}, table("rivers")
     for river, dye in data_by_dye(data["rows"]).items():
-        off = []
+        errors[river] = []
         for stations in dye:
             t, last = stations[1]["peak_h"], stations[-1]["peak_h"]
             early, late = (s["last_h"] - s["first_h"] for s in (stations[1], stations[-1]))
             # Durations stand for widths, because the cloud passes each station at its own speed.
             spread = predict(1, early * 1e-6, early ** 2 / (2 * t), last, 0)["variance"] ** .5
-            off.append([100 * abs(guess / late - 1) for guess in (spread, early * last / t)])
-        errors[river] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="a width growing in step with time", unit="rivers", error="% of passing time off",
+            errors[river].append([100 * abs(guess / late - 1) for guess in (spread, early * last / t, early)])
+    return [versus(errors, rivals=["a width growing in step with time", "a width that stays"], unit="rivers",
+                   error="% of passing time off",
                    source=data["source"], locator=data["locator"],
                    scope="How long a dye cloud takes to pass the last station, for rivers with three or more stations.")]
 

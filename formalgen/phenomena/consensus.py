@@ -100,30 +100,32 @@ def invariants():
 
 def evidence():
     """People estimate, see others' estimates and revise. Each one's weight in the early rounds forecasts the late ones."""
-    rival = "each person either keeping the estimate or taking over the others', whichever fit them before"
+    rivals = ["each person either keeping the estimate or taking over the others', whichever fit them before",
+              "one weight for everybody"]
     groups, data = {}, table("consensus")
     for row in data["rows"]:
-        total = [0, 0]
+        total = [0, 0, 0]
+        common = sum(player[0] for player in row["players"]) / sum(player[1] for player in row["players"])
         for shift, pull, later_shift, later_pull, moved, rounds in row["players"]:
-            for i, step in enumerate(_steps(shift / pull if pull else 0)):
+            for i, step in enumerate((*_steps(shift / pull if pull else 0), common)):
                 total[i] += (moved - 2 * step * later_shift + step ** 2 * later_pull) / rounds
-        groups[row["group"]] = [100 * sqrt(max(t, 0) / len(row["players"])) for t in total]
+        groups[row["group"]] = [[100 * sqrt(max(t, 0) / len(row["players"])) for t in total]]
     papers, advice = {}, table("advice")
     for row in advice["rows"]:
+        common = mean(min(1, max(0, early)) for early in row["early"])
         # Mean squared distance between the move made and a share of the gap, in units of the squared gap.
-        off = [[100 * sqrt(max(0, moved - 2 * step * late + step ** 2)) for step in _steps(early)]
+        off = [[100 * sqrt(max(0, moved - 2 * step * late + step ** 2)) for step in (*_steps(early), common)]
                for early, late, moved in zip(row["early"], row["late"], row["moved"], strict=True)]
         papers.setdefault(row["paper"], []).append([mean(e) for e in zip(*off)])
-    return [versus(groups, rival=rival, unit="groups", error="points off the revised guess", source=data["source"],
+    return [versus(groups, rivals=rivals, unit="groups", error="points off the revised guess", source=data["source"],
                    locator=data["locator"],
                    scope="Twelve players per group guess a correlation from a picture, in one set of experiments. One revision per "
                          "round, so this tests the averaging step and not long-run agreement."),
-            versus({paper: [mean(e) for e in zip(*experiments)] for paper, experiments in papers.items()}, rival=rival, unit="papers",
+            versus({paper: [[mean(e) for e in zip(*experiments)]] for paper, experiments in papers.items()}, rivals=rivals, unit="papers",
                    error="% of the gap off", source=advice["source"], locator=advice["locator"],
                    scope="The same step in other tasks, with advice from people or machines. One weight per person, applied to the late "
                          "half of the questions. Errors count by their squares, which favors going part of the way over all or "
-                         "nothing. Nobody moving, everybody taking over the advice and one weight for all did worse on the other half "
-                         "of the papers. Trust that depends on the adviser or the distance is not tested.")]
+                         "nothing. Trust that depends on the adviser or the distance is not tested.")]
 
 
 def _steps(share):

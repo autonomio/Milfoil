@@ -89,11 +89,10 @@ def evidence():
             books = predict(before, inflow, min(outflow, before + inflow), 1, 1e12)["volume"]
             off.append([100 * (guess - after) / inflow for guess in (books, before)])
         half = len(off) // 2
-        errors[row["country"]] = [
-            median(abs(e - median(past)) for e in later)
-            for past, later in zip(zip(*off[:half]), zip(*off[half:]))]
-    return [versus(errors, rival="an unchanged stock", unit="countries", error="% of monthly inflow off",
-                   source=data["source"], locator=data["locator"],
+        gaps = [median(past) for past in zip(*off[:half])]
+        errors[row["country"]] = [[abs(e - gap) for e, gap in zip(month, gaps)] for month in off[half:]]
+    return [versus(errors, rivals=["an unchanged stock"], unit="countries' oil stocks", error="% of monthly inflow off",
+                   source=data["source"], locator=data["locator"], gives="volume", times=(.01, "inflow", "duration"),
                    scope="Crude oil stocks one month ahead from reported flows. Both allow for the country's usual gap.")]
 
 

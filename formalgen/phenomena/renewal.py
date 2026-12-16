@@ -107,15 +107,15 @@ def evidence():
     for row in data["rows"]:
         ages = row["ages"]
         curves = [_fit(ages, row["first"], shapes) for shapes in ([.2 * 1.03 ** i for i in range(133)], [1])]
-        off = [0, 0]
-        for low, high, (risk, events) in zip(ages, ages[1:], row["other"]):
-            for i, curve in enumerate(curves if risk else ()):
-                off[i] += 100 * risk * abs(predict(low, high - low, *curve)["event"] - events / risk)
-        errors[row["study"]] = [e / sum(risk for risk, _ in row["other"]) for e in off]
-    return [versus(errors, rival="a chance that ignores age", unit="studies", error="points off the chance per age span",
-                   source=data["source"], locator=data["locator"],
-                   scope="Illness, unemployment, strikes and machines. Each is one renewal, the first, so this tests the age "
-                         "effect and not repeated renewals.")]
+        errors[row["study"]] = [
+            [100 * abs(guess - events / risk) for guess in (
+                *(predict(low, high - low, *curve)["event"] for curve in curves), before / cases if cases else 0)]
+            for low, high, (cases, before), (risk, events) in zip(ages, ages[1:], row["first"], row["other"]) if risk >= 10]
+    return [versus(errors, rivals=["a chance that ignores age", "the chance at that age in the first half of the cases"],
+                   unit="studies of how long things last", error="points off the chance per age span", source=data["source"], locator=data["locator"],
+                   gives="event", times=(.01,),
+                   scope="Illness, unemployment, strikes and machines, at ages that ten or more reached. Each is one renewal, the "
+                         "first, so this tests the age effect and not repeated renewals.")]
 
 
 def checks():

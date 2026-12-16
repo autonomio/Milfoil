@@ -96,9 +96,11 @@ def evidence():
         level = np.array(row["midnight_cm"])
         waves = np.array([[1, *(predict(moon, 1, day, phase)["sample"] for phase in (0, -.25))] for day in range(len(level))])
         fitted = waves @ np.linalg.lstsq(waves[:29], level[:29], rcond=None)[0]
-        errors[row["station"]] = [np.abs(guess - level)[29:].mean() for guess in (fitted, level[:29].mean())]
-    return [versus(errors, rival="a level that stays at its average", unit="tide gauges", error="cm",
-                   source=data["source"], locator=data["locator"],
+        average = level[:29].mean()
+        errors[row["station"]] = [[abs(guess - level[day]) for guess in (fitted[day], average, level[14 + (day - 29) % 15])]
+                                  for day in range(29, len(level))]
+    return [versus(errors, rivals=["a level that stays at its average", "the last 15 days over again"], unit="tide gauges",
+                   error="cm off", source=data["source"], locator=data["locator"],
                    scope="Tells that the slow swing seen once a day is the folded tide. Weather and the smaller tides stay in "
                          "the error.")]
 

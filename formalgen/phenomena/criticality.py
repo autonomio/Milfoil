@@ -4,7 +4,7 @@ from itertools import product
 from math import asinh, cos, exp, expm1, fsum, log, log1p, pi, sinh, sqrt, tanh
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 CRITICAL = asinh(1) / 2  # Coupling at which an infinite square lattice orders, log(1 + sqrt(2)) / 2.
 
@@ -115,9 +115,11 @@ def evidence():
     """How steeply layered magnets lose their order at the critical temperature. Nothing is fitted."""
     near, far = (log(predict(CRITICAL * (1 + x), 0)["order"]) for x in (1e-9, 1e-6))
     exponent, data = (far - near) / log(1e3), table("criticality")
-    errors = {row["magnet"]: [abs(exponent - row["exponent"]), abs(.5 - row["exponent"])] for row in data["rows"]}
-    return [versus(errors, rival="spins that feel only the average of all others, exponent one half", unit="layered magnets",
-                   error="off the measured exponent", source=data["source"], locator=data["locator"],
+    found = {row["magnet"]: row["exponent"] for row in data["rows"]}
+    errors = {magnet: [[abs(guess - seen) for guess in (exponent, .5, usual(found, magnet))]] for magnet, seen in found.items()}
+    return [versus(errors, rivals=["spins that feel only the average of all others, exponent one half",
+                                   "the usual exponent of other magnets"], unit="layered magnets", error="off the measured exponent",
+                   source=data["source"], locator=data["locator"],
                    scope="The exponent with which order vanishes, one eighth for this lens. About half of these magnets lie near "
                          "0.23, the value for spins free to turn in a plane, which this lens leaves out.")]
 

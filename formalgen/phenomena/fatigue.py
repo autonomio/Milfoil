@@ -1,7 +1,6 @@
 """Damage, fatigue and fracture."""
 
 from math import log10
-from statistics import mean
 
 from . import compare
 from .evidence import holds, shows, table, versus
@@ -95,9 +94,8 @@ def evidence():
         left = row["cycles_left"] / row["life_second"]
         metals.setdefault(row["metal"], []).append(
             [100 * abs(predict(*counts, sequence=s)["remaining"] / counts[3] - left) for s in (.4, 0)])
-    return [versus({metal: [mean(e) for e in zip(*off)] for metal, off in metals.items()},
-                   rival="the plain Palmgren–Miner sum", unit="metals", error="% of life off",
-                   source=data["source"], locator=data["locator"],
+    return [versus(metals, rivals=["the plain Palmgren–Miner sum"], unit="metals", error="% of life off",
+                   source=data["source"], locator=data["locator"], gives="remaining", times=(.01, "life_b"),
                    scope="Life left at a second load after part of the life was spent at a first one, with sequence 0.4.")]
 
 

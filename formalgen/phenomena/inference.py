@@ -1,7 +1,5 @@
 """Inference and belief updating."""
 
-from statistics import mean
-
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
 
@@ -97,17 +95,18 @@ def evidence():
     """Medical tests. How often a positive result is right in one study, from the test's error rates in all the others."""
     errors, data = {}, table("diagnoses")
     for row in data["rows"]:
-        total, off = [sum(column) for column in zip(*row["studies"])], []
+        total = [sum(column) for column in zip(*row["studies"])]
+        errors[row["review"]] = []
         for study in row["studies"]:
             tp, fp, fn, tn = study
             others = [a - b for a, b in zip(total, study)]
             found, alarmed = ((others[i] + .5) / (others[i] + others[i + 2] + 1) for i in (0, 1))
             right = tp / (tp + fp)
             bayes = predict((tp + fn) / sum(study), found, alarmed)["posterior"]
-            off.append([100 * abs(bayes - right), 100 * abs(others[0] / max(1, others[0] + others[1]) - right)])
-        errors[row["review"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="a positive result that means the same everywhere", unit="medical tests",
+            errors[row["review"]].append([100 * abs(guess - right) for guess in (bayes, others[0] / max(1, others[0] + others[1]))])
+    return [versus(errors, rivals=["a positive result that means the same everywhere"], unit="medical tests",
                    error="points off the share of positives that are right", source=data["source"], locator=data["locator"],
+                   gives="posterior", times=(.01,),
                    scope="One report at a time. Repeated and copied reports are not tested. Error rates vary between hospitals, which "
                          "the theorem cannot know.")]
 

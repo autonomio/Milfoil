@@ -3,7 +3,7 @@
 from math import isfinite, log, ulp
 
 from . import compare
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -87,14 +87,18 @@ def invariants():
 def evidence():
     """Liquids boiling under reduced pressure, forecast from a latent heat measured in a calorimeter."""
     errors, data, R = {}, table("phase"), 8.314462618
+    # Share of the boiling point lost for each fall of the pressure by a factor of e.
+    fall = {row["liquid"]: (1 - row["boiling_there_K"] / row["boiling_K"]) / log(1.01325 / row["pressure_bar"]) for row in data["rows"]}
     for row in data["rows"]:
-        top, seen = row["boiling_K"], row["boiling_there_K"]
-        guesses = (predict(1, latent, 0, 0, reference_K=top, pressure=row["pressure_bar"] / 1.01325, gas=R)["transition_K"]
-                   for latent in (1000 * row["latent_kJ_per_mol"], 101 * top))
-        errors[row["liquid"]] = [100 * abs(guess - seen) / (top - seen) for guess in guesses]
-    return [versus(errors, rival="one latent heat per degree of boiling point for all liquids", unit="liquids",
+        top, seen, pressure = row["boiling_K"], row["boiling_there_K"], row["pressure_bar"] / 1.01325
+        guesses = (*(predict(1, latent, 0, 0, reference_K=top, pressure=pressure, gas=R)["transition_K"]
+                     for latent in (1000 * row["latent_kJ_per_mol"], 101 * top)),
+                   top * (1 + usual(fall, row["liquid"]) * log(pressure)))
+        errors[row["liquid"]] = [[100 * abs(guess - seen) / (top - seen) for guess in guesses]]
+    return [versus(errors, rivals=["one latent heat per degree of boiling point for all liquids", "the usual fall of other liquids"],
+                   unit="liquids",
                    error="% of the fall in boiling point off", source=data["source"], locator=data["locator"],
-                   scope="Boiling point at 0.1 to 0.5 bar from the one at normal pressure. The rival takes 101 J/(mol K), the "
+                   scope="Boiling point at 0.1 to 0.5 bar from the one at normal pressure. One guess takes 101 J/(mol K), the "
                          "best single value on the liquids used for choices.")]
 
 

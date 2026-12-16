@@ -449,8 +449,8 @@ function options() {
     if (standing) {
       const lines=[question,...standing.lines];
       const grade=add(item,"small","",standing.grade);
-      // Most lenses hold up, so a check mark leaves the exceptions readable.
-      if (standing.grade==="holds up") grade.replaceChildren(icon("check"));
+      // A check mark for the great ones leaves the others readable.
+      if (standing.grade==="great") grade.replaceChildren(icon("check"));
       box.setAttribute("aria-description",lines.join(" "));
       item.onpointerenter=()=>showLensTip(item,lines);
       item.onpointerleave=box.onblur=ev=>{

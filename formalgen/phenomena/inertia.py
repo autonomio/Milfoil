@@ -84,9 +84,9 @@ def evidence():
         for row in players:
             rise = predict(row["weight_N"] / g, 0, row["impulse_Ns"], 1)["velocity"]
             others = mean(p["flight_s"] for p in players if p is not row)
-            errors[row["player"]] = [100 * abs(guess / row["flight_s"] - 1) for guess in (2 * rise / g, others)]
-    return [versus(errors, rival="the average of the squad", unit="players", error="% of the time in the air off",
-                   source=data["source"], locator=data["locator"],
+            errors[row["player"]] = [[100 * abs(guess / row["flight_s"] - 1) for guess in (2 * rise / g, others)]]
+    return [versus(errors, rivals=["the average of the squad"], unit="players' jumps", error="% of the time in the air off",
+                   source=data["source"], locator=data["locator"], gives="velocity",
                    scope="Time in the air from the push on the ground and the player's weight. No constant is fitted.")]
 
 

@@ -4,7 +4,7 @@ from math import comb, exp, pi, sqrt
 from statistics import fmean, mean
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -119,19 +119,18 @@ def evidence():
         values, n = row["values"], row["traits"]
         found = _peaks(values, n)
         logs = [log(v) for v in values] if min(values) > 0 else values
-        guesses = dict(raw=predict(n, _slope(values, n))["peaks"], logs=predict(n, _slope(logs, n))["peaks"],
-                       one=1, chance=predict(n, 0)["peaks"])
-        papers.setdefault(row["paper"], []).append({k: abs(log2(g / found)) for k, g in guesses.items()})
-    errors = {paper: {k: mean(case[k] for case in cases) for k in cases[0]} for paper, cases in papers.items()}
+        guesses = (*(predict(n, slope)["peaks"] for slope in (_slope(values, n), _slope(logs, n), 0)), 1)
+        papers.setdefault(row["paper"], []).append([log2(peaks) for peaks in (found, *guesses)])
+    average = {paper: mean(case[0] for case in cases) for paper, cases in papers.items()}
 
-    def best(*names):
-        return min(names, key=lambda k: sum(e[k] for paper, e in errors.items() if not held_back(paper)))
-    lens, rival = best("raw", "logs"), best("one", "chance")
-    return [versus({paper: (e[lens], e[rival]) for paper, e in errors.items()},
-                   rival={"one": "a single peak everywhere", "chance": "peaks by chance alone"}[rival], unit="papers",
-                   error="doublings off the number of peaks", source=data["source"], locator=data["locator"],
-                   scope=f"Complete landscapes of three to seven mutations, {dict(raw='values as published', logs='logarithms where all are positive')[lens]}. "
-                         "That and the rival were chosen on the papers not held back.")]
+    def off(form):
+        return {paper: [[abs(guess - found) for guess in ((raw, logs)[form], one, chance, usual(average, paper))]
+                        for found, raw, logs, chance, one in cases] for paper, cases in papers.items()}
+    form = min((0, 1), key=lambda i: sum(mean(case[0] for case in cases) for paper, cases in off(i).items() if not held_back(paper)))
+    return [versus(off(form), rivals=["a single peak everywhere", "peaks by chance alone", "the usual number of peaks elsewhere"],
+                   unit="papers", error="doublings off the number of peaks", source=data["source"], locator=data["locator"],
+                   scope="Complete landscapes of three to seven mutations, "
+                         f"{('values as published', 'logarithms where all are positive')[form]}, chosen on the papers not held back.")]
 
 
 def checks():

@@ -4,7 +4,7 @@ from math import sqrt
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -106,26 +106,30 @@ def evidence():
     """A heat pump keeps its share of the limit when its water must be warmer. Power plants share one share of the limit."""
     pumps, plants = table("pumps"), table("plants")
     errors = {}
+    drop = {row["maker"]: mean(after / before for before, after in zip(row["cop_cool_water"], row["cop_warm_water"]))
+            for row in pumps["rows"]}
     for row in pumps["rows"]:
-        cases = []
+        maker = row["maker"]
+        errors[maker] = []
         for out, cool, warm, before, after in zip(OUTSIDE, COOL, WARM, row["cop_cool_water"], row["cop_warm_water"]):
             share = min(1, before / _pumped(cool, out, 1))
-            cases.append([100 * abs(guess / after - 1) for guess in (_pumped(warm, out, share), before)])
-        errors[row["maker"]] = [mean(e) for e in zip(*cases)]
+            errors[maker].append([100 * abs(guess / after - 1)
+                                  for guess in (_pumped(warm, out, share), before, before * usual(drop, maker))])
     found = {row["plant"]: (row["hot_K"], row["cold_K"], row["efficiency"]) for row in plants["rows"]}
     made = {}
     for name, (hot, cold, efficiency) in found.items():
-        others = [v for other, v in found.items() if other != name]
+        others = [v for other, v in found.items() if other != name and not held_back(other)]
         share = mean(e / predict(h, c, 1, 1)["limit"] for h, c, e in others)
         guesses = predict(hot, cold, 1, share)["work_J"], mean(e for *_, e in others)
-        made[name] = [100 * abs(guess - efficiency) for guess in guesses]
+        made[name] = [[100 * abs(guess - efficiency) for guess in guesses]]
     return [
-        versus(errors, rival="the same heat per unit of work at any temperature", unit="makers of heat pumps", error="% off the heat delivered",
-               source=pumps["source"], locator=pumps["locator"],
+        versus(errors, rivals=["the same heat per unit of work at any temperature", "the usual drop of other makers"],
+               unit="makers of heat pumps", error="% off the heat delivered", source=pumps["source"], locator=pumps["locator"],
+               gives="heat_per_work",
                scope="Heat per unit of power with warm water from a test with cooler water, in the same outside air. Makers that sell each "
                      "other's machines are counted apart."),
-        versus(made, rival="the same efficiency in every plant", unit="power plants", error="points of efficiency off",
-               source=plants["source"], locator=plants["locator"],
+        versus(made, rivals=["the same efficiency in every plant"], unit="power plants", error="points of efficiency off",
+               source=plants["source"], locator=plants["locator"], gives="work_J", times=(.01, "heat_J"),
                scope="Each plant from the others. They are of several kinds, and the observed efficiencies were known before this test was set up."),
     ]
 

@@ -112,23 +112,22 @@ def evidence():
         return lambda load: y + slope * (load - x)
 
     def off(first, later):
-        forecasts = [fit(*zip(*first)) for fit in (_curve, line)]
-        return [100 * sum(abs(f(load) / seen - 1) for load, seen in later) / len(later) for f in forecasts]
+        forecasts = [*(fit(*zip(*first)) for fit in (_curve, line)), lambda load: min(first, key=lambda p: abs(p[0] - load))[1]]
+        return [[100 * abs(f(load) / seen - 1) for f in forecasts] for load, seen in later]
 
     roads, data = {}, table("motorways")
     for row in data["rows"]:
         levels = [(k + .5) / 10 * row["busiest_per_h"] for k in range(10)]
         parts = [[(load, v) for load, v in zip(levels, row[half]) if v is not None] for half in ("first", "later")]
-        roads.setdefault(row["road"], []).append(off(*parts))
-    roads = {road: [sum(v) / len(v) for v in zip(*sites)] for road, sites in roads.items()}
+        roads.setdefault(row["road"], []).extend(off(*parts))
     flights = table("airports")
     airports = {row["airport"]: off(row["first"], row["later"]) for row in flights["rows"]}
-    rival = "a delay that grows in a straight line with the load"
-    return [versus(roads, rival=rival, unit="English roads", error="% off the time per mile",
+    rivals = ["a delay that grows in a straight line with the load", "the first two months over again"]
+    return [versus(roads, rivals=rivals, unit="English roads", error="% off the time per mile",
                    source=data["source"], locator=data["locator"],
                    scope="Free time, scale and capacity fitted per site on the first two months, up to four sites per road. The "
                          "curve is the lens's, its scale is not."),
-            versus(airports, rival=rival, unit="U.S. airports", error="% off the time from gate to take-off",
+            versus(airports, rivals=rivals, unit="U.S. airports", error="% off the time from gate to take-off",
                    source=flights["source"], locator=flights["locator"],
                    scope="The same three numbers per airport from January and February, judged on March and April. Monthly delays "
                          "at European airports and weekly waits on shared computers, also tried, stayed as close to a straight "

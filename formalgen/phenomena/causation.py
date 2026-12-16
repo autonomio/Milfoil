@@ -3,7 +3,7 @@
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -123,12 +123,14 @@ def evidence():
         if fewest < 20:
             continue
         guess, others = predict(**kinds), row["others"]
-        usual = sum(n * y for n, y in zip(others, row["others_mean"])) / sum(others)
+        outcome = sum(n * y for n, y in zip(others, row["others_mean"])) / sum(others)
         trials.setdefault(row["trial"].split(",")[0], []).append(
-            [100 * abs(guess[k] - row["effect"]) / usual for k in ("effect_on_treated", "association")])
-    return [versus({trial: [mean(e) for e in zip(*cases)] for trial, cases in trials.items()},
-                   rival="the difference as found", unit="trials", error="% of the usual outcome off the effect",
-                   source=data["source"], locator=data["locator"],
+            [value / outcome for value in (row["effect"], guess["effect_on_treated"], guess["association"])])
+    average = {trial: mean(case[0] for case in cases) for trial, cases in trials.items()}
+    errors = {trial: [[100 * abs(guess - effect) for guess in (*guesses, 0, usual(average, trial, mean))] for effect, *guesses in cases]
+              for trial, cases in trials.items()}
+    return [versus(errors, rivals=["the difference as found", "no effect at all", "the usual effect elsewhere"], unit="trials",
+                   error="% of the usual outcome off the effect", source=data["source"], locator=data["locator"],
                    scope="Effect on those who took a treatment, from takers and others of two kinds. The kinds differ in one thing recorded "
                          "beforehand, mostly the same outcome. Groups of 20 or more. One team ran twelve of the trials.")]
 
