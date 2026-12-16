@@ -1,11 +1,23 @@
 import {axis, caption, draw, lettering, name, number, shown, svg} from "./plot.js";
 import {visual} from "./visuals.js";
 
-const observers = new Set();
+// Each observer with the node it watches.
+const observers = new Map();
+// A rerun keeps the saved results under cases that start with this mark. They are drawn, never chosen.
+export const SAVED = "\u0001";
 
 export function disposeFigures() {
-  for (const observer of observers) observer.disconnect();
+  for (const observer of observers.keys()) observer.disconnect();
   observers.clear();
+}
+
+// Stop watching the parts of a figure that a redraw replaces.
+export function release(root) {
+  for (const [observer, node] of observers) {
+    if (!root.contains(node)) continue;
+    observer.disconnect();
+    observers.delete(observer);
+  }
 }
 
 function add(parent, tag, className = "", text = "") {
@@ -21,7 +33,7 @@ function observe(node, render) {
     if (node.isConnected && node.clientWidth) render();
   });
   observer.observe(node);
-  observers.add(observer);
+  observers.set(observer, node);
 }
 
 // One bundle per relationship. Reciprocal references describe the same link.
@@ -241,15 +253,17 @@ function drawing(root, {marks, description}, selection, inspect) {
 
 function experiment(root, element, turn, inspect) {
   const {figure, index, case:key} = element;
-  const receipt = turn.checks[element.check].response.result;
+  const receipt = element.receipt ?? turn.checks[element.check].response.result;
   const {plan, result} = receipt;
   const {rows, surfaces} = result;
   const readout = add(root, "div", "mf-readout");
-  if (Object.keys(surfaces).length > 1) {
+  if (Object.keys(surfaces).filter(k => !k.startsWith(SAVED)).length > 1) {
     const cases = add(readout, "select");
     cases.setAttribute("aria-label", "Experiment case");
     cases.dataset.figureControl = "case";
-    for (const value of Object.keys(surfaces)) cases.add(new Option(figure.cases?.[value] ?? value, value));
+    for (const value of Object.keys(surfaces)) {
+      if (!value.startsWith(SAVED)) cases.add(new Option(figure.cases?.[value] ?? value, value));
+    }
     cases.value = key;
     cases.onchange = () => inspect({index, case:cases.value});
   }
@@ -263,7 +277,9 @@ function experiment(root, element, turn, inspect) {
     const {x:sx, y:sy} = figure.display || {};
     position.textContent = x === null ? "Row " + (i+1) : sx ? name(x) + " " + shown(axis(row,x), sx) :
       name(x) + " " + number(axis(row,x)) + " " + (plan.inputs[x] || "");
-    value.textContent = sy ? shown(row.predictions[key][y], sy) : number(row.predictions[key][y]) + " " + plan.displays[y];
+    const say = v => sy ? shown(v, sy) : number(v) + " " + plan.displays[y];
+    const was = row.predictions[SAVED + key]?.[y];
+    value.textContent = say(row.predictions[key][y]) + (was === undefined ? "" : " · was " + say(was));
     if (cursor) {
       cursor.value = i;
       cursor.setAttribute("aria-valuetext", position.textContent + ", " + value.textContent);
@@ -318,15 +334,16 @@ export function certainty(element, catalog = {}) {
   if (element.kind === "visual") return catalog[element.form]?.group === "model" ? "illustrative" : element.basis;
   return element.kind === "map" ? "conceptual" : "illustrative";
 }
-export function stamp(root, basis, replayed = false) {
-  const [word, help] = certainties[basis] ?? [];
+export function stamp(root, basis, replayed = false, rerun = false) {
+  let [word, help] = certainties[basis] ?? [];
   if (!word) return;
   root.dataset.basis = basis;
   const mark = add(root, "div", "mf-stamp");
+  if (basis === "computed" && rerun) help = "Calculated by the engine just now from your givens. Not part of the saved turn.";
   mark.title = help;
   const swatch = svg("svg", {class:"mf-swatch", viewBox:"0 0 24 4", "aria-hidden":true}, mark);
   svg("path", {d:"M1 2H23"}, swatch);
-  const text = word + (basis === "computed" && replayed ? " · Replayed" : "");
+  const text = word + (basis !== "computed" ? "" : rerun ? " · Rerun" : replayed ? " · Replayed" : "");
   lettering(mark, text.toUpperCase(), "mf-word");
   add(mark, "span", "mf-alt", text + ". " + help);
 }
@@ -335,8 +352,8 @@ export function figure(element, turn, selection = {}, onInspect = () => {}, cata
   const root = document.createElement("figure");
   root.className = "mf-figure";
   add(root, "figcaption", "", element.title);
-  stamp(root, certainty(element, catalog), turn?.replayed);
-  if (element.kind === "visual") observers.add(visual(root,element,selection,onInspect,catalog[element.form]));
+  stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true);
+  if (element.kind === "visual") observers.set(visual(root,element,selection,onInspect,catalog[element.form]), root);
   else if (element.kind === "map") network(root, element, selection, onInspect);
   else if (element.kind === "drawing") drawing(root, element, selection, onInspect);
   else if (element.error) add(root, "p", "mf-note", "Plot unavailable. " + element.error);
