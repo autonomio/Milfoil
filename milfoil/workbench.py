@@ -567,6 +567,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error": "Could not read the shared inquiry."}, 500)
         if self.path == API + "/settings" and getattr(self.workspace, "hosted", False):
             return self.send(self.workspace.settings())
+        if self.path in (INQUIRY + "/research-state", INQUIRY + "/contribution"):
+            from .resolvent import contribution
+            from .world import continuation
+
+            desk = self.workspace.inquiry
+            with desk.lock:
+                book, revision = desk.book, desk.revision
+            try:
+                result = continuation(book)
+                if self.path.endswith("/contribution"):
+                    result = contribution(book, result["research_state"])
+                return self.send(result, revision=revision)
+            except ValueError as error:
+                return self.send({"error": str(error)}, 400)
         if self.path == INQUIRY + "/progress":
             return self.send(self.workspace.inquiry.progress())
         if self.path == INQUIRY + "/events":

@@ -73,7 +73,7 @@ milfoil --version
 
 The tank example also works with `python -m pip install .`. Both examples run locally without model credentials. Lean and CalculiX use separate native tools. See [installation and upgrades](docs/install.md) for optional dependencies and checkout-based workflows.
 
-For direct use in Codex, run `milfoil --install-skill` from a persistent environment on your PATH. Ask `$milfoil` to check a claim. The separate [world-model skill](docs/world-model.md) adds opt-in memory and preference learning.
+For direct use in Codex, run `milfoil --install-skill` from a persistent environment on your PATH. Ask `$milfoil` to check a claim. Each research thread has its own [local world model](docs/world-model.md). The separate codex-world skill adds opt-in preference learning.
 
 ## How to get support
 

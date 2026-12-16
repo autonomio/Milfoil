@@ -23,7 +23,7 @@ Start with the [tank example](quickstart.md). It takes a single prediction throu
 - [Training measurements](training.md) covers CPU and GPU comparisons, transformer cost equations and study limits.
 - [Behavior change](behavior.md) connects contemplative observation, behavioral science and replayable experiments.
 - [Relationship studies](relationships.md) covers aggregate evidence, scoring and local analysis of private records.
-- [World model](world-model.md) covers optional persistent chat state, receipts, corrections, preference decisions and the scoped routing pilot.
+- [World model](world-model.md) covers per-thread research state, Resolvent claims, receipts, corrections and the optional preference and routing tools.
 
 ## Work from source papers
 

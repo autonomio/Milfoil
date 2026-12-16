@@ -6,6 +6,7 @@ from milfoil.inquiry import KEPT, context_for
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import inquiry_view
+from milfoil.world import continuation
 from test_inquiry import PLOT, answer, checks, send
 from test_rerun import answered
 
@@ -126,6 +127,24 @@ class Agent(unittest.TestCase):
         desk, _ = answered()
         send(desk, "turn", text="What next?")
         self.assertEqual(context_for(desk.book)["kept"], [])
+
+    def test_a_corrected_run_takes_its_kept_reruns_out_of_the_brief(self):
+        desk, _ = answered()
+        send(desk, "keep", kept=entry(initial=10))
+        claim, = continuation(desk.book)["research_state"]["claims"]
+        send(desk, "turn", text="Correction, the outflow was 3 L/s.")
+        corrected = checks()
+        request = json.loads(corrected["checks"][0]["request_json"])
+        request["document"]["fixed"]["outflow"] = 3
+        corrected["checks"][0]["request_json"] = json.dumps(request)
+        send(desk, "respond", reply=corrected)
+        reply = answer(discussion=False)
+        reply["answer"]["supersedes"] = [claim["id"]]
+        send(desk, "respond", reply=reply)
+        send(desk, "turn", text="Compare the runs I kept.")
+        self.assertEqual(context_for(desk.book)["kept"], [])
+        # The desk still has it. Only the research model no longer builds on the corrected run.
+        self.assertEqual(desk.state()["thread"]["kept"], [entry(initial=10)])
 
 
 if __name__ == "__main__":

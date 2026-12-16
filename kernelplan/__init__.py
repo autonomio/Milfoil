@@ -74,6 +74,12 @@ class Kernel:
         """Portable evaluator for inputs in the caller's validated domain."""
         if len(values) != self.arity:
             raise TypeError(f"Expected {self.arity} operands")
+        if any(isinstance(v, _Value) for v in values):
+            # Compose traced functions directly. The enclosing graph shares their operands.
+            registers = list(values)
+            for name, args in self.steps:
+                registers.append(registers[args[0]]._emit(name, *(registers[i] for i in args[1:])))
+            return registers[self.output]
         registers = list(map(float, values))
         for name, args in self.steps:
             registers.append(_OPS[name][0](*(registers[i] for i in args)))
@@ -83,12 +89,15 @@ class Kernel:
     def symbol(self):
         return "k" + sha256(self._body().encode()).hexdigest()
 
+    def instructions(self):
+        for i, (name, args) in enumerate(self.steps, self.arity):
+            expression = _OPS[name][1].format(*(f"r{j}" for j in args))
+            yield i, name, args, f"let r{i} = {expression};"
+
     def _body(self):
         params = ", ".join(f"r{i}: f64" for i in range(self.arity))
         lines = [f"({params}) -> f64 {{"]
-        for i, (name, args) in enumerate(self.steps, self.arity):
-            expression = _OPS[name][1].format(*(f"r{j}" for j in args))
-            lines.append(f"    let r{i} = {expression};")
+        lines.extend("    " + statement for _, _, _, statement in self.instructions())
         return "\n".join([*lines, f"    r{self.output}", "}"])
 
     def bind(self, library):
@@ -134,9 +143,11 @@ def kernel(function):
 
 def build(kernels, directory, output):
     """Ahead-of-time compilation only. Never accept source code or compiler flags from data."""
+    from .packed import source as packed_source
+    kernels = tuple(dict.fromkeys(kernels))
     source = Path(directory) / "kernels.rs"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("\n".join(
-        f'#[no_mangle]\npub extern "C" fn {k.symbol}{k._body()}' for k in dict.fromkeys(kernels)
-    ))
+        f'#[no_mangle]\npub extern "C" fn {k.symbol}{k._body()}' for k in kernels
+    ) + "\n" + packed_source(kernels))
     subprocess.run(["rustc", "--crate-type=cdylib", "-C", "opt-level=3", "-o", output, source], check=True)

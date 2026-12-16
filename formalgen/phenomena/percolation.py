@@ -54,11 +54,15 @@ def _largest(links):
     return share
 
 
-@finite_inputs(SPEC)
-def predict(p, length, paths, links=0):
+def validate(p, length, paths, links=0):
     if (not 0 <= p <= 1 or any(int(v) != v or not 1 <= v <= 1_000_000 for v in (length, paths))
             or not 0 <= links <= 1_000_000):
         raise ValueError(SPEC["domain"])
+
+
+@finite_inputs(SPEC)
+def predict(p, length, paths, links=0):
+    validate(p, length, paths, links)
     single = p ** length
     return dict(connected=1 if single == 1 else numerics.any_success(single, paths), largest=_largest(p * links))
 

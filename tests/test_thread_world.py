@@ -1,0 +1,184 @@
+"""Research state is a projection of exactly one committed thread prefix."""
+
+from contextlib import closing, redirect_stdout
+from copy import deepcopy
+from hashlib import sha256
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from milfoil import chat
+from milfoil.inquiry import Inquiry, Reply, context_for
+from milfoil.manifest import digest
+from milfoil.portable import pack, unpack
+from milfoil.resolvent import contribution, record_for, validate
+from milfoil.world import continuation, size, WORLD_BYTES
+from test_inquiry import answer, send
+from test_research_turn import batch
+
+
+def tank(rate):
+    return batch(dict(version="milfoil/experiment/v1", model="balance", kind="simulation",
+                      question="Final volume?", fixed=dict(initial=12, outflow=2, duration=4, capacity=30),
+                      controls=dict(inflow=[rate]), displays=["volume"], targets=dict(volume=dict(max=19))))
+
+
+DESIGN = dict(lenses=["balance"], solvers=[], rubric="At most 19 L")
+
+
+def finish(desk, *supersedes):
+    reply = answer(discussion=False)
+    reply["answer"].update(supersedes=list(supersedes), context="Use the ideal tank.")
+    send(desk, "respond", reply=reply)
+
+
+class ThreadWorldTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.desk = Inquiry(self.home / "desk.sqlite")
+        self.addCleanup(self.desk.db.close)
+
+    def test_correction_retains_audit_but_only_current_scope_reaches_next_worker(self):
+        desk = self.desk
+        send(desk, "turn", text="First private prompt", design=DESIGN)
+        send(desk, "respond", reply=tank(4))
+        self.assertFalse(continuation(desk.book)["continue_research"])
+        finish(desk)
+        first = continuation(desk.book)
+        original, = first["research_state"]["claims"]
+        self.assertEqual(original["envelope"]["assertion"]["value"]["number"]["decimal"], "20")
+        send(desk, "turn", text="Correction, inflow was 3 L/s.")
+        context = context_for(desk.book)
+        self.assertTrue(context["continue_research"])
+        self.assertNotIn("First private prompt", json.dumps(context))
+        self.assertEqual(context["research_state"], first["research_state"])
+        send(desk, "respond", reply=tank(3))
+        with self.assertRaisesRegex(ValueError, "active claim"):
+            finish(desk, "another-thread")
+        self.assertEqual(continuation(desk.book), first)
+        finish(desk, original["id"])
+        state = continuation(desk.book)["research_state"]
+        claim, = state["claims"]
+        self.assertEqual(claim["envelope"]["assertion"]["value"]["number"]["decimal"], "16")
+        self.assertNotEqual(original["id"], claim["id"])
+        self.assertEqual(state["sources"][0]["locator"], desk.book["turns"][1]["checks"][0]["receipt_id"])
+        self.assertFalse(state["evidence"][0]["independent"])
+        self.assertEqual(state["provenance"]["revision"], desk.book["turns"][-1]["id"])
+        self.assertEqual(len(unpack(pack(desk.book, desk.layout))[0]["turns"]), 2)
+        with closing(Inquiry(self.home / "desk.sqlite").db) as db:
+            self.assertEqual(continuation(json.loads(db.execute("SELECT body FROM inquiries").fetchone()[0])),
+                             continuation(desk.book))
+        send(desk, "fork", layout=dict(focus=0))
+        branch = continuation(desk.book)["research_state"]
+        self.assertEqual(branch["claims"], [original])
+        self.assertNotEqual(branch["provenance"]["thread"], state["provenance"]["thread"])
+        send(desk, "new")
+        self.assertEqual(continuation(desk.book)["research_state"]["claims"], [])
+
+    def test_correction_can_name_a_live_claim_outside_the_worker_budget(self):
+        desk = self.desk
+        send(desk, "turn", text="First run", design=DESIGN)
+        send(desk, "respond", reply=tank(4))
+        finish(desk)
+        original = continuation(desk.book)["research_state"]["claims"][0]["id"]
+
+        send(desk, "turn", text="Save a large file")
+        reply = answer()
+        reply["answer"]["files"] = [dict(path="report.txt", content="x" * (WORLD_BYTES - 1024))]
+        send(desk, "respond", reply=reply)
+        state = continuation(desk.book)["research_state"]
+        self.assertTrue(state["coverage"]["omitted"])
+        self.assertEqual(state["claims"], [])
+
+        send(desk, "turn", text=f"Correct {original} to 3 L/s")
+        send(desk, "respond", reply=tank(3))
+        finish(desk, original)
+        restored, _, _ = unpack(pack(desk.book, desk.layout))
+        with patch("milfoil.world.WORLD_BYTES", 2 * WORLD_BYTES):
+            claim, = continuation(restored)["research_state"]["claims"]
+            self.assertNotEqual(claim["id"], original)
+        send(desk, "turn", text="Another correction")
+        send(desk, "respond", reply=tank(2))
+        with self.assertRaisesRegex(ValueError, "active claim"):
+            finish(desk, original)
+
+    def test_budget_counts_utf8_and_never_orphans_a_claim_or_resurrects_files(self):
+        self.assertEqual(WORLD_BYTES, 524288)
+        desk = self.desk
+        send(desk, "turn", text="Run", design=DESIGN)
+        send(desk, "respond", reply=tank(3))
+        finish(desk)
+        for n in range(14):
+            send(desk, "turn", text="Continue")
+            reply = answer()
+            reply["answer"]["files"] = [dict(path="large.txt", content="ä" * (270000 if n else 1)),
+                                        dict(path="kept.txt", content="ä" * 10000)]
+            send(desk, "respond", reply=reply)
+        state = continuation(desk.book)["research_state"]
+        self.assertGreater(size(state), 8192)
+        self.assertLessEqual(size(state), WORLD_BYTES)
+        self.assertEqual([f["path"] for f in state["files"]], ["kept.txt"])
+        self.assertTrue(state["coverage"]["omitted"])
+        self.assertEqual(state["claims"][0]["evidence_ids"], [state["evidence"][0]["id"]])
+        self.assertEqual(state["evidence"][0]["source_ids"], [state["sources"][0]["id"]])
+        with patch("milfoil.world.WORLD_BYTES", 800):
+            state = continuation(desk.book)["research_state"]
+            self.assertEqual([state[k] for k in ("claims", "evidence", "sources")], [[], [], []])
+
+    def test_upstream_schema_and_receipt_links(self):
+        schema = Path(chat.__file__).parent / "data/resolvent-1.5.json"
+        self.assertEqual(sha256(schema.read_bytes()).hexdigest(),
+                         "9338fc7b131d0cdf1b27e5796abcff8c8225cc89d79ff36616d82a2b1f8fe937")
+        desk = self.desk
+        send(desk, "turn", text="Run", design=DESIGN)
+        send(desk, "respond", reply=tank(3))
+        finish(desk)
+        record = record_for(desk.book["turns"][0]["checks"][0], True)
+        validate(record)
+        for path, change in [(("claim", "class"), "invented"), (("evidence", "independent"), True),
+                             (("source", "id"), "another"), (("claim", "statement"), "wrong number")]:
+            forged = deepcopy(record)
+            forged[path[0]][path[1]] = change
+            with self.assertRaises(ValueError):
+                validate(forged)
+        state = continuation(desk.book)["research_state"]
+        payload = contribution(desk.book, state)
+        self.assertEqual(payload["schema_version"], "1.5")
+        self.assertEqual(payload["claims"], state["claims"])
+        self.assertIn(record["source"]["locator"], payload["method_metadata"]["parameters"])
+        self.assertEqual(payload, contribution(unpack(pack(desk.book, desk.layout))[0], state))
+        forged = deepcopy(desk.book)
+        turn = forged["turns"][0]
+        turn["answer"]["supersedes"] = ["other"]
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "active claim"):
+            unpack(forged)
+
+    def test_cli_reopens_only_the_bound_chat_and_never_reads_the_last_other_thread(self):
+        self.enterContext(patch("pathlib.Path.home", return_value=self.home))
+        contexts = []
+
+        def respond(context):
+            contexts.append(context)
+            return Reply.model_validate(answer())
+
+        def call(name, *args):
+            with patch.dict("os.environ", CODEX_THREAD_ID=name), patch("sys.stdin", StringIO(name + " marker")), \
+                    patch("milfoil.chat.codex_turn", side_effect=respond), redirect_stdout(StringIO()) as out:
+                chat.main(list(args))
+            return json.loads(out.getvalue())
+
+        call("alpha")
+        state = call("alpha", "--state")
+        call("beta")
+        call("alpha")
+        self.assertEqual([c["continue_research"] for c in contexts], [False, False, True])
+        self.assertNotIn("alpha marker", json.dumps(contexts[1]))
+        self.assertNotIn("beta marker", json.dumps(contexts[2]))
+        self.assertEqual(state["research_state"], contexts[2]["research_state"])
+        self.assertEqual(len(list(self.home.glob("**/threads.sqlite"))), 1)
+        self.assertFalse(call("gamma", "--state")["continue_research"])
+        self.assertEqual(call("alpha", "--contribution")["claims"], [])

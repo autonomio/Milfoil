@@ -42,11 +42,15 @@ SPEC = {
 }
 
 
-@finite_inputs(SPEC)
-def predict(tail, draws, independent=1, excess_scale=0, tail_shape=0):
+def validate(tail, draws, independent=1, excess_scale=0, tail_shape=0):
     if (not 0 <= tail <= 1 or not 1 <= draws <= 1_000_000_000 or int(draws) != draws or not 0 < independent <= 1
             or excess_scale < 0 or not -1 <= tail_shape <= 1):
         raise ValueError(SPEC["domain"])
+
+
+@finite_inputs(SPEC)
+def predict(tail, draws, independent=1, excess_scale=0, tail_shape=0):
+    validate(tail, draws, independent, excess_scale, tail_shape)
     draws *= independent
     worst = 0
     # Tail probability of one draw at the level that the largest passes in half of all cases.

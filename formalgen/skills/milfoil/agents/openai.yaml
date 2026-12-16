@@ -1,4 +1,4 @@
 interface:
   display_name: "Milfoil"
   short_description: "Explore a research question and trace the evidence"
-  default_prompt: "Use $milfoil to explore my question on the workbench. Respect my conditions, select lenses and solvers, and run a reproducible manifest before reporting findings. Trace the receipts. Justify outside calculations before doing them and disclose each result."
+  default_prompt: "Use $milfoil to continue my research in this thread with a fresh worker. Respect my conditions, select lenses and solvers, and run a reproducible manifest before reporting findings. Trace the receipts. Justify outside calculations before doing them and disclose each result."

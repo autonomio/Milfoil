@@ -127,7 +127,11 @@ def check_record(check):
                       near_cutoffs=sum(len(row.get("near_cutoffs", [])) for row in cutoffs),
                       more_near_cutoffs=any(row.get("more_near_cutoffs") for row in cutoffs))
         if "kernels" in plan["engine"]:
-            record["kernel_backend"] = plan["engine"]["kernels"]["backend"]
+            kernel = plan["engine"]["kernels"]
+            record["kernel_backend"] = kernel["backend"]
+            if "width" in kernel:
+                record.update(kernel_width=kernel["width"], kernel_batches=kernel["batches"],
+                              vector_points=kernel["vector_points"])
         if "crossing" in values:
             record["analyses"]["crossing"] = values["crossing"]["status"]
             record["crossing_probes"] = values["crossing"]["probes"]

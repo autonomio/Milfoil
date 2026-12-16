@@ -18,7 +18,7 @@ The link beneath a finding opens its evidence. Each research run needs at least 
 
 Each experiment records its setup, parameter roles, plan, coverage, actual model calls, results and runtime. A single fixed setting is a point calculation. A sampled sweep cannot establish a universal bound. A solver checks only its encoded claim. The **Partial setup** label means that an explicit limitation prevented use of at least one selected lens or solver.
 
-**No calculation** identifies a discussion, missing input, unsupported question or earlier answer without a recorded check. You can continue these inquiries. Opening an existing file runs nothing. New answers can refer to a bounded selection of previous receipts on the same branch. The desk does not open a separate world-model store.
+**No calculation** identifies a discussion, missing input, unsupported question or earlier answer without a recorded check. You can continue these inquiries. Opening an existing file runs nothing. Each worker receives this branch’s [research state](world-model.md) and current input. The original history stays in the desk.
 
 ## Portal access
 
@@ -165,6 +165,8 @@ For a fresh inquiry, replace the revision in this example with the current value
 - Use `fork` to branch at the current focus or supply `layout.focus` in the same action. Add `thread` to fork another saved inquiry, and a `choice` from the forked turn or `text` to ask for the fork's first turn in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
 
 ### Attached agent
+
+Read `GET /api/v1/inquiry/research-state` at the current revision for prior knowledge. Supply only this state and the current turn to a fresh worker. A correction can name the active claim IDs it invalidates in `answer.supersedes`. Use an empty list for comparisons. `GET /api/v1/inquiry/contribution` exports a local Resolvent candidate from the last completed revision.
 
 When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `design` and `checks`. Set `action` to `respond` and supply a `reply` matching the schema.
 

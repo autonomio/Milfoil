@@ -13,6 +13,7 @@ from .inquiry import (Answer, Calculation, Design, Formulation, KeptRerun, Layou
                       _coverage, _design, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .public_data import MAX_SOURCES, Source
+from .world import check_update
 
 VERSION = "milfoil/inquiry-file/v1"
 
@@ -216,6 +217,8 @@ def _check_thread(thread):
             if turn.id != digest({k: v for k, v in raw.items() if k != "id"}):
                 raise ValueError(f"Turn {n} integrity check failed")
             validate_answer(turn.answer, raw["checks"])
+            if turn.answer.supersedes:
+                check_update(raw, thread["turns"][:n - 1])
             if turn.checks and "justifications" in raw:
                 match_work(turn.answer.derivations, raw["justifications"])
         # Reject malformed analysis summaries before a copy can break the desk view.

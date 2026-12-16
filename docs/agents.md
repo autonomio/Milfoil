@@ -66,4 +66,4 @@ Run `milfoil --install-skill` once from a persistent installation. This links th
 
 > Use $milfoil to check whether a tank starting at 12 L can exceed 19 L in four seconds with a constant inflow from 3 to 4 L/s and outflow of 2 L/s. Give a counterexample if one exists.
 
-The expected witness is 4 L/s with final volume 20 L. For continuity between turns, install [world-model](world-model.md) separately with `codex-world --install-skill` and explicitly select it for that chat.
+The expected witness is 4 L/s with final volume 20 L. Use [milfoil chat](world-model.md) for a fresh research worker on every message with automatic thread continuity.
