@@ -28,7 +28,8 @@ from .research_models import ASTRA, MODELS, model_args
 from .tracing import destination
 from .turn_stream import TurnStream, _MESSAGES
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
-from .world import MAX_READS, WORLD_BYTES, check_update, claim_reader, continuation, size
+from . import claim_store
+from .world import MAX_READS, WORLD_BYTES, check_update, continuation, size
 
 SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
 SOLVER_GUIDE = {
@@ -1033,6 +1034,7 @@ class Inquiry:
                                                 (time(), body, book["id"], prior))
                     if not saved.rowcount:
                         raise Conflict("The saved inquiry changed. Reopen it before continuing.")
+                    claim_store.update_index(self.db, book)
                 if self.mirror and opened is None:
                     self.mirror.queue(book["id"])
             self._stored = body
@@ -1369,6 +1371,10 @@ class Inquiry:
                 self.activity = None
             return self.state()
 
+    def recall(self, request):
+        with self.lock:
+            return claim_store.read(self.db, self.book["id"], book=self.book, **request.model_dump())
+
     def _advance(self):
         from .workbench import Conflict
 
@@ -1377,7 +1383,6 @@ class Inquiry:
             correction = rejected = None
             retries = 0
             batches = 0
-            reader = None
             recalled = []
             while True:
                 if activity:
@@ -1394,10 +1399,7 @@ class Inquiry:
                     if isinstance(reply, Recall):
                         if len(recalled) >= MAX_READS:
                             raise ValueError("Read budget used. Finish with the available evidence.")
-                        if reader is None:
-                            reader = claim_reader(self.book)
-                        page = reader.read(**reply.model_dump())
-                        recalled.append(page)
+                        recalled.append(self.recall(reply))
                         correction, rejected, retries = None, None, 0
                         continue
                     if reply.answer:
