@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 39 were great, 20 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 40 were great, 19 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -149,6 +149,14 @@ Start with the estimate from the cool reading. Sum electricity over the [average
 Across [6,935 models](https://github.com/RE-Lab-Projects/hplib), compare each maker’s median at each temperature. On 67 held-back makers, mean error was 1.61% against 1.83% for fitting work directly (paired p = 0.038). The 90th percentile was 4.13% against 4.79% for that fit and 4.62% for the tightest rival. Only the −7 °C result was conclusive alone. Brands can share machines. The difference was inconclusive on the 19 makers with no cool curve in common with development makers. Dropping one held-back maker at a time kept the grade in 46 of 67 runs.
 
 ### Market prices in repeated auctions
+
+**Recovering prices after trading closes.** The laboratory gain needs the completed order log. Use `formalgen.phenomena.market.replay_orders(orders, rule)` for the buyer payments in order. Each entry gives the second, a signed trader number (positive buyer, negative seller) and a limit price. Use `None` to take the best offer immediately. A later quote replaces that trader's earlier one. At ten seconds a quote expires. With equal prices the earlier order takes priority.
+
+For example, a seller asks 90 and a buyer offers 100 a second later. With `[(0, -1, 90), (1, 2, 100)]` the default `first` returns `[90]`. Under `bid` the buyer pays 100. Under `random` the expected payment is 95. Replaying a log cannot recover the actual random draw.
+
+All 617 later rounds use the order of submissions in the file. The replay receives no trade prices, match times, matched identities or outcomes. Automatic orders carry no price. Consecutive identical entries count once. The test compares the mean reconstructed payment with total spending divided by the recorded trade count, before rounding. On 53 held-back sessions it recovered the mean exactly in 265 of 283 rounds. Mean error was 0.053% against 0.135% with quotes lasting eleven seconds. The 90th percentiles were zero and 0.385%. The result was inconclusive without the matchmaker treatments or without the random-price treatment.
+
+**Forecasting before a round begins.** The previous results on these sessions were known. The advance comparison remains inconclusive.
 
 For a laboratory auction, use `formalgen.phenomena.market.next_price(prices, previous_clearing, clearing)`. Start at the first round's mean price. Move three quarters of the way to each later completed round's mean, then add a quarter of the scheduled change in clearing price. For example, prices of 80 and 100 give 95. A rise in clearing price from 100 to 120 raises the forecast to 100. The classroom comparison still carries 30% of the midpoint gap forward.
 

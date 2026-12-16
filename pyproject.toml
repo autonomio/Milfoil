@@ -52,7 +52,7 @@ version = {attr = "milfoil.__version__"}
 "milfoil.behavior" = ["*.json"]
 "milfoil.studies" = ["*.yaml"]
 milfoil = ["web/*.js", "web/*.css", "web/*.html", "web/*.woff2", "web/OFL.txt", "data/symbolic.json", "data/resolvent-1.5.json", "data/RESOLVENT-LICENSE.txt", "data/Eight-Characters-MIT.txt"]
-"formalgen.phenomena" = ["npl.csv", "standing.json", "data/*.json"]
+"formalgen.phenomena" = ["npl.csv", "standing.json", "data/*.json", "Trading-MIT.txt"]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/relationships/*.json", "data/training/*.json",
              "data/equations/*.json", "data/equations/*.txt",
              "skills/*/SKILL.md", "skills/*/agents/openai.yaml",

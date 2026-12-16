@@ -329,7 +329,8 @@ class LensTests(TestCase):
         auctions = evidence.table("auctions")
         row = auctions["rows"][0]
         data = auctions | dict(rows=[row | dict(session="alone", prices=[1]), row | dict(session="pair", prices=[1, 2])])
-        with patch.object(market, "table", side_effect=[data, evidence.table("classes")]), \
+        logs = dict(locator="test", rows=[dict(session="pair", orders=[], rule="first", paid=2, trades=1)])
+        with patch.object(market, "table", side_effect=[logs, data, evidence.table("classes")]), \
                 patch.object(market, "versus", lambda errors, **kwargs: errors):
             lab, _ = market.evidence()
         self.assertEqual(list(lab), ["pair"])
@@ -355,7 +356,9 @@ class LensTests(TestCase):
         auctions = evidence.table("auctions")
         row = auctions["rows"][0]
         data = auctions | dict(rows=[row | dict(prices=[80, 100, 120, 90])])
-        with patch.object(market, "table", side_effect=[data, evidence.table("classes")]), \
+        logs = dict(locator="test", rows=[dict(session=row["session"], orders=[], rule="first", paid=p, trades=1)
+                                          for p in (120, 90)])
+        with patch.object(market, "table", side_effect=[logs, data, evidence.table("classes")]), \
                 patch.object(market, "versus", lambda errors, **kwargs: errors):
             lab, _ = market.evidence()
         first, second = lab[row["session"]]
@@ -364,6 +367,43 @@ class LensTests(TestCase):
         self.assertEqual(second[-2:], [100 * (100 / 90 - 1), 0])
         self.assertEqual(standing("market")["ranges"][0]["within"],
                          market.evidence()[0]["held_back"]["within"]["immediate clearing"])
+
+    def test_orders_replace_expire_and_cross_in_submission_order(self):
+        replay = model("market").replay_orders
+        book = [(0, -1, 80), (1, -1, 95), (2, -2, 90), (3, 3, 100), (4, 4, None)]
+        self.assertEqual(replay(book), [90, 95])
+        self.assertEqual(replay(book, "bid"), [100, 95])
+        self.assertEqual(replay(book, "random"), [95, 95])
+        self.assertEqual(replay([(0, 1, 80), (9, -2, 50)]), [80])
+        self.assertEqual(replay([(0, 1, 80), (10, -2, 50)]), [])
+        self.assertEqual(replay([(1, 1, None), (1, -2, 80)]), [])
+        self.assertEqual(replay([(0, 1, 80), (0, 2, 75), (1, -3, 60), (1, -3, 60)]), [80])
+        for bad in [[(0, 0, 1)], [(1, 2, -1)], [(1, 1, float("nan"))], [(1, -1, 1), (0, 1, 1)]]:
+            self.assertRaises(ValueError, replay, bad)
+        self.assertRaises(ValueError, replay, book, "unknown")
+
+    def test_replay_never_receives_recorded_payments_or_matches(self):
+        market = model("market")
+        records = evidence.table("auction_orders")
+        auctions = evidence.table("auctions")
+        self.assertEqual(records["raw_sha256"], auctions["raw_sha256"])
+        prices = {}
+        for row in auctions["rows"]:
+            prices.setdefault(row["session"], []).extend(row["prices"])
+        remaining = {s: iter(p[len(p) // 2:]) for s, p in prices.items()}
+        exact = volume = 0
+        for row in records["rows"]:
+            actual = row["paid"] / row["trades"]
+            self.assertTrue(isclose(actual, next(remaining[row["session"]]), rel_tol=5e-5))
+            payments = market.replay_orders(row["orders"], row["rule"])
+            exact += sum(payments) / len(payments) == actual
+            volume += len(payments) == row["trades"]
+        self.assertEqual((len(records["rows"]), exact, volume), (617, 588, 613))
+        self.assertFalse(any(list(tail) for tail in remaining.values()))
+        with patch.object(market, "replay_orders", wraps=market.replay_orders) as replay:
+            market.evidence()
+        self.assertEqual([call.args for call in replay.call_args_list],
+                         [(r["orders"], r["rule"]) for r in records["rows"]])
 
     def test_fluid_control_reproduces_the_development_fit(self):
         import numpy as np
