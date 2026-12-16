@@ -293,7 +293,7 @@ function tree(ctx) {
 }
 
 // Routes from one question to each choice, with the consequence under it.
-function decision(ctx) {
+function choices(ctx) {
   const {chart, width, element: {items}, selected, size} = ctx;
   const n = items.length, gap = size * .45, R = 4, ring = R + 3, r0 = 6;
   const x = Math.round(Math.max(width * .3, size * 6)), lx = x + ring + gap, room = width - 4 - lx;
@@ -504,7 +504,7 @@ function funnel(ctx) {
 }
 
 // Parts of one budget, stacked, with each part's amount beside its name.
-function allocation(ctx) {
+function budget(ctx) {
   const {chart, width, element: {items, unit}, selected, size} = ctx;
   const n = items.length, gap = size * .45, total = items.reduce((sum, it) => sum + it.values[0], 0);
   const bar = Math.min(65, width * .125), x = Math.min(138, width * .28);
@@ -532,7 +532,9 @@ function allocation(ctx) {
   });
 }
 
-const render = {sequence, cycle, tree, decision, timeline, venn, dots, treemap, funnel, allocation};
+// Saved answers name choices and budget by their old names.
+const render = {sequence, cycle, tree, choices, timeline, venn, dots, treemap, funnel, budget,
+  decision: choices, allocation: budget};
 // The forms drawn here: the diagrams, and the count and part-to-whole charts
 // that share their tiles.
 export const diagramForms = new Set(Object.keys(render));

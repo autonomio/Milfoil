@@ -425,7 +425,7 @@ export function reading(element, i, column) {
       return "Lowest " + q(lo) + " at " + name(v.indexOf(lo)) + " · highest " + q(hi) + " at " + name(v.indexOf(hi));
     }
     case "dots": return number(v[0]) + " of " + q(v[1]) + share(v[0], v[1]);
-    case "treemap": case "allocation": return q(v[0]) + share(v[0], total) + (total ? " of the total" : "");
+    case "treemap": case "budget": case "allocation": return q(v[0]) + share(v[0], total) + (total ? " of the total" : "");
     case "funnel": {
       if (!i) return q(v[0]);
       const first = items[0].values[0], before = items[i - 1].values[0];
