@@ -111,14 +111,14 @@ class Panel(unittest.TestCase):
             with self.subTest(query=query), self.assertRaises(ValueError):
                 board_turn(desk, query)
 
-    def test_a_written_answer_shows_the_decision_the_canvas_draws_for_it(self):
+    def test_a_written_answer_shows_the_argument_the_canvas_draws_for_it(self):
         desk = Inquiry()
         send(desk, "turn", text="What is it?", design=DESIGN)
         state = send(desk, "respond", reply=answer(TEXT))
         key, drawn = state["thread"]["id"], state["thread"]["turns"][0]["answer"]["elements"]
         self.assertEqual(board_turn(desk, f"thread={key}&turn=0"), dict(element=drawn[1], index=1, replayed=False))
         self.assertEqual(board_view(desk)["inquiries"][0]["turns"][0]["lead"],
-                         dict(kind="visual", form="decision", basis="conceptual"))
+                         dict(kind="visual", form="sequence", basis="conceptual"))
 
 
 class Forking(unittest.TestCase):

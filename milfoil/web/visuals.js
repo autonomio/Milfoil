@@ -1,11 +1,11 @@
 import {svg} from "./plot.js";
 import {number, reading} from "./visual-kit.js";
 import {renderData} from "./visual-data.js";
-import {renderDiagrams} from "./visual-diagrams.js";
+import {diagramForms, renderDiagrams} from "./visual-diagrams.js";
 import {controlLabel, controlRange, renderLab} from "./visual-lab.js";
 
-const renderers={data:renderData,diagram:renderDiagrams,model:renderLab};
-const basis={conceptual:"Conceptual diagram",illustrative:"Illustration",reported:"Reported data",derived:"Derived values"};
+// Count and part-to-whole charts are data, but share the diagrams' tiles.
+const renderer=(form,group)=>group==="model"?renderLab:diagramForms.has(form)?renderDiagrams:renderData;
 
 function add(parent,tag,cls="",text="") {
   const node=document.createElement(tag);
@@ -22,9 +22,8 @@ export function visual(root,element,selection,inspect,info) {
   let selected=selection.selected??0, progress=selection.progress??100;
   const parameters=[...(selection.parameters??element.parameters)];
   const chart=svg("svg",{class:"mf-visual",role:"img","aria-label":element.title},root);
-  // A stamped figure names its basis once, in the stamp. Elsewhere the note does.
+  // The stamp above names the figure's basis, as on every other figure.
   const note=add(root,"div","mf-visual-note");
-  if (!root.dataset.basis) add(note,"span","",info.group==="model"?"Illustrative model":basis[element.basis]);
   note.append(element.description);
   let frame=0, stop=()=>{}, selector, data, detail, result, slider, position, locate=null, drawnWidth=0;
   const controls=[];
@@ -53,7 +52,7 @@ export function visual(root,element,selection,inspect,info) {
     // Reserve room for the legend, playback and caption before sizing the axes.
     const available=surface && surface.clientWidth>=920
       ? Math.floor(surface.clientHeight*.89)-root.offsetHeight+chart.clientHeight : undefined;
-    const drawn=renderers[info.group]({chart,width,height,available,element,selected,select,progress,parameters});
+    const drawn=renderer(form,info.group)({chart,width,height,available,element,selected,select,progress,parameters});
     // A figure with items to inspect is a group of buttons, not one image.
     chart.setAttribute("role",chart.querySelector(".mf-item")?"group":"img");
     locate=drawn?.locate??null;

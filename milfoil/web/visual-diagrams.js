@@ -533,6 +533,9 @@ function allocation(ctx) {
 }
 
 const render = {sequence, cycle, tree, decision, timeline, venn, dots, treemap, funnel, allocation};
+// The forms drawn here: the diagrams, and the count and part-to-whole charts
+// that share their tiles.
+export const diagramForms = new Set(Object.keys(render));
 
 export function renderDiagrams(ctx) {
   render[ctx.element.form]({...ctx, size: letterSize(ctx.width)});

@@ -1,3 +1,4 @@
+import {certainty, stamp} from "./figures.js";
 import {svg} from "./plot.js";
 import {visual} from "./visuals.js";
 
@@ -311,6 +312,7 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
         if (element.kind === "visual" && visuals[element.form]) {
           const block = add(page,"figure","mf-figure");
           add(block,"figcaption","",element.title);
+          stamp(block,certainty(element,visuals));
           observers.push(visual(block,element,{},() => {},visuals[element.form]));
         } else {
           add(page,"h4","",element.title);

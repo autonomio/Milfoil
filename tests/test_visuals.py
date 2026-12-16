@@ -11,7 +11,7 @@ from test_inquiry import DISCUSSION
 from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
-from milfoil.visuals import CATALOG, LAB, TIMED, Visual
+from milfoil.visuals import CATALOG, GUIDE, INTRO, LAB, TIMED, Visual, complete_visual
 
 
 ROWS = {
@@ -70,9 +70,37 @@ class VisualTests(unittest.TestCase):
                 ref = context_for(desk.book)["inspected"]
                 self.assertEqual((ref["form"], ref["parameters"]), (form, params))
                 send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [])))
-                self.assertEqual(desk.book["turns"][-1]["answer"]["elements"][0]["form"], "decision")
+                self.assertEqual(desk.book["turns"][-1]["answer"]["elements"][0]["form"], "sequence")
                 unpack(pack(desk.book, desk.layout))
                 self.assertEqual(send(desk, "open", thread=original["id"])["thread"], original)
+
+    def test_a_written_answer_gets_its_argument_drawn_not_its_choices(self):
+        sections = [dict(kind="text", title=t, text=f"Why: {t.lower()}.") for t in
+                    ("Demand is rising", "Capacity is fixed", "The backlog grows")]
+        written = dict(title="The backlog grows", insight="Inflow beats outflow.", question="Which pilot first?",
+                       choices=["Evening clinic", "Online triage"], elements=list(sections))
+        complete_visual(written)
+        figure = written["elements"][-1]
+        self.assertEqual((figure["form"], figure["basis"]), ("sequence", "conceptual"))
+        self.assertEqual([it["label"] for it in figure["items"]], [s["title"] for s in sections])
+        self.assertEqual(figure["items"][1]["detail"], "Why: capacity is fixed.")
+        # With fewer than two sections the figure runs from the finding to its question.
+        short = dict(written, elements=sections[:1])
+        complete_visual(short)
+        self.assertEqual([it["label"] for it in short["elements"][-1]["items"]], ["The backlog grows", "Which pilot first?"])
+        self.assertFalse({"Evening clinic", "Online triage"} & {it["label"] for e in (written, short)
+                                                               for it in e["elements"][-1]["items"]})
+
+    def test_the_guide_introduces_each_group_before_its_forms(self):
+        groups = {g: [k for k, info in CATALOG.items() if info["group"] == g] for g in INTRO}
+        self.assertEqual({g: len(forms) for g, forms in groups.items()}, dict(data=16, diagram=6, model=10))
+        # Counts and parts of a whole are data, whatever draws them.
+        self.assertTrue({"dots", "treemap", "funnel", "allocation"} <= set(groups["data"]))
+        lines = GUIDE.splitlines()
+        for group, forms in groups.items():
+            at = lines.index(INTRO[group])
+            self.assertEqual([line.split(" ")[0] for line in lines[at + 1:at + 1 + len(forms)]], forms)
+        self.assertEqual(len(lines), len(CATALOG) + len(INTRO))
 
     def test_invalid_visuals_and_settings_cannot_mutate_the_desk(self):
         desk = Inquiry()
