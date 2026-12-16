@@ -7,8 +7,9 @@ import shutil
 import subprocess
 import unittest
 
-from test_inquiry import DISCUSSION
-from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
+from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks
+from milfoil.execution import Derivation
+from milfoil.inquiry import Inquiry, Reply, _Completion, _read, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
 from milfoil.visuals import CATALOG, GUIDE, INTRO, LAB, TIMED, Visual, complete_visual
@@ -227,6 +228,69 @@ class RenderTests(unittest.TestCase):
         for visual in broken:
             with self.assertRaises(ValueError):
                 Visual.model_validate(visual).check()
+
+    def test_a_derived_figure_reads_every_value_from_the_checks_it_names(self):
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Can inflow exceed 3.5 L/s?", design=DESIGN)
+        send(desk, "respond", reply=tank_checks())
+        rows = desk.book["turns"][0]["checks"][0]["response"]["result"]["result"]["rows"]
+        spans = [row["forecast_ranges"]["baseline"]["volume"] for row in rows]
+        band = dict(kind="visual", form="band", title="Volume against inflow", basis="derived", checks=[0],
+                    description="The volume after the fill, with the range the lens held to on unseen data.",
+                    unit="L", x_label="Inflow · L/s", y_label="Volume · L", labels=[], parameters=[],
+                    items=[dict(label=f"{row['inputs']['inflow']:g}", detail="", links=[], values=[
+                        round(span["low"], 1), row["predictions"]["baseline"]["volume"], round(span["high"], 1)])
+                        for row, span in zip(rows, spans)])
+        wrong = []
+        for change, error in ((lambda v: v["items"][4]["values"].__setitem__(1, 18.123), "do not give: 3.5 18.123"),
+                              (lambda v: v.__setitem__("checks", []), "List the checks it reads"),
+                              (lambda v: v.__setitem__("checks", [0, 0]), "distinct successful"),
+                              (lambda v: v.__setitem__("checks", [1]), "distinct successful"),
+                              (lambda v: v.__setitem__("basis", "reported"), "Only a derived figure")):
+            wrong.append(deepcopy(band))
+            change(wrong[-1])
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                send(desk, "respond", reply=reply_with(wrong[-1], discussion=False))
+        send(desk, "respond", reply=reply_with(band, discussion=False))
+        turn = desk.book["turns"][0]
+        self.assertEqual(turn["answer"]["elements"][1]["checks"], [0])
+        # An imported copy is matched again, so a changed figure cannot pass for derived.
+        unpack(pack(desk.book, desk.layout))
+        forged = deepcopy(desk.book)
+        changed = forged["turns"][0]
+        changed["answer"]["elements"][1]["items"][4]["values"][1] = 18.123
+        changed["id"] = digest({k: v for k, v in changed.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "do not give"):
+            unpack(pack(forged, desk.layout))
+
+    def test_figures_read_values_at_the_precision_they_show(self):
+        def bars(*values, unit="", checks=(0,)):
+            return Visual.model_validate(dict(
+                kind="visual", form="bars", title="Shares", description="From the results.", basis="derived",
+                checks=list(checks), unit=unit, x_label="", y_label="", labels=[], parameters=[],
+                items=[dict(label=f"Case {i}", detail="", values=[v], links=[]) for i, v in enumerate(values)]))
+        results = [0.123456, 300.4, 1234567890, 2e-5]
+        # Each value stands for the numbers that round to it, and a zero for those
+        # under the finest step the figure shows elsewhere.
+        self.assertEqual(bars(.1235, .12, 300, 1.2346e9, 0).unread(results), [])
+        self.assertEqual(bars(.1236, 301, 1.2345e9).unread(results), [(0, .1236), (1, 301), (2, 1.2345e9)])
+        self.assertEqual(bars(0, 1.5).unread(results[:2]), [(0, 0), (1, 1.5)])
+        self.assertEqual(bars(12.35, unit="%").unread(results), [])
+        self.assertEqual(bars(12.35).unread(results), [(0, 12.35)])
+        flags = Visual.model_validate(dict(bars().model_dump(), form="scorecard", items=[
+            dict(label="Source", detail="", values=[.12, 300, 1], links=[])]))
+        self.assertEqual(flags.unread(results), [])
+        # Bookkeeping is no reading, and a derivation over the checks gives its numbers.
+        checks = [dict(response=dict(ok=True, result=dict(rows=[dict(index=7, predictions=dict(a=dict(v=4.25)))]))),
+                  dict(response=dict(ok=False, error="unavailable"))]
+        twice = Derivation(kind="comparison", checks=[0], method="Twice the volume.",
+                           result="8.5 L, from 4.25 L, and 1,234.5 in all")
+        _read(bars(4.25, 8.5, 1234.5), checks, [twice])
+        for figure, derivations in ((bars(7), []), (bars(8.5), []), (bars(4.25, checks=[1]), [twice]),
+                                    (bars(8.5, checks=[0, 1]), [twice])):
+            with self.assertRaises(ValueError):
+                _read(figure, checks, derivations)
 
     def test_models_take_their_time_unit_criteria_and_breach_side_from_labels(self):
         cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}

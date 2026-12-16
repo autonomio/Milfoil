@@ -335,12 +335,17 @@ export function certainty(element, catalog = {}) {
   if (element.kind === "visual") return catalog[element.form]?.group === "model" ? "illustrative" : element.basis;
   return element.kind === "map" ? "conceptual" : "illustrative";
 }
-export function stamp(root, basis, replayed = false, rerun = false) {
+// A derived figure names the checks it reads, and Milfoil matched every value
+// to their results. One saved before figures named them was never matched.
+export function stamp(root, basis, replayed = false, rerun = false, read) {
   let [word, help] = certainties[basis] ?? [];
   if (!word) return;
   root.dataset.basis = basis;
   const mark = add(root, "div", "mf-stamp");
   if (basis === "computed" && rerun) help = "Calculated by the engine just now from your givens. Not part of the saved turn.";
+  if (basis === "derived" && read) help = read.length ? "Every value matches the results of " + read.join("; ") + "."
+    : "Every value matches this turn's experiment results.";
+  if (basis === "derived" && read === null) help = "From this turn's experiment results as the agent read them. Not matched to them.";
   mark.title = help;
   const swatch = svg("svg", {class:"mf-swatch", viewBox:"0 0 24 4", "aria-hidden":true}, mark);
   svg("path", {d:"M1 2H23"}, swatch);
@@ -353,7 +358,9 @@ export function figure(element, turn, selection = {}, onInspect = () => {}, cata
   const root = document.createElement("figure");
   root.className = "mf-figure";
   add(root, "figcaption", "", element.title);
-  stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true);
+  const read = element.kind !== "visual" || element.basis !== "derived" ? undefined
+    : element.checks?.length ? element.checks.map(i => turn?.checks?.[i]?.purpose).filter(Boolean) : null;
+  stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true, read);
   if (element.kind === "visual") observers.set(visual(root,element,selection,onInspect,catalog[element.form]), root);
   else if (element.kind === "map") network(root, element, selection, onInspect);
   else if (element.kind === "drawing") drawing(root, element, selection, onInspect);

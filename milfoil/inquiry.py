@@ -1,6 +1,8 @@
 """Research turns. The researcher owns the design, Milfoil owns the evidence."""
 
+from fractions import Fraction
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import re
@@ -205,16 +207,21 @@ class Reply(Record):
 _CHOICES = "Give exactly four distinct actions of up to 64 characters each, without A–D labels."
 
 
+class _Visual(Visual):
+    checks: list[int] = Field(description="For a derived figure, the zero-based checks of this turn whose results "
+                                          "it reads. [] for every other basis")
+
+
 class _Canvas(Answer):
     """Require a lead visual even when the answer asks for clarification."""
-    visual: Visual | Plot
+    visual: _Visual | Plot
     drawings: list[Drawing]
     journal: JournalEntry
     findings: list[_Finding]
     supersedes: list[str]
     files: list[Artifact]
     derivations: list[execution.Derivation]
-    elements: list[Passage | Map | Plot | Visual]
+    elements: list[Passage | Map | Plot | _Visual]
     choices: list[str] = Field(description=_CHOICES)
 
 
@@ -468,19 +475,22 @@ Do not provide private reasoning. These declarations are agent reports, never en
 verification. Use derivations=[] for a direct reading of a receipt or a no_run answer.
 
 Every answer, even a clarification, must contain at least one substantive visual.
-Choose the form that best explains THIS turn, before writing the prose. Prefer an
-interactive model for a supported what-if and a retained plot for actual experiments.
+Choose the form that best explains THIS turn, before writing the prose. Prefer a retained
+plot for actual experiments. A built-in model illustrates a mechanism, never a result.
 Use conceptual diagrams for reasoning without numbers. Never invent data to make a chart. No derived visuals in a no_run answer.
 Use answer.visual for the lead figure. Never repeat it in elements.
 Use a retained plot there only with an actual plot source. Otherwise use kind visual.
 Additional figures in elements must answer different questions.
 Use kind visual with form from the catalog below, short title, description (interpretation
-and data source or assumption), basis (conceptual, illustrative, reported or derived),
-x_label, y_label, unit (use empty strings when absent), labels (optional column names or []),
+and data source or assumption), basis (conceptual, illustrative, reported or derived), checks,
+x_label, y_label, unit (use empty strings when absent), labels (as the form says, else []),
 items (each has label, detail, values as specified or [], links=[] except for tree),
 parameters (ordered numbers for interactive models, [] otherwise). Built-in models have
 basis illustrative and items=[] except tradeoff. Reported values must come from the user
-or a named source. Derived values must have a stated basis. These are never solver checks.
+or a named source. A derived figure lists in checks the distinct zero-based successful
+checks of this turn it reads. Each of its values must be one of their results, rounded
+no further than shown, or a number in the result of a derivation over them. Use checks []
+for every other basis. Neither is a solver check.
 Do not duplicate a visual in another form. When inspected is present, address those
 settings before moving on. The figure library follows.
 """ + GUIDE
@@ -732,7 +742,58 @@ def _calculate(check, request, activity, index, **links):
     return record
 
 
-def validate_answer(answer, checks):
+# Bookkeeping a receipt keeps beside its results, never a figure's reading.
+_LEDGER = frozenset(("plan", "index", "ticks", "multiplicity", "version", "run_id", "evaluations", "model_calls",
+                     "omitted_rows", "covered_points"))
+_DECIMAL, _RATIO = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"), re.compile(r"-?\d+/[1-9]\d*")
+# A number as a derivation writes it, with or without thousands separators.
+_WRITTEN = re.compile(r"[−-]?(?:\d{1,3}(?:[,\u2009\u202f]\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def _numbers(node):
+    """Every number a check's result gives, its exact decimal and fraction strings included."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key not in _LEDGER:
+                yield from _numbers(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _numbers(value)
+    elif isinstance(node, (int, float)) and not isinstance(node, bool):
+        yield float(node)
+    elif isinstance(node, str) and len(node) <= 64 and (_DECIMAL.fullmatch(node) or _RATIO.fullmatch(node)):
+        try:
+            value = float(Fraction(node))
+        except OverflowError:
+            return
+        if isfinite(value):
+            yield value
+
+
+def _read(visual, checks, derivations):
+    """A derived figure reads the results of the checks it names, or derivations over them."""
+    cited = visual.checks
+    if visual.basis != "derived":
+        raise ValueError(f'Figure "{visual.title}" is {visual.basis}. Only a derived figure lists checks')
+    if len(set(cited)) != len(cited) or any(not 0 <= i < len(checks) or not checks[i]["response"]["ok"]
+                                            for i in cited):
+        raise ValueError(f'Figure "{visual.title}": list distinct successful zero-based checks of this turn')
+    numbers = []
+    for i in cited:
+        response = checks[i]["response"]
+        numbers += [*_numbers(response["result"]), *_numbers(ranges(response))]
+    for derivation in derivations:
+        if set(derivation.checks) & set(cited):
+            numbers += [float(n.replace("−", "-").translate({ord(","): None, 0x2009: None, 0x202F: None}))
+                        for n in _WRITTEN.findall(derivation.result)]
+    if missing := visual.unread(numbers):
+        shown = "; ".join(f"{visual.items[i].label} {v:g}" for i, v in missing[:3])
+        raise ValueError(f'Figure "{visual.title}" shows values checks {cited} do not give: {shown}. Read each '
+                         "from their results, rounded no further than shown, or a derivation over them")
+
+
+def validate_answer(answer, checks, *, new=False):
+    """A new answer ties every derived figure to its checks. Earlier ones are checked where they name them."""
     answer.proposal.check()
     validate_files(answer.files)
     for derivation in answer.derivations or []:
@@ -746,6 +807,10 @@ def validate_answer(answer, checks):
     for element in answer.elements:
         if isinstance(element, Visual):
             element.check()
+            if element.checks:
+                _read(element, checks, answer.derivations or [])
+            elif new and element.basis == "derived":
+                raise ValueError(f'Figure "{element.title}" is derived. List the checks it reads in checks')
         if isinstance(element, Drawing):
             element.check()
         if isinstance(element, Map):
@@ -1351,7 +1416,7 @@ class Inquiry:
                 source = next(_plot_sources(turn["checks"]), None)
                 if source:
                     reply.answer.elements.insert(0, Plot.model_validate(source))
-            turn["answer"] = validate_answer(reply.answer, turn["checks"])
+            turn["answer"] = validate_answer(reply.answer, turn["checks"], new=True)
             if turn["checks"]:
                 execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))
             complete_visual(turn["answer"])

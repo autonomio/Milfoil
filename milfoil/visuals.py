@@ -1,5 +1,7 @@
 """Portable, inert figure descriptions shared by the canvas and research agents."""
 
+from bisect import bisect_left
+from decimal import Decimal
 from math import isfinite
 import re
 from typing import Literal
@@ -110,6 +112,20 @@ LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treema
 NUMBER = re.compile(r"[−-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
+# A figure's own choices and flags are not readings: a histogram's bin edges,
+# a scorecard's held-back flag and a cycle's loop polarity.
+CHOSEN = dict(histogram=(0, 1), scorecard=(2,), cycle=(0,))
+PERCENT = {"%", "pp"}
+
+
+def _half(value):
+    """Half a unit in the last digit a number shows, from its shortest form."""
+    shown = Decimal(repr(float(value))).normalize()
+    digits = shown.as_tuple()
+    exponent = digits.exponent if len(digits.digits) <= 12 else shown.adjusted() - 11
+    return 5 * 10.0 ** (exponent - 1)
+
+
 def ascending(labels):
     """Whether labels are all numbers, each above the one before."""
     if not all(NUMBER.fullmatch(s.strip()) for s in labels):
@@ -168,6 +184,31 @@ class Visual(Record):
     labels: list[str]
     items: list[Item]
     parameters: list[float]
+    # A derived figure names the checks of its turn whose results it reads.
+    checks: list[int] = []
+
+    def readings(self):
+        """Each value the figure reads from results, as (item, value): not its own choices or flags."""
+        chosen = CHOSEN.get(self.form, ())
+        return [(i, v) for i, item in enumerate(self.items) for j, v in enumerate(item.values) if j not in chosen]
+
+    def unread(self, numbers):
+        """The readings that no number gives at the precision the figure shows them.
+
+        A value shows its digits: 0.12 is any number from 0.115 to 0.125, and 300
+        anything from 250 to 350. A zero is read at the finest step the figure
+        shows elsewhere. On a percentage scale a value may also read a fraction."""
+        pool, readings = sorted(n for n in numbers if isfinite(n)), self.readings()
+        units = {self.unit.strip(), *(label.rsplit("·", 1)[1].strip() for label in (self.x_label, self.y_label)
+                                       if "·" in label)}
+        finest = min((_half(v) for _, v in readings if v), default=5e-13)
+
+        def given(v, half):
+            at = bisect_left(pool, v - half * (1 + 1e-9))
+            return at < len(pool) and pool[at] <= v + half * (1 + 1e-9)
+
+        return [(i, v) for i, v in readings if not any(
+            given(v / scale, (_half(v) if v else finest) / scale) for scale in ((1, 100) if units & PERCENT else (1,)))]
 
     def check(self):
         form, items = self.form, self.items
