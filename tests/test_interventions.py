@@ -15,7 +15,7 @@ def sweep(example):
 
 class InterventionTests(unittest.TestCase):
     def test_complete_replayable_contrasts(self):
-        self.assertEqual(len(MODELS), 57)
+        self.assertEqual(len(MODELS), 64)
         for name in MODELS:
             with self.subTest(model=name):
                 spec = model(name).SPEC
@@ -61,7 +61,7 @@ class InterventionTests(unittest.TestCase):
         self.assertEqual(intervention(19), original)
 
     def test_resolution_and_native_limits(self):
-        for invalid in (0, 58, True, 2.0, "002", "unknown"):
+        for invalid in (0, 65, True, 2.0, "002", "unknown"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 intervention(invalid)
         heat = intervention("heat")

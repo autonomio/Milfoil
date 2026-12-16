@@ -4,7 +4,7 @@ A manifest describes a question, what can change, competing assumptions, and the
 
 ## Run and replay
 
-Start with any of the [57 families](phenomena.md). The description shows the proposed contrast, roles, units and domain. The template supplies explicit inputs for a standalone experiment.
+Start with any of the [64 families](phenomena.md). The description shows the proposed contrast, roles, units and domain. The template supplies explicit inputs for a standalone experiment.
 
 ```sh
 milfoil experiment 19 --describe

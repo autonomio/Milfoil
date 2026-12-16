@@ -242,6 +242,39 @@ _CONTRASTS = {
         "Hold opportunity and urge frequency fixed. Compare action and unacted urges.",
         uncertain=("state", "if_absent"),
         displays=("action", "with_state", "without_state", "state_only")),
+    "causation": _Contrast(
+        "Treat both kinds alike", "simulation", "treated_a", (0.2,),
+        "Give the treatment to the same share of both kinds and compare the difference found with the effect.",
+        uncertain=("share_a",),
+        displays=("association", "effect")),
+    "scaling": _Contrast(
+        "Growth in proportion", "simulation", "exponent", (1, 1.15),
+        "Keep both sizes and compare an amount that lags behind size with one in proportion and one that outruns it.",
+        uncertain=("amount",),
+        displays=("new_amount", "per_unit")),
+    "work": _Contrast(
+        "Hotter source", "control", "hot_K", (400, 900),
+        "Take the same heat from a cooler and a hotter source and compare the work it can do.",
+        uncertain=("share",),
+        displays=("work_J", "limit", "at_full_power")),
+    "pooling": _Contrast(
+        "Risks with something in common", "simulation", "correlation", (0.05, 0.25),
+        "Pool as many risks when they share a cause and compare the spread that is left.",
+        uncertain=("spread",),
+        displays=("average_spread", "floor", "worth_of")),
+    "delegation": _Contrast(
+        "Smaller bonus", "simulation", "bonus", (25, 20),
+        "Lower the bonus to and then below the least one that makes effort pay. Compare effort and what the owner keeps.",
+        uncertain=("cost", "success_idle"),
+        displays=("tries", "owner")),
+    "complementarity": _Contrast(
+        "From substitutes to complements", "simulation", "substitution", (1, -2),
+        "Keep both amounts and compare ingredients that replace each other with ones that need each other.",
+        uncertain=("weight_a",)),
+    "landscape": _Contrast(
+        "Rougher and smoother", "simulation", "slope", (0, 3),
+        "Keep the number of traits and change how much single traits count against their combinations. Compare the peaks.",
+        displays=("peaks", "favored_peak")),
 }
 
 

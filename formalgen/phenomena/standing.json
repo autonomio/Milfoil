@@ -749,5 +749,98 @@
    "Beats solo driving that falls point for point with commuting, on 25 U.S. states held back: 1.07 against 2.38 points off.",
    "Worse than counting everyone who said they would, on 26 samples of people held back: 18.4 against 11.5 points off. A close call, 36 % of other halves would have said otherwise."
   ]
+ },
+ "causation": {
+  "grade": "unclear",
+  "basis": "theorem",
+  "own_test": true,
+  "invariants": {
+   "hold": 5,
+   "stated": 5
+  },
+  "lines": [
+   "Proved, where its assumptions hold. Passes its own test, 5 of 5 invariants hold.",
+   "Not clearly better than the difference as found, on 9 trials held back: 23.9 against 21.1 % of the usual outcome off the effect."
+  ]
+ },
+ "scaling": {
+  "grade": "mixed",
+  "basis": "model",
+  "own_test": true,
+  "invariants": {
+   "hold": 4,
+   "stated": 4
+  },
+  "lines": [
+   "Model. Passes its own test, 4 of 4 invariants hold.",
+   "Beats metabolism in proportion to mass, on 15 families of mammals held back: 0.249 against 0.563 doublings off.",
+   "Not clearly better than output in proportion to people, on 8 countries held back: 13.6 against 19.8 % off the output of the larger cities."
+  ]
+ },
+ "work": {
+  "grade": "mixed",
+  "basis": "law",
+  "own_test": true,
+  "invariants": {
+   "hold": 5,
+   "stated": 5
+  },
+  "lines": [
+   "Law of nature. Passes its own test, 5 of 5 invariants hold.",
+   "Beats the same heat per unit of work at any temperature, on 67 makers of heat pumps held back: 6.91 against 35.5 % off the heat delivered.",
+   "Not clearly better than the same efficiency in every plant, on 5 power plants held back: 5.48 against 4.08 points of efficiency off."
+  ]
+ },
+ "pooling": {
+  "grade": "unclear",
+  "basis": "theorem",
+  "own_test": true,
+  "invariants": {
+   "hold": 4,
+   "stated": 4
+  },
+  "lines": [
+   "Proved, where its assumptions hold. Passes its own test, 4 of 4 invariants hold.",
+   "Not clearly better than regions with nothing in common, on 10 countries held back: 26.5 against 49.5 % off the spread of the average. A close call, 51 % of other halves would have said otherwise."
+  ]
+ },
+ "delegation": {
+  "grade": "untested",
+  "basis": "model",
+  "own_test": true,
+  "invariants": {
+   "hold": 5,
+   "stated": 5
+  },
+  "lines": [
+   "Model. Passes its own test, 5 of 5 invariants hold.",
+   "Only 14 papers so far, too few to judge."
+  ]
+ },
+ "complementarity": {
+  "grade": "falls short",
+  "basis": "model",
+  "own_test": true,
+  "invariants": {
+   "hold": 4,
+   "stated": 4
+  },
+  "lines": [
+   "Model. Passes its own test, 4 of 4 invariants hold.",
+   "Worse than gains that simply add up, on 14 grasslands held back: 30.5 against 26.7 % off the growth with both. A close call, 53 % of other halves would have said otherwise."
+  ]
+ },
+ "landscape": {
+  "grade": "unclear",
+  "basis": "model",
+  "own_test": true,
+  "invariants": {
+   "hold": 5,
+   "stated": 5
+  },
+  "lines": [
+   "Model. Passes its own test, 5 of 5 invariants hold.",
+   "Not clearly better than a single peak everywhere, on 12 papers held back: 0.661 against 0.969 doublings off the number of peaks."
+  ]
  }
 }

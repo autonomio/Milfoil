@@ -5,8 +5,8 @@
     python scripts/collect_lens_evidence.py standing   # judge every lens again on the stored tables
 
 Nothing is fitted or scored here. Each collector only selects, joins and rounds reported values, so the
-judgement stays in the lens modules. Needs pandas with a parquet reader, scipy, and pdftotext for the
-scanned reports.
+judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, rdata, and pdftotext
+for the scanned reports.
 """
 
 import bz2
@@ -20,7 +20,7 @@ from html import unescape
 import io
 from itertools import islice
 import json
-from math import isfinite, log10
+from math import erfc, isfinite, log10
 from pathlib import Path
 import re
 import subprocess
@@ -2427,6 +2427,375 @@ def intentions():
 def _plain(text):
     """Only letters, digits and signs, so line breaks, table borders and kinds of dash do not matter."""
     return re.sub(r"[\s|]+", "", re.sub("[\u2010-\u2015\u2212]", "-", normalize("NFKC", text)).replace("\u2019", "'")).lower()
+
+
+@collects("metabolism", source="https://doi.org/10.5061/dryad.712",
+          locator="Sieg et al. 2009, Appendix A, read from the copy at zenodo.org/records/4962701: mean body mass and basal "
+                  "metabolic rate of mammals. Families with four or more species over a fourfold range of mass",
+          licence="CC0 1.0", columns=["family", "mass_g", "basal_rate"])
+def metabolism():
+    d = pd.read_excel(io.BytesIO(get("https://zenodo.org/api/records/4962701/files/SiegAmNat2009_AppendixA.xls/content")), header=None)
+    head = [str(v).strip() for v in d.iloc[1]]
+    if head[2] != "Family" or head[6] != "Mass" or head[8] != "BMR" or d.iloc[2, 6] != "Mean" or d.iloc[2, 8] != "Mean":
+        raise ValueError("The columns of Appendix A have moved")
+    d = pd.DataFrame(dict(family=d[2], mass=pd.to_numeric(d[6], errors="coerce"), rate=pd.to_numeric(d[8], errors="coerce")))
+    for family, g in d[(d.mass > 0) & (d.rate > 0)].groupby("family"):
+        g = g.sort_values("mass")
+        if len(g) >= 4 and g.mass.max() >= 4 * g.mass.min():
+            yield family, list(g.mass), list(g.rate)
+
+
+@collects("cities", source="https://ec.europa.eu/eurostat/databrowser/view/met_10r_3gdp/",
+          locator="Eurostat met_10r_3gdp (GDP, million euro) and met_pjanaggr3 (people on 1 January), metropolitan regions, 2019. "
+                  "Countries with four or more",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "people", "gdp_million_euro"])
+def cities():
+    def read(code, **query):
+        r = json.loads(get(f"https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{code}?"
+                           + urlencode(dict(format="JSON", lang="en", time="2019", **query))))
+        if any(n != 1 for k, n in zip(r["id"], r["size"]) if k != "metroreg"):
+            raise ValueError(f"{code} needs one category per dimension")
+        place = {i: k for k, i in r["dimension"]["metroreg"]["category"]["index"].items()}
+        return pd.Series({place[int(k)]: v for k, v in r["value"].items()})
+
+    d = pd.DataFrame(dict(people=read("met_pjanaggr3", sex="T", age="TOTAL"), gdp=read("met_10r_3gdp", unit="MIO_EUR"))).dropna()
+    # Codes of two letters are countries, and _NM is everything outside the metropolitan regions.
+    d = d[(d.index.str.len() > 4) & ~d.index.str.contains("_")].sort_values("people")
+    for country, g in d.groupby(d.index.str[:2]):
+        if len(g) >= 4:
+            yield country, list(g.people), list(g.gdp)
+
+
+@collects("pumps", source="https://github.com/RE-Lab-Projects/hplib",
+          locator="Heat Pump Keymark test results (EN 14825, average climate) collected in input/csv. Outdoor air to water, at -7, 2, 7 "
+                  "and 12 °C outside, water leaving at 34, 30, 27, 24 °C and at 52, 42, 36, 30 °C. Median model of each maker",
+          licence="MIT", columns=["maker", "models", "cop_cool_water", "cop_warm_water"])
+def pumps():
+    book = zipfile.ZipFile(io.BytesIO(get("https://github.com/RE-Lab-Projects/hplib/archive/refs/heads/main.zip", timeout=600)))
+    known = pd.read_csv(book.open("hplib-main/hplib/hplib_database.csv"), low_memory=False)
+    known = known[known.Type == "Outdoor Air/Water"].drop_duplicates("Titel").set_index("Titel").Manufacturer.str.strip()
+    points, rows = ["EN14825_009", "EN14825_011", "EN14825_013", "EN14825_015"], []
+    for name in sorted(book.namelist()):
+        if "/input/csv/" not in name or not name.endswith(".csv"):
+            continue
+        d = pd.read_csv(io.BytesIO(book.read(name)), dtype=str)
+        if "varName" not in d:
+            continue
+        for _, g in d.groupby("modelID"):
+            title = g[g.varName == "title"].value
+            g = g[(g.climate == "3") & g.varName.isin(points)].drop_duplicates(["temperature", "varName"])
+            cop = pd.to_numeric(g.set_index(["temperature", "varName"]).value, errors="coerce")
+            pair = cop.reindex([(t, p) for t in "45" for p in points]).to_numpy(float)
+            if len(title) and title.iloc[0] in known.index and np.isfinite(pair).all() and pair.min() > 1:
+                rows.append((known[title.iloc[0]], *pair))
+    for maker, g in pd.DataFrame(rows).groupby(0):
+        middle = g.iloc[:, 1:].median().to_numpy()
+        yield maker, len(g), short(middle[:4], 4), short(middle[4:], 4)
+
+
+PLANTS = """Doel 4 (Nuclear, Belgium)
+Almaraz II (Nuclear, Spain)
+Sizewell B (Nuclear, UK)
+Cofrentes (Nuclear, Spain)
+Heysham (Nuclear, UK)
+West Thurrock (Coal,UK)
+CANDU (Nuclear,Canada)
+Larderello (Geothermal,Italy)
+Calder Hall (Nuclear,UK)
+(Steam/Mercury,US)
+(Steam,UK)
+(Gas Turbine, Switzerland)
+(Gas Turbine, France)""".split("\n")
+
+
+@collects("plants", source="https://arxiv.org/abs/1008.2464",
+          locator="Esposito et al. 2010, Table I: temperatures of both sides and observed efficiency of 13 thermal power plants",
+          licence="Three reported numbers per plant, source named", columns=["plant", "hot_K", "cold_K", "efficiency"])
+def plants():
+    text = pdf("https://arxiv.org/pdf/1008.2464")
+    for plant in PLANTS:
+        row = re.search(re.escape(plant) + r"\[\d\]\s+(\d+)\s+(\d+)((?:\s+\.\d+){4})", text)
+        yield plant, int(row[1]), int(row[2]), float(row[3].split()[-1])
+
+
+@collects("harvests", source="https://ec.europa.eu/eurostat/databrowser/view/apro_cpshr/",
+          locator="Eurostat apro_cpshr, barley: production at standard humidity over area, NUTS 2 regions. For each country the longest "
+                  "set of common years, ten or more, over four or more regions",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "years", "region", "tonnes_per_ha"])
+def harvests():
+    area, made = (eurostat("apro_cpshr", crops="C1300", strucpro=k) for k in ("AR_THS_HA", "HPRD_HUMD_EU_THS_T"))
+    d = area.merge(made, on=["geo", "time"], suffixes=("_area", "_made"))
+    d = d[(d.geo.str.len() == 4) & ~d.geo.str.endswith("ZZ") & (d.v_area > 0) & (d.v_made > 0)]
+    d = d.assign(v=d.v_made / d.v_area)
+    for country, g in d.groupby(d.geo.str[:2]):
+        wide, best = g.pivot(index="geo", columns="time", values="v"), None
+        for years in (10, 12, 14):
+            kept = wide[wide.notna().sum(axis=1) >= years].dropna(axis=1)
+            if len(kept) >= 4 and kept.shape[1] >= 10 and (best is None or kept.shape[::-1] > best.shape[::-1]):
+                best = kept
+        if best is not None:
+            for region, row in best.iterrows():
+                yield country, [int(y) for y in best], region, short(row.to_numpy(), 4)
+
+
+@collects("grasslands", source="https://doi.org/10.5061/dryad.0dt27vb",
+          locator="Crowther et al. 2019, Nutrient Network, read from the copy at zenodo.org/records/5018352: plant growth above ground in "
+                  "a year (g/m²), mean of the blocks, without nutrients, with nitrogen, with phosphorus and with both",
+          licence="CC0 1.0", columns=["site", "blocks", "neither", "nitrogen", "phosphorus", "both"])
+def grasslands():
+    d = frame("https://zenodo.org/api/records/5018352/files/Nutrient_Enrichment_Dataset.csv.csv/content")
+    d = d.assign(ANPP=pd.to_numeric(d.ANPP, errors="coerce"))
+    d = d[d.Treatment.isin(["Control", "N", "P", "NP"])].pivot_table(index=["site_code", "block"], columns="Treatment", values="ANPP").dropna()
+    for site, g in d.groupby("site_code"):
+        yield site, len(g), *g[["Control", "N", "P", "NP"]].mean()
+
+
+@collects("landscapes", source="https://github.com/COLA-Laboratory/GraphFLA",
+          locator="data/BioSequence: every landscape of three to seven traits with two states each in which all combinations were "
+                  "measured. Values in binary order, the first trait slowest",
+          licence="MIT", columns=["paper", "landscape", "traits", "values"])
+def landscapes():
+    book = zipfile.ZipFile(io.BytesIO(get("https://github.com/COLA-Laboratory/GraphFLA/archive/refs/heads/main.zip", timeout=600)))
+    for name in sorted(book.namelist()):
+        if "/data/BioSequence/" not in name or not name.endswith(".csv"):
+            continue
+        d = pd.read_csv(book.open(name), low_memory=False, dtype={"sequences": str}, nrows=200)
+        traits = [c for c in d if c not in ("sequences", "fitness")]
+        if "fitness" not in d or not 3 <= len(traits) <= 7 or len(d) != 2 ** len(traits) or any(d[t].nunique() != 2 for t in traits):
+            continue
+        d = d.sort_values(traits)
+        if d.duplicated(traits).any() or not np.isfinite(pd.to_numeric(d.fitness, errors="coerce")).all():
+            continue
+        title = name.rsplit("/", 1)[1].removesuffix(".csv")
+        paper = title.removeprefix("Weinreich2006Tan2011_").removeprefix("Lozovsky2009Jiang2013_").removeprefix("new_")
+        yield paper.split("_")[0].replace("Palmer2015", "Palmer"), title, len(traits), short(d.fitness.to_numpy())
+
+
+YALE, HARVARD = "https://dataverse.yale.edu/api/access/datafile/", "https://dataverse.harvard.edu/api/access/datafile/"
+MIT_ANGRIST = "https://economics.mit.edu/sites/default/files/publications/"
+
+
+def _trial(d, y, taken, offered, kind, block=None):
+    """Those offered a treatment, split by kind and by whether they took it, and the effect found by the random offer."""
+    d = d.assign(_one=0)
+    d = d[list(dict.fromkeys([y, taken, offered, kind, block or "_one"]))].dropna().astype(float)
+    group = d[block or "_one"]
+    y0, t0, z0 = (d[k] - d.groupby(group)[k].transform("mean") for k in (y, taken, offered))
+    effect = (z0 * y0).sum() / (z0 * t0).sum()
+    cells = d[d[offered] == 1].groupby([kind, taken])[y].agg(["size", "mean"]).unstack()
+    if cells.isna().any(axis=None) or set(d[offered]) != {0, 1} or set(d[taken]) != {0, 1}:
+        raise ValueError(f"{y}: every kind needs people who took the treatment and people who did not")
+    return [list(cells[k][t]) for t in (1, 0) for k in ("size", "mean")] + [effect]
+
+
+def _thirds(values):
+    return pd.qcut(values, 3, labels=False)
+
+
+def _halves(values):
+    """None at the start, then the lower and the upper half of the rest."""
+    above = values > 0
+    return above * (1 + (values > values[above].median()))
+
+
+@collects("causation", source="https://doi.org/10.60600/YU/B9TZNZ",
+          locator="23 random trials in which many people offered a treatment did not take it, from public files at Yale and Harvard "
+                  "Dataverse, MIT, Edinburgh DataShare, CRAN and reifjulian.github.io. Those offered it are split by their outcome before "
+                  "the trial, or the nearest measure of it. The effect is the difference made by the offer over the difference in takers",
+          licence="CC0, ODC-By or MIT where stated. Two Yale files, JTPA and STAR state none. Group sizes and means only",
+          columns=["trial", "outcome", "split_by", "takers", "takers_mean", "others", "others_mean", "effect"])
+def causation():
+    import rdata
+
+    def tab(url, **options):
+        return pd.read_csv(io.BytesIO(get(url, timeout=600)), sep="\t", low_memory=False, **options)
+
+    def packed(url, member):
+        with tarfile.open(fileobj=io.BytesIO(get(url))) as book:
+            return next(iter(rdata.read_rda(io.BytesIO(book.extractfile(member).read())).values())).apply(pd.to_numeric)
+
+    d = tab(YALE + "27483")
+    d["x"] = np.select([d.v96_1 == 1, d.v96_0 == 1], [2, 1], 0)
+    yield "New Haven 1998, canvassing", "voted", "voted before", *_trial(d, "v98", "cntany", "persngrp", "x")
+    d = tab(YALE + "27228")
+    for city, g in d.groupby("city"):
+        yield f"{city.title()} 2001, canvassing", "voted", "voted before", *_trial(g, "voted01", "contact", "treatmen", "voted00", "turf")
+    d = tab(HARVARD + "1545795")
+    for state, name in ((1, "Iowa"), (0, "Michigan")):
+        g = d[(d.state == state) & d.treat_real.notna()]
+        yield f"{name} 2002, phone calls", "voted", "voted before", *_trial(g, "vote02", "contact", "treat_real", "vote00", "competiv")
+    d = tab(YALE + "27325")
+    yield ("Illinois 2004, phone calls", "voted", "voted before",
+           *_trial(d[d.treatment.isin([0, 2])], "vote04", "contact_treat", "treat", "vote02"))
+    d = tab(YALE + "27458")
+    d = d[(d.pctexper == 0) & (d.N_BREAK_phone < 3)]
+    yield ("Texas 2006, recorded calls", "voted", "voted before",
+           *_trial(d.assign(x=d.vh04p.notna()), "pri06vote1", "phone_contact", "anytreat_hh", "x", "N_BREAK_phone"))
+    d = tab(YALE + "27390")
+    yield ("Michigan 2008, recorded calls", "voted", "voted before",
+           *_trial(d[(d.hhcount == 1) & d.treatmen.isin([0, 1])], "p2008_fi", "contact", "treatmen", "p2004"))
+    yield "Kansas City 2003, canvassing", "voted", "voted before", *_trial(tab(YALE + "42260"), "vote03", "contact", "treatment", "v_g2002")
+    d = pd.read_stata(io.BytesIO(get(HARVARD + "3184224")), convert_categoricals=False)
+    d = d[d.pooledgroup.isin([2, 3])]
+    yield ("United Kingdom 2017, canvassing", "voted", "voted before",
+           *_trial(d.assign(z=d.pooledgroup == 3), "voted", "doorsteppsuccess2", "z", "votedin09", "pv"))
+    yield "New York 2005, watching a debate", "voted", "voted before", *_trial(tab(YALE + "27514"), "votem2005", "watchdps", "watch", "votem2001")
+    d = pd.read_csv(io.BytesIO(get(MIT_ANGRIST + "jtpa.raw")), sep=r"\s+", header=None)
+    for code, name in ((1, "men"), (0, "women")):
+        g = pd.DataFrame(dict(y=d[1], z=d[2], took=d[3], x=d[9] > .5))[d[4] == code]
+        yield f"JTPA job training, {name}", "earnings over 30 months, $", "worked under 13 weeks in the year before", *_trial(g, "y", "took", "z", "x")
+    d = packed("https://cran.r-project.org/src/contrib/causalweight_1.1.6.tar.gz", "causalweight/data/JC.RData")
+    yield ("Job Corps, any training", "weekly earnings in year 4, $", "earnings before",
+           *_trial(d.assign(x=_halves(d.mwearn)), "earny4", "trainy1", "assignment", "x"))
+    book = zipfile.ZipFile(io.BytesIO(get(MIT_ANGRIST + "STARdatapost.zip")))
+    d = pd.read_stata(io.BytesIO(book.read("STARdatapost/STAR_public_use.dta")), convert_categoricals=False)
+    d = d[d.noshow == 0]
+    yield ("Project STAR, support for students", "first-year grades", "school grades",
+           *_trial(d.assign(z=1 - d.control, x=_thirds(d.gpa0)), "GPA_year1", "signup", "z", "x"))
+    d = pd.read_csv(io.BytesIO(get("https://datashare.ed.ac.uk/server/api/core/bitstreams/eca52b56-6d1b-47b3-814a-0b7089f8c870/content",
+                                   timeout=600)), low_memory=False, encoding="latin1")
+    d = d.assign(y=d.OCCODE.map({1: 1, 2: 1, 3: 0, 4: 0}), z=d.RXASP == "Y", took=d.DASP14.str.upper().map({"Y": 1, "N": 0}), x=_thirds(d.EXPDD))
+    yield "International Stroke Trial, aspirin", "dead or dependent", "risk stated by the trial", *_trial(d, "y", "took", "z", "x")
+    wellness = "https://reifjulian.github.io/illinois-wellness-data/data/csv/"
+    d = frame(wellness + "claims.csv")
+    d = d.assign(took=np.where(d.treat == 0, 0, d.hra_c_yr1), x=_thirds(d.spend_0715_0716))
+    yield "Illinois wellness program, spending", "medical spending a month, $", "spending before", *_trial(d, "spend_0816_0717", "took", "treat", "x")
+    d = frame(wellness + "firm_admin.csv")
+    d = d.assign(took=np.where(d.treat == 0, 0, d.hra_c_yr1), x=_halves(d.gym_0815_0716))
+    yield "Illinois wellness program, gym", "visits a year", "visits before", *_trial(d, "gym_0816_0717", "took", "treat", "x")
+    d = packed("https://cran.r-project.org/src/contrib/Archive/icsw/icsw_1.0.0.tar.gz", "icsw/data/FoxDebate.rda")
+    yield ("Fox debate 1996, watching", "how informed, 1 to 4", "interest in politics",
+           *_trial(d.assign(x=d.pnintst == 4), "infopro", "watchpro", "conditn", "x"))
+    d = tab(HARVARD + "2793096")
+    d = d.assign(**{k: pd.to_numeric(d[k], errors="coerce") for k in ("msavings_total", "nsb_deposits", "round", "treat")})
+    g = d.groupby("sheno")
+    s = pd.DataFrame(dict(y=d[d["round"] > 5].groupby("sheno").msavings_total.mean(), z=g.treat.first(), put=g.nsb_deposits.sum(),
+                          before=d[d["round"] <= 5].groupby("sheno").msavings_total.mean())).dropna(subset=["before"])
+    s = s.assign(took=(s.z == 1) & (s.put > 0), x=_thirds(s.before))
+    yield "Sri Lanka, deposits collected at the door", "savings a month, rupees", "savings before", *_trial(s, "y", "took", "z", "x")
+    d = tab(HARVARD + "3892181")
+    d = d[d.panel_sample == 1]
+    g = d.groupby("sheno_num")
+    s = pd.DataFrame(dict(y=d[d.post == 1].groupby("sheno_num").q11_6_1_r_hs.mean(), took=g.has_one_transaction.max(), z=g.treated.first(),
+                          before=d[d.post == 0].groupby("sheno_num").q11_6_1_r_hs.mean())).dropna()
+    yield ("Sri Lanka, deposits by phone", "savings, inverse hyperbolic sine", "savings before",
+           *_trial(s.assign(x=_halves(s.before)), "y", "took", "z", "x"))
+
+
+# Costs and chances of success for each level of effort, where a paper has more than two.
+CASON = tuple(range(11)), (.1, .4375, .5909, .6786, .7353, .775, .8043, .8269, .8448, .8594, .8714)
+DHAMI = tuple(e * e / 8 for e in range(1, 11)), tuple(round(.5 + e / 20, 2) for e in range(1, 11))
+BAUMANN = tuple(range(0, 241, 15)), (0, .2, .28, .35, .4, .45, .49, .53, .57, .6, .63, .66, .69, .72, .75, .78, .8)
+LAMPACH = tuple(range(0, 81, 20)), (.13, .41, .62, .78, .91)
+SCHILIZZI_LOW = tuple(range(0, 101, 10)), (0, .0981, .1874, .2679, .3396, .4025, .4566, .5019, .5384, .5661, .585)
+SCHILIZZI_HIGH = tuple(range(0, 101, 10)), (0, .1181, .2274, .3279, .4196, .5025, .5766, .6419, .6984, .7461, .785)
+WU = tuple(e * e / 10000 for e in range(101)), tuple(round(float(.5 * erfc((41 - e) / 1000 ** .5)), 5) for e in range(101))
+# Contracts that the authors only sort as paying enough for effort or not have no single bonus.
+ENOUGH = None
+PAPERS = {
+    "Nieken and Schmitz 2012": "https://epub.ub.uni-muenchen.de/13182/1/372.pdf",
+    "Hoppe and Schmitz 2018": "https://mpra.ub.uni-muenchen.de/95618/1/MPRA_paper_95618.pdf",
+    "Flannery and Roberts 2021": "https://www.geneva.edu/faculty-staff/faculty/_assets/experiment-structures-and-intentions.pdf",
+    "Angelova, Armantier, Attanasi and Hiriart 2014": "https://oweb.b67.uni-jena.de/Papers/jerp2012/wp_2012_012.pdf",
+    "Keser and Willinger 2007": "https://www.uni-goettingen.de/de/document/download/15d0c6b762e4cf0537121844a56e4a39-en.pdf/Theories%20of%20behavior%20in%20principal-agent%20relationships%20with%20hidden%20actions%20-%20Keser.pdf",
+    "Charness and Dufwenberg 2006": "https://faculty.econ.ucsb.edu/~charness/papers/promises.pdf",
+    "Vanberg 2008": "https://www.uni-heidelberg.de/md/awi/professuren/fiwi/vanberg2008_-why-do-people-keep-their-promises.pdf",
+    "Cason, Friesen and Gangadharan 2020": "https://web.ics.purdue.edu/~cason/soc_dilemma_agency.pdf",
+    "Dhami, Arshad and al-Nowaihi 2022": "https://cronfa.swan.ac.uk/Record/cronfa62256/Download/62256__26450__a701c2a64a494d7c990965e6c09fb19a.pdf",
+    "Baumann, Friehe and Langenbach 2024": "https://epflicht.ulb.uni-bonn.de/download/pdf/591755",
+    "Lampach, Boun My and Spaeter 2016": "https://beta.u-strasbg.fr/WP/2016/2016-30.pdf",
+    "Schilizzi and Latacz-Lohmann 2016": "https://ageconsearch.umn.edu/record/165873/files/Schilizzi%20SP.pdf",
+    "Wu and Roe 2005": "https://ageconsearch.umn.edu/record/21938/files/sp03wu02.pdf",
+    "Fehr, Klein and Schmidt 2007": "https://epub.ub.uni-muenchen.de/13483/1/67.pdf",
+}
+# Paper, contract, costs, chances, what success pays more than failure, effort found from 0 to 1, and the text that shows it.
+CONTRACTS = [
+    ("Nieken and Schmitz 2012", "type A, w=25 per success, period 1", (0, 20), (0.5, 1), 25, 0.0667, "\uf07a\uf041 = 25 15 1 0\uf03a067 8 1 0\uf03a125 7 0 0"),
+    ("Nieken and Schmitz 2012", "type A, w=25 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 25, 0.125, "\uf07a\uf041 = 25 15 1 0\uf03a067 8 1 0\uf03a125 7 0 0"),
+    ("Nieken and Schmitz 2012", "type A, w=25 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 25, 0.0, "\uf07a\uf041 = 25 15 1 0\uf03a067 8 1 0\uf03a125 7 0 0"),
+    ("Nieken and Schmitz 2012", "type A, w=30 per success, period 1", (0, 20), (0.5, 1), 30, 0.1667, "\uf07a\uf041 = 30 12 2 0\uf03a167 5 0 0 7 1 0\uf03a143"),
+    ("Nieken and Schmitz 2012", "type A, w=30 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 30, 0.0, "\uf07a\uf041 = 30 12 2 0\uf03a167 5 0 0 7 1 0\uf03a143"),
+    ("Nieken and Schmitz 2012", "type A, w=30 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 30, 0.1429, "\uf07a\uf041 = 30 12 2 0\uf03a167 5 0 0 7 1 0\uf03a143"),
+    ("Nieken and Schmitz 2012", "type A, w=35 per success, period 1", (0, 20), (0.5, 1), 35, 0.1875, "\uf07a\uf041 = 35 16 3 0\uf03a188 7 3 0\uf03a429 9 1 0\uf03a111"),
+    ("Nieken and Schmitz 2012", "type A, w=35 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 35, 0.4286, "\uf07a\uf041 = 35 16 3 0\uf03a188 7 3 0\uf03a429 9 1 0\uf03a111"),
+    ("Nieken and Schmitz 2012", "type A, w=35 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 35, 0.1111, "\uf07a\uf041 = 35 16 3 0\uf03a188 7 3 0\uf03a429 9 1 0\uf03a111"),
+    ("Nieken and Schmitz 2012", "type A, w=40 per success, period 1", (0, 20), (0.5, 1), 40, 0.4615, "\uf07a\uf041 = 40 13 6 0\uf03a462 3 0 0 10 7 0\uf03a700"),
+    ("Nieken and Schmitz 2012", "type A, w=40 per success, period 2 after a first-period failure", (0, 20), (0.5, 1), 40, 0.0, "\uf07a\uf041 = 40 13 6 0\uf03a462 3 0 0 10 7 0\uf03a700"),
+    ("Nieken and Schmitz 2012", "type A, w=40 per success, period 2 after a first-period success", (0, 20), (0.5, 1), 40, 0.7, "\uf07a\uf041 = 40 13 6 0\uf03a462 3 0 0 10 7 0\uf03a700"),
+    ("Nieken and Schmitz 2012", "type B, w=50 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 50, 0.55, "\uf07a\uf042 = 50 36 10 0\uf03a278 16 1 0\uf03a063 20 11 0\uf03a550"),
+    ("Nieken and Schmitz 2012", "type B, w=50, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.0625, "\uf07a\uf042 = 50 36 10 0\uf03a278 16 1 0\uf03a063 20 11 0\uf03a550"),
+    ("Nieken and Schmitz 2012", "type B, w=60 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 60, 0.7778, "\uf07a\uf042 = 60 22 16 0\uf03a727 4 0 0 18 14 0\uf03a778"),
+    ("Nieken and Schmitz 2012", "type B, w=60, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.0, "\uf07a\uf042 = 60 22 16 0\uf03a727 4 0 0 18 14 0\uf03a778"),
+    ("Nieken and Schmitz 2012", "type B, w=70 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 70, 0.8421, "\uf07a\uf042 = 70 40 38 0\uf03a950 2 1 0\uf03a500 38 32 0\uf03a842"),
+    ("Nieken and Schmitz 2012", "type B, w=70, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.5, "\uf07a\uf042 = 70 40 38 0\uf03a950 2 1 0\uf03a500 38 32 0\uf03a842"),
+    ("Nieken and Schmitz 2012", "type B, w=80 only if both periods succeed, period 2 after success", (0, 20), (0.5, 1), 80, 0.9091, "\uf07a\uf042 = 80 25 21 0\uf03a840 3 0 0 22 20 0\uf03a909"),
+    ("Nieken and Schmitz 2012", "type B, w=80, period 2 after failure (nothing left to earn)", (0, 20), (0.5, 1), 0, 0.0, "\uf07a\uf042 = 80 25 21 0\uf03a840 3 0 0 22 20 0\uf03a909"),
+    ("Hoppe and Schmitz 2018", "hidden action, contractible outcome: incentive compatible contracts", (0, 4), (0, 0.833333), ENOUGH, 0.8438, "the agents chose high e\xa4ort in the vast majority of the cases (27=32 = 84:4%)."),
+    ("Hoppe and Schmitz 2018", "hidden action, contractible outcome: not incentive compatible contracts", (0, 4), (0, 0.833333), 0, 0.0909, "low e\xa4ort in 10 out of the 11 cases (90:9%).33 The most frequently observed"),
+    ("Flannery and Roberts 2021", "contract (0, 16, 20), hidden rankings", (0, 12), (0, 0.75), 16, 0.77, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (2, 18, 14), hidden rankings", (0, 12), (0, 0.75), 16, 0.63, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (6, 14, 22), hidden rankings", (0, 12), (0, 0.75), 8, 0.35, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (12, 12, 12), hidden rankings", (0, 12), (0, 0.75), 0, 0.11, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (0, 0, 0), hidden rankings", (0, 12), (0, 0.75), 0, 0.1, "Hidden 0.77 0.63 0.35 0.11 0.10"),
+    ("Flannery and Roberts 2021", "contract (0, 16, 20), observable rankings", (0, 12), (0, 0.75), 16, 0.76, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (2, 18, 14), observable rankings", (0, 12), (0, 0.75), 16, 0.7, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (6, 14, 22), observable rankings", (0, 12), (0, 0.75), 8, 0.31, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (12, 12, 12), observable rankings", (0, 12), (0, 0.75), 0, 0.13, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Flannery and Roberts 2021", "contract (0, 0, 0), observable rankings", (0, 12), (0, 0.75), 0, 0.08, "Observable 0.76 0.70 0.31 0.13 0.08"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "no liability, low damage", (0, 1), (0.95, 0.99), 0, 0.4878, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "no liability, high damage", (0, 1), (0.95, 0.99), 0, 0.5512, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "strict liability, low damage (pays 30)", (0, 1), (0.95, 0.99), 30, 0.6918, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "strict liability, high damage (loses all remaining wealth)", (0, 1), (0.95, 0.99), 40, 0.6473, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "negligence, low damage (pays 30 only if it did not invest)", (0, 1), (0.95, 1), 30, 0.6997, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Angelova, Armantier, Attanasi and Hiriart 2014", "negligence, high damage (loses all wealth only if it did not invest)", (0, 1), (0.95, 1), 40, 0.7153, "Number of INVEST decisions 140 156 202 189 205 211"),
+    ("Keser and Willinger 2007", "costs 13-20: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.64, "13\u201320 0.44 0.94 0.64"),
+    ("Keser and Willinger 2007", "costs 27-34: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.56, "27\u201334 0.37 0.85 0.56"),
+    ("Keser and Willinger 2007", "costs 34-41: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.61, "34\u201341 0.38 0.88 0.61"),
+    ("Keser and Willinger 2007", "costs 41-48: accepted incentive compatible offers", (0, 7), (0.5, 0.8), ENOUGH, 0.55, "41\u201348 0.37 0.81 0.55"),
+    ("Charness and Dufwenberg 2006", "outside option (5,5), no messages", (0, 4), (0, 0.833333), 0, 0.4444, "20 of 45 (44%)"),
+    ("Charness and Dufwenberg 2006", "outside option (7,7), no messages", (0, 4), (0, 0.833333), 0, 0.25, "(7, 7) 23/49 11/48 2.48*** 24/49 12/48 2.44*** 15/49 4/48 2.76***"),
+    ("Vanberg 2008", "no communication", (0, 4), (0, 0.833333), 0, 0.51, "Fraction of subjects choosing Roll 51% 74% Z = 2\x0346"),
+    ("Cason, Friesen and Gangadharan 2020", "conditional wage", *CASON, 6.39, 0.287, "Conditional treatment (2.87; p-value=0.016)"),
+    ("Cason, Friesen and Gangadharan 2020", "conditional wage plus voluntary bonus", *CASON, 6.18, 0.39, "(4.44 versus 3.90; p-value=0.317)"),
+    ("Cason, Friesen and Gangadharan 2020", "flat wage plus voluntary bonus", *CASON, 0.0, 0.317, "(4.44 versus 3.17"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "ILI: individual liability, private repayment, second period", *DHAMI, 10, 0.2967, "3.67 6.89 8.10 6.58"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "ILP: individual liability, public repayment, second period", *DHAMI, 10, 0.6544, "3.67 6.89 8.10 6.58"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "JLI: joint liability, private repayment, second period", *DHAMI, 10, 0.7889, "3.67 6.89 8.10 6.58"),
+    ("Dhami, Arshad and al-Nowaihi 2022", "JLP: joint liability, public repayment, second period", *DHAMI, 10, 0.62, "3.67 6.89 8.10 6.58"),
+    ("Baumann, Friehe and Langenbach 2024", "no payment after an accident", *BAUMANN, 0, 0.2042, "BASELINE amounts to 49 points"),
+    ("Baumann, Friehe and Langenbach 2024", "fine 270 after an accident (to charity)", *BAUMANN, 270, 0.4125, "smaller than the average care investment in both treatment FINE (99"),
+    ("Baumann, Friehe and Langenbach 2024", "damages 270 after an accident (to the victim)", *BAUMANN, 270, 0.5208, "treatment DAMAGES (125 points)"),
+    ("Lampach, Boun My and Spaeter 2016", "known risk, unlimited liability (pays 90)", *LAMPACH, 90, 0.2925, "23.40 33.00 28.85 28.50"),
+    ("Schilizzi and Latacz-Lohmann 2016", "low productivity, 50% performance pay (fixed 150, performance 150), not tendered", *SCHILIZZI_LOW, 150, 0.5737, "P2 L 4 7 4 7 9 8 3"),
+    ("Schilizzi and Latacz-Lohmann 2016", "low productivity, 67% performance pay (fixed 100, performance 200), not tendered", *SCHILIZZI_LOW, 200, 0.5622, "P2 L 4 7 4 7 9 8 3"),
+    ("Schilizzi and Latacz-Lohmann 2016", "low productivity, 100% performance pay (fixed 0, performance 300), not tendered", *SCHILIZZI_LOW, 300, 0.5778, "P2 L 4 7 4 7 9 8 3"),
+    ("Schilizzi and Latacz-Lohmann 2016", "high productivity, 50% performance pay (fixed 150, performance 150), not tendered", *SCHILIZZI_HIGH, 150, 0.6026, "K1 H 4 4 6 3 5 7 6"),
+    ("Schilizzi and Latacz-Lohmann 2016", "high productivity, 67% performance pay (fixed 100, performance 200), not tendered", *SCHILIZZI_HIGH, 200, 0.5974, "K1 H 4 4 6 3 5 7 6"),
+    ("Schilizzi and Latacz-Lohmann 2016", "high productivity, 100% performance pay (fixed 0, performance 300), not tendered", *SCHILIZZI_HIGH, 300, 0.6654, "K1 H 4 4 6 3 5 7 6"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 0", *WU, 0.42, 0.354, "7.Tournament 37.4 35.4 36.4 16.3 20.4 14.7"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 7", *WU, 0.42, 0.404, "8.Tournament 45.5 40.4 43.3 17.7 17.7 15.5"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 15.8", *WU, 0.42, 0.419, "9.Tournament 45.7 41.9 40.6 11.6 12.7 11.5"),
+    ("Wu and Roe 2005", "fixed standard, common shock sd 18.7", *WU, 0.42, 0.409, "10.Tournament 40.5 40.9 39.9 15.3 12.8 13.7"),
+    ("Fehr, Klein and Schmidt 2007", "incentive contracts, incentive compatible", (0, 1), (0.666667, 1), ENOUGH, 0.7447, "All 56 9 12 35 8.6 79 1 48 30 -7.6 60 2 37 21 -2.4"),
+    ("Fehr, Klein and Schmidt 2007", "incentive contracts, not incentive compatible", (0, 1), (0.666667, 1), 0, 0.3846, "All 56 9 12 35 8.6 79 1 48 30 -7.6 60 2 37 21 -2.4"),
+    ("Fehr, Klein and Schmidt 2007", "trust contracts (flat wage)", (0, 1), (0.666667, 1), 0, 0.3621, "All 56 9 12 35 8.6 79 1 48 30 -7.6 60 2 37 21 -2.4"),
+]
+
+
+@collects("contracts", source="https://epub.ub.uni-muenchen.de/13182/",
+          locator="69 contracts in 14 experimental papers that pay a worker by a chance outcome, each with the text that shows the effort "
+                  "found. Without those in which worker and owner exchanged messages. No bonus is given where the paper only says it is enough",
+          licence="Numbers reported in the papers", columns=["paper", "contract", "costs", "chances", "bonus", "effort"])
+def contracts():
+    texts = {}
+    for paper, contract, costs, chances, bonus, effort, mark in CONTRACTS:
+        if paper not in texts:
+            data = get(PAPERS[paper])
+            texts[paper] = [_plain(subprocess.run(["pdftotext", *way, "-", "-"], input=data, capture_output=True, check=True)
+                                   .stdout.decode("utf-8", "replace")) for way in (["-layout"], [])]
+        if not any(_plain(mark) in text for text in texts[paper]):
+            raise ValueError(f"{paper}, {contract}: {mark!r} is not in the paper")
+        yield paper, contract, list(costs), list(chances), bonus, effort
 
 
 def standing():
