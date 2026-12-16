@@ -94,7 +94,7 @@ def invariants():
 
 
 def evidence():
-    """Central banks answer inflation with their policy rate. Gain and target come from the first half of each record."""
+    """Central banks move part of the way towards a rate implied by observed inflation each quarter."""
     errors, data = {}, table("feedback")
     for row in data["rows"]:
         rate, inflation = row["rate_pct"], row["inflation_pct"]
@@ -102,15 +102,19 @@ def evidence():
         usual, level = mean(rate[:half]), mean(inflation[:half])
         gain = max(0, linear_regression(inflation[:half], rate[:half]).slope)
         # Read inflation as the fall of purchasing power below 1000, so that a higher rate raises the reading.
-        lens = [predict(1000 - level + usual / gain, 1000 - now, gain, 1e6)["power_W"] if gain else usual
-                for now in inflation[half:]]
-        errors[row["country"]] = [[abs(guess - found) for guess in (forecast, usual, rate[half - 1])]
-                                  for forecast, found in zip(lens, rate[half:])]
-    return [versus(errors, rivals=["a rate that ignores inflation", "the last rate held"], unit="central banks",
+        forecast = last = rate[half - 1]
+        errors[row["country"]] = []
+        for now, found in zip(inflation[half:], rate[half:], strict=True):
+            target = predict(1000 - level + usual / 1.5, 1000 - now, 1.5, 1e6)["power_W"]
+            forecast += .03 * (target - forecast)
+            immediate = max(0, usual + gain * (now - level))
+            errors[row["country"]].append([abs(guess - found) for guess in (forecast, immediate, usual, last)])
+    return [versus(errors, rivals=["an immediate response at the local gain", "a rate that ignores inflation", "the last rate held"],
+                   unit="central banks",
                    error="points off the policy rate",
                    source=data["source"], locator=data["locator"],
-                   scope="The second half of each record since 2000, from a straight line fitted to the first half and cut off "
-                         "at zero. Rates move for other reasons too, so this tests the rule, not its cause.")]
+                   scope="Conditional on observed inflation. The first half sets the local averages and starting rate. The "
+                         "development banks set gain 1.5 and adjustment of 3 % per quarter. Later rates never feed back.")]
 
 
 def checks():

@@ -197,6 +197,11 @@ def _figure(receipt, view, scene, prefer=None, present=False):
     manifest = plan["manifest"]
     span = give_or_take(manifest, view.case, told["controls"], y, told["value"])
     banded = span and connected and scene.marks is None
+    if banded:
+        # A sweep through different equations has no single calibrated band, even if its endpoints both have ranges.
+        varying = {x, *manifest["projections"]}
+        banded = not any(varying.intersection(r.get("when", {})) for r in standing(manifest["model"])["ranges"]
+                         if r["output"] == y)
     if span:
         where = (f" when {_label(x)} is {say(told['controls'][x], 'x')}" if x
                  else " for the highest" if high["value"] != low["value"] else "")
@@ -230,7 +235,7 @@ def _figure(receipt, view, scene, prefer=None, present=False):
                      for k in (*others[:48], view.case)}
             edge = [[[r["controls"][x], s[end]] for r, s in zip(some, spans[view.case])] for end in ("high", "low")]
             marks.append(Mark(kind="band", at=0, case=view.case, pen=4, points=edge[0] + edge[1][::-1]))
-            reach = [f(s[end] for found in spans.values() for s in found) for f, end in ((min, "low"), (max, "high"))]
+            reach = [f(s[end] for found in spans.values() for s in found if s) for f, end in ((min, "low"), (max, "high"))]
         for case in others[:48] + [view.case]:
             pen = 3 if case == view.case else 5
             if connected:

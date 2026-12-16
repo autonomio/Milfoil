@@ -73,10 +73,15 @@ def invariants():
 
 
 def evidence():
-    """Five drugs leaving the blood. The first half of each curve sets the rate, and the rest is forecast."""
+    """Fit one rate to the midpoint. A fifth of the starting amount decays at 30 % of that rate."""
     import numpy as np
 
     errors, data = {}, table("conversion")
+    single = "one rate for the entire amount"
+
+    def mixture(rate, time):
+        return predict(.8, 0, rate, time)["a"] + predict(.2, 0, .3 * rate, time)["a"]
+
     # Time since the first measurement and the share of it that is left.
     curves = {row["person"]: ([t - row["time"][0] for t in row["time"]], [c / row["concentration"][0] for c in row["concentration"]])
               for row in data["rows"]}
@@ -87,13 +92,21 @@ def evidence():
         alike = [curve for other, curve in curves.items()
                  if other != person and other.rsplit(" ", 1)[0] == person.rsplit(" ", 1)[0] and not held_back(other)]
         rate, slope = log(1 / c[middle]) / t[middle], (1 - c[middle]) / t[middle]
+        lo, hi = rate, rate / .3
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            if mixture(mid, t[middle]) > c[middle]:
+                lo = mid
+            else:
+                hi = mid
         errors[person] = [[100 * abs(guess - left) for guess in (
-            predict(1, 0, rate, s)["a"], max(0, 1 - slope * s), mean(float(np.interp(s, *curve)) for curve in alike))]
+            mixture(mid, s), predict(1, 0, rate, s)["a"], max(0, 1 - slope * s), mean(float(np.interp(s, *curve)) for curve in alike))]
             for s, left in zip(t[middle + 1:], c[middle + 1:])]
-    return [versus(errors, rivals=["the same amount every hour", "the same drug in other people"], unit="people's blood levels",
+    return [versus(errors, rivals=[single, "the same amount every hour", "the same drug in other people"],
+                   unit="people's blood levels", variants={single: {}},
                    error="% of the peak off", source=data["source"], locator=data["locator"], gives="a", times=(.01, "initial_a"),
-                   scope="Drug left in the blood over the second half of each curve, for five drugs. One rate per "
-                         "person, with no slower tissue store.")]
+                   scope="Second half of each curve, for five drugs. Two independent conversions in an 80/20 split with rate "
+                         "ratio 0.3 chosen on the development set. The range for one conversion uses the single-rate comparison.")]
 
 
 def checks():

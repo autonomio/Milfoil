@@ -2,6 +2,7 @@
 
 from itertools import product
 from math import asinh, cos, exp, expm1, fsum, log, log1p, pi, sinh, sqrt, tanh
+from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, usual, versus
@@ -115,13 +116,19 @@ def evidence():
     """How steeply layered magnets lose their order at the critical temperature. Nothing is fitted."""
     near, far = (log(predict(CRITICAL * (1 + x), 0)["order"]) for x in (1e-9, 1e-6))
     exponent, data = (far - near) / log(1e3), table("criticality")
-    found = {row["magnet"]: row["exponent"] for row in data["rows"]}
-    errors = {magnet: [[abs(guess - seen) for guess in (exponent, .5, usual(found, magnet))]] for magnet, seen in found.items()}
+    # Field settings on the same material are not independent magnets.
+    found = {}
+    for row in data["rows"]:
+        found.setdefault(row["magnet"].partition(" (B ")[0], []).append(row["exponent"])
+    averages = {name: mean(values) for name, values in found.items()}
+    errors = {name: [[abs(guess - seen) for guess in (exponent, .5, usual(averages, name), .23)]
+                     for seen in values] for name, values in found.items()}
     return [versus(errors, rivals=["spins that feel only the average of all others, exponent one half",
-                                   "the usual exponent of other magnets"], unit="layered magnets", error="off the measured exponent",
+                                   "the usual exponent of other magnets", "spins free to turn in a plane, exponent 0.23"],
+                   unit="layered magnets", error="off the measured exponent",
                    source=data["source"], locator=data["locator"],
-                   scope="The exponent with which order vanishes, one eighth for this lens. About half of these magnets lie near "
-                         "0.23, the value for spins free to turn in a plane, which this lens leaves out.")]
+                   scope="The one-axis theorem gives one eighth. The table does not identify spin symmetry for every magnet, "
+                         "so the exponent cannot be used to pick the symmetry. Field settings count together.")]
 
 
 def _strip(coupling, width):

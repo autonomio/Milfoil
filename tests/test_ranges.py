@@ -63,6 +63,19 @@ class ForTheAgent(unittest.TestCase):
 
 
 class InTheFigure(unittest.TestCase):
+    def test_a_band_never_connects_different_growth_equations(self):
+        forecast = run(model="growth", fixed=dict(initial=20, capacity=100, rate_per_year=.4),
+                       controls=dict(years=[0, 1, 2]), hypotheses=dict(fitted=dict(shape=.05), other=dict(shape=.3)),
+                       displays=["population"])
+        self.assertEqual(set(ranges(forecast)), {"fitted"})
+        self.assertEqual(len(draw(forecast, "fitted", display="population")[1]), 1)
+        self.assertFalse(draw(forecast, "other", display="population")[1])
+        sweep = run(model="growth", fixed=dict(initial=20, capacity=100, rate_per_year=.4, years=2),
+                    controls=dict(shape=[.05, .3, 1]), hypotheses={}, displays=["population"])
+        figure, bands = draw(sweep, "baseline", display="population")
+        self.assertFalse(bands)
+        self.assertNotIn("drawn as the band", figure["note"])
+
     def test_the_band_holds_the_curve_and_the_note_says_what_to_expect(self):
         response = run()
         figure, (band,) = draw(response)
