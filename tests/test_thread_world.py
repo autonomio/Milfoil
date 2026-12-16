@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from milfoil import chat
 from milfoil.artifacts import build_folder
-from milfoil.inquiry import Inquiry, Reply, context_for
+from milfoil.inquiry import Inquiry, Reply, _Completion, context_for
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.resolvent import contribution, record_for, validate
@@ -142,6 +142,76 @@ class ThreadWorldTests(unittest.TestCase):
                 found[name] = schema["$defs"][name]
                 pending.extend(re.findall(r"#/\$defs/(\w+)", json.dumps(found[name])))
         self.assertEqual(digest(found), "sha256:dbe565d5d53bc0d69d754f558ab2fa6fec84f14366f674ea82745f1c3b86ea7e")
+
+    def test_findings_select_the_winner_and_endpoint_instead_of_the_first_display(self):
+        self.assertIn("findings", _Completion.model_json_schema()["$defs"]["_Canvas"]["required"])
+        desk = self.desk
+        send(desk, "turn", text="Who wins?", design=dict(lenses=["voting"], solvers=[], rubric="Borda"))
+        send(desk, "respond", reply=batch(dict(version="milfoil/experiment/v1", model="voting",
+             kind="simulation", question="Borda winner after the correction?",
+             fixed=dict(acb=0, bac=0, bca=3, cab=0, cba=2), controls=dict(abc=[3, 4]),
+             displays=["borda_a", "borda_b", "borda_c"])))
+        reply = answer(discussion=False)
+        reading = dict(row=1, case="baseline", display="borda_b")
+        finding = dict(check=0, statement="With four ABC ballots, B wins the Borda vote.", reading=reading)
+        reply["answer"]["findings"] = [finding]
+        send(desk, "respond", reply=reply)
+        state = continuation(desk.book)["research_state"]
+        claim, = state["claims"]
+        self.assertTrue(claim["statement"].startswith(finding["statement"]))
+        self.assertTrue(claim["statement"].endswith("borda_b = 12 points"))
+        envelope = claim["envelope"]
+        self.assertEqual(envelope["outcome"], dict(name="borda_b", unit="points"))
+        number = envelope["assertion"]["value"]["number"]
+        self.assertEqual(number["decimal"], "12")
+        self.assertEqual(json.loads(envelope["scope"]["asserted"]["conditions"][-1].split("=", 1)[1]), reading)
+        self.assertEqual(contribution(desk.book, state)["claims"], [claim])
+        doc = pack(desk.book, desk.layout)
+        self.assertEqual(json.loads(build_folder(doc)["research-state.json"])["research_state"], state)
+        self.assertEqual(continuation(unpack(doc)[0])["research_state"], state)
+        self.assertNotIn(finding["statement"], state["evidence"][0]["summary"])
+
+    def test_findings_stay_with_their_checks_and_leave_the_receipts_intact(self):
+        desk = self.desk
+        send(desk, "turn", text="Compare", design=DESIGN)
+        docs = [json.loads(tank(rate)["checks"][0]["request_json"])["document"] for rate in (3, 4)]
+        send(desk, "respond", reply=batch(*docs))
+        checks = deepcopy(desk.book["turns"][0]["checks"])
+        findings = [dict(check=1, statement="At 4 L/s, the 20 L result exceeds the limit.", reading=None),
+                    dict(check=0, statement="At 3 L/s, the 16 L result meets the limit.", reading=None)]
+        reply = answer(discussion=False)
+        reply["answer"]["findings"] = findings
+        send(desk, "respond", reply=reply)
+        state = continuation(desk.book)["research_state"]
+        for i, claim in enumerate(state["claims"]):
+            self.assertEqual(claim["statement"], findings[1 - i]["statement"])
+            self.assertEqual(claim["envelope"]["assertion"]["value"],
+                             dict(type="qualitative", text=claim["statement"]))
+            self.assertEqual(state["sources"][i]["locator"], checks[i]["receipt_id"])
+        self.assertEqual(desk.book["turns"][0]["checks"], checks)
+
+    def test_invalid_finding_bindings_never_enter_a_live_or_imported_world(self):
+        desk = self.desk
+        send(desk, "turn", text="Measure", design=DESIGN)
+        send(desk, "respond", reply=tank(3))
+        reply = answer(discussion=False)
+        reading = dict(row=0, case="baseline", display="volume")
+        good = dict(check=0, statement="The final volume is below the limit.", reading=reading)
+        for invalid in ([], [good, good], [good | dict(check=1)], [good | dict(statement=" ")],
+                        *([good | dict(reading=reading | patch)] for patch in
+                          [dict(row=-1), dict(row=1), dict(case="absent"), dict(display="lost")])):
+            reply["answer"]["findings"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "finding"):
+                send(desk, "respond", reply=reply)
+            self.assertFalse(continuation(desk.book)["continue_research"])
+        reply["answer"]["findings"] = [good]
+        send(desk, "respond", reply=reply)
+        forged = deepcopy(desk.book)
+        turn = forged["turns"][0]
+        turn["answer"]["findings"][0]["reading"]["row"] = 42
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "finding"):
+            unpack(forged)
 
     def test_canary_calculated_envelope_matches_state_archive_and_contribution(self):
         desk = self.desk
