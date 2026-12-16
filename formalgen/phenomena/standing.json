@@ -574,19 +574,19 @@
   ]
  },
  "inheritance": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over the usual further loss elsewhere on 33 human genes it had not seen. In nine of ten forecasts it was at most 52.7 points off the share unchanged, against 47.4. With the share in opossum it would be 45.2."
+   "Beats rounding the regression to match reversal counts on 517 genes or listeners it had not seen. In nine of ten forecasts it was at most 4.94 points off the share unchanged, against 5.8."
   ],
   "ranges": [
    {
     "output": "fraction",
-    "within": 52.7,
+    "within": 25.2,
     "times": [
      0.01
     ],
-    "on": "33 human genes"
+    "on": "517 genes or listeners"
    }
   ]
  },

@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 44 were great, 15 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 45 were great, 14 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -173,6 +173,14 @@ For a laboratory auction, use `formalgen.phenomena.market.next_price(prices, pre
 The [experiment schedules](https://github.com/ikicab/Trading-in-a-Black-Box/blob/master/Data%20overview.pdf) distinguish two sets of values and costs under FullLargeCE. Matching both sides of each sale and including 1,827 sales recorded only by sellers gives 6,604 trades in 1,231 rounds across 104 sessions. Where a matchmaker kept the difference, the price is what the buyer paid.
 
 We replayed all 617 forecasts after the midpoint, updating after each completed round. On 53 held-back sessions, mean error fell from 3.47% with the old fixed gap to 1.87%. Recent prices alone gave 1.90%. The advantage over that comparison was inconclusive. The 90th percentile was 4.65%, against 4.60% for the last price alone. The 22.8% range on the direct price output applies to immediate clearing.
+
+### Inheritance across repeated copies
+
+How often does the fifth copy agree with the original if we know only what changed between consecutive copies? Give `formalgen.phenomena.inheritance.copy_retention(transitions)` a square table of counts for each step, with the old state in rows and the new state in columns. Use even and odd indices for the two traits in each class. Each table must start with the counts the last one ended with. The estimate follows both starting groups through the tables, treating copies in the same state as interchangeable. Two reversals can cancel. Round the number still matching after each step to a whole count consistent with the end totals and the parity of the reversals.
+
+In [Jacoby et al. (2024)](https://osf.io/6zd4v/), 918 listeners completed 16,717 five-copy rhythm trials. For each of three pairs of intervals we track whether the first was longer. Group the absolute difference in 10 ms steps up to 500 ms. A state with just one copy identifies its next step. The gain persists among the 351 held listeners with fewer than half such links. Earlier comparisons with coarser classes were visible.
+
+On 484 held listeners the average error was 1.47 percentage points against 1.73 for a regression on simpler guesses rounded by the same rule. Including the original 33 held genes gave 2.21 against 2.46, with nine in ten within 4.94 against 5.80. Genes alone remain level. The gain needs counts through the copy being assessed. The direct constant-rate equation has a separate range of 25.2 points across both settings, with 52.7 on genes alone. Neither comparison measures variation between populations.
 
 ### Matching when the final pairs are private
 

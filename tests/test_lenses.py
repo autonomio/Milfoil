@@ -25,6 +25,35 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_copy_retention_tracks_returns_and_the_class_of_each_copy(self):
+        retain = model("inheritance").copy_retention
+        flip = [[0, 2], [3, 0]]
+        self.assertEqual(retain([flip, [[0, 3], [2, 0]]]), [0, 5])
+        first = [[2, 0, 0, 0], [0, 0, 2, 0], [0] * 4, [0] * 4]
+        second = [[2, 0, 0, 0], [0] * 4, [0, 2, 0, 0], [0] * 4]
+        self.assertEqual(retain([first, second]), [2, 4])
+        self.assertEqual(retain([[[2, 0], [2, 0]], [[2, 2], [0, 0]]]), [2, 2])
+        for bad in ([], [flip, flip], [[[1]]], [[[0, 0], [0, 0]]], [[[-1, 1], [1, 1]]], [[[1.5, 0], [0, 1]]]):
+            self.assertRaises(ValueError, retain, bad)
+
+    def test_rhythm_inputs_end_at_each_copy_and_omit_the_answers(self):
+        import numpy as np
+
+        inherit = model("inheritance")
+        rows = evidence.table("rhythms")["rows"]
+        keys = {row["listener"] for row in rows}
+        self.assertEqual((len(rows), len(keys), len({key.split()[0] for key in keys})), (918, 918, 39))
+        self.assertEqual(sum(len(row["steps"][0]) for row in rows), 3 * 16717)
+        row = rows[0]
+        guesses, features, _ = inherit._rhythm(dict(steps=row["steps"]))
+        # A different final step may change the fifth copy only.
+        last = sorted(link ^ 1 for link in row["steps"][-1])
+        other, controls, _ = inherit._rhythm(dict(steps=row["steps"][:-1] + [last]))
+        np.testing.assert_array_equal(guesses[:-1], other[:-1])
+        np.testing.assert_array_equal(features[:-1], controls[:-1])
+        self.assertNotEqual(guesses[-1, 0], other[-1, 0])
+        self.assertEqual(standing("inheritance")["ranges"][0]["within"], 25.2)
+
     def test_stable_totals_find_intermediate_assignments_and_respect_capacity(self):
         from itertools import permutations
         from random import Random
