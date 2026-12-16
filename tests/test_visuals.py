@@ -9,7 +9,7 @@ import unittest
 
 from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks
 from milfoil.execution import Derivation
-from milfoil.inquiry import Inquiry, Reply, _Completion, _read, context_for, parse_reply
+from milfoil.inquiry import Inquiry, Reply, _Completion, _read, _stated, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
 from milfoil.visuals import CATALOG, GUIDE, INTRO, LAB, TIMED, Visual, complete_visual
@@ -263,6 +263,53 @@ class RenderTests(unittest.TestCase):
         changed["id"] = digest({k: v for k, v in changed.items() if k != "id"})
         with self.assertRaisesRegex(ValueError, "do not give"):
             unpack(pack(forged, desk.layout))
+
+    def test_a_reported_figure_reads_every_value_from_the_sources_it_names(self):
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Can inflow exceed 3.5 L/s?", design=DESIGN)
+        send(desk, "respond", reply=tank_checks())
+        read = dict(url="https://data.example/levels.csv", retrieved_at="2026-12-16T09:00:00Z", truncated=False,
+                    error="", text="year,level,volume\n2021,61.5,5,120,300\n2022,58.25,980\n2023,0.474,\"1,234.5\"\n")
+        failed = dict(read, url="https://data.example/gone.csv", text="", error="Could not read public UTF-8 data.")
+        desk.book["turns"][0]["sources"] = [read, failed]
+        levels = dict(kind="visual", form="bars", title="Reservoir level by year", basis="reported", sources=[0],
+                      description="Fill level at the end of each year, from the utility's open data.", unit="%",
+                      x_label="", y_label="", labels=[], parameters=[], items=[
+                          dict(label=year, detail="", links=[], values=[value])
+                          for year, value in (("2021", 61.5), ("2022", 58.3), ("2023", 47.4), ("Volume", 1234.5),
+                                              ("Contact", 120))])
+        for change, error in ((lambda v: v["items"][0]["values"].__setitem__(0, 63.5), "do not give: 2021 63.5"),
+                              (lambda v: v.__setitem__("sources", [0, 0]), "distinct zero-based sources"),
+                              (lambda v: v.__setitem__("sources", [1]), "distinct zero-based sources"),
+                              (lambda v: v.__setitem__("sources", [2]), "distinct zero-based sources"),
+                              (lambda v: v.__setitem__("basis", "illustrative"), "Only a reported figure")):
+            wrong = deepcopy(levels)
+            change(wrong)
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                send(desk, "respond", reply=reply_with(wrong, discussion=False))
+        # The researcher's own numbers name no source, and stand unmatched.
+        self.assertEqual(Visual.model_validate(dict(levels, sources=[])).sources, [])
+        send(desk, "respond", reply=reply_with(levels, discussion=False))
+        turn = desk.book["turns"][0]
+        self.assertEqual(turn["answer"]["elements"][1]["sources"], [0])
+        # An imported copy is matched against the text it carries.
+        unpack(pack(desk.book, desk.layout))
+        forged = deepcopy(desk.book)
+        changed = forged["turns"][0]
+        changed["answer"]["elements"][1]["items"][0]["values"][0] = 63.5
+        changed["id"] = digest({k: v for k, v in changed.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "do not give"):
+            unpack(pack(forged, desk.layout))
+        schema = _Completion.model_json_schema()["$defs"]["_Visual"]
+        self.assertIn("sources", schema["required"])
+
+    def test_source_text_is_read_every_way_it_states_a_number(self):
+        stated = set(_stated("2021,61.5,5,120,300 | 1.234,5 | \"1,234.5\" | 4.5bn | 1.2 million | −3,25 | 12 345 people "
+                             "| 10 kg | 2e-5"))
+        for value in (2021, 61.5, 5, 120, 300, 5120300, 1234.5, 4.5e9, 1.2e6, -3.25, 12345, 10, 2e-5):
+            self.assertIn(value, stated)
+        self.assertNotIn(1e4, stated)
 
     def test_figures_read_values_at_the_precision_they_show(self):
         def bars(*values, unit="", checks=(0,)):

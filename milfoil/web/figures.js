@@ -335,8 +335,9 @@ export function certainty(element, catalog = {}) {
   if (element.kind === "visual") return catalog[element.form]?.group === "model" ? "illustrative" : element.basis;
   return element.kind === "map" ? "conceptual" : "illustrative";
 }
-// A derived figure names the checks it reads, and Milfoil matched every value
-// to their results. One saved before figures named them was never matched.
+// A derived figure names the checks it reads, and a reported one the sources
+// read this turn; Milfoil matched every value to their results or text. One
+// that names none, or was saved before figures named them, was never matched.
 export function stamp(root, basis, replayed = false, rerun = false, read) {
   let [word, help] = certainties[basis] ?? [];
   if (!word) return;
@@ -346,6 +347,11 @@ export function stamp(root, basis, replayed = false, rerun = false, read) {
   if (basis === "derived" && read) help = read.length ? "Every value matches the results of " + read.join("; ") + "."
     : "Every value matches this turn's experiment results.";
   if (basis === "derived" && read === null) help = "From this turn's experiment results as the agent read them. Not matched to them.";
+  if (basis === "reported" && read) help = read.length ? "Every value matches " + read.join("; ") + ", as read this turn."
+    : "Every value matches the sources read this turn.";
+  if (basis === "reported" && read === null) {
+    help = "Values the agent reports from the researcher or a named source. Not matched to a source read this turn.";
+  }
   mark.title = help;
   const swatch = svg("svg", {class:"mf-swatch", viewBox:"0 0 24 4", "aria-hidden":true}, mark);
   svg("path", {d:"M1 2H23"}, swatch);
@@ -358,8 +364,13 @@ export function figure(element, turn, selection = {}, onInspect = () => {}, cata
   const root = document.createElement("figure");
   root.className = "mf-figure";
   add(root, "figcaption", "", element.title);
-  const read = element.kind !== "visual" || element.basis !== "derived" ? undefined
-    : element.checks?.length ? element.checks.map(i => turn?.checks?.[i]?.purpose).filter(Boolean) : null;
+  const host = url => { try { return new URL(url).host; } catch { return ""; } };
+  const read = element.kind !== "visual" ? undefined
+    : element.basis === "derived" ? element.checks?.length
+      ? element.checks.map(i => turn?.checks?.[i]?.purpose).filter(Boolean) : null
+    : element.basis === "reported" ? element.sources?.length
+      ? [...new Set(element.sources.map(i => host(turn?.sources?.[i]?.url)).filter(Boolean))] : null
+    : undefined;
   stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true, read);
   if (element.kind === "visual") observers.set(visual(root,element,selection,onInspect,catalog[element.form]), root);
   else if (element.kind === "map") network(root, element, selection, onInspect);
