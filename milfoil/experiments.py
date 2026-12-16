@@ -1,13 +1,15 @@
 """Compile immutable, replayable experiment definitions and execute their plans."""
 
 from copy import deepcopy
+from email.parser import HeaderParser
 from functools import lru_cache
 from hashlib import sha256
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError, distribution
 import json
 from math import copysign
 from pathlib import Path
 import platform
+import sys
 
 import kernelplan
 from formalgen import numerics, phenomena, world_sources
@@ -17,6 +19,7 @@ from . import __version__
 from .crossing import compile_crossing
 from .experiment_design import Design, MAX_DESIGN_CELLS
 from .manifest import Manifest, canonical, digest, require_json
+from .packed import compile_series
 from .patterns import Patterns
 from .surface import Comparison, Surface
 from .sweep import Sweep, Thresholds
@@ -38,6 +41,18 @@ def _code_id():
     return digest(code)
 
 
+@lru_cache(maxsize=16)
+def _distribution(name, search_path):
+    # Discovery walks the import path. Reuse its location, never a stale version.
+    return distribution(name)
+
+
+@lru_cache(maxsize=16)
+def _metadata_version(metadata):
+    # Cache the expensive header parse only while the distribution contents match.
+    return HeaderParser().parsestr(metadata)["Version"]
+
+
 def _identity(manifest):
     packages = ["pydantic", "numpy", "sympy"]
     if manifest.claims:
@@ -45,7 +60,13 @@ def _identity(manifest):
     deps = {}
     for package_name in packages:
         try:
-            deps[package_name] = version(package_name)
+            dist = _distribution(package_name, tuple(sys.path))
+            metadata = dist.read_text("METADATA")
+            if metadata is None:  # Upgrade removed a versioned dist-info path, or legacy package.
+                _distribution.cache_clear()
+                deps[package_name] = distribution(package_name).version
+            else:
+                deps[package_name] = _metadata_version(metadata)
         except PackageNotFoundError:
             deps[package_name] = None
     return dict(milfoil=__version__, python=platform.python_version(), dependencies=deps,
@@ -169,6 +190,9 @@ class _Experiment:
             profile["crossing_probes_upper_bound"] = self.crossing.limit
             profile["model_calls_upper_bound"] += self.crossing.limit
             profile["within_budget"] = count + self.crossing.limit <= m.sweep.budget
+        self.packed = compile_series(m, nodes[0]["model"], self.grid)
+        if self.packed:
+            engine["kernels"].update(self.packed.profile())
         self.regular = profile["coverage"] == "exact" and count == profile["logical_points"]
         self.patterns = {case: Patterns(spec["patterns"], displays, profile["cardinalities"],
                                         regular=self.regular, retain=m.sweep.retain)
@@ -229,54 +253,16 @@ class _Experiment:
         surfaces = {name: Surface(m.displays, targets, profile["cardinalities"],
                                   regular=self.regular, retain=m.sweep.retain) for name in self.cases}
         comparison = Comparison(self.cases, m.displays, m.targets) if len(self.cases) > 1 else None
-        rows = []
-        # Cache only identical typed model inputs, within this execution. Projections
-        # can merge distinct controls only when every effective input agrees.
-        @lru_cache(maxsize=256, typed=True)
-        def compute(name, negative_zeros, *values):
-            return phenomena.predict(name, dict(zip(phenomena.model(name).SPEC["inputs"], values)))
-
-        total = covered = 0
-        for index, (controls, projected, weight) in enumerate(self.grid.points()):
-            predictions = {}
-            for case, values in self.cases.items():
-                supplied = m.fixed | values | projected
-                outputs = {}
-                for node in plan["nodes"]:
-                    args = {k: supplied[v] for k, v in node["external"].items()}
-                    args.update({k: outputs[v] for k, v in node["links"].items()})
-                    name = node["model"]
-                    try:
-                        values_in_order = tuple(args[k] for k in phenomena.model(name).SPEC["inputs"])
-                        # typed=True distinguishes int from float, but treats +0.0 and -0.0 as equal.
-                        signs = tuple(i for i, v in enumerate(values_in_order) if v == 0 and copysign(1, v) < 0)
-                        result = compute(name, signs, *values_in_order)
-                    except (ArithmeticError, ValueError, TypeError) as error:
-                        raise ValueError(f"Point {index}, case {case}, model {name}: {error}") from error
-                    outputs.update({node["prefix"] + k: v for k, v in result.items()})
-                prediction = {d: outputs[d] for d in m.displays}
-                surfaces[case].add(index, controls, prediction, weight)
-                if self.crossing:
-                    self.crossing.observe(prediction[next(iter(m.targets))])
-                if self.patterns:
-                    self.patterns[case].add(index, controls, prediction)
-                for d, cutoffs in self.cutoffs[case].items():
-                    cutoffs.add(prediction[d], weight)
-                predictions[case] = prediction
-            if comparison:
-                comparison.add(index, controls, predictions, weight)
-            if self.design:
-                self.design.add(index, controls, predictions, inputs=projected)
-            if index < m.sweep.retain:
-                rows.append(dict(index=index, controls=controls, ticks=self.grid.witness(controls),
-                                 inputs=projected, multiplicity=weight, predictions=predictions))
-            total += 1
-            covered += weight
+        if self.packed:
+            rows = self.packed.execute(self.grid, surfaces["baseline"], m.displays[0], m.sweep.retain, self.crossing)
+            total = covered = calls = self.packed.count
+        else:
+            rows, total, covered, calls = self._stream(surfaces, comparison)
         if total != profile["evaluations"] or covered != profile["covered_points"]:
             raise RuntimeError("Sweep accounting mismatch")
-        result = dict(covered_points=covered, evaluations=total, model_calls=compute.cache_info().misses,
+        result = dict(covered_points=covered, evaluations=total, model_calls=calls,
                       rows=rows, omitted_rows=total-len(rows),
-                      surfaces={k: surface.report() for k, surface in surfaces.items()})
+                      surfaces={k: surface.summary() for k, surface in surfaces.items()})
         if self.crossing:
             control, = m.controls
             display, = m.targets
@@ -314,6 +300,54 @@ class _Experiment:
         receipt = dict(version=RECEIPT, plan=plan, result=result)
         receipt["run_id"] = digest(receipt)
         return json.loads(canonical(receipt))
+
+    def _stream(self, surfaces, comparison):
+        m, plan = self.manifest, self.plan
+        rows = []
+        inputs = {n["model"]: tuple(phenomena.model(n["model"]).SPEC["inputs"]) for n in plan["nodes"]}
+        # Cache only identical typed model inputs, within this execution. Projections
+        # can merge distinct controls only when every effective input agrees.
+        @lru_cache(maxsize=256, typed=True)
+        def compute(name, negative_zeros, *values):
+            return phenomena.predict(name, dict(zip(inputs[name], values)))
+
+        total = covered = 0
+        for index, (controls, projected, weight) in enumerate(self.grid.points()):
+            predictions = {}
+            for case, values in self.cases.items():
+                supplied = m.fixed | values | projected
+                outputs = {}
+                for node in plan["nodes"]:
+                    args = {k: supplied[v] for k, v in node["external"].items()}
+                    args.update({k: outputs[v] for k, v in node["links"].items()})
+                    name = node["model"]
+                    try:
+                        values_in_order = tuple(args[k] for k in inputs[name])
+                        # typed=True distinguishes int from float, but treats +0.0 and -0.0 as equal.
+                        signs = tuple(i for i, v in enumerate(values_in_order) if v == 0 and copysign(1, v) < 0)
+                        result = compute(name, signs, *values_in_order)
+                    except (ArithmeticError, ValueError, TypeError) as error:
+                        raise ValueError(f"Point {index}, case {case}, model {name}: {error}") from error
+                    outputs.update({node["prefix"] + k: v for k, v in result.items()})
+                prediction = {d: outputs[d] for d in m.displays}
+                surfaces[case].add(index, controls, prediction, weight)
+                if self.crossing:
+                    self.crossing.observe(prediction[next(iter(m.targets))])
+                if self.patterns:
+                    self.patterns[case].add(index, controls, prediction)
+                for d, cutoffs in self.cutoffs[case].items():
+                    cutoffs.add(prediction[d], weight)
+                predictions[case] = prediction
+            if comparison:
+                comparison.add(index, controls, predictions, weight)
+            if self.design:
+                self.design.add(index, controls, predictions, inputs=projected)
+            if index < m.sweep.retain:
+                rows.append(dict(index=index, controls=controls, ticks=self.grid.witness(controls),
+                                 inputs=projected, multiplicity=weight, predictions=predictions))
+            total += 1
+            covered += weight
+        return rows, total, covered, compute.cache_info().misses
 
 
 def compile_experiment(manifest, *, trusted_base=None):

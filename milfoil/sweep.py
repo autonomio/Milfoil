@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from fractions import Fraction
-from math import comb, gcd, inf, isfinite, lcm, prod, ulp
+from math import comb, copysign, gcd, inf, isfinite, lcm, prod, ulp
 from random import Random
 
 
@@ -283,6 +283,28 @@ class Sweep:
             "coverage": "sampled" if self._sampled else "exact",
             "budget": self._budget, "mode": self._mode, "seed": self._seed,
         }
+
+    def linear_input(self):
+        """One varying control bound to one input, with all offsets still rational."""
+        varying = [key for key, axis in self._axes.items() if axis.count > 1]
+        if len(varying) != 1 or len(self._bindings) != 1 or self._exact != self._logical:
+            return None
+        control, = varying
+        axis = self._axes[control]
+        name, = self._bindings
+        offset, terms = self._bindings[name]
+        if (axis.step is None or not terms.get(control)
+                or any(x == 0 and copysign(1, x) < 0 for x in axis.numbers)):
+            return None
+        first = offset + sum(self._axes[k].start * v for k, v in terms.items())
+        step = terms[control] * axis.step
+        return control, name, first, step, axis.count
+
+    def controls_at(self, control, index):
+        """Recover a witness on a linear sweep without advancing a Python iterator."""
+        def value(axis, i):
+            return axis.numbers[i] if axis.numbers else _number(axis.at(i))
+        return {key: value(axis, index if key == control else 0) for key, axis in self._axes.items()}
 
     def lattice(self, name):
         """Return the exact origin, optional spacing and count of a declared axis."""
