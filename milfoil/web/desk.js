@@ -575,10 +575,16 @@ function evidence(parent, turn, index) {
     if (!outside?.length) add(block,"p","",outside?"Agent reports no outside calculations.":"Outside calculations were not disclosed.");
     else {
       label(block,"Agent-reported work · Outside replay");
-      for (const item of outside) {
+      for (const [index,item] of outside.entries()) {
+        const plan=turn.justifications?.[index];
         const refs=item.checks.map(i=>i+1).join(", ");
         const row=add(block,"div","result");
         add(row,"h3","",(item.kind==="comparison"?"Comparison":"External calculation")+(refs?" · Checks "+refs:""));
+        if (plan) {
+          add(row,"p","","Milfoil option · "+plan.alternative);
+          add(row,"p","","Evidence · "+plan.evidence);
+          add(row,"p","","Reason · "+plan.reason);
+        }
         add(row,"p","",item.method);
         add(row,"p","",item.result);
       }

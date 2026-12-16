@@ -157,13 +157,19 @@ The API key for **Conditions** remains `rubric`. Read `turn.formulation` when pr
 4. To finish either route, send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
 5. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
 6. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
-7. Disclose calculations outside the checks in `answer.derivations`. Use `comparison` for a calculation on one or more receipts and `external` for a separate calculation or tool. Supply distinct zero-based source check indices from this turn. An external calculation with no source checks may use `checks: []`. Give the method and result. For a direct reading or a turn without calculations use `derivations: []`. An omitted or null declaration on an attached or older answer means the agent made no disclosure.
+7. For each previously justified calculation copy its `kind`, `checks` and `method` in order into `answer.derivations` and add the `result`. Include skipped and failed work. Direct readings require `derivations: []`. Older files may lack a declaration or justification.
 
-For example, an agent comparing two tank scenarios could include this entry in `answer.derivations`.
+### Before calculating outside Milfoil
+
+First check native options such as projections, target regions and solver claims. If they cannot answer the question or require disproportionate work, submit a separate `respond` with a reply like this one. Wait for the saved `justifications` before proceeding.
 
 ```json
-{"kind":"comparison","checks":[0,1],"method":"Subtract the first peak volume from the second in litres.","result":"20 L − 18 L = 2 L"}
+{"checks":[],"answer":null,"justify":[{"kind":"external","checks":[0],"method":"Integrate each Gaussian above 0.5 in the observed units using erfc.","alternative":"Gaussian discrimination in measurement design","evidence":"The design optimizes the cutoff. The instrument fixes it at 0.5.","reason":"The error rate must describe the installed instrument."}]}
 ```
+
+Use `comparison` for calculations on receipts or `external` for a separate calculation or tool. Identify the source checks by distinct zero-based indices from this turn. For input preparation submit `external` with `checks: []` before step 2. For calculations on returned checks submit the justification between steps 2 and 4.
+
+The desk verifies the order and match of the declarations. It cannot observe unreported work or independently establish necessity. The event log contains a justification ID and receipt IDs. The full explanation is available in the inquiry and through `milfoil verify FILE --evidence`.
 
 ### Generating a canvas
 
