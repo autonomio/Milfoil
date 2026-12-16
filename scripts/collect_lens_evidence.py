@@ -2229,23 +2229,52 @@ def strategy():
         yield t.study.iloc[0], treatment, discount, gain, loss, t.person.nunique(), (late.choice == "coop").mean()
 
 
+def _auction_terms(treatment, game, later):
+    """Data overview.pdf, pp. 2–8. The posted orders need not include every participant."""
+    buyers, sellers = list(range(103, 149, 5)), list(range(73, 119, 5))
+    if treatment.endswith("LargeCE"):
+        if treatment == "FullLargeCE" and game >= 9:
+            return list(range(123, 169, 5)), list(range(63, 109, 5))
+        return [103, 108, *range(123, 159, 5)], [*range(63, 99, 5), 113, 118]
+    if treatment.endswith("LimS"):
+        return list(range(93, 139, 5)), [1, 1, *range(63, 99, 5)]
+    if treatment.endswith("MoreB"):
+        return sorted(buyers * 2), sellers
+    if treatment.endswith("MoreS"):
+        return buyers, sorted(sellers * 2)
+    if treatment == "FullSShift" and later:
+        return buyers, list(range(63, 109, 5))
+    if treatment in ("FullFromBtoS", "FullFromStoB"):
+        return (buyers[:-2], sellers) if later == (treatment == "FullFromBtoS") else (buyers, sellers[2:])
+    return buyers, sellers
+
+
 @collects("auctions", source="https://github.com/ikicab/Trading-in-a-Black-Box",
-          locator="Data.csv. Double auctions in which every buyer holds one value and every seller one cost. Values and costs per "
-                  "session, and the mean price of each round with a trade. Sessions whose schedules moved after round 5 have two rows",
+          locator="Data.csv and Data overview.pdf. Each round with a trade, mean paid by buyers. Match reciprocal records once "
+                  "and include seller-only records at a shared price. Schedules change after round 5 in three treatments. "
+                  "FullLargeCE games 9–13 have different schedules from games 1–8.",
           licence="MIT", columns=["session", "values", "costs", "prices"])
 def auctions():
     d = frame("https://raw.githubusercontent.com/ikicab/Trading-in-a-Black-Box/master/Data.csv")
     d["part"] = d.treatment.isin(["FullSShift", "FullFromBtoS", "FullFromStoB"]) & (d["round"] > 5)
-    lists = {}
-    for (treatment, part, side), t in d.groupby(["treatment", "part", "side"]):
-        most = Counter()
-        for _, round_ in t.groupby(["game", "round"]):
-            most |= Counter(round_.groupby("id").valuation.first())
-        lists[treatment, part, side] = sorted(most.elements())
-    for (treatment, game, part), t in d.groupby(["treatment", "game", "part"]):
-        prices = t[(t.status == "Accepted") & (t.side == "Buyer")].groupby("round").price.mean()
-        if len(prices):
-            yield f"{treatment}-game{game}", lists[treatment, part, "Buyer"], lists[treatment, part, "Seller"], list(prices)
+    accepted = d[d.status == "Accepted"]
+    keys = ["treatment", "game", "part", "round", "id", "match_id", "match_time"]
+    if accepted[keys + ["price"]].isna().any().any():
+        raise ValueError("Incomplete trade record")
+    buyers = accepted[accepted.side == "Buyer"]
+    sellers = accepted[accepted.side == "Seller"].rename(columns={"id": "match_id", "match_id": "id"})
+    trades = buyers.merge(sellers, on=keys, how="outer", suffixes=("_paid", "_received"), validate="one_to_one")
+    # Only the matchmaker treatments can have different prices on the two sides.
+    spread = trades.treatment.str.endswith("MMK")
+    if trades.loc[spread, "price_paid"].isna().any():
+        raise ValueError("Missing buyer price in a matchmaker treatment")
+    paired = trades.price_paid.notna() & trades.price_received.notna()
+    if (paired & ~spread & (trades.price_paid != trades.price_received)).any():
+        raise ValueError("Different prices for a shared-price trade")
+    trades["price"] = trades.price_paid.fillna(trades.price_received)
+    for (treatment, game, part), t in trades.groupby(["treatment", "game", "part"]):
+        values, costs = _auction_terms(treatment, game, part)
+        yield f"{treatment}-game{game}", values, costs, list(t.groupby("round").price.mean())
 
 
 @collects("classes", source="https://osf.io/9mfws/",
@@ -2641,13 +2670,22 @@ def cities():
 
 @collects("pumps", source="https://github.com/RE-Lab-Projects/hplib",
           locator="Heat Pump Keymark test results (EN 14825, average climate) collected in input/csv. Outdoor air to water, at -7, 2, 7 "
-                  "and 12 °C outside, water leaving at 34, 30, 27, 24 °C and at 52, 42, 36, 30 °C. Median model of each maker",
-          licence="MIT", columns=["maker", "models", "cop_cool_water", "cop_warm_water"])
+                  "and 12 °C outside, water leaving at 34, 30, 27, 24 °C and at 52, 42, 36, 30 °C. Maker medians and "
+                  "[multiplicity, cool, warm] pairs. Each test gives COP, seasonal COP, design kW (rated if missing), "
+                  "delivered kW, cycling coefficients (0.9 if missing), and [°C, kW, COP] at bivalence and the operating limit.",
+          licence="MIT", columns=["maker", "models", "cop_cool_water", "cop_warm_water", "tests"])
 def pumps():
     book = zipfile.ZipFile(io.BytesIO(get("https://github.com/RE-Lab-Projects/hplib/archive/refs/heads/main.zip", timeout=600)))
     known = pd.read_csv(book.open("hplib-main/hplib/hplib_database.csv"), low_memory=False)
     known = known[known.Type == "Outdoor Air/Water"].drop_duplicates("Titel").set_index("Titel").Manufacturer.str.strip()
-    points, rows = ["EN14825_009", "EN14825_011", "EN14825_013", "EN14825_015"], []
+    fields = [9, 11, 13, 15, 3, 43, 2, 8, 10, 12, 14, 47, 48, 49, 50, 4, 16, 17, 5, 18, 19]
+    points = [f"EN14825_{n:03}" for n in fields]
+    rows = {}
+
+    def test(v):
+        return [v[:4], v[4], v[5] if np.isfinite(v[5]) else v[6], v[7:11], np.nan_to_num(v[11:15], nan=.9),
+                v[15:18], v[18:21]]
+
     for name in sorted(book.namelist()):
         if "/input/csv/" not in name or not name.endswith(".csv"):
             continue
@@ -2658,12 +2696,15 @@ def pumps():
             title = g[g.varName == "title"].value
             g = g[(g.climate == "3") & g.varName.isin(points)].drop_duplicates(["temperature", "varName"])
             cop = pd.to_numeric(g.set_index(["temperature", "varName"]).value, errors="coerce")
-            pair = cop.reindex([(t, p) for t in "45" for p in points]).to_numpy(float)
-            if len(title) and title.iloc[0] in known.index and np.isfinite(pair).all() and pair.min() > 1:
-                rows.append((known[title.iloc[0]], *pair))
-    for maker, g in pd.DataFrame(rows).groupby(0):
-        middle = g.iloc[:, 1:].median().to_numpy()
-        yield maker, len(g), short(middle[:4], 4), short(middle[4:], 4)
+            pair = cop.reindex([(t, p) for t in "45" for p in points]).to_numpy(float).reshape(2, -1)
+            if len(title) and title.iloc[0] in known.index and np.isfinite(pair[:, :4]).all() and pair[:, :4].min() > 1:
+                rows.setdefault(known[title.iloc[0]], []).append(pair)
+    for maker, pairs in sorted(rows.items()):
+        cool, warm = np.median(pairs, axis=0)[:, :4]
+        unique, counts = np.unique(np.nan_to_num(pairs, nan=np.inf), axis=0, return_counts=True)
+        unique[np.isinf(unique)] = np.nan
+        tests = [[n, test(a), test(b)] for n, (a, b) in zip(counts, unique)]
+        yield maker, len(pairs), short(cool, 4), short(warm, 4), tests
 
 
 PLANTS = """Doel 4 (Nuclear, Belgium)

@@ -803,15 +803,15 @@
   "grade": "level",
   "lines": [
    "Model.",
-   "No clear gain over the last price of the first half on 50 laboratory markets it had not seen. In nine of ten forecasts it was at most 8.11 % off the price, against 10.",
+   "No clear gain over recent prices without the schedule change on 53 laboratory markets it had not seen. In nine of ten forecasts it was at most 4.65 % off the price, against 4.69. With the last completed round it would be 4.6.",
    "Beats immediate clearing on 111 classroom markets it had not seen. In nine of ten forecasts it was at most 19.6 % off the price, against 20.8."
   ],
   "ranges": [
    {
     "output": "price",
-    "within": 15.5,
+    "within": 22.8,
     "times": null,
-    "on": "50 laboratory markets"
+    "on": "53 laboratory markets"
    },
    {
     "output": "price",
@@ -912,10 +912,10 @@
   "ranges": []
  },
  "work": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Law of nature.",
-   "No clear gain over the usual drop at the same outside temperature on 67 makers of heat pumps it had not seen. In nine of ten forecasts it was at most 11.4 % off the heat delivered, against 11.4.",
+   "Beats recovering one missing test from seasonal ratings by fitting work directly on 67 makers of heat pumps it had not seen. In nine of ten forecasts it was at most 4.13 % off the heat delivered, against 4.79.",
    "Only 5 of 13 power plants are held back, too few to rule out luck."
   ],
   "ranges": [

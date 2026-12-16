@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 38 were great, 21 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 39 were great, 20 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -93,7 +93,7 @@ For 28 lenses a comparison measures an output directly. The report gives the mat
 
 Where two equations were compared, `standing.ranges[].when` lists the settings for each. Existing calls keep their earlier equations. For example, growth with `shape: 1` is logistic. With `shape: 0.05` it follows the Richards curve tested on technology adoption. Their ranges are 20.8 and 13.9 percentage points respectively. Other shapes have no measured range. Both comparisons assume no external arrivals.
 
-The test can also measure an application of an equation. In markets the test carries part of the last price gap into the next period. The direct price output is the clearing price, so its range comes from the immediate clearing comparison. Likewise, a single conversion keeps its own range when the tested mixture uses two rates.
+The test can also measure an application of an equation. In markets the test uses earlier prices to forecast later rounds. The direct price output is the clearing price, so its range comes from the immediate clearing comparison. Likewise, a single conversion keeps its own range when the tested mixture uses two rates.
 
 On cases the lens had not seen, a range this wide held nine in ten measurements. It takes your inputs as exact, and your case as one like those it was judged on, which it names. With only a dozen sources, expect it to hold a little less often for the next one, about 85% of the time. Of two ranges for one output the wider counts. A linked lens has none, because it also carries the error of the lens before it.
 
@@ -103,7 +103,7 @@ The sources held back had judged each lens once before, against a single guess. 
 
 For 19, 25–27, 39, 47, 49, 50, 53, 54, 57 and the power plants of 60, some of the sources held back had been visible while their data were being read. Two reading errors in the school data of 54 were corrected after its first verdict had been seen.
 
-The repairs used the development sources to choose equations and parameters, then scored the fixed choices on the existing split. The earlier grades were already known. This is a repeat comparison on the same data. The behavior split now keeps each paper together, including four papers that previously crossed the split. Field settings on one magnet count together. A laboratory market with only one price cannot supply an earlier price and was excluded.
+The repairs used the development sources to choose equations and parameters, then scored the fixed choices on the existing split. The earlier grades were already known. This is a repeat comparison on the same data. The behavior split now keeps each paper together, including four papers that previously crossed the split. Field settings on one magnet count together. The original auction test excluded one market with only one recorded price. Counting seller records recovered its earlier rounds.
 
 Phase, feedback, memory, hysteresis and growth moved to great. A second pass used the same split for bifurcation, chaos, delay and radiation. The previous forecasts remain among the rivals. Criticality still lacks the spin symmetry for each magnet, and action rates from other studies poorly predict who follows through on an intention.
 
@@ -136,7 +136,25 @@ Subtracting adjacent daily totals gives the change in flow since the same hour y
 
 Of the original 987 later crests on 101 rivers, 868 have complete matching windows. Four pairs no longer reproduced the full original list of lags and five other windows had gaps. All 119 unmatched cases keep the earlier forecast. On 59 held-back rivers the mean miss fell from 2.48 hours without closing the cycle to 1.42 hours. Nine in ten misses were within 3 hours against 6. The result holds on matched windows alone. This is reconstruction after the event. The comparison supplies no range for the sinusoidal equation or an advance flood forecast.
 
-A separate check on the next water year covered 64 eligible pairs out of 71 retrieved. On 39 held-back rivers the mean miss was 1.09 hours against 1.67 for the same rival. The strongest rival on the new development rivers instead assumed equal low flows by clock hour. It missed by 1.45 hours, and the difference was inconclusive.
+The [follow-up on the 2024–25 water year](https://github.com/autonomio/Milfoil/pull/124) uses the same gauge pairs, split and method on later crests. It reports the comparison both against the original rival and against the strongest one on the new development rivers.
+
+### Work from a seasonal heat-pump rating
+
+One warm-water efficiency reading is missing from a test report. The seasonal coefficient of performance (COP) already incorporates it, so this is a reconstruction. The gain requires both seasonal ratings, all four cool readings and the three remaining warm readings. A cooler test alone still gives an inconclusive estimate with an 11.4% range.
+
+Use `work.missing_cop(cool, warm)` with two `work.PumpTest` records. List COP, output in kW and cycling coefficients in order of outside temperature (−7, 2, 7, 12 °C). Set just the missing warm COP to `None`. Supply the seasonal COP, design output in kW, and triples of temperature, output and COP at bivalence and the operating limit. A duplicate cold-weather test at the missing temperature is ignored.
+
+Start with the estimate from the cool reading. Sum electricity over the [average heating season](https://www.diva-portal.org/smash/get/diva2%3A1312951/FULLTEXT01.pdf#page=30), allowing for [cycling and backup heat](https://www.chiltrix.com/miscellaneous/App-B-Teknical-SCOP-NEF-EN14825.pdf#page=7). Treat the discrepancy from the cool seasonal rating as a shared loss. Estimate how much the missing reading would need to move to account for the difference between the two discrepancies. Limit this step to 40% and include it in a log fit on other development makers.
+
+Across [6,935 models](https://github.com/RE-Lab-Projects/hplib), compare each maker’s median at each temperature. On 67 held-back makers, mean error was 1.61% against 1.83% for fitting work directly (paired p = 0.038). The 90th percentile was 4.13% against 4.79% for that fit and 4.62% for the tightest rival. Only the −7 °C result was conclusive alone. Brands can share machines. The difference was inconclusive on the 19 makers with no cool curve in common with development makers. Dropping one held-back maker at a time kept the grade in 46 of 67 runs.
+
+### Market prices in repeated auctions
+
+For a laboratory auction, use `formalgen.phenomena.market.next_price(prices, previous_clearing, clearing)`. Start at the first round's mean price. Move three quarters of the way to each later completed round's mean, then add a quarter of the scheduled change in clearing price. For example, prices of 80 and 100 give 95. A rise in clearing price from 100 to 120 raises the forecast to 100. The classroom comparison still carries 30% of the midpoint gap forward.
+
+The [experiment schedules](https://github.com/ikicab/Trading-in-a-Black-Box/blob/master/Data%20overview.pdf) distinguish two sets of values and costs under FullLargeCE. Matching both sides of each sale and including 1,827 sales recorded only by sellers gives 6,604 trades in 1,231 rounds across 104 sessions. Where a matchmaker kept the difference, the price is what the buyer paid.
+
+We replayed all 617 forecasts after the midpoint, updating after each completed round. On 53 held-back sessions, mean error fell from 3.47% with the old fixed gap to 1.87%. Recent prices alone gave 1.90%. The advantage over that comparison was inconclusive. The 90th percentile was 4.65%, against 4.60% for the last price alone. The 22.8% range on the direct price output applies to immediate clearing.
 
 ### Extremes from a week of quiet days
 

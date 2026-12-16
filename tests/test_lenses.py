@@ -65,6 +65,36 @@ class LensTests(TestCase):
         self.assertEqual((matched, total), (868, 987))
         self.assertFalse(standing("delay")["ranges"])
 
+    def test_seasonal_work_and_sensitivity(self):
+        work = model("work")
+        # A pump supplying the whole load at COP 3 uses a third as much work as heat.
+        test = work.PumpTest([3] * 4, 3, 26, [16 - t for t in work.OUTSIDE], [1] * 4, [-10, 26, 3], [-10, 26, 3])
+        for j in range(4):
+            balance, slope, _ = work._balance(test, j, 3)
+            self.assertAlmostEqual(balance, 0)
+            self.assertGreater(slope, 0)
+            below = work._balance(test, j, 3 - 1e-4)[0]
+            above = work._balance(test, j, 3 + 1e-4)[0]
+            self.assertAlmostEqual(slope, (below - above) / 2e-4)
+
+    def test_missing_pump_reading_is_hidden_including_repeated_cold_test(self):
+        work = model("work")
+        rows = evidence.table("pumps")["rows"]
+        self.assertEqual(sum(sum(n for n, *_ in row["tests"]) for row in rows), 6935)
+        i = next(i for i, row in enumerate(rows) if evidence.held_back(row["maker"]) and len(row["tests"]) == 1
+                 and row["tests"][0][2][5][0] == -7)
+        _, cool, warm = rows[i]["tests"][0]
+        cool, warm = work.PumpTest(*cool), work.PumpTest(*warm)
+        gap = warm._replace(cop=[None, *warm.cop[1:]])
+        expected = work.missing_cop(cool, gap)
+        self.assertAlmostEqual(work._reconstruct(rows, 0)[i][0], expected)
+        warm.cop[0] = warm.bivalent[2] = 9
+        self.assertEqual(work.missing_cop(cool, gap), expected)
+        self.assertAlmostEqual(work._reconstruct(rows, 0)[i][0], expected)
+        for bad in (warm, gap._replace(cop=[None] * 4), gap._replace(design=0), gap._replace(seasonal=float("nan"))):
+            with self.assertRaises(ValueError):
+                work.missing_cop(cool, bad)
+
     def test_extremes_after_a_quiet_week(self):
         lens = model("extremes")
         for days in (8, 10, 30, 90, 365):
@@ -304,6 +334,36 @@ class LensTests(TestCase):
             lab, _ = market.evidence()
         self.assertEqual(list(lab), ["pair"])
         self.assertEqual(lab["pair"][0][-2:], [50, 50])
+
+    def test_auction_records_include_trades_reported_only_by_sellers(self):
+        rows = evidence.table("auctions")["rows"]
+        sessions = {r["session"]: r for r in rows}
+        self.assertEqual(len(sessions), 104)
+        self.assertEqual(sum(len(r["prices"]) for r in rows), 1231)
+        self.assertEqual(sessions["Same-game5"]["prices"], [85, 88, 89, 88, 89, 90, 90, 88])
+        self.assertEqual(sessions["BBLargeCE-game8"]["prices"][:3], [75, 85, 100])
+        self.assertEqual(sessions["FullLargeCE-game8"]["values"], [103, 108, *range(123, 159, 5)])
+        self.assertEqual(sessions["FullLargeCE-game9"]["values"], list(range(123, 169, 5)))
+        self.assertEqual(sessions["FullLargeCE-game9"]["costs"], list(range(63, 109, 5)))
+
+    def test_market_updates_after_each_completed_round(self):
+        market = model("market")
+        self.assertEqual(market.next_price([80, 100], 100, 120), 100)
+        self.assertEqual(market.next_price([2], 100, 10), 0)
+        for prices in ([], [-1], [float("nan")]):
+            self.assertRaises(ValueError, market.next_price, prices, 100, 100)
+        auctions = evidence.table("auctions")
+        row = auctions["rows"][0]
+        data = auctions | dict(rows=[row | dict(prices=[80, 100, 120, 90])])
+        with patch.object(market, "table", side_effect=[data, evidence.table("classes")]), \
+                patch.object(market, "versus", lambda errors, **kwargs: errors):
+            lab, _ = market.evidence()
+        first, second = lab[row["session"]]
+        self.assertAlmostEqual(first[0], 100 * (1 - 95 / 120))
+        self.assertAlmostEqual(second[0], 100 * (113.75 / 90 - 1))
+        self.assertEqual(second[-2:], [100 * (100 / 90 - 1), 0])
+        self.assertEqual(standing("market")["ranges"][0]["within"],
+                         market.evidence()[0]["held_back"]["within"]["immediate clearing"])
 
     def test_fluid_control_reproduces_the_development_fit(self):
         import numpy as np
