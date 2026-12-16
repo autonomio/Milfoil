@@ -42,12 +42,17 @@ LAB = {
                  " labels: the names of A and B", False, [("Weight of A", 0, 1, .01, .5)]),
 }
 TIMED = [form for form, (purpose, _, _) in LAB.items() if purpose.endswith(TIME)]
-# Eight models sketch, with a hand-written equation, what a lens computes. A
-# turn that runs a check plots the lens instead, with a receipt, and the reader
-# reruns it with other givens. A sketch is for an answer that runs none. Four
-# share their lens's name for that reason.
-SKETCHES = dict(balance="balance", queue="congestion", oscillator="oscillation", cooling="heat",
-                sampling="sampling", growth="growth", bayes="inference", diffusion="diffusion")
+# Seven models drew, with a hand-written equation, what a lens computes. An
+# experiment on the lens draws the same curve, each value with a receipt, and
+# the reader reruns it with other givens, so new answers plot that instead.
+# Saved answers still open the models, and their stamp names the lens. The
+# oscillator stays: its free decay is not the driven steady state the
+# oscillation lens computes.
+SKETCHES = dict(balance="balance", queue="congestion", cooling="heat", sampling="sampling", growth="growth",
+                bayes="inference", diffusion="diffusion")
+# Two forms were named like lenses. Saved answers keep the old names, which
+# draw the same figures.
+RENAMED = dict(decision="choices", allocation="budget")
 
 # Each purpose says when to use the form, the shape of its item values and
 # what the shared fields mean for it. Errors quote it, so it names the shape.
@@ -85,7 +90,7 @@ DATA = {
             " unit: what is counted",
     "treemap": "Shares of a whole by area [positive weight]",
     "funnel": "How many remain through successive stages [count], decreasing or level. unit: what is counted",
-    "allocation": "Parts of one budget [nonnegative amount]",
+    "budget": "Parts of one budget [nonnegative amount]",
 }
 
 DIAGRAMS = {
@@ -94,11 +99,14 @@ DIAGRAMS = {
              " moves the same way, -1 when it moves the opposite way",
     "tree": "A hierarchy in parent-first order. Root links=[], each other item links=[index of parent]."
             " Optionally [value] for every item, in unit",
-    "decision": "Paths from a question, one item per choice with its consequence in detail",
+    "choices": "Paths from a question, one item per choice with its consequence in detail",
     "timeline": "A chronology, optionally [position] for every item, ascending, such as a year",
     "venn": "Two overlapping sets. Three items in order: left only, shared, right only."
             " labels: the two set names, left then right",
 }
+for old, new in RENAMED.items():
+    group = DATA if new in DATA else DIAGRAMS
+    group[old] = group[new]
 
 # What every form of a group has in common, ahead of its forms in the guide.
 INTRO = {
@@ -116,13 +124,18 @@ INTRO = {
                " Each item's detail is what the reader sees on selecting it.",
     "model": "Models are built-in equations the reader can move, basis illustrative. parameters hold the"
              " answer's starting values in the order given; each slider spans the neighbourhood of its value."
-             " A model that names a lens only sketches what that lens computes. When the answer runs a check,"
-             " plot the lens instead: its values carry a receipt and the reader reruns it with other givens."
-             " Use the sketch in an answer that runs no check.",
+             " For what a lens computes, such as a stock over time, a queue's delay, cooling, aliasing, growth"
+             " toward capacity, a posterior or spreading, run an experiment on that lens and plot it: each value"
+             " carries a receipt and the reader reruns it with other givens.",
 }
 
 FORMS = {**DATA, **DIAGRAMS, **{k: v[0] for k, v in LAB.items()}}
-LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treemap=12, funnel=12, allocation=12,
+# What a new answer uses instead of a form that only saved answers still use.
+RETIRED = {**{form: f"Run an experiment on the {lens} lens and plot it, so the reader can rerun it"
+              for form, lens in SKETCHES.items()},
+           **{old: f'Use form "{new}"' for old, new in RENAMED.items()}}
+OFFERED = [form for form in FORMS if form not in RETIRED]
+LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treemap=12, funnel=12, budget=12,
               regime=6)
 # A number as the figures read a position from a label.
 NUMBER = re.compile(r"[−-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
@@ -153,7 +166,7 @@ def ascending(labels):
     xs = [float(s.strip().replace("−", "-")) for s in labels]
     return all(isfinite(x) for x in xs) and all(b > a for a, b in zip(xs, xs[1:]))
 LENGTHS = dict(bars=1, slope=2, waterfall=1, interval=3, box=5, scatter=2, histogram=3, pareto=2,
-               calibration=2, band=3, tradeoff=2, dots=2, treemap=1, funnel=1, allocation=1)
+               calibration=2, band=3, tradeoff=2, dots=2, treemap=1, funnel=1, budget=1)
 
 
 def catalog():
@@ -163,11 +176,11 @@ def catalog():
         _, motion, parameters = LAB.get(key, (None, key == "line", []))
         controls = [dict(label=label, min=low, max=high, step=step, initial=initial)
                     for label, low, high, step, initial in parameters]
-        limit = 0 if key in LAB and key != "tradeoff" else LIMITS.get(key, 16 if key in DATA else 12)
+        limit = 0 if key in LAB and key != "tradeoff" else LIMITS.get(RENAMED.get(key, key), 16 if key in DATA else 12)
         lens = SKETCHES.get(key)
         result[key] = dict(group="model" if key in LAB else "data" if key in DATA else "diagram",
                            purpose=purpose, controls=controls, motion=motion, max_items=limit,
-                           lens=lens, sketches=FAMILIES[lens]["name"] if lens else None)
+                           offered=key not in RETIRED, lens=lens, sketches=FAMILIES[lens]["name"] if lens else None)
     return result
 
 
@@ -176,8 +189,7 @@ GUIDE = "\n".join(
     "\n".join([intro] + [f"{key} ({info['max_items']} items max) {info['purpose']}"
                          + (". parameters in order: " + ", ".join(f"{c['label']} {c['min']}..{c['max']}"
                                                                  for c in info["controls"]) if info["controls"] else "")
-                         + (f". Sketches the {info['lens']} lens" if info["lens"] else "")
-                         for key, info in CATALOG.items() if info["group"] == group])
+                         for key, info in CATALOG.items() if info["group"] == group and info["offered"]])
     for group, intro in INTRO.items())
 
 
@@ -253,7 +265,7 @@ class Visual(Record):
             given(v / scale, (_half(v) if v else finest) / scale) for scale in ((1, 100) if units & PERCENT else (1,)))]
 
     def check(self):
-        form, items = self.form, self.items
+        form, items = RENAMED.get(self.form, self.form), self.items
         limit = CATALOG[form]["max_items"]
         if not self.title.strip() or not self.description.strip():
             raise ValueError("Give each visual a title and an explanation of its basis")
@@ -334,12 +346,12 @@ class Visual(Record):
                                         or not isfinite(v[2] / (v[1] - v[0]))
                                         or i and v[0] < items[i-1].values[1]):
                 raise ValueError(FORMS[form])
-            if form in ("allocation", "funnel", "treemap") and (v[0] < 0 or form == "treemap" and v[0] == 0):
+            if form in ("budget", "funnel", "treemap") and (v[0] < 0 or form == "treemap" and v[0] == 0):
                 raise ValueError(FORMS[form])
             if i and v and (form == "funnel" and v[0] > items[i-1].values[0]
                             or form == "timeline" and v[0] < items[i-1].values[0]):
                 raise ValueError(FORMS[form])
-        if form in ("allocation", "funnel") and not any(item.values[0] for item in items):
+        if form in ("budget", "funnel") and not any(item.values[0] for item in items):
             raise ValueError("A part-to-whole figure needs a positive total")
 
 

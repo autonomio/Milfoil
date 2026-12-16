@@ -30,7 +30,7 @@ from .rerun import adjustable, request as rerun_request
 from .research_models import ASTRA, MODELS, model_args
 from .tracing import destination
 from .turn_stream import TurnStream, _MESSAGES
-from .visuals import CATALOG, GUIDE, Reference, Visual, check_parameters, complete_visual
+from .visuals import CATALOG, GUIDE, OFFERED, RETIRED, Reference, Visual, check_parameters, complete_visual
 from . import claim_store
 from .world import MAX_READS, WORLD_BYTES, check_update, continuation, size
 
@@ -209,6 +209,8 @@ _CHOICES = "Give exactly four distinct actions of up to 64 characters each, with
 
 
 class _Visual(Visual):
+    # New answers draw the forms the guide offers. Saved ones keep theirs.
+    form: Literal[*OFFERED]
     checks: list[int] = Field(description="For a derived figure, the zero-based checks of this turn whose results "
                                           "it reads. [] for every other basis")
     sources: list[int] = Field(description="For a reported figure, the zero-based sources read this turn whose "
@@ -866,6 +868,8 @@ def validate_answer(answer, checks, *, new=False, sources=()):
         raise ValueError("Use at most 192 drawing marks per turn")
     for element in answer.elements:
         if isinstance(element, Visual):
+            if new and element.form in RETIRED:
+                raise ValueError(f"New answers no longer use the {element.form} form. {RETIRED[element.form]}")
             element.check()
             if element.checks:
                 _read(element, checks, answer.derivations or [])
