@@ -11,6 +11,8 @@ const capitals = {
   6:"4030100105163645443303", 7:"004016", 8:"130201103041423313041636454433",
   9:"430301103041453606", "/":"0640", "-":"0343", ".":"2526", "·":"2323", "°":"1020211110", " ":""
 };
+import {axis as tickStyle, figures, group} from "./visual-kit.js";
+
 const ns = "http://www.w3.org/2000/svg";
 export function svg(type, attrs = {}, parent, text) {
   const node = document.createElementNS(ns, type);
@@ -47,7 +49,8 @@ export function caption(parent, text) {
   letters(node,text,1,12);
   parent.replaceChildren(node);
 }
-export const number = n => Number(n.toPrecision(5)).toString();
+// Five significant figures, written as every figure writes numbers.
+export const number = n => figures(n, 5);
 // A display axis converts engine units for reading only: 294.15 K is shown as 21.0 °C.
 export const toShown = (v, a) => a ? v*a.scale + a.offset : v;
 export function shown(v, a, unit = true) {
@@ -59,7 +62,7 @@ export function shown(v, a, unit = true) {
     return (v < 0 ? "−" : "") + (major && minor ? major+" "+whole+" "+minor+" "+small :
       minor ? minor+" "+small : major+" "+whole);
   }
-  let text = v.toFixed(a.digits);
+  let text = v.toFixed(a.digits).replace(/\d+(\.\d+)?/, group);
   if (!/[1-9]/.test(text)) text = text.replace("-","");
   text = text.replace("-","−");
   return unit && a.unit ? text+" "+a.unit : text;
@@ -121,14 +124,17 @@ export function draw(plot, state) {
     letters(plot,x===null?"ROW":name(x)+" / "+(sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,true);
     // Ticks fall on round values of the shown unit, then map back to engine units.
     const back = (v,a) => a ? (v-a.offset)/a.scale : v;
-    const tick = v => number(v).replace("-","−");
-    for(const v of ticks(toShown(ymin,sy),toShown(ymax,sy),Math.max(2,Math.floor((bottom-top)/46)))) {
+    // Tick numbers are written as on every figure, in one style per axis.
+    const across = ticks(toShown(xmin,sx),toShown(xmax,sx),Math.max(2,Math.floor((right-left)/75)));
+    const up = ticks(toShown(ymin,sy),toShown(ymax,sy),Math.max(2,Math.floor((bottom-top)/46)));
+    const xTick = tickStyle(across), yTick = tickStyle(up);
+    for(const v of up) {
       path("M"+left+" "+Y(back(v,sy))+"h-6","p1");
-      svg("text",{x:left-11,y:Y(back(v,sy))+5,"text-anchor":"end",class:"muted"},plot,tick(v));
+      svg("text",{x:left-11,y:Y(back(v,sy))+5,"text-anchor":"end",class:"muted"},plot,yTick(v));
     }
-    for(const v of ticks(toShown(xmin,sx),toShown(xmax,sx),Math.max(2,Math.floor((right-left)/75)))) {
+    for(const v of across) {
       path("M"+X(back(v,sx))+" "+bottom+"v6","p1");
-      svg("text",{x:X(back(v,sx)),y:bottom+22,"text-anchor":"middle",class:"muted"},plot,tick(v));
+      svg("text",{x:X(back(v,sx)),y:bottom+22,"text-anchor":"middle",class:"muted"},plot,xTick(v));
     }
     path("M"+left+" "+(bottom+30)+"v4H"+right+"v-4","p5");
   }

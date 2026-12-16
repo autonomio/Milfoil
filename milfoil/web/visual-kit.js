@@ -38,7 +38,7 @@ export function figures(v, digits) {
   const whole = Math.floor(Math.log10(a)) + 1;
   return sign + group(String(Number(a.toPrecision(Math.max(digits, whole)))));
 }
-function group(s) {
+export function group(s) {
   const [whole, fraction] = s.split(".");
   const grouped = whole.length > 4 ? whole.replace(/\B(?=(\d{3})+$)/g, GROUP) : whole;
   return fraction ? grouped + "." + fraction : grouped;
@@ -451,4 +451,77 @@ export function reading(element, i, column) {
     }
     default: return v.length ? v.map(n => number(n)).join(" · ") + (unit ? SPACE + unit : "") : "";
   }
+}
+
+// One timeline for every figure that moves. It advances 25 points a second,
+// so a whole pass takes four seconds, and stops at 100. Play runs on from
+// where the reader is, and Replay from the start. Pausing, dragging or any
+// other setting stops it where it is. The position travels through the view
+// with `started` (Unix seconds), so every page showing the figure moves with
+// it, and it plays here at once even where nothing is shared.
+export const RATE = 25;
+export const played = ({progress, started}, rest = 100) => progress == null ? rest : started == null ? progress
+  : Math.min(100, progress + Math.floor(Math.max(0, Date.now() / 1000 - started) * RATE));
+export function player(parent, {selection, rest, show, commit}) {
+  const make = (tag, control) => {
+    const node = document.createElement(tag);
+    if (control) node.dataset.figureControl = control;
+    return node;
+  };
+  const row = make("div"), button = make("button", "play"), slider = make("input", "progress"), percent = make("span");
+  row.className = "mf-timeline";
+  row.append(button, slider, percent);
+  parent.append(row);
+  button.type = "button";
+  Object.assign(slider, {type: "range", min: 0, max: 100, step: 1});
+  slider.setAttribute("aria-label", "Timeline");
+  let at = played(selection, rest), clock = null, task = 0;
+  function set(p) {
+    at = p;
+    slider.value = p;
+    percent.textContent = p + "%";
+    slider.setAttribute("aria-valuetext", percent.textContent);
+    button.textContent = clock ? "Pause" : p === 100 ? "Replay" : "Play";
+  }
+  function stop() {
+    cancelAnimationFrame(task);
+    clock = null;
+    set(at);
+  }
+  function tick() {
+    if (!row.isConnected || !clock) return;
+    const p = played(clock);
+    if (p !== at) {
+      set(p);
+      show(p);
+    }
+    if (p === 100) stop();
+    else task = requestAnimationFrame(tick);
+  }
+  function run(from) {
+    cancelAnimationFrame(task);
+    clock = from;
+    set(at);
+    task = requestAnimationFrame(tick);
+  }
+  button.onclick = () => {
+    if (clock) {
+      stop();
+      return commit({progress: at, started: null});
+    }
+    const from = {progress: at === 100 ? 0 : at, started: Date.now() / 1000};
+    set(from.progress);
+    show(from.progress);
+    run(from);
+    commit(from);
+  };
+  slider.oninput = () => {
+    stop();
+    set(slider.valueAsNumber);
+    show(at);
+  };
+  slider.onchange = () => commit({progress: at, started: null});
+  set(at);
+  if (selection.started != null && at < 100) run({progress: selection.progress, started: selection.started});
+  return {set, stop, get at() { return at; }};
 }

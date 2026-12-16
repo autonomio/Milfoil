@@ -1,5 +1,5 @@
 import {svg} from "./plot.js";
-import {number, reading} from "./visual-kit.js";
+import {number, played, player, reading} from "./visual-kit.js";
 import {renderData} from "./visual-data.js";
 import {diagramForms, renderDiagrams} from "./visual-diagrams.js";
 import {controlLabel, controlRange, renderLab} from "./visual-lab.js";
@@ -19,15 +19,16 @@ function add(parent,tag,cls="",text="") {
 // as map selections, so a saved file, another tab and the next reply agree.
 export function visual(root,element,selection,inspect,info) {
   const {items,form}=element;
-  let selected=selection.selected??0, progress=selection.progress??100;
+  let selected=selection.selected??0, progress=played(selection,100);
   const parameters=[...(selection.parameters??element.parameters)];
   const chart=svg("svg",{class:"mf-visual",role:"img","aria-label":element.title},root);
   // The stamp above names the figure's basis, as on every other figure.
   const note=add(root,"div","mf-visual-note");
   note.append(element.description);
-  let frame=0, stop=()=>{}, selector, data, detail, result, slider, position, locate=null, drawnWidth=0;
+  let stop=()=>{}, timeline, selector, data, detail, result, locate=null, drawnWidth=0;
   const controls=[];
-  const save=()=>inspect({selected,progress,parameters:[...parameters]});
+  // Any setting pauses a playing timeline where it stands.
+  const save=()=>inspect({selected,progress,parameters:[...parameters],started:null});
   // Focus follows the selection into the redrawn figure before it is saved,
   // so a page that redraws on save finds the same control to return to.
   function select(index) {
@@ -72,10 +73,7 @@ export function visual(root,element,selection,inspect,info) {
       result.value.textContent=drawn.value;
       chart.setAttribute("aria-label",element.title+". "+drawn.name+" "+drawn.value);
     }
-    if (slider) {
-      slider.value=progress;
-      position.textContent=progress+"%";
-    }
+    timeline?.set(progress);
     controls.forEach(({input,output},i)=>{
       input.value=parameters[i];
       output.textContent=number(parameters[i]);
@@ -128,35 +126,10 @@ export function visual(root,element,selection,inspect,info) {
     result={name:add(row,"span"),value:add(row,"output")};
   }
   if (info.motion) {
-    const row=add(root,"div","mf-timeline");
-    const play=add(row,"button","","Play");
-    play.dataset.figureControl="play";
-    slider=add(row,"input");
-    Object.assign(slider,{type:"range",min:0,max:100,step:1});
-    slider.dataset.figureControl="frame";
-    slider.setAttribute("aria-label","Inspect frame");
-    position=add(row,"span");
-    stop=()=>{
-      cancelAnimationFrame(frame);
-      frame=0;
-      play.textContent="Play";
-    };
-    slider.oninput=()=>{stop();progress=slider.valueAsNumber;paint();};
-    slider.onchange=save;
-    play.onclick=()=>{
-      if (frame) {stop();save();return;}
-      if (progress>=100) progress=0;
-      const start=performance.now()-progress*60;
-      play.textContent="Pause";
-      const tick=time=>{
-        if (!root.isConnected) return;
-        const next=Math.max(0,Math.min(100,Math.round((time-start)/60)));
-        if (next!==progress) {progress=next;paint();}
-        if (progress<100) frame=requestAnimationFrame(tick);
-        else {stop();save();}
-      };
-      frame=requestAnimationFrame(tick);
-    };
+    // A model opens on its whole run, where a drawing opens as it is drawn.
+    timeline=player(root,{selection,rest:100,show:p=>{progress=p;paint();},
+      commit:v=>inspect({selected,parameters:[...parameters],...v})});
+    stop=()=>timeline.stop();
   }
   if (parameters.length) {
     const panel=add(root,"div","mf-controls");
