@@ -47,16 +47,21 @@ DATA = {
     "interval": "Estimates with their uncertainty, such as confidence intervals [low,estimate,high]",
     "box": "Distributions compared by quartiles [min,q1,median,q3,max]",
     "scatter": "How two measures relate across items [x,y]. x_label and y_label: the two measures",
-    "line": "Series over evenly spaced positions, one item per series of 2..64 aligned y values."
-            " labels: one name per position, such as years, or []",
+    "line": "Series over ordered positions, one item per series of 2..64 aligned y values."
+            " labels: one name per position, such as years, or []. Labels that are all ascending numbers"
+            " space the positions as those numbers",
     "heatmap": "A matrix, one item per row of 1..16 aligned values. labels: the column names."
                " x_label: what the columns are. y_label: what the rows are. unit: of the cells",
     "histogram": "How one measure is distributed, non-overlapping ordered bins [low,high,count]."
                  " x_label: the measure. unit: its unit",
     "pareto": "Options by cost and gain [cost,gain], the frontier joining those no other option beats."
               " x_label: the cost. y_label: the gain",
-    "calibration": "Forecast reliability [predicted probability,observed frequency], both 0..1",
-    "band": "A central value and its range across successive settings, one item per setting [low,central,high]",
+    "calibration": "Forecast reliability [predicted probability,observed frequency], both 0..1,"
+                   " or [predicted,observed,number of forecasts] for every item",
+    "band": "A central value and its range across successive settings, one item per setting [low,central,high]."
+            " To set a forecast against its outcome, give the settings observed so far"
+            " [low,central,high,observed]; now is the last of them. Item labels that are all ascending numbers"
+            " space the settings as those numbers",
     "dots": "A count out of a total, one mark per unit. One item [highlighted,total], integers, total 1..400."
             " unit: what is counted",
     "treemap": "Shares of a whole by area [positive weight]",
@@ -80,7 +85,9 @@ DIAGRAMS = {
 INTRO = {
     "data": "Data charts show values measured, reported by a named source or derived from this turn's results,"
             " never invented. x_label and y_label name the axes and may end in \" · unit\". unit is the unit of"
-            " the values unless a form says otherwise. Leave labels [] unless a form names them.",
+            " the values unless a form says otherwise. Leave labels [] unless a form names them. Points, lines,"
+            " bands, histograms, intervals and boxes read on a log axis where its values are all positive and"
+            " span a thousandfold or more.",
     "diagram": "Diagrams show structure and reasoning, basis conceptual unless the items come from a named source."
                " Each item's detail is what the reader sees on selecting it.",
     "model": "Models are built-in equations the reader can move, basis illustrative. parameters hold the"
@@ -167,11 +174,15 @@ class Visual(Record):
         for i, item in enumerate(items):
             v = item.values
             length = LENGTHS.get(form, 0)
-            if form in ("line", "heatmap", "timeline", "cycle", "tree"):
+            if form in ("line", "heatmap", "timeline", "cycle", "tree", "calibration"):
                 length = len(items[0].values)
                 if (form == "line" and not 2 <= length <= 64 or form == "heatmap" and not 1 <= length <= 16
-                        or form in ("timeline", "cycle", "tree") and length > 1):
+                        or form in ("timeline", "cycle", "tree") and length > 1
+                        or form == "calibration" and length not in (2, 3)):
                     raise ValueError(FORMS[form])
+            # The observed outcome is a fourth value, from the first setting on.
+            if form == "band" and len(v) == 4 and (not i or len(items[i - 1].values) == 4):
+                length = 4
             if not item.label.strip() or len(v) != length or any(abs(x) > 1e15 for x in v):
                 raise ValueError(f"Invalid {form} item {i}. {FORMS[form]}")
             if form == "tree" and i:
@@ -179,11 +190,12 @@ class Visual(Record):
                     raise ValueError(FORMS[form])
             elif item.links:
                 raise ValueError("Only child nodes in a tree need links")
-            if form in ("box", "interval", "band") and v != sorted(v):
+            if form in ("box", "interval", "band") and v[:LENGTHS[form]] != sorted(v[:LENGTHS[form]]):
                 raise ValueError("Put bounds in ascending order")
             if form == "cycle" and v and v[0] not in (-1, 1):
                 raise ValueError(FORMS[form])
-            if form == "calibration" and not all(0 <= n <= 1 for n in v):
+            if form == "calibration" and not (all(0 <= n <= 1 for n in v[:2])
+                                              and all(n >= 0 and n.is_integer() for n in v[2:])):
                 raise ValueError(FORMS[form])
             if form == "tradeoff" and not all(0 <= n <= 100 for n in v):
                 raise ValueError(FORMS[form])
