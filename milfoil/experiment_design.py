@@ -122,9 +122,12 @@ class Design:
             if not isinstance(spec, dict) or not _number(spec.get("cost")) or spec["cost"] <= 0:
                 raise ValueError("Each probe needs a positive finite cost.")
             bernoulli = spec.keys() == {"law", "cost"} and spec["law"] == "bernoulli"
-            gaussian = spec.keys() == {"sigma", "cost"} and _number(spec["sigma"]) and spec["sigma"] > 0
+            gaussian = (spec.keys() - {"threshold"} == {"sigma", "cost"}
+                        and _number(spec["sigma"]) and spec["sigma"] > 0)
             if not (bernoulli or gaussian):
                 raise ValueError("Specify a positive finite sigma or a Bernoulli law for each probe.")
+            if "threshold" in spec and not _number(spec["threshold"]):
+                raise ValueError("Use a finite threshold in the readout unit.")
             self._probes[readout] = dict(spec, unit=units[readout])
         self._point_count = point_count
         limit = MAX_DESIGN_CELLS // (len(prior) * len(probes))
@@ -194,7 +197,7 @@ class Design:
             else:
                 design = measurement_design(predictions, self._prior, readout=readout, unit=spec["unit"],
                                             sigma=spec["sigma"], costs=dict.fromkeys(predictions, spec["cost"]),
-                                            cost_unit=self._cost_unit)
+                                            cost_unit=self._cost_unit, threshold=spec.get("threshold"))
                 measurement, menu = design["measurement"], design["tests"]
             for i, (name, test) in enumerate(menu.items()):
                 tests[name] = dict(spec, **test, point=i, controls=self._controls[i].copy(), readout=readout,

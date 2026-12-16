@@ -64,6 +64,15 @@ class Pattern(Record):
 class Probe(Record):
     sigma: Number = Field(gt=0)
     cost: Number = Field(gt=0)
+    threshold: Number | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Preserve the canonical manifest of existing midpoint probes.
+        data = handler(self)
+        if self.threshold is None:
+            data.pop("threshold", None)
+        return data
 
 
 class BernoulliProbe(Record):

@@ -376,7 +376,10 @@ Use design only with defensible priors, noise scales and costs. State their basi
 test sensitivity. Set prior by hypothesis, cost_unit, probes by display with sigma and
 cost for Gaussian noise, or {"law":"bernoulli","cost":1} only on a display predicting
 the probability of a binary outcome. A Gaussian probe scores a binary observation below
-or at/above the reported threshold at that setting. State the threshold when reporting bits.
+or at/above the reported threshold at that setting. When the instrument has a fixed
+threshold, include it in the probe, e.g. {"sigma":0.07,"cost":1,"threshold":0.5}.
+Otherwise the threshold defaults to the midpoint of the extreme active predictions
+at each setting. State the threshold when reporting bits.
 Set require_targets=true for hard targets. Record only actual observations and
 disjoint holdout as arrays of {"test":"0:display","value":NUMBER}. Never invent feedback.
 Without these inputs, compare predictions and state what measurements could distinguish

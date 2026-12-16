@@ -31,6 +31,16 @@ def matched():
 
 
 class ExperimentDesignTests(unittest.TestCase):
+    def test_fixed_threshold_is_per_probe_and_applies_to_holdout(self):
+        design = Design(PRIOR, {"x": dict(sigma=1, cost=1, threshold=0), "y": dict(sigma=1, cost=1)},
+                        {"x": "m", "y": "m"}, holdout=[dict(test="1:x", value=0)])
+        for i in range(2):
+            design.add(i, {"t": i}, dict(slow=dict(x=i, y=i), fast=dict(x=i+1, y=i+1)))
+        result = design.report()
+        self.assertEqual(result["tests"]["1:x"]["threshold"], 0)
+        self.assertEqual(result["tests"]["1:y"]["threshold"], 1.5)
+        self.assertEqual(result["holdout"]["history"][0]["outcome"], "at_or_above")
+
     def test_equal_oscillator_amplitudes_only_phase_separates(self):
         probes = {"amplitude_m": dict(sigma=.1, cost=1), "lag_rad": dict(sigma=.2, cost=2)}
         design = Design({"soft": .5, "stiff": .5}, probes, oscillation.SPEC["outputs"])
@@ -147,6 +157,9 @@ class ExperimentDesignTests(unittest.TestCase):
             dict(probes={"outflow_W": dict(sigma=0, cost=1)}),
             dict(probes={"outflow_W": dict(sigma=True, cost=1)}),
             dict(probes={"outflow_W": dict(sigma=1, cost=math.inf)}),
+            dict(probes={"outflow_W": dict(sigma=1, cost=1, threshold=True)}),
+            dict(probes={"outflow_W": dict(sigma=1, cost=1, threshold=math.inf)}),
+            dict(probes={"outflow_W": dict(law="bernoulli", cost=1, threshold=0)}),
             dict(observations=[sample, sample]), dict(observations=[sample], holdout=[sample]),
             dict(observations=[sample | dict(value=math.nan)]), dict(holdout=[sample | dict(value=False)]),
             dict(observations=[sample | dict(test="1:temperature_K")]), dict(observations=[{}]),
