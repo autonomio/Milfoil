@@ -1029,7 +1029,7 @@ class Inquiry:
             if turn["checks"]:
                 execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))
             complete_visual(turn["answer"])
-            check_update(turn, self.book["id"], turns[:-1])
+            check_update(turn, turns[:-1])
             turn["id"] = digest(turn)
             phase = "ready"
         else:
