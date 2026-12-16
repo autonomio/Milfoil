@@ -25,6 +25,49 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_shaft_estimate_uses_advance_and_thrust_but_no_faster_power(self):
+        import numpy as np
+
+        lens = model("dissipation")
+        data = evidence.table("rotors")["rows"]
+        held = next(r for r in data if evidence.held_back(r["design"]))
+        slow, points, found = lens._operating_points(held["runs"])
+        self.assertLess(max(slow[:, 0]), min(points[:, 0]))
+        self.assertEqual(points.shape[1], 3)
+        estimate = lens.shaft_power_coefficient(slow, *points[0])
+        self.assertGreaterEqual(estimate, points[0, 1] * points[0, 2])
+        errors = lens._shaft_errors(data)[held["design"]]
+        self.assertAlmostEqual(errors[0][0], 100 * abs(estimate / found[0] - 1))
+        for r in data:
+            if evidence.held_back(r["design"]):
+                for run in r["runs"]:
+                    run[-1] *= 2
+        with patch.object(lens, "table", return_value={"rows": data}):
+            self.assertAlmostEqual(estimate, lens.shaft_power_coefficient(slow, *points[0]))
+        slow2, points2, found2 = lens._operating_points(held["runs"])
+        np.testing.assert_array_equal(points, points2)
+        np.testing.assert_array_equal(found * 2, found2)
+        self.assertEqual(slow2.shape, slow.shape)
+
+    def test_rotor_power_scaling_and_positive_loading(self):
+        import numpy as np
+
+        lens = model("dissipation")
+        # At J = .5 and CT = .1, useful power is .05. A further .03 goes into losses.
+        slow = np.array([[2000, j, .1, j * .1 + .03] for j in (.3, .4, .5, .6, .7)])
+        points = np.array([[4000, .5, .1]])
+        base, scale, change = lens._load_curve(slow, points)
+        self.assertAlmostEqual(base[0], .08, places=5)
+        np.testing.assert_allclose(change[0, :3], 0, atol=1e-5)
+        self.assertAlmostEqual(change[0, 3] * scale[0], .03 * log(2), places=5)
+        power = lens.predict(0, 2, 1, quadratic=.03)["power"]
+        self.assertAlmostEqual(power, .03 * 2 ** 3)
+        for args in [(slow, 2000, .5, .1), (slow, 4000, .5, -1), (slow[:2], 4000, .5, .1),
+                     (slow, 4000, float("nan"), .1), (slow[[0, 0, 0]], 4000, .5, .1)]:
+            self.assertRaises(ValueError, lens.shaft_power_coefficient, *args)
+        slow[0, 3] = .01
+        self.assertRaises(ValueError, lens.shaft_power_coefficient, slow, 4000, .5, .1)
+
     def test_weekly_flow_respects_extrema_and_volume(self):
         recover = model("conversion").recession_week
         for total in (250, 420, 625):
