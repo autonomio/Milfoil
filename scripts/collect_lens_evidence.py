@@ -5,7 +5,7 @@
     python scripts/collect_lens_evidence.py standing   # judge every lens again on the stored tables
 
 Nothing is fitted or scored here. Each collector only selects, joins and rounds reported values, so the
-judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, rdata, and pdftotext
+judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, h5py, rdata, and pdftotext
 for the scanned reports.
 """
 
@@ -241,6 +241,36 @@ def rivers():
         peaks = [r[2] for r in rows]
         if len(rows) >= 3 and all(a < b for a, b in zip(peaks, peaks[1:])):
             yield from ((river[dye], dye, *r) for r in rows)
+
+
+DRIFTERS = "https://data.pmel.noaa.gov/generic/erddap/files/gdp_hourly_velocities/gps/"
+
+
+@collects("drifters", source=DRIFTERS,
+          locator="Elipot et al. (2016), NOAA Global Drifter Program v1.04c. First 1,024 GPS files by SHA-256 of "
+                  "filename. Hourly positions 24–96, drogue attached, fix gaps at most 3 h plus 1 min. East and north "
+                  "increments in decimeters on a tangent plane at hour 24. Group by first fix in 10° cells.",
+          licence="NOAA, CC0-1.0", columns=["cell", "drifter", "latitude", "east_dm", "north_dm"])
+def drifters():
+    import h5py
+
+    def read(name):
+        data = get(DRIFTERS + name)
+        with h5py.File(io.BytesIO(data), "r") as f:
+            time, lat, lon, gap = (f[k][0, 24:97].astype(float) for k in ("time", "latitude", "longitude", "gap"))
+            lost = f["drogue_lost_date"][0]  # Negative if still attached, zero if status unknown.
+            if len(time) != 73 or not (lost < 0 or lost > time[-1]) or not np.all(np.diff(time) == 3600):
+                return
+            if not (np.all(abs(lat) < 90) and np.all(abs(lon) <= 180) and np.all((gap >= 0) & (gap <= 10860))):
+                return
+            cell = ",".join(str(int(f[x][0, 0] // 10) * 10) for x in ("latitude", "longitude"))
+        east = np.diff(np.unwrap(lon, period=360)) * np.cos(np.radians(lat[0]))
+        return cell, name[8:-3], lat[0], np.rint(1111950 * east), np.rint(1111950 * np.diff(lat))
+
+    names = frame(DRIFTERS + ".csv").Name
+    files = sorted((n for n in names if re.fullmatch(r"drifter_\d+\.nc", n)), key=lambda n: sha256(n.encode()).digest())
+    with ThreadPoolExecutor(5) as pool:
+        yield from filter(None, pool.map(read, files[:1024]))
 
 
 @collects("conversion", source=RDATASETS + "../datasets.html",

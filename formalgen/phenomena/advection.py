@@ -29,11 +29,15 @@ SPEC = {
 }
 
 
+def _position(center, velocity, time):
+    return center + velocity * time
+
+
 @finite_inputs(SPEC)
 def predict(center, velocity, time, sigma, peak, x, mixing=0):
     if sigma <= 0 or min(time, peak, mixing) < 0:
         raise ValueError(SPEC["domain"])
-    position = center + velocity * time
+    position = _position(center, velocity, time)
     width = sqrt(sigma * sigma + 2 * mixing * time) if mixing else sigma
     z = (x - position) / width
     return dict(position=position, concentration=peak * (sigma / width) * exp(-0.5 * z * z), width=width)
@@ -73,8 +77,78 @@ def invariants():
             holds("Moving along with the flow changes nothing", sample, alongside)]
 
 
+def _drift(latitude, before, shift, after, *, rotation=True, tide=True):
+    """Condition the hourly velocity field on both flanks and the integral through the gap."""
+    import numpy as np
+
+    # East + i north. The inertial component turns clockwise north of the equator.
+    h = np.arange(36)
+    lag = h[:, None] - h
+    cov = np.exp(-abs(lag) / 72) + .002 * np.eye(36)
+    if tide:
+        cov += .125 * np.cos(2 * np.pi * lag / 12.42)
+    if rotation:
+        rate = 2 * np.pi * np.sin(np.radians(latitude)) / 11.967
+        cov = cov + .5 * np.exp(-abs(lag) / 24 - 1j * rate * lag)
+    # One row per observed hour, then one for the entire missing half day.
+    obs = np.vstack((np.eye(36)[h // 12 != 1], h // 12 == 1))
+    cross = cov @ obs.T
+    weights = np.linalg.solve(obs @ cross, np.r_[before, after, shift])
+    return cross[12:24] @ weights
+
+
+def _crossing(steps, shift):
+    """Project onto the chord and take the first crossing, including when the current reverses."""
+    x = 0.
+    for hour, velocity in enumerate((steps / shift).real):
+        end = _position(x, velocity, 1)
+        if end >= .5:
+            return float(hour + (.5 - x) / velocity)
+        x = end
+    raise ValueError("The track does not reach the midpoint")
+
+
+def drifter_crossing(latitude, before, shift, after):
+    """Hours to cross the perpendicular bisector of a 12 h gap. Supply east/north displacements in meters.
+
+    Both flanks are 12 hourly steps in time order. Only the net displacement is known inside the gap.
+    """
+    import numpy as np
+
+    steps = np.asarray([*before, shift, *after], dtype=float)
+    if (len(before) != 12 or len(after) != 12 or steps.shape != (25, 2) or not np.isfinite(steps).all()
+            or not -90 < latitude < 90 or not steps[12].any()):
+        raise ValueError("Need a latitude, two 12-hour tracks and a nonzero displacement between them")
+    track = steps[:, 0] + 1j * steps[:, 1]
+    d = track[12]
+    return _crossing(_drift(latitude, track[:12], d, track[13:]), d)
+
+
+def _at_sea(row):
+    import numpy as np
+
+    dm = np.column_stack((row["east_dm"], row["north_dm"]))
+    steps = dm / 10
+    for i in range(12, 60, 12):
+        left, hidden, right = steps[i - 12:i], steps[i:i + 12], steps[i + 12:i + 24]
+        shift = dm[i:i + 12].sum(axis=0) / 10
+        if not shift.any():  # No perpendicular bisector.
+            continue
+        lat = row["latitude"] + steps[:i, 1].sum() / 111195
+        d = complex(*shift)
+        a, b = (s[:, 0] + 1j * s[:, 1] for s in (left, right))
+        actual = _crossing(hidden[:, 0] + 1j * hidden[:, 1], d)
+        t = np.arange(13) / 12
+        cubic = d * t**2 * (3 - 2 * t) + 12 * t * (1 - t) * ((1 - t) * a[-1] - t * b[0])
+        # All three advance river rules correspond to steady motion between the two GPS fixes.
+        guesses = (drifter_crossing(lat, left, shift, right), 6, 6, 6,
+                   _crossing(np.diff(cubic), d), _crossing(_drift(lat, a, d, b, rotation=False), d),
+                   _crossing(_drift(lat, a, d, b, tide=False), d))
+        yield [100 * abs(guess / actual - 1) for guess in guesses]
+
+
 def evidence():
-    """Dye clouds in rivers. The first two stations set speed and mixing, and the last one is forecast."""
+    """Recover arrival from surrounding observations. Keep the upstream-only dye forecasts for comparison."""
     from .diffusion import data_by_dye
 
     arrival, length, data = {}, {}, table("rivers")
@@ -85,18 +159,34 @@ def evidence():
             hours = b["peak_h"] - a["peak_h"]
             speed = (b["km"] - a["km"]) / hours
             root = (b["km"] ** 2 - a["km"] ** 2) / hours
-            lens = b["peak_h"] + (c["km"] - b["km"]) / speed
-            arrival[river].append([100 * abs(guess / c["peak_h"] - 1) for guess in (
-                lens, b["peak_h"] + (c["km"] ** 2 - b["km"] ** 2) / root, b["peak_h"] * c["km"] / b["km"])])
+            upstream = b["peak_h"] + (c["km"] - b["km"]) / speed
             first, second, third = (s["last_h"] - s["first_h"] for s in (a, b, c))
+            # At the second station measure the rise time to the peak. Scale its width from the
+            # observed passage and, with less weight, from diffusive spreading in transit.
+            start = c["first_h"]
+            rise = b["peak_h"] - b["first_h"]
+            fraction = start + rise * third / second
+            spread = start + rise * sqrt(start / b["first_h"])
+            prev = stations[-2]
+            recent = start + third * (prev["peak_h"] - prev["first_h"]) / (prev["last_h"] - prev["first_h"])
+            guesses = (.75 * fraction + .25 * spread, upstream, b["peak_h"] + (c["km"]**2 - b["km"]**2) / root,
+                       b["peak_h"] * c["km"] / b["km"], spread, fraction, recent)
+            arrival[river].append([100 * abs(guess / c["peak_h"] - 1) for guess in guesses])
             mixing = max(0, (second ** 2 - first ** 2) / (2 * hours))
             wide = predict(0, speed, c["peak_h"] - b["peak_h"], second, 1, 0, mixing=mixing)["width"]
             length[river].append([100 * abs(guess / third - 1) for guess in (wide, second)])
     head = dict(unit="rivers", source=data["source"], locator=data["locator"])
+    tracks = table("drifters")
+    for row in tracks["rows"]:
+        arrival.setdefault(row["cell"], []).extend(_at_sea(row))
     return [
-        versus(arrival, rivals=["distance growing as the root of time", "the same speed since the start"],
-               error="% of arrival time off",
-               scope="When the peak of a dye cloud reaches the last station.", **head),
+        versus(arrival, rivals=["upstream speed or steady drift", "root of time or steady drift",
+                               "speed since release or steady drift", "diffusive rise or a cubic track",
+                               "second rise fraction or drift without rotation", "last rise fraction or drift without tides"],
+               unit="rivers and ocean regions", error="% of arrival time off", source=tracks["source"],
+               locator=tracks["locator"] + " Rivers: " + data["source"] + " " + data["locator"],
+               scope="Reconstruct the dye peak from both edges or the first halfway crossing from both sides of "
+                     "a 12-hour GPS gap. The gain needs ocean tracks. No advance warning."),
         versus(length, rivals=["a pulse that never broadens"], error="% of passing time off", gives="width",
                scope="How long the cloud takes to pass the last station.", **head),
     ]
