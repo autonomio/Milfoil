@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 43 were great, 16 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 44 were great, 15 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -173,6 +173,18 @@ For a laboratory auction, use `formalgen.phenomena.market.next_price(prices, pre
 The [experiment schedules](https://github.com/ikicab/Trading-in-a-Black-Box/blob/master/Data%20overview.pdf) distinguish two sets of values and costs under FullLargeCE. Matching both sides of each sale and including 1,827 sales recorded only by sellers gives 6,604 trades in 1,231 rounds across 104 sessions. Where a matchmaker kept the difference, the price is what the buyer paid.
 
 We replayed all 617 forecasts after the midpoint, updating after each completed round. On 53 held-back sessions, mean error fell from 3.47% with the old fixed gap to 1.87%. Recent prices alone gave 1.90%. The advantage over that comparison was inconclusive. The 90th percentile was 4.65%, against 4.60% for the last price alone. The 22.8% range on the direct price output applies to immediate clearing.
+
+### Matching when the final pairs are private
+
+Held offers guarantee stability for submitted lists. A student who concealed a preference might still want a place at a school that would prefer them to a student it admitted. Lens 54 measures the share of markets where no such pair exists under the original preferences.
+
+With just the size of the market, `formalgen.phenomena.matching.stable_fraction(n, m)` gives a rough advance estimate. If each of n applicants independently chooses among m programs at random, n(n−1)/m ordered pairs would share a first choice on average. Assume a constant risk per such opportunity and take the median negative log stable share per opportunity from other development papers. The 14 papers now have market sizes and the [survey, p. 485](https://doi.org/10.1007/s10683-020-09667-7) adds Castillo and Dianat. On six held papers the mean error was 5.64 percentage points against 12.2 for the nearest n²/m.
+
+For small balanced markets with complete rankings use `matching.stable_totals(wishes, priorities, places)`. Rank each side best first using IDs from zero. The result lists possible sums of ranks starting at one for applicants and then programs, followed by each side's count of first choices. Each program has one first choice even with several places. The comparison counts unfilled places and unmatched applicants one rank below last. Starting from the applicant optimum, follow every cycle of applicants trading down to their next willing program. Enumerating all stable assignments can take exponential time.
+
+Across 440 completed markets, 186 sets of totals were compatible with stability and 185 markets were stable. The compatible share is an upper bound. These are all the [decentralized markets](https://doi.org/10.5281/zenodo.14172224), all three [Stephenson mechanisms](https://doi.org/10.5281/zenodo.6791431) and the [paid first study of Vitaku, Brown and Palma](https://doi.org/10.17632/94cb3tbgnv.1). Giving lower lottery numbers priority within each class reproduces all 72 recorded outcomes under held offers from submitted lists. The earlier order reproduced 31. The correction leaves the original school comparison unchanged.
+
+Across 30 held sessions the upper bound missed by 0 points on average against 1.61 for checking the four totals and combined ranks against the two extreme stable assignments. Neither sessions nor papers alone settled the comparison. Counting each paper or session once, the mean miss was 0.94 against 3.38 points and the 90th percentile was 1.33 against 13.7 (closest alternative 8.33). The combined result survived omitting 30 of the 36 held sources one at a time. Earlier results, including trials using only rank sums, were known. No measured range follows for an individual assignment.
 
 ### Extremes from a week of quiet days
 
