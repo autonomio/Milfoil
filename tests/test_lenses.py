@@ -25,6 +25,36 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_seasonal_work_and_sensitivity(self):
+        work = model("work")
+        # A pump supplying the whole load at COP 3 uses a third as much work as heat.
+        test = work.PumpTest([3] * 4, 3, 26, [16 - t for t in work.OUTSIDE], [1] * 4, [-10, 26, 3], [-10, 26, 3])
+        for j in range(4):
+            balance, slope, _ = work._balance(test, j, 3)
+            self.assertAlmostEqual(balance, 0)
+            self.assertGreater(slope, 0)
+            below = work._balance(test, j, 3 - 1e-4)[0]
+            above = work._balance(test, j, 3 + 1e-4)[0]
+            self.assertAlmostEqual(slope, (below - above) / 2e-4)
+
+    def test_missing_pump_reading_is_hidden_including_repeated_cold_test(self):
+        work = model("work")
+        rows = evidence.table("pumps")["rows"]
+        self.assertEqual(sum(sum(n for n, *_ in row["tests"]) for row in rows), 6935)
+        i = next(i for i, row in enumerate(rows) if evidence.held_back(row["maker"]) and len(row["tests"]) == 1
+                 and row["tests"][0][2][5][0] == -7)
+        _, cool, warm = rows[i]["tests"][0]
+        cool, warm = work.PumpTest(*cool), work.PumpTest(*warm)
+        gap = warm._replace(cop=[None, *warm.cop[1:]])
+        expected = work.missing_cop(cool, gap)
+        self.assertAlmostEqual(work._reconstruct(rows, 0)[i][0], expected)
+        warm.cop[0] = warm.bivalent[2] = 9
+        self.assertEqual(work.missing_cop(cool, gap), expected)
+        self.assertAlmostEqual(work._reconstruct(rows, 0)[i][0], expected)
+        for bad in (warm, gap._replace(cop=[None] * 4), gap._replace(design=0), gap._replace(seasonal=float("nan"))):
+            with self.assertRaises(ValueError):
+                work.missing_cop(cool, bad)
+
     def test_extremes_after_a_quiet_week(self):
         lens = model("extremes")
         for days in (8, 10, 30, 90, 365):

@@ -2599,13 +2599,22 @@ def cities():
 
 @collects("pumps", source="https://github.com/RE-Lab-Projects/hplib",
           locator="Heat Pump Keymark test results (EN 14825, average climate) collected in input/csv. Outdoor air to water, at -7, 2, 7 "
-                  "and 12 °C outside, water leaving at 34, 30, 27, 24 °C and at 52, 42, 36, 30 °C. Median model of each maker",
-          licence="MIT", columns=["maker", "models", "cop_cool_water", "cop_warm_water"])
+                  "and 12 °C outside, water leaving at 34, 30, 27, 24 °C and at 52, 42, 36, 30 °C. Maker medians and "
+                  "[multiplicity, cool, warm] pairs. Each test gives COP, seasonal COP, design kW (rated if missing), "
+                  "delivered kW, cycling coefficients (0.9 if missing), and [°C, kW, COP] at bivalence and the operating limit.",
+          licence="MIT", columns=["maker", "models", "cop_cool_water", "cop_warm_water", "tests"])
 def pumps():
     book = zipfile.ZipFile(io.BytesIO(get("https://github.com/RE-Lab-Projects/hplib/archive/refs/heads/main.zip", timeout=600)))
     known = pd.read_csv(book.open("hplib-main/hplib/hplib_database.csv"), low_memory=False)
     known = known[known.Type == "Outdoor Air/Water"].drop_duplicates("Titel").set_index("Titel").Manufacturer.str.strip()
-    points, rows = ["EN14825_009", "EN14825_011", "EN14825_013", "EN14825_015"], []
+    fields = [9, 11, 13, 15, 3, 43, 2, 8, 10, 12, 14, 47, 48, 49, 50, 4, 16, 17, 5, 18, 19]
+    points = [f"EN14825_{n:03}" for n in fields]
+    rows = {}
+
+    def test(v):
+        return [v[:4], v[4], v[5] if np.isfinite(v[5]) else v[6], v[7:11], np.nan_to_num(v[11:15], nan=.9),
+                v[15:18], v[18:21]]
+
     for name in sorted(book.namelist()):
         if "/input/csv/" not in name or not name.endswith(".csv"):
             continue
@@ -2616,12 +2625,15 @@ def pumps():
             title = g[g.varName == "title"].value
             g = g[(g.climate == "3") & g.varName.isin(points)].drop_duplicates(["temperature", "varName"])
             cop = pd.to_numeric(g.set_index(["temperature", "varName"]).value, errors="coerce")
-            pair = cop.reindex([(t, p) for t in "45" for p in points]).to_numpy(float)
-            if len(title) and title.iloc[0] in known.index and np.isfinite(pair).all() and pair.min() > 1:
-                rows.append((known[title.iloc[0]], *pair))
-    for maker, g in pd.DataFrame(rows).groupby(0):
-        middle = g.iloc[:, 1:].median().to_numpy()
-        yield maker, len(g), short(middle[:4], 4), short(middle[4:], 4)
+            pair = cop.reindex([(t, p) for t in "45" for p in points]).to_numpy(float).reshape(2, -1)
+            if len(title) and title.iloc[0] in known.index and np.isfinite(pair[:, :4]).all() and pair[:, :4].min() > 1:
+                rows.setdefault(known[title.iloc[0]], []).append(pair)
+    for maker, pairs in sorted(rows.items()):
+        cool, warm = np.median(pairs, axis=0)[:, :4]
+        unique, counts = np.unique(np.nan_to_num(pairs, nan=np.inf), axis=0, return_counts=True)
+        unique[np.isinf(unique)] = np.nan
+        tests = [[n, test(a), test(b)] for n, (a, b) in zip(counts, unique)]
+        yield maker, len(pairs), short(cool, 4), short(warm, 4), tests
 
 
 PLANTS = """Doel 4 (Nuclear, Belgium)
