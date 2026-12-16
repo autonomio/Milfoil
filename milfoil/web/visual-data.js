@@ -1,5 +1,5 @@
 import {svg} from "./plot.js";
-import {BOX, INK, PEN, axis, content, figures, flag, hit, item, key, letterSize, logScale, logTicks, logarithmic, measure,
+import {BOX, INK, PEN, axis, box, content, figures, flag, hit, item, key, letterSize, logScale, logTicks, logarithmic, measure,
   number, parts, percent, place, quantity, reading, regimeMap, runs, scale, signed, spot, text, thin, ticks, wrap}
   from "./visual-kit.js";
 
@@ -101,15 +101,24 @@ function ranked(k) {
   const left = clamp(Math.max(measure("Net", size), ...items.map(d => measure(d.label, size))) + 14, size * 3, w * .32);
   const unitWidth = unit ? Math.min(measure(unit, size), w * .3) : 0;
   const right = w - Math.max(size * 2.5, unitWidth + 8, ...readouts.map(r => measure(r, size) + 14));
-  const domain = extent(waterfall ? sums : bars ? [0, ...data.flat()] : data.flat());
+  const targets = marked(element, "x"), aims = targets.map(r => r.value);
+  const domain = extent([...(waterfall ? sums : bars ? [0, ...data.flat()] : data.flat()), ...aims]);
   // Bars and waterfalls stand on zero. Estimates and quartiles spanning a
   // thousandfold read on a log axis.
-  const log = !bars && !waterfall && logarithmic(data.flat());
+  const log = !bars && !waterfall && logarithmic([...data.flat(), ...aims]);
   const t = log ? logTicks(...domain) : ticks(domain[0], domain[1], Math.max(2, Math.floor((right - left) / 72)));
   const x = (log ? logScale : scale)(t.domain, [left, right]), tick = axis(t.values);
   const step = clamp(238 / rows, size * 2, size * 3.3), lines = step >= size * 2.45 ? 2 : 1;
   const top = size * 2.2, bottom = top + rows * step;
-  k.height(bottom + 6);
+  // Targets run down the rows, each named under them.
+  const ends = beyond(k, targets.map(r => ({x: x(r.value), label: r.label})));
+  const under = row => bottom + size * 1.1 + keyLine(size) * row;
+  const below = ends.length ? under(Math.max(...ends.map(e => e.row))) + size * .5 : bottom;
+  for (const e of ends) {
+    path(chart, `M${e.at} ${top}V${under(e.row) - size * .65}`, INK.muted, PEN.guide);
+    text(chart, e.value, e.x, under(e.row), {anchor: "middle", size, fill: INK.muted, width: w - 2});
+  }
+  k.height(legend(k, ends.filter(e => e.mark), below + size * 1.1) + 6);
   path(chart, `M${left} ${top}H${right}`, INK.muted, PEN.guide);
   for (const {v, x: at} of labelled(t.values, x, tick, size, 1, unit ? w - 10 - unitWidth : w - 1)) {
     path(chart, `M${x(v)} ${top}v-4`, INK.muted, PEN.guide);
@@ -305,8 +314,16 @@ function line(k) {
   const categories = [...Array(count).keys()].map(j => labels[j] || String(j + 1));
   const [yName, yUnit] = parts(y_label), [xName, xUnit] = parts(x_label);
   const real = positions(labels), xAt = j => real ? real[j] : j;
-  const f = layout(k, {...along(real, categories), ys: extent(data.flat()), yLog: logarithmic(data.flat()), margin});
+  const ys = [...data.flat(), ...levels(element, "y")];
+  const traced = f => {
+    const at = data[0].map((_, j) => f.x(xAt(j))), found = data.flatMap(v => runs(v.map((a, j) => [at[j], f.y(a)])));
+    if (count < 13) for (const v of data) v.forEach((a, j) => found.push([at[j] - 2.4, f.y(a), at[j] + 2.4, f.y(a)]));
+    return found;
+  };
+  const {f, refs, reserved} = settle(k, extra => layout(k, {...along(real, categories), ys: extent(ys),
+    yLog: logarithmic(ys), margin, extra}), traced);
   axes(k, f, {categories: real ? null : categories, yTitle: title(yName, unit || yUnit), xTitle: title(xName, xUnit)});
+  guides(k, f);
   const sample = clamp(Math.round(progress * (count - 1) / 100), 0, count - 1);
   path(chart, `M${f.x(xAt(sample))} ${f.top - 6}V${f.bottom}`, INK.decision, PEN.guide);
   const ends = spread(named.map(i => f.y(data[i].at(-1))), f.top, f.bottom, size * 1.3);
@@ -326,10 +343,9 @@ function line(k) {
   const value = data[selected][sample], cx = f.x(xAt(sample)), cy = f.y(value);
   dot(chart, cx, cy, 4.5, INK.decision, PEN.bold);
   const xs = data[0].map((_, j) => f.x(xAt(j)));
-  const traces = data.flatMap(v => runs(v.map((a, j) => [xs[j], f.y(a)])));
-  if (count < 13) for (const v of data) v.forEach((a, j) => traces.push([xs[j] - 2.4, f.y(a), xs[j] + 2.4, f.y(a)]));
   flag(chart, categories[sample] + " · " + quantity(value, unit || yUnit), beside(cx, cy, f, size),
-    {frame: [f.left, f.top - 6, f.right, f.bottom], size, fill: INK.info, data: traces});
+    {frame: [f.left, f.top - 6, f.right, f.bottom], size, fill: INK.info, data: refs.taken});
+  references(k, f, refs, f.bottom + size * 4.1, reserved);
   return {locate: px => Math.round(nearest(xs, px) * 100 / Math.max(1, count - 1))};
 }
 
@@ -339,12 +355,27 @@ function band(k) {
   const {chart, width: w, element, selected, size} = k;
   const {items, x_label, y_label, unit} = element;
   const data = items.map(d => d.values), n = items.length, categories = items.map(d => d.label);
-  const observed = data.filter(v => v.length > 3).length, all = data.flat();
+  const observed = data.filter(v => v.length > 3).length, all = [...data.flat(), ...levels(element, "y")];
   const [yName, yUnit] = parts(y_label), [xName, xUnit] = parts(x_label);
   const real = positions(categories), xAt = i => real ? real[i] : i;
-  const f = layout(k, {...along(real, categories), ys: extent(all), yLog: logarithmic(all)});
+  // The range's edges, the central path, the outcome and the now line, as runs.
+  const traced = f => {
+    const at = data.map((_, i) => f.x(xAt(i))), trail = j => data.map((v, i) => [at[i], f.y(v[j])]);
+    const found = [0, 1, 2].flatMap(j => runs(trail(j))).concat(runs(data.slice(0, observed).map((v, i) => [at[i], f.y(v[3])])));
+    if (observed && observed < n) found.push([at[observed - 1], f.top - 6, at[observed - 1], f.bottom]);
+    return found;
+  };
+  // A reference is named outside the range, not over its hatching: runs
+  // across the range, eight to each step, keep its name out.
+  const across = f => data.slice(1).flatMap((v, i) => [...Array(8).keys()].map(s => {
+    const t = s / 8, x = f.x(xAt(i) + (xAt(i + 1) - xAt(i)) * t), y = j => f.y(data[i][j] + (v[j] - data[i][j]) * t);
+    return [x, y(0), x, y(2)];
+  })).concat([[f.x(xAt(n - 1)), f.y(data[n - 1][0]), f.x(xAt(n - 1)), f.y(data[n - 1][2])]]);
+  const {f, refs, reserved} = settle(k, extra => layout(k, {...along(real, categories), ys: extent(all),
+    yLog: logarithmic(all), extra}), f => [...traced(f), ...across(f)]);
   const yTitle = title(yName, unit || yUnit);
   axes(k, f, {categories: real ? null : categories, yTitle, xTitle: title(xName, xUnit)});
+  guides(k, f);
   const id = "mf-band-" + (++patternId), pattern = svg("pattern", {id, width: 8, height: 8,
     patternUnits: "userSpaceOnUse", patternTransform: "rotate(-45)"}, svg("defs", {}, chart));
   path(pattern, "M1 0V8", INK.mark, PEN.guide);
@@ -354,12 +385,11 @@ function band(k) {
   content(path(chart, series(trace(1)), INK.mark, PEN.bold));
   const outcome = data.slice(0, observed).map((v, i) => [xs[i], f.y(v[3])]);
   if (observed > 1) content(path(chart, series(outcome), INK.text, PEN.mark));
-  const marks = [0, 1, 2].flatMap(j => runs(trace(j))).concat(runs(outcome));
+  const marks = [...traced(f), ...refs.lines, ...refs.boxes.flatMap(outline)];
   if (observed && observed < n) {
     const now = xs[observed - 1], half = measure("Now", size) / 2;
     path(chart, `M${now} ${f.top - 6}V${f.bottom}`, INK.muted, PEN.guide);
     text(chart, "Now", clamp(now, half + 1, w - 1 - half), f.top - size * 1.05, {anchor: "middle", size, fill: INK.muted});
-    marks.push([now, f.top - 6, now, f.bottom]);
   }
   for (const i of later(data.keys(), selected)) {
     const g = item(k, i, items[i].label + " · " + reading(element, i)), [lo, mid, hi] = data[i].map(f.y), cx = xs[i];
@@ -384,6 +414,130 @@ function band(k) {
   const [lo, , hi] = data[selected].map(f.y), cx = xs[selected];
   flag(chart, quantity(data[selected][1], unit || yUnit), [...beside(cx, hi, f, size), ...beside(cx, lo, f, size)],
     {frame, size, fill: INK.info, data: marks});
+  references(k, f, refs, f.bottom + size * 4.1, reserved);
+}
+
+// Reference lines from the answer: a level across the plot on y, a position
+// down it on x. They are guides, never data. Each is named beside its line
+// where the data leave room, else numbered there and named under the chart.
+const marked = (element, axis) => (element.references ?? []).filter(r => r.axis === axis);
+const levels = (element, axis) => marked(element, axis).map(r => r.value);
+const guide = (f, r) => r.axis === "y" ? [f.left, f.y(r.value), f.right, f.y(r.value)]
+  : [f.x(r.value), f.top - 6, f.x(r.value), f.bottom];
+const keyLine = size => size * 1.35;
+function keyEntries(k, keyed) {
+  const {size, width: w} = k, swatch = size * 1.2;
+  let x = 1, row = 0;
+  return keyed.map(entry => {
+    const words = (entry.mark ? entry.mark + " " : "") + entry.label;
+    const width = swatch + size * .5 + Math.min(measure(words, size), w - 2 - swatch - size * .5);
+    if (x > 1 && x + width > w - 1) {
+      x = 1;
+      row++;
+    }
+    const at = {x, row, words};
+    x += width + size * 1.2;
+    return at;
+  });
+}
+// The height the key under a chart needs for the references named there.
+const keyHeight = (k, keyed) => keyed.length ? (keyEntries(k, keyed).at(-1).row + 1) * keyLine(k.size) + k.size * .5 : 0;
+
+// Where each reference is named, beside its line or by a number there, and
+// the runs the data and all of it take, so later lettering keeps off them.
+// A name keeps off every reference line, not only the ones before it.
+function referenced(k, f, data) {
+  const {size, element} = k, all = element.references ?? [], lines = all.map(r => guide(f, r));
+  const taken = [...data, ...lines], boxes = [], frame = [f.left + 2, f.top - 4, f.right, f.bottom - 2];
+  const named = [], keyed = [];
+  for (const r of all) {
+    const [x0, y0, x1] = guide(f, r);
+    const candidates = r.axis === "y"
+      ? [[x1 - 2, "end"], [x0 + 6, "start"]].flatMap(([x, anchor]) => [-.85, .85].map(dy => ({x, y: y0 + dy * size, anchor})))
+      : [f.top + size * .6, f.bottom - size * .8].flatMap(y => [{x: x0 + 5, y, anchor: "start"}, {x: x0 - 5, y, anchor: "end"}]);
+    let value = r.label, c = spot(value, candidates, {frame, size, data: taken});
+    if (!c) {
+      value = String(keyed.filter(entry => entry.mark).length + 1);
+      c = spot(value, candidates, {frame, size, data: taken});
+      keyed.push({label: r.label, mark: c ? value : null, axis: r.axis});
+    }
+    if (!c) continue;
+    const b = box(value, c.x, c.y, c.anchor, size);
+    boxes.push(b);
+    taken.push(...outline(b));
+    named.push({value, ...c});
+  }
+  return {named, keyed, taken, lines, boxes};
+}
+
+// Lay out a chart and its references. A second pass makes room under the
+// chart for the names that find none beside their lines.
+function settle(k, frame, dataOf, extra = 0) {
+  let f = frame(extra), refs = referenced(k, f, dataOf(f));
+  const reserved = keyHeight(k, refs.keyed);
+  if (reserved) {
+    f = frame(extra + reserved);
+    refs = referenced(k, f, dataOf(f));
+  }
+  return {f, refs, reserved};
+}
+
+// The reference lines, drawn under the data.
+function guides(k, f) {
+  for (const r of k.element.references ?? []) {
+    const [x0, y0, x1, y1] = guide(f, r);
+    path(k.chart, `M${x0} ${y0}L${x1} ${y1}`, INK.muted, PEN.guide);
+  }
+}
+
+// The key from y down: a stroke along each line's direction, its number and
+// its name. Returns where the key ends.
+function legend(k, keyed, y) {
+  const {chart, size} = k, swatch = size * 1.2;
+  const entries = keyEntries(k, keyed);
+  entries.forEach((at, j) => {
+    const cy = y + at.row * keyLine(size);
+    path(chart, keyed[j].axis === "y" ? `M${at.x} ${cy}h${swatch}` : `M${at.x + swatch / 2} ${cy - size * .45}v${size * .9}`,
+      INK.muted, PEN.guide);
+    text(chart, at.words, at.x + swatch + size * .5, cy, {size, fill: INK.muted, width: k.width - 2 - at.x - swatch - size * .5});
+  });
+  return entries.length ? y + entries.at(-1).row * keyLine(size) + size * .5 : y - size * 1.1;
+}
+
+// The names beside the lines, then the key from y down. The figure grows when
+// the key takes more than was reserved for it.
+function references(k, f, {named, keyed}, y, reserved = 0, below = 0) {
+  for (const n of named) text(k.chart, n.value, n.x, n.y, {anchor: n.anchor, size: k.size, fill: INK.muted});
+  legend(k, keyed, y);
+  const need = keyHeight(k, keyed);
+  if (need > reserved || below) k.height(f.height + Math.max(0, need - reserved) + below);
+}
+
+// Names for lines down a chart of rows, beyond its end, each centred on its
+// line, in the rows nearest the chart that keep every name clear of the
+// others and of the lines to names further out, which cross the rows nearer
+// the chart. A name that cannot keep clear is numbered there and named in the
+// key. Up to four lines, so every choice is tried.
+function beyond(k, lines) {
+  const {size, width: w} = k, n = lines.length, choices = 2 * n;
+  const at = (j, value, row) => {
+    const half = Math.min(measure(value, size), w - 2) / 2, x = clamp(lines[j].x, 1 + half, w - 1 - half);
+    return {at: lines[j].x, x, row, label: lines[j].label, value, x0: x - half - 3, x1: x + half + 3};
+  };
+  const clear = (a, b) => a.row === b.row ? a.x1 <= b.x0 || b.x1 <= a.x0
+    : a.row > b.row ? a.at <= b.x0 || a.at >= b.x1 : b.at <= a.x0 || b.at >= a.x1;
+  const options = lines.map((l, j) => [...Array(choices).keys()].map(pick => at(j, pick % 2 ? "0" : l.label, pick >> 1)));
+  let best = null, least = Infinity;
+  for (let c = 0; c < choices ** n; c++) {
+    const placed = options.map((o, j) => o[Math.floor(c / choices ** j) % choices]);
+    if (!placed.every((a, i) => placed.slice(i + 1).every(b => clear(a, b)))) continue;
+    const cost = placed.reduce((s, p) => s + (p.value === "0" ? 100 : 0) + p.row, 0);
+    if (cost < least) [best, least] = [placed, cost];
+  }
+  // Lines too close for any choice take a row each.
+  best ??= lines.map((l, j) => at(j, l.label, j));
+  let mark = 0;
+  return best.map(p => p.value === "0" ? {...p, value: String(++mark), mark: String(mark)} : p);
 }
 
 // Places beside a point for its reading: away from the middle first, above
@@ -412,12 +566,21 @@ function histogram(k) {
   const edges = [...new Set(data.flatMap(v => v.slice(0, 2)))].sort((a, b) => a - b);
   // Bins spanning a thousandfold read on a log axis, and so do heights that
   // span one; the bars then stand on the lowest decade.
-  const xLog = logarithmic(edges), yLog = logarithmic(heights);
-  const f = layout(k, {xs: [edges[0], edges.at(-1)], ys: yLog ? extent(heights) : [0, Math.max(...heights) || 1],
-    edges, xLog, yLog});
+  const tall = [...heights, ...levels(element, "y")], xLog = logarithmic(edges), yLog = logarithmic(tall);
+  const binsOf = f => data.map(([a, b], i) => ({i, x0: f.x(a), x1: f.x(b), h: f.y(heights[i]), s: number(data[i][2])}));
+  const counted = bins => bins.every(b => measure(b.s, size) + 4 < b.x1 - b.x0);
+  // The bins' outlines and the counts lettered over them, as runs.
+  const traced = f => {
+    const bins = binsOf(f), all = counted(bins);
+    return bins.flatMap(b => [[b.x0, f.bottom, b.x0, b.h], [b.x0, b.h, b.x1, b.h], [b.x1, b.h, b.x1, f.bottom],
+      ...(all || b.i === selected ? outline(box(b.s, (b.x0 + b.x1) / 2, b.h - size * .9, "middle", size)) : [])]);
+  };
+  const {f, refs, reserved} = settle(k, extra => layout(k, {xs: [edges[0], edges.at(-1)],
+    ys: yLog ? extent(tall) : [0, Math.max(...tall) || 1], edges, xLog, yLog, extra}), traced);
   axes(k, f, {yTitle: unequal ? "Count per " + singular(unit || xUnit || "unit") : yName || "Count",
     xTitle: title(xName, unit || xUnit)});
-  const bins = data.map(([a, b], i) => ({i, x0: f.x(a), x1: f.x(b), h: f.y(heights[i]), s: number(data[i][2])}));
+  guides(k, f);
+  const bins = binsOf(f);
   for (const {i, x0, x1, h} of later(data.keys(), selected).map(i => bins[i])) {
     const g = item(k, i, items[i].label + " · " + reading(element, i)), active = i === selected;
     content(path(g, `M${x0} ${f.bottom}V${h}H${x1}V${f.bottom}Z`, active ? INK.info : INK.mark, active ? PEN.heavy : PEN.mark));
@@ -425,11 +588,12 @@ function histogram(k) {
   }
   // Every count stands over its bin when all of them fit; otherwise only the
   // selected one does, and the readout carries the rest.
-  const all = bins.every(b => measure(b.s, size) + 4 < b.x1 - b.x0);
+  const all = counted(bins);
   for (const b of bins) {
     if (all || b.i === selected) text(chart, b.s, (b.x0 + b.x1) / 2, b.h - size * .9, {anchor: "middle", size,
       fill: b.i === selected ? INK.info : INK.text});
   }
+  references(k, f, refs, f.bottom + size * 4.1, reserved);
 }
 
 // Points with their names. A name that finds no room gets a number at its
@@ -442,8 +606,9 @@ function points(k) {
   const efficient = i => !data.some(([a, b]) => a <= data[i][0] && b >= data[i][1] && (a < data[i][0] || b > data[i][1]));
   const [xName, xUnit] = parts(x_label), [yName, yUnit] = parts(y_label);
   const fmt = calibration ? v => percent(v, 3) : number;
-  const xs = calibration ? [0, 1] : extent(data.map(v => v[0])), ys = calibration ? [0, 1] : extent(data.map(v => v[1]));
-  const xLog = !calibration && logarithmic(data.map(v => v[0])), yLog = !calibration && logarithmic(data.map(v => v[1]));
+  const across = [...data.map(v => v[0]), ...levels(element, "x")], up = [...data.map(v => v[1]), ...levels(element, "y")];
+  const xs = calibration ? [0, 1] : extent(across), ys = calibration ? [0, 1] : extent(up);
+  const xLog = !calibration && logarithmic(across), yLog = !calibration && logarithmic(up);
   // A calibration point's area carries its number of forecasts, when given.
   const counts = calibration && data[0].length > 2 ? data.map(v => v[2]) : null, most = Math.max(1, ...(counts ?? []));
   const area = c => 1.5 + 5.5 * Math.sqrt(c / most), radius = i => counts ? area(counts[i]) : 4;
@@ -451,21 +616,32 @@ function points(k) {
   const describe = p => "(" + fmt(data[p.i][0]) + ", " + fmt(data[p.i][1]) + ")";
   const spots = f => data.map(([a, b], i) => ({i, x: f.x(a), y: f.y(b), r: radius(i) + (i === selected ? 4 : .5),
     label: items[i].label}));
+  // Names keep off the reference lines and their names as off the frontier.
+  const sides = ([x0, y0, x1, y1]) => ({x0: Math.min(x0, x1) - 1, x1: Math.max(x0, x1) + 1,
+    y0: Math.min(y0, y1) - 1, y1: Math.max(y0, y1) + 1});
   const options = f => ({frame: [f.left + 2, f.top - size, f.right, f.bottom - 2], size,
-    fill: p => p.i === selected ? INK.info : INK.text, obstacles: pareto ? frontierBoxes(f) : calibration ? stems(f) : []});
+    fill: p => p.i === selected ? INK.info : INK.text,
+    obstacles: [...(pareto ? frontierBoxes(f) : calibration ? stems(f) : []), ...refs.lines.map(sides), ...refs.boxes]});
   const reserve = rows => rows ? rows * size * 1.35 + size * .5 : 0;
-  // Lay out, place the names, and give the key the rows it needs.
-  let rows = 0, f, keyed;
+  // The points, the frontier and the calibration stems, as runs.
+  const traced = f => spots(f).flatMap(p => outline({x0: p.x - p.r, x1: p.x + p.r, y0: p.y - p.r, y1: p.y + p.r}))
+    .concat(pareto ? frontierBoxes(f).flatMap(outline) : [],
+      calibration ? [[f.x(0), f.y(0), f.x(1), f.y(1)], ...stems(f).flatMap(outline)] : []);
+  // Lay out, place the references and the names, and give the keys the rows they need.
+  let rows = 0, extra = 0, f, keyed, refs;
   for (let pass = 0; pass < 4; pass++) {
     f = layout(k, {xs, ys, xFormat: calibration ? fmt : undefined, yFormat: calibration ? fmt : undefined,
-      extra: reserve(rows) + sizes, xLog, yLog});
+      extra: reserve(rows) + sizes + extra, xLog, yLog});
+    refs = referenced(k, f, traced(f));
     keyed = place(null, rank(spots(f)), options(f));
-    const need = key(null, keyed, 1, 0, w - 2, size, describe);
-    if (need <= rows) break;
-    rows = need;
+    const need = key(null, keyed, 1, 0, w - 2, size, describe), lines = keyHeight(k, refs.keyed);
+    if (need <= rows && lines <= extra) break;
+    rows = Math.max(rows, need);
+    extra = Math.max(extra, lines);
   }
   axes(k, f, {xTitle: calibration ? "Predicted" : title(xName, xUnit),
     yTitle: calibration ? "Observed" : title(yName, unit || yUnit)});
+  guides(k, f);
   if (pareto) content(path(chart, frontier(f), INK.mark, PEN.bold));
   if (calibration) {
     path(chart, `M${f.x(0)} ${f.y(0)}L${f.x(1)} ${f.y(1)}`, INK.muted, PEN.guide);
@@ -480,7 +656,7 @@ function points(k) {
   }
   place(chart, rank(spots(f)), options(f));
   const used = key(chart, keyed, 1, f.bottom + size * 4.1, w - 2, size, describe);
-  if (used > rows) k.height(f.height + reserve(used) - reserve(rows));
+  references(k, f, refs, f.bottom + size * 4.1 + reserve(used) + sizes, extra, Math.max(0, reserve(used) - reserve(rows)));
   // Circles key the areas: the fewest forecasts and the most.
   if (counts) {
     const y = f.bottom + size * 4.35 + reserve(used);
@@ -551,15 +727,25 @@ function scorecard(k) {
   // The tally takes the rows under the key, two at most.
   const below = size * (stacked ? 3.6 : 2.2), wrapped = wrap(tally, w - 2, size, 2).rows.length;
   const said = text(chart, tally, 1, below + (wrapped - 1) * size * .64, {size, fill: INK.muted, width: w - 2, lines: 2});
-  const all = data.flatMap(v => v.slice(0, 2)), log = logarithmic(all);
+  const targets = marked(element, "x"), all = [...data.flatMap(v => v.slice(0, 2)), ...targets.map(r => r.value)];
+  const log = logarithmic(all);
   const left = clamp(Math.max(...items.map(d => measure(d.label, size)), measure("Held back", size)) + 14, size * 3, w * .32);
   const right = w - 10, t = log ? logTicks(...extent(all)) : ticks(0, Math.max(...all) || 1,
     Math.max(2, Math.floor((right - left) / 72)));
   const xAt = (log ? logScale : scale)(t.domain, [left, right]), tick = axis(t.values);
   const step = clamp(238 / n, size * 2, size * 3.3), lines = step >= size * 2.45 ? 2 : 1, heading = size * 1.8;
-  const top = said[BOX].y1 + size * .9;
+  // Targets run down the rows to the axis, each named over them, a row
+  // higher when names meet.
+  const ends = beyond(k, targets.map(r => ({x: xAt(r.value), label: r.label})));
+  const over = ends.length ? Math.max(...ends.map(e => e.row)) + 1 : 0;
+  const top = said[BOX].y1 + size * .9 + over * keyLine(size);
   const rowY = i => top + (i + .5) * step + (first >= 0 && i >= first ? heading : 0);
   const bottom = top + n * step + (first >= 0 ? heading : 0);
+  for (const e of ends) {
+    const y = top - size * .75 - e.row * keyLine(size);
+    text(chart, e.value, e.x, y, {anchor: "middle", size, fill: INK.muted, width: w - 2});
+    path(chart, `M${e.at} ${y + size * .65}V${bottom + 4}`, INK.muted, PEN.guide);
+  }
   if (first >= 0) {
     const y = top + first * step + heading * .55;
     if (first) path(chart, `M1 ${y - heading * .45}H${w - 2}`, INK.line, PEN.guide);
@@ -572,7 +758,8 @@ function scorecard(k) {
   }
   const [xName, xUnit] = parts(x_label), xTitle = title(xName, unit || xUnit);
   if (xTitle) text(chart, xTitle, right, bottom + 4 + size * 2.5, {anchor: "end", size, fill: INK.muted, width: right - 1});
-  k.height(bottom + 4 + size * (xTitle ? 3.2 : 1.9));
+  const keyed = ends.filter(e => e.mark), end = bottom + 4 + size * (xTitle ? 3.2 : 1.9);
+  k.height(keyed.length ? legend(k, keyed, end + size * .9) + 6 : end);
   for (const i of later(data.keys(), selected)) {
     const y = rowY(i), active = i === selected, pen = active ? INK.info : INK.mark;
     const g = item(k, i, items[i].label + " · " + reading(element, i));
@@ -604,7 +791,8 @@ function regime(k) {
   const named = f => {
     const sides = [[f.x(xs[0]), f.y(floor), f.x(xs[0]), f.y(bounds.at(-1)[0])],
       [f.x(xs.at(-1)), f.y(floor), f.x(xs.at(-1)), f.y(bounds.at(-1).at(-1))]];
-    const lines = [...bounds, under(0)].flatMap(row => runs(edge(f, row))).concat(sides);
+    const lines = [...bounds, under(0)].flatMap(row => runs(edge(f, row))).concat(sides,
+      (element.references ?? []).map(r => guide(f, r)));
     return items.map((it, i) => {
       const lo = edge(f, under(i)), hi = edge(f, bounds[i]), half = measure(it.label, size) / 2;
       const at = (row, px) => {
@@ -643,13 +831,21 @@ function regime(k) {
     }
     return rows;
   };
-  let f = frame(0), spots = named(f);
-  const keyed = spots.some(s => !s);
-  if (keyed) {
-    f = frame(keyRows() * rowH + size * .4);
+  // The boundaries and the names in the map, as runs for the references to keep off.
+  const traced = (f, spots) => [...bounds, under(0)].flatMap(row => runs(edge(f, row)))
+    .concat(spots.flatMap((s, i) => s ? outline(box(items[i].label, s.x, s.y, "middle", size)) : []));
+  let extra = 0, f, spots, keyed = false, refs;
+  for (let pass = 0; pass < 3; pass++) {
+    f = frame(extra);
     spots = named(f);
+    keyed ||= spots.some(s => !s);
+    refs = referenced(k, f, traced(f, keyed ? [] : spots));
+    const need = (keyed ? keyRows() * rowH + size * .4 : 0) + keyHeight(k, refs.keyed);
+    if (need <= extra) break;
+    extra = need;
   }
   axes(k, f, {xTitle: title(xName, xUnit), yTitle: title(yName, yUnit)});
+  guides(k, f);
   const defs = svg("defs", {}, chart);
   const fill = (i, stroke) => {
     if (!FILLS[i % FILLS.length]) return "none";
@@ -686,6 +882,7 @@ function regime(k) {
       x += width + gap;
     });
   }
+  references(k, f, refs, f.bottom + size * 4.1 + (keyed ? keyRows() * rowH : 0), extra);
 }
 
 export function renderData(ctx) {

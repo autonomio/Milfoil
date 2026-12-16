@@ -98,7 +98,12 @@ INTRO = {
             " never invented. x_label and y_label name the axes and may end in \" · unit\". unit is the unit of"
             " the values unless a form says otherwise. Leave labels [] unless a form names them. Points, lines,"
             " bands, histograms, intervals, boxes, scorecards and regime maps read on a log axis where its values"
-            " are all positive and span a thousandfold or more.",
+            " are all positive and span a thousandfold or more. references are up to four guide lines, each"
+            " {axis,value,label}: on y a level such as a target or limit, on x a position such as an event. Bars,"
+            " waterfalls, intervals, boxes and scorecards hold their values on x and take x only. Lines, bands,"
+            " histograms, scatters, pareto fronts, calibrations and regime maps take both. An event on a line,"
+            " band, histogram or regime map lies within its positions, which a line or band gives as ascending"
+            " numbers, and a level on a regime map within its boundaries. Every other form takes references [].",
     "diagram": "Diagrams show structure and reasoning, basis conceptual unless the items come from a named source."
                " Each item's detail is what the reader sees on selecting it.",
     "model": "Models are built-in equations the reader can move, basis illustrative. parameters hold the"
@@ -112,6 +117,10 @@ LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treema
 NUMBER = re.compile(r"[−-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
+# The axes each data chart takes reference lines on. Ranked rows hold their
+# values on x.
+REFERENCED = dict(bars="x", waterfall="x", interval="x", box="x", scorecard="x", line="xy", band="xy",
+                  histogram="xy", scatter="xy", pareto="xy", calibration="xy", regime="xy")
 # A figure's own choices and flags are not readings: a histogram's bin edges,
 # a scorecard's held-back flag and a cycle's loop polarity.
 CHOSEN = dict(histogram=(0, 1), scorecard=(2,), cycle=(0,))
@@ -165,6 +174,13 @@ class Item(Record):
     links: list[int]
 
 
+class Reference(Record):
+    """A guide line across a data chart: a level on y, a position on x."""
+    axis: Literal["x", "y"]
+    value: float
+    label: str
+
+
 def check_parameters(form, params):
     controls = CATALOG[form]["controls"]
     if len(controls) != len(params) or any(not c["min"] <= p <= c["max"] for c, p in zip(controls, params)):
@@ -186,6 +202,16 @@ class Visual(Record):
     parameters: list[float]
     # A derived figure names the checks of its turn whose results it reads.
     checks: list[int] = []
+    references: list[Reference] = []
+
+    def span(self):
+        """The first and last of a figure's ordered positions on x, or None where they are not numbers."""
+        if self.form == "histogram":
+            return min(item.values[0] for item in self.items), max(item.values[1] for item in self.items)
+        labels = [item.label for item in self.items] if self.form == "band" else self.labels
+        if self.form in ("line", "band", "regime") and len(labels) > 1 and ascending(labels):
+            return tuple(float(labels[j].strip().replace("−", "-")) for j in (0, -1))
+        return None
 
     def readings(self):
         """Each value the figure reads from results, as (item, value): not its own choices or flags."""
@@ -235,6 +261,20 @@ class Visual(Record):
             raise ValueError("Name the lens and its rival in labels, or leave labels empty")
         if form == "regime" and not (2 <= len(self.labels) <= 64 and ascending(self.labels)):
             raise ValueError(f"Give the x positions in labels, ascending numbers. {FORMS[form]}")
+        axes = REFERENCED.get(form, "")
+        if len(self.references) > 4 or any(r.axis not in axes for r in self.references):
+            raise ValueError(f"Use up to four references on {' or '.join(axes)} for {form}" if axes
+                             else f"A {form} takes no references. Use references []")
+        for r in self.references:
+            if not r.label.strip() or len(r.label) > 48 or not isfinite(r.value) or abs(r.value) > 1e15:
+                raise ValueError("Give each reference a finite value and a label of up to 48 characters")
+            span = self.span() if r.axis == "x" and form in ("line", "band", "histogram", "regime") else None
+            if span is None and r.axis == "x" and form in ("line", "band") or span and not span[0] <= r.value <= span[1]:
+                raise ValueError(f"Put an event on a {form} within its positions, given as ascending numbers")
+            if form == "calibration" and not 0 <= r.value <= 1:
+                raise ValueError("A calibration reference is a probability from 0 to 1")
+            if form == "regime" and r.axis == "y" and not min(items[0].values) <= r.value <= max(items[-1].values):
+                raise ValueError("Put a level on a regime map within its boundaries")
         if form == "threshold" and self.labels not in ([], ["above"], ["below"]):
             raise ValueError('Give a threshold labels ["below"] when falling under the limit is the breach, else []')
         for i, item in enumerate(items):
