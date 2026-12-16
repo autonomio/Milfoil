@@ -1692,10 +1692,11 @@ ROUTES = (
 
 
 @collects("routes", source="https://www.usenix.org/conference/nsdi11/design-implementation-and-evaluation-congestion-control-multipath-tcp",
-          locator="Two to four routes measured one at a time and then together on the same equipment, 15 sources with their "
+          locator="Two to four routes measured one at a time and then together on the same equipment, 16 sources with their "
                   "links: radio and wired networks, satellites, a cluster with two networks and servers with two kinds of memory. Rates "
                   "in each author's own unit. Together: one value per way of sharing the load that is printed",
-          licence="Figures quoted from the sources, each with its link", columns=["system", "link", "alone", "together"])
+          licence="Figures quoted from the sources, each with its link. 6GSMART-EZ means derived from M. Catalan-Cid and "
+                  "F. Cañellas, 2025, CC BY 4.0", columns=["system", "link", "alone", "together"])
 def routes():
     for system, link, count, parts, *sets in ROUTES:
         data = get(link)
@@ -1711,6 +1712,94 @@ def routes():
             found = [float(v.removesuffix(" Gbps")) * (1000 if v.endswith("Gbps") else 1) for v in found]
             joint = found[count:]
             yield system, link, found[:count], [sum(joint[i:i + parts]) for i in range(0, len(joint), parts)]
+
+    # 6GSMART-EZ. Same 40 MHz Wi-Fi channel and ten TCP streams, default and round-robin schedulers.
+    def rates(file):
+        data = get(f"https://zenodo.org/api/records/17737767/files/{file}.zip/content")
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            d = pd.read_csv(archive.open("data.csv"))
+        return d[d.iperf_protocol == "TCP"].groupby(["direction", "tag"]).metric_value.mean()
+
+    separate = rates("927c8d51-7a02-428d-aae7-3f362d5f69c1")
+    default = rates("73b9e519-4f33-4bf6-9025-1d06ddf65944")
+    rotate = rates("3b6df858-14eb-45d3-bb73-b588fb93c3eb")
+    for direction in ("DL", "UL"):
+        yield ("6GSMART-EZ", "https://doi.org/10.5281/zenodo.17737767", separate.loc[direction].tolist(),
+               [default[direction, "MPTCP"], rotate[direction, "MPTCP"]])
+
+
+def _generator_groups(year):
+    """Keep only unambiguous single-generator units. Use the last published roster for 2025."""
+    data = get(f"https://zenodo.org/api/records/17582121/files/epacamd_eia_{min(year, 2024)}.zip/content")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        path = next(p for p in archive.namelist() if p.endswith("/epa_eia_crosswalk.csv"))
+        d = pd.read_csv(archive.open(path), dtype=str, keep_default_na=False,
+                        usecols=["CAMD_PLANT_ID", "EIA_PLANT_ID", "CAMD_UNIT_ID", "EIA_GENERATOR_ID",
+                                 "EIA_NAMEPLATE_CAPACITY", "EIA_UNIT_TYPE"]).drop_duplicates()
+    for site, group in d.groupby("CAMD_PLANT_ID"):
+        if (len(group) >= 2 and group.EIA_PLANT_ID.eq(site).all() and group.EIA_UNIT_TYPE.isin(["GT", "ST", "IC"]).all()
+                and group.CAMD_UNIT_ID.is_unique and group.EIA_GENERATOR_ID.is_unique and group.EIA_GENERATOR_ID.ne("").all()):
+            yield int(site), dict(zip(group.CAMD_UNIT_ID, group.EIA_NAMEPLATE_CAPACITY.astype(float)))
+
+
+def _generator_readings(time, power, heat, ratings):
+    complete = ((time == 0) | ((time == 1) & (power > 0))).all(axis=1)
+    power = np.where(time == 0, 0, power)[complete]
+    heat = np.where(time == 0, 0, heat)[complete]
+    active = (power > 0).sum(axis=1)
+    solo = power[active == 1]
+    if not len(solo) or (solo.max(axis=0) == 0).any() or not (active == len(ratings)).any():
+        return
+    inputs, curves, rates = [], [], []
+    for output, fuel in zip(solo.T, heat[active == 1].T):
+        use = (output > 0) & (fuel > 0)
+        p, h = output[use], fuel[use]
+        bins = np.array_split(np.argsort(h, kind="stable"), min(10, max(1, len(h) // 5)))
+        inputs.append(h.max())
+        curves.append([[np.median(h[g]), np.median(p[g])] for g in bins])
+        high, top = p >= np.quantile(p, .9), p == p.max()
+        rates.append([np.median(p[high] / h[high]), np.median(p[top] / h[top]), p.sum() / h.sum()])
+    # All estimates are nondecreasing. An hour beaten on every input cannot set a higher peak.
+    joint = heat[active > 1]
+    if not np.isfinite(joint).all() or (joint < 0).any():
+        raise ValueError("Invalid joint heat input")
+    frontier = []
+    for point in joint[np.argsort(-joint.sum(axis=1), kind="stable")]:
+        if not any(all(u >= v for u, v in zip(row, point)) for row in frontier):
+            frontier.append(point)
+    return ratings, solo.max(axis=0), inputs, curves, rates, frontier, power[active > 1].sum(axis=1).max()
+
+
+@collects("generators", source="https://zenodo.org/records/24051909",
+          locator="EPA CEMS 2018–25. Full hours, MW gross and heat in million Btu per hour. Unit ratings from "
+                  "https://zenodo.org/records/17582121 (2024 roster also for 2025). All units at sites of two to four, plus "
+                  "disjoint pairs at sites with more than two. Solo maxima, median heat and output by heat band, rates at "
+                  "high and peak output and overall. Joint heat without hours dominated on every input. Joint peak for scoring.",
+          licence="Public domain, EPA and EIA via Catalyst Cooperative",
+          columns=["site", "year", "rated", "alone", "heat", "curves", "rates", "joint_heat", "joint_peak"])
+def generators():
+    for year in range(2018, 2026):
+        sites = dict(_generator_groups(year))
+        data = get(f"https://zenodo.org/api/records/24051909/files/epacems-{year}.zip/content", timeout=300)
+        fields = ["Operating Time", "Gross Load (MW)", "Heat Input (mmBtu)"]
+        parts = []
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in sorted(archive.namelist()):
+                d = pd.read_csv(archive.open(name), encoding="latin1", dtype={"Unit ID": str},
+                                usecols=["Facility ID", "Unit ID", "Date", "Hour", *fields])
+                parts.append(d[d["Facility ID"].isin(sites)].copy())
+        for site, group in pd.concat(parts).groupby("Facility ID"):
+            units = sorted(sites[site])
+            if set(group["Unit ID"]) != set(units):
+                continue
+            readings = group.pivot(index=["Date", "Hour"], columns="Unit ID", values=fields)
+            sets = [units] if len(units) <= 4 else []
+            if len(units) > 2:
+                sets.extend(units[j:j + 2] for j in range(0, len(units) - 1, 2))
+            for batch in sets:
+                result = _generator_readings(*(readings[f][batch].to_numpy() for f in fields), [sites[site][u] for u in batch])
+                if result:
+                    yield f"EPA {site}", year, *result
 
 
 @collects("technologies", source="https://ourworldindata.org/grapher/technology-adoption-by-households-in-the-united-states",

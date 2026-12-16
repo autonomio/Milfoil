@@ -25,6 +25,44 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_parallel_output_needs_simultaneous_inputs_and_separate_limits(self):
+        lens = model("routing")
+        # Solo curves are linear here. A surplus on one path cannot use the other's spare capacity.
+        units = ([30, 25], [30, 15], [200, 150], [[[100, 15]], [[50, 5]]])
+        first = lens.predict(45, 30, 5, 25, 0)["throughput"]
+        second = lens.predict(15, 30, 20, 25, 0)["throughput"]
+        self.assertEqual(lens.peak_output(*units, [[300, 50], [100, 200]]), max(first, second))
+        self.assertEqual(lens.peak_output(*units, [[300, 200]]), 50)
+        self.assertEqual(lens.peak_output(*units, [[0, 0]]), 30)
+        for invalid in ([], [[1]], [[-1, 0]], [[0, float("nan")]]):
+            self.assertRaises(ValueError, lens.peak_output, *units, invalid)
+        for bands in ([], [[90, 2], [80, 1]], [[201, 15]], [[100, 31]]):
+            self.assertRaises(ValueError, lens.peak_output, *units[:3], [bands, [[50, 5]]], [[4, 5]])
+
+    def test_solo_curve_respects_observed_peak_and_energy_input(self):
+        lens = model("routing")
+        # Repeated inputs and dips in measured output leave a single nondecreasing response.
+        curve = lens._curve([[50, 5], [50, 6], [75, 4], [100, 10]], 150, 25)
+        self.assertEqual([curve(x) for x in (0, 50, 75, 100, 125, 150, 250)], [0, 6, 6, 10, 17.5, 25, 44])
+        self.assertAlmostEqual(lens.peak_output([90, 90], [20, 20], [100, 100],
+                                                [[[50, 18]], [[50, 18]]], [[50, 50]]), 100 / 3.412)
+
+    def test_routing_compares_every_site_once_and_keeps_standalone_tests(self):
+        lens = model("routing")
+        plants, links = evidence.table("generators"), evidence.table("routes")
+        self.assertEqual((len(plants["rows"]), len(links["rows"])), (5831, 42))
+        with patch.object(lens, "versus", side_effect=lambda errors, **kw: (errors, kw["rivals"])):
+            (errors, rivals), = lens.evidence()
+        self.assertEqual(len(errors), 467)
+        self.assertEqual(sum(map(len, errors.values())), 5873)
+        for row in links["rows"]:
+            scale = max(row["alone"] + row["together"])
+            case = errors[row["system"]].pop(0)
+            self.assertAlmostEqual(case[0], 100 * abs(sum(row["alone"]) / scale - 1))
+            self.assertAlmostEqual(case[1], 100 * abs(max(row["alone"]) / scale - 1))
+            self.assertEqual(case[3:], [case[0]] * (len(rivals) - 2))
+        self.assertFalse(standing("routing")["ranges"])
+
     def test_recover_crest_lag_from_rolling_means(self):
         import numpy as np
 

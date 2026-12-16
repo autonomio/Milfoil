@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 40 were great, 19 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 41 were great, 18 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -189,10 +189,27 @@ The order equation assumes that spins can point only along one line. Before usin
 
 All 53 observations in [Table A1](https://arxiv.org/pdf/0802.0480v1#page=17) remain. The two field settings on Rb₂MnCl₄ count as one material. The comparison uses the median of other development magnets for the 31 settings without an assignment. The previous results on these materials were known. Of 23 held-back magnets only ten had an assignment. The average error fell from 0.0787 with one axis throughout to 0.0346, close to 0.0368 for the median within each group. The result is level. It gives no range for the order itself.
 
+### Routing · when two paths peak at different times
+
+The gain is confined to reconstructing peak generator output with simultaneous heat readings. Use `formalgen.phenomena.routing.peak_output(rated, alone, heat, curves, joint_heat)` for two to four independent units. For each unit give its rating and solo peak in gross MW, its peak solo heat in million Btu/hour and the median heat and output in up to ten bands of solo heat. Each row of `joint_heat` gives heat for all units in the same hour. A zero means off.
+
+Interpolate the nondecreasing solo curves. Beyond the highest solo input, extend the slope from the first band to the peak, bounded below by the ratio of the two maxima and above by the heat available. Limit each path separately to the larger of its rating and solo peak. Add the flows within each hour, then take the best hour including solo operation. This requires observations during the period of interest. It gives no range for the direct flow bound or an advance forecast.
+
+The [EPA hourly records](https://zenodo.org/records/24051909) cover 2018–25. The [unit crosswalk](https://zenodo.org/records/17582121) ends in 2024, so the 2025 check uses that roster and requires the same units. Keep complete hours with positive output on running units. Score against the observed peak. [Reported heat can be calculated or apportioned](https://www.epa.gov/system/files/documents/2024-12/ecmps_emissions_reporting_instructions-12202024.pdf#page=78). Years and pairs at a facility count together.
+
+| Held-back systems | Mean error | Strongest simpler estimate | 90th percentiles | Paired p |
+|---|---:|---:|---:|---:|
+| 217 across both settings | 4.41% | 4.45% with five bands | 7.73% vs 7.90% | 0.0135 |
+| 210 facilities | 2.67% | 2.71% with five bands | 6.38% vs 6.53% | 0.00825 |
+| 165 facilities in 2025 alone | 2.40% | 2.47% with proportional extension | 6.17% vs 6.08% | 0.164 |
+| 7 network and memory systems | 56.6% | 24.8% with a multiplier on the best route | 199% vs 31.9% | 0.451 |
+
+Earlier results on these systems were known. The five-band estimate merges neighboring bands. The gain over it is small. The 2025 follow-up alone was inconclusive. The [6GSMART-EZ measurements](https://doi.org/10.5281/zenodo.17737767) add a sixteenth network or memory system. All 42 cases in this setting still use the sum of the separate rates. It can greatly overstate the flow achieved together.
+
 ### What still needs data
 
 - **Interaction** still has only 5 of 15 culture series or networks held back. Connected bottles count together. The feeding result does not establish accuracy on population changes.
-- **Routing** now has six held-back sources after adding the [Wi-Fi and LTE measurements in test scenario 1](https://patents.google.com/patent/WO2021129861A1/en). The gain is inconclusive. Adding the separate capacities can greatly overstate the flow achieved together.
+- **Routing** still needs measurements of the separate bottlenecks in networks and of flows through crossovers.
 - **Quantum and delegation** have 12 and 14 sources, with only 5 and 2 held back. Even a clean sweep of five could be luck. The [photon experiment in Table I of Moreva et al.](https://arxiv.org/abs/1710.00707) counts once.
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).
 - **Signaling** needs experiments that print the premium, both costs, the share of high types and how often each type sent the message. Seven papers by five teams do so, for example [Szamado and others](https://doi.org/10.1098/rsos.220335) and [Potters and van Winden](https://pure.uva.nl/ws/files/2211444/26390_6.pdf).
