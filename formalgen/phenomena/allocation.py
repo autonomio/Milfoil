@@ -1,7 +1,8 @@
 """Allocation under scarcity."""
 
+from decimal import Decimal, localcontext
 from fractions import Fraction
-from math import exp, log, log1p
+from math import exp, isclose, log, log1p
 from statistics import linear_regression, mean
 
 from . import compare, finite_inputs
@@ -60,7 +61,7 @@ def predict(budget, weight_a, weight_b, cap_a, need_a=0, curvature=1, curvature_
         # Solve equal marginal worth in log odds so even a very small share survives subtraction.
         free = budget - need_a
         target = log(weight_a) - log(weight_b) + (curvature - curvature_a) * log(free)
-        lo, hi = -745., 745.
+        lo, hi = -1500., 1500.
         for _ in range(65):
             odds = (lo + hi) / 2
             scale = log1p(exp(-abs(odds)))
@@ -68,8 +69,24 @@ def predict(budget, weight_a, weight_b, cap_a, need_a=0, curvature=1, curvature_
                 lo = odds
             else:
                 hi = odds
-        first = need_a + free * exp(min(0, odds) - scale)
-        second = free * exp(min(0, -odds) - scale)
+
+        def amount(log_share):
+            return free * exp(log_share) if log_share > -700 else exp(log(free) + log_share)
+
+        first = need_a + amount(min(0, odds) - scale)
+        second = amount(min(0, -odds) - scale)
+        binding = first > cap_a
+        if cap_a < budget and isclose(first, cap_a, rel_tol=1e-12):
+            # At the cap, compare marginal values before rounding the unconstrained split.
+            with localcontext() as context:
+                context.prec = 64
+                a = Decimal(cap_a) - Decimal(need_a)
+                b = Decimal(budget) - Decimal(cap_a)
+                # Take a common root for extreme powers so the comparison stays representable.
+                root = Decimal(max(curvature, curvature_a)) if max(curvature, curvature_a) > 1000 else Decimal(1)
+                ratio = (Decimal(weight_a) / Decimal(weight_b)) ** (1 / root)
+                binding = ratio * b ** (Decimal(curvature) / root) > a ** (Decimal(curvature_a) / root)
+            first = min(first, cap_a)
     else:
         if curvature == 1:
             a, b = Fraction(weight_a), Fraction(weight_b)
@@ -78,7 +95,7 @@ def predict(budget, weight_a, weight_b, cap_a, need_a=0, curvature=1, curvature_
         # Decide strict inequality on the supplied values before rounding either share.
         unit = (Fraction(budget) - Fraction(need_a)) / (a + b)
         first, second = Fraction(need_a) + unit * a, unit * b
-    binding = first > cap_a
+        binding = first > cap_a
     if binding:
         first, second = cap_a, budget - cap_a
     else:

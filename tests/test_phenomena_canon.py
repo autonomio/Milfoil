@@ -29,6 +29,15 @@ class CanonTests(TestCase):
                          for age in range(61)}
         self.assertEqual(probabilities, {-expm1(-3/7)})
 
+    def test_strict_cap_with_different_curvatures(self):
+        # With equal weights and exponents 2 and 1, equal marginal worth means B = A².
+        for cap in (1, 2, 5, 40):
+            at = cap + cap ** 2
+            for budget, expected in [(nextafter(at, 0), 0), (at, 0), (nextafter(at, inf), 1)]:
+                result = run("allocation", budget=budget, weight_a=1, weight_b=1, cap_a=cap, curvature_a=2)
+                self.assertEqual(result["binding"], expected)
+                self.assertLessEqual(result["amount_a"], cap)
+
     def test_stable_numbers_and_names(self):
         names = """
             balance heat diffusion advection conversion radiation inertia field elasticity dissipation
