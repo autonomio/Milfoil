@@ -141,7 +141,8 @@ export function draw(plot, state) {
     const source = mark.at==="series" ? rows : [rows[i]].filter(Boolean);
     const attrs = {class:"p"+mark.pen};
     if(mark.case!==null) attrs["data-case"]=mark.case;
-    if (mark.dashed) attrs["stroke-dasharray"]="6 5";
+    // A figure on the page may ask for its own pattern, such as the dotted trace of a saved curve.
+    if (mark.dashed) attrs["stroke-dasharray"]=typeof mark.dashed==="string"?mark.dashed:"6 5";
     let d = "";
     for(const row of source) {
       const values = {x:axis(row,x),y:row.predictions[key][y]};
