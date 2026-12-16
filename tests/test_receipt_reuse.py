@@ -111,6 +111,16 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(derived["request"]["claims"][0]["parameters"]["interval"]["expression"], str(value))
         self.assertEqual(derived["source_receipt_ids"], [source["receipt_id"]])
 
+    def test_partial_ranking_cannot_lock_an_empty_design(self):
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Which measurement?")
+        with patch.object(agent, "run") as run:
+            with self.assertRaisesRegex(ValueError, "prepare"):
+                send(desk, "respond", reply=batch(request("investigate", **example("investigation")), True))
+            run.assert_not_called()
+        send(desk, "respond", reply=dict(prepare=dict(**DESIGN, basis="Check storage."), checks=[], answer=None))
+
     def test_automatic_ranking_then_experiment(self):
         ranking = request("investigate", **example("investigation"))
         result = answer(discussion=False)

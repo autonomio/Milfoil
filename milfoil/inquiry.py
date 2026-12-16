@@ -625,6 +625,8 @@ def _coverage(design, requests, limits, *, partial=False):
                         raise ValueError(f"Supply a binding for {solver} on {claim['id']}")
                     solvers.add(solver)
     if partial:
+        if not design["lenses"]:
+            raise ValueError("Select a lens with prepare before submitting intermediate checks")
         return
     if not lenses:
         raise ValueError("A run requires a Milfoil experiment manifest. Include solver claims in it.")
