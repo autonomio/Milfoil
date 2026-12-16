@@ -19,7 +19,7 @@ from formalgen.milfoil import BACKENDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
 from .symbolic import Reading
-from .behavior import analyze_behavior, catalog as behavior_catalog
+from .behavior import analyze_behavior, catalog as behavior_catalog, method_catalog
 from .tracing import local_events, traced
 
 
@@ -161,6 +161,7 @@ def _execute(request, trusted_base):
         return {
             "package_version": __version__,
             "behavior": behavior_catalog(),
+            "behavior_methods": method_catalog(),
             "equations": {item["id"]: item["equations"] for item in catalogs()},
             "phenomena": {key: family["name"] for key, family in FAMILIES.items()},
             "standing": {key: standing(key)["grade"] for key in FAMILIES},

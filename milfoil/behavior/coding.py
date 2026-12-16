@@ -122,7 +122,7 @@ class Ontology(Record):
 
     version: Label
     edges: list[list[Label]]
-    contrasts: list[Trial]
+    contrasts: list[Trial] = Field(min_length=1)
     query: dict[Literal["behavior", "population", "intervention", "setting"], Label]
     hold_setting: Label
     review: list[Validation]
@@ -240,7 +240,7 @@ def encode(rows):
 
 
 class Blind(Record):
-    rows: list[Episode]
+    rows: list[Episode] = Field(min_length=1)
 
     def run(self):
         require(
@@ -291,7 +291,7 @@ class Experience(Account):
 
 
 class Difficulty(Record):
-    rows: list[Experience]
+    rows: list[Experience] = Field(min_length=1)
 
     def run(self):
         labels, reliability, features = encode(self.rows)
@@ -323,7 +323,7 @@ class Sequence(Record):
 
 
 class Counting(Record):
-    rows: list[Sequence]
+    rows: list[Sequence] = Field(min_length=1)
 
     def run(self):
         data = [r.model_dump() for r in self.rows]
@@ -377,7 +377,7 @@ class Power(Record):
 
 
 class Spectra(Record):
-    rows: list[Power]
+    rows: list[Power] = Field(min_length=1)
     regions: dict[Label, list[Label]]
 
     def run(self):

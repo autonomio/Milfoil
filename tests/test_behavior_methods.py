@@ -111,42 +111,167 @@ class Experiments(unittest.TestCase):
         self.assertEqual(r["onset"]["n"] + r["change"]["n"], 96)
 
     def test_denominators(self):
-        bell=calc("B18")
-        self.assertEqual(bell["bell"]["prompted_path"],.25)
+        bell = calc("B18")
+        self.assertEqual(bell["bell"]["prompted_path"], 0.25)
         self.assertIsNone(bell["silent"]["prompted_path"])
-        self.assertEqual(bell["silent"]["all_practice"]["risk"],.25)
-        self.assertEqual(calc("B16")["settings"][0]["penalty_effect"],-1)
-        self.assertAlmostEqual(calc("I20")["reference"],.47676)
-        r=calc("A13")["scenarios"]
-        self.assertEqual([x["arms"][0]["unknown"] for x in r],[4,5])
-        self.assertEqual(r[0]["arms"][0]["bounds"],[36/120,40/120])
-        self.assertAlmostEqual(calc("I19")["retained"][1],30)
-        self.assertAlmostEqual(calc("I19")["transfers"][1],15)
+        self.assertEqual(bell["silent"]["all_practice"]["risk"], 0.25)
+        self.assertEqual(calc("B16")["settings"][0]["penalty_effect"], -1)
+        self.assertAlmostEqual(calc("I20")["reference"], 0.47676)
+        r = calc("A13")["scenarios"]
+        self.assertEqual([x["arms"][0]["unknown"] for x in r], [4, 5])
+        self.assertEqual(r[0]["arms"][0]["bounds"], [36 / 120, 40 / 120])
+        self.assertAlmostEqual(calc("I19")["retained"][1], 30)
+        self.assertAlmostEqual(calc("I19")["transfers"][1], 15)
 
     def test_moderators_and_uncertainty(self):
-        r=calc("I18")["after"]
-        self.assertGreater(r["covariance"][0][1],0)
-        self.assertEqual(r["validation"]["shrunk"]["n"],3)
-        self.assertAlmostEqual(calc("P10")["state"]["effect"],.1)
-        self.assertFalse(calc("P10",margins={"state":.01})["state"]["equivalent"])
-        self.assertTrue(calc("P10",margins={"state":1.})["state"]["equivalent"])
-        r=calc("I03")
-        np.testing.assert_allclose(r["planned"]["coefficients"],[1,2])
-        self.assertEqual(r["delivered"]["coincident"],[["cue","plan"]])
+        r = calc("I18")["after"]
+        self.assertGreater(r["covariance"][0][1], 0)
+        self.assertEqual(r["validation"]["shrunk"]["n"], 3)
+        self.assertAlmostEqual(calc("P10")["state"]["effect"], 0.1)
+        self.assertFalse(calc("P10", margins={"state": 0.01})["state"]["equivalent"])
+        self.assertTrue(calc("P10", margins={"state": 1.0})["state"]["equivalent"])
+        r = calc("I03")
+        np.testing.assert_allclose(r["planned"]["coefficients"], [1, 2])
+        self.assertEqual(r["delivered"]["coincident"], [["cue", "plan"]])
         self.assertIsNone(r["delivered"]["coefficients"])
 
     def test_item_models(self):
-        r=calc("A12")["facets"]["0"]
-        self.assertGreaterEqual(r["threshold_deviance"],-1.e-5)
-        self.assertEqual(len(r["equal_thresholds"]["thresholds"]),1)
-        self.assertEqual(len(r["equal_loadings"]["thresholds"]),2)
-        r=calc("B12")
-        self.assertEqual(r["separate"]["heldout"]["n"],20)
-        self.assertEqual(len(r["lagged"]),4)
-        self.assertEqual(len(calc("P09")["facets"]),5)
-        rows=data("P08")["rows"]
-        rows[-1]["speaker"]=rows[0]["speaker"]
-        with self.assertRaisesRegex(ValueError,"speakers"):calc("P08",rows=rows)
-        rows=data("P13")["rows"]
-        rows[0]["holdout"]=True
-        with self.assertRaisesRegex(ValueError,"participants"):calc("P13",rows=rows)
+        r = calc("A12")["facets"]["0"]
+        self.assertGreaterEqual(r["threshold_deviance"], -1.0e-5)
+        self.assertEqual(len(r["equal_thresholds"]["thresholds"]), 1)
+        self.assertEqual(len(r["equal_loadings"]["thresholds"]), 2)
+        r = calc("B12")
+        self.assertEqual(r["separate"]["heldout"]["n"], 20)
+        self.assertEqual(len(r["lagged"]), 4)
+        self.assertEqual(len(calc("P09")["facets"]), 5)
+        rows = data("P08")["rows"]
+        rows[-1]["speaker"] = rows[0]["speaker"]
+        with self.assertRaisesRegex(ValueError, "speakers"):
+            calc("P08", rows=rows)
+        rows = data("P13")["rows"]
+        rows[0]["holdout"] = True
+        with self.assertRaisesRegex(ValueError, "participants"):
+            calc("P13", rows=rows)
+
+    def test_decision_rules(self):
+        r = calc("B01")
+        self.assertEqual(r["unrestricted"], ["a"])
+        self.assertEqual(r["eligible"], ["b"])
+        self.assertEqual(calc("B21")["eligible"], ["later"])
+        rows = data("A11")["rows"]
+        for r in rows:
+            r["confidential"] = False
+        self.assertEqual(calc("A11", rows=rows)["eligible"], [])
+        r = calc("W06")
+        self.assertGreaterEqual(r["adaptive"]["completed"], max(t["completed"] for t in r["fixed"]))
+        r = calc("C09")
+        self.assertTrue(all(not t["action"] for t in r["actual"]["path"][3:]))
+        self.assertTrue(all(not t["action"] for t in r["no_intervention"]["path"]))
+
+    def test_dynamics(self):
+        self.assertLess(calc("C07")["joint"]["radius"], 1)
+        rows = data("C08")["days"]
+        before = calc("C08")
+        for r in rows:
+            if r["holdout"]:
+                r["activity"] += 100
+        after = calc("C08", days=rows)
+        self.assertEqual(before["pooled"]["validation"], after["pooled"]["validation"])
+        self.assertNotEqual(before["pooled"]["heldout"], after["pooled"]["heldout"])
+        self.assertEqual(calc("P11")["smooth"]["return_hazard"]["n"], 20)
+
+    def test_two_stage(self):
+        from milfoil.behavior.twostep import TwoStage, hybrid, Log
+
+        trials = [TwoStage(person="a", first=2, second=4, reward=1, schedule=[0.5] * 4)] * 2
+        logits, _, _ = hybrid(trials, 0.7, [0.4, 2.0, 0.5, 2.0, 0.1, 0.5, 0.5])
+        np.testing.assert_allclose(logits, [0, 0, 0.4, 1.0])
+        history = Log(
+            person="a",
+            session=1,
+            instruction=0,
+            events=["trial-0/r:1/t:0", "triggered Up", "triggered Left", "ons_msReward"],
+        ).parse()
+        self.assertEqual((history[0].first, history[0].common, history[0].reward), (1, 0, 1))
+        r = calc("Q17", replicates=2)
+        for block in r["by_range"]:
+            for name, run in block.items():
+                self.assertEqual(len(run["first"]["fits"]), len(block))
+                self.assertAlmostEqual(sum(run["selection"].values()), 1.0)
+
+    def test_choice_and_recall(self):
+        self.assertEqual(calc("Q05")["missing"], 4)
+        self.assertAlmostEqual(calc("Q09")["a"]["sensitivity"], 1.0)
+        self.assertAlmostEqual(calc("Q09")["a"]["matching"]["mse"], 0)
+        self.assertAlmostEqual(
+            calc("D08")["practice"]["probabilities"][0],
+            2 ** (-1 / 24 / calc("D08")["practice"]["half_life_days"][0]),
+        )
+        r = calc("Q12")
+        self.assertAlmostEqual(np.ptp(r["fixed_offer"][0]["hyperbolic"]), 0.0)
+        rows = data("Q06")["rows"]
+        rows[0]["chosen"] = "unavailable"
+        with self.assertRaisesRegex(ValueError, "available"):
+            calc("Q06", rows=rows)
+
+    def test_time_and_signal_race(self):
+        from milfoil.behavior.latency import survival
+        from milfoil.behavior.choice import _log_first_passage
+        from scipy.integrate import quad
+
+        for drift in (0.0, 1.4, -0.7):
+
+            def density(t):
+                return (
+                    np.exp(_log_first_passage(np.array([t]), 1.2)[0] - 0.5 * drift**2 * t)
+                    * 2
+                    * np.cosh(0.6 * drift)
+                )
+
+            self.assertAlmostEqual(survival(0.4, 1.2, drift), quad(density, 0.4, np.inf)[0], places=7)
+        self.assertAlmostEqual(calc("Q15")["conditions"][0]["ssrt_seconds"], 0.25)
+        r = calc("Q16")
+        self.assertEqual(r["base"]["failure"], 0.0)
+        self.assertGreater(r["trigger"]["failure"], 0.0)
+        self.assertGreater(r["trigger"]["rates"][-1]["predicted"], r["trigger"]["rates"][0]["predicted"])
+
+    def test_logs(self):
+        self.assertEqual(calc("D03")["paired"]["n"], 7)
+        self.assertEqual(calc("D12")["absent"], 1)
+        self.assertEqual(calc("D13")["unlocks"], 18)
+        self.assertEqual(calc("D15")["all"]["invoices"], 40)
+        r = calc("D10")
+        self.assertEqual(r["ignored_click_rows"], 8)
+        self.assertGreater(r["withdrawal"]["last"]["n"], r["activity"]["last"]["n"])
+
+
+class Integration(unittest.TestCase):
+    def test_entire_source_index(self):
+        import json
+        from milfoil import agent
+        from milfoil.behavior import _methods
+        from milfoil.inquiry import _request
+        from milfoil.portable import _check_receipt
+        from milfoil.manifest import digest
+
+        index = analyze_behavior()["sources"]
+        self.assertCountEqual(index, _methods())
+        for key in index:
+            with self.subTest(key=key):
+                doc = analyze_behavior(key)
+                self.assertTrue(doc["schema"]["properties"])
+                self.assertEqual(doc["formula"], analyze_behavior(source=key)["model"])
+                self.assertEqual(doc["sources"], [key])
+                req = dict(version="milfoil/v1", operation="behavior", study=key, data=doc["example"])
+                req = json.loads(json.dumps(req, sort_keys=True, allow_nan=False))
+                res = agent.run(req)
+                self.assertTrue(res["ok"], res.get("message"))
+                self.assertEqual(res["result"]["estimates"], analyze_behavior(key, example=True)["estimates"])
+                self.assertTrue(res["result"]["estimates"])
+                check = dict(request=req, response=res, receipt_id=digest([req, res]))
+                _check_receipt(check, dict(lenses=["behavior"]), [])
+        with self.assertRaises(ValueError):
+            _request(
+                dict(version="milfoil/v1", operation="behavior", study="B12", data=data("B12")),
+                dict(lenses=["renewal"]),
+            )

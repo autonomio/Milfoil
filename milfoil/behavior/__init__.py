@@ -35,16 +35,27 @@ def applies(study, lens):
     return any(key in LENSES.get(lens, ()) for key in routes)
 
 
+def method_catalog(lens="behavior"):
+    return {k: v["name"] for k, v in _records("resources").items() if applies(k, lens)}
+
+
 @lru_cache
 def _methods():
-    from . import designs, policies, trials, events, states, attention, panels, contrasts, followup, measurement, coding
+    from importlib import import_module
 
     registry = {}
-    for module in (designs, policies, trials, events, states, attention, panels, contrasts, followup, measurement, coding,):
+    modules = (
+        "designs policies trials events states attention panels contrasts followup measurement "
+        "coding memory twostep learning discount latency limits dynamics reports logs mobility"
+    )
+    for name in modules.split():
+        module = import_module("." + name, __name__)
         for key, method in module.METHODS.items():
             if key in registry or key not in _records("resources"):
                 raise RuntimeError(f"Unknown or duplicate behavior method {key}")
             registry[key] = method
+    if registry.keys() != _records("resources").keys():
+        raise RuntimeError("Missing behavior method for an indexed source")
     return registry
 
 
@@ -95,13 +106,19 @@ def analyze_behavior(study=None, data=None, *, example=False, source=None):
     if study in catalog():
         model = _model(study)
         entry = deepcopy(_records("models")[study])
+
         def demo():
             return _records("examples")[study]["data"]
     elif study in _methods():
         model, demo = _methods()[study]
         record = _records("resources")[study]
-        entry = dict(id=study,name=record["name"],formula=record["model"],sources=[study],
-                     **{k:deepcopy(record[k]) for k in ("measurement","test","limit","routes","url","locator")})
+        entry = dict(
+            id=study,
+            name=record["name"],
+            formula=record["model"],
+            sources=[study],
+            **{k: deepcopy(record[k]) for k in ("measurement", "test", "limit", "routes", "url", "locator")},
+        )
     else:
         raise ValueError("Select a behavior study or a source ID from the index")
     if data is None:

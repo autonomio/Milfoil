@@ -142,11 +142,23 @@ def _emee(rows, by_type, day):
     total = np.zeros((len(ids), len(start)))
     np.add.at(total, ix, scores)
     se = np.linalg.norm(np.linalg.solve(bread, total.T), axis=1)
+    # Push the within-person leverage adjustment through the instrument
+    # matrix. This solves in coefficient space instead of trial space.
+    adjusted = []
+    mean = np.exp(z @ fit.x[:z.shape[1]])
+    weighted = (w * mean)[:, None] * np.column_stack((z, x))
+    for j, indices in groups(range(len(rows)), lambda i: ix[i]).items():
+        reduced = bread - instrument[indices].T @ weighted[indices]
+        if np.linalg.matrix_rank(reduced, tol=np.linalg.norm(bread)*1e-12) < len(start):
+            adjusted = []
+            break
+        adjusted.append(np.linalg.solve(reduced, total[j]))
     use = slice(z.shape[1], None)
     return dict(
         log_ratio=fit.x[use],
         ratio=np.exp(fit.x[use]),
         person_se=se[use] if len(ids) > 1 else None,
+        adjusted_se=np.linalg.norm(adjusted, axis=0)[use] if adjusted and len(ids)>1 else None,
         baseline=fit.x[: z.shape[1]],
         people=len(ids),
     )

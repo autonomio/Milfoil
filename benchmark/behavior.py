@@ -2,7 +2,7 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["scipy==1.18.1", "pandas==3.1.2", "pyreadstat==1.3.8", "rdata==1.1.0"]
 # ///
-"""Recompute the four atlas checks with Milfoil. Run uv run --with . benchmark/behavior.py.
+"""Recompute public atlas checks with Milfoil. Run uv run --with . benchmark/behavior.py.
 
 Download to temporary storage, verify content before parsing and retain only aggregate results.
 HeartSteps V1 by Klasnja et al. (CC BY 4.0). See docs/behavior.md for sources and transformations.
@@ -24,6 +24,10 @@ import rdata
 from milfoil import analyze_behavior
 
 FILES = {
+    "finaldata.csv": (
+        "https://raw.githubusercontent.com/alessandro992/A-large-multi-site-test-of-self-administered-mindfulness/5f8df77/finaldata.csv",
+        "bd4f57642c72e32d9a2289ede8dddfb970a68ab07e3d318776b7a11d57887561",
+    ),
     "heart.csv": (
         "https://raw.githubusercontent.com/klasnja/HeartStepsV1/3016391de426116bdef41880d72bc8cd4b9b2477/data_files/suggestions.csv",
         "60ee7896183d7084a084f9a6e8ef2d0afea2e7fecdb41d6b15382ce1745c5ddb",
@@ -59,7 +63,7 @@ def verify(actual, expected):
 
 def heartsteps(path):
     # Reconstruct the study clock using the authors' decision-slot convention.
-    starts, points = {}, []
+    starts, points, rows = {}, [], []
     with path.open(encoding="utf-8") as file:
         for r in csv.DictReader(file):
             if not r["decision.index.nogap"]:
@@ -71,6 +75,10 @@ def heartsteps(path):
             day = (j + starts[person]) // 5
             if day > 41 or not r["send.active"] or r["avail"] != "True":
                 continue
+            rows.append(dict(person=person, assigned=int(r["send"]=="True"), day=day,
+                             available=True, probability=.6, prior=float(r["jbsteps30pre.zero"]),
+                             phone=float(r["gfsteps30"]) if r["gfsteps30"] else None,
+                             wrist=float(r["jbsteps30"]) if r["jbsteps30"] else None))
             points.append(
                 dict(
                     person=person,
@@ -82,12 +90,15 @@ def heartsteps(path):
                 )
             )
     full = analyze_behavior("R14", dict(points=points))["estimates"]
+    sensors = analyze_behavior("D01", dict(rows=rows))["estimates"]
     time = full["models"]["moderated"]
     for row in points:
         row["holdout"] = row["moderators"][0] >= 28
     hold = analyze_behavior("R14", dict(points=points))["estimates"]["models"]
     return dict(
         available=verify(full["available"], 6061),
+        missing=verify([sensors[k+"_observed"]["missing"] for k in ("phone","wrist")],[2551,552]),
+        zero=verify(sensors["wrist_zero"]["models"]["moderated"]["coefficients"], time["coefficients"]),
         coefficients=verify(time["coefficients"][-2:], [0.5074368713892604, -0.0184842670146473]),
         cluster_se=verify(time["person_se"][-2:], [0.15051007706001243, 0.0060966361538914516]),
         later_mse=verify(
@@ -102,6 +113,13 @@ def bell(path):
         warnings.filterwarnings("ignore", message="Missing constructor for R class.*")
         d = rdata.read_rds(str(path), default_encoding="latin1")
     d = d.sort_values(["ID", "days_since_download"])
+    rows=[dict(person=str(r.ID), day=int(r.days_since_download), assigned="ZXY".index(r.subversion),
+               probabilities=[.4,.3,.3], opened=int(r.primary_outcome), later=int(r.outcome_24hour))
+          for r in d.itertuples()]
+    estimates=analyze_behavior("D02", dict(rows=rows))["estimates"]
+    # Independent reference, estimator_EMEE.R with no controls or moderators, target p = .5.
+    pooled=[[estimates[endpoint]["pooled"][k][0] for k in ("log_ratio","person_se","adjusted_se")]
+            for endpoint in ("opened","later")]
     daily = d.primary_outcome.to_numpy(dtype=int).reshape(349, 30)
     histories = [dict(pattern="opened", direction="wanted", states=row[:20].tolist()) for row in daily]
     args = dict(histories=histories, initial=float(daily[:, 19].mean()), seconds=86400, horizon=86400)
@@ -110,6 +128,8 @@ def bell(path):
     ]
     return dict(
         entry=verify(path[0]["enter"]["risk"], 489 / 5913),
+        excursion=verify(pooled,[[1.246936995385,.0981140881594,.0984178505394],
+                                 [.2128287423933,.0335626058335,.0336920586025]]),
         exit=verify(path[0]["leave"]["risk"], 533 / 718),
         forecast=verify(float(np.mean([r["forecast"]["active"] for r in path])), 0.09950854216634),
         observed=verify(float(daily[:, 20:].mean()), 203 / 3490),
@@ -141,19 +161,34 @@ def blanke(path):
 
 
 def one_sec(path):
+    rows=[]
     totals = {str(i): dict(arm=str(i), time=280, attempts=0, completed=0) for i in range(1, 7)}
     with path.open(encoding="utf-8") as file:
         for r in csv.DictReader(file, delimiter=";"):
             cell = totals[r["week"]]
+            rows.append(dict(participantUuid=r["participantUuid"],week=int(r["week"]),action=r["action"],
+                             secondsSinceOneSecSetup=float(r["secondsSinceOneSecSetup"])))
             cell["attempts"] += 1
             cell["completed"] += int(r["action"] == "openedApp")
     results = analyze_behavior("R01", dict(exposures=list(totals.values())))["estimates"]
     first, last = (results[j]["counts"] for j in ("1", "6"))
+    paired=analyze_behavior("D03",dict(rows=rows))["estimates"]["paired"]
     return dict(
+        paired_users=verify(paired["n"],268),
+        paired_reductions=verify(paired["reduction"],[.2687907258675557,.5814412421659836,.3825385466137532]),
         attempts=verify(sum(v["counts"]["attempts"] for v in results.values()), 215134),
         change=verify(1 - last["completed"] / first["completed"], 0.24720833176674062),
         attempts_change=verify(1 - last["attempts"] / first["attempts"], 0.36897843213224846),
     )
+
+
+def multisite(path):
+    result=analyze_behavior("P12",dict(csv_text=path.read_text(encoding="utf-8"),held_sites=["utah"]))["estimates"]
+    flow=result["flow"]
+    return dict(flow=verify([flow["raw"],flow["retained"],result["sites"]],[6691,2239,37]),
+                means=verify([r["mean"] for _,r in sorted(result["arms"].items())],
+                    [1.94958159,1.72836538,1.72846482,1.70105386,1.67678792]),
+                heldout=verify(result["heterogeneous"]["heldout"]["n"],130))
 
 
 if __name__ == "__main__":
@@ -165,6 +200,7 @@ if __name__ == "__main__":
                     bell=bell(get(folder, "bell.rds")),
                     blanke=blanke(get(folder, "blanke.sav")),
                     one_sec=one_sec(get(folder, "app.csv")),
+                    multisite=multisite(get(folder,"finaldata.csv")),
                 ),
                 indent=2,
                 allow_nan=False,

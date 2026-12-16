@@ -20,7 +20,7 @@ from formalgen.codex_client import read_reply, stop_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
-from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog
+from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog, method_catalog
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, validate_files
 from .manifest import Manifest, Number, Record, canonical, digest, template, unique
@@ -597,7 +597,8 @@ def _design(turn):
 def lens_spec(name):
     spec = model(name).SPEC
     studies = BEHAVIOR_STUDIES.get(name, ())
-    extra = {"behavior_studies": {k: behavior_catalog()[k] for k in studies}} if studies else {}
+    extra = {"behavior_studies": {k: behavior_catalog()[k] for k in studies},
+             "behavior_methods": method_catalog(name)} if studies else {}
     return dict(descriptors=FAMILIES[name]["descriptors"], standing={k: standing(name)[k] for k in ("grade", "lines")},
                 **extra,
                 **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})
