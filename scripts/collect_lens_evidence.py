@@ -2054,6 +2054,34 @@ EGFR KIT JAK2 STAT3 AKT1 MTOR PTEN ATM MLH1 MSH2 XRCC5 PCNA POLB LMNA VIM KRT8 D
 CACNA1C RYR2 ATP1A1 ATP2A2 SLC2A1 SLC4A1 AQP1 TFRC TF F8 F9 PROC VWF FGA CTNNB1 CDH1 ITGB1 FN1 LAMA1 DMD TTN""".split()
 
 
+@collects("rhythms", source="https://osf.io/6zd4v/",
+          locator="Jacoby et al. 2024, 03 Exported-data-main-experiment-2000.zip, RAW/export.*.csv. One row per listener with "
+                  "complete five-copy trials. Compare each of three durations with the next, wrapping around. Use the first "
+                  "seed and each mean response. A state is twice the absolute gap in whole 10 ms units (capped at 50) plus one "
+                  "if the first interval is longer. Sorted counts of transitions (102 times old state plus new, repeated per "
+                  "occurrence) and counts with the original ordering in copies two through five",
+          licence="CC BY 4.0", columns=["listener", "steps", "kept"])
+def rhythms():
+    with zipfile.ZipFile(io.BytesIO(get("https://osf.io/download/s7ujm/"))) as archive:
+        for path in sorted(archive.namelist()):
+            if "/RAW/export." not in path or not path.endswith(".csv") or path.startswith("__MACOSX"):
+                continue
+            group = path.split("export.")[1][:-4]
+            fields = [key + str(i) for key in ("seed", "mean_response") for i in range(1, 4)]
+            keys = ["participant", "trial", "iteration"]
+            # The same mean is repeated on each tap cycle within an iteration.
+            rows = pd.read_csv(io.BytesIO(archive.read(path)), usecols=keys + fields).drop_duplicates()
+            copies = rows.pivot(index=keys[:2], columns="iteration", values=fields).dropna()
+            for number, trials in copies.groupby(level=0):
+                times = trials.to_numpy().reshape(len(trials), 2, 3, 5)
+                sequence = np.concatenate((times[:, 0, :, :1], times[:, 1]), axis=2)
+                gaps = (sequence - np.roll(sequence, -1, axis=1)).reshape(-1, 6)
+                longer = gaps > 0
+                states = 2 * np.minimum(50, np.abs(gaps).astype(int) // 10) + longer
+                steps = np.sort(102 * states[:, :-1] + states[:, 1:], axis=0).T
+                yield f"{group} {number}", steps, (longer[:, 2:] == longer[:, :1]).sum(axis=0)
+
+
 @collects("proteins", source="https://rest.ensembl.org/documentation/info/homology_symbol",
           locator="Ensembl orthologues of 69 well-known human genes. Percent of amino acids identical to the human protein, the "
                   "lower of the two directions, in mouse, opossum, chicken, clawed frog and zebrafish",
