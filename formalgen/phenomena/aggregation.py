@@ -3,7 +3,7 @@
 from math import comb, exp, fsum, lgamma, log
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, versus
 
 
 SPEC = {
@@ -113,6 +113,8 @@ def evidence():
     """Households by size. The average size sets λ, and the share of every size is forecast."""
     errors, data = {}, table("aggregation")
     for row in data["rows"]:
+        alike = min((other for other in data["rows"] if other is not row and not held_back(other["country"])),
+                    key=lambda other: abs(other["average"] - row["average"]))
         low, high = 1e-9, 50.
         for _ in range(80):
             x = (low + high) / 2
@@ -120,14 +122,14 @@ def evidence():
             average = sum(m * c for m, c in enumerate(sizes, 1)) / sum(sizes)
             low, high = (low, x) if average > row["average"] else (x, high)
         more = 1 - 1 / row["average"]
-        seen = [s / sum(row["shares"]) for s in row["shares"]]
-        errors[row["country"]] = []
-        for counts in (sizes, [more ** m for m in range(400)]):
+        found, off = [s / sum(row["shares"]) for s in row["shares"]], []
+        for counts in (sizes, [more ** m for m in range(400)], alike["shares"]):
             share = [c / sum(counts) for c in counts]
             guess = share[:5] + [sum(share[5:])]
-            errors[row["country"]].append(50 * sum(abs(g - s) for g, s in zip(guess, seen)))
-    return [versus(errors, rival="the same chance of one more member at every size", unit="countries",
-                   error="% of households put in the wrong size", source=data["source"], locator=data["locator"],
+            off.append(50 * sum(abs(g - s) for g, s in zip(guess, found)))
+        errors[row["country"]] = [off]
+    return [versus(errors, rivals=["the same chance of one more member at every size", "the country with the nearest average"],
+                   unit="countries", error="% of households off", source=data["source"], locator=data["locator"],
                    scope="Households of 1 to 6 or more people from their average size. This tests the spread of sizes, not "
                          "that people joined and left in this way.")]
 

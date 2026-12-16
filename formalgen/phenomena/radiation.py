@@ -4,7 +4,7 @@ from math import exp, expm1, log, sqrt
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -94,11 +94,13 @@ def evidence():
     """Daylight in the sea. The fall from 5 to 15 m sets the absorption, and light at 25 m is forecast."""
     cruises, data = {}, table("radiation")
     for row in data["rows"]:
-        a, b, c = (row[f"light_{d}m"] for d in (5, 15, 25))
-        lens = predict(b, 0, log(a / b) / 10, 10)["radiance"]
-        cruises.setdefault(row["cruise"], []).append([100 * abs(guess - c) / a for guess in (lens, max(0, 2 * b - a))])
-    return [versus({name: [mean(e) for e in zip(*off)] for name, off in cruises.items()},
-                   rival="the same loss every meter", unit="cruises", error="% of the light at 5 m off",
+        cruises.setdefault(row["cruise"], []).append([row[f"light_{d}m"] for d in (5, 15, 25)])
+    left = {name: mean(c / b for _, b, c in casts) for name, casts in cruises.items()}
+    errors = {name: [[100 * abs(guess - c) / a for guess in (
+        predict(b, 0, log(a / b) / 10, 10)["radiance"], max(0, 2 * b - a), b * usual(left, name, mean))] for a, b, c in casts]
+        for name, casts in cruises.items()}
+    return [versus(errors, rivals=["the same loss every meter", "the usual share of the light at 15 m"], unit="cruises",
+                   error="% of the light at 5 m off",
                    source=data["source"], locator=data["locator"],
                    scope="351 daytime casts in the northeast Atlantic. Broad daylight rather than one wavelength.")]
 

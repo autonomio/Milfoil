@@ -4,7 +4,7 @@ from math import copysign
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -75,13 +75,16 @@ def evidence():
     """Electric cars at two speeds. Use at 90 km/h fixes both coefficients, and use at 120 km/h is forecast."""
     makers, data = {}, table("dissipation")
     for row in data["rows"]:
-        slow, fast, v = row["Wh_per_km_90"], row["Wh_per_km_120"], 120 / 90
-        # Energy per distance is a force. At 90 km/h half of it is rolling and half is air.
-        guesses = predict(0, v, 1, dry=slow / 2, quadratic=slow / 2), predict(slow, v, 1)
-        makers.setdefault(row["maker"], []).append([100 * abs(-g["force"] / fast - 1) for g in guesses])
-    return [versus({maker: [mean(e) for e in zip(*off)] for maker, off in makers.items()},
-                   rival="drag in proportion to speed", unit="car makers", error="% of energy use off",
-                   source=data["source"], locator=data["locator"],
+        makers.setdefault(row["maker"], []).append((row["Wh_per_km_90"], row["Wh_per_km_120"]))
+    more, errors, v = {maker: mean(fast / slow for slow, fast in cars) for maker, cars in makers.items()}, {}, 120 / 90
+    for maker, cars in makers.items():
+        errors[maker] = []
+        for slow, fast in cars:
+            # Energy per distance is a force. At 90 km/h half of it is rolling and half is air.
+            lens = -predict(0, v, 1, dry=slow / 2, quadratic=slow / 2)["force"]
+            errors[maker].append([100 * abs(guess / fast - 1) for guess in (lens, slow * v, slow * usual(more, maker))])
+    return [versus(errors, rivals=["drag in proportion to speed", "the usual ratio of other makers"], unit="car makers",
+                   error="% of energy use off", source=data["source"], locator=data["locator"], gives="force",
                    scope="Energy use of electric cars at 120 km/h from their use at 90 km/h on the same day, taking half of "
                          "the resistance at 90 as rolling and half as air.")]
 

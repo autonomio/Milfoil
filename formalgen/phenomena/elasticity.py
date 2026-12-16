@@ -4,7 +4,7 @@ from math import copysign, isfinite
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -103,11 +103,11 @@ def evidence():
     for row in data["rows"]:
         half = row["modulus_MPa"], .5
         back = predict(*half, *half, 1, row["peak_stress_MPa"])["extension"]
-        steels.setdefault(row["steel"], []).append(
-            [100 * abs(guess - row["strain_left"]) / row["peak_strain"] for guess in (row["peak_strain"] - back,
-                                                                                     row["peak_strain"])])
-    return [versus({name: [mean(e) for e in zip(*off)] for name, off in steels.items()},
-                   rival="no spring back at all", unit="steels", error="% of the stretch off",
+        steels.setdefault(row["steel"], []).append((row["peak_strain"], row["strain_left"], back))
+    found = {name: mean(peak - left for peak, left, _ in tests) for name, tests in steels.items()}
+    errors = {name: [[100 * abs(peak - guess - left) / peak for guess in (back, 0, usual(found, name))]
+                     for peak, left, back in tests] for name, tests in steels.items()}
+    return [versus(errors, rivals=["no spring back at all", "the usual spring back"], unit="steels", error="% of the stretch off",
                    source=data["source"], locator=data["locator"],
                    scope="Strain left after the load is removed, for coupons stretched beyond 0.4%.")]
 

@@ -105,18 +105,18 @@ def evidence():
     """People predict, see the outcome and predict again. The early half of their trials gives the share of the gap they close."""
     papers, data = {}, table("learning")
     for row in data["rows"]:
-        off = []
+        off, common = [], mean(min(1, max(0, early)) for early in row["early"])
         for early, late, moved in zip(row["early"], row["late"], row["moved"], strict=True):
             closed = predict(0, min(1, max(0, early)), 1)["next_expectation"]
             # Mean squared distance between the move made and a share of the gap, in units of the squared gap.
-            off.append([100 * sqrt(max(0, moved - 2 * share * late + share**2)) for share in (closed, round(closed))])
+            off.append([100 * sqrt(max(0, moved - 2 * share * late + share**2)) for share in (closed, round(closed), common)])
         papers.setdefault(row["paper"], []).append([mean(e) for e in zip(*off)])
-    errors = {paper: [mean(e) for e in zip(*experiments)] for paper, experiments in papers.items()}
-    return [versus(errors, rival="each person either keeping the prediction or taking over the last outcome, whichever fit them before",
+    errors = {paper: [[mean(e) for e in zip(*experiments)]] for paper, experiments in papers.items()}
+    return [versus(errors, rivals=["each person either keeping the prediction or taking over the last outcome, whichever fit them before",
+                                   "one share for everybody"],
                    unit="papers", error="% of the gap off", source=data["source"], locator=data["locator"],
                    scope="One share per person, applied to the late half of the trials. Errors count by their squares, which favors a "
-                         "share over all or nothing. Never moving, always jumping, a fixed step and the running average did worse on "
-                         "the other half of the papers. Blocking and a share that changes with surprise are not tested.")]
+                         "share over all or nothing. Blocking and a share that changes with surprise are not tested.")]
 
 
 def information(inputs, outputs):

@@ -1,8 +1,7 @@
 """Branching and extinction."""
 
-
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -102,14 +101,16 @@ def invariants():
 def evidence():
     """Published outbreaks. How many cases infect anyone, and how many, forecasts how many have no one two steps on."""
     errors, data = {}, table("branching")
+    ended = {row["paper"]: row["other_without_grandchildren"] / row["other_cases"] for row in data["rows"]}
     for row in data["rows"]:
-        p, brood = row["first_spreaders"] / row["first_cases"], row["first_infected"] / row["first_spreaders"]
-        seen = row["other_without_grandchildren"] / row["other_cases"]
-        errors[row["paper"]] = [100 * abs(guess - seen) for guess in (predict(p, 1, brood, 2)["extinct_by"], 1 - p)]
-    return [versus(errors, rival="chains that end only at their first case", unit="outbreak papers",
-                   error="points off the share of ended chains", source=data["source"], locator=data["locator"],
+        paper, p, brood = row["paper"], row["first_spreaders"] / row["first_cases"], row["first_infected"] / row["first_spreaders"]
+        errors[paper] = [[100 * abs(guess - ended[paper])
+                          for guess in (predict(p, 1, brood, 2)["extinct_by"], 1 - p, usual(ended, paper))]]
+    return [versus(errors, rivals=["chains that end only at their first case", "the usual share in other papers"],
+                   unit="outbreak papers", error="points off the share of ended chains", source=data["source"],
+                   locator=data["locator"], gives="extinct_by", times=(.01,),
                    scope="Cases without anyone infected two steps on, in the half of each paper not used for the numbers. A "
-                         "random spread with the same mean does worse than either. Tracing stops at some point, which ends "
+                         "random spread with the same mean does worse than all of these. Tracing stops at some point, which ends "
                          "chains on paper, and outbreaks of one case are never published.")]
 
 

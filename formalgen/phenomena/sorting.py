@@ -181,8 +181,8 @@ def evidence():
             # Leaving needs a share below the threshold, which is the lens's rule with a better place elsewhere.
             for i, guess in enumerate((low if _moves(at, 1, share) else high, same)):
                 off[i] += square - 2 * guess * change + guess ** 2 * n
-        errors[row["zone"]] = [sqrt(max(v, 0) / count) for v in off]
-    return [versus(errors, rival="the same change everywhere", unit="U.S. regions", error="points off the change in share",
+        errors[row["zone"]] = [[sqrt(max(v, 0) / count) for v in off]]
+    return [versus(errors, rivals=["the same change everywhere"], unit="U.S. regions", error="points off the change in share",
                    source=data["source"], locator=data["locator"],
                    scope="One threshold and two mean changes per region from every other tract, judged on the rest. The gain is small. "
                          "It shows leaving below a threshold, not why people left, and not the crowd's separation.")]

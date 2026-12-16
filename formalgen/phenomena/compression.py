@@ -108,8 +108,8 @@ def evidence():
     real = {row["language"]: row["bits"] for row in data["rows"]}
     other = [k for k in need if not held_back(k)]
     share, flat = mean(real[k] / need[k] for k in other), mean(real[k] for k in other)
-    errors = {k: [100 * abs(guess / real[k] - 1) for guess in (share * need[k], flat)] for k in need}
-    return [versus(errors, rival="the same bits per character for every language", unit="languages",
+    errors = {k: [[100 * abs(guess / real[k] - 1) for guess in (share * need[k], flat)]] for k in need}
+    return [versus(errors, rivals=["the same bits per character for every language"], unit="languages",
                    error="% off the compressed size", source=data["source"], locator=data["locator"],
                    scope="Only the lossless end, D = 0. One share for all languages stands for what bzip2 gains from letters that go "
                          "together. It was set on the languages not held back, like the rival's one number.")]

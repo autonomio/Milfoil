@@ -4,7 +4,7 @@ from itertools import product
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -164,23 +164,22 @@ def evidence():
     papers = table("stability")
     shares = {row["paper"]: mean(row["stable"]) for row in papers["rows"]}
     for paper, share in shares.items():
-        usual = mean(other for name, other in shares.items() if not held_back(name) and name != paper)
-        always[paper] = [abs(promised - share), abs(usual - share)]
-    return [versus({session: [mean(e) for e in zip(*markets)] for session, markets in errors.items()},
-                   rival="pairing first whoever earns most together", unit="laboratory sessions", error="% of pairs forecast wrongly",
+        always[paper] = [[abs(guess - share) for guess in (promised, usual(shares, paper, mean))]]
+    return [versus({session: [[mean(e) for e in zip(*markets)]] for session, markets in errors.items()},
+                   rivals=["pairing first whoever earns most together"], unit="laboratory sessions", error="% of pairs wrong",
                    source=data["source"], locator=data["locator"],
                    scope="One study. People made offers freely on both sides. Markets with several stable sets of pairs are left out, "
                          "because the rule does not say which comes about. At 21 speed-dating evenings, where nobody has to settle for "
                          "one partner, pairing the highest joint liking did as well."),
-            versus({session: [100 * (1 - right / filled) for right in guesses]
+            versus({session: [[100 * (1 - right / filled) for right in guesses]]
                     for session, (*guesses, filled) in ((s, map(sum, zip(*markets))) for s, markets in seats.items())},
-                   rival="each school taking the students it ranks highest", unit="laboratory sessions",
-                   error="% of places forecast wrongly", source=schools["source"], locator=schools["locator"],
+                   rivals=["each school taking the students it ranks highest"], unit="laboratory sessions",
+                   error="% of places wrong", source=schools["source"], locator=schools["locator"],
                    scope="Three papers by two teams. Students hand in any list they like and a computer holds the offers, so this tests "
                          "whether people state their true wishes. Wishes and priorities are set by the experimenters. Where first "
                          "choices were settled for good, many hid their wishes and half of the forecast places were wrong on the half "
                          "of the sessions used for choosing."),
-            versus(always, rival="one usual share for every experiment", unit="papers", error="points off the share of stable markets",
+            versus(always, rivals=["the usual share elsewhere"], unit="papers", error="points off the share of stable markets",
                    source=papers["source"], locator=papers["locator"],
                    scope="Held offers, six groups of authors. The rule promises that every market ends stable. It keeps that promise "
                          "for the lists people hand in, and many do not state their true wishes. On the half of the papers used for "

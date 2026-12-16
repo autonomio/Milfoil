@@ -148,6 +148,8 @@ def _intake(densities, eaten):
 
 def evidence():
     """What predators eat at every other density, forecast from the densities between. Then whole cultures over time."""
+    import numpy as np
+
     errors, data = {}, table("intake")
     for row in data["rows"]:
         pairs = list(zip(row["densities"], row["eaten"]))
@@ -158,9 +160,9 @@ def evidence():
         n, sx, sy = len(near), sum(d for d, _ in near), sum(e for _, e in near)
         slope = (n * sum(d * e for d, e in near) - sx * sy) / (n * sum(d * d for d, _ in near) - sx * sx)
         seen = sum(e for _, e in other) / len(other) or max(e for _, e in pairs)
-        off = [[-predict(d, 1, 0, contact, 1, 0, handling)["resource_rate"] - e, max(0, (sy - slope * sx) / n + slope * d) - e]
-               for d, e in other]
-        errors[row["paper"]] = [100 * sum(map(abs, v)) / len(other) / seen for v in zip(*off)]
+        errors[row["paper"]] = [[100 * abs(guess - e) / seen for guess in (
+            -predict(d, 1, 0, contact, 1, 0, handling)["resource_rate"], max(0, (sy - slope * sx) / n + slope * d),
+            float(np.interp(d, *zip(*near))))] for d, e in other]
     series, cultures = {}, table("cultures")
     for row in cultures["rows"]:
         squares = [0, 0]
@@ -170,12 +172,12 @@ def evidence():
             models = ((y - pull * z) / n, pull) if pull * sign > 0 else (y / n, 0), (y / n, 0)
             for i, (own, other) in enumerate(models):
                 squares[i] += (oo - 2 * own * ou - 2 * other * ov + own ** 2 * uu + 2 * own * other * uv + other ** 2 * vv) / later
-        series[row["culture"]] = [sqrt(max(s, 0) / 2) / log(10) for s in squares]
-    return [versus(errors, rival="an intake that grows in a straight line", unit="papers on feeding rates", error="% of mean intake off",
-                   source=data["source"], locator=data["locator"],
+        series[row["culture"]] = [[sqrt(max(s, 0) / 2) / log(10) for s in squares]]
+    return [versus(errors, rivals=["an intake that grows in a straight line", "a straight line between the two nearest densities"],
+                   unit="papers on feeding rates", error="% of mean intake off", source=data["source"], locator=data["locator"],
                    scope="The encounter term with handling, two numbers per experiment, between densities that were tried. Beyond the "
                          "highest density tried it was no better than a line."),
-            versus(series, rival="each population keeping its own rate", unit="cultures of predator and prey",
+            versus(series, rivals=["each population keeping its own rate"], unit="cultures of predator and prey",
                    error="orders of magnitude off the next count", source=cultures["source"], locator=cultures["locator"],
                    scope="Both growth rates with the mass-action coupling, fitted on the first half of each culture. Counts are small, "
                          "days apart, and bottles of one network exchange animals. Handling time did not help.")]

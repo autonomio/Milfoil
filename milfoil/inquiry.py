@@ -21,7 +21,7 @@ from . import agent, execution
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, validate_files
 from .manifest import Manifest, Number, Record, canonical, digest, template, unique
-from .findings import evidence_rows, excerpt
+from .findings import evidence_rows, excerpt, ranges
 from .public_data import MAX_SOURCES, fetch
 from .rerun import adjustable, request as rerun_request
 from .research_models import ASTRA, MODELS, model_args
@@ -282,10 +282,16 @@ how to distinguish them"}. This loads executable specifications once for this tu
 Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
 brief. Choose compatible solvers now. Simulation is inherent in an experiment, use []
 for solvers if no independent check applies. Never claim preparation is execution.
-lenses names every lens with its grade on measurements held back while it was built: holds
-up, mixed, unclear, falls short or untested. Among lenses that fit, prefer the better grade.
-standing in models says what was compared. If a finding rests on a lens that does not hold
-up, say so in the journal.
+lenses names every lens with its grade on measurements it had not seen. A great lens gave a
+tighter range than every simpler guess. A level one was no better than the best of them, and
+one that is behind was worse. Among lenses that fit, prefer the better grade. standing in
+models says what was compared. If a finding rests on a lens that is not great, say so in the
+journal and name the simpler guess that did as well or better.
+give_or_take in a check holds the range that goes with a forecast. On measurements the lens
+had not seen, a range this wide held nine in ten. State such a forecast with its range, never
+as a bare number. The range takes the inputs as exact and the case as one like those in
+judged_on. Say so where either is in doubt. If the answer rests on a forecast without a range,
+say that nobody has measured how far off it can be.
 With design.lenses already supplied you may proceed directly to checks. Use only the
 current design. The answer's proposal is for future turns and does not change it.
 Write for full-screen slides in plain text. Open with a short headline stating the
@@ -534,7 +540,7 @@ def context_for(book):
     turns = book["turns"]
     current = turns[-1]
     checks = [dict(purpose=item["purpose"], receipt_id=item["receipt_id"], request=item["request"],
-                   result_excerpt=excerpt(item["response"]))
+                   result_excerpt=excerpt(item["response"]), give_or_take=ranges(item["response"]))
               for item in current["checks"]]
     design = _design(current)
     memory = continuation(book)

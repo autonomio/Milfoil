@@ -1,9 +1,9 @@
-"""The bar every lens is held to, and what each has passed.
+"""The one test every lens is held to, and what each has passed.
 
-Own test: the equation can return both outcomes of the lens's distinguishing test.
-Invariants: both sides of each stated invariant agree at random settings.
-Evidence: one error per independent source, for the lens and for its simplest rival. A fixed hash of the
-source name holds back half of them. Choices use the other half, and only the held-back half is judged.
+A lens is great if nine in ten of its forecasts stay within a tighter range than those of every simpler guess, on sources
+it has not seen, and luck cannot explain the gap. A fixed hash of its name decides whether a source is held back, which
+is about half of them. Everything is chosen on the other half, the strongest guess included, and the half held back is
+judged once. The same range goes with each forecast.
 """
 
 from functools import lru_cache
@@ -14,8 +14,10 @@ from math import isclose
 from operator import gt, lt
 from pathlib import Path
 from random import Random
+from statistics import median
 
 MANY = 10  # Fewer independent sources than this cannot settle anything.
+LUCK = .05  # How often luck alone may open a gap that counts.
 BASES = {
     "law": "Law of nature",
     "theorem": "Proved, where its assumptions hold",
@@ -46,84 +48,101 @@ def table(name):
     return record | dict(rows=[dict(zip(record["columns"], row, strict=True)) for row in record["rows"]])
 
 
+@lru_cache(maxsize=None)
 def held_back(source):
     return sha256(str(source).encode()).digest()[0] % 2 == 1
 
 
-def versus(errors, *, rival, unit, error, source, locator, scope):
-    """Judge whether a lens comes closer to the data than its simplest rival.
+def usual(values, source, average=median):
+    """What is usual elsewhere: the average over all other sources that are not held back."""
+    return average([value for name, value in values.items() if name != source and not held_back(name)])
 
-    `errors` maps each independent source to its two errors, (lens, rival), in the same unit.
+
+def versus(errors, *, rivals, unit, error, source, locator, scope, gives=None, times=None):
+    """Hold a lens against simpler guesses.
+
+    `errors` maps each independent source to its forecasts. Each forecast lists how far off the lens was and then every
+    rival, in one unit. `gives` names the output that was compared, and `times` the factors, numbers or inputs, that turn
+    a miss into its unit. Without `times` a miss is a percentage of the value found.
     """
-    import numpy as np
-
-    def short(value):
-        return float(f"{value:.6g}")
-
-    def score(names):
-        lens, other = np.array([errors[n] for n in names], float).T
-        picks = np.random.default_rng(0).integers(len(names), size=(4000, len(names)))
-        low, high = np.quantile((lens - other)[picks].mean(1), (0.025, 0.975))
-        return dict(sources=len(names), lens=short(lens.mean()), rival=short(other.mean()),
-                    closer=short(np.mean(lens < other)), gap_95=[short(low), short(high)])
-
     parts = {True: [], False: []}
     for name in errors:
         parts[held_back(name)].append(name)
-    record = dict(rival=rival, unit=unit, error=error, source=source, locator=locator, scope=scope,
-                  sources=len(errors), chosen_on=None, held_back=None, agree=None, verdict="too few")
-    if len(errors) < MANY or min(map(len, parts.values())) < 2:
-        return record
-    record.update(chosen_on=score(parts[False]), held_back=score(parts[True]))
-    record["verdict"] = _verdict(*record["held_back"]["gap_95"])
-    # Which half is held back is an accident. Draw other halves and see how often they say the same.
-    rng, size = np.random.default_rng(1), len(parts[True])
-    gaps = np.array([lens - other for lens, other in errors.values()], float)
-    halves = rng.permuted(np.tile(gaps, (400, 1)), axis=1)[:, :size]
-    weights = rng.multinomial(size, np.full(size, 1 / size), size=2000) / size
-    ranges = np.quantile(halves @ weights.T, (0.025, 0.975), axis=1).T
-    record["agree"] = short(np.mean([_verdict(*pair) == record["verdict"] for pair in ranges]))
-    return record
+    single = all(len(cases) == 1 for cases in errors.values())
+    study = dict(unit=unit, error=error, source=source, locator=locator, scope=scope, sources=len(errors),
+                 cases=unit if single else "forecasts", gives=gives, times=times)
+    # Even a clean sweep of five could be luck, one time in sixteen.
+    if len(errors) < MANY or not parts[False] or 2 ** (1 - len(parts[True])) >= LUCK:
+        return study | dict(held_back=dict(sources=len(parts[True])), verdict="untested")
+    return study | _judge(errors, rivals, parts[False], parts[True])
 
 
-def _verdict(low, high):
-    return "better" if high < 0 else "worse" if low > 0 else "unclear"
+def _judge(errors, rivals, chosen_on, judged_on):
+    """One set of sources names the strongest rival, the other settles whether the lens beats it."""
+    import numpy as np
+
+    def short(value):
+        """Three digits, as shown. A gain nobody can see is none."""
+        return float(f"{value:.3g}")
+
+    def average(names):
+        return np.array([np.mean(errors[name], axis=0) for name in names])
+
+    def within(column):
+        """How far off nine in ten forecasts are at most, each source counting the same."""
+        misses = sorted((case[column], 1 / len(errors[name])) for name in judged_on for case in errors[name])
+        reach = np.cumsum([share for _, share in misses])
+        return short(misses[np.searchsorted(reach, .9 * len(judged_on) - 1e-9)][0])
+
+    tried, seen = average(chosen_on).mean(0), average(judged_on)
+    best = 1 + int(tried[1:].argmin())
+    gaps = seen[:, 0] - seen[:, best]
+    # Were both equally good, each source could as well have favored the other by as much.
+    flips = np.random.default_rng(0).integers(2, size=(4000, len(gaps))) * 2 - 1
+    luck = np.mean(abs(flips @ gaps) >= abs(gaps.sum()) * (1 - 1e-9))
+    ranges = dict(zip(("lens", *rivals), map(within, range(len(rivals) + 1))))
+    tighter = ranges["lens"] < min(ranges[rival] for rival in rivals)
+    verdict = "level" if luck >= LUCK else "behind" if gaps.sum() > 0 else "great" if tighter else "level"
+    return dict(rival=rivals[best - 1], tried=dict(zip(("lens", *rivals), map(short, tried))), verdict=verdict,
+                held_back=dict(sources=len(judged_on), average=[short(seen[:, i].mean()) for i in (0, best)],
+                               luck=short(luck), within=ranges))
 
 
 def _sentence(study):
-    n, unit, rival = study["sources"], study["unit"], study["rival"]
-    if study["verdict"] == "too few":
-        return f"Only {n} {unit} so far, too few to judge."
-    part = study["held_back"]
-    start = {"better": "Beats", "worse": "Worse than", "unclear": "Not clearly better than"}[study["verdict"]]
-    against = 100 * (1 - study["agree"])
-    close = f" A close call, {against:.0f} % of other halves would have said otherwise." if against > 100 / 3 else ""
-    return (f"{start} {rival}, on {part['sources']} {unit} held back: "
-            f"{part['lens']:.3g} against {part['rival']:.3g} {study['error']}.{close}")
+    part, unit = study["held_back"], study["unit"]
+    if study["verdict"] == "untested":
+        return f"Only {part['sources']} of {study['sources']} {unit} are held back, too few to rule out luck."
+    start = dict(great="Beats", level="No clear gain over", behind="Does worse than")[study["verdict"]]
+    lens, rival = part["within"]["lens"], part["within"][study["rival"]]
+    text = (f"{start} {study['rival']} on {part['sources']} {unit} it had not seen. In nine of ten {study['cases']} it was "
+            f"at most {lens:.3g} {study['error']}, against {rival:.3g}.")
+    tightest = min(part["within"], key=part["within"].get)
+    if study["verdict"] == "level" and tightest not in ("lens", study["rival"]):
+        text += f" With {tightest} it would be {part['within'][tightest]:.3g}."
+    return text
 
 
 def _grade(studies):
-    verdicts = {study["verdict"] for study in studies} - {"too few"}
+    verdicts = {study["verdict"] for study in studies} - {"untested"}
     if not verdicts:
         return "untested"
-    if "better" in verdicts:
-        return "holds up" if len(verdicts) == 1 else "mixed"
-    return "falls short" if "worse" in verdicts else "unclear"
+    return "behind" if "behind" in verdicts else "great" if verdicts == {"great"} else "level"
 
 
 def measure(name):
-    """Run everything a lens states about itself and keep the outcome."""
+    """Compare a lens with its data again and keep the grade, what it rests on and the ranges for its forecasts."""
     from . import model
 
     module = model(name)
-    tests, laws = module.own_test(), module.invariants()
     studies = module.evidence() if hasattr(module, "evidence") else []
-    held = sum(law["passed"] for law in laws)
-    shown = all(test["passed"] for test in tests)
-    basis = module.SPEC["basis"]
-    return dict(grade=_grade(studies), basis=basis, own_test=shown, invariants=dict(hold=held, stated=len(laws)),
-                lines=[f"{BASES[basis]}. {'Passes' if shown else 'Fails'} its own test, {held} of {len(laws)} invariants hold.",
-                       *(map(_sentence, studies) if studies else [f"Not yet compared with measurements. {module.UNTESTED}"])])
+    return dict(grade=_grade(studies),
+                lines=[f"{BASES[module.SPEC['basis']]}.",
+                       *(map(_sentence, studies) if studies else [f"Not yet compared with measurements. {module.UNTESTED}"])],
+                ranges=[dict(output=study["gives"], within=study["held_back"]["within"]["lens"], times=study["times"],
+                             on=f"{study['held_back']['sources']} {study['unit']}")
+                        for study in studies if study["gives"] and study["verdict"] != "untested"
+                        # A miss as large as the value itself sets no upper end.
+                        and (study["times"] or study["held_back"]["within"]["lens"] < 100)])
 
 
 @lru_cache(maxsize=1)

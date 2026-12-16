@@ -5,7 +5,7 @@ from math import log, sqrt
 from statistics import fmean, stdev
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -101,17 +101,21 @@ def _alike(changes):
 
 def evidence():
     """Barley harvests. The earlier years of a country tell how alike its regions are, the later ones how far their average moves."""
-    data, countries, errors = table("harvests"), {}, {}
+    data, countries, found = table("harvests"), {}, {}
     for row in data["rows"]:
         countries.setdefault(row["country"], []).append([log(b / a) for a, b in zip(row["tonnes_per_ha"], row["tonnes_per_ha"][1:])])
     for country, changes in countries.items():
         half = len(changes[0]) // 2
         later = [v[half:] for v in changes]
         alike = min(1, max(0, _alike([v[:half] for v in changes])[1]))
-        found = stdev(fmean(year) for year in zip(*later))
-        errors[country] = [100 * abs(predict(len(later), sqrt(_alike(later)[0]), rho)["average_spread"] / found - 1) for rho in (alike, 0)]
-    return [versus(errors, rival="regions with nothing in common", unit="countries", error="% off the spread of the average",
-                   source=data["source"], locator=data["locator"],
+        one = sqrt(_alike(later)[0])
+        found[country] = (stdev(fmean(year) for year in zip(*later)), one,
+                          *(predict(len(later), one, rho)["average_spread"] for rho in (alike, 0)))
+    left = {country: average / one for country, (average, one, *_) in found.items()}
+    errors = {country: [[100 * abs(guess / average - 1) for guess in (*guesses, one * usual(left, country))]]
+              for country, (average, one, *guesses) in found.items()}
+    return [versus(errors, rivals=["regions with nothing in common", "the usual share of one region's spread"], unit="countries' barley harvests",
+                   error="% off the spread of the average", source=data["source"], locator=data["locator"], gives="average_spread",
                    scope="Yearly change in barley yield, averaged over the regions of a country. Both sides are given the spread of a single "
                          "region in the later years. The correlation comes from the earlier years.")]
 

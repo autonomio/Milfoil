@@ -3,7 +3,7 @@
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -87,16 +87,18 @@ def invariants():
 
 def evidence():
     """Routes measured one at a time and then together. The largest flow measured on them stands for the maximum."""
-    errors, data = {}, table("routes")
+    sets, data = {}, table("routes")
     for row in data["rows"]:
         most, flow = max(row["alone"] + row["together"]), 0
         for rate in row["alone"]:
             # No crossover. What the routes so far carry together counts as one route.
             flow = predict(flow, flow, rate, rate, 0)["throughput"]
-        errors.setdefault(row["system"], []).append([100 * abs(guess - most) / most for guess in (flow, max(row["alone"]))])
-    return [versus({system: [mean(e) for e in zip(*sets)] for system, sets in errors.items()},
-                   rival="the best route alone", unit="papers and test beds", error="% of the largest flow off",
-                   source=data["source"], locator=data["locator"],
+        sets.setdefault(row["system"], []).append([value / most for value in (flow, max(row["alone"]))])
+    gain = {system: mean(1 / best for _, best in each) for system, each in sets.items()}
+    errors = {system: [[100 * abs(guess - 1) for guess in (flow, best, best * usual(gain, system))] for flow, best in each]
+              for system, each in sets.items()}
+    return [versus(errors, rivals=["the best route alone", "the usual gain from more routes elsewhere"], unit="papers and test beds",
+                   error="% of the largest flow off", source=data["source"], locator=data["locator"], gives="throughput",
                    scope="Two to four routes side by side, in networks, over satellites and in memory. Says nothing about crossovers or "
                          "links in a row, because no paper was found that measures each of those links alone. Two systems emulate "
                          "their links. The rule gives the most that can flow. With a poor way of sharing the load the routes "

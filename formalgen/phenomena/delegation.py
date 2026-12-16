@@ -3,7 +3,7 @@
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -112,18 +112,16 @@ def _level(costs, chances, bonus):
 
 
 def evidence():
-    """Experiments that pay a worker by a chance outcome. The rival is the mean effort in the papers not held back, whatever the pay."""
+    """Experiments that pay a worker by a chance outcome. How much effort do they get?"""
     data, papers = table("contracts"), {}
     for row in data["rows"]:
         papers.setdefault(row["paper"], []).append((_level(row["costs"], row["chances"], row["bonus"]), row["effort"]))
-    usual = mean(mean(found for _, found in cases) for paper, cases in papers.items() if not held_back(paper))
-    study = versus({paper: [100 * mean(abs(guess - found) for guess, found in pairs) for pairs in (cases, [(usual, f) for _, f in cases])]
-                     for paper, cases in papers.items()},
-                    rival="the same effort whatever the pay", unit="papers", error="points of the effort scale off",
-                    source=data["source"], locator=data["locator"],
-                    scope="Effort found, as the share that tried or the mean level, against the level that pays the worker most.")
-    # Only two of the fourteen papers fell in the half that judges. They favored the lens and most of the others did not.
-    return [study | dict(verdict="too few")]
+    average = {paper: mean(found for _, found in cases) for paper, cases in papers.items()}
+    errors = {paper: [[100 * abs(guess - found) for guess in (level, usual(average, paper))] for level, found in cases]
+              for paper, cases in papers.items()}
+    return [versus(errors, rivals=["the usual effort elsewhere, whatever the pay"], unit="papers", error="points of the effort scale off",
+                   source=data["source"], locator=data["locator"],
+                   scope="Effort found, as the share that tried or the mean level, against the level that pays the worker most.")]
 
 
 def checks():

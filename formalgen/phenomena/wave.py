@@ -1,7 +1,6 @@
 """Wave propagation and interference."""
 
 from math import cos, pi, sqrt
-from statistics import mean
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -92,10 +91,12 @@ def evidence():
 
         first = min((i * CYCLE / 300 for i in range(300)),
                     key=lambda f: sum(abs(tide(day, f) - seen[day]) for day in range(20)))
-        errors[row["station"]] = [100 / moon * mean(abs(guess(day) - seen[day]) for day in range(20, len(seen)))
-                                  for guess in (lambda day: tide(day, first), lambda day: sqrt(moon ** 2 + sun ** 2))]
-    return [versus(errors, rival="waves that add in power, the same tide every day", unit="tide gauges",
-                   error="% of the moon's tide off", source=data["source"], locator=data["locator"],
+        errors[row["station"]] = [
+            [100 / moon * abs(guess - seen[day])
+             for guess in (tide(day, first), sqrt(moon ** 2 + sun ** 2), seen[5 + (day - 20) % 15])]
+            for day in range(20, len(seen))]
+    return [versus(errors, rivals=["waves that add in power, the same tide every day", "the last 15 days over again"],
+                   unit="tide gauges", error="% of the moon's tide off", source=data["source"], locator=data["locator"],
                    scope="Size of the twice-daily tide over the following 37 days. Neighboring gauges share the ocean's tide and "
                          "are not fully independent.")]
 

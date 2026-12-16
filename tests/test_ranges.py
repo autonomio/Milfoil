@@ -1,0 +1,106 @@
+"""A forecast from a lens that was judged on it carries its range to the agent and into the figure."""
+
+import unittest
+
+from formalgen.phenomena import standing
+from milfoil import agent
+from milfoil.findings import excerpt, ranges
+from milfoil.inquiry import context_for
+from milfoil.manifest import canonical
+from milfoil.workbench import Scene, View, _figure
+from test_rerun import answered, saved
+
+TANK = dict(version="milfoil/experiment/v1", model="balance", question="How full does the tank get?", displays=["volume"],
+            fixed=dict(initial=10, inflow=0.5, outflow=0.2, capacity=100), controls=dict(duration=dict(start=0, step=10, count=13)),
+            hypotheses=dict(tight=dict(turnover=0), leaking=dict(turnover=0.01)))
+WITHIN = standing("balance")["ranges"][0]["within"] / 100
+
+
+def run(**changes):
+    response = agent.run(dict(version="milfoil/v1", operation="experiment", action="run", document=TANK | changes))
+    assert response["ok"], response
+    return response
+
+
+def draw(response, case="tight", scene=None, display="volume"):
+    figure = _figure(response["result"], View(case=case, display=display), scene or Scene())
+    return figure, [mark for mark in figure["marks"] if mark["kind"] == "band"]
+
+
+class ForTheAgent(unittest.TestCase):
+    def test_lowest_highest_and_last_forecast_have_their_range(self):
+        response = run()
+        before = canonical(response)
+        found = ranges(response)
+        self.assertEqual(canonical(response), before)
+        self.assertEqual(found.keys(), {"tight", "leaking"})
+        volume = found["tight"]["volume"]
+        self.assertEqual(volume["judged_on"], standing("balance")["ranges"][0]["on"])
+        self.assertEqual(volume["lowest"], {"at": {"duration": 0}, "from": 10, "to": 10})
+        self.assertEqual(volume["last"]["at"], {"duration": 120})
+        self.assertAlmostEqual(volume["last"]["to"] - volume["last"]["from"], 2 * WITHIN * .5 * 120, places=1)
+
+    def test_a_control_in_other_units_has_the_same_range(self):
+        told = ranges(run())["leaking"]["volume"]["last"]
+        for control in ("minutes", "duration"):
+            found = ranges(run(controls={control: ["1/2", 1, 2]}, projections=dict(duration=dict(terms={control: 60}))))
+            self.assertEqual(found["leaking"]["volume"]["last"], told | dict(at={control: 2}))
+
+    def test_a_linked_lens_and_an_output_nobody_judged_have_none(self):
+        _, receipt = saved("Thermostat")
+        self.assertEqual(ranges(dict(ok=True, result=receipt)), {})
+        self.assertEqual(ranges(run(displays=["change"])), {})
+        self.assertEqual(ranges(dict(ok=False, error="invalid_request", message="")), {})
+
+    def test_they_come_beside_the_excerpt_which_stays_as_exported(self):
+        desk, _ = answered()
+        check, = context_for(desk.book)["checks"]
+        response = desk.book["turns"][0]["checks"][0]["response"]
+        self.assertEqual(check["give_or_take"], ranges(response))
+        self.assertIn("volume", check["give_or_take"]["baseline"])
+        self.assertEqual(check["result_excerpt"], excerpt(response))
+        self.assertNotIn("give_or_take", check["result_excerpt"])
+
+
+class InTheFigure(unittest.TestCase):
+    def test_the_band_holds_the_curve_and_the_note_says_what_to_expect(self):
+        response = run()
+        figure, (band,) = draw(response)
+        rows = response["result"]["result"]["rows"]
+        upper, lower = band["points"][:len(rows)], band["points"][:len(rows) - 1:-1]
+        for row, (x, high), (same, low) in zip(rows, upper, lower, strict=True):
+            self.assertEqual({x, same}, {row["controls"]["duration"]})
+            value = row["predictions"]["tight"]["volume"]
+            self.assertAlmostEqual(high - value, WITHIN * .5 * x)
+            self.assertAlmostEqual(value - low, WITHIN * .5 * x)
+        self.assertEqual((band["case"], band["at"]), ("tight", 0))
+        self.assertIn(f"At tight, expect {46 - WITHIN * 60:.5g} to {46 + WITHIN * 60:.5g} L when duration is 120 s.", figure["note"])
+        self.assertIn(f"drawn as the band, held in nine of ten forecasts on {standing('balance')['ranges'][0]['on']}", figure["note"])
+
+    def test_the_chart_leaves_room_for_the_range_of_every_case(self):
+        response = run()
+        shown = [draw(response, case)[0] for case in ("tight", "leaking")]
+        self.assertEqual(shown[0]["reach"], shown[1]["reach"])
+        self.assertNotEqual(*(draw(response, case)[1] for case in ("tight", "leaking")))
+        self.assertAlmostEqual(shown[0]["reach"][1], 46 + WITHIN * 60)
+
+    def test_a_long_sweep_keeps_its_ends(self):
+        response = run(controls=dict(duration=dict(start=0, step="1/20", count=2401)), sweep=dict(retain=2401))
+        _, (band,) = draw(response)
+        self.assertLessEqual(len(band["points"]), 2048)
+        self.assertEqual((band["points"][0][0], band["points"][-1][0]), (0, 0))
+        self.assertEqual(max(x for x, _ in band["points"]), 120)
+
+    def test_one_setting_has_a_range_in_words(self):
+        response = run(fixed=TANK["fixed"] | dict(duration=120), controls={}, hypotheses={})
+        figure, bands = draw(response, "baseline")
+        self.assertEqual((bands, figure["reach"]), ([], None))
+        self.assertIn(f"Expect {46 - WITHIN * 60:.5g} to {46 + WITHIN * 60:.5g} L. A range this wide held", figure["note"])
+
+    def test_no_band_without_a_range_or_over_a_drawing_of_ones_own(self):
+        figure, bands = draw(run(displays=["change"]), display="change")
+        self.assertEqual((bands, figure["reach"]), ([], None))
+        self.assertNotIn("xpect", figure["note"])
+        figure, bands = draw(run(), scene=Scene(marks=[]))
+        self.assertEqual((bands, figure["reach"]), ([], None))
+        self.assertNotIn("band", figure["note"])

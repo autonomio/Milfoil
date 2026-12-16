@@ -3,7 +3,7 @@
 from math import exp, expm1, log, log1p
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -117,9 +117,14 @@ def evidence():
     def open_error(r):
         return sum(off(row, _both(row, r)) for row in data["rows"] if not held_back(row["site"]))
     r = min((-1, -.5, 0, .5), key=open_error)
-    return [versus({row["site"]: (off(row, _both(row, r)), off(row, row["nitrogen"] + row["phosphorus"] - row["neither"])) for row in data["rows"]},
-                   rival="gains that simply add up", unit="grasslands", error="% off the growth with both",
-                   source=data["source"], locator=data["locator"],
+    added = {row["site"]: row["nitrogen"] + row["phosphorus"] - row["neither"] for row in data["rows"]}
+    extra = {row["site"]: row["both"] / added[row["site"]] for row in data["rows"]}
+    errors = {row["site"]: [[off(row, guess) for guess in (
+        _both(row, r), added[row["site"]], row["nitrogen"] * row["phosphorus"] / row["neither"], max(row["nitrogen"], row["phosphorus"]),
+        added[row["site"]] * usual(extra, row["site"]))]] for row in data["rows"]}
+    return [versus(errors, rivals=["gains that simply add up", "gains that multiply", "the better of the two alone",
+                                   "the usual extra elsewhere"], unit="grasslands", error="% off the growth with both",
+                   source=data["source"], locator=data["locator"], gives="output",
                    scope=f"Growth with nitrogen and phosphorus together from growth with each alone, with r = {r:g} chosen on the sites not held back.")]
 
 

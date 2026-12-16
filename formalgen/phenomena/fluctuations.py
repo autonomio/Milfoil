@@ -3,7 +3,7 @@
 from decimal import Context, Decimal, localcontext
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -92,16 +92,20 @@ def invariants():
 def evidence():
     """Tennis games that stand even after six points. The server's chance per point comes from the start of every game."""
     won, length, data = {}, {}, table("tennis")
+    shares = {row["player"]: row["even_games_won"] / row["even_games"] for row in data["rows"]}
+    points = {row["player"]: row["points_after"] / row["even_games"] for row in data["rows"]}
     for row in data["rows"]:
-        p, games = row["first_four_won"] / row["first_four_points"], row["even_games"]
+        player, p = row["player"], row["first_four_won"] / row["first_four_points"]
         game = predict(2, 4, p)
-        won[row["player"]] = [100 * abs(guess - row["even_games_won"] / games) for guess in (game["upper_probability"], p)]
-        length[row["player"]] = [abs(guess - row["points_after"] / games) for guess in (game["mean_steps"], 2)]
+        won[player] = [[100 * abs(guess - shares[player]) for guess in (game["upper_probability"], p, usual(shares, player))]]
+        length[player] = [[abs(guess - points[player]) for guess in (game["mean_steps"], 2, usual(points, player))]]
     common = dict(unit="tennis players", source=data["source"], locator=data["locator"])
-    return [versus(won, rival="the chance of a single point", error="points off the share of games won", **common,
+    return [versus(won, rivals=["the chance of a single point", "the usual share of other players"],
+                   error="points off the share of games won", gives="upper_probability", times=(.01,), **common,
                    scope="Share of even games the server wins, with one chance per point taken from the first four points of all "
                          "games."),
-            versus(length, rival="the next two points settling it", error="points off the mean length", **common,
+            versus(length, rivals=["the next two points settling it", "the usual length with other players"],
+                   error="points off the mean length", gives="mean_steps", times=(1,), **common,
                    scope="Mean number of points played after three all, from the same chance per point.")]
 
 

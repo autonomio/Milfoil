@@ -119,9 +119,9 @@ def evidence():
         for start in range(0, len(digits), 15):
             part = digits[start:start + 15]
             state = predict(int(part), len(part), 97, state, symbols=10, multiplier=10)["state"]
-        errors[row["country"]] = [100 * (98 - state != int(number[2:4])), 100 * 96 / 97]
-    return [versus(errors, rival="any check digits being equally likely", unit="countries' bank account numbers",
-                   error="% wrong check digits", source=data["source"], locator=data["locator"],
+        errors[row["country"]] = [[100 * (98 - state != int(number[2:4])), 100 * 96 / 97]]
+    return [versus(errors, rivals=["any check digits being equally likely"], unit="countries' bank account numbers",
+                   error="% wrong", source=data["source"], locator=data["locator"],
                    scope="These numbers are built with this very machine, so it shows the rule at work and not a discovery.")]
 
 

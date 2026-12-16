@@ -4,7 +4,7 @@ from math import log
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import holds, shows, table, usual, versus
 
 
 FILM = "https://doi.org/10.1038/s41598-018-23412-4"
@@ -81,12 +81,14 @@ def invariants():
 def evidence():
     """Shape memory alloys change on heating and change back on cooling. Half of each paper's alloys give the loop width."""
     errors, data = {}, table("hysteresis")
-    for row in data["rows"]:
-        turns = [((a + b) / 2, (c + d) / 2) for a, b, c, d in row["alloys"]]
+    papers = {row["paper"]: [((a + b) / 2, (c + d) / 2) for a, b, c, d in row["alloys"]] for row in data["rows"]}
+    wide = {paper: mean(warm - cold for cold, warm in turns) for paper, turns in papers.items()}
+    for paper, turns in papers.items():
         half = len(turns) // 2
         width = mean(warm - cold for cold, warm in turns[:half])
-        errors[row["paper"]] = [mean(abs(warm - w - cold) for cold, warm in turns[half:]) for w in (width, 0)]
-    return [versus(errors, rival="one switching point in both directions", unit="papers", error="°C off",
+        errors[paper] = [[abs(warm - w - cold) for w in (width, 0, usual(wide, paper))] for cold, warm in turns[half:]]
+    return [versus(errors, rivals=["one switching point in both directions", "the usual loop width of other papers"], unit="papers",
+                   error="°C off",
                    source=data["source"], locator=data["locator"],
                    scope="Where an alloy changes back on cooling, from where it changed on heating. The loop width is that of "
                          "other alloys in the same paper.")]

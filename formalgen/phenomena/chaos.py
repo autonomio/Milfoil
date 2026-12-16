@@ -112,7 +112,7 @@ def evidence():
     """Insect counts from one generation to the next. The first half of each series sets the map."""
     errors, data = {}, table("chaos")
     for row in data["rows"]:
-        off = []
+        cases = []
         for counts in row["series"]:
             half, top = len(counts) // 2, max(counts)
             if not top:
@@ -120,11 +120,10 @@ def evidence():
             fit = _fit([c / top for c in counts[:half]])
             pairs = [(a / top, b / top) for a, b in zip(counts[half - 1:], counts[half:])]
             usual = mean(b for _, b in pairs) or 1
-            off.append([100 / usual * mean(abs(guess(a) - b) for a, b in pairs)
-                        for guess in (lambda a: _next(a, *fit), lambda a: a)])
-        if off:
-            errors[row["source"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="next year like this year", unit="data sources", error="% of the usual count off",
+            cases += [[100 / usual * abs(guess - b) for guess in (_next(a, *fit), a)] for a, b in pairs]
+        if cases:
+            errors[row["source"]] = cases
+    return [versus(errors, rivals=["next year like this year"], unit="data sources", error="% of the usual count off",
                    source=data["source"], locator=data["locator"],
                    scope="One year ahead for insects with one generation a year. Counts carry large sampling errors, and this "
                          "tests the one-step map, not chaos itself.")]

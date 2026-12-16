@@ -104,9 +104,10 @@ def evidence():
         # Read inflation as the fall of purchasing power below 1000, so that a higher rate raises the reading.
         lens = [predict(1000 - level + usual / gain, 1000 - now, gain, 1e6)["power_W"] if gain else usual
                 for now in inflation[half:]]
-        errors[row["country"]] = [mean(abs(g - r) for g, r in zip(guess, rate[half:]))
-                                  for guess in (lens, [usual] * len(lens))]
-    return [versus(errors, rival="a rate that ignores inflation", unit="central banks", error="points off the policy rate",
+        errors[row["country"]] = [[abs(guess - found) for guess in (forecast, usual, rate[half - 1])]
+                                  for forecast, found in zip(lens, rate[half:])]
+    return [versus(errors, rivals=["a rate that ignores inflation", "the last rate held"], unit="central banks",
+                   error="points off the policy rate",
                    source=data["source"], locator=data["locator"],
                    scope="The second half of each record since 2000, from a straight line fitted to the first half and cut off "
                          "at zero. Rates move for other reasons too, so this tests the rule, not its cause.")]

@@ -1,10 +1,10 @@
 """Continuous selection between two strategies under random matching."""
 
 from math import ceil, exp, log
-from statistics import mean
+from statistics import mean, median
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, versus
 
 
 SPEC = {
@@ -104,17 +104,21 @@ def evidence():
         return slope, mean(y) + 1.5 * slope
 
     errors, data = {}, table("variants")
+    known = [(row["country"], *wave) for row in data["rows"] if not held_back(row["country"]) for wave in row["waves"]]
     for row in data["rows"]:
-        off = []
-        for _, shares, later in row["waves"]:
+        country, errors[row["country"]] = row["country"], []
+        for wave, shares, later in row["waves"]:
             gap, start = trend([log(s / (1 - s)) for s in shares])
             slope, last = trend(shares)
             for weeks, seen in later:
                 curve = predict(1 / (1 + exp(-start)), gap, gap, weeks)["frequency_A"]
-                off.append([100 * abs(guess - seen) for guess in (curve, min(1, max(0, last + slope * weeks)))])
-        errors[row["country"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="a share that rises in a straight line", unit="European countries", error="points off the share",
-                   source=data["source"], locator=data["locator"],
+                elsewhere = median(share for place, other, _, path in known if place != country and other != wave
+                                   for week, share in path if week == weeks)
+                errors[country].append([100 * abs(guess - seen) for guess in (
+                    curve, min(1, max(0, last + slope * weeks)), shares[-1], elsewhere)])
+    return [versus(errors, rivals=["a share that rises in a straight line", "the last share held",
+                                   "the usual path of other waves elsewhere"], unit="European countries' virus variants",
+                   error="points off the share", source=data["source"], locator=data["locator"], gives="frequency_A", times=(.01,),
                    scope="Five waves of one virus, so countries are not fully independent. Each variant was picked because it won.")]
 
 

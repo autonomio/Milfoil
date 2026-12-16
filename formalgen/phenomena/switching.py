@@ -1,7 +1,5 @@
 """Stochastic switching."""
 
-from statistics import mean
-
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
 
@@ -98,11 +96,12 @@ def evidence():
     for row in data["rows"]:
         if row["first_spells"]:
             dry, dry_wet, wet, wet_wet, days, wet_days = row["first_spells"]
-            off = [[100 * abs(guess - seen / n) for guess in (predict(start, dry_wet / dry, 1 - wet_wet / wet, lag)["active"],
-                                                             wet_days / days)] for start, lag, n, seen in row["later_spells"]]
-            errors[row["station"]] = [mean(e) for e in zip(*off)]
-    return [versus(errors, rival="the usual share of wet days", unit="weather stations", error="points off the chance of rain",
-                   source=data["source"], locator=data["locator"],
+            errors[row["station"]] = [[100 * abs(guess - seen / n) for guess in (
+                predict(start, dry_wet / dry, 1 - wet_wet / wet, lag)["active"], wet_days / days,
+                wet_wet / wet if start else dry_wet / dry)] for start, lag, n, seen in row["later_spells"]]
+    return [versus(errors, rivals=["the usual share of wet days", "the same chance as one day ahead"], unit="weather stations",
+                   error="points off the chance of rain", source=data["source"], locator=data["locator"],
+                   gives="active", times=(.01,),
                    scope="Chance of rain two and three days after a wet and after a dry day, in the following 15 years. Seasons "
                          "are left out of both.")]
 

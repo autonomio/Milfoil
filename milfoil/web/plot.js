@@ -93,7 +93,7 @@ export function draw(plot, state) {
   const target = plan.manifest.targets[y] || {};
   const [ymin,ymax] = figure.frame?.slice(2) ?? range([
     ...Object.values(surfaces).flatMap(s=>[s.ranges[y].min.value,s.ranges[y].max.value]),
-    ...Object.values(target).filter(v=>v!==null)
+    ...Object.values(target).filter(v=>v!==null), ...figure.reach ?? []
   ]);
   const X = v => left+(right-left)*(v-xmin)/(xmax-xmin);
   const Y = v => bottom-(bottom-top)*(v-ymin)/(ymax-ymin);
@@ -162,7 +162,8 @@ export function draw(plot, state) {
       }
     }
     if (d) {
-      if (mark.kind!=="path") attrs.fill="url(#"+mark.kind+")";
+      // Where a page drops the hatching, a band is a plain tint.
+      if (mark.kind!=="path") attrs.fill="url(#"+mark.kind+")"+(mark.kind==="band" ? " var(--line)" : "");
       svg("path",{...attrs,d},parent);
     }
   }

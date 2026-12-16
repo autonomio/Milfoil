@@ -4,7 +4,7 @@ from math import isfinite
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import held_back, holds, shows, table, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -111,9 +111,9 @@ def evidence():
     # The theorem gives the direction. How far people go is the average rise of the samples not held back.
     more = predict(.6, 1, 1, 6)["advantage"] > predict(.6, 1, 1, 1)["advantage"]
     rise = mean(long[k] - short[k] for k in short if not held_back(k)) if more else 0
-    errors = {k: [abs(short[k] + rise - long[k]), abs(short[k] - long[k])] for k in short}
-    return [versus(errors, rival="the same share however many choices are left", unit="groups of people",
-                   error="points off the share with six left", source=data["source"], locator=data["locator"],
+    errors = {k: [[abs(guess - long[k]) for guess in (short[k] + rise, short[k], usual(long, k))]] for k in short}
+    return [versus(errors, rivals=["the same share however many choices are left", "the usual share elsewhere with six left"],
+                   unit="groups of people", error="points off the share with six left", source=data["source"], locator=data["locator"],
                    scope="The theorem gives the direction only. The size is set on the groups not held back. Payoffs in the task are "
                          "points and not wins, and many groups come from one circle of laboratories.")]
 
