@@ -144,7 +144,22 @@
      0.01,
      "life_b"
     ],
-    "on": "7 metals"
+    "on": "7 metals",
+    "when": {
+     "sequence": 0.4
+    }
+   },
+   {
+    "output": "remaining",
+    "within": 59.4,
+    "times": [
+     0.01,
+     "life_b"
+    ],
+    "on": "7 metals",
+    "when": {
+     "sequence": 0
+    }
    }
   ]
  },
