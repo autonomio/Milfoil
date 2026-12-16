@@ -25,6 +25,32 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_layered_magnets_need_independent_spin_information(self):
+        magnet = model("criticality")
+        self.assertAlmostEqual(magnet.order_exponent("axis"), 1 / 8, places=6)
+        self.assertAlmostEqual(magnet.order_exponent("weak axis"), .15125, places=6)
+        self.assertEqual(magnet.order_exponent("plane"), .23)
+        with self.assertRaises(ValueError):
+            magnet.order_exponent("layered")
+        self.assertEqual(standing("criticality")["ranges"], [])
+
+    def test_magnetic_field_changes_the_estimate_but_keeps_both_cases_together(self):
+        magnet = model("criticality")
+        rows = evidence.table("criticality")["rows"]
+        keys = [key for group in magnet._SPINS.values() for key in group]
+        self.assertEqual(len(set(keys)), len(keys))
+        self.assertEqual(len({r["magnet"] for r in rows} - set(keys)), 31)
+        self.assertLessEqual(set(keys), {r["magnet"] for r in rows})
+        with patch.object(magnet, "versus", lambda errors, **kwargs: errors):
+            errors, = magnet.evidence()
+        self.assertEqual((len(errors), sum(map(len, errors.values()))), (52, 53))
+        low, high = errors["Rb2 MnCl4"]
+        self.assertAlmostEqual(low[0], .00125, places=6)
+        self.assertAlmostEqual(high[0], .03)
+        self.assertAlmostEqual(high[1], .135, places=6)
+        unknown, = errors["ErCl3"]
+        self.assertEqual(unknown[0], unknown[3])
+
     def test_own_test_and_invariants(self):
         for name in MODELS:
             module = model(name)
