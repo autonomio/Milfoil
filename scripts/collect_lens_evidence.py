@@ -815,6 +815,7 @@ Groen 2013 superconducting circuit|1302.5147|operators B\+ and B− peak at (1\.
 Groen 2013 superconducting circuit|1302.5147|peak at 1\.25 ± 0\.05 and (1\.19) ± 0\.06
 Robens 2014 walking atoms|1404.3912|three correlation functions yield K = (1\.435) ± 0\.074
 Robens 2016 atomic clock states|1609.06218|measured value K = (1\.503) ± 0\.051
+Moreva 2017 photons|1710.00707|1\.138 ± 0\.004 ≈ 35s\.d\. (1\.538) ± 0\.018 ≈ 30s\.d\.
 Joarder 2021 single photons|2105.11881|We report the LGI violation of (1\.32) ± 0\.04
 Kreuzgruber 2023 neutrons|2307.04409|at the maximum, K = (1\.120) ± 0\.007
 Dissipative gas 2024 cold atoms|2411.02910|reaches a maximum value of (1\.43) at
@@ -822,7 +823,7 @@ Dissipative gas 2024 cold atoms|2411.02910|reaches a maximum value of (1\.43) at
 
 
 @collects("quantum", source="https://arxiv.org/",
-          locator="11 experiments on two-state systems, the arXiv number of each in its row: largest measured sum of Leggett and "
+          locator="12 experiments on two-state systems, the arXiv number of each in its row: largest measured sum of Leggett and "
                   "Garg, C(1,2) + C(2,3) − C(1,3)",
           licence="Measured values quoted from the papers, each with its arXiv number", columns=["source", "arxiv", "largest_sum"])
 def quantum():
@@ -1512,14 +1513,20 @@ ROUTES = (
     ("Edinburgh UG4 2023", "https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf", 2, 2,
      "Clean Individual NUM NUM Clean MPTCP NUM NUM",
      *(CHANNEL.replace("KIND", kind).replace("END", end) for end in (r"5\.1", r"5\.2") for kind in ("Clean", "Interference"))),
+    # Test scenario 1. Download and upload are two measurements on the same equipment.
+    ("WO2021129861A1", "https://patents.google.com/patent/WO2021129861A1/en", 2, 1,
+     r"WIFI alone, the download rate is NUM Mbps, and LTE alone, the download rate is NUM Mbps\. "
+     r"Using the method described in this application, the download rate is NUM Mbps",
+     r"the upload rate is NUM Mbps with WIFI alone, and the upload rate is NUM Mbps with LTE alone\. "
+     r"Using the method described in this application, the upload rate is NUM Mbps"),
 )
 
 
 @collects("routes", source="https://www.usenix.org/conference/nsdi11/design-implementation-and-evaluation-congestion-control-multipath-tcp",
-          locator="Two to four routes measured one at a time and then together on the same equipment, 14 papers and test beds with their "
+          locator="Two to four routes measured one at a time and then together on the same equipment, 15 sources with their "
                   "links: radio and wired networks, satellites, a cluster with two networks and servers with two kinds of memory. Rates "
                   "in each author's own unit. Together: one value per way of sharing the load that is printed",
-          licence="Figures quoted from the papers, each with its link", columns=["system", "link", "alone", "together"])
+          licence="Figures quoted from the sources, each with its link", columns=["system", "link", "alone", "together"])
 def routes():
     for system, link, count, parts, *sets in ROUTES:
         data = get(link)

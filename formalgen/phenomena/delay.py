@@ -1,7 +1,7 @@
 """Delay and transit time."""
 
 from math import atan, cos, hypot, tau
-from statistics import median
+from statistics import mean, median
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, usual, versus
@@ -75,18 +75,24 @@ def invariants():
 
 
 def evidence():
-    """Flood crests passing two gauges of one river. The usual lag of the first half forecasts the rest."""
+    """Pool the measured travel time with a distance-based estimate from other rivers."""
     errors, data = {}, table("delay")
     lags = {row["river"]: median(row["hours"][:len(row["hours"]) // 2]) for row in data["rows"]}
     pace = {row["river"]: lags[row["river"]] / row["km"] for row in data["rows"]}
     for row in data["rows"]:
         river = row["river"]
-        errors[river] = [[abs(h - guess) for guess in (lags[river], 0, usual(pace, river) * row["km"])]
-                         for h in row["hours"][len(row["hours"]) // 2:]]
-    return [versus(errors, rivals=["a crest that passes both gauges at once", "the usual speed of other rivers"], unit="rivers",
+        hours = row["hours"]
+        half = len(hours) // 2
+        typical = usual(pace, river) * row["km"]
+        delay_h = max(0, (mean(hours[:half]) + typical) / 2)
+        # At one cycle per hour the unwrapped lag in cycles is the travel time in hours.
+        forecast = predict(1, 1 / 3600, delay_h * 3600, 0)["lag_cycles"]
+        errors[river] = [[abs(h - guess) for guess in (forecast, 0, typical, lags[river])] for h in hours[half:]]
+    return [versus(errors, rivals=["a crest that passes both gauges at once", "the usual speed of other rivers",
+                                   "the river's median lag in the first half"], unit="rivers",
                    error="hours off", source=data["source"], locator=data["locator"],
-                   scope="Crests of one water year, at least six per river. The lag also changes with the size of a flood, which "
-                         "a fixed delay leaves out.")]
+                   scope="At least six crests per river in one water year. Give the first-half mean and the lag from distance "
+                         "and pace on other development rivers equal weight. Only the time shift is tested, without smoothing.")]
 
 
 def checks():

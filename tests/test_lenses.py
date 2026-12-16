@@ -2,7 +2,7 @@
 
 from importlib.resources import files
 import json
-from math import isclose
+from math import isclose, log
 import re
 from unittest import TestCase
 from unittest.mock import patch
@@ -126,6 +126,55 @@ class LensTests(TestCase):
         self.assertEqual(list(lab), ["pair"])
         self.assertEqual(lab["pair"][0][-2:], [50, 50])
 
+    def test_fluid_control_reproduces_the_development_fit(self):
+        import numpy as np
+
+        lens = model("bifurcation")
+        design, target = [], []
+        for row in evidence.table("bifurcation")["rows"]:
+            if evidence.held_back(row["fluid"]):
+                continue
+            ref = row["gap"][4]
+            for below, gap in zip(row["below"], row["gap"], strict=True):
+                x = log(below / .05)
+                design.append([x, x * (ref - 1.4), x * x])
+                target.append(log(gap / ref))
+        a, b, c = np.linalg.lstsq(design, target, rcond=None)[0]
+        for gap in (1.24, 1.4, 1.58):
+            exponent = round(a, 3) + round(b, 2) * (gap - 1.4) + round(c, 3) * log(2)
+            self.assertAlmostEqual(lens.fluid_control(.10, gap), 2 ** (2 * exponent))
+        for gap in (1, 1.4, 2):
+            self.assertEqual(lens.fluid_control(.05, gap), 1)
+        for distance, gap in ((0, 1), (.2, 1), (.05, 0), (.05, float("inf"))):
+            self.assertRaises(ValueError, lens.fluid_control, distance, gap)
+
+    def test_a_held_back_fluid_cannot_inform_another_forecast(self):
+        lens = model("bifurcation")
+        data = evidence.table("bifurcation")
+        rows = data["rows"]
+        row = next(r for r in rows if evidence.held_back(r["fluid"]))
+
+        def losses():
+            with patch.object(lens, "table", return_value=data), patch.object(lens, "versus", lambda errors, **kw: errors):
+                return lens.evidence()[0]
+
+        before = losses()
+        self.assertTrue(all(len(cases) == 9 for cases in before.values()))
+        row["gap"][0] *= 2
+        after = losses()
+        self.assertNotEqual(before.pop(row["fluid"])[0], after.pop(row["fluid"])[0])
+        self.assertEqual(before, after)
+
+    def test_future_counts_cannot_change_a_forecast(self):
+        forecasts = model("chaos")._forecasts
+        counts = [2, 5, 3, 7, 4, 8, 2, 6]
+        expected = list(forecasts(counts))
+        for i, (guess, last, typical, raw) in enumerate(expected):
+            altered = counts[:4 + i] + [10**6] * (4 - i)
+            self.assertEqual(list(forecasts(altered))[:i + 1], expected[:i + 1])
+            self.assertEqual(guess, sorted([last, typical, raw])[1])
+        self.assertEqual(next(forecasts([0, 0, 0, 3])), (0, 0, 0, 0))
+
     def test_the_range_holds_nine_in_ten_and_counts_each_source_the_same(self):
         held = [n for n in (f"source {i}" for i in range(200)) if evidence.held_back(n)][:20]
         rest = [n for n in (f"source {i}" for i in range(200)) if not evidence.held_back(n)][:20]
@@ -142,12 +191,14 @@ class LensTests(TestCase):
 
 class RangeTests(TestCase):
     def test_only_the_calibrated_equation_gets_its_range(self):
-        for name in ("allocation", "growth", "memory", "extremes"):
+        for name in ("allocation", "growth", "memory", "extremes", "bifurcation"):
             initial = model(name).SPEC["example"]
             for record in standing(name)["ranges"]:
                 with self.subTest(name=name, when=record["when"]):
                     forecast = phenomena.report(name, initial | record["when"])["prediction"]
                     self.assertIn(record["output"], forecast["give_or_take"])
+        biased = phenomena.report("bifurcation", dict(mu=1, state=0, bias=.1))
+        self.assertEqual(biased["prediction"]["give_or_take"], {})
         growth = model("growth").SPEC["example"]
         for change in (dict(shape=.3), dict(external_per_year=.02)):
             self.assertEqual(phenomena.report("growth", growth | change)["prediction"]["give_or_take"], {})

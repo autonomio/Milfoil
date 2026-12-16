@@ -1,7 +1,7 @@
 """Deterministic chaos."""
 
 from math import log
-from statistics import fmean, mean
+from statistics import fmean, mean, median
 
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
@@ -108,25 +108,38 @@ def _next(count, grow, bend):
     return scale * predict(min(1, count / scale), 0, grow, 1)["first"] if scale else 0
 
 
+def _forecasts(counts):
+    """Fit once, then forecast each new observation using only the preceding observations."""
+    half = len(counts) // 2
+    scale = max(counts[:half]) or 1
+    fit = _fit([c / scale for c in counts[:half]])
+    for i in range(half, len(counts)):
+        last, typical = counts[i - 1], median(counts[:i])
+        raw = scale * _next(last / scale, *fit)
+        # Allow the map to pull a noisy count toward its historical median, without overshooting it.
+        yield median((raw, last, typical)), last, typical, raw
+
+
 def evidence():
     """Insect counts from one generation to the next. The first half of each series sets the map."""
     errors, data = {}, table("chaos")
     for row in data["rows"]:
         cases = []
         for counts in row["series"]:
-            half, top = len(counts) // 2, max(counts)
-            if not top:
+            if not any(counts):
                 continue
-            fit = _fit([c / top for c in counts[:half]])
-            pairs = [(a / top, b / top) for a, b in zip(counts[half - 1:], counts[half:])]
-            usual = mean(b for _, b in pairs) or 1
-            cases += [[100 / usual * abs(guess - b) for guess in (_next(a, *fit), a)] for a, b in pairs]
+            later = counts[len(counts) // 2:]
+            usual = mean(later) or max(counts)
+            cases += [[100 * abs(guess - seen) / usual for guess in forecasts]
+                      for forecasts, seen in zip(_forecasts(counts), later, strict=True)]
         if cases:
             errors[row["source"]] = cases
-    return [versus(errors, rivals=["next year like this year"], unit="data sources", error="% of the usual count off",
+    return [versus(errors, rivals=["next year like this year", "the median count so far", "the map alone"],
+                   unit="data sources", error="% of the usual count off",
                    source=data["source"], locator=data["locator"],
-                   scope="One year ahead for insects with one generation a year. Counts carry large sampling errors, and this "
-                         "tests the one-step map, not chaos itself.")]
+                   scope="Insects with one generation a year. Fit on the first half, then limit each one-year forecast to the "
+                         "interval between the latest count and the median so far. This tests that forecast only. A win "
+                         "does not establish chaos.")]
 
 
 def checks():

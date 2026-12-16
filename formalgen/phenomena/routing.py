@@ -97,7 +97,7 @@ def evidence():
     gain = {system: mean(1 / best for _, best in each) for system, each in sets.items()}
     errors = {system: [[100 * abs(guess - 1) for guess in (flow, best, best * usual(gain, system))] for flow, best in each]
               for system, each in sets.items()}
-    return [versus(errors, rivals=["the best route alone", "the usual gain from more routes elsewhere"], unit="papers and test beds",
+    return [versus(errors, rivals=["the best route alone", "the typical multiplier on the best route"], unit="test beds",
                    error="% of the largest flow off", source=data["source"], locator=data["locator"], gives="throughput",
                    scope="Two to four routes side by side, in networks, over satellites and in memory. Says nothing about crossovers or "
                          "links in a row, because no paper was found that measures each of those links alone. Two systems emulate "

@@ -72,7 +72,7 @@
   "grade": "level",
   "lines": [
    "Law of nature.",
-   "No clear gain over the usual share of the light at 15 m on 11 cruises it had not seen. In nine of ten forecasts it was at most 6.65 % of the light at 5 m off, against 6.61."
+   "No clear gain over absorption from the first ten meters alone on 11 cruises it had not seen. In nine of ten forecasts it was at most 6.64 % of the light at 5 m off, against 6.65. With the usual share of the light at 15 m it would be 6.61."
   ],
   "ranges": []
  },
@@ -176,7 +176,7 @@
   "grade": "level",
   "lines": [
    "Law of nature.",
-   "No clear gain over the usual speed of other rivers on 59 rivers it had not seen. In nine of ten forecasts it was at most 30 hours off, against 27.2."
+   "No clear gain over the river's median lag in the first half on 59 rivers it had not seen. In nine of ten forecasts it was at most 25.6 hours off, against 30."
   ],
   "ranges": []
  },
@@ -247,17 +247,20 @@
   "ranges": []
  },
  "bifurcation": {
-  "grade": "behind",
+  "grade": "great",
   "lines": [
    "Model.",
-   "Does worse than the usual ratio in other fluids on 38 fluids it had not seen. In nine of ten forecasts it was at most 1.82 % off the gap, against 1.88. Its average miss was larger, 0.855 against 0.812."
+   "Beats the median ratio in the five fluids with the nearest gap at 5% on 38 fluids it had not seen. In nine of ten forecasts it was at most 1.37 % off the gap, against 1.52."
   ],
   "ranges": [
    {
     "output": "stable_amplitude",
-    "within": 1.82,
+    "within": 1.37,
     "times": null,
-    "on": "38 fluids"
+    "on": "38 fluids",
+    "when": {
+     "bias": 0
+    }
    }
   ]
  },
@@ -278,10 +281,10 @@
   "ranges": []
  },
  "chaos": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over next year like this year on 10 data sources it had not seen. In nine of ten forecasts it was at most 168 % of the usual count off, against 186."
+   "Beats the map alone on 10 data sources it had not seen. In nine of ten forecasts it was at most 156 % of the usual count off, against 168."
   ],
   "ranges": []
  },
@@ -297,7 +300,7 @@
   "grade": "untested",
   "lines": [
    "Law of nature.",
-   "Only 4 of 11 experiments are held back, too few to rule out luck."
+   "Only 5 of 12 experiments are held back, too few to rule out luck."
   ],
   "ranges": []
  },
@@ -486,10 +489,10 @@
   "ranges": []
  },
  "routing": {
-  "grade": "untested",
+  "grade": "level",
   "lines": [
    "Proved, where its assumptions hold.",
-   "Only 5 of 14 papers and test beds are held back, too few to rule out luck."
+   "No clear gain over the typical multiplier on the best route on 6 test beds it had not seen. In nine of ten forecasts it was at most 199 % of the largest flow off, against 31.9."
   ],
   "ranges": []
  },

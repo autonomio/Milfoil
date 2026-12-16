@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 23 were great, 33 level, 3 behind and 5 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 25 were great, 33 level, 2 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -105,13 +105,18 @@ For 19, 25–27, 39, 47, 49, 50, 53, 54, 57 and the power plants of 60, some of 
 
 The repairs used the development sources to choose equations and parameters, then scored the fixed choices on the existing split. The earlier grades were already known. This is a repeat comparison on the same data. The behavior split now keeps each paper together, including four papers that previously crossed the split. Field settings on one magnet count together. A laboratory market with only one price cannot supply an earlier price and was excluded.
 
-Phase, feedback, memory, hysteresis and growth moved to great. Three still trail a simpler guess. Bifurcation has a narrower range but a larger average error, criticality lacks the spin symmetry for each magnet, and action rates from other studies poorly predict who follows through on an intention.
+Phase, feedback, memory, hysteresis and growth moved to great. A second pass used the same split for bifurcation, chaos, delay and radiation. The previous forecasts remain among the rivals. Criticality still lacks the spin symmetry for each magnet, and action rates from other studies poorly predict who follows through on an intention.
+
+- **Bifurcation.** Measure the liquid–vapor density difference at 5% below the critical temperature. Divide by the critical density to get `gap`. With `below` between 0.01 and 0.10, use `mu = fluid_control(below, gap)` from `formalgen.phenomena.bifurcation` and zero bias. Multiply the stable amplitude and the ends of its range by the original density difference. On 38 held-back fluids, the 90th percentile of the error fell from 1.82% to 1.37%. The median ratio from the five closest development fluids gave 1.52%. On 50 additional CoolProp fluids the advantage over that comparison was inconclusive. Both checks use fitted equations of state.
+- **Chaos.** Fit a one-step logistic map on the first half of each count series. Keep its forecast between the latest count and the median so far. The ten held-back sources favor this rule over the map alone. The 90th percentile error still reaches 156% of the mean count. The grade applies only to this one-step forecast and says nothing about whether the observed system is chaotic.
+- **Delay and radiation.** The river forecast combines local travel time with travel time estimated from other rivers. The light forecast combines local absorption with absorption estimated from other cruises. Both remain level.
 
 ### What still needs data
 
 - **Interaction** is level on feeding rates. The second comparison used to count connected bottles separately. Grouping them by network design, year and medium leaves only 5 of 15 sources held back. This change in grade reflects fewer independent sources, with no improvement demonstrated on that comparison.
 
-- **Quantum, routing and delegation** have 11, 14 and 14 sources, but only 4, 5 and 2 of them are held back. It takes six, since even a clean sweep of five could be luck. On the other sources routing is ahead of its guesses. Quantum and delegation trail one. People often try without being paid enough to, and often do not when they are.
+- **Routing** now has six held-back sources after adding the [Wi-Fi and LTE measurements in test scenario 1](https://patents.google.com/patent/WO2021129861A1/en). The gain is inconclusive. Adding the separate capacities can greatly overstate the flow achieved together.
+- **Quantum and delegation** have 12 and 14 sources, with only 5 and 2 held back. Even a clean sweep of five could be luck. The [photon experiment in Table I of Moreva et al.](https://arxiv.org/abs/1710.00707) counts once.
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).
 - **Signaling** needs experiments that print the premium, both costs, the share of high types and how often each type sent the message. Seven papers by five teams do so, for example [Szamado and others](https://doi.org/10.1098/rsos.220335) and [Potters and van Winden](https://pure.uva.nl/ws/files/2211444/26390_6.pdf).
 
