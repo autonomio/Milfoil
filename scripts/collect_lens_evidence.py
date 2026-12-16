@@ -507,6 +507,53 @@ def rdb(url):
     return pd.read_csv(io.StringIO("\n".join(lines[:1] + lines[2:])), sep="\t", dtype=str) if len(lines) > 2 else None
 
 
+def _hourly_flow(site):
+    """Average each hour of the gauge's longest series, including multi-page results."""
+    url = ("https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items?f=csv&limit=50000&skipGeometry=true"
+           "&properties=time,value,time_series_id&parameter_code=00060&datetime=2023-10-01T00:00:00Z/2024-10-01T00:00:00Z"
+           f"&monitoring_location_id=USGS-{site}")
+    pages, seen = [], set()
+    while True:
+        offset = len(pages) * 50000
+        page = get(url + (f"&offset={offset}" if offset else ""), tries=10)
+        if page.count(b"\n") < 2:
+            break
+        digest = sha256(page).digest()
+        if digest in seen:
+            raise ValueError(f"Repeated USGS response at offset {offset} for gauge {site}")
+        seen.add(digest)
+        pages.append(pd.read_csv(io.BytesIO(page)))
+        if len(pages[-1]) < 50000:
+            break
+    if not pages:
+        return None
+    d = pd.concat(pages)
+    d = d[d.time_series_id == d.time_series_id.mode()[0]]
+    s = pd.Series(pd.to_numeric(d.value, errors="coerce").to_numpy(), index=pd.to_datetime(d.time, format="ISO8601")).sort_index()
+    return s[~s.index.duplicated()].resample("1h").mean()
+
+
+def _crests(km, upstream, downstream):
+    up, down = map(_hourly_flow, (upstream, downstream))
+    if up is None or down is None:
+        return [], None
+    both = up.index.intersection(down.index)
+    up, hourly = (s.reindex(both).interpolate(limit=6) for s in (up, down))
+    up, down = (s.rolling(5, center=True, min_periods=3).mean().to_numpy() for s in (up, hourly))
+    # A crest is the highest flow in a window four times as long as water at 0.6 m/s needs, and twice the low before it.
+    window, found = int(max(24, 1.6 * km / (3.6 * .6))), []
+    for t in range(120, len(up) - window - 1):
+        near, after = up[max(0, t - window):t + window + 1], down[t - window:t + window + 1]
+        if np.isnan(near).any() or np.isnan(after).any() or up[t] < near.max() or (near[:min(t, window)] == up[t]).any():
+            continue
+        j = int(np.argmax(after))
+        if up[t] < 2 * np.nanmin(up[t - 120:t]) or j in (0, 2 * window):
+            continue
+        if after[j] >= 1.5 * np.nanmin(down[max(0, t - window + j - 120):t - window + j + 1]):
+            found.append((t, j - window))
+    return found, hourly
+
+
 @collects("delay", source="https://waterdata.usgs.gov/",
           locator="U.S. Geological Survey, hourly flow of October 2023 to September 2024 at two gauges 25 to 120 km apart on "
                   "one river, 190 pairs picked by a hash. Hours from each flood crest upstream to the crest downstream",
@@ -535,42 +582,37 @@ def delay():
             pairs.append((river, basin, *best[1:]))
     pairs.sort(key=lambda p: sha256((p[0] + p[1]).encode()).hexdigest())
 
-    def flow(site):
-        """A year of readings, averaged by the hour, from the gauge's longest series."""
-        data = get("https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items?f=csv&limit=50000&skipGeometry=true"
-                   "&properties=time,value,time_series_id&parameter_code=00060&datetime=2023-10-01T00:00:00Z/2024-10-01T00:00:00Z"
-                   f"&monitoring_location_id=USGS-{site}", tries=10)
-        if data.count(b"\n") < 2:
-            return None
-        d = pd.read_csv(io.BytesIO(data))
-        d = d[d.time_series_id == d.time_series_id.mode()[0]]
-        s = pd.Series(pd.to_numeric(d.value, errors="coerce").to_numpy(), index=pd.to_datetime(d.time, format="ISO8601")).sort_index()
-        return s[~s.index.duplicated()].resample("1h").mean()
-
-    def crests(pair):
-        up, down = map(flow, pair[2:4])
-        if up is None or down is None:
-            return []
-        both = up.index.intersection(down.index)
-        up, down = (s.reindex(both).interpolate(limit=6).rolling(5, center=True, min_periods=3).mean().to_numpy()
-                    for s in (up, down))
-        # A crest is the highest flow in a window four times as long as water at 0.6 m/s needs, and twice the low before it.
-        window, found = int(max(24, 1.6 * pair[4] / (3.6 * .6))), []
-        for t in range(120, len(up) - window - 1):
-            near, after = up[max(0, t - window):t + window + 1], down[t - window:t + window + 1]
-            if np.isnan(near).any() or np.isnan(after).any() or up[t] < near.max() or (near[:min(t, window)] == up[t]).any():
-                continue
-            j = int(np.argmax(after))
-            if up[t] < 2 * np.nanmin(up[t - 120:t]) or j in (0, 2 * window):
-                continue
-            if after[j] >= 1.5 * np.nanmin(down[max(0, t - window + j - 120):t - window + j + 1]):
-                found.append(j - window)
-        return found
+    def hours(pair):
+        events, _ = _crests(pair[4], pair[2], pair[3])
+        return [lag for _, lag in events]
 
     with ThreadPoolExecutor(3) as pool:
-        for (river, basin, up, down, km), hours in zip(pairs, pool.map(crests, pairs[:190])):
-            if len(hours) >= 6:
-                yield f"{river} {basin}", short(km, 3), up, down, hours
+        for (river, basin, up, down, km), lags in zip(pairs, pool.map(hours, pairs[:190])):
+            if len(lags) >= 6:
+                yield f"{river} {basin}", short(km, 3), up, down, lags
+
+
+@collects("delay_windows", source="https://waterdata.usgs.gov/",
+          locator="USGS hourly flow, 2023–24 water year. For the later crests in delay.json, the index of the upstream "
+                  "crest in 15 days of readings and all 337 rolling 24-hour downstream means. No peak times downstream. "
+                  "Use only complete intervals and pairs for which the full original list of lags is reproduced.",
+          licence="U.S. Geological Survey, public domain", columns=["river", "windows"])
+def delay_windows():
+    def observations(row):
+        river, km, up, down, hours = row
+        events, hourly = _crests(km, up, down)
+        windows = []
+        if [lag for _, lag in events] == hours:
+            means = hourly.rolling(24).mean().to_numpy()
+            for t, _ in events[len(hours) // 2:]:
+                start = min(max(0, t - hourly.index[t].hour - 7 * 24), len(hourly) - 360)
+                values = means[start + 23:start + 360]
+                windows.append([t - start, values] if len(values) == 337 and np.isfinite(values).all() else None)
+        return river, windows
+
+    pairs = json.loads((FOLDER / "delay.json").read_text())["rows"]
+    with ThreadPoolExecutor(3) as pool:
+        yield from pool.map(observations, pairs)
 
 
 @collects("memory", source="https://osf.io/wq9ty/",
