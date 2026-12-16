@@ -517,6 +517,22 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "evidence", "setup"])
         self.assertEqual(ready["sections"][0]["element"], 0)
         self.assertEqual(request()["drawings"], ready["drawings"])
+        # A rerun asks the engine again with other givens. The saved turn and the revision stay as they were.
+        thread = ready["thread"]["id"]
+        again = request(API + "/inquiry/rerun", dict(thread=thread, turn=0, element=0, fixed={"initial": 10}))
+        self.assertTrue(again["ok"])
+        self.assertEqual((again["fixed"], again["case"]), ({"initial": 10}, "baseline"))
+        # Solver verdicts belong to saved turns. A rerun is the engine alone.
+        self.assertEqual(again["receipt"]["plan"]["manifest"]["claims"], [])
+        self.assertNotIn("evidence", again["receipt"]["result"])
+        self.assertRegex(again["figure"]["note"], r"^Volume rises from 14\.00 L to 18\.00 L ")
+        refused = request(API + "/inquiry/rerun", dict(thread=thread, turn=0, element=0, fixed={"capacity": 18}))
+        self.assertEqual((refused["ok"], refused["fixed"]), (False, {"capacity": 18}))
+        self.assertRegex(refused["message"], r"^Outside the Accumulation and conservation lens at inflow ")
+        request(API + "/inquiry/rerun", dict(thread="elsewhere", turn=0, element=0, fixed={"initial": 10}), status=409)
+        for bad in (dict(element=4), dict(turn=3), dict(turn=-1), dict(fixed=[]), dict(extra=1), dict(case=2)):
+            request(API + "/inquiry/rerun", dict(thread=thread, turn=0, element=0, fixed={"initial": 10}) | bad, status=400)
+        self.assertEqual(request()["revision"], ready["revision"])
         self.assertEqual(request(API + "/inquiry/export"), ready["thread"])
         events = request(API + "/inquiry/events")["events"]
         self.assertEqual(events[0]["route"], "attached")

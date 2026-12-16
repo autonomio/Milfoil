@@ -5,6 +5,7 @@ import {caption, svg} from "./plot.js";
 import {field} from "./field.js";
 import {figure, disposeFigures} from "./figures.js";
 import {notebook, history} from "./notebook.js";
+import {rerun} from "./rerun.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -22,7 +23,7 @@ const icons = {
   fork:"M6 4v13m0-4c0-6 12 0 12-7M9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0M14 7l4-4 4 4",
   repo:"M5 18V6a3 3 0 0 1 3-3h11v18H8a3 3 0 0 1 0-6h11M10 3v6l2-1 2 1V3",
   download:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
-  retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6",
+  retry:"M4 11a8 8 0 1 1 2 7M4 5v6h6", rerun:"M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
   lens:"M17 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0M19 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0",
   solver:"M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
   rubric:"M3 6l1.5 1.5L8 4m3 2h10M3 12l1.5 1.5L8 10m3 2h10M3 18l1.5 1.5L8 16m3 2h10",
@@ -547,6 +548,16 @@ function decision(answer) {
   }
   resizeInput();
 }
+// A rerun the reader wants to discuss goes into the reply, ready to edit or send.
+function draftAbout(text) {
+  const input=$("input");
+  const draft=input.value.trim()?input.value.trimEnd()+"\n\n"+text:text;
+  if (draft.length>input.maxLength) return notice("Shorten your reply before adding this rerun.");
+  input.value=draft;
+  revealReply("manual");
+  input.focus({preventScroll:true});
+  input.setSelectionRange(draft.length,draft.length);
+}
 function approach(parent, spec) {
   if (spec.lenses.length) add(parent,"p","",spec.lenses.map(id=>catalog.lenses[id].name).join(" · "));
   if (spec.solvers.length) add(parent,"p","",spec.solvers.map(id=>solverNames[id]||id).join(" · "));
@@ -713,10 +724,36 @@ function canvas(parent,turn,index,anchor) {
   function illustration(copy,frame,i,lead) {
     const item=answer.elements[i];
     const selected=layout.inspect.element===i?layout.inspect:{};
-    const drawing=figure({...item,...drawings[i]},turn,selected,value=>view({inspect:{element:i,...value}}),catalog.visuals);
-    drawing.dataset.element=i;
-    const caption=drawing.querySelector("figcaption");
-    if (!lead || item.title===answer.title) caption.classList.add("story-alt");
+    const drawn={...drawings[i]};
+    delete drawn.rerun;
+    let control=null;
+    // A case or point chosen on a rerun keeps the rerun's givens.
+    const inspect=value=>view({inspect:{element:i,...value,...(control?.fixed() && {fixed:control.fixed()})}});
+    const make=(extra={})=>{
+      const node=figure({...item,...drawn,...extra},turn,selected,inspect,catalog.visuals);
+      node.dataset.element=i;
+      if (!lead || item.title===answer.title) node.querySelector("figcaption").classList.add("story-alt");
+      return node;
+    };
+    const givens=state.givens?.[i];
+    if (item.kind==="plot" && givens && !drawn.error) {
+      const note=document.createElement("p");
+      note.className="written-note";
+      note.hidden=true;
+      (copy.querySelector(".insight")??copy.firstElementChild).after(note);
+      const check=turn.checks[item.check];
+      control=rerun({frame,note,givens,drawing:drawings[i],saved:check.response.result,purpose:check.purpose,
+        make,add,button,icon,ask:$("composer").hidden?null:draftAbout,
+        post:async asked=>{
+          const res=await request(api+"/rerun",{method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({thread:thread.id,turn:index,element:i,...asked})});
+          const body=await res.json();
+          return res.ok?body:{ok:false,message:body.error};
+        },
+        commit:fixed=>view({inspect:{element:i,index:drawn.index,case:drawn.case,...(fixed&&{fixed})}})});
+      return;
+    }
+    const drawing=make();
     if (!lead) {
       const note=drawing.querySelector(".mf-visual-note");
       if (note) copy.append(note);
@@ -884,7 +921,7 @@ function thread(parent) {
       const ref=turn.inspected;
       const at=ref.form ? [ref.item?.label,...Object.entries(ref.settings).map(([k,v])=>k+" "+v),
         ref.progress<100?ref.progress+"%":""].filter(Boolean).join(" · ") :
-        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+ref.value+" "+ref.unit : ref.progress+"%");
+        ref.node?.name ?? (ref.case!=null ? ref.case+" · "+(ref.rerun ? "rerun" : ref.value+" "+ref.unit) : ref.progress+"%");
       add(step,"div","reference",ref.title+" · "+at);
     }
     if(turn.input) add(step,"p","input",turn.input);
