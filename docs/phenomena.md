@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 46 were great, 13 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 47 were great, 12 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -183,6 +183,16 @@ A constant conversion rate makes successive daily losses a geometric progression
 [CAMELS-AUS v2](https://doi.org/10.5281/zenodo.14289037) supplies 112,125 weeks at 561 stations with less than 1 mm of rain on each of the nine days. Only 2000–21 weeks in development regions supply corrections. Across 74 held-back regions in 1980–2021, mean error fell from 1.86% to 1.85% of Monday flow against leaving both outer losses at the fitted rate. The 90th percentile fell from 4.05% to 4.03%. The gain was inconclusive on 2000–21 alone. Earlier results were visible during development.
 
 The original comparison on four drugs remains inconclusive. The 8.7% range for the direct one-rate calculation combines the two applications. It was 4.13% on concentrations alone. Neither range measures the weekly reconstruction.
+
+### Dissipation in a wind tunnel
+
+The thrust reading survived but the torque reading is missing. To recover the shaft power coefficient CP, call `formalgen.phenomena.dissipation.shaft_power_coefficient(readings, rpm, advance, thrust)`. Supply slower runs of the same rotor as rows of `[rpm, J, CT, CP]`. Give the higher rotation speed, advance ratio J and measured thrust coefficient CT for the missing point. At least three distinct advance ratios must be within 5% of the fastest known rotation speed. Use the same diameter and air density throughout.
+
+With rotation frequency n in revolutions per second and diameter D, the airspeed is J n D. In units of air density times n³ D⁵, useful power is J CT and loss is CP − J CT. A quadratic resisting force gives a constant loss coefficient at equal advance ratio. Fit a local quadratic to the slower run to estimate that starting point. Other development designs supply four corrections for changes in useful power, thrust, squared thrust and the effect of rotation speed on loss.
+
+The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html) measures thrust and torque separately. Divide nominal speeds rounded to 100 rpm into lower and upper halves. The comparison covers 14,876 upper-half readings for 254 designs. On 126 held-back designs, mean torque error was 2.09% against 2.20% for a robust local line. Nine in ten misses were within 4.51% against 4.69%. Each method won on 63 designs. The gain was inconclusive inside the slower run's range of advance ratios alone, with speed increases below 5% removed, or with entire product lines held back.
+
+The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
 
 ### Inheritance across repeated copies
 

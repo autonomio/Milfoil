@@ -437,6 +437,32 @@ def dissipation():
             yield {"Model": "Tesla"}.get(maker, "MG" if re.fullmatch(r"MGS?\d?", maker) else maker), a.Car, a.use, b.use
 
 
+@collects("rotors", source="https://m-selig.ae.illinois.edu/props/propDB.html",
+          locator="Brandt, Deters, Ananda, Dantsker and Selig, UIUC Propeller Database volumes 1–4. "
+                  "Wind tunnel runs with positive advance and thrust, grouped by design across specimens. "
+                  "Each row gives RPM from the filename, J, CT and CP. Omit efficiency.",
+          licence="Public measurements without a stated licence. Selected numeric columns only.",
+          columns=["design", "runs"], digits=8)
+def rotors():
+    archive = get("https://m-selig.ae.illinois.edu/props/download/UIUC-propDB.zip")
+    samples = {}
+    with zipfile.ZipFile(io.BytesIO(archive)) as files:
+        for path in files.namelist():
+            fit = re.search(r"/volume-\d+/data/(.*?)_[a-zA-Z0-9]+_(\d+)\.txt$", path)
+            if not fit:
+                continue
+            with files.open(path) as raw:
+                if not raw.readline().strip().startswith(b"J"):
+                    continue
+                values = np.loadtxt(raw, usecols=(0, 1, 2), ndmin=2)
+            name = re.sub(r"_spec[0-9]+", "", fit[1])
+            for advance, thrust, power in values:
+                if advance > 0 and thrust > 0:
+                    samples.setdefault(name, []).append([int(fit[2]), advance, thrust, power])
+    for name, runs in samples.items():
+        yield name, sorted(runs, key=lambda row: row[0])
+
+
 @collects("contact", source="https://www.nhtsa.gov/crash-data-systems/crash-investigation-sampling-system",
           locator="NHTSA Crash Investigation Sampling System 2017 to 2024. Two cars, one event, head-on or rear-end, both "
                   "event data recorders read: curb weights and largest change of speed along each car",
