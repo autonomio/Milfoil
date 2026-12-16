@@ -73,12 +73,17 @@ def _prediction(result):
     return f"{statement} reported {summary}.", outcome, dict(type="qualitative", text=summary), conditions
 
 
+def record_ids(check):
+    """Derive the three linked IDs without rendering the receipt."""
+    suffix = check["receipt_id"].removeprefix("sha256:")[:32]
+    return "c-" + suffix, "e-" + suffix, "s-" + suffix
+
+
 def record_for(check, replayed):
     """Derive a candidate from the saved check, without asking a model to transcribe values."""
     result = check["response"]["result"]
     receipt = check["receipt_id"]
-    suffix = receipt.removeprefix("sha256:")[:32]
-    ev, src = "e-" + suffix, "s-" + suffix
+    claim_id, ev, src = record_ids(check)
     simulation = check["request"]["operation"] == "experiment"
     if simulation:
         statement, outcome, value, conditions = _prediction(result)
@@ -95,7 +100,7 @@ def record_for(check, replayed):
     envelope = dict(scope=dict(asserted=dict(conditions=list(provenance["derivation"]["inputs"]))),
                     outcome=outcome, assertion=dict(relation="predictive" if value["type"] == "quantitative"
                                                     else "descriptive", value=value), provenance=provenance)
-    claim = {"id": "c-" + suffix, "class": "derived_inference", "statement": statement,
+    claim = {"id": claim_id, "class": "derived_inference", "statement": statement,
              "uncertainty": "medium" if replayed else "high", "evidence_ids": [ev], "envelope": envelope}
     limits = ["Model-dependent result. No independent observation."]
     if not replayed:

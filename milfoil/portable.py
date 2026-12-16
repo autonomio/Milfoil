@@ -203,7 +203,7 @@ def _check_thread(thread):
                 raise ValueError(f"Turn {n} integrity check failed")
             validate_answer(turn.answer, raw["checks"])
             if turn.answer.supersedes:
-                check_update(raw, thread["id"], thread["turns"][:n - 1])
+                check_update(raw, thread["turns"][:n - 1])
             if turn.checks and "justifications" in raw:
                 match_work(turn.answer.derivations, raw["justifications"])
         # Reject malformed analysis summaries before a copy can break the desk view.
