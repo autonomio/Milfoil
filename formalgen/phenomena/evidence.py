@@ -64,7 +64,7 @@ def versus(errors, *, rivals, unit, error, source, locator, scope, gives=None, t
     `errors` maps each independent source to its forecasts. Each forecast lists how far off the lens was and then every
     rival, in one unit. `gives` names the output that was compared, and `times` the factors, numbers or inputs, that turn
     a miss into its unit. Without `times` a miss is a percentage of the value found. When several versions of an
-    equation face each other, `variants` maps each measured column to the inputs that select it.
+    equation face each other, `variants` maps each measured column to one or more sets of inputs that select it.
     """
     parts = {True: [], False: []}
     for name in errors:
@@ -146,9 +146,8 @@ def _ranges(studies):
             if study["times"] or within < 100:
                 span = dict(output=study["gives"], within=within, times=study["times"],
                             on=f"{result['sources']} {study['unit']}")
-                if inputs:
-                    span["when"] = inputs
-                yield span
+                for condition in inputs if isinstance(inputs, list) else [inputs]:
+                    yield span | {"when": condition} if condition else span
 
 
 def measure(name):

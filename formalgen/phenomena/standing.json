@@ -239,15 +239,15 @@
   "ranges": []
  },
  "oscillation": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Law of nature.",
-   "No clear gain over the usual ratio of other molecules on 20 molecules it had not seen. In nine of ten molecules it was at most 4.12 % off the deuterium frequency, against 4.34."
+   "Beats one bond with softening on 20 molecules it had not seen. In nine of ten forecasts it was at most 2.39 % off the deuterium frequency, against 3.45."
   ],
   "ranges": [
    {
     "output": "speed_peak_rad_s",
-    "within": 4.12,
+    "within": 3.36,
     "times": null,
     "on": "20 molecules"
    }
@@ -625,19 +625,103 @@
   "ranges": []
  },
  "channel": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over the usual gain from a vote elsewhere on 9 collections of crowd answers it had not seen. In nine of ten collections of crowd answers it was at most 5.45 points off the errors of the vote, against 6.12."
+   "Beats identical errors on a fraction of questions and independent errors otherwise on 9 collections of crowd answers it had not seen. In nine of ten forecasts it was at most 2.93 points off the errors of the vote, against 7.33."
   ],
   "ranges": [
    {
     "output": "vote_wrong",
-    "within": 5.45,
+    "within": 2.93,
     "times": [
      0.01
     ],
-    "on": "9 collections of crowd answers"
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 3
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 2.93,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 5
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 2.93,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 7
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 2.93,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 9
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 11.2,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 3,
+     "correlation": 0
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 11.2,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 5,
+     "correlation": 0
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 11.2,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 7,
+     "correlation": 0
+    }
+   },
+   {
+    "output": "vote_wrong",
+    "within": 11.2,
+    "times": [
+     0.01
+    ],
+    "on": "9 collections of crowd answers",
+    "when": {
+     "repeats": 9,
+     "correlation": 0
+    }
    }
   ]
  },

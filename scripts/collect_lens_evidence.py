@@ -621,10 +621,11 @@ cyclohexane 110827 1735177 C"""
 
 
 @collects("oscillation", source="https://webbook.nist.gov/chemistry/",
-          locator="NIST Chemistry WebBook, stretch of a bond to hydrogen and to deuterium: ground-state constants of diatomic "
-                  "molecules (Huber and Herzberg), fundamental 1 of larger ones (Shimanouchi)",
+          locator="NIST Chemistry WebBook. Ground-state vibrational constants for diatomics (Huber and Herzberg). For larger "
+                  "molecules (Shimanouchi), pair stretches by symmetry and mode number, using the light assignment. Keep the "
+                  "first listed value of a mode. Frequencies in reciprocal centimeters",
           licence="NIST Standard Reference Database 69, quoted in part with the source named",
-          columns=["molecule", "other_atom", "hydrogen_per_cm", "deuterium_per_cm"])
+          columns=["molecule", "other_atom", "mode", "stretch", "hydrogen_per_cm", "deuterium_per_cm"])
 def oscillation():
     def page(number, mask):
         time.sleep(.3)
@@ -636,14 +637,25 @@ def oscillation():
         row = next(r for r in page(number, 1000) if r and re.match(r"X\b", r[0]) and len(r) > 2 and re.search(r"\d", r[2]))
         return float(re.search(r"\d+\.?\d*", row[2])[0])
 
-    def first(number):
-        return next(float(r[3]) for r in page(number, 800)
-                    if len(r) > 3 and r[1] == "1" and "str" in r[2] and re.fullmatch(r"\d+\.?\d*", r[3]))
+    def bands(number, isotope):
+        modes = {}
+        for r in page(number, 800):
+            if len(r) < 4 or "str" not in r[2] or not re.fullmatch(r"\d+\.?\d*", r[3]):
+                continue
+            if re.search("[CNOS]" + isotope, r[2]) or r[2] in ("Sym str", "Deg str", "Anti str"):
+                modes.setdefault((r[0], r[1]), (r[2], float(r[3])))
+        return modes
 
-    for text, read in ((DIATOMIC, ground), (LARGER, first)):
-        for entry in text.replace("\n", "").split("|"):
-            name, light, heavy, other = entry.rsplit(" ", 3)
-            yield name, other, read(light), read(heavy)
+    for entry in DIATOMIC.replace("\n", "").split("|"):
+        name, light, heavy, other = entry.rsplit(" ", 3)
+        yield name, other, 0, "diatomic", ground(light), ground(heavy)
+    for entry in LARGER.replace("\n", "").split("|"):
+        name, light, heavy, other = entry.rsplit(" ", 3)
+        first, second = bands(light, "H"), bands(heavy, "D")
+        for key, (stretch, value) in first.items():
+            if key in second:
+                bond = re.search("([CNOS])H", stretch)
+                yield name, bond[1] if bond else other, int(key[1]), stretch, value, second[key][1]
 
 
 @collects("tides", source="https://tidesandcurrents.noaa.gov/",

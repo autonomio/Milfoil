@@ -660,12 +660,14 @@ def h2(p):
 @lens("channel")
 def _():
     def draw():
-        return dict(input_one=U(0, 1), flip=U(0, 1))
+        return dict(input_one=U(0, 1), flip=U(0, 1), repeats=2 * I(1, 499) + 1, correlation=U(.001, .999))
 
-    def second(input_one, flip):
+    def second(input_one, flip, repeats, correlation):
         out = lambda q: q * (1 - flip) + (1 - q) * flip
         best = -minimize_scalar(lambda q: -(h2(out(q)) - h2(flip)), bounds=(0, 1), method="bounded", options=dict(xatol=1e-9)).fun
-        return dict(output_one=out(input_one), capacity=best)
+        concentration = (1 - correlation) / correlation
+        wrong = stats.betabinom.sf(repeats // 2, repeats, flip * concentration, (1 - flip) * concentration)
+        return dict(output_one=out(input_one), capacity=best, vote_wrong=wrong, vote_rate=1 / repeats)
     return draw, second
 
 
