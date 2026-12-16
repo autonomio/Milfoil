@@ -4,7 +4,7 @@ from copy import deepcopy
 from math import fsum
 from sys import float_info, maxsize
 
-from formalgen.discovery import measured_outcome, measurement_design
+from formalgen.discovery import measured_outcome, measurement_design, validate_thresholds
 from formalgen.inference import Investigation, distribution, score
 from formalgen.policy import replay
 from .surface import meets_targets
@@ -122,15 +122,18 @@ class Design:
             if not isinstance(spec, dict) or not _number(spec.get("cost")) or spec["cost"] <= 0:
                 raise ValueError("Each probe needs a positive finite cost.")
             bernoulli = spec.keys() == {"law", "cost"} and spec["law"] == "bernoulli"
-            gaussian = (spec.keys() - {"threshold"} == {"sigma", "cost"}
+            gaussian = (spec.keys() - {"threshold", "thresholds"} == {"sigma", "cost"}
                         and _number(spec["sigma"]) and spec["sigma"] > 0)
             if not (bernoulli or gaussian):
                 raise ValueError("Specify a positive finite sigma or a Bernoulli law for each probe.")
-            if "threshold" in spec and not _number(spec["threshold"]):
-                raise ValueError("Use a finite threshold in the readout unit.")
-            self._probes[readout] = dict(spec, unit=units[readout])
+            if any(spec[k] is None for k in ("threshold", "thresholds") if k in spec):
+                raise ValueError("Omit unused thresholds.")
+            validate_thresholds(spec.get("threshold"), spec.get("thresholds"))
+            self._probes[readout] = dict(deepcopy(spec), unit=units[readout])
         self._point_count = point_count
-        limit = MAX_DESIGN_CELLS // (len(prior) * len(probes))
+        # A cell is one boundary per hypothesis at one point.
+        self.cells_per_point = len(prior) * sum(len(p.get("thresholds", [0])) for p in probes.values())
+        limit = MAX_DESIGN_CELLS // self.cells_per_point
         if not limit or (point_count is not None and (type(point_count) is not int or not 1 <= point_count <= limit)):
             raise ValueError(f"Use positive point counts and at most {MAX_DESIGN_CELLS} design cells.")
         self._limit = point_count or limit
@@ -197,12 +200,14 @@ class Design:
             else:
                 design = measurement_design(predictions, self._prior, readout=readout, unit=spec["unit"],
                                             sigma=spec["sigma"], costs=dict.fromkeys(predictions, spec["cost"]),
-                                            cost_unit=self._cost_unit, threshold=spec.get("threshold"))
+                                            cost_unit=self._cost_unit, threshold=spec.get("threshold"),
+                                            thresholds=spec.get("thresholds"))
                 measurement, menu = design["measurement"], design["tests"]
             for i, (name, test) in enumerate(menu.items()):
                 tests[name] = dict(spec, **test, point=i, controls=self._controls[i].copy(), readout=readout,
-                                   noise=measurement["noise"], predictions=predictions[name].copy(),
-                                   threshold=measurement["thresholds"][name])
+                                   noise=measurement["noise"], predictions=predictions[name].copy())
+                key = "thresholds" if "thresholds" in spec else "threshold"
+                tests[name][key] = measurement["thresholds"][name]
                 if name in values:
                     outcomes[name] = measured_outcome(measurement, name, values[name])
         return tests, outcomes

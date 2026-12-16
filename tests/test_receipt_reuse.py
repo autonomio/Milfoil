@@ -5,12 +5,13 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Barrier, Thread
 import unittest
 from unittest.mock import patch
 
 import milfoil
-from milfoil import agent
+from milfoil import agent, tracing
+from milfoil.execution import resolve
 from milfoil.inquiry import Inquiry, Reply, context_for
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, replay, unpack
@@ -111,6 +112,37 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(derived["request"]["claims"][0]["parameters"]["interval"]["expression"], str(value))
         self.assertEqual(derived["source_receipt_ids"], [source["receipt_id"]])
 
+    def test_exact_fractions_and_fixed_point_bind_into_rankings_and_replay(self):
+        desk = self.desk()
+        send(desk, "respond", reply=checks())
+
+        def claim(key, expression):
+            return dict(id=key, statement="Check the endpoint.", stages=[dict(solvers=["interval"])],
+                        parameters=dict(interval=dict(box={}, expression=expression, target=[0, 100])))
+
+        claims = [claim("fraction", "4/5"), claim("scaled", 20), claim("small", "1.25e-05")]
+        send(desk, "respond", reply=batch(request("evaluate", claims=claims)))
+
+        def ref(i, **options):
+            return {"$check": 1, "path": ["profiles", "mathematical_possibility", i,
+                                           "evidence", 0, "details", "enclosure", 0], **options}
+
+        menu = example("investigation")
+        menu["tests"]["short"]["likelihoods"]["slow"] = dict(low=ref(0), high=ref(1, places=2))
+        send(desk, "respond", reply=batch(request("investigate", **menu)))
+        saved = desk.book["turns"][0]["checks"]
+        self.assertEqual(saved[2]["source_receipt_ids"], [saved[1]["receipt_id"]])
+        self.assertEqual(saved[2]["request"]["tests"]["short"]["likelihoods"]["slow"], dict(low=.8, high=.2))
+        self.assertEqual(resolve(ref(0, decimal=True), saved)[0], "4/5")
+        self.assertEqual(resolve(ref(2, decimal=True), saved)[0], "1/80000")
+        for bad in (ref(0, places=2), ref(1, places=True), ref(1, places=-1), ref(1, places=10000)):
+            with self.assertRaises(ValueError):
+                resolve(bad, saved)
+        self.assertTrue(all(c["matched"] for c in replay(desk.book)))
+        saved[2]["template"]["tests"]["short"]["likelihoods"]["slow"]["high"]["places"] = 1
+        with self.assertRaisesRegex(ValueError, "binding"):
+            unpack(desk.book)
+
     def test_partial_ranking_cannot_lock_an_empty_design(self):
         desk = Inquiry()
         self.addCleanup(desk.db.close)
@@ -149,8 +181,16 @@ class ReceiptTests(unittest.TestCase):
 
     def test_bounded_concurrent_local_history(self):
         inputs = point()["inputs"]
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(lambda _: milfoil.predict("balance", inputs), range(1004)))
+        start = Barrier(4)
+
+        def predict(i):
+            if i < start.parties:
+                start.wait(timeout=10)
+            milfoil.predict("balance", inputs)
+
+        with patch.object(tracing, "EventLog", wraps=tracing.EventLog) as writer, ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(predict, range(1004)))
+            writer.assert_called_once()
         events = cli("", "--events")[1]["events"]
         self.assertEqual((events[0]["seq"], events[-1]["seq"]), (5, 1004))
         self.assertEqual(len({event["call_id"] for event in events}), 1000)

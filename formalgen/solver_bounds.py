@@ -11,7 +11,9 @@ from .solver_evidence import Claim, Evidence
 
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]+|/[0-9]+)?|\.[0-9]+)")
+# A receipt can contain any finite float. Bound the exponent before Fraction
+# constructs a power of ten, including for the smallest subnormal (5e-324).
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+/[0-9]+|(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE]([+-]?[0-9]{1,3}))?)")
 _COMPARISONS = {"<": lt, "<=": le, "==": eq, "!=": ne, ">=": ge, ">": gt}
 _Z3_LIMITATIONS = ("Checks only the explicitly bound arithmetic, assumptions, and sorts.",)
 _INTERVAL_LIMITATIONS = ("Checks only the bound expression and closed box.",)
@@ -21,7 +23,8 @@ def _rational(value):
     # Bound the size of exact arithmetic and serialized witnesses.
     if type(value) is int and value.bit_length() <= 210:
         return Fraction(value)
-    if isinstance(value, str) and len(value) <= 64 and _NUMBER.fullmatch(value):
+    if (isinstance(value, str) and len(value) <= 64 and (match := _NUMBER.fullmatch(value))
+            and abs(int(match[1] or 0)) <= 324):
         try:
             return Fraction(value)
         except ZeroDivisionError:

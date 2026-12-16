@@ -117,7 +117,11 @@ milfoil compare heat.json updated.json
 
 Here 25 W is an illustrative reading. The two hypothetical stores have identical cooling times, so temperature alone gives zero information. Heat flow at five seconds gives about 0.935 expected bits under the declared noise model. In the oscillator, the most informative probe is phase lag at 1 rad/s. These predictions depend on the assumed priors, costs and noise scales.
 
+Each retained row contains any applicable calibration ranges under `forecast_ranges[case][display]`, with `low`, `high` and the calibration population `on`. Missing entries have no applicable calibration. Milfoil derives them from the saved root predictions, including projected inputs. They assume exact inputs and do not propagate through linked lenses.
+
 Each Gaussian probe supplies a positive standard deviation in the output unit and a positive cost. A reading at or above the threshold counts as positive. For a fixed detector, set `threshold` in the same unit, for example `{"sigma":0.07,"cost":1,"threshold":0.5}`. This uses 0.5 at every setting for that display. Omit `threshold` to use the midpoint between the lowest and highest predictions with positive prior weight at each setting. Tests are conditionally independent given the hypothesis. IDs take the form `zero-based-point:display`. Use the selected test ID with an actual reading or `null` for a missing reading. Forecasts alone never update a posterior. A recorded measurement basis guards against silently reinterpreting earlier observations when changing grids, priors, probes or models.
+
+For a single noisy reading with several boundaries, use `{"sigma":0.1,"cost":1,"thresholds":[0.30,0.65]}`. Supply two or more strictly increasing finite values in the readout unit. Each point gives one categorical test with bins in order from `bin_0` upwards. Equality goes into the higher bin. Each boundary counts toward the design cell budget. They all share the same model predictions and the reading costs one test.
 
 If a display predicts the probability of observing a one, use `{"law":"bernoulli","cost":1}` as its probe instead. This uses the predicted probability directly. Readings are 0, 1 or missing. A predicted number between zero and one still needs a scientific justification as a probability. An impossible held-out outcome has infinite log loss.
 

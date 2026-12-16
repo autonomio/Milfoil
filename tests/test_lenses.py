@@ -191,7 +191,7 @@ class LensTests(TestCase):
 
 class RangeTests(TestCase):
     def test_only_the_calibrated_equation_gets_its_range(self):
-        for name in ("allocation", "growth", "memory", "extremes", "bifurcation"):
+        for name in ("allocation", "growth", "memory", "extremes", "fatigue", "bifurcation"):
             initial = model(name).SPEC["example"]
             for record in standing(name)["ranges"]:
                 with self.subTest(name=name, when=record["when"]):
@@ -199,6 +199,12 @@ class RangeTests(TestCase):
                     self.assertIn(record["output"], forecast["give_or_take"])
         biased = phenomena.report("bifurcation", dict(mu=1, state=0, bias=.1))
         self.assertEqual(biased["prediction"]["give_or_take"], {})
+        fatigue = model("fatigue").SPEC["example"]
+        for sequence, within in ((0, .594), (.4, .271)):
+            forecast = phenomena.report("fatigue", fatigue | dict(sequence=sequence))["prediction"]
+            span = forecast["give_or_take"]["remaining"]
+            self.assertAlmostEqual(span["high"] - forecast["outputs"]["remaining"], within * fatigue["life_b"])
+        self.assertEqual(phenomena.report("fatigue", fatigue | dict(sequence=.25))["prediction"]["give_or_take"], {})
         growth = model("growth").SPEC["example"]
         for change in (dict(shape=.3), dict(external_per_year=.02)):
             self.assertEqual(phenomena.report("growth", growth | change)["prediction"]["give_or_take"], {})

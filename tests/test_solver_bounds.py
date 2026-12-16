@@ -34,6 +34,8 @@ class BindingTests(unittest.TestCase):
         for target in (
             comparison("<=", 1, undeclared=1),
             comparison("<=", 1.0, x=1),
+            comparison("<=", "1e100000000", x=1),
+            comparison("<=", "1e-325", x=1),
             comparison("or", 1, x=1),
         ):
             with self.subTest(target=target), patch("formalgen.solver_bounds.import_module") as load:
@@ -52,6 +54,11 @@ class BindingTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("z3"), "requires the real z3-solver backend")
 class Z3Tests(unittest.TestCase):
+    def test_scientific_notation_from_receipts_is_exact(self):
+        bound = comparison("==", "1.25e-05", x=1)
+        result = z3(constraint("real", [bound], comparison("==", "1/80000", x=1)))
+        self.assertEqual(result.status, "supported")
+
     def test_integrality_and_exact_fraction_target(self):
         result = z3(constraint("int", [comparison(">=", "1/2", x=1)],
                                comparison(">=", 1, x=1)))

@@ -17,7 +17,7 @@ from formalgen.milfoil import compile_claims, evaluate_plan
 
 from . import __version__
 from .crossing import compile_crossing
-from .experiment_design import Design, MAX_DESIGN_CELLS
+from .experiment_design import Design
 from .manifest import Manifest, canonical, digest, require_json
 from .packed import compile_series
 from .patterns import Patterns
@@ -34,7 +34,8 @@ def _code_id():
     """Hash the code used by the installed engine, including model helpers."""
     package = Path(__file__).parent
     core = Path(phenomena.__file__).parent.parent
-    files = [*package.glob("*.py"), *core.glob("*.py"), *(core / "phenomena").glob("*.py")]
+    files = [*package.glob("*.py"), *core.glob("*.py"), *(core / "phenomena").glob("*.py"),
+             core / "phenomena" / "standing.json"]
     code = {p.relative_to(package.parent).as_posix(): sha256(p.read_bytes()).hexdigest() for p in files}
     for path in Path(kernelplan.__file__).parent.glob("*.py"):
         code["kernelplan/" + path.name] = sha256(path.read_bytes()).hexdigest()
@@ -224,10 +225,6 @@ class _Experiment:
                 raise ValueError("The measurement basis changed. Rebind the observations to a fresh design.")
             if m.design.observations or m.design.holdout or m.design.policy or m.design.preference:
                 spec["design"]["basis"] = basis
-            cells = count * len(m.design.probes) * len(self.cases)
-            profile["design_cells"] = cells
-            if cells > MAX_DESIGN_CELLS:
-                raise ValueError(f"Design exceeds {MAX_DESIGN_CELLS} cells. Narrow or sample the sweep.")
             if m.design.choice is not None and (not m.design.preference or m.design.policy is not None):
                 raise ValueError("A current choice requires a preference comparison without policy replay")
             if m.design.preference is not None:
@@ -239,6 +236,7 @@ class _Experiment:
             self.design = Design(units=displays, point_count=count,
                                  required_targets=m.targets if m.design.require_targets else {},
                                  **m.design.model_dump(exclude={"preference", "basis", "choice", "require_targets"}))
+            profile["design_cells"] = count * self.design.cells_per_point
         self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
                          inputs=inputs, roles=roles, displays=displays, profile=profile,
                          files=_bindings(m, self.trusted_base), engine=engine)
@@ -270,6 +268,7 @@ class _Experiment:
             rows, total, covered, calls = self._stream(surfaces, comparison)
         if total != profile["evaluations"] or covered != profile["covered_points"]:
             raise RuntimeError("Sweep accounting mismatch")
+        self._forecast_ranges(rows)
         result = dict(covered_points=covered, evaluations=total, model_calls=calls,
                       rows=rows, omitted_rows=total-len(rows),
                       surfaces={k: surface.summary() for k, surface in surfaces.items()})
@@ -310,6 +309,21 @@ class _Experiment:
         receipt = dict(version=RECEIPT, plan=plan, result=result)
         receipt["run_id"] = digest(receipt)
         return json.loads(canonical(receipt))
+
+    def _forecast_ranges(self, rows):
+        """Calibrate retained root predictions only, outside the sweep."""
+        name = self.plan["nodes"][0]["model"]
+        judged = {r["output"] for r in phenomena.standing(name)["ranges"]}
+        displays = [k for k in self.manifest.displays if k in judged]
+        if not rows or not displays:
+            return
+        fixed = {case: self.neutral | self.manifest.fixed | values for case, values in self.cases.items()}
+        for row in rows:
+            for case, prediction in row["predictions"].items():
+                inputs = fixed[case] | row["inputs"]
+                for key in displays:
+                    if span := phenomena.give_or_take(name, inputs, key, prediction[key]):
+                        row.setdefault("forecast_ranges", {}).setdefault(case, {})[key] = span
 
     def _stream(self, surfaces, comparison):
         m, plan = self.manifest, self.plan

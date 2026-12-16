@@ -226,6 +226,30 @@ class CompiledExperiments(unittest.TestCase):
         self.assertNotIn("threshold", midpoint["plan"]["manifest"]["design"]["probes"]["transmission"])
         self.assertAlmostEqual(midpoint["result"]["design"]["ranking"][0]["expected_bits"], .7647565547570676)
 
+    def test_two_boundaries_on_one_reading_share_the_predictions(self):
+        probe = dict(sigma=.1, cost=1, thresholds=[.30, .65])
+        doc = dict(version="milfoil/experiment/v1", model="conversion", question="When to measure?",
+                   fixed=dict(initial_a=1, initial_b=0, reverse=0), controls=dict(time=list(range(0, 22, 3))),
+                   hypotheses=dict(slow=dict(rate=.06), fast=dict(rate=.125)), displays=["a"],
+                   design=dict(prior=dict(slow=.6, fast=.4), cost_unit="reading", probes=dict(a=probe)))
+        with patch("formalgen.phenomena.predict", wraps=predict) as calls:
+            receipt = run_experiment(doc)
+            self.assertEqual(calls.call_count, 16)
+        study = receipt["result"]["design"]
+        self.assertEqual(receipt["plan"]["profile"]["design_cells"], 32)
+        self.assertEqual(study["next_test"], "4:a")
+        self.assertAlmostEqual(study["ranking"][0]["expected_bits"], .4972668195293953)
+        test = study["tests"]["4:a"]
+        self.assertEqual(test["thresholds"], [.3, .65])
+        self.assertAlmostEqual(test["likelihoods"]["slow"]["bin_1"], .9177962017175332)
+        self.assertEqual(replay(receipt), receipt)
+        for value, outcome in ((.29, "bin_0"), (.30, "bin_1"), (.65, "bin_2")):
+            child = fork(receipt, observation=dict(test="4:a", value=value))
+            self.assertEqual(run_experiment(child)["result"]["design"]["history"][0]["outcome"], outcome)
+        child["design"]["probes"]["a"]["thresholds"][0] = .25
+        with self.assertRaisesRegex(ValueError, "basis"):
+            compile_experiment(child)
+
     def test_next_observation_is_bound_to_the_frozen_menu(self):
         study = run_experiment(example("heat"))
         with tempfile.TemporaryDirectory() as temp:
