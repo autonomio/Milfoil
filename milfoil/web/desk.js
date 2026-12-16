@@ -693,6 +693,10 @@ function evidence(parent, turn, index) {
       for(const check of claim.evidence) add(row,"p","",(solverNames[check.solver]||check.solver)+" · "+check.status);
     }
     const summary=record.checks[i];
+    if (summary.source_receipt_ids?.length) {
+      const refs=summary.source_receipt_ids.map(id=>1+checks.findIndex(c=>c.receipt_id===id));
+      add(row,"p","","Inputs from checks · "+refs.join(", "));
+    }
     if (summary.target_outcomes) add(row,"p","","Target checks by case · "+
       Object.entries(summary.target_outcomes).map(([k,n])=>n+" "+k).join(" · "));
     if (summary.near_targets || summary.near_cutoffs)

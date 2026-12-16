@@ -1,6 +1,6 @@
 # Direct agent interface
 
-Use `milfoil agent` for one stateless calculation. It reads a JSON object from standard input and writes a JSON response to standard output. It does not start a language model, create a chat, request credentials or write a memory journal. An agent can also call `milfoil.agent.run` in the same Python process.
+Use `milfoil agent` for one calculation. It reads a JSON object from standard input and writes a JSON response to standard output. It does not start a language model, create a chat, request credentials or write a memory journal. An agent can also call `milfoil.agent.run` in the same Python process.
 
 ## First call
 
@@ -30,6 +30,14 @@ Every request requires `"version": "milfoil/v1"` and an `operation`. The protoco
 | `symbolic` | A `subject` and either or both of `iching`, `bazi`. Optional `excerpts` reads installed texts. | [Changes and relationships](symbolic.md), source references and hypotheses to test independently. |
 | `evaluate` | A nonempty `claims` array at the top level, using the [plan format](plans.md). | Profiles by question with each solver's status, limitations and any witness. |
 | `investigate` | `prior`, `tests`, `cost_unit` and optional `observations` or `policy` from an [investigation](investigation.md). | Ranked tests, expected information, posterior history and any conflict or policy comparison. |
+
+## Trace calls
+
+For a waiting local desk, use `milfoil agent --inquiry PORT/REVISION --purpose "Find the capacity ceiling" --partial` with the request on stdin. Read the current revision from `GET /api/v1/inquiry` before each submission. This uses the [same selection, replay and receipt rules](workbench.md#dependent-checks) as a desk reply. It returns the agent response. A stale revision fails without a standalone retry.
+
+Standalone calls stay separate from desk evidence. Use `milfoil agent --events` to read the latest 1,000 local events in `~/.local/share/milfoil/calls.sqlite`. This includes the agent, experiment and calculation commands, public Python calculations exported by `milfoil`, and explicit file replays. A call has its own `call_id`. Two successful agent calls with identical requests and responses share a `receipt_id`. The log stores metadata and digests only. Non-JSON Python arguments can lack a request digest. A storage failure warns on stderr and leaves the calculation available.
+
+One event covers a public call including nested operations. Internal functions, individual sweep points and computations in other tools have no separate events. The local log is diagnostic history. Keep the actual receipts for verification.
 
 ## Use an existing plan
 

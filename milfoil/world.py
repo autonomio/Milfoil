@@ -12,6 +12,11 @@ def size(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
 
 
+def _claim(check):
+    # Supplemental point predictions and test rankings are inputs, not independent claims.
+    return check["response"]["ok"] and check["request"]["operation"] in ("experiment", "evaluate")
+
+
 def check_update(turn, previous):
     """Validate before committing an answer, including any explicit correction."""
     removed = turn["answer"].get("supersedes", [])
@@ -20,11 +25,11 @@ def check_update(turn, previous):
         current = set()
         for prior in previous:
             current.difference_update(prior["answer"].get("supersedes", []))
-            current.update(record_ids(c)[0] for c in prior["checks"] if c["response"]["ok"])
+            current.update(record_ids(c)[0] for c in prior["checks"] if _claim(c))
         if len(set(removed)) != len(removed) or not set(removed) <= current:
             raise ValueError("Only supersede distinct active claim IDs from this thread")
     for check in turn["checks"]:
-        if check["response"]["ok"]:
+        if _claim(check):
             record = record_for(check, turn.get("replayed"))
             validate(record)
             if record["claim"]["id"] in removed:
@@ -61,7 +66,7 @@ def research_state(thread, turns, *, legacy=False):
     for index in reversed(range(len(turns))):
         turn = turns[index]
         for check in turn["checks"]:
-            if not check["response"]["ok"]:
+            if not _claim(check):
                 continue
             record = record_for(check, turn.get("replayed"), legacy=legacy)
             key = record["claim"]["id"]

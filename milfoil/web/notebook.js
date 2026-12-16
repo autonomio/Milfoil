@@ -141,11 +141,13 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
   }
   function verified(turn) {
     const {body} = entry("verified", "Verified");
-    if (body.childElementCount>1) return;
     const n = turn.checks.length;
-    add(body, "p", "nb-text", turn.replayed===false ? "The experiments reproduced, but some solver checks were skipped or unavailable." :
-      n===1 ? "The experiment reproduced exactly from its saved inputs." :
-      (n===2 ? "Both" : "All "+n)+" experiments reproduced exactly from their saved inputs.");
+    if (body.dataset.count===String(n)) return;
+    body.dataset.count = n;
+    while (body.childElementCount>1) body.lastElementChild.remove();
+    add(body, "p", "nb-text", turn.replayed===false ? "Some solver checks were skipped or unavailable." :
+      n===1 ? "The check reproduced exactly from its saved inputs." :
+      (n===2 ? "Both" : "All "+n)+" checks reproduced exactly from their saved inputs.");
     add(body, "p", "nb-receipts", turn.checks.map(c => short(c.receipt_id)).join("  ·  "));
   }
   function answer(turn) {
@@ -183,13 +185,16 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
     stamp("question", steps.length ? 0 : null);
     if (turn.sources?.length) { reading(turn.sources); stamp("reading", at("fetched") ?? at("fetching")); }
     if (turn.formulation) { framing(turn.formulation); stamp("framing", at("prepared")); }
-    const purposes = turn.checks.length ? turn.checks.map(c => c.purpose) : progress?.batch || [];
+    const purposes = progress?.batch || turn.checks.map(c => c.purpose);
     if (purposes.length) { experiments(turn, purposes, steps, previews); stamp("experiments", at("checking")); }
     else if (turn.answer && turn.no_run) {
       const {body} = entry("experiments", "No experiment");
       if (body.childElementCount===1) add(body, "p", "nb-text", turn.no_run.reason);
     }
-    if (turn.checks.length && turn.checks.every(c => c.response.ok)) { verified(turn); stamp("verified", at("checks_saved")); }
+    if (turn.checks.length && turn.checks.every(c => c.response.ok)) {
+      verified(turn);
+      stamp("verified", steps.findLast(s => s.status==="checks_saved")?.elapsed);
+    }
     if (turn.answer) { answer(turn); stamp("answer", at("ready")); }
     if (phase==="interrupted" && !turn.answer) paused(error);
     else drop("paused");

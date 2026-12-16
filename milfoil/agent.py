@@ -1,8 +1,13 @@
 """Stateless, versioned JSON access to Milfoil. Read one request from stdin."""
 
 import argparse
+from contextlib import closing
+from functools import partial
+from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
+import re
+import sqlite3
 import sys
 from typing import Annotated, Literal
 
@@ -14,6 +19,7 @@ from formalgen.milfoil import BACKENDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
 from .symbolic import Reading
+from .tracing import local_events, traced
 
 
 class _Object(BaseModel):
@@ -176,6 +182,7 @@ def _failure(error, message):
     return Failure(error=error, message=message).model_dump()
 
 
+@partial(traced, operation="agent")
 def run(document, *, trusted_base: Path | None = None):
     """Dispatch one JSON object. Success describes execution, never the truth of a claim."""
     try:
@@ -206,12 +213,47 @@ def _unique(pairs):
     return result
 
 
+def _attached(document, target, purpose, partial):
+    """Submit through the desk's revision-checked path. Never retry outside the turn."""
+    match = re.fullmatch(r"([0-9]{1,5})/([0-9a-f]{24})", target)
+    if not match or not 1 <= int(match[1]) <= 65535:
+        return _failure("invalid_request", "Expected PORT/REVISION from the waiting local inquiry")
+    try:
+        check = dict(purpose=purpose, request_json=json.dumps(document, allow_nan=False))
+        reply = dict(checks=[check], partial=partial, answer=None)
+        body = json.dumps(dict(action="respond", revision=match[2], reply=reply))
+        with closing(HTTPConnection("127.0.0.1", int(match[1]), timeout=300)) as connection:
+            connection.request("POST", "/api/v1/inquiry", body, {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            state = json.load(response)
+        if response.status != 200:
+            return _failure("invalid_request" if response.status < 500 else "execution_error", state["error"])
+        return state["thread"]["turns"][-1]["checks"][-1]["response"]
+    except (OSError, HTTPException, ValueError, TypeError, KeyError, IndexError, RecursionError):
+        return _failure("execution_error", "Check the local inquiry and its saved checks before retrying")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="milfoil agent", description=__doc__)
+    parser.add_argument("--inquiry", metavar="PORT/REVISION", help="Submit to this waiting local desk")
+    parser.add_argument("--purpose", help="Describe the question for this desk check")
+    parser.add_argument("--partial", action="store_true", help="A later batch depends on this check")
+    parser.add_argument("--events", action="store_true", help="Read the last 1000 standalone calls on this account")
     parser.add_argument("--schema", action="store_true", help="Print request and response schemas")
     parser.add_argument("--trusted-base", type=Path,
                         help="Enable native tools on trusted plans and resolve paths relative to this directory")
     args = parser.parse_args(argv)
+    if args.inquiry is not None:
+        if args.trusted_base or not (args.purpose or "").strip() or args.schema or args.events:
+            parser.error("--inquiry requires --purpose and accepts only --partial alongside it")
+    elif args.purpose is not None or args.partial:
+        parser.error("--purpose and --partial require --inquiry")
+    if args.events:
+        try:
+            print(json.dumps(dict(events=local_events())))
+        except (OSError, RuntimeError, sqlite3.Error) as error:
+            parser.exit(1, f"Milfoil event log: {type(error).__name__}\n")
+        return 0
     if args.schema:
         print(json.dumps(schema(), indent=2))
         return 0
@@ -220,7 +262,8 @@ def main(argv=None):
     except (ValueError, RecursionError) as error:
         response = _failure("invalid_request", str(error))
     else:
-        response = run(document, trusted_base=args.trusted_base)
+        response = (_attached(document, args.inquiry, args.purpose, args.partial)
+                    if args.inquiry is not None else run(document, trusted_base=args.trusted_base))
     print(json.dumps(response, allow_nan=False))
     if response["ok"]:
         return 0

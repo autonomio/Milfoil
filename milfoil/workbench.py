@@ -21,6 +21,7 @@ from . import __version__, agent, presentation, rerun as reruns
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
 from .sharing import Unavailable
+from .tracing import destination
 from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .execution import turn_record
@@ -294,10 +295,13 @@ class Conflict(Exception):
 
 
 class Workbench:
-    def __init__(self, document=None):
+    def __init__(self, document=None, *, events=None):
         self.lock = Lock()
         self.state = dict(revision="", view=View().model_dump(), scene={})
+        # The automatically loaded illustration has no user request.
+        self.events = events if document is not None else None
         self.update(dict(revision="", document=opening() if document is None else document))
+        self.events = events
 
     def update(self, payload):
         change = Change.model_validate(payload)
@@ -345,7 +349,8 @@ class Workbench:
                 if not isinstance(doc, dict):
                     raise ValueError("Expected an experiment document")
                 action = "replay" if doc.get("version") == RECEIPT else "run"
-                receipt = dispatch(action, doc, limit=100_000)
+                with destination(self.events, route="sheet"):
+                    receipt = dispatch(action, doc, limit=100_000)
                 if change.controls and view["index"] >= len(receipt["result"]["rows"]):
                     view = view | dict(index=0)
                 if not sheet and (change.document is not None or change.lens is not None):
@@ -488,7 +493,7 @@ def board_turn(desk, query):
     return found
 
 
-def inquiry_view(state):
+def inquiry_view(state, *, events=None):
     """Derive the sections, plots and older files without modifying saved turns."""
     turns, layout = state["thread"]["turns"], state["layout"]
     artifacts = {str(i): files for i, t in enumerate(turns)
@@ -523,7 +528,8 @@ def inquiry_view(state):
             # A rerun the reader left on this figure. The engine answers again; nothing is saved.
             if fixed := selected.get("fixed"):
                 try:
-                    drawings[str(i)]["rerun"] = _rerun(turn, i, fixed, case, index, prefer)
+                    with destination(events, route="rerun", thread=book["id"], turn=active + 1):
+                        drawings[str(i)]["rerun"] = _rerun(turn, i, fixed, case, index, prefer)
                 except ValueError as error:
                     drawings[str(i)]["rerun"] = dict(fixed=fixed, error=str(error)[:800])
     return state | dict(drawings=drawings, artifacts=artifacts, sections=sections, previews=previews,
@@ -619,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             if self.path == INQUIRY:
-                state = inquiry_view(desk.state())
+                state = inquiry_view(desk.state(), events=desk.events)
             return self.send(state, revision=state["revision"])
         if self.path == API + "/export":
             return self.send(self.workspace.workbench.export())
@@ -684,19 +690,20 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("This desk has no connected repository.")
                     desk.mirror.queue()
                     state = desk.state()
-                state = inquiry_view(state)
+                state = inquiry_view(state, events=desk.events)
             elif self.path == INQUIRY + "/import":
                 desk = self.workspace.inquiry
                 revision = desk.revision
                 if self.headers.get("If-Match") != f'"{revision}"':
                     raise Conflict("Import requires the latest quoted inquiry revision in If-Match.")
-                state = inquiry_view(desk.import_file(request, revision))
+                state = inquiry_view(desk.import_file(request, revision), events=desk.events)
             elif self.path in FILE_ACTIONS:
-                return self.send(verify(request, replay=self.path.endswith("/replay")))
+                return self.send(verify(request, replay=self.path.endswith("/replay"), events=self.workspace.inquiry.events))
             elif self.path == RERUN:
                 return self.send(self._rerun(request))
             elif self.path == INQUIRY:
-                state = inquiry_view(self.workspace.inquiry.update(request))
+                desk = self.workspace.inquiry
+                state = inquiry_view(desk.update(request), events=desk.events)
             else:
                 state = self.workspace.workbench.update(request)
         except Unavailable:
@@ -727,7 +734,8 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(fixed, dict) or (case is not None and not isinstance(case, str)):
             raise ValueError("Expected fixed givens")
         try:
-            return dict(ok=True) | _rerun(book["turns"][turn], element, fixed, case, index, _prefer(book))
+            with destination(self.workspace.inquiry.events, route="rerun", thread=book["id"], turn=turn + 1):
+                return dict(ok=True) | _rerun(book["turns"][turn], element, fixed, case, index, _prefer(book))
         except ValueError as error:
             return dict(ok=False, fixed=fixed, message=str(error)[:800])
 
@@ -754,7 +762,7 @@ def serve(port, document=None, *, database=":memory:", responder=None, no_sync=F
         if isinstance(document, dict) and ("thread" in document or "turns" in document):
             server.inquiry.import_file(document, server.inquiry.revision)
             document = None
-        server.workbench = Workbench(document)
+        server.workbench = Workbench(document, events=server.inquiry.events)
         server.home = "index.html" if document is None else "experiment.html"
         if not no_sync and str(database) != ":memory:":
             from .sync import Repositories, connect
@@ -767,14 +775,14 @@ def serve(port, document=None, *, database=":memory:", responder=None, no_sync=F
         raise
 
 
-def verify(document, *, replay=False, evidence=False):
+def verify(document, *, replay=False, evidence=False, events="local"):
     from . import portable
 
     thread, _, report = portable.unpack(document)
     if evidence:
         report["execution"] = [turn_record(t) for t in thread["turns"]]
     if replay:
-        report["replay"] = portable.replay(thread)
+        report["replay"] = portable.replay(thread, events=events)
     return report
 
 

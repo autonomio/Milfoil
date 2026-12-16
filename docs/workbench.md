@@ -42,7 +42,7 @@ The hosted entry point, `python -m milfoil.hosted`, trusts the Portal edge on a 
 
 In **Thread**, open **Recent events on this desk** to see how a turn progressed. Local, attached and hosted desks keep the latest 1,000 private events in SQLite. Group them by thread, one-based turn and attempt. A retry or a resumed attached turn starts a new attempt. A failed batch may have executed some checks. Only `checks_saved` confirms the batch was accepted. A matching repeat with a missing solver is marked incomplete.
 
-The log records selections and their origin, request and receipt identifiers, execution counts, outcomes, analysis coverage, rejected steps and replay discrepancies. It excludes prompts, free-text answers, credentials and raw diagnostics. The log stays on the desk. A fork or import inherits the recorded results without creating new execution events. Standalone commands and work outside the desk are outside this log.
+The log records selections and their origin, request and receipt identifiers, execution counts, outcomes, analysis coverage, rejected steps and replay discrepancies. It excludes prompts, free-text answers, credentials and raw diagnostics. The log stays on the desk. A fork or import inherits the recorded results without creating new execution events. Sheet calculations, figure reruns and explicit verification use separate routes. [Standalone commands](agents.md#trace-calls) have a separate local log.
 
 Use **Execution record and receipt IDs** or `milfoil verify study.milfoil --evidence` to reconstruct the record from a saved inquiry. This includes the conditions, basis, limitations, analysis results and any reason for skipping a run. A sampled sweep can miss failures. Compression can cover all settings while evaluating fewer distinct inputs. Rounding warnings preserve strict numerical membership. Explicit cutoff scans keep up to 64 distinct boundary examples per case and display.
 
@@ -174,12 +174,24 @@ When `thread.phase` is `waiting`, read the last turn’s `input`, `selected`, `d
 The API key for **Conditions** remains `rubric`. Read `turn.formulation` when present, otherwise `turn.design`. The catalog supplies model descriptors, input units, domains and transfer limits. Always use the revision returned by the preceding step.
 
 1. To fill empty selections before execution, send `checks: []`, `answer: null` and `prepare` with `lenses`, `solvers`, `rubric` and a short `basis` explaining mappings and assumptions. Keep nonempty selections and conditions unchanged. This optional step can run once. It applies to this turn alone.
-2. Submit one batch of up to 12 checks with `answer: null`. Each has a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md). Include at least one `experiment` with `action: "run"` and an inline manifest. Use `steps` for compatible outputs and inputs. Use separate manifests for parallel interpretations. Add independent `claims` to a manifest or include supplemental `evaluate` checks. Every selected lens and solver must contribute or have one entry in `limits` giving its `item` ID and specific `reason`. Inspect the complete receipts before answering.
+2. Submit up to 12 checks across the turn with `answer: null`. Each has a `purpose` and `request_json` string encoding a [Milfoil agent request](agents.md). Include at least one `experiment` with `action: "run"` and an inline manifest. Use `steps` for compatible outputs and inputs. Use separate manifests for parallel interpretations. Add independent `claims` to a manifest or include supplemental `evaluate` checks. Every selected lens and solver must contribute or have one entry in `limits` giving its `item` ID and specific `reason`. Inspect the complete receipts before answering.
 3. For an answer without a run, skip step 2 and include `no_run` in the final reply with a `kind` of `discussion`, `clarification` or `unsupported` and a specific `reason`. Explain what is missing or what prior evidence you are discussing. Omit derived figures.
 4. To finish either route, send `checks: []` and a complete `answer` using the latest revision. Write one clear headline, a short insight and one point per subsequent element. End with a specific question and four distinct actions in `choices`, each at most 64 characters. Milfoil adds the letters. The researcher controls whether to adopt the proposed design. Plot references use a zero-based check index and a retained display from this turn.
 5. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
 6. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 7. For each previously justified calculation copy its `kind`, `checks` and `method` in order into `answer.derivations` and add the `result`. Include skipped and failed work. Direct readings require `derivations: []`. Older files may lack a declaration or justification.
+
+### Dependent checks
+
+Batch independent checks together. When later checks depend on a result, set `reply.partial` to true on the intermediate batch. Each batch executes and independently replays only the new checks. A rejected batch leaves earlier checks intact. Set `partial` to false and supply any `limits` on the last batch. The full turn must cover every selection and include a compiled experiment before findings. Supplemental checks can use `evaluate`, `investigate` or `phenomenon` with explicit inputs on a selected lens and no example checks.
+
+In a later `request_json`, replace a numeric input with a reference to a successful check saved on this turn. For example, use the minimum capacity from check zero as the maximum bit rate in a compression sweep.
+
+```json
+{"targets":{"bit_rate":{"max":{"$check":0,"path":["result","surfaces","baseline","ranges","capacity","min","value"]}}}}
+```
+
+The path starts at `response.result`. Object keys are strings and list indices start at zero. Add `"decimal":true` beside `path` to supply a numeric value as a string to an exact solver. Bind the boundary predictions into a separate `evaluate` request instead of rerunning the sweep with claims. The saved check retains the template, resolved request and source receipt IDs. Opening a file verifies these links without executing the checks. Explicit replay executes each saved request independently.
 
 ### Before calculating outside Milfoil
 
