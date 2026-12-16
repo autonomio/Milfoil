@@ -1,325 +1,430 @@
-import {svg, number} from "./plot.js";
+import {svg} from "./plot.js";
+import {INK, PEN, axis, content, figures, flag, hit, item, key, letterSize, measure, number, parts, percent, place, quantity,
+  reading, runs, scale, signed, text, thin, ticks} from "./visual-kit.js";
 
-// Marks that carry data take the figure's certainty pen (--mark, class mf-mark).
-// Guides, axes, hatching, selection and hit areas never do.
-const ink = "var(--ink)", given = "var(--blue)", muted = "var(--muted)", paper = "var(--paper)";
-const inked = "var(--mark,var(--ink))";
-const content = node => (node.classList.add("mf-mark"), node);
+// Data charts on the figure kit. Marks that carry data take the certainty pen;
+// axes, ticks, zero lines and guides are muted hairlines; the selected item is
+// the information pen, one weight heavier; the reader's cursor is the decision pen.
+
 const extent = values => [Math.min(...values), Math.max(...values)];
-const scale = ([lo, hi], start, end) => v =>
-  lo === hi ? (start + end) / 2 : start + (end - start) * ((v - lo) / (hi - lo));
-const series = points => "M" + points.map(p => p.join(",")).join("L");
-const signed = v => (v > 0 ? "+" : "") + number(v);
-const percent = v => number(100 * v) + "%";
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const round = v => Number(v.toFixed(2));
+const series = points => "M" + points.map(([x, y]) => round(x) + " " + round(y)).join("L");
+const path = (parent, d, stroke = INK.mark, weight = PEN.mark, extra = {}) =>
+  svg("path", {d, stroke, "stroke-width": weight, fill: "none", ...extra}, parent);
+const dot = (parent, cx, cy, r, stroke = INK.mark, weight = PEN.mark) =>
+  svg("circle", {cx, cy, r, stroke, "stroke-width": weight, fill: INK.paper}, parent);
+// The selected item is drawn last, so it stays on top.
+const later = (keys, selected) => [...keys].filter(i => i !== selected).concat(selected);
+const title = (...words) => words.filter(Boolean).join(" · ");
+let patternId = 0;
 
-// Move lettering rather than data when adjacent endpoints are close.
-function spread(ys, top, bottom) {
-  const pos = [], order = ys.map((_, i) => i).sort((a,b) => ys[a] - ys[b]);
-  const gap = Math.min(18, (bottom - top) / Math.max(1, ys.length - 1));
+// Readouts beside rows never lose digits to an ellipsis: the whole column
+// drops a significant figure until it fits.
+function column(values, width, size, format) {
+  for (const digits of [4, 3, 2]) {
+    const out = values.map((v, i) => format(v, digits, i));
+    if (Math.max(...out.map(s => measure(s, size))) <= width) return out;
+  }
+  return values.map((v, i) => format(v, 2, i));
+}
+
+// Tick labels centred on their ticks, nudged inside [lo, hi] at the ends, then
+// thinned so no two touch. A label wider than `widest` is cut.
+function labelled(values, at, label, size, lo, hi, widest = Infinity) {
+  const spans = new Map(values.map(v => {
+    const half = Math.min(widest, measure(label(v), size)) / 2, c = clamp(at(v), lo + half, hi - half);
+    return [v, [c - half, c + half, c]];
+  }));
+  return thin(values, v => spans.get(v)).map(v => ({v, x: spans.get(v)[2]}));
+}
+
+// Move lettering rather than data when neighbouring endpoints are close.
+function spread(ys, top, bottom, gap) {
+  const pos = [], order = ys.map((_, i) => i).sort((a, b) => ys[a] - ys[b]);
+  gap = Math.min(gap, (bottom - top) / Math.max(1, ys.length - 1));
   let next = top;
-  for (const [k,i] of order.entries()) {
+  for (const [k, i] of order.entries()) {
     pos[i] = Math.min(bottom - (ys.length - k - 1) * gap, Math.max(next, ys[i]));
     next = pos[i] + gap;
   }
   return pos;
 }
 
-let hatchId = 0, ruler;
+// Bars, waterfalls, intervals and boxes: one row per item on a shared scale.
+function ranked(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {form, items, unit} = element;
+  const data = items.map(d => d.values), n = items.length;
+  const waterfall = form === "waterfall", bars = form === "bars";
+  const sums = [0];
+  if (waterfall) for (const [d] of data) sums.push(sums.at(-1) + d);
+  const rows = n + Number(waterfall);
+  const middle = v => v[form === "box" ? 2 : form === "interval" ? 1 : 0];
+  const values = waterfall ? [...data.map(v => v[0]), sums.at(-1)] : data.map(middle);
+  const readouts = column(values, w * .26, size, (v, d, i) => waterfall && i < n ? signed(v, d) : figures(v, d));
+  const left = clamp(Math.max(measure("Net", size), ...items.map(d => measure(d.label, size))) + 14, size * 3, w * .32);
+  const unitWidth = unit ? Math.min(measure(unit, size), w * .3) : 0;
+  const right = w - Math.max(size * 2.5, unitWidth + 8, ...readouts.map(r => measure(r, size) + 14));
+  const domain = extent(waterfall ? sums : bars ? [0, ...data.flat()] : data.flat());
+  const t = ticks(domain[0], domain[1], Math.max(2, Math.floor((right - left) / 72)));
+  const x = scale(t.domain, [left, right]), tick = axis(t.values);
+  const step = clamp(238 / rows, size * 2, size * 3.3), lines = step >= size * 2.45 ? 2 : 1;
+  const top = size * 2.2, bottom = top + rows * step;
+  k.height(bottom + 6);
+  path(chart, `M${left} ${top}H${right}`, INK.muted, PEN.guide);
+  for (const {v, x: at} of labelled(t.values, x, tick, size, 1, unit ? w - 10 - unitWidth : w - 1)) {
+    path(chart, `M${x(v)} ${top}v-4`, INK.muted, PEN.guide);
+    text(chart, tick(v), at, size * .75, {anchor: "middle", size, fill: INK.muted});
+  }
+  if (unit) text(chart, unit, w - 2, size * .75, {anchor: "end", size, fill: INK.muted, width: unitWidth + .5});
+  if (t.domain[0] <= 0 && t.domain[1] >= 0) path(chart, `M${x(0)} ${top}V${bottom}`, INK.muted, PEN.guide);
+  const bar = Math.min(12, step * .34);
+  for (let i = 0; i < rows; i++) {
+    const total = i === n, y = top + (i + .5) * step, active = i === selected;
+    const g = total ? chart : item(k, i, items[i].label + " · " + reading(element, i));
+    const pen = active ? INK.info : INK.mark, weight = active ? PEN.heavy : total ? PEN.bold : PEN.mark;
+    const fill = active ? INK.info : INK.text;
+    text(g, total ? "Net" : items[i].label, 1, y, {width: left - 12, size, fill, lines});
+    text(g, readouts[i], w - 2, y, {anchor: "end", size, fill});
+    if (bars || waterfall) {
+      const a = x(waterfall && !total ? sums[i] : 0);
+      const b = x(total ? sums.at(-1) : waterfall ? sums[i + 1] : data[i][0]);
+      if (waterfall && !total) path(g, `M${b} ${y + bar / 2}v${step - bar}`, INK.muted, PEN.guide);
+      if (Math.abs(a - b) < .5) content(dot(g, a, y, 3, pen, weight));
+      else if (waterfall && !total) {
+        const shoulder = b - Math.sign(b - a) * Math.min(5, Math.abs(b - a));
+        content(path(g, `M${a} ${y - bar / 2}H${shoulder}L${b} ${y}L${shoulder} ${y + bar / 2}H${a}Z`, pen, weight));
+      } else content(path(g, `M${a} ${y - bar / 2}H${b}v${bar}H${a}Z`, pen, weight));
+      if (total) path(g, `M1 ${y - step / 2}H${w - 2}`, INK.muted, PEN.guide);
+    } else {
+      const s = data[i].map(x);
+      content(path(g, `M${s[0]} ${y - bar / 2}v${bar}M${s[0]} ${y}H${s.at(-1)}M${s.at(-1)} ${y - bar / 2}v${bar}`, pen, weight));
+      if (form === "box") {
+        content(svg("rect", {x: s[1], y: y - bar * .7, width: s[3] - s[1], height: bar * 1.4, fill: INK.paper,
+          stroke: pen, "stroke-width": weight}, g));
+        content(path(g, `M${s[2]} ${y - bar * .7}v${bar * 1.4}`, pen, PEN.heavy));
+      } else content(dot(g, s[1], y, 4, pen, weight));
+    }
+    if (!total) hit(g, 0, y - step / 2, w, step);
+  }
+}
 
-export function renderData({chart, width:w, element, selected, select, progress = 100, height, available=302}) {
-  const {form, items, labels, x_label, y_label, unit} = element;
-  const n = items.length, data = items.map(d => d.values), active = items[selected];
-  const tight = w < 420, size = tight ? 12.5 : 14;
-  const pen = i => i === selected ? given : ink;
-  const markPen = i => i === selected ? given : inked;
-  const path = (parent, d, stroke = ink, weight = 1, extra = {}) =>
-    svg("path", {d, stroke, "stroke-width":weight, fill:"none", ...extra}, parent);
-  const point = (parent, cx, cy, r, stroke, weight = 1) =>
-    svg("circle", {cx, cy, r, stroke, "stroke-width":weight, fill:paper}, parent);
-  const hit = (parent, x, y, width, height) =>
-    svg("rect", {x, y, width, height, fill:"transparent", stroke:"none"}, parent);
-  ruler ??= document.createElement("canvas").getContext("2d");
-  ruler.font = size + "px Finlandica,sans-serif";
-  // Canvas measures proportional digits. Finlandica's tabular figures are 0.7 em.
-  const length = text => ruler.measureText(text.replace(/[0-9%]/g,"")).width
-    + (text.match(/[0-9%]/g)?.length || 0) * size * .7;
-  function fit(text, limit) {
-    if (length(text) <= limit) return text;
-    if (/^[+-]?[0-9.]+(?:e[+-]?\d+)?%?$/.test(text)) {
-      for (let digits = 3; digits >= 0; digits--) {
-        const label = (text.startsWith("+") ? "+" : "") + parseFloat(text).toExponential(digits)
-          .replace("e+","e") + (text.endsWith("%") ? "%" : "");
-        if (length(label) <= limit) return label;
-      }
-      return "";
-    }
-    const chars = Array.from(text);
-    let lo = 0, hi = chars.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (length(chars.slice(0,mid).join("") + "…") <= limit) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo ? chars.slice(0,lo).join("") + "…" : "";
+// Paired changes. The headers stand over their columns.
+function slope(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {items, labels, x_label, y_label, unit} = element;
+  const data = items.map(d => d.values), n = items.length;
+  const heads = [labels[0] || x_label || "Before", labels[1] || y_label || "After"];
+  const starts = data.map(v => number(v[0])), changes = data.map(v => number(v[1]) + " (" + signed(v[1] - v[0]) + ")");
+  const labelWidth = Math.min(w * .3, Math.max(...items.map(d => measure(d.label, size))));
+  const a = Math.min(w * .46, 1 + labelWidth + 8 + Math.max(...starts.map(s => measure(s, size))) + 13);
+  const b = Math.max(a + w * .2, w - 15 - Math.max(...changes.map(s => measure(s, size))));
+  // Every end shows its change, or none does when one would not fit.
+  const ends = changes.every(s => measure(s, size) <= w - 14.9 - b) ? changes : data.map(v => number(v[1]));
+  const halves = [Math.min(a - 2, (b - a) / 2 - 4), Math.min(w - b - 2, (b - a) / 2 - 4)];
+  text(chart, heads[0], a, size * .8, {anchor: "middle", size, fill: INK.muted, width: 2 * halves[0]});
+  text(chart, heads[1], b, size * .8, {anchor: "middle", size, fill: INK.muted, width: 2 * halves[1]});
+  // The unit sits before the first header, or on its own row when there is no room.
+  const head = Math.min(halves[0], measure(heads[0], size) / 2);
+  const unitRow = unit && measure(unit, size) > a - head - 10;
+  if (unit) text(chart, unit, 1, unitRow ? size * 2.1 : size * .8, {size, fill: INK.muted, width: unitRow ? a - 10 : a - head - 9});
+  const gap = size * 1.3, top = size * (unitRow ? 4.2 : 3), bottom = Math.max(top + size * 12, top + n * gap + size);
+  k.height(bottom + size);
+  path(chart, `M${a} ${top - size}V${bottom}M${b} ${top - size}V${bottom}`, INK.line, PEN.guide);
+  const y = scale(extent(data.flat()), [bottom, top]);
+  const left = spread(data.map(v => y(v[0])), top, bottom, gap), right = spread(data.map(v => y(v[1])), top, bottom, gap);
+  for (const i of later(data.keys(), selected)) {
+    const g = item(k, i, items[i].label + " · " + reading(element, i)), active = i === selected;
+    const pen = active ? INK.info : INK.mark, fill = active ? INK.info : INK.text;
+    const l = y(data[i][0]), r = y(data[i][1]);
+    const d = `M${a - 9} ${left[i]}L${a} ${l}L${b} ${r}L${b + 9} ${right[i]}`;
+    path(g, d, "transparent", 12);
+    content(path(g, d, active ? INK.info : INK.muted, active ? PEN.heavy : PEN.mark));
+    content(dot(g, a, l, 3, pen));
+    content(dot(g, b, r, 3, pen));
+    text(g, items[i].label, 1, left[i], {width: a - 22 - measure(starts[i], size), size, fill});
+    text(g, starts[i], a - 13, left[i], {anchor: "end", size, fill});
+    text(g, ends[i], b + 13, right[i], {size, fill});
+    hit(g, 0, left[i] - gap / 2, a - 8, gap);
+    hit(g, b + 8, right[i] - gap / 2, w - b - 8, gap);
   }
-  function text(parent, x, y, value, anchor = "start", fill = muted, limit = w) {
-    const label = fit(String(value), limit);
-    if (!label) return;
-    svg("text", {x, y:y+size*.33, "text-anchor":anchor, fill,
-      "font-size":size, "font-family":"Finlandica,sans-serif", "font-variant":"tabular-nums",
-      stroke:paper, "stroke-width":4,
-      "paint-order":"stroke", "pointer-events":"none"}, parent, label);
-  }
-  function item(i) {
-    const g = svg("g", {cursor:"pointer"}, chart);
-    svg("title", {}, g, items[i].label + " · " + data[i].map(number).join(", "));
-    g.onclick = () => select(i);
-    return g;
-  }
-  function ends(x0, x1, y, left, right) {
-    if (left === right) {
-      text(chart, (x0+x1)/2, y, left, "middle", muted, x1-x0);
-      return;
-    }
-    const half = (x1 - x0) / 2 - 4;
-    text(chart, x0, y, left, "start", muted, half);
-    text(chart, x1, y, right, "end", muted, half);
-  }
-  function bracket(parent, a, b, y, stroke, weight = 1) {
-    return path(parent, `M${a} ${y-5}v10M${a} ${y}H${b}M${b} ${y-5}v10`, stroke, weight);
-  }
+}
 
-  if (["bars", "interval", "box", "waterfall"].includes(form)) {
-    const cumulative = form === "waterfall", bars = form === "bars";
-    const sums = [0];
-    if (cumulative) for (const [delta] of data) sums.push(sums.at(-1) + delta);
-    const domain = extent(cumulative ? sums : bars ? [0, ...data.flat()] : data.flat());
-    const rows = n + Number(cumulative), step = Math.max(27, Math.min(47, 238 / rows));
-    const top = 33, bottom = top + rows * step;
-    const readouts = data.map(v => number(v[Math.floor(v.length/2)]));
-    if (cumulative) readouts.push(number(sums.at(-1)));
-    const left = Math.min(w * .3, Math.max(48, ...items.map(d => length(d.label) + 12)));
-    const right = w - Math.min(w * .26, Math.max(44, ...readouts.map(v => length(v) + 16)));
-    const x = scale(domain, left, right);
-    height(bottom + 8);
-    ends(left, right, 12, number(domain[0]), number(domain[1]));
-    text(chart, w-2, 12, unit, "end", muted, w-right-6);
-    path(chart, `M${left} ${top}v-5H${right}v5`, muted, .7);
-    if (bars || cumulative) path(chart, `M${x(0)} ${top}V${bottom}`, muted, .7);
-    for (let i=0; i<rows; i++) {
-      const total = i === n, g = total ? chart : item(i), y = top + (i + .5) * step;
-      const stroke = pen(i), weight = i === selected || total ? 1.8 : 1, drawn = markPen(i);
-      const v = data[i], label = total ? "Net" : items[i].label;
-      const result = cumulative && !total ? signed(v[0]) : readouts[i];
-      text(g, 1, y, label, "start", stroke, left-12);
-      text(g, w-2, y, result, "end", stroke, w-right-8);
-      if (bars || cumulative) {
-        const a = x(cumulative && !total ? sums[i] : 0);
-        const b = x(total ? sums.at(-1) : cumulative ? sums[i+1] : v[0]);
-        if (cumulative && !total && i+1<n) {
-          path(g, `M${b} ${y+5}v${step-10}`, muted, .5);
-        }
-        if (a === b) content(point(g, a, y, 3, drawn, weight));
-        else if (cumulative && !total) {
-          const shoulder = b - Math.sign(b-a)*Math.min(5, Math.abs(b-a));
-          content(path(g, `M${a} ${y-5}H${shoulder}L${b} ${y}L${shoulder} ${y+5}H${a}Z`, drawn, weight));
-        } else content(path(g, `M${a} ${y-5}H${b}v10H${a}Z`, drawn, weight));
-        if (total) path(g, `M1 ${y-step/2}H${w-2}`, muted, .7);
-      } else {
-        const limits = v.map(x);
-        content(bracket(g, limits[0], limits.at(-1), y, drawn, weight));
-        if (form === "box") {
-          content(svg("rect", {x:limits[1], y:y-8, width:limits[3]-limits[1], height:16,
-            fill:paper, stroke:drawn, "stroke-width":weight}, g));
-          content(path(g, `M${limits[2]} ${y-8}v16`, drawn, 2));
-        } else content(point(g, limits[1], y, 4, drawn, weight));
-      }
-      if (!total) hit(g, 0, y-step/2, w, step);
-    }
-    return;
+// Diagonal hatching inside a cell. The pitch carries the value: denser is more.
+function hatching(x0, y0, w, h, pitch) {
+  let d = "";
+  for (let c = pitch / 2; c < w + h; c += pitch) {
+    const ax = x0 + Math.max(0, c - h), ay = y0 + Math.min(h, c);
+    const bx = x0 + Math.min(w, c), by = y0 + Math.max(0, c - w);
+    d += `M${round(ax)} ${round(ay)}L${round(bx)} ${round(by)}`;
   }
+  return d;
+}
 
-  if (form === "slope") {
-    const left = w*.35, right = w*.72, bottom = Math.max(225, n*19 + 28);
-    height(bottom + 16);
-    ends(1, w-2, 12, labels[0] || x_label || "Before", labels[1] || y_label || "After");
-    const y = scale(extent(data.flat()), bottom, 39);
-    const a = spread(data.map(v=>y(v[0])), 39, bottom), b = spread(data.map(v=>y(v[1])), 39, bottom);
-    for (const i of data.keys()) {
-      if (i === selected) continue;
-      slope(i);
-    }
-    slope(selected);
-    function slope(i) {
-      const g = item(i), [v0,v1] = data[i], stroke = pen(i);
-      const l = y(v0), r = y(v1);
-      const d = `M${left-11} ${a[i]}L${left} ${l}L${right} ${r}L${right+11} ${b[i]}`;
-      path(g, d, "transparent", 12);
-      content(path(g, d, i === selected ? given : muted, i === selected ? 2 : 1));
-      content(point(g, left, l, 3, markPen(i)));
-      content(point(g, right, r, 3, markPen(i)));
-      const value = number(v0);
-      text(g, 1, a[i], items[i].label, "start", stroke, left-22-length(value));
-      text(g, left-15, a[i], value, "end", stroke, left-18);
-      const change = " (" + signed(v1-v0) + ")";
-      const end = number(v1);
-      text(g, right+15, b[i], length(end+change) < w-right-17 ? end+change : end, "start", stroke, w-right-17);
-      hit(g, 0, a[i]-8, left-10, 16);
-      hit(g, right+10, b[i]-8, w-right-10, 16);
-    }
-    return;
-  }
-
-  if (form === "heatmap") {
-    const left = Math.min(w*.28, Math.max(...items.map(d => length(d.label)+12)));
-    const cols = data[0].length, dx = (w-left-3)/cols, dy = Math.max(22,Math.min(42,232/n));
-    const [lo,hi] = extent(data.flat()), shade = scale([lo,hi], .14, 1);
-    height(37+n*dy+26);
-    const stride = Math.max(1, Math.ceil((labels.length ? 45 : 23) / dx));
-    for (let j=0; j<cols; j+=stride) {
-      const center = left + (j+.5)*dx;
-      const space = Math.min(dx*stride, 2*(w-center));
-      text(chart, center, 14, labels[j] || String(j+1), "middle", muted, space-3);
-    }
-    data.forEach((v,i) => {
-      const g = item(i), y = 31 + (i+.5)*dy;
-      text(g, 1, y, items[i].label, "start", pen(i), left-10);
-      v.forEach((value,j) => {
-        const x = left + j*dx, gap = Math.min(3,dx*.14);
-        const pattern = [];
-        for (let pos = gap; pos < dx-gap; pos+=3) pattern.push(`M${x+pos} ${y-dy/2+3}v${dy-6}`);
-        path(g, pattern.join(""), markPen(i), 1.5, {opacity:shade(value)});
-        const num = number(value);
-        if (length(num)+12 < dx) text(g, x+dx/2, y, num, "middle", pen(i));
-      });
-      if (i===selected) path(g, `M${left-6} ${y-dy/2+3}v${dy-6}`, given, 2);
-      hit(g, 0, y-dy/2, w, dy);
+// A matrix of values. The selected row is bracketed, never recoloured, so its
+// density still compares fairly with the other rows.
+function heatmap(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {items, labels, unit} = element;
+  const data = items.map(d => d.values), n = items.length, cols = data[0].length;
+  const left = clamp(Math.max(...items.map(d => measure(d.label, size))) + 16, size * 3, w * .3);
+  const dx = (w - left - 2) / cols, dy = clamp(232 / n, size * 1.8, size * 3);
+  const top = size * 1.6, [lo, hi] = extent(data.flat());
+  const pitch = v => hi === lo ? 4.5 : 9 - 6.6 * (v - lo) / (hi - lo);
+  const name = j => labels[j] || String(j + 1), widest = Math.max(dx - 4, size * 3);
+  for (const {v: j, x} of labelled([...Array(cols).keys()], j => left + (j + .5) * dx, name, size, 1, w - 1, widest))
+    text(chart, name(j), x, size * .75, {anchor: "middle", size, fill: INK.muted, width: widest});
+  data.forEach((v, i) => {
+    const g = item(k, i, items[i].label + " · " + reading(element, i)), y = top + i * dy, active = i === selected;
+    text(g, items[i].label, 1, y + dy / 2, {width: left - 16, size, fill: active ? INK.info : INK.text,
+      lines: dy >= size * 2.7 ? 2 : 1});
+    v.forEach((value, j) => {
+      const x = left + j * dx, inset = Math.min(2, dx * .1);
+      path(g, hatching(x + inset, y + inset, dx - 2 * inset, dy - 2 * inset, pitch(value)), INK.mark, PEN.guide);
+      const s = number(value);
+      if (measure(s, size) + 8 < dx) text(g, s, x + dx / 2, y + dy / 2, {anchor: "middle", size, fill: INK.text});
     });
-    ends(left,w-2,46+n*dy,"Faint · "+number(lo),"Dense · "+number(hi));
-    return;
-  }
-
-  // Point and trace diagrams share a ruler and direct labels at the data.
-  const line = form === "line", band = form === "band", hist = form === "histogram";
-  const pareto = form === "pareto", calibration = form === "calibration";
-  const count = line ? data[0].length : n;
-  const format = calibration ? percent : number;
-  const caption = j => labels[j] || (band ? items[j].label : String(j+1));
-  const step = hist ? data[0][1] - data[0][0] : 0;
-  const unequal = hist && data.some(v => Math.abs(v[1]-v[0]-step)>Math.abs(step)*1e-8);
-  const frequencies = hist ? data.map(([a,b,value]) => unequal ? value/(b-a) : value) : [];
-  if (!frequencies.every(Number.isFinite)) {
-    height(45);
-    text(chart, 1, 21, "Bin density is out of range.");
-    return;
-  }
-  const xs = calibration ? [0,1] : line || band ? [0,count-1] :
-    extent(hist ? data.flatMap(v=>v.slice(0,2)) : data.map(v=>v[0]));
-  const ys = calibration ? [0,1] : hist ? [0,Math.max(...frequencies) || 1] :
-    extent(line || band ? data.flat() : data.map(v=>v[1]));
-  const top = 42, bottom = tight ? 214 : Math.max(164,Math.min(394,available-52));
-  const left = Math.min(w*.25, Math.max(32, ...ys.map(v => length(format(v))+12)));
-  const right = w - (line && n>1 ? Math.min(w*.24,112) : 11);
-  const x = scale(xs,left,right), y = scale(ys,bottom,top);
-  height(bottom + 52);
-  const yTitle = unequal ? "Count per unit" : y_label || (hist ? "Count" : calibration ? "Observed" : "");
-  const axisTitle = [yTitle,hist || calibration ? "" : unit].filter(Boolean).join(" · ");
-  const efficient = i => !data.some(([a,b]) =>
-    a<=data[i][0] && b>=data[i][1] && (a<data[i][0] || b>data[i][1]));
-  const status = pareto ? (efficient(selected) ? "On frontier" : "Dominated") : "";
-  text(chart, 1, 12, axisTitle, "start", muted, w-length(status)-10);
-  if (status) text(chart, w-2, 12, status, "end", given);
-  path(chart, `M${left} ${top-5}V${bottom+6}H${right}`, muted, .8);
-  for (const v of new Set(ys)) text(chart, left-7, y(v), format(v), "end", muted, left-8);
-  if (ys[0]<0 && ys[1]>0) path(chart, `M${left} ${y(0)}H${right}`, muted, .5);
-  ends(left,right,bottom+20,...xs.map(line || band ? caption : format));
-  const xTitle = [x_label || (calibration ? "Predicted" : ""),hist ? unit : ""].filter(Boolean).join(" · ");
-  text(chart, right, bottom+40, xTitle, "end", muted, right-2);
-
-  const order = [...data.keys()].filter(i=>i!==selected).concat(selected);
-  if (line) {
-    const sample = Math.round(progress*(count-1)/100);
-    const shown = n<=10 ? order : [selected];
-    const endY = spread(shown.map(i => y(data[i].at(-1))), top, bottom);
-    path(chart, `M${x(sample)} ${top-6}V${bottom+6}`, given, .7);
-    for (const i of order) {
-      const v = data[i], g = item(i), stroke = pen(i);
-      const points = v.map((a,j) => [x(j),y(a)]);
-      path(g, series(points), "transparent", 12);
-      content(path(g, series(points), markPen(i), i === selected ? 2 : 1, {opacity:i === selected ? 1 : .65}));
-      if (count < 13) for (const [cx,cy] of points) content(point(g,cx,cy,2.4,markPen(i)));
-      point(g, x(sample), y(v[sample]), i === selected ? 4.5 : 3, stroke, 1.5);
-      const k = shown.indexOf(i);
-      if (k>=0 && n>1) {
-        path(g, `M${right+2} ${points.at(-1)[1]}L${right+9} ${endY[k]}`, stroke,.7);
-        text(g, right+12, endY[k], items[i].label, "start", stroke, w-right-14);
-      }
-    }
-    const value = active.values[sample];
-    const anchor = x(sample) > (left+right)/2 ? "end" : "start";
-    text(chart, x(sample)+(anchor==="end"?-6:6), y(value)-12, caption(sample)+" · "+number(value),
-      anchor, given, Math.max(right-x(sample),x(sample)-left)-8);
-    return;
-  }
-  if (band) {
-    const id = "mf-band-"+(++hatchId), defs = svg("defs", {}, chart);
-    const pattern = svg("pattern", {id,width:8,height:8,patternUnits:"userSpaceOnUse",patternTransform:"rotate(-45)"},defs);
-    path(pattern,"M1 0V8",inked,.7);
-    const trace = j => data.map((v,i) => [x(i),y(v[j])]);
-    content(path(chart,series([...trace(0),...trace(2).reverse()])+"Z",muted,.9,{fill:`url(#${id})`}));
-    content(path(chart,series(trace(1)),inked,1.5));
-    for (const i of order) {
-      const g = item(i), [lo,mid,hi]=data[i].map(y), cx=x(i);
-      if (i===selected) {
-        path(g, `M${cx-5} ${lo}h10M${cx} ${lo}V${hi}m-5 0h10`, given, 1.6);
-        const anchor = cx>(left+right)/2 ? "end" : "start";
-        text(g, cx+(anchor==="end"?-6:6), mid-13,number(data[i][1]),anchor,given,(right-left)/2-8);
-      }
-      content(point(g,cx,mid,i===selected?4.5:2.5,markPen(i),1.5));
-      const dx = n===1 ? right-left : (right-left)/(n-1);
-      hit(g,Math.max(0,cx-dx/2),top,Math.min(w,cx+dx/2)-Math.max(0,cx-dx/2),bottom-top);
-    }
-    return;
-  }
-  if (hist) {
-    for (const i of order) {
-      const g = item(i), [a,b,count]=data[i], x0=x(a), x1=x(b), h=y(frequencies[i]);
-      content(path(g, `M${x0} ${bottom}V${h}H${x1}V${bottom}Z`, markPen(i), i===selected?2:1));
-      if (i===selected || length(number(count))+6<x1-x0)
-        text(g, (x0+x1)/2, h-12, number(count), "middle", pen(i), x1-x0-2);
-      hit(g,x0,top,x1-x0,bottom-top);
-    }
-    return;
-  }
-  if (pareto) {
-    const front = order.filter(efficient).sort((a,b)=>data[a][0]-data[b][0]);
-    const d = front.map((i,k) => (k ? "H" : "M")+x(data[i][0])+(k ? "V" : " ")+y(data[i][1])).join("");
-    content(path(chart,d,given,1.4));
-  }
-  if (calibration) {
-    path(chart,`M${left} ${bottom}L${right} ${top}`,muted,.7);
-    for (const [a,b] of data) content(path(chart,`M${x(a)} ${y(a)}V${y(b)}`,muted,.7));
-  }
-  const points = data.map(([a,b])=>[x(a),y(b)]);
-  order.forEach(i => {
-    const [cx,cy]=points[i], g=item(i);
-    const stroke = i===selected ? given : pareto && !efficient(i) ? muted : inked;
-    if (i===selected) point(g,cx,cy,8,given);
-    content(point(g,cx,cy,pareto && !efficient(i) ? 2.5 : 4,stroke,1.5));
-    point(g,cx,cy,10,"transparent").setAttribute("fill","transparent");
+    if (active) path(g, `M${left - 7} ${y + 3}h-3V${y + dy - 3}h3`, INK.info, PEN.bold);
+    hit(g, 0, y, w, dy);
   });
-  const occupied = [];
-  for (const i of order.reverse()) {
-    const [cx,cy]=points[i];
-    const label = fit(items[i].label, Math.min(156,(right-left)*.68));
-    const width = length(label);
-    for (const [x0,y0] of [[cx+12,cy],[cx-12-width,cy],[cx,cy-16],[cx-width,cy-16],[cx,cy+16],[cx-width,cy+16]]) {
-      if (x0<left || x0+width>w-2 || y0<top-13 || y0>bottom-6) continue;
-      if (occupied.some(([x,y,len]) => Math.abs(y-y0)<17 && x+len+4>x0 && x<x0+width+4)) continue;
-      if (points.some(([x,y])=>Math.abs(y-y0)<14 && x>x0-10 && x<x0+width+10)) continue;
-      text(chart,x0,y0,label,"start",pen(i));
-      occupied.push([x0,y0,width]);
-      break;
+  // The key shows both ends of the hatching scale.
+  const legend = top + n * dy + size * 1.4, inset = size * 1.9;
+  const swatch = (x, y, v) => path(chart, hatching(x, y - size * .5, size * 1.4, size, pitch(v)), INK.mark, PEN.guide);
+  const low = quantity(lo, unit), high = quantity(hi, unit);
+  swatch(left, legend, lo);
+  text(chart, low, left + inset, legend, {size, fill: INK.muted, width: w - left - inset - 1});
+  const second = left + inset + measure(low, size) + size * 1.5;
+  const fits = second + inset + measure(high, size) <= w - 1;
+  const x2 = fits ? second : left, y2 = fits ? legend : legend + size * 1.4;
+  swatch(x2, y2, hi);
+  text(chart, high, x2 + inset, y2, {size, fill: INK.muted, width: w - x2 - inset - 1});
+  k.height(y2 + size * 1.1);
+}
+
+// The shared frame for point and trace charts: round ticks with zero among
+// them, a zero line when the data cross it, and axis titles with the unit.
+function layout(k, {xs, ys, xFormat, yFormat, categories, edges, extra = 0, margin = 12}) {
+  const {width: w, size, available} = k;
+  const top = size * 3;
+  const bottom = Math.round(w < 420 ? 214 : clamp((available ?? 302) - size * 3.8 - extra, 164, 394));
+  const yt = ticks(ys[0], ys[1], Math.max(2, Math.floor((bottom - top) / 46)));
+  const yLabel = yFormat ?? axis(yt.values);
+  const left = clamp(Math.max(...yt.values.map(v => measure(yLabel(v), size))) + 12, 30, w * .25);
+  const right = w - margin;
+  const xt = categories ? null : edges ? {values: edges, domain: [edges[0], edges.at(-1)]}
+    : ticks(xs[0], xs[1], Math.max(2, Math.floor((right - left) / 80)));
+  const x = scale(categories ? xs : xt.domain, [left, right]), y = scale(yt.domain, [bottom, top]);
+  const xLabel = categories ? j => categories[j] : xFormat ?? axis(xt.values);
+  return {x, y, xt, yt, xLabel, yLabel, left, right, top, bottom, height: bottom + size * 3.4 + extra};
+}
+function axes(k, f, {categories, xTitle, yTitle}) {
+  const {chart, width: w, size} = k;
+  k.height(f.height);
+  path(chart, `M${f.left} ${f.top - 6}V${f.bottom}H${f.right}`, INK.muted, PEN.guide);
+  for (const v of thin(f.yt.values, v => [f.y(v) - size * .55, f.y(v) + size * .55], 2)) {
+    path(chart, `M${f.left} ${f.y(v)}h-4`, INK.muted, PEN.guide);
+    text(chart, f.yLabel(v), f.left - 7, f.y(v), {anchor: "end", size, fill: INK.muted});
+  }
+  if (f.yt.domain[0] < 0 && f.yt.domain[1] > 0) path(chart, `M${f.left} ${f.y(0)}H${f.right}`, INK.muted, PEN.guide);
+  const values = categories ? [...categories.keys()] : f.xt.values, label = f.xLabel;
+  const widest = categories ? Math.max(size * 3, (f.right - f.left) / 3) : Infinity;
+  for (const {v, x} of labelled(values, f.x, label, size, 1, w - 1, widest)) {
+    path(chart, `M${f.x(v)} ${f.bottom}v4`, INK.muted, PEN.guide);
+    text(chart, label(v), x, f.bottom + size * 1.3, {anchor: "middle", size, fill: INK.muted, width: widest});
+  }
+  if (f.xt && f.xt.domain[0] < 0 && f.xt.domain[1] > 0) path(chart, `M${f.x(0)} ${f.top - 6}V${f.bottom}`, INK.muted, PEN.guide);
+  if (yTitle) text(chart, yTitle, 1, size * .8, {size, fill: INK.muted, width: w - 2});
+  if (xTitle) text(chart, xTitle, f.right, f.bottom + size * 2.7, {anchor: "end", size, fill: INK.muted, width: f.right - 1});
+}
+
+// Series over aligned columns, named at their ends. The cursor is the
+// reader's, so it is the decision pen; playback or pointing moves it.
+function line(k) {
+  const {chart, width: w, element, selected, size, progress} = k;
+  const {items, labels, x_label, y_label, unit} = element;
+  const data = items.map(d => d.values), n = items.length, count = data[0].length;
+  const named = n > 1 && n <= 10 ? [...data.keys()] : n > 1 ? [selected] : [];
+  const margin = named.length ? clamp(Math.max(...named.map(i => measure(items[i].label, size))) + 20, 44, w * .26) : 12;
+  const categories = [...Array(count).keys()].map(j => labels[j] || String(j + 1));
+  const [yName, yUnit] = parts(y_label), [xName, xUnit] = parts(x_label);
+  const f = layout(k, {xs: [0, count - 1], ys: extent(data.flat()), categories, margin});
+  axes(k, f, {categories, yTitle: title(yName, unit || yUnit), xTitle: title(xName, xUnit)});
+  const sample = clamp(Math.round(progress * (count - 1) / 100), 0, count - 1);
+  path(chart, `M${f.x(sample)} ${f.top - 6}V${f.bottom}`, INK.decision, PEN.guide);
+  const ends = spread(named.map(i => f.y(data[i].at(-1))), f.top, f.bottom, size * 1.3);
+  for (const i of later(data.keys(), selected)) {
+    const v = data[i], active = i === selected, pen = active ? INK.info : INK.mark;
+    const g = item(k, i, items[i].label + " · " + reading(element, i, sample));
+    const points = v.map((a, j) => [f.x(j), f.y(a)]);
+    path(g, series(points), "transparent", 12);
+    content(path(g, series(points), pen, active ? PEN.heavy : PEN.mark, {opacity: active ? 1 : .6}));
+    if (count < 13) for (const [cx, cy] of points) content(dot(g, cx, cy, 2.4, pen));
+    const at = named.indexOf(i);
+    if (at >= 0) {
+      path(g, `M${f.right + 2} ${points.at(-1)[1]}L${f.right + 8} ${ends[at]}`, INK.muted, PEN.guide);
+      text(g, items[i].label, f.right + 11, ends[at], {size, fill: active ? INK.info : INK.text, width: w - f.right - 12});
     }
   }
+  const value = data[selected][sample], cx = f.x(sample), cy = f.y(value);
+  dot(chart, cx, cy, 4.5, INK.decision, PEN.bold);
+  const traces = data.flatMap(v => runs(v.map((a, j) => [f.x(j), f.y(a)])));
+  if (count < 13) for (const v of data) v.forEach((a, j) => traces.push([f.x(j) - 2.4, f.y(a), f.x(j) + 2.4, f.y(a)]));
+  flag(chart, categories[sample] + " · " + quantity(value, unit || yUnit), beside(cx, cy, f, size),
+    {frame: [f.left, f.top - 6, f.right, f.bottom], size, fill: INK.info, data: traces});
+  return {locate: px => Math.round(clamp(Math.round(f.x.invert(px)), 0, count - 1) * 100 / Math.max(1, count - 1))};
+}
+
+// A central path with its range across successive settings.
+function band(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {items, x_label, y_label, unit} = element;
+  const data = items.map(d => d.values), n = items.length, categories = items.map(d => d.label);
+  const [yName, yUnit] = parts(y_label), [xName, xUnit] = parts(x_label);
+  const f = layout(k, {xs: [0, Math.max(0, n - 1)], ys: extent(data.flat()), categories});
+  axes(k, f, {categories, yTitle: title(yName, unit || yUnit), xTitle: title(xName, xUnit)});
+  const id = "mf-band-" + (++patternId), pattern = svg("pattern", {id, width: 8, height: 8,
+    patternUnits: "userSpaceOnUse", patternTransform: "rotate(-45)"}, svg("defs", {}, chart));
+  path(pattern, "M1 0V8", INK.mark, PEN.guide);
+  const trace = j => data.map((v, i) => [f.x(i), f.y(v[j])]);
+  content(path(chart, series([...trace(0), ...trace(2).reverse()]) + "Z", INK.muted, PEN.guide, {fill: `url(#${id})`}));
+  content(path(chart, series(trace(1)), INK.mark, PEN.bold));
+  const step = n > 1 ? (f.right - f.left) / (n - 1) : f.right - f.left;
+  for (const i of later(data.keys(), selected)) {
+    const g = item(k, i, items[i].label + " · " + reading(element, i)), [lo, mid, hi] = data[i].map(f.y), cx = f.x(i);
+    const active = i === selected;
+    if (active) path(g, `M${cx - 5} ${lo}h10M${cx} ${lo}V${hi}m-5 0h10`, INK.info, PEN.bold);
+    content(dot(g, cx, mid, active ? 4.5 : 2.5, active ? INK.info : INK.mark, PEN.bold));
+    const x0 = Math.max(0, cx - step / 2);
+    hit(g, x0, f.top, Math.min(w, cx + step / 2) - x0, f.bottom - f.top);
+  }
+  // The selected value is lettered beside its range, clear of the band.
+  const [lo, , hi] = data[selected].map(f.y), cx = f.x(selected);
+  const edges = [0, 1, 2].flatMap(j => runs(trace(j)));
+  flag(chart, quantity(data[selected][1], unit || yUnit), [...beside(cx, hi, f, size), ...beside(cx, lo, f, size)],
+    {frame: [f.left, f.top - 6, f.right, f.bottom], size, fill: INK.info, data: edges});
+}
+
+// Places beside a point for its reading: away from the middle first, above
+// before below.
+function beside(cx, cy, f, size) {
+  const away = cx > (f.left + f.right) / 2 ? "end" : "start", near = away === "end" ? "start" : "end";
+  return [[away, -1.2], [away, 1.2], [near, -1.2], [near, 1.2], [away, -2.4], [away, 2.4], [near, -2.4], [near, 2.4]]
+    .map(([anchor, dy]) => ({anchor, x: cx + (anchor === "end" ? -9 : 9), y: cy + dy * size}));
+}
+
+// Ordered bins on a numeric axis. Unequal bins are drawn as density.
+function histogram(k) {
+  const {chart, element, selected, size} = k;
+  const {items, x_label, y_label, unit} = element;
+  const data = items.map(d => d.values);
+  const width = data[0][1] - data[0][0];
+  const unequal = data.some(v => Math.abs(v[1] - v[0] - width) > Math.abs(width) * 1e-8);
+  const heights = data.map(([a, b, count]) => unequal ? count / (b - a) : count);
+  if (!heights.every(Number.isFinite)) {
+    k.height(size * 3);
+    text(chart, "Bin density is out of range.", 1, size * 1.5, {size, fill: INK.muted});
+    return;
+  }
+  const [yName] = parts(y_label), [xName, xUnit] = parts(x_label);
+  // Ticks stand on the bin edges, so each bin reads off the axis.
+  const edges = [...new Set(data.flatMap(v => v.slice(0, 2)))].sort((a, b) => a - b);
+  const f = layout(k, {xs: [edges[0], edges.at(-1)], ys: [0, Math.max(...heights) || 1], edges});
+  axes(k, f, {yTitle: unequal ? "Count per " + (unit || xUnit || "unit") : yName || "Count", xTitle: title(xName, unit || xUnit)});
+  const bins = data.map(([a, b], i) => ({i, x0: f.x(a), x1: f.x(b), h: f.y(heights[i]), s: number(data[i][2])}));
+  for (const {i, x0, x1, h} of later(data.keys(), selected).map(i => bins[i])) {
+    const g = item(k, i, items[i].label + " · " + reading(element, i)), active = i === selected;
+    content(path(g, `M${x0} ${f.bottom}V${h}H${x1}V${f.bottom}Z`, active ? INK.info : INK.mark, active ? PEN.heavy : PEN.mark));
+    hit(g, x0, f.top, x1 - x0, f.bottom - f.top);
+  }
+  // Every count stands over its bin when all of them fit; otherwise only the
+  // selected one does, and the readout carries the rest.
+  const all = bins.every(b => measure(b.s, size) + 4 < b.x1 - b.x0);
+  for (const b of bins) {
+    if (all || b.i === selected) text(chart, b.s, (b.x0 + b.x1) / 2, b.h - size * .9, {anchor: "middle", size,
+      fill: b.i === selected ? INK.info : INK.text});
+  }
+}
+
+// Points with their names. A name that finds no room gets a number at its
+// point and a line in the key under the chart, so none is dropped.
+function points(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {form, items, x_label, y_label, unit} = element;
+  const data = items.map(d => d.values), n = items.length;
+  const pareto = form === "pareto", calibration = form === "calibration";
+  const efficient = i => !data.some(([a, b]) => a <= data[i][0] && b >= data[i][1] && (a < data[i][0] || b > data[i][1]));
+  const [xName, xUnit] = parts(x_label), [yName, yUnit] = parts(y_label);
+  const fmt = calibration ? v => percent(v, 3) : number;
+  const xs = calibration ? [0, 1] : extent(data.map(v => v[0])), ys = calibration ? [0, 1] : extent(data.map(v => v[1]));
+  const describe = p => "(" + fmt(data[p.i][0]) + ", " + fmt(data[p.i][1]) + ")";
+  const spots = f => data.map(([a, b], i) => ({i, x: f.x(a), y: f.y(b), r: i === selected ? 8 : 4.5, label: items[i].label}));
+  const options = f => ({frame: [f.left + 2, f.top - size, f.right, f.bottom - 2], size,
+    fill: p => p.i === selected ? INK.info : INK.text, obstacles: pareto ? frontierBoxes(f) : calibration ? stems(f) : []});
+  const reserve = rows => rows ? rows * size * 1.35 + size * .5 : 0;
+  // Lay out, place the names, and give the key the rows it needs.
+  let rows = 0, f, keyed;
+  for (let pass = 0; pass < 4; pass++) {
+    f = layout(k, {xs, ys, xFormat: calibration ? fmt : undefined, yFormat: calibration ? fmt : undefined, extra: reserve(rows)});
+    keyed = place(null, rank(spots(f)), options(f));
+    const need = key(null, keyed, 1, 0, w - 2, size, describe);
+    if (need <= rows) break;
+    rows = need;
+  }
+  axes(k, f, {xTitle: calibration ? "Predicted" : title(xName, xUnit),
+    yTitle: calibration ? "Observed" : title(yName, unit || yUnit)});
+  if (pareto) content(path(chart, frontier(f), INK.mark, PEN.bold));
+  if (calibration) {
+    path(chart, `M${f.x(0)} ${f.y(0)}L${f.x(1)} ${f.y(1)}`, INK.muted, PEN.guide);
+    for (const [a, b] of data) content(path(chart, `M${f.x(a)} ${f.y(a)}V${f.y(b)}`, INK.muted, PEN.guide));
+  }
+  for (const i of later(data.keys(), selected)) {
+    const cx = f.x(data[i][0]), cy = f.y(data[i][1]), active = i === selected, beaten = pareto && !efficient(i);
+    const g = item(k, i, items[i].label + " · " + reading(element, i));
+    if (active) dot(g, cx, cy, 8, INK.info, PEN.mark);
+    content(dot(g, cx, cy, beaten ? 2.5 : 4, active ? INK.info : beaten ? INK.muted : INK.mark, PEN.bold));
+    svg("circle", {class: "mf-hit", cx, cy, r: 11, fill: "transparent", stroke: "none"}, g);
+  }
+  place(chart, rank(spots(f)), options(f));
+  const used = key(chart, keyed, 1, f.bottom + size * 4.1, w - 2, size, describe);
+  if (used > rows) k.height(f.height + reserve(used) - reserve(rows));
+
+  // The selected point first, then the frontier, then the points farthest out.
+  function rank(list) {
+    const cx = list.reduce((s, p) => s + p.x, 0) / n, cy = list.reduce((s, p) => s + p.y, 0) / n;
+    const weight = p => (p.i === selected ? 1e9 : 0) + (pareto && efficient(p.i) ? 1e6 : 0) + Math.hypot(p.x - cx, p.y - cy);
+    return [...list].sort((a, b) => weight(b) - weight(a));
+  }
+  function steps(f) {
+    return data.map((_, i) => i).filter(efficient).sort((a, b) => data[a][0] - data[b][0])
+      .map(i => [f.x(data[i][0]), f.y(data[i][1])]);
+  }
+  function frontier(f) {
+    return steps(f).map(([x, y], j) => (j ? "H" + round(x) + "V" + round(y) : "M" + round(x) + " " + round(y))).join("");
+  }
+  // Each calibration stem runs from the diagonal to the observed rate.
+  function stems(f) {
+    return data.map(([a, b]) => ({x0: f.x(a) - 1, x1: f.x(a) + 1, y0: Math.min(f.y(a), f.y(b)), y1: Math.max(f.y(a), f.y(b))}));
+  }
+  // The frontier is a staircase. Each tread and riser is a thin box names must clear.
+  function frontierBoxes(f) {
+    const s = steps(f), boxes = [];
+    for (let j = 1; j < s.length; j++) {
+      const [x0, y0] = s[j - 1], [x1, y1] = s[j];
+      boxes.push({x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: y0 - 1, y1: y0 + 1});
+      boxes.push({x0: x1 - 1, x1: x1 + 1, y0: Math.min(y0, y1), y1: Math.max(y0, y1)});
+    }
+    return boxes;
+  }
+}
+
+const RANKED = new Set(["bars", "interval", "box", "waterfall"]);
+const POINTS = new Set(["scatter", "pareto", "calibration"]);
+
+export function renderData(ctx) {
+  const k = {...ctx, size: letterSize(ctx.width), progress: ctx.progress ?? 100};
+  const {form} = ctx.element;
+  if (RANKED.has(form)) return ranked(k);
+  if (POINTS.has(form)) return points(k);
+  return {slope, heatmap, line, band, histogram}[form](k);
 }

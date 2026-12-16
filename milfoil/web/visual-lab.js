@@ -1,4 +1,5 @@
-import {svg, number} from "./plot.js";
+import {svg} from "./plot.js";
+import {number} from "./visual-kit.js";
 
 // Each plate is a pure view of the current controls. No simulation clock, random
 // state or executable expressions arrive from the agent. A plate's plotted
