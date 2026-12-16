@@ -329,6 +329,7 @@ const certainties = {
   illustrative: ["Illustration", "Shapes or values chosen to explain an idea. Not measured or computed."],
   conceptual: ["Concept", "Relationships only. Nothing here is measured or computed."]
 };
+export const certaintyWord = basis => certainties[basis]?.[0];
 export function certainty(element, catalog = {}) {
   if (element.kind === "plot") return element.error ? null : "computed";
   if (element.kind === "visual") return catalog[element.form]?.group === "model" ? "illustrative" : element.basis;

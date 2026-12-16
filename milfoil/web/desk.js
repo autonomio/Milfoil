@@ -8,6 +8,7 @@ import {notebook, history} from "./notebook.js";
 import {rerun} from "./rerun.js";
 import {futures} from "./futures.js";
 import {stage} from "./explore.js";
+import {board} from "./board.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -16,6 +17,7 @@ const icons = {
   canvas:"M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M7 12l5-5 5 5-5 5z",
   path:"M7 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9",
   journal:"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  board:"M2 8h2M8 8h4M16 8h6M8 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 10v2a5 5 0 0 0 5 5h3M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17h4",
   plus:"M12 4v16M4 12h16", close:"M6 6l12 12M6 18 18 6", check:"M4 12l5 5L20 6",
   up:"M12 20V4m-7 7 7-7 7 7", arrow:"M4 12h16m-7-7 7 7-7 7",
   sun:"M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.2 2.2m11.6 11.6L20 20M4 20l2.2-2.2M17.8 6.2 20 4",
@@ -88,7 +90,7 @@ const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
 const draftKey=book=>book.turns.length ? book.id : "untitled";
-let state, catalog, design, choice=null, writing=false, reading=false;
+let state, catalog, design, choice=null, writing=false, reading=false, boardView=null, arrival=null;
 
 function notice(message) {
   $("notice").textContent=message;
@@ -180,7 +182,7 @@ async function read() {
 const queued=[];
 async function send(action, data={}, {wait=false}={}) {
   if (writing && wait) return new Promise(done => queued.push(() => send(action,data,{wait}).then(done)));
-  if (writing || !state || (action==="turn" || action==="retry") && !canAnswer()) return;
+  if (writing || !state || (action==="turn" || action==="retry" || action==="fork" && data.choice!=null) && !canAnswer()) return;
   writing=true;
   notice("");
   try {
@@ -216,6 +218,7 @@ $("path").onclick=()=>{
   view({page:"path",focus:state.layout.focus??forkStart(origin,turns.length)});
 };
 $("journal").onclick=()=>view({page:"journal"});
+$("board").onclick=()=>view({page:"board"});
 $("new").onclick=()=>send("new");
 $("theme").onclick=toggleTheme;
 $("status").onclick=()=>view({status:!state.layout.status});
@@ -980,6 +983,38 @@ function thread(parent) {
   });
 }
 
+// The board shows every saved inquiry. Its turns open, fork or go on from here.
+const boardKey=s=>JSON.stringify([s.library,s.thread.id,s.thread.phase,s.thread.turns.length,s.thread.kept?.length??0]);
+async function boardGet(path) {
+  const res=await request(api+path);
+  const body=await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+function boardPage(parent) {
+  boardView=board(parent,{
+    load:()=>boardGet("/board"),
+    loadTurn:(thread,turn,asked)=>boardGet("/board/turn?"+new URLSearchParams(
+      {thread,turn,...(asked.case!=null && {case:asked.case}),...(asked.index!=null && {index:asked.index})})),
+    catalog,add,button,icon,
+    act:{
+      busy:pending,
+      current:()=>state.thread.id,
+      async open(thread,turn,last,control) {
+        arrival=control?{thread,control}:null;
+        const layout={page:"current",focus:last?null:turn};
+        await (thread===state.thread.id?view(layout):send("open",{thread,layout}));
+        arrival=null;
+      },
+      fork:(thread,turn,choice)=>send("fork",{thread,choice,layout:{focus:turn,inspect:{}}}),
+      async carry(thread,choice) {
+        if (!canAnswer()) return;
+        if (thread!==state.thread.id) await send("open",{thread});
+        if (thread===state.thread.id) send("turn",{choice});
+      }
+    }
+  });
+}
 function journal(parent) {
   const {title,turns,id}=state.thread;
   const entries=[];
@@ -1058,7 +1093,8 @@ function render(next) {
   const fresh=changed || old.thread.turns.length!==turns.length;
   const pageChanged=fresh || old.layout.page!==l.page || old.layout.focus!==l.focus;
   const empty=!turns.length, latest=l.focus===null;
-  const current=empty||l.page==="current", path=!empty&&l.page==="path";
+  const onBoard=l.page==="board" && next.library.length>0;
+  const current=!onBoard && (empty||l.page==="current"), path=!empty&&l.page==="path";
   const index=l.focus??turns.length-1, turn=turns[index];
   const pendingTurn=!turn?.answer && !empty;
   const editable=phase==="ready"||phase==="empty";
@@ -1078,6 +1114,8 @@ function render(next) {
     $(tab).ariaPressed=!empty&&l.page===tab;
     $(tab).disabled=empty;
   }
+  $("board").ariaPressed=onBoard;
+  $("board").disabled=!next.library.length;
   $("new").disabled=pending();
   $("library").ariaExpanded=l.left;
   $("setup").ariaExpanded=l.right;
@@ -1133,7 +1171,10 @@ function render(next) {
   }
   // A running notebook updates in place, so its scroll position and open details survive.
   const keep=forming && formed && formedKey===key && !pageChanged;
-  const redraw=!keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+  // The board stays where the reader left it and redraws its lanes only when the library changes.
+  const stay=onBoard && boardView && old.layout.page==="board";
+  if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
+  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
     || turn?.checks.length!==old.thread.turns[index]?.checks.length);
   if (keep) {
@@ -1149,25 +1190,38 @@ function render(next) {
     const anchor=!reset && reader ? reader.position() : null;
     reader?.dispose();
     reader=null;
+    boardView?.dispose();
+    boardView=null;
     formed=null;
     formedKey="";
     $("story-tools").replaceChildren();
     $("story-tools").hidden=true;
     surface.classList.toggle("reading",current && !starting);
+    surface.classList.toggle("boarding",onBoard);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
     disposeFigures();
     page.replaceChildren();
-    page.className=forming?"notebook":current?"answer":path?"timeline":"journal";
+    page.className=forming?"notebook":current?"answer":path?"timeline":onBoard?"board-page":"journal";
     if (path) thread(page);
+    else if (onBoard) boardPage(page);
     else if (!current) journal(page);
     if (reset) surface.scrollTop=0;
     if (forming) formedPage(page,turn,index);
     else if (!starting && current) canvas(page,turn,index,anchor);
     else if (!reset) surface.scrollTop=top;
-    if (!current && pageChanged && !latest) {
+    if (!current && !onBoard && pageChanged && !latest) {
       const entry=path?page.querySelector(".rail").children[index]:page.querySelector('[data-turn="'+index+'"]');
       entry?.scrollIntoView({block:"start"});
+    }
+    // Arriving from the board at a rerun or at the futures puts the reader on its first control.
+    if (arrival && current && arrival.thread===book.id) {
+      const target=page.querySelector(arrival.control==="futures"?'[data-figure-control="future-next"]':'[data-figure-control^="given-"]');
+      arrival=null;
+      if (target) requestAnimationFrame(()=>{
+        target.scrollIntoView({block:"center"});
+        target.focus({preventScroll:true});
+      });
     }
     if (control && selected!==undefined) {
       const restore=()=>page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});

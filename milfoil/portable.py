@@ -67,6 +67,9 @@ def pack(thread, layout):
     if not thread["turns"]:
         raise ValueError("Ask a question before downloading an inquiry")
     view = {key: layout[key] for key in ("page", "focus", "inspect")}
+    # The board shows the whole library, not this inquiry, so a file opens on the canvas instead.
+    if view["page"] == "board":
+        view["page"] = "current"
     inspected = view["inspect"]
     if "started" in inspected:
         elapsed = max(0, time() - inspected["started"])

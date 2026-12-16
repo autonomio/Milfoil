@@ -10,6 +10,8 @@ import sqlite3
 from threading import Lock
 from time import perf_counter, time
 from typing import Literal
+from urllib.parse import parse_qs
+from weakref import WeakKeyDictionary
 
 from pydantic import Field
 
@@ -31,6 +33,7 @@ SYNC = INQUIRY + "/sync"
 SHARES = API + "/shares"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 RERUN = INQUIRY + "/rerun"
+BOARD = INQUIRY + "/board"
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
@@ -38,6 +41,7 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "notebook.js": "text/javascript", "notebook.css": "text/css",
           "rerun.js": "text/javascript", "rerun.css": "text/css", "explore.js": "text/javascript",
           "futures.js": "text/javascript", "futures.css": "text/css",
+          "board.js": "text/javascript", "board.css": "text/css",
           "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
           "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
@@ -388,6 +392,101 @@ def _sections(turn, review, has_files):
         yield dict(kind="review", title="Your input")
 
 
+# A thumbnail keeps the shape of a curve, so a few dozen points and cases are enough.
+_THUMB_POINTS, _THUMB_CASES = 40, 8
+
+
+def _lead(answer):
+    return next((i for i, e in enumerate((answer or {}).get("elements", [])) if e["kind"] != "text"), None)
+
+
+def _thumb(turn, prefer):
+    """What a board card draws for a turn: the curves of its lead plot, the links of a map, or the kind of figure."""
+    i = _lead(turn["answer"])
+    if i is None:
+        return None
+    element = turn["answer"]["elements"][i]
+    found = {k: element[k] for k in ("kind", "form", "basis") if k in element}
+    if element["kind"] == "map":
+        return found | dict(nodes=[[j for j in n["related"] if j < 24] for n in element["nodes"][:24]])
+    if element["kind"] != "plot":
+        return found
+    check = turn["checks"][element["check"]]
+    receipt = check["response"]["result"]
+    rows, cases, y = receipt["result"]["rows"], list(receipt["result"]["surfaces"]), element["display"]
+    if not rows or y not in receipt["plan"]["displays"]:
+        return found | dict(error=True)
+    controls = list(receipt["plan"]["manifest"]["controls"])
+    x = controls[0] if len(controls) == 1 else None
+    step = -(-len(rows) // _THUMB_POINTS)
+    picked = [*range(0, len(rows), step), *([len(rows) - 1] if (len(rows) - 1) % step else [])]
+    # Many futures read as a fan: the lead case and an even spread of the rest keep its edges.
+    shown = cases
+    if len(cases) > _THUMB_CASES:
+        rest = sorted(cases[1:], key=lambda k: rows[-1]["predictions"][k][y])
+        shown = [cases[0], *dict.fromkeys(rest[round(j * (len(rest) - 1) / (_THUMB_CASES - 2))]
+                                          for j in range(_THUMB_CASES - 1))]
+    series = [[[float(f"{rows[n]['controls'][x] if x else n:.5g}"), float(f"{rows[n]['predictions'][k][y]:.5g}")]
+               for n in picked] for k in shown]
+    return found | dict(series=series, cases=len(cases),
+                        givens=bool(reruns.givens(check["request"], receipt, prefer)))
+
+
+def _summary(book, updated):
+    """One inquiry as the board draws it. Turns never change once answered, so this is kept until the next save."""
+    kept, prefer = [k["turn"] for k in book.get("kept", [])], _prefer(book)
+    return dict(id=book["id"], title=book["title"], origin=book.get("origin"), phase=book["phase"], updated=updated,
+                turns=[dict(at=t["at"], input=t["input"], selected=t["selected"], kept=kept.count(n),
+                            answer=t["answer"] and {k: t["answer"].get(k) for k in ("title", "insight", "question", "choices")},
+                            lead=_thumb(t, prefer) if t["answer"] else None)
+                       for n, t in enumerate(book["turns"])])
+
+
+_BOARDS, _BOARD_LOCK = WeakKeyDictionary(), Lock()
+
+
+def board_view(desk):
+    """Every saved inquiry, newest first, with its turns, their choices and a thumbnail of each lead figure."""
+    with _BOARD_LOCK:
+        cache = _BOARDS.setdefault(desk, {})
+        inquiries = []
+        for key, updated, book in desk.saved(cache):
+            if book is not None:
+                cache[key, updated] = _summary(book, updated)
+            inquiries.append(cache[key, updated])
+        for stale in cache.keys() - {(i["id"], i["updated"]) for i in inquiries}:
+            del cache[stale]
+    # The open inquiry's phase is live; a saved one may still say it is thinking after its process stopped.
+    return dict(inquiries=inquiries, open=desk.book["id"], phase=desk.book["phase"])
+
+
+def board_turn(desk, query):
+    """The lead figure of one saved turn, drawn as the canvas draws it, for the board's side panel."""
+    asked = {k: v[0] for k, v in parse_qs(query).items()}
+    if not asked.get("turn", "").isdigit():
+        raise ValueError("Unknown turn")
+    book, n = desk.saved_book(asked.get("thread", "")), int(asked["turn"])
+    if book is None or n >= len(book["turns"]) or not book["turns"][n]["answer"]:
+        raise ValueError("Unknown turn")
+    turn = book["turns"][n]
+    i = _lead(turn["answer"])
+    if i is None:
+        return dict(element=None)
+    element = turn["answer"]["elements"][i]
+    found = dict(element=element, index=i, replayed=bool(turn.get("replayed")))
+    if element["kind"] == "plot":
+        receipt = turn["checks"][element["check"]]["response"]["result"]
+        case = asked.get("case", next(iter(receipt["result"]["surfaces"])))
+        index = int(asked["index"]) if asked.get("index", "").isdigit() else 0
+        try:
+            figure = _figure(receipt, View(case=case, display=element["display"], index=index), Scene(),
+                             _prefer(book), present=True)
+            found |= dict(drawing=dict(case=case, index=index, figure=figure), receipt=receipt)
+        except ValueError as error:
+            found |= dict(drawing=dict(error=str(error)[:800]))
+    return found
+
+
 def inquiry_view(state):
     """Derive the sections, plots and older files without modifying saved turns."""
     turns, layout = state["thread"]["turns"], state["layout"]
@@ -477,6 +576,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == INQUIRY + "/repository":
             return self.send(self.workspace.inquiry.repository())
         path, _, query = self.path.partition("?")
+        if path == BOARD:
+            return self.send(board_view(self.workspace.inquiry))
+        if path == BOARD + "/turn":
+            try:
+                return self.send(board_turn(self.workspace.inquiry, query))
+            except ValueError as error:
+                return self.send({"error": str(error)[:800]}, 400)
         if path == INQUIRY + "/file":
             from .portable import pack
 
