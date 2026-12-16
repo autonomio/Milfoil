@@ -2249,13 +2249,10 @@ def _auction_terms(treatment, game, later):
     return buyers, sellers
 
 
-@collects("auctions", source="https://github.com/ikicab/Trading-in-a-Black-Box",
-          locator="Data.csv and Data overview.pdf. Each round with a trade, mean paid by buyers. Match reciprocal records once "
-                  "and include seller-only records at a shared price. Schedules change after round 5 in three treatments. "
-                  "FullLargeCE games 9–13 have different schedules from games 1–8.",
-          licence="MIT", columns=["session", "values", "costs", "prices"])
-def auctions():
-    d = frame("https://raw.githubusercontent.com/ikicab/Trading-in-a-Black-Box/master/Data.csv")
+_AUCTION_DATA = "https://raw.githubusercontent.com/ikicab/Trading-in-a-Black-Box/master/Data.csv"
+
+
+def _auction_trades(d):
     d["part"] = d.treatment.isin(["FullSShift", "FullFromBtoS", "FullFromStoB"]) & (d["round"] > 5)
     accepted = d[d.status == "Accepted"]
     keys = ["treatment", "game", "part", "round", "id", "match_id", "match_time"]
@@ -2272,9 +2269,43 @@ def auctions():
     if (paired & ~spread & (trades.price_paid != trades.price_received)).any():
         raise ValueError("Different prices for a shared-price trade")
     trades["price"] = trades.price_paid.fillna(trades.price_received)
+    return trades
+
+
+@collects("auctions", source="https://github.com/ikicab/Trading-in-a-Black-Box",
+          locator="Data.csv and Data overview.pdf. Each round with a trade, mean paid by buyers. Match reciprocal records once "
+                  "and include seller-only records at a shared price. Schedules change after round 5 in three treatments. "
+                  "FullLargeCE games 9–13 have different schedules from games 1–8.",
+          licence="MIT", columns=["session", "values", "costs", "prices"])
+def auctions():
+    trades = _auction_trades(frame(_AUCTION_DATA))
     for (treatment, game, part), t in trades.groupby(["treatment", "game", "part"]):
         values, costs = _auction_terms(treatment, game, part)
         yield f"{treatment}-game{game}", values, costs, list(t.groupby("round").price.mean())
+
+
+@collects("auction_orders", source="https://github.com/ikicab/Trading-in-a-Black-Box",
+          locator="Data.csv, second half of rounds with trades in each session. In file order, seconds, trader numbered "
+                  "anew each round (positive buyer, negative seller) and manual limit or null for a market order. "
+                  "Collapse consecutive identical entries. Total paid and trade count are for scoring only.",
+          licence="MIT, Barbara Ikica (2020), see Trading-MIT.txt",
+          columns=["session", "round", "rule", "orders", "paid", "trades"])
+def auction_orders():
+    data = frame(_AUCTION_DATA)
+    rounds = data.groupby(["treatment", "game", "round"])
+    for (treatment, game), trades in _auction_trades(data).groupby(["treatment", "game"]):
+        rule = "bid" if treatment.endswith("MMK") else "random" if treatment.endswith("Random") else "first"
+        totals = trades.groupby("round").price.agg(["sum", "count"])
+        for number, (paid, count) in totals.iloc[len(totals) // 2:].iterrows():
+            quotes = rounds.get_group((treatment, game, number))
+            people, orders = {}, []
+            for entry in quotes[["time", "id", "side", "type", "bid"]].itertuples(index=False):
+                trader = people.setdefault(entry.id, len(people) + 1)
+                order = [entry.time, trader if entry.side == "Buyer" else -trader,
+                         entry.bid if entry.type == "Manual" else None]
+                if not orders or orders[-1] != order:
+                    orders.append(order)
+            yield f"{treatment}-game{game}", number, rule, orders, paid, count
 
 
 @collects("classes", source="https://osf.io/9mfws/",
