@@ -177,8 +177,35 @@ def blanke(path):
         for r in x[good].itertuples()
     ]
     fit = analyze_behavior("R04", dict(ratings=rows, ordinal=False))["estimates"]["lagged"]
+
+    # Original OSF coding, six prompts per study day. Reverse the judgment item
+    # once here. The harmonized P06 input already has this direction.
+    def level(v):
+        return None if np.isnan(v) else int(v)
+
+    prompts = [
+        dict(
+            id=str(r.ID_anonym),
+            day=(int(r.a_ftl) - 1) // 6 + 1,
+            beep=int(r.a_ftl),
+            time=r.A_time.hour + r.A_time.minute / 60 + r.A_time.second / 3600 if r.A_miss == 2 else 0.0,
+            miss_status=int(r.A_miss != 2),
+            attention_present=level(r.M_Att1),
+            nonjudgmental_feelings=level(6 - r.M_noju1),
+            ruminate_feelings=level(r.M_rum1),
+        )
+        for r in x.itertuples()
+    ]
+    ordinal = analyze_behavior("P06", dict(rows=prompts, cutoff_day=7))["estimates"]
+    errors = [ordinal[k]["heldout"]["mse"] for k in ("lag", "forward", "reverse")]
+    # Independent R cumulative logits with ridge 0.05, BFGS and free cutpoints.
+    np.testing.assert_allclose(errors, [1.6941827, 1.69681526, 1.57750959], atol=1.0e-4, rtol=0)
     return dict(
         held_out=verify(fit["full"]["holdout"]["n"], 845),
+        ordinal_pairs=verify(
+            [ordinal["forward"]["n"], ordinal["forward"]["heldout"]["n"], ordinal["skipped"]], [1742, 845, 563]
+        ),
+        ordinal_mse=errors,
         mse=verify([fit[k]["holdout"]["mse"] for k in ("prior", "full")], [1.6711407980123085, 1.636107138959337]),
     )
 
