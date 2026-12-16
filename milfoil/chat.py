@@ -7,12 +7,13 @@ import os
 import sqlite3
 import sys
 
+from .claim_store import read_saved
 from .inquiry import Inquiry, codex_turn
 from .manifest import digest
 from .resolvent import contribution
 from .sync import chat_database, publish_chat
 from .workbench import Conflict
-from .world import claim_reader, continuation, research_state
+from .world import continuation, research_state
 
 
 def main(argv=None):
@@ -38,13 +39,13 @@ def main(argv=None):
     database = chat_database()
     try:
         database.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if read:
+            page = read_saved(database, thread, read, getattr(args, read), offset=args.offset,
+                              include_retired=args.include_retired)
+            print(json.dumps(page, ensure_ascii=False))
+            return
         desk = Inquiry(database, responder=codex_turn, thread_id=thread)
         with closing(desk.db):
-            if read:
-                page = claim_reader(desk.book).read(read, getattr(args, read), offset=args.offset,
-                                                    include_retired=args.include_retired)
-                print(json.dumps(page, ensure_ascii=False))
-                return
             if args.state or args.contribution:
                 result = continuation(desk.book)
                 if args.contribution:
