@@ -6,18 +6,20 @@ from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from milfoil import chat
+from milfoil.artifacts import build_folder
 from milfoil.inquiry import Inquiry, Reply, context_for
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.resolvent import contribution, record_for, validate
 from milfoil.world import continuation, size, WORLD_BYTES
 from test_inquiry import answer, send
-from test_research_turn import batch
+from test_research_turn import batch, prepare
 
 
 def tank(rate):
@@ -128,6 +130,60 @@ class ThreadWorldTests(unittest.TestCase):
             state = continuation(desk.book)["research_state"]
             self.assertEqual([state[k] for k in ("claims", "evidence", "sources")], [[], [], []])
 
+    def test_canary_protocol_definitions(self):
+        # Canary ea94705, src/canary/resolvent_envelope_1_5.json, canonical $defs.
+        schema = json.loads((Path(chat.__file__).parent / "data/resolvent-1.5.json").read_bytes())
+        self.assertEqual(schema["properties"]["claims"]["items"]["properties"]["envelope"],
+                         {"$ref": "#/$defs/envelope"})
+        found, pending = {}, ["envelope", "study"]
+        while pending:
+            name = pending.pop()
+            if name not in found:
+                found[name] = schema["$defs"][name]
+                pending.extend(re.findall(r"#/\$defs/(\w+)", json.dumps(found[name])))
+        self.assertEqual(digest(found), "sha256:dbe565d5d53bc0d69d754f558ab2fa6fec84f14366f674ea82745f1c3b86ea7e")
+
+    def test_canary_calculated_envelope_matches_state_archive_and_contribution(self):
+        desk = self.desk
+        send(desk, "turn", text="Measure", design=DESIGN)
+        send(desk, "respond", reply=tank(3.0))
+        finish(desk)
+        state = continuation(desk.book)["research_state"]
+        claim, = state["claims"]
+        # Built from this receipt by canary.claim_envelopes.build at ea94705.
+        expected = json.loads((Path(__file__).parent / "fixtures/canary-envelope-1.5.json").read_bytes())
+        # The receipt IDs may vary across execution backends.
+        expected["provenance"].update(evidence_ids=[state["evidence"][0]["id"]],
+                                      source_ids=[state["sources"][0]["id"]])
+        self.assertEqual(claim["envelope"], expected)
+        self.assertTrue(claim["statement"].endswith("volume = 16 L"))
+        self.assertEqual(contribution(desk.book, state)["claims"], [claim])
+        doc = pack(desk.book, desk.layout)
+        archive = json.loads(build_folder(doc)["research-state.json"])
+        self.assertEqual(archive["research_state"]["claims"], [claim])
+        older = json.loads(build_folder(doc | {"milfoil_version": "0.1.0.dev25+local"})["research-state.json"])
+        self.assertTrue(older["research_state"]["claims"][0]["statement"].endswith("volume = 16.0 L"))
+
+    def test_calculated_numbers_have_whole_spans_or_an_explicit_unknown(self):
+        desk = self.desk
+        send(desk, "turn", text="Measure", design=DESIGN)
+        send(desk, "respond", reply=tank(3.0))
+        check = deepcopy(desk.book["turns"][0]["checks"][0])
+        prediction = check["response"]["result"]["result"]["rows"][0]["predictions"]["baseline"]
+        for value, decimal in [(-0.0, "0"), (-1.25, "-1.25"), (1e-5, "0.00001")]:
+            prediction["volume"] = value
+            record = record_for(check, True)
+            validate(record)
+            number = record["claim"]["envelope"]["assertion"]["value"]["number"]
+            self.assertEqual(number["decimal"], decimal)
+            record["claim"]["statement"] = record["claim"]["statement"].replace(decimal + " L", decimal + "e2 L")
+            with self.assertRaisesRegex(ValueError, "statement"):
+                validate(record)
+        prediction["volume"] = 1e-45
+        record = record_for(check, True)
+        validate(record)
+        self.assertEqual(record["claim"]["envelope"]["assertion"]["value"]["number"]["state"], "unknown")
+
     def test_upstream_schema_and_receipt_links(self):
         schema = Path(chat.__file__).parent / "data/resolvent-1.5.json"
         self.assertEqual(sha256(schema.read_bytes()).hexdigest(),
@@ -156,6 +212,26 @@ class ThreadWorldTests(unittest.TestCase):
         turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
         with self.assertRaisesRegex(ValueError, "active claim"):
             unpack(forged)
+
+    def test_chat_outputs_only_fresh_claims_in_the_same_envelope(self):
+        self.enterContext(patch("pathlib.Path.home", return_value=self.home))
+        turns = [prepare(DESIGN), tank(3.0), answer(discussion=False), answer()]
+        self.enterContext(patch("milfoil.chat.codex_turn", side_effect=[Reply.model_validate(t) for t in turns]))
+
+        def call(*args):
+            with patch("sys.stdin", StringIO("Question")), redirect_stdout(StringIO()) as out:
+                chat.main(["--thread", "test", *args])
+            return json.loads(out.getvalue())
+
+        first = call()
+        self.assertEqual(len(first["claims"]), 1)
+        self.assertIn("envelope", first["claims"][0])
+        self.assertEqual(call()["claims"], [])
+        state = call("--state")["research_state"]
+        contribution = call("--contribution")
+        for key in ("claims", "evidence", "sources"):
+            self.assertEqual(first[key], state[key])
+            self.assertEqual(first[key], contribution[key])
 
     def test_cli_reopens_only_the_bound_chat_and_never_reads_the_last_other_thread(self):
         self.enterContext(patch("pathlib.Path.home", return_value=self.home))
