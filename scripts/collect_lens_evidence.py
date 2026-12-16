@@ -942,6 +942,77 @@ def rain():
                 yield station, spells, later_spells, level, days_above, windows
 
 
+def rain_locations(base, original):
+    """Keep the original stations, then space additional reference stations at least 500 km apart before checking completeness."""
+    location = {}
+    for line in get(base + "ghcnd-stations.txt").decode("latin1").splitlines():
+        if line[72:75] == "GSN":
+            a, b = np.radians([float(line[12:20]), float(line[21:30])])
+            location[line[:11]] = np.array([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)])
+    candidates = []
+    for line in get(base + "ghcnd-inventory.txt", timeout=300).decode("latin1").splitlines():
+        if line[:11] in location and line[31:35] == "PRCP" and int(line[36:40]) <= 1985 and int(line[41:45]) >= 2015:
+            candidates.append((int(line[36:40]), -int(line[41:45]), line[:11]))
+    yield from original
+    kept = [location[k] for k in original]
+    for _, _, station in sorted(candidates):
+        if np.max(kept @ location[station]) <= np.cos(500 / 6371):
+            kept.append(location[station])
+            yield station
+
+
+@collects("rain_windows", source="https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily",
+          locator="GHCN-Daily PRCP, 1986–2000 and 2001–2015. Original rain stations plus GSN stations spaced 500 km apart. "
+                  "Earlier 99th percentile and 10, 20, 50 mm. By month of the next day, count complete records, quiet runs "
+                  "and those followed by an exceedance. Evaluate disjoint blocks and all starts with over 90% coverage.",
+          licence="U.S. government, public domain",
+          columns=["station", "level", "first_days", "monthly", "windows"])
+def rain_windows():
+    base = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/"
+    original = {row[0] for row in json.loads((FOLDER / "rain.json").read_text())["rows"] if row[-1]}
+    dates = pd.date_range("1986-01-01", "2015-12-31")
+    half = 15 * 365 + 4
+    days = dates.strftime("%Y%m%d")
+    months = dates[half:].month - 1
+
+    def read(station):
+        data = get(f"{base}by_station/{station}.csv.gz", timeout=300)
+        cells = (line.split(",") for line in gzip.decompress(data).decode("latin1").splitlines() if ",PRCP," in line)
+        amounts = {c[1]: int(c[3]) / 10 for c in cells if "1986" <= c[1][:4] <= "2015" and not c[5]}
+        return np.array([amounts.get(day, np.nan) for day in days])
+
+    def by_month(mask):
+        return np.bincount(months[mask], minlength=12)
+
+    stations = list(rain_locations(base, sorted(original)))
+    with ThreadPoolExecutor(4) as pool:
+        for key, mm in zip(stations, pool.map(read, stations)):
+            early, later = mm[:half], mm[half:]
+            known = np.isfinite(later)
+            if np.isfinite(mm).mean() < .85 or min(np.isfinite(early).mean(), known.mean()) < .7:
+                continue
+            top = np.nanquantile(early, .99)
+            if top <= 1:
+                continue
+            for label, level in (("p99", top), ("10 mm", 10), ("20 mm", 20), ("50 mm", 50)):
+                high = later > level
+                monthly = [by_month(known), by_month(high)]
+                valid, quiet = known.copy(), np.ones_like(known)
+                for lag in range(1, 8):
+                    valid &= np.roll(known, lag)
+                    valid[:lag] = False
+                    quiet &= ~np.roll(high, lag)
+                    if lag in (1, 7):
+                        monthly.extend([by_month(valid), by_month(valid & quiet), by_month(valid & quiet & high)])
+                windows = []
+                for n in (10, 30, 90):
+                    enough = np.lib.stride_tricks.sliding_window_view(known, n).mean(1) > .9
+                    crossed = np.lib.stride_tricks.sliding_window_view(high, n).any(1)
+                    windows.append([n, *(v for step in (n, 1) for v in
+                                         (enough[::step].sum(), (enough[::step] & crossed[::step]).sum()))])
+                yield key, label, [np.isfinite(early).sum(), (early > level).sum()], monthly, windows
+
+
 # Name | Rdatasets path | time | event | optional filter
 WAITS = """ashkenazi women, breast cancer|asaur/ashkenazi|age|brcancer
 gastric cancer, Xelox|asaur/gastricXelox|timeWeeks|delta

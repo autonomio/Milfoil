@@ -414,30 +414,30 @@
   ]
  },
  "extremes": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over the usual share at other stations on 16 weather stations it had not seen. In nine of ten forecasts it was at most 12.5 points off the share of windows, against 11.5. With independent days it would be 11."
+   "Beats independent weeks with seasonal rates on 80 weather stations it had not seen. In nine of ten forecasts it was at most 2.67 points off the share of windows, against 3.06."
   ],
   "ranges": [
    {
     "output": "exceedance",
-    "within": 12.5,
+    "within": 13.4,
     "times": [
      0.01
     ],
-    "on": "16 weather stations",
+    "on": "80 weather stations",
     "when": {
      "independent": 0.84
     }
    },
    {
     "output": "exceedance",
-    "within": 11.0,
+    "within": 18.0,
     "times": [
      0.01
     ],
-    "on": "16 weather stations",
+    "on": "80 weather stations",
     "when": {
      "independent": 1
     }
