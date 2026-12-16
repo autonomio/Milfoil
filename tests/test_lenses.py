@@ -25,6 +25,67 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_weekly_flow_respects_extrema_and_volume(self):
+        recover = model("conversion").recession_week
+        for total in (250, 420, 625):
+            week = recover(108, 100, total, 25, 22)
+            self.assertEqual((len(week), week[0], week[-1]), (7, 100, 25))
+            self.assertEqual((min(week), max(week)), (25, 100))
+            self.assertAlmostEqual(sum(week), total)
+        for bad in ((-1, 100, 420, 25, 22), (108, 100, 249, 25, 22), (108, 100, 626, 25, 22),
+                    (1, 1, 7, 1, 1), (2, 1, 2, 0, float("nan"))):
+            self.assertRaises(ValueError, recover, *bad)
+
+    def test_constant_daily_loss_fraction_and_time_reversal(self):
+        import numpy as np
+
+        flow = 2. ** np.arange(7, -2, -1, dtype=float)
+        lens = model("conversion")
+        for series in (flow, 129 - flow[::-1]):
+            features, (adjusted, plain, *_) = lens._profiles(*np.array([
+                series[0], series[1], series[2:-2].mean(), series[-2], series[-1]])[:, None, None])
+            expected = [lens.predict(64, 0, log(2), day)["a"] for day in range(1, 6)]
+            np.testing.assert_allclose(1 + 63 * plain[0], expected)
+            np.testing.assert_allclose(adjusted, plain)
+            np.testing.assert_allclose(features[:, 2:4], 0, atol=1e-8)
+
+    def test_weekly_flow_uses_only_the_reported_total_and_development_regions(self):
+        import numpy as np
+
+        lens = model("conversion")
+        daily = [11, 10, 9, 8, 6, 4, 3, 2, 1]
+        changed = daily[:2] + daily[2:-2][::-1] + daily[-2:]
+        names = [f"region {i}" for i in range(40)]
+        dev, held = (next(k for k in names if evidence.held_back(k) == side) for side in (False, True))
+
+        def row(region, recent, readings):
+            return dict(region=region, since_2000=recent, weeks=[(.0864 * np.array(readings)).tolist()] * 160)
+
+        bank = row(dev, True, daily)
+        other = row(held, True, changed)
+        _, inputs, curves, truth, *_ = lens._weeks([bank, other])
+        for observed in (inputs, *curves):
+            np.testing.assert_allclose(observed[0], observed[-1], atol=1e-8)
+        self.assertFalse(np.allclose(truth[0], truth[-1]))
+        with patch.object(lens, "table", return_value={"rows": [bank, other, row(dev, False, changed)]}):
+            estimate = lens.recession_week(*(.0864 * np.array([11, 10, 42, 2, 1])))
+        np.testing.assert_allclose(estimate, .0864 * np.array(daily[1:-1]))
+
+    def test_weekly_flow_rounds_to_the_gauge_only_when_observable(self):
+        import numpy as np
+
+        lens = model("conversion")
+        steps = np.array([10, 9, 30, 0, 0]) * .0864
+        tick = lens._gauge(*steps)
+        self.assertEqual(tick.item(), .0864)
+        steps[2] += .003
+        self.assertEqual(lens._gauge(*steps).item(), 0)
+        values = np.array([[.91, .61, .38, .32, .08]])
+        rounded = lens._round_week(values, tick, 10 * .0864)
+        np.testing.assert_allclose(rounded, [[.9, .6, .4, .3, .1]])
+        self.assertAlmostEqual(rounded.sum(), values.sum())
+        self.assertRaises(ValueError, list, lens._neighbors(np.zeros((1, 6)), np.zeros((159, 6))))
+
     def test_copy_retention_tracks_returns_and_the_class_of_each_copy(self):
         retain = model("inheritance").copy_retention
         flip = [[0, 2], [3, 0]]
