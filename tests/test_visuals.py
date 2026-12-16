@@ -1,5 +1,5 @@
 """Portable figures, agent selections and deterministic branch replay."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -14,7 +14,8 @@ from milfoil.inquiry import Inquiry, Reply, _Completion, _read, _stated, context
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
 from formalgen.phenomena.catalog import FAMILIES
-from milfoil.visuals import CATALOG, GUIDE, INTRO, LAB, TIMED, Visual, complete_visual
+from milfoil.visuals import (CATALOG, GUIDE, INTRO, LAB, OFFERED, RENAMED, RETIRED, SKETCHES, TIMED, Visual,
+                             complete_visual)
 
 
 ROWS = {
@@ -25,7 +26,7 @@ ROWS = {
     "histogram": [[0, 1, 4], [1, 2, 8], [2, 3, 6]], "pareto": [[1, 5], [3, 4], [5, 8]],
     "calibration": [[.1, .2], [.4, .45], [.9, .8]], "band": [[1, 2, 4], [2, 5, 7], [3, 4, 8]],
     "dots": [[73, 100]], "treemap": [[45], [34], [21]], "funnel": [[100], [72], [56]],
-    "allocation": [[34], [41], [25]], "tradeoff": [[25, 85], [54, 60], [80, 31]],
+    "budget": [[34], [41], [25]], "allocation": [[34], [41], [25]], "tradeoff": [[25, 85], [54, 60], [80, 31]],
     "scorecard": [[4, 6], [5, 5], [3, 8]], "regime": [[1, 2, 2], [2, 3, 4], [5, 5, 5]],
 }
 
@@ -51,7 +52,7 @@ def answer(desk, elements):
 
 class VisualTests(unittest.TestCase):
     def test_all_forms_survive_selection_portability_and_fork(self):
-        self.assertEqual(len(CATALOG), 34)
+        self.assertEqual((len(CATALOG), len(OFFERED)), (36, 27))
         for form, info in CATALOG.items():
             desk = Inquiry()
             with self.subTest(form=form), closing(desk.db):
@@ -61,7 +62,9 @@ class VisualTests(unittest.TestCase):
                 note = dict(principle="Comparison", remark="Hold the other inputs fixed.")
                 raw = answer(desk, []) | dict(visual=lead, choices=choices, journal=note, derivations=[])
                 reply = parse_reply(dict(checks=[], no_run=DISCUSSION, answer=raw), {})
-                desk._respond(reply)
+                # A retired form stands in an answer saved before it retired.
+                with patch.dict(RETIRED, clear=True) if form in RETIRED else nullcontext():
+                    desk._respond(reply)
                 params = [c["max"] for c in info["controls"]]
                 selection = dict(element=0, selected=max(0, len(lead["items"])-1),
                                  progress=35 if info["motion"] else 100, parameters=params)
@@ -95,31 +98,52 @@ class VisualTests(unittest.TestCase):
         self.assertFalse({"Evening clinic", "Online triage"} & {it["label"] for e in (written, short)
                                                                for it in e["elements"][-1]["items"]})
 
-    def test_eight_models_name_the_lens_whose_phenomenon_they_sketch(self):
-        sketches = {form: info["lens"] for form, info in CATALOG.items() if info["lens"]}
-        self.assertEqual(sketches, dict(balance="balance", queue="congestion", oscillator="oscillation", cooling="heat",
-                                        sampling="sampling", growth="growth", bayes="inference", diffusion="diffusion"))
-        for form, lens in sketches.items():
+    def test_new_answers_plot_the_lens_that_seven_models_redrew_and_no_form_is_named_like_a_lens(self):
+        self.assertEqual(SKETCHES, dict(balance="balance", queue="congestion", cooling="heat", sampling="sampling",
+                                        growth="growth", bayes="inference", diffusion="diffusion"))
+        self.assertEqual(RENAMED, dict(decision="choices", allocation="budget"))
+        self.assertEqual(set(RETIRED), {*SKETCHES, *RENAMED})
+        listed = {line.split(" ")[0] for line in GUIDE.splitlines()}
+        schema = _Completion.model_json_schema()["$defs"]["_Visual"]["properties"]["form"]["enum"]
+        self.assertEqual(schema, OFFERED)
+        for form in RETIRED:
             with self.subTest(form=form):
-                self.assertEqual(CATALOG[form]["group"], "model")
-                self.assertEqual(CATALOG[form]["sketches"], FAMILIES[lens]["name"])
-                self.assertIn(f"{form} (0 items max) ", GUIDE)
-                self.assertTrue(next(line for line in GUIDE.splitlines() if line.startswith(form + " "))
-                                .endswith(f". Sketches the {lens} lens"))
-        # The guide sends a turn that runs a check to the lens, and the rest have no lens to name.
-        self.assertIn("When the answer runs a check, plot the lens instead", INTRO["model"])
-        self.assertFalse({info["lens"] for form, info in CATALOG.items() if form not in sketches} - {None})
+                self.assertFalse(CATALOG[form]["offered"])
+                self.assertNotIn(form, listed)
+        # A saved model's stamp names its lens. Every form that stays names none,
+        # and none is named like a lens.
+        for form, lens in SKETCHES.items():
+            self.assertEqual((CATALOG[form]["group"], CATALOG[form]["sketches"]), ("model", FAMILIES[lens]["name"]))
+        self.assertFalse({CATALOG[form]["lens"] for form in OFFERED} - {None})
+        self.assertFalse(set(OFFERED) & set(FAMILIES))
+        self.assertIn("run an experiment on that lens and plot it", INTRO["model"])
+        # A renamed form draws and checks as its new name does.
+        for old, new in RENAMED.items():
+            self.assertEqual({k: v for k, v in CATALOG[old].items() if k != "offered"},
+                             {k: v for k, v in CATALOG[new].items() if k != "offered"})
+        broken = dict(example("allocation"), items=[dict(label="Spent", detail="", values=[-1], links=[])])
+        with self.assertRaisesRegex(ValueError, "Parts of one budget"):
+            Visual.model_validate(broken).check()
+        # A new answer is told what to draw instead.
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="How fast does the coffee cool?")
+        for form, instead in (("cooling", "Run an experiment on the heat lens and plot it"),
+                              ("decision", 'Use form "choices"'), ("allocation", 'Use form "budget"')):
+            with self.subTest(form=form), self.assertRaisesRegex(ValueError, f"no longer use the {form} form. {instead}"):
+                send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [example(form)])))
+        self.assertEqual(desk.book["phase"], "waiting")
 
     def test_the_guide_introduces_each_group_before_its_forms(self):
-        groups = {g: [k for k, info in CATALOG.items() if info["group"] == g] for g in INTRO}
-        self.assertEqual({g: len(forms) for g, forms in groups.items()}, dict(data=18, diagram=6, model=10))
+        groups = {g: [k for k in OFFERED if CATALOG[k]["group"] == g] for g in INTRO}
+        self.assertEqual({g: len(forms) for g, forms in groups.items()}, dict(data=18, diagram=6, model=3))
         # Counts and parts of a whole are data, whatever draws them.
-        self.assertTrue({"dots", "treemap", "funnel", "allocation"} <= set(groups["data"]))
+        self.assertTrue({"dots", "treemap", "funnel", "budget"} <= set(groups["data"]))
         lines = GUIDE.splitlines()
         for group, forms in groups.items():
             at = lines.index(INTRO[group])
             self.assertEqual([line.split(" ")[0] for line in lines[at + 1:at + 1 + len(forms)]], forms)
-        self.assertEqual(len(lines), len(CATALOG) + len(INTRO))
+        self.assertEqual(len(lines), len(OFFERED) + len(INTRO))
 
     def test_invalid_visuals_and_settings_cannot_mutate_the_desk(self):
         desk = Inquiry()
@@ -133,7 +157,7 @@ class VisualTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [visual])))
         self.assertEqual(desk.book["phase"], "waiting")
-        send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [example("bayes")])))
+        send(desk, "respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer(desk, [example("tradeoff")])))
         for p in ([1, 2, 3], [], [0, 1, float("inf")]):
             with self.assertRaises(ValueError):
                 send(desk, "view", layout=dict(inspect=dict(element=0, selected=0, progress=100, parameters=p)))
@@ -287,7 +311,7 @@ class RenderTests(unittest.TestCase):
         send(desk, "turn", text="Show the motion")
         mark = dict(pen=5, x=50, y=70, dx=350, dy=0, path="M0 0h50", label="Position")
         drawing = dict(kind="drawing", title="Travel", description="Illustration", marks=[mark])
-        model = example("balance")
+        model = example("oscillator")
         send(desk, "respond", reply=reply_with(drawing, model, example("bars")))
         playing = [dict(element=0, progress=20, started=998.0),
                    dict(element=1, selected=0, progress=20, parameters=model["parameters"], started=998.0)]
@@ -428,7 +452,7 @@ class RenderTests(unittest.TestCase):
         for title, references, message in rejected:
             with self.subTest(title=title, references=references), self.assertRaisesRegex(ValueError, message):
                 check(title, *references)
-        for form in ("slope", "heatmap", "dots", "treemap", "funnel", "allocation", "sequence", "tradeoff", "balance"):
+        for form in ("slope", "heatmap", "dots", "treemap", "funnel", "budget", "sequence", "tradeoff", "oscillator"):
             visual = dict(example(form), references=[dict(axis="y", value=1, label="Level")])
             with self.subTest(form=form), self.assertRaisesRegex(ValueError, "takes no references"):
                 Visual.model_validate(visual).check()
