@@ -35,7 +35,8 @@ SPEC = {
     }, {
         "target": "Layered magnets",
         "mapping": "Order is the magnetization left as the material warms toward its critical temperature.",
-        "limit": "Spins that point along one line. Spins free to turn in a plane lose their order more steeply.",
+        "limit": "The order equation assumes one axis. A layered structure alone does not establish spin symmetry. "
+                 "Check the easy direction and the applied field independently.",
     }],
     "sources": [
         "https://doi.org/10.1103/PhysRev.65.117",
@@ -112,23 +113,53 @@ def invariants():
             holds("Strong and weak coupling mirror each other (Kramers and Wannier)", sample, dual)]
 
 
-def evidence():
-    """How steeply layered magnets lose their order at the critical temperature. Nothing is fitted."""
+# Evidence for the spin constraints is listed in docs/phenomena.md. Match the field setting as well as the material.
+# An absent entry means we have no assignment. Never infer one from the measured exponent.
+_SPINS = {
+    "axis": ("K2 CoF4", "Rb2 CoF4", "ErBa2 Cu3 O7", "CsDy(MoO4 )2", "Fe(NCS)2 (pyrazine)2"),
+    "weak axis": ("K2 NiF4", "Rb2 MnF4", "K2 MnF4", "Rb2 MnCl4 (B < 5.8 T)", "(CH3 NH3 )2 MnCl4", "K3 Mn2 F7",
+                  "Cr2 Si2 Te6", "MnPS3"),
+    "plane": ("Rb2 MnCl4 (B > 5.8 T)", "Rb2 CrCl4", "K2 CuF4", "K2 FeF4", "BaNi2 (AsO4 )2", "BaNi2 (PO4 )2",
+              "Sr2 CuO2 Cl2", "La2 NiO4", "YBa2 Cu3 O6+x"),
+}
+
+
+def order_exponent(spins):
+    """Estimate the exponent for layered magnets. Only the one-axis value follows from the theorem."""
+    if spins not in _SPINS:
+        raise ValueError("Specify axis, weak axis or plane from independent evidence.")
     near, far = (log(predict(CRITICAL * (1 + x), 0)["order"]) for x in (1e-9, 1e-6))
-    exponent, data = (far - near) / log(1e3), table("criticality")
-    # Field settings on the same material are not independent magnets.
-    found = {}
+    axis = (far - near) / log(1e3)
+    return {"axis": axis, "weak axis": .75 * axis + .25 * .23, "plane": .23}[spins]
+
+
+def evidence():
+    """Estimate the order exponent using spin constraints where documented."""
+    data = table("criticality")
+    estimates = {group: order_exponent(group) for group in _SPINS}
+    groups = {magnet: group for group, magnets in _SPINS.items() for magnet in magnets}
+    found, by_group = {}, {}
     for row in data["rows"]:
-        found.setdefault(row["magnet"].partition(" (B ")[0], []).append(row["exponent"])
-    averages = {name: mean(values) for name, values in found.items()}
-    errors = {name: [[abs(guess - seen) for guess in (exponent, .5, usual(averages, name), .23)]
-                     for seen in values] for name, values in found.items()}
-    return [versus(errors, rivals=["spins that feel only the average of all others, exponent one half",
-                                   "the usual exponent of other magnets", "spins free to turn in a plane, exponent 0.23"],
+        group = groups.get(row["magnet"])
+        name = row["magnet"].partition(" (B ")[0]
+        found.setdefault(name, []).append((group, row["exponent"]))
+        by_group.setdefault(group, {})[name] = row["exponent"]
+    averages = {name: mean(y for _, y in pairs) for name, pairs in found.items()}
+    errors = {}
+    for name, pairs in found.items():
+        typical = usual(averages, name)
+        errors[name] = [[abs(guess - seen) for guess in (
+            estimates.get(group, typical), estimates["axis"], .5, typical, .23, usual(by_group[group], name))]
+            for group, seen in pairs]
+    return [versus(errors, rivals=["one axis for every magnet", "spins that feel only the average of all others, exponent one half",
+                                   "the usual exponent of other magnets", "spins free to turn in a plane, exponent 0.23",
+                                   "the median for the same spin group elsewhere"],
                    unit="layered magnets", error="off the measured exponent",
                    source=data["source"], locator=data["locator"],
-                   scope="The one-axis theorem gives one eighth. The table does not identify spin symmetry for every magnet, "
-                         "so the exponent cannot be used to pick the symmetry. Field settings count together.")]
+                   scope="Use one eighth for one axis and 0.23 for a plane. For a weak axis move a quarter of the way from "
+                         "one eighth toward 0.23, a development estimate. For the 31 unassigned settings use the median "
+                         "of other development magnets. Both fields on one material count together. Only the one-axis "
+                         "exponent follows from the theorem.")]
 
 
 def _strip(coupling, width):

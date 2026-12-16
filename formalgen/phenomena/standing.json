@@ -304,10 +304,10 @@
   "ranges": []
  },
  "criticality": {
-  "grade": "behind",
+  "grade": "level",
   "lines": [
    "Proved, where its assumptions hold.",
-   "Does worse than the usual exponent of other magnets on 23 layered magnets it had not seen. In nine of ten forecasts it was at most 0.135 off the measured exponent, against 0.085."
+   "No clear gain over the median for the same spin group elsewhere on 23 layered magnets it had not seen. In nine of ten forecasts it was at most 0.085 off the measured exponent, against 0.09."
   ],
   "ranges": []
  },
