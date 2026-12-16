@@ -46,7 +46,7 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "board.js": "text/javascript", "board.css": "text/css",
           "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
-          "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
+          "visuals.js": "text/javascript", "visual-kit.js": "text/javascript", "visual-data.js": "text/javascript",
           "visual-diagrams.js": "text/javascript", "visual-lab.js": "text/javascript",
           "figures.css": "text/css", "figures.js": "text/javascript",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
