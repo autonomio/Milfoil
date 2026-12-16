@@ -172,10 +172,10 @@
   "ranges": []
  },
  "aggregation": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over the country with the nearest average on 18 countries it had not seen. In nine of ten countries it was at most 10.8 % of households off, against 10.6."
+   "Beats a linear adjustment to the earlier shares on 18 countries it had not seen. In nine of ten forecasts it was at most 6.32 % of households off, against 13.7."
   ],
   "ranges": []
  },
@@ -453,10 +453,10 @@
   "ranges": []
  },
  "percolation": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over all nodes with a link hanging together on 61 network collections it had not seen. In nine of ten forecasts it was at most 39.2 points off the largest piece, against 46.4."
+   "Beats links placed at random on 61 network collections it had not seen. In nine of ten forecasts it was at most 24.4 points off the largest piece, against 39.2."
   ],
   "ranges": [
    {
@@ -487,10 +487,10 @@
   "ranges": []
  },
  "sorting": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Rule.",
-   "No clear gain over the same change everywhere on 70 U.S. regions it had not seen. In nine of ten U.S. regions it was at most 10.1 points off the change in share, against 10.1."
+   "Beats the same local adjustment without a threshold effect on 70 U.S. regions it had not seen. In nine of ten U.S. regions it was at most 9.2 points off the change in share, against 9.22."
   ],
   "ranges": []
  },
@@ -608,10 +608,10 @@
   ]
  },
  "interaction": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over a straight line between the two nearest densities on 168 papers on feeding rates it had not seen. In nine of ten forecasts it was at most 50.7 % of mean intake off, against 52.4.",
+   "Beats the handling curve alone on 168 papers on feeding rates it had not seen. In nine of ten forecasts it was at most 49.1 % of mean intake off, against 49.4.",
    "Only 5 of 15 culture series or networks are held back, too few to rule out luck."
   ],
   "ranges": []
