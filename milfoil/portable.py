@@ -157,6 +157,11 @@ def _check_receipt(check, design):
 def _check_reference(previous, ref):
     """An inspected point, concept or frame must exist on the preceding canvas."""
     selection = {k: ref[k] for k in ("element", "progress", "case", "index", "selected", "parameters") if k in ref}
+    if "rerun" in ref:
+        # A rerun names the givens the reader changed. The canvas check below keeps them to held inputs.
+        if not isinstance(ref["rerun"], dict) or ref["rerun"].keys() != {"fixed", "written_for"}:
+            raise ValueError("Invalid rerun reference")
+        selection["fixed"] = ref["rerun"]["fixed"]
     if "node" in ref:
         element = previous["answer"]["elements"][ref["element"]]
         selection["node"] = element["nodes"].index(ref["node"])

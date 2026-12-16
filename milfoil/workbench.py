@@ -8,14 +8,14 @@ import re
 from secrets import token_hex
 import sqlite3
 from threading import Lock
-from time import time
+from time import perf_counter, time
 from typing import Literal
 
 from pydantic import Field
 
 from formalgen.phenomena import FAMILIES, standing
 from formalgen.milfoil import BACKENDS
-from . import __version__, presentation
+from . import __version__, agent, presentation, rerun as reruns
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
 from .sharing import Unavailable
@@ -30,11 +30,13 @@ INQUIRY = API + "/inquiry"
 SYNC = INQUIRY + "/sync"
 SHARES = API + "/shares"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
+RERUN = INQUIRY + "/rerun"
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
           "story.js": "text/javascript", "story.css": "text/css",
           "notebook.js": "text/javascript", "notebook.css": "text/css",
+          "rerun.js": "text/javascript", "rerun.css": "text/css",
           "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
           "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
@@ -255,6 +257,32 @@ def _previews(turn, prefer):
     return previews
 
 
+def _rerun(turn, i, fixed, case=None, index=0, prefer=None):
+    """What the engine says with other givens. The saved turn, its receipts and its answer stay as they are."""
+    element = turn["answer"]["elements"][i]
+    if element["kind"] != "plot":
+        raise ValueError("Only a plotted experiment can be rerun")
+    check = turn["checks"][element["check"]]
+    request = reruns.request(check["request"], fixed)
+    started = perf_counter()
+    response = agent.run(request)
+    ms = round((perf_counter() - started) * 1000, 1)
+    if not response.get("ok"):
+        raise ValueError(reruns.refusal(response.get("message"), check["response"]["result"], prefer))
+    receipt = response["result"]
+    surfaces, rows = receipt["result"]["surfaces"], receipt["result"]["rows"]
+    case = case if case in surfaces else next(iter(surfaces))
+    view = View(case=case, display=element["display"], index=min(index, max(0, len(rows) - 1)))
+    return dict(fixed=fixed, case=case, figure=_figure(receipt, view, Scene(), prefer, present=True),
+                receipt=receipt, ms=ms)
+
+
+def _prefer(book):
+    turns = book.get("turns") or []
+    return presentation.preference(" ".join([book.get("title") or "", (book.get("design") or {}).get("rubric") or "",
+                                             *(t.get("input") or "" for t in turns)]))
+
+
 class Conflict(Exception):
     pass
 
@@ -364,10 +392,9 @@ def inquiry_view(state):
     turns, layout = state["thread"]["turns"], state["layout"]
     artifacts = {str(i): files for i, t in enumerate(turns)
                  if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
-    drawings, sections, previews = {}, [], {}
+    drawings, sections, previews, givens = {}, [], {}, {}
     book = state["thread"]
-    prefer = presentation.preference(" ".join([book.get("title") or "", (book.get("design") or {}).get("rubric") or "",
-                                               *(t.get("input") or "" for t in turns)]))
+    prefer = _prefer(book)
     if turns and layout["page"] == "current":
         active = layout["focus"] if layout["focus"] is not None else len(turns) - 1
         turn = turns[active]
@@ -389,8 +416,17 @@ def inquiry_view(state):
                                         figure=_figure(receipt, view, Scene(), prefer, present=True))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
+                continue
+            if found := reruns.givens(turn["checks"][element["check"]]["request"], receipt, prefer):
+                givens[str(i)] = found
+            # A rerun the reader left on this figure. The engine answers again; nothing is saved.
+            if fixed := selected.get("fixed"):
+                try:
+                    drawings[str(i)]["rerun"] = _rerun(turn, i, fixed, case, index, prefer)
+                except ValueError as error:
+                    drawings[str(i)]["rerun"] = dict(fixed=fixed, error=str(error)[:800])
     return state | dict(drawings=drawings, artifacts=artifacts, sections=sections, previews=previews,
-                        execution=[turn_record(t) for t in turns])
+                        givens=givens, execution=[turn_record(t) for t in turns])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -490,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": "Access denied"}, 403)
         settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
         sharing = self.path == SHARES and hasattr(self.workspace, "shares")
-        if not settings and not sharing and self.path not in (API, INQUIRY, SYNC, *FILE_ACTIONS):
+        if not settings and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
@@ -526,6 +562,8 @@ class Handler(BaseHTTPRequestHandler):
                 state = inquiry_view(desk.import_file(request, revision))
             elif self.path in FILE_ACTIONS:
                 return self.send(verify(request, replay=self.path.endswith("/replay")))
+            elif self.path == RERUN:
+                return self.send(self._rerun(request))
             elif self.path == INQUIRY:
                 state = inquiry_view(self.workspace.inquiry.update(request))
             else:
@@ -540,6 +578,27 @@ class Handler(BaseHTTPRequestHandler):
             message = "Check your settings and connection, then try again." if settings else str(error)[:800]
             return self.send({"error": message}, 400)
         self.send(state, revision=state["revision"])
+
+    def _rerun(self, request):
+        """Rerun one figure of a saved turn while the reader adjusts its givens. Nothing changes state."""
+        if not isinstance(request, dict) or request.keys() - {"thread", "turn", "element", "fixed", "case", "index"}:
+            raise ValueError("Expected thread, turn, element and fixed givens")
+        book = self.workspace.inquiry.state()["thread"]
+        if request.get("thread") != book["id"]:
+            raise Conflict("The inquiry changed. Rerun from the current canvas.")
+        turn, element, index = (request.get(k, 0) for k in ("turn", "element", "index"))
+        if not all(type(n) is int and n >= 0 for n in (turn, element, index)) or turn >= len(book["turns"]):
+            raise ValueError("Unknown turn")
+        answer = book["turns"][turn]["answer"]
+        if not answer or element >= len(answer["elements"]):
+            raise ValueError("Unknown figure")
+        case, fixed = request.get("case"), request.get("fixed")
+        if not isinstance(fixed, dict) or (case is not None and not isinstance(case, str)):
+            raise ValueError("Expected fixed givens")
+        try:
+            return dict(ok=True) | _rerun(book["turns"][turn], element, fixed, case, index, _prefer(book))
+        except ValueError as error:
+            return dict(ok=False, fixed=fixed, message=str(error)[:800])
 
     def log_message(self, *args):
         pass
