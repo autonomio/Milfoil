@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/sharing.css">
   <link rel="stylesheet" href="/story.css">
+  <link rel="stylesheet" href="/notebook.css">
   <script type="module" src="/desk.js"></script>
 </head>
 <body inert>
@@ -57,11 +58,6 @@
           <div id="art"><canvas aria-hidden="true"></canvas></div>
           <h1 id="prompt"></h1>
           <p id="activity" role="status"></p>
-          <div id="running" hidden>
-            <span id="stage" role="status"></span> · <span id="elapsed"></span>
-            <button id="cancel-turn" data-icon="close">Cancel turn</button>
-          </div>
-          <button id="retry" data-icon="retry" hidden>Retry turn</button>
         </div>
         <div id="page"></div>
       </div>
@@ -76,6 +72,7 @@
             <button type="submit" id="send" data-icon="up" aria-label="Send" title="Send · Enter"></button>
           </div>
         </div></div></div>
+        <div id="starts" hidden></div>
       </form>
     </main>
     <aside id="right" aria-label="Research setup" hidden>

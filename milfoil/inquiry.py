@@ -1017,23 +1017,29 @@ class Inquiry:
                 with self.lock:
                     self._commit(self.book | dict(phase=phase), self.layout)
             turn["checks"] = []
-            for index, (c, request) in enumerate(zip(reply.checks, requests), 1):
-                activity.check()
-                activity.report("checking", index=index, count=len(requests), request_id=digest(request))
-                turn["checks"].append(_calculate(c, request, activity, index))
-            complete = True
-            for index, check in enumerate(turn["checks"], 1):
-                activity.check()
-                activity.report("replaying", index=index, count=len(requests), receipt_id=check["receipt_id"])
-                repeat = agent.run(check["request"])
-                repeated_id = digest([check["request"], repeat])
-                if repeated_id != check["receipt_id"]:
-                    activity.report("replay_failed", index=index, receipt_id=check["receipt_id"],
-                                    repeated_id=repeated_id, reason="diverged")
-                    raise ValueError(f"Check {index} did not reproduce. Check inputs and dependencies.")
-                missing = any(e["status"] in ("skipped", "unavailable") for e in evidence_rows(repeat["result"]))
-                activity.report("replayed", index=index, receipt_id=repeated_id, complete=not missing)
-                complete &= not missing
+            # The canvas lists the experiments while they run, before the batch is saved.
+            activity.plan([c.purpose for c in reply.checks])
+            try:
+                for index, (c, request) in enumerate(zip(reply.checks, requests), 1):
+                    activity.check()
+                    activity.report("checking", index=index, count=len(requests), request_id=digest(request))
+                    turn["checks"].append(_calculate(c, request, activity, index))
+                complete = True
+                for index, check in enumerate(turn["checks"], 1):
+                    activity.check()
+                    activity.report("replaying", index=index, count=len(requests), receipt_id=check["receipt_id"])
+                    repeat = agent.run(check["request"])
+                    repeated_id = digest([check["request"], repeat])
+                    if repeated_id != check["receipt_id"]:
+                        activity.report("replay_failed", index=index, receipt_id=check["receipt_id"],
+                                        repeated_id=repeated_id, reason="diverged")
+                        raise ValueError(f"Check {index} did not reproduce. Check inputs and dependencies.")
+                    missing = any(e["status"] in ("skipped", "unavailable") for e in evidence_rows(repeat["result"]))
+                    activity.report("replayed", index=index, receipt_id=repeated_id, complete=not missing)
+                    complete &= not missing
+            except BaseException:
+                activity.plan(None)
+                raise
             turn["replayed"] = complete
         elif reply.answer:
             if activity:
@@ -1062,6 +1068,7 @@ class Inquiry:
             if reply.prepare:
                 activity.report("prepared", **execution.setup(turn))
             elif reply.checks:
+                activity.plan(None)
                 activity.report("checks_saved", receipt_ids=[c["receipt_id"] for c in turn["checks"]],
                                 omitted=[limit.item for limit in reply.limits])
             elif activity and phase == "ready":
