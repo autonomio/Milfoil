@@ -117,6 +117,9 @@
 .mf-controls output { text-align:end; color:var(--ink); min-width:5ch }
 .mf-controls .link { padding-left:0; font-size:15px }
 .mf-visual ~ .mf-timeline { margin-top:12px; font-size:15px }
+/* Items in a figure are buttons: the pointer and keyboard select the same way. */
+.mf-visual .mf-item { cursor:pointer; outline:none }
+.mf-visual .mf-item:focus-visible .mf-hit { stroke:var(--blue); stroke-width:1 }
 @container (max-width:400px) {
   .mf-controls label { grid-template-columns:minmax(0,1.1fr) minmax(75px,1fr) minmax(5ch,auto); gap:8px; font-size:14px; min-height:40px }
   .mf-visual-note { font-size:14px }

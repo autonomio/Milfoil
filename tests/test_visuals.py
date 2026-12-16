@@ -1,6 +1,10 @@
 """Portable figures, agent selections and deterministic branch replay."""
 from contextlib import closing
 from copy import deepcopy
+import json
+from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from test_inquiry import DISCUSSION
@@ -102,3 +106,26 @@ class VisualTests(unittest.TestCase):
         turn["id"] = digest(turn)
         before = canonical(legacy)
         self.assertEqual(canonical(unpack(legacy)[0]), before)
+
+
+HERE = Path(__file__).parent
+
+
+class RenderTests(unittest.TestCase):
+    """Every form drawn as a reader would see it, at four widths."""
+
+    def test_fixture_covers_every_form_within_the_contract(self):
+        cases = json.loads((HERE / "fixtures" / "visuals.json").read_text())
+        for case in cases:
+            Visual.model_validate(case).check()
+        self.assertEqual({case["form"] for case in cases}, set(CATALOG))
+
+    def test_figures_letter_every_label_without_overlap_or_raw_numbers(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        cases = json.loads((HERE / "fixtures" / "visuals.json").read_text())
+        run = subprocess.run([node, str(HERE / "render_visuals.mjs")], input=json.dumps(dict(catalog=CATALOG, cases=cases)),
+                             capture_output=True, text=True, timeout=300)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("0 problems", run.stdout)
