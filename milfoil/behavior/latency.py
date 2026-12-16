@@ -261,8 +261,13 @@ def race(rows, allow_failure):
         )
 
     start = list(priors) + ([0.1] if allow_failure else [])
-    limits = [(1, 2000), (1, 500), (1, 500)] * 2 + ([(1.0e-5, 0.999)] if allow_failure else [])
-    v, fit = optimize(lambda z: loss(np.exp(z)), [np.log(start)], np.log(limits))
+    # SSRTcalc ssrt_single.stan, separate location, spread and tail bounds in ms.
+    limits = [(50, 2000), (1, 800), (1, 1000), (1, 1000), (1, 500), (1, 800)]
+    if allow_failure:
+        limits.append((1.0e-12, 1.0 - 1.0e-12))
+    v, fit = optimize(
+        lambda z: loss(np.exp(z)), [np.log(start)], np.log(limits), options={"ftol": 1.0e-12, "maxls": 50}
+    )
     theta = np.exp(v)
     failure = theta[-1] if allow_failure else 0.0
     groups_by = groups([r for r in rows if r.vol], lambda r: r.soa)

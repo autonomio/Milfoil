@@ -242,7 +242,8 @@ class Trajectory(Record):
         train = np.array([not r.holdout for r in self.rows])
         require(any(train), "Need training sessions")
         people = sorted({r.person for r in self.rows if not r.holdout})
-        idx = np.array([people.index(r.person) if r.person in people else -1 for r in self.rows])
+        index = {person: i for i, person in enumerate(people)}
+        idx = np.array([index.get(r.person, -1) for r in self.rows])
         for rs in groups(self.rows, lambda r: r.person).values():
             require(
                 all(

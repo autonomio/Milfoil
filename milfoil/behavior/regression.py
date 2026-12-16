@@ -12,6 +12,7 @@ def design(rows, terms, train):
     from scipy import sparse
 
     names = ["intercept"]
+    pooled_columns = [False]
     blocks = [np.ones((len(rows), 1))]
     cache = {}
 
@@ -52,14 +53,18 @@ def design(rows, terms, train):
             if pooled:
                 prefix = name + "*" if name else ""
                 names.extend(prefix + "*".join(f"{c}[{v}]" for c, v in zip(pooled, key)) for key in levels)
+                pooled_columns.extend([True] * len(levels))
                 blocks.append(indicator if col is None else indicator.multiply(col[:, None]))
             else:
                 names.append(name)
+                pooled_columns.append(False)
                 blocks.append(col[:, None])
     require(len(set(names)) == len(names), "Ambiguous factor names")
     if len(names) > 256 or len(rows) * len(names) > 4_000_000:
-        return names, sparse.hstack([sparse.csr_matrix(b) for b in blocks], format="csr")
-    return names, np.column_stack([b.toarray() if sparse.issparse(b) else b for b in blocks])
+        raw = sparse.hstack([sparse.csr_matrix(b) for b in blocks], format="csr")
+    else:
+        raw = np.column_stack([b.toarray() if sparse.issparse(b) else b for b in blocks])
+    return names, raw, np.asarray(pooled_columns)
 
 
 def glm(
@@ -86,7 +91,7 @@ def glm(
     rows = [r for r in rows if r[outcome] is not None and (not total or r[total])]
     train = np.array([not r.get("holdout") for r in rows], bool)
     require(train.any(), f"No observed training data for {outcome}")
-    names, raw = design(rows, terms, train)
+    names, raw, pooled = design(rows, terms, train)
     y0 = np.array([r[outcome] for r in rows])
     n = np.array([r[total] if total else 1 for r in rows], float)
     require(all(n > 0), "Positive denominators required")
@@ -99,7 +104,8 @@ def glm(
     duration = np.array([r[exposure] if exposure else 1 for r in rows], float)
     require(all(duration > 0), "Positive exposure required")
     off = np.log(duration)
-    penalty = np.array([0.0 if j == 0 else pool if "@" in name else ridge for j, name in enumerate(names)])
+    penalty = np.where(pooled, pool, ridge)
+    penalty[0] = 0.0
     # Precondition without changing the penalty in the original units.
     large = sparse.issparse(raw)
     if large:
@@ -136,9 +142,13 @@ def glm(
         family=family,
         n=len(y),
         missing_or_ineligible=n_all - len(y0),
-        pooled_precision=pool if any("@" in k for k in names) else None,
+        pooled_precision=pool if pooled.any() else None,
         ridge=ridge,
     )
+    if family == "binary" and (not y.any() or np.all(y == n[train])):
+        return dict(**info, status="no finite log odds")
+    if (family in ("poisson", "negative_binomial") and not y.any()) or (family == "positive" and np.all(y == 1)):
+        return dict(**info, status="no finite log rate")
     if family == "multinomial":
         keys = sorted(set(y))
         require(len(keys) > 1 and set(y0) <= set(keys), "All response categories must occur in training")
@@ -273,7 +283,7 @@ def glm(
     if len(by) > 1:
         # Solve only for fixed contrasts. A full covariance over every person
         # or timestamp would require quadratic storage.
-        idx = [j for j, k in enumerate(names) if "@" not in k]
+        idx = np.flatnonzero(~pooled)
         labels = [names[j] for j in idx]
         selector = np.zeros((len(names), len(idx)))
         selector[idx, np.arange(len(idx))] = 1 / scale[idx]

@@ -111,6 +111,9 @@ class Experiments(unittest.TestCase):
         self.assertCountEqual(fit["covariance"], ["intercept", "x"])
         with self.assertRaisesRegex(ValueError, "eligible trials"):
             glm([dict(person="a", n=0, y=1)], "y", "", "binary", total="n")
+        for family in ("binary", "poisson", "negative_binomial"):
+            result = glm([dict(person="a", y=0)], "y", "", family, ridge=0.1)
+            self.assertIn("no finite", result["status"])
 
     def test_attention_onset_and_component_assignment(self):
         r = calc("B02")["models"]
@@ -268,7 +271,11 @@ class Experiments(unittest.TestCase):
         self.assertAlmostEqual(calc("Q15")["conditions"][0]["ssrt_seconds"], 0.25)
         r = calc("Q16")
         self.assertEqual(r["base"]["failure"], 0.0)
-        self.assertGreater(r["trigger"]["failure"], 0.0)
+        # SSRTcalc 8749d9b / ssrt_single.stan, 100 quadrature nodes.
+        # CmdStan optimize, jacobian=false, on the same 160 synthetic trials.
+        self.assertAlmostEqual(r["base"]["mean_ssrt"], 309.40801, delta=0.1)
+        self.assertAlmostEqual(r["trigger"]["mean_ssrt"], 251.38043, delta=0.1)
+        self.assertAlmostEqual(r["trigger"]["failure"], 0.16126355, delta=0.001)
         self.assertGreater(r["trigger"]["rates"][-1]["predicted"], r["trigger"]["rates"][0]["predicted"])
 
     def test_logs(self):
