@@ -306,6 +306,77 @@ class LensTests(TestCase):
                 else:
                     self.assertEqual(spans, {})
 
+    def test_pooling_uses_order_and_local_spreads(self):
+        from statistics import stdev
+
+        pooling = model("pooling")
+        for normal in (True, False):
+            scores = pooling._scores([2, 1, 2, 4], normal)
+            self.assertEqual(scores[0], scores[2])
+            self.assertAlmostEqual(stdev(scores), 1)
+            self.assertEqual(pooling._scores([3] * 4, normal), [0] * 4)
+        # With one common ranking the estimated spread is the mean of the spreads.
+        early = [0, 1, 2, 3]
+        rows = [early + [0, factor, 2 * factor, 3 * factor] for factor in (1, 2, 3)]
+        pools = list(pooling._pools(rows))
+        self.assertEqual([row[0] for row in pools], [2, 3, 2])
+        self.assertAlmostEqual(pools[1][3], 2 * stdev(early))
+        # Change the spacings of one region without changing its ranks or spread.
+        other = [0, 1, 2, 10]
+        rows[1] = early + [2 * v * stdev(early) / stdev(other) for v in other]
+        changed = list(pooling._pools(rows))[1]
+        self.assertNotAlmostEqual(changed[2], pools[1][2])
+        self.assertAlmostEqual(changed[3], pools[1][3])
+
+    def test_pooling_retains_every_barley_region_and_groups_by_country(self):
+        data = evidence.table("harvests")["rows"]
+        original = [row for row in data if row["crop"] == "C1300"]
+        self.assertEqual(len(original), 198)
+        self.assertEqual(len({r["country"] for r in original}), 19)
+        study, = model("pooling").evidence()
+        countries = {r["country"] for r in data}
+        self.assertEqual(study["sources"], len(countries))
+        self.assertEqual(study["held_back"]["sources"], sum(map(evidence.held_back, countries)))
+        direct, = standing("pooling")["ranges"]
+        self.assertEqual(direct["within"], study["held_back"]["within"]["correlation from earlier years"])
+
+    def test_taxi_estimate_only_uses_earlier_times(self):
+        import numpy as np
+
+        congestion = model("congestion")
+        row = evidence.table("airports")["rows"][0]
+        groups = np.array(row["weeks"], float)
+        estimates = []
+
+        def observe(past, traffic, peak):
+            result = original(past, traffic, peak)
+            estimates.append(result[0])
+            return result
+
+        original = congestion._taxi_estimates
+        with patch.object(congestion, "_taxi_estimates", observe):
+            def replay():
+                estimates.clear()
+                record = row | {"weeks": groups}
+                list(congestion._airport_errors(record, lambda first, later, keep: [[] for _ in later]))
+                return estimates[:]
+
+            baseline = replay()
+            groups[9:, :, 2] *= 2
+            changed = replay()
+            for i in (0, 1):
+                np.testing.assert_array_equal(baseline[i], changed[i])
+            self.assertFalse(np.allclose(baseline[-1], changed[-1]))
+
+    def test_taxi_weeks_keep_the_original_cases_and_split_by_airport(self):
+        records = evidence.table("airports")["rows"]
+        airports = {row["airport"] for row in records}
+        self.assertEqual(sum(len(row["later"]) for row in records if row["year"] == 2008), 701)
+        self.assertEqual({row["year"] for row in records}, {2006, 2007, 2008})
+        _, flights = model("congestion").evidence()
+        self.assertEqual(flights["sources"], len(airports))
+        self.assertEqual(flights["held_back"]["sources"], sum(map(evidence.held_back, airports)))
+
     def test_the_range_holds_nine_in_ten_and_counts_each_source_the_same(self):
         held = [n for n in (f"source {i}" for i in range(200)) if evidence.held_back(n)][:20]
         rest = [n for n in (f"source {i}" for i in range(200)) if not evidence.held_back(n)][:20]
