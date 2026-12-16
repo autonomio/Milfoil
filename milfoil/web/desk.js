@@ -106,13 +106,14 @@ async function read() {
       const response=await request(api+"/catalog");
       if (!response.ok) throw new Error("Cannot open Milfoil");
       catalog=await response.json();
+      if (!catalog.hosted) openSettings=mountSettings(null,null,request,showRepository);
     }
     let first=false;
     if (catalog.hosted && !settings) {
       const response=await request("/api/v1/settings");
       if (!response.ok) throw new Error("Cannot load settings");
       applySettings(await response.json());
-      openSettings=mountSettings(settings,applySettings);
+      openSettings=mountSettings(settings,applySettings,request,showRepository);
       if (catalog.sharing) {
         sharing=mountSharing({request,getState:()=>state,render,notice,visuals:catalog.visuals,lenses:catalog.lenses,solverNames});
         const refresh=()=>{ if (!document.hidden && state) sharing.refresh(); };
@@ -864,8 +865,11 @@ function journal(parent) {
 }
 
 let repositoryTimer;
+function showRepository(repo) {
+  if (state) state.repository=repo;
+  repositoryStatus(repo);
+}
 function repositoryStatus(repo) {
-  openSettings?.repository(repo);
   clearTimeout(repositoryTimer);
   $("repository").hidden=!repo;
   if (!repo) return;

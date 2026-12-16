@@ -30,10 +30,13 @@
 .settings-pane > button { align-self:flex-start; margin-left:-9px }
 #settings h3 { font-size:18px; letter-spacing:-.01em }
 #settings p, #settings summary { font-size:15px }
-.settings-account, .settings-repo, .settings-flow { display:grid; gap:9px; grid-template-columns:minmax(0,1fr) }
-.settings-account + .settings-account, .settings-repo {
+.settings-account, .settings-github, .settings-flow { display:grid; gap:9px; grid-template-columns:minmax(0,1fr) }
+.settings-account + .settings-account {
   padding-top:18px; border-top:1px solid var(--line)
 }
+.settings-github { gap:16px }
+.settings-github .primary { white-space:normal }
+.settings-tabs { overflow-x:auto }
 .settings-row { flex-wrap:wrap }
 .settings-row > button { white-space:nowrap }
 .settings-detail, .settings-row p, .settings-row input { flex:1; min-width:0 }

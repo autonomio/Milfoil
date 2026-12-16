@@ -13,6 +13,10 @@ The signed-in Codex CLI runs in a fresh temporary directory. Hosted desks use th
 
 The linked, completed turns are the durable ledger. The active state is derived from that prefix, newest first, with a 512 KiB UTF-8 budget. A claim and its evidence and source travel together. Repeated receipts count once. When whole records or files do not fit, `coverage.omitted` is true. Earlier file versions never substitute for a newer omitted version. A correction can name any active claim ID from this thread in `answer.supersedes`, including an ID supplied by the user for a claim outside the current view. This removes them from future active state and retains the original receipts. A comparison keeps both scenarios. `--retry` resumes an interrupted calculation without admitting it prematurely. Forks start with only the selected prefix.
 
+## Private GitHub sync
+
+To mirror every thread in a library, open [Settings → GitHub](workbench.md#generated-files-and-private-github-storage) in the workbench. Desktop chats have a separate opt-in. The folder `threads/<id>/research-state.json` contains the same continuation as `milfoil chat --state`. The accompanying archive includes the full history, even when the working state omits older claims. This mirror never submits a Resolvent contribution.
+
 ## Interoperability
 
 - `--state` and `GET /api/v1/inquiry/research-state` return Canary’s `research_state` and `continue_research` inputs. The flag becomes true after the first completed turn. The local state names its thread and last completed turn digest. It makes no claim to a Git revision, reviewed studies or Resolvent admission. The current thread always resumes automatically. Starting another thread never selects a previous chat.

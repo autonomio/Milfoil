@@ -96,17 +96,18 @@ To open a copy on a separate desk, run `milfoil workbench study.milfoil --port 8
 
 Expand a file in **Canvas** or **Thread** to inspect or download it. Milfoil stores the exact generated text with the answer. It can also recover complete fenced code blocks and consecutive Python definitions from earlier text answers. It never executes generated files. Review code and its dependencies before using it.
 
-To connect a desk, use the signed-in GitHub CLI with write access to an initialized private repository on GitHub.com.
+Open **Settings → GitHub**. On a local desk, choose **Desktop chats** or **This workbench**. Each library needs its own confirmation. Both can share one private repository. Hosted settings apply only to your own workbench.
 
-```sh
-milfoil workbench --repository OWNER/REPO
-```
+Enter `owner/repository` and select **Check repository**. Confirm **Connect and sync** for an existing, initialized private repository with write access. If GitHub cannot find it, check the spelling and your permissions. GitHub can also hide private repositories you cannot access. Only **Create private repository and sync** creates a repository, initialized with a README.
 
-This sends **every saved inquiry in that database**, including future imports and forks, to the private repository. Everyone with repository access can read the research and its Git history. Milfoil remembers the repository ID for that database path under `~/.local/share/milfoil/repositories`. A later `milfoil workbench` resumes sync. Use `--no-sync` to pause for one session or a separate `--database` for permanently local work.
+**Connecting uploads all existing and future threads in the selected library.** This includes prompts, answers, solver receipts, generated files, imports and forks. Everyone with repository access can read the entire history. **Disconnect** stops future uploads and leaves existing commits on GitHub.
 
-Local saves complete first. The footer links to GitHub and shows sync status. Failures retry automatically. A changed repository ID, public visibility or conflicting remote history stops the upload. Milfoil never pulls remote edits into an active thread.
+- Local sync uses the signed-in GitHub CLI. The existing `milfoil workbench --repository OWNER/REPO` command connects that workbench database only. Use `--no-sync` to pause a workbench session. Chat sync has a separate connection that also works with the workbench closed.
+- Hosted sync requires a token for the signed-in GitHub user. Grant Contents read and write access. [Creating a repository](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user) also requires Administration write access for a fine-grained token. Prefer a token scoped to one existing repository. The server stores it in the member’s private directory with owner-only permissions and removes it on disconnect.
 
-Each `threads/<id>/` contains the complete `inquiry.milfoil`, a README, a checksum manifest and generated files under `turns/0001/files/`, `turns/0002/files/` and so on. The archive opens on the latest turn. Git records successive snapshots. Forks include inherited files and their parent ID. To check a downloaded folder, run `milfoil verify threads/<id>`. Add `--replay` for trusted solver calculations. Open a copy with `milfoil workbench threads/<id> --port 8767`. Generated code can still require external inputs and a compatible runtime.
+SQLite saves first. Workbench uploads run in the background and retry automatically. A completed `milfoil chat` turn syncs just its own thread before the process exits. If it fails, the answer remains saved. Use **Sync now** in Settings to retry the library. Sync stops on a changed repository ID, public visibility or conflicting remote history. Milfoil never pulls remote edits into an active thread.
+
+Each `threads/<id>/` contains the complete `inquiry.milfoil`, `research-state.json` for the latest completed turn, a README, a checksum manifest and generated files under `turns/0001/files/`, `turns/0002/files/` and so on. Git records successive snapshots. Forks include inherited files and their parent ID. To check a downloaded folder, run `milfoil verify threads/<id>`. Add `--replay` for trusted solver calculations. Open a copy with `milfoil workbench threads/<id> --port 8767`. Generated code can still require external inputs and a compatible runtime.
 
 ## Shared API
 
