@@ -734,15 +734,13 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path in FILE_ACTIONS:
                 return self.send(verify(request, replay=self.path.endswith("/replay"), events=self.workspace.inquiry.events))
             elif self.path == RECALL:
-                from .world import claim_reader
-
                 desk = self.workspace.inquiry
                 with desk.lock:
                     if not isinstance(request, dict) or request.pop("revision", None) != desk.revision:
                         raise Conflict("Read from the current inquiry revision.")
-                    book, revision = desk.book, desk.revision
-                read = Recall.model_validate(request)
-                return self.send(claim_reader(book).read(**read.model_dump()), revision=revision)
+                    revision = desk.revision
+                    page = desk.recall(Recall.model_validate(request))
+                return self.send(page, revision=revision)
             elif self.path == RERUN:
                 return self.send(self._rerun(request))
             elif self.path == INQUIRY:
