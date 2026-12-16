@@ -18,7 +18,7 @@ from hashlib import sha256
 import gzip
 from html import unescape
 import io
-from itertools import islice
+from itertools import islice, permutations
 import json
 from math import erfc, isfinite, log10
 from pathlib import Path
@@ -2645,19 +2645,24 @@ def classes():
                   "markets in which the authors count one stable set of pairs",
           licence="CC BY 4.0", columns=["session", "market", "first", "second", "pairs"])
 def pairs():
-    url = json.loads(get("https://zenodo.org/api/records/14172224"))["files"][0]["links"]["self"]
-    market = next(loadmat(io.BytesIO(data), squeeze_me=True, struct_as_record=False)["mkt"]
-                  for name, data in files_in(get(url), "CleanData.mat"))
+    market = _decentralized()
     for i in np.flatnonzero(market.nSM == 1):
         yield (f"session {market.sess[i]}", f"{market.round[i]}-{market.group[i]}", market.FC[i], market.CC[i],
                np.transpose(np.nonzero(market.FMmat[i])))
+
+
+def _decentralized():
+    url = json.loads(get("https://zenodo.org/api/records/14172224"))["files"][0]["links"]["self"]
+    return next(loadmat(io.BytesIO(data), squeeze_me=True, struct_as_record=False)["mkt"]
+                for name, data in files_in(get(url), "CleanData.mat"))
 
 
 @collects("schools", source="https://doi.org/10.5281/zenodo.10438859",
           locator="School-choice markets in the laboratory, by session. Cerrone, Hermstrüwer and Kesten 2024 (3-replication-package.zip, "
                   "treatment 1, with preferences and priorities from the design file), Cerrone, Hermstrüwer and Ortega 2026 "
                   "(arXiv 2609.06865, github.com/josueortega1-maker/Replication_Appeals, analysis_all.dta, treatment 3) and Stephenson "
-                  "2022 (https://doi.org/10.5281/zenodo.6791431, SchoolChoiceData.csv, state at second 60). Only markets where the "
+                  "2022 (https://doi.org/10.5281/zenodo.6791431, SchoolChoiceData.csv, state at second 60, lower lottery number "
+                  "first within each priority class, checked by replaying the submitted lists). Only markets where the "
                   "computer holds offers and everybody's wishes are known, and the first paper's own sample. How often each "
                   "student ended up at each school",
           licence="CC BY 4.0", columns=["paper", "session", "wishes", "priorities", "places", "got"])
@@ -2704,18 +2709,75 @@ def schools():
         add("Cerrone 2026", str(session), (group[["true1_n", "true2_n", "true3_n"]].astype(int) - 1).to_numpy().tolist(), priorities,
             [2] * 3, [(i, int(v) - 1) for i, v in enumerate(group["assigned_n"]) if v > 0])
 
-    d = frame("https://zenodo.org/api/records/6791431/files/SchoolChoiceData.csv/content")
-    likes, classes = [[1, 0, 2], [0, 1, 2], [0, 1, 2]], [[3, 1, 2], [2, 3, 1], [2, 3, 1]]
-    for (session, _), group in d[(d["second"] == 60) & (d["mechanism"] == "defAccept")].groupby(["session", "period"]):
-        group = group.sort_values("subject")
-        kind, lot = (group["type"].astype(int) - 1).to_numpy(), group["lotto"].astype(int).to_numpy()
-        priorities = [[int(i) for i in np.argsort(-(100 * np.array(school)[kind] + lot), kind="stable")] for school in classes]
-        add("Stephenson 2022", str(session), [likes[k] for k in kind], priorities, [8] * 3,
-            [(i, int(v) - 1) for i, v in enumerate(group["assignment"])])
+    for session, _, mechanism, wishes, priorities, seats in _stephenson():
+        if mechanism == "defAccept":
+            add("Stephenson 2022", str(session), wishes, priorities, [8] * 3, seats.items())
 
     for (paper, session), markets in found.items():
         for market, got in markets.items():
             yield paper, session, *json.loads(market), got.tolist()
+
+
+def _stephenson():
+    sys.path.insert(0, str(FOLDER.parents[2]))
+    from formalgen.phenomena.matching import _seated
+
+    d = frame("https://zenodo.org/api/records/6791431/files/SchoolChoiceData.csv/content")
+    likes, classes = [[1, 0, 2], [0, 1, 2], [0, 1, 2]], [[3, 1, 2], [2, 3, 1], [2, 3, 1]]
+    orders = list(permutations(range(3)))
+    for (session, period), group in d[d["second"] == 60].groupby(["session", "period"]):
+        group = group.sort_values("subject")
+        kind, lot = (group["type"].astype(int) - 1).to_numpy(), group["lotto"].astype(int).to_numpy()
+        # Higher class priority wins. Within a class the lower lottery number goes first.
+        priorities = [np.lexsort((lot, -np.array(school)[kind])).tolist() for school in classes]
+        mechanism = group["mechanism"].iloc[0]
+        seats = {i: int(v) - 1 for i, v in enumerate(group["assignment"])}
+        if mechanism == "defAccept":
+            reports = [orders[int(v) - 1] for v in group["report"]]
+            assert dict(_seated(reports, priorities, [8] * 3)) == seats
+        yield session, period, mechanism, [likes[k] for k in kind], priorities, seats
+
+
+@collects("rank_totals", source="https://doi.org/10.5281/zenodo.14172224",
+          locator="All 178 markets of Echenique, Robinson-Cortés and Yariv, CleanData.mat FO and CO (ordinal lists), FMmat and "
+                  "FMS. Stephenson 2022 (doi:10.5281/zenodo.6791431), SchoolChoiceData.csv at second 60 under all three rules. "
+                  "Vitaku, Brown and Palma (doi:10.17632/94cb3tbgnv.1), Tables 1–2 and choices.dta, study 1 paid round 5. "
+                  "Totals of one-based ranks, then first choices on each side. Unmatched ranks last plus one.",
+          licence="CC BY 4.0", columns=["session", "market", "wishes", "priorities", "places", "totals", "stable"])
+def rank_totals():
+    def record(session, market, wishes, priorities, places, pairs):
+        n = len(wishes)
+        ranks = [(wishes[i].index(j) + 1, priorities[j].index(i) + 1) for i, j in pairs.items()]
+        missing = n - len(pairs)
+        totals = [sum(x) + missing * (size + 1) for x, size in zip(zip(*ranks), [len(places), n])]
+        totals += [x.count(1) for x in zip(*ranks)]
+        # Check for justified envy directly on the observed seats, without enumerating stable outcomes.
+        stable = not missing and not any(
+            priorities[j].index(i) < priorities[j].index(h)
+            for i, school in pairs.items() for j in wishes[i][:wishes[i].index(school)]
+            for h, assigned in pairs.items() if assigned == j)
+        return session, str(market), wishes, priorities, places, totals, int(stable)
+
+    lab = _decentralized()
+    for i, session in enumerate(lab.sess):
+        wishes, priorities = ((lists[i].astype(int) - 1).tolist() for lists in (lab.FO, lab.CO))
+        assignment = dict(zip(*np.nonzero(lab.FMmat[i])))
+        row = record(f"session {session}", f"{lab.round[i]}-{lab.group[i]}", wishes, priorities, [1] * len(wishes), assignment)
+        assert row[-1] == lab.FMS[i]
+        yield row
+
+    for session, period, _, wishes, priorities, seats in _stephenson():
+        yield record(f"Stephenson 2022 {session}", period, wishes, priorities, [8] * 3, seats)
+
+    data = get("https://data.mendeley.com/public-api/zip/94cb3tbgnv/download/1")
+    inner = next(files_in(data, "replication.zip"))[1]
+    d = pd.read_stata(io.BytesIO(next(files_in(inner, "choices.dta"))[1]), convert_categoricals=False)
+    wishes = [[0, 1, 2, 3], [0, 1, 3, 2], [1, 0, 2, 3], [1, 0, 3, 2]]
+    priorities = [[2, 3, 1, 0], [1, 2, 0, 3], [3, 0, 2, 1], [0, 1, 3, 2]]
+    for (session, group), players in d[(d["study"] == 1) & (d["round"] == 5)].groupby(["session", "group"]):
+        seats = {i: wishes[i][[20, 14, 7, 0].index(v)] for i, v in enumerate(players.sort_values("type")["payoffSC"])}
+        assert sorted(seats.values()) == [0, 1, 2, 3]
+        yield record(f"Vitaku {session}", int(group), wishes, priorities, [1] * 4, seats)
 
 
 def percent(*found):
@@ -2760,20 +2822,25 @@ STABLE = (
      r"Table 3\. Aggregate outcomes\." + 14 * r".*?[WF]–[WF](?: Dev \d)? ([\d.]+)%", percent),
     ("Pais 2011", "https://link.springer.com/content/pdf/10.1007/s10683-020-09667-7.pdf",
      r"outcomes: (\d+)% \[\d+%\] .{0,12}in no, (\d+)% \[\d+%\] in partial, (\d+)% \[\d+%\] in full", percent),
+    ("Castillo 2017", "https://link.springer.com/content/pdf/10.1007/s10683-020-09667-7.pdf",
+     r"Castillo and Dianat 2017 8\+8 .*?Stable outcomes: (\d+)% .*?full info, (\d+)% in no info, .*?(\d+)% in incompl.-prop., "
+     r"(\d+)% in incomplete-resp", percent),
 )
 
 
 @collects("stability", source="https://doi.org/10.1007/s10683-020-09667-7",
-          locator="Laboratory markets with two sides and full lists in which offers are held until a better one comes, 14 papers with "
+          locator="Laboratory markets with two sides and full lists in which offers are held until a better one comes, 15 papers with "
                   "their links, most of them covered by the survey of Hakimov and Kübler. Share of markets that ended stable by "
                   "people's true wishes, one value per treatment. Klijn 2013 and 2016 state the share expected over all regroupings of "
-                  "the lists. Cerrone 2024 and Guillen 2021 count only the stable pairs the offering side likes best. Pais 2011 as "
-                  "quoted in the survey",
-          licence="Figures quoted from the papers, each with its link", columns=["paper", "link", "stable"])
+                  "the lists. Cerrone 2024 and Guillen 2021 count only the stable pairs the offering side likes best. Pais 2011 and "
+                  "Castillo and Dianat 2017 as quoted in the survey, pp. 484–485. Counts of applicants and programs from each design",
+          licence="Figures quoted from the papers, each with its link", columns=["paper", "link", "stable", "applicants", "programs"])
 def stability():
-    for paper, link, pattern, read in STABLE:
+    sizes = [(3, 3), (6, 3), (4, 4), (5, 4), (5, 5), (7, 3), (4, 4), (8, 8), (4, 4), (3, 3), (4, 4), (2, 2),
+             (8, 8), (5, 3), (8, 8)]
+    for (paper, link, pattern, read), size in zip(STABLE, sizes, strict=True):
         # One of the files writes its decimal point as a control character.
-        yield paper, link, read(*re.search(pattern, re.sub(r"\s+", " ", pdf(link).replace("\x03", "."))).groups())
+        yield paper, link, read(*re.search(pattern, re.sub(r"\s+", " ", pdf(link).replace("\x03", "."))).groups()), *size
 
 
 @collects("elections", source="https://github.com/PrefLib/PrefLib-Data",

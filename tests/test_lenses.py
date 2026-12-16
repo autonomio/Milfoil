@@ -25,6 +25,42 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_stable_totals_find_intermediate_assignments_and_respect_capacity(self):
+        from itertools import permutations
+        from random import Random
+
+        match = model("matching")
+        rnd = Random(21)
+        for _ in range(50):
+            wishes, priorities = ([rnd.sample(range(5), 5) for _ in range(5)] for _ in range(2))
+            stable = {p for p in permutations(range(5)) if not match._blocking(wishes, priorities, dict(enumerate(p)))}
+            found = {tuple(p[i] for i in range(5)) for p in match._stable_sets(wishes, priorities)}
+            self.assertEqual(stable, found)
+        wishes = [[1, 0], [0, 1], [0, 1]]
+        priorities = [[0, 2, 1], [1, 0, 2]]
+        self.assertEqual(match.stable_totals(wishes, priorities, [2, 1]), {(3, 7, 3, 0), (5, 4, 1, 2)})
+        self.assertRaises(ValueError, match.stable_totals, wishes, priorities, [1, 1])
+        self.assertRaises(ValueError, match.stable_totals, wishes, [[0, 1, 1], [0, 1, 2]], [2, 1])
+
+    def test_stability_only_rules_out_incompatible_markets(self):
+        match = model("matching")
+        markets = evidence.table("rank_totals")["rows"]
+        papers = evidence.table("stability")["rows"]
+        sessions = {r["session"] for r in markets}
+        self.assertEqual((len(papers), len(sessions), len({(r["session"], r["market"]) for r in markets})), (15, 55, 440))
+        possible = [tuple(r["totals"]) in match.stable_totals(r["wishes"], r["priorities"], r["places"]) for r in markets]
+        self.assertTrue(all(ok or not r["stable"] for r, ok in zip(markets, possible)))
+        self.assertEqual((sum(possible), sum(r["stable"] for r in markets)), (186, 185))
+        errors = match._stability(papers, markets)
+        self.assertEqual(set(errors), sessions | {r["paper"] for r in papers})
+        for r in papers:
+            if evidence.held_back(r["paper"]):
+                share = sum(r["stable"]) / len(r["stable"])
+                guess = 100 * match.stable_fraction(r["applicants"], r["programs"])
+                self.assertAlmostEqual(errors[r["paper"]][0][0], abs(share - guess))
+        self.assertRaises(ValueError, match.stable_fraction, 5, 0)
+        self.assertFalse(standing("matching")["ranges"])
+
     def test_drifter_arrival_uses_the_first_crossing_and_both_flanks(self):
         import numpy as np
 

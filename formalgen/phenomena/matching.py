@@ -1,10 +1,10 @@
 """Matching and partner choice."""
 
-from itertools import product
-from statistics import mean
+from math import exp, log
+from statistics import mean, median
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, versus
 
 
 SPEC = {
@@ -159,12 +159,7 @@ def evidence():
         ranked = {(i, j) for j, liked in enumerate(priorities) for i in liked[:places[j]]}
         right = [sum(got[i][j] for i, j in guess) for guess in (_seated(row["wishes"], priorities, places), ranked)]
         seats.setdefault(f"{row['paper']} {row['session']}", []).append([*right, sum(map(sum, got))])
-    # Whatever the wishes, held offers leave nobody who would switch.
-    always, promised = {}, 100 * mean(not predict(*wishes)["blocking"] for wishes in product((0, 1), repeat=4))
-    papers = table("stability")
-    shares = {row["paper"]: mean(row["stable"]) for row in papers["rows"]}
-    for paper, share in shares.items():
-        always[paper] = [[abs(guess - share) for guess in (promised, usual(shares, paper, mean))]]
+    papers, totals = table("stability"), table("rank_totals")
     return [versus({session: [[mean(e) for e in zip(*markets)]] for session, markets in errors.items()},
                    rivals=["pairing first whoever earns most together"], unit="laboratory sessions", error="% of pairs wrong",
                    source=data["source"], locator=data["locator"],
@@ -179,18 +174,144 @@ def evidence():
                          "whether people state their true wishes. Wishes and priorities are set by the experimenters. Where first "
                          "choices were settled for good, many hid their wishes and half of the forecast places were wrong on the half "
                          "of the sessions used for choosing."),
-            versus(always, rivals=["the usual share elsewhere"], unit="papers", error="points off the share of stable markets",
-                   source=papers["source"], locator=papers["locator"],
-                   scope="Held offers, six groups of authors. The rule promises that every market ends stable. It keeps that promise "
-                         "for the lists people hand in, and many do not state their true wishes. On the half of the papers used for "
-                         "choosing, 64 % of the markets ended stable.")]
+            versus(_stability(papers["rows"], totals["rows"]), unit="papers or laboratory sessions",
+                   rivals=["always stable", "the usual share elsewhere", "nearest applicant count and rank bounds",
+                           "nearest market sizes and rank bounds", "similar competition and rank bounds",
+                           "nearest expected competition and rank bounds", "risk per applicant and rank bounds",
+                           "risk per program and rank bounds", "risk per applicant pair including self and rank bounds",
+                           "nearest applicant count and either side's preferred outcome",
+                           "nearest applicant count and past markets with the same totals"],
+                   error="points off the share of stable markets", source=papers["source"],
+                   locator=papers["locator"] + ". " + totals["source"] + ". " + totals["locator"],
+                   scope="The gain needs both settings. With only market sizes, estimate the risk of a blocking pair. With both "
+                         "sides' rank totals and first-choice counts after assignment, count every market compatible with stability. "
+                         "This is an upper bound. An unstable assignment can give the same totals. Neither setting alone settled "
+                         "the comparison. Held offers guarantee stability for submitted lists, which may differ from true wishes.")]
+
+
+def _seats(wishes, priorities, places):
+    """Make one receiver per place. Everyone asks for a program's places in the same order."""
+    school = [j for j, many in enumerate(places) for _ in range(many)]
+    lists = [[s for j in liked for s, program in enumerate(school) if j == program] for liked in wishes]
+    return school, lists, [priorities[j] for j in school]
 
 
 def _seated(wishes, priorities, places):
-    """Pairs of applicants and programs with several places. Each applicant asks for a program's places one after another."""
-    place = [(j, k) for j, many in enumerate(places) for k in range(many)]
-    lists = [[place.index((j, k)) for j in liked for k in range(places[j])] for liked in wishes]
-    return {(i, place[s][0]) for i, s in _pairs(lists, [priorities[j] for j, _ in place])[0].items()}
+    school, lists, receivers = _seats(wishes, priorities, places)
+    return {(i, school[s]) for i, s in _pairs(lists, receivers)[0].items()}
+
+
+def _stable_sets(first, second):
+    """From the proposer optimum, eliminate each exposed rotation in turn."""
+    rank = [{i: place for place, i in enumerate(liked)} for liked in second]
+    pending, seen = [_pairs(first, second)[0]], set()
+    while pending:
+        pairs = pending.pop()
+        key = tuple(pairs[i] for i in range(len(first)))
+        if key in seen:
+            continue
+        seen.add(key)
+        yield pairs
+        owner = {j: i for i, j in pairs.items()}
+        # Point to the holder of the next place willing to trade up to this applicant.
+        wants = {}
+        for i, liked in enumerate(first):
+            for j in liked[liked.index(pairs[i]) + 1:]:
+                if rank[j][i] < rank[j][owner[j]]:
+                    wants[i] = owner[j]
+                    break
+        while wants:
+            i, path = next(iter(wants)), []
+            while i in wants and i not in path:
+                path.append(i)
+                i = wants[i]
+            if i in path:
+                pending.append(pairs | {v: pairs[wants[v]] for v in path[path.index(i):]})
+            for v in path:
+                del wants[v]
+
+
+def stable_totals(wishes, priorities, places):
+    """Possible (applicant ranks, program ranks, applicant firsts, program firsts) in small balanced markets.
+
+    Lists contain zero-based IDs, best first. Ranks start at one. A program has one first choice even with several
+    places. Absence rules out stability. Presence alone cannot establish it. Enumeration can take exponential time.
+    """
+    n, m = len(wishes), len(places)
+    if (not n or len(priorities) != m or any(type(c) is not int or c < 1 for c in places) or sum(places) != n
+            or any(sorted(row) != list(range(m)) for row in wishes)
+            or any(sorted(row) != list(range(n)) for row in priorities)):
+        raise ValueError("Supply complete rankings and one place per applicant in total.")
+    school, first, second = _seats(wishes, priorities, places)
+    totals = set()
+    for pairs in _stable_sets(first, second):
+        applicants = [wishes[i].index(school[s]) + 1 for i, s in pairs.items()]
+        programs = [second[s].index(i) + 1 for i, s in pairs.items()]
+        totals.add((sum(applicants), sum(programs), applicants.count(1), programs.count(1)))
+    return totals
+
+
+def _survival(n, m, others, exposure):
+    rate = median(-log(p / 100) / exposure(a, b) for a, b, p in others)
+    return exp(-rate * exposure(n, m))
+
+
+def _competition(n, m):
+    # Expected ordered pairs choosing the same program under independent uniform first choices.
+    return n * (n - 1) / m
+
+
+def stable_fraction(applicants, programs):
+    """Rough advance estimate for held offers, assuming constant risk per competing pair. Inconclusive alone."""
+    if any(type(x) is not int or x < 1 for x in (applicants, programs)):
+        raise ValueError("Supply positive counts of applicants and programs.")
+    others = [(r["applicants"], r["programs"], mean(r["stable"])) for r in table("stability")["rows"]
+              if not held_back(r["paper"])]
+    return _survival(applicants, programs, others, _competition)
+
+
+def _stability(papers, markets):
+    errors = {}
+    sizes = {r["paper"]: (r["applicants"], r["programs"], mean(r["stable"])) for r in papers}
+    for paper, (n, m, share) in sizes.items():
+        others = [v for k, v in sizes.items() if k != paper and not held_back(k)]
+
+        def nearest(distance):
+            gaps = [distance(a, b) for a, b, _ in others]
+            return mean(p for gap, (_, _, p) in zip(gaps, others) if gap == min(gaps))
+
+        def survival(exposure):
+            return 100 * _survival(n, m, others, exposure)
+
+        closest = nearest(lambda a, b: abs(a - n))
+        guesses = [survival(_competition), 100, mean(p for _, _, p in others), closest,
+                   nearest(lambda a, b: (a - n)**2 + (b - m)**2), nearest(lambda a, b: abs(a*a/b - n*n/m)),
+                   nearest(lambda a, b: abs(_competition(a, b) - _competition(n, m))),
+                   survival(lambda a, b: a), survival(lambda a, b: b), survival(lambda a, b: a*a/b), closest, closest]
+        errors[paper] = [[abs(share - guess) for guess in guesses]]
+
+    sessions = {}
+    for row in markets:
+        sessions.setdefault(row["session"], []).append(row)
+    for session, rows in sessions.items():
+        others = [r for s, group in sessions.items() if s != session and not held_back(s)
+                  and s.split()[0] == session.split()[0] for r in group]
+        typical = mean(r["stable"] for r in others)
+        guesses = []
+        for row in rows:
+            possible = stable_totals(row["wishes"], row["priorities"], row["places"])
+            observed = tuple(row["totals"])
+            # The two extreme assignments favor opposite sides. Compare each size rule above
+            # with a shortcut using only these endpoints. A combined rank sum need not be monotone.
+            left, right = min(possible), max(possible)
+            bounds = all(min(a, b) <= t <= max(a, b) for a, b, t in zip(left, right, observed))
+            bounds &= min(sum(left[:2]), sum(right[:2])) <= sum(observed[:2]) <= max(sum(left[:2]), sum(right[:2]))
+            same = [r["stable"] for r in others if r["totals"] == row["totals"] and len(r["wishes"]) == len(row["wishes"])]
+            guesses.append([observed in possible, 1, typical, *([bounds] * 7), observed in (left, right),
+                            mean(same) if same else typical])
+        share = mean(r["stable"] for r in rows)
+        errors[session] = [[100 * abs(share - mean(column)) for column in zip(*guesses)]]
+    return errors
 
 
 def checks():
