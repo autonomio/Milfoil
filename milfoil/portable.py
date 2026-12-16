@@ -163,6 +163,11 @@ def _check_reference(previous, ref):
         if not isinstance(ref["rerun"], dict) or ref["rerun"].keys() != {"fixed", "written_for"}:
             raise ValueError("Invalid rerun reference")
         selection["fixed"] = ref["rerun"]["fixed"]
+    if "reading" in ref:
+        # The reference below is rebuilt from these three, so its controls and fits must agree with them.
+        if not isinstance(ref["reading"], dict) or not {"index", "value", "tolerance"} <= ref["reading"].keys():
+            raise ValueError("Invalid reading reference")
+        selection["reading"] = {k: ref["reading"][k] for k in ("index", "value", "tolerance")}
     if "node" in ref:
         element = previous["answer"]["elements"][ref["element"]]
         selection["node"] = element["nodes"].index(ref["node"])
