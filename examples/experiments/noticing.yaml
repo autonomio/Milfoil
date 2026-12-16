@@ -1,0 +1,12 @@
+version: milfoil/experiment/v1
+question: Do more reported urges mean more urges arose, or that more were noticed and reported?
+kind: simulation
+model: behavior
+fixed: {if_present: 0.75, if_absent: 0.25, false_positive: 0}
+controls:
+  opportunity: [0.5, 1]
+hypotheses:
+  reference: {state: 0.5, sensitivity: 0.5}
+  more_urges: {state: 0.75, sensitivity: 0.5}
+  better_detection: {state: 0.5, sensitivity: 0.75}
+displays: [reported, action, missed, reported_action_min, reported_action_max]

@@ -1,6 +1,7 @@
 """One opportunity, a binary state and an action that can occur in either state."""
 
 from itertools import permutations
+from math import fsum
 from statistics import mean
 
 from . import compare, finite_inputs
@@ -20,19 +21,21 @@ CANON = {
     "experience": {
         "contemplative_observation": "SN 36.6 distinguishes painful feeling from the further distress of "
                                      "resistance. SN 12.2 relates contact, feeling, craving and clinging.",
-        "observe": "Distinguish pleasant, unpleasant and neutral feeling. Record onset and duration "
-                   "of an urge separately from the response.",
-        "test": "Compare recognizing an urge with an equally long neutral pause. Measure the urge before assignment.",
+        "observe": "Distinguish pleasant, unpleasant and neutral feeling. Separate an urge arising, noticing it, "
+                   "reporting it and acting. A skipped probe is missing.",
+        "test": "Compare spontaneous reports with independent probes. More reports may reflect better detection. "
+                "Compare noticing with an equally long neutral pause, measuring baseline urge before assignment.",
         "sources": ["https://www.dhammatalks.org/suttas/SN/SN12_2.html",
                     "https://www.dhammatalks.org/suttas/SN/SN36_6.html",
                     "https://www.dhammatalks.org/suttas/MN/MN10.html",
+                    "https://www.nature.com/articles/s41598-026-66405-4",
                     "https://doi.org/10.1093/ntr/nty126"],
-        "equations": ["behavior/response"],
+        "equations": ["behavior/response", "behavior/report"],
     },
     "action": {
         "practice": "Śāntideva, Bodhicaryāvatāra 5.47–48. Examine the mind before acting or speaking "
                     "and pause when caught in attraction or aversion.",
-        "observe": "Record acting, waiting or declining and the immediate and delayed costs of alternatives.",
+        "observe": "Record intention before acting, waiting or declining, and the immediate and delayed costs of alternatives.",
         "test": "Vary reward timing while holding amounts fixed. Compare choices with and without the state.",
         "sources": [HOFMANN, "https://doi.org/10.1016/j.beproc.2008.12.017",
                     "https://doi.org/10.1901/jeab.1979.32-269",
@@ -43,7 +46,8 @@ CANON = {
         "contemplative_observation": "MN 19 reports that recurrent patterns of thought incline the mind "
                                      "toward the same themes.",
         "observe": "Track repeated action and received reward independently in the same context.",
-        "test": "Change reward at fixed repetition. Compare learning from outcomes with learning from doing.",
+        "test": "Use learning (49) twice at the same cue. Change reward at fixed repetition. "
+                "Compare expectation from reward with the trace from action.",
         "sources": ["https://www.dhammatalks.org/suttas/MN/MN19.html",
                     "https://doi.org/10.1037/rev0000120", "https://doi.org/10.1525/collabra.92949"],
         "equations": ["behavior/expectation", "behavior/habit"],
@@ -53,7 +57,8 @@ CANON = {
                     "The directions below apply this distinction to switching between observed states.",
         "observe": "Track each wanted or unwanted pattern separately. Review consequences for self and others "
                    "before, during and after action.",
-        "test": "Link successive opportunities. Compare entry, exit and recovery after support is withdrawn.",
+        "test": "Use switching (29) for starts and lapses, renewal (30) for time to return. "
+                "Compare original groups after support ends. Use causation (58) only with sufficient pre-assignment strata.",
         "sources": ["https://www.dhammatalks.org/suttas/SN/SN45_8.html",
                     "https://www.dhammatalks.org/suttas/MN/MN61.html",
                     "https://doi.org/10.1038/s41586-021-04128-4"],
@@ -68,10 +73,10 @@ CANON = {
 SPEC = {
     "basis": "model",
     "title": "Behavior change",
-    "native": "Split action at a necessary opportunity by a recorded state such as an urge. Split a change in action between the "
-              "opportunity, the state and the response to it.",
+    "native": "Split a change in action between opportunity, state and response. Allow imperfect reports of the state.",
     "relation": "action = opportunity × (state × if_present + (1 − state) × if_absent). Each part of a change is what moving that "
-                "factor alone does, averaged over every order in which the three can move.",
+                "factor alone does, averaged over every order in which the three can move. For reports replace the two "
+                "response rates with sensitivity and false_positive. Bound joint reports and actions within each state.",
     "inputs": {
         "opportunity": "probability of an eligible window",
         "state": "probability of the state given eligibility",
@@ -81,6 +86,8 @@ SPEC = {
         "state_change": "added to state",
         "present_change": "added to if_present",
         "absent_change": "added to if_absent",
+        "sensitivity": "positive report probability given eligibility and state present",
+        "false_positive": "positive report probability given eligibility and state absent",
     },
     "outputs": {
         "action": "active probability",
@@ -91,12 +98,18 @@ SPEC = {
         "from_opportunity": "part of it due to opportunity",
         "from_state": "part due to how often the state arises",
         "from_response": "part due to what people do with and without it",
+        "reported": "positive report probability per window",
+        "missed": "probability of a present state with a negative report per window",
+        "reported_action_min": "least possible joint probability of positive report and action per window",
+        "reported_action_max": "greatest possible joint probability of positive report and action per window",
     },
     "domain": "All probabilities in [0,1] for one population and window, also after the changes. Action requires eligibility. "
               "Use conditional rates from the same population. A zero-weight branch contributes nothing. "
-              "Unknown state or action is missing, never absence.",
+              "Unknown state, report or action is missing, never absence. Report outputs use baseline rates. "
+              "Defaults treat the recorded state as its own report. Modeling a distinct underlying state requires "
+              "independent measurements or explicit assumptions about both reporting rates.",
     "example": {"opportunity": 1, "state": 0.5, "if_present": 0.75, "if_absent": 0.25, "opportunity_change": 0,
-                "state_change": 0, "present_change": 0, "absent_change": 0},
+                "state_change": 0, "present_change": 0, "absent_change": 0, "sensitivity": 1, "false_positive": 0},
     "transfers": [
         {"target": "Urge and response",
          "mapping": "Measure urge before choice. Compare fewer urges with less action given an urge.",
@@ -105,20 +118,28 @@ SPEC = {
          "mapping": "Use a noticed cue as the state. Allow action without that cue.",
          "limit": "A delivered prompt may go unnoticed. A self-initiated action can have other cues."},
     ],
-    "sources": ["behavior/response", HOFMANN],
+    "sources": ["behavior/response", "behavior/report", HOFMANN, "https://causality.cs.ucla.edu/blog/index.php/2019/11/"],
     "canon": CANON,
 }
 
 
 @finite_inputs(SPEC)
-def predict(opportunity, state, if_present, if_absent, opportunity_change=0, state_change=0, present_change=0, absent_change=0):
+def predict(opportunity, state, if_present, if_absent, opportunity_change=0, state_change=0, present_change=0,
+            absent_change=0, sensitivity=1, false_positive=0):
     before = (opportunity, state, (if_present, if_absent))
     after = (opportunity + opportunity_change, state + state_change, (if_present + present_change, if_absent + absent_change))
-    if not all(0 <= p <= 1 for o, s, response in (before, after) for p in (o, s, *response)):
+    if not (0 <= sensitivity <= 1 and 0 <= false_positive <= 1
+            and all(0 <= p <= 1 for o, s, response in (before, after) for p in (o, s, *response))):
         raise ValueError(SPEC["domain"])
     present = opportunity * state
+    absent = opportunity * (1 - state)
     with_state = present * if_present
-    without_state = opportunity * (1 - state) * if_absent
+    without_state = absent * if_absent
+    # Fréchet bounds in each stratum. Reporting and acting may depend on each other.
+    reported = present * sensitivity + absent * false_positive
+    low = (present * max(0, fsum((if_present, sensitivity, -1)))
+           + absent * max(0, fsum((if_absent, false_positive, -1))))
+    high = present * min(if_present, sensitivity) + absent * min(if_absent, false_positive)
     parts = [0, 0, 0]
     for order in permutations(range(3)):
         now = list(before)
@@ -127,7 +148,9 @@ def predict(opportunity, state, if_present, if_absent, opportunity_change=0, sta
             parts[k] += (_action(*now) - start) / 6
     return dict(action=min(opportunity, with_state + without_state), with_state=with_state,
                 without_state=without_state, state_only=present * (1 - if_present), change=sum(parts),
-                from_opportunity=parts[0], from_state=parts[1], from_response=parts[2])
+                from_opportunity=parts[0], from_state=parts[1], from_response=parts[2],
+                reported=min(opportunity, reported), missed=present * (1 - sensitivity),
+                reported_action_min=min(low, opportunity), reported_action_max=min(high, opportunity))
 
 
 def _action(opportunity, state, response):
@@ -138,7 +161,8 @@ def sample(r):
     before = [r.random() for _ in range(4)]
     after = [r.choice([p, r.random()]) for p in before]
     names = list(SPEC["inputs"])
-    return dict(zip(names, before)) | {name: b - a for name, a, b in zip(names[4:], before, after)}
+    moves = {name: b - a for name, a, b in zip(names[4:8], before, after)}
+    return dict(zip(names, before)) | moves | dict(sensitivity=r.random(), false_positive=r.random())
 
 
 def own_test():
@@ -155,7 +179,8 @@ def own_test():
 def invariants():
     def relabeled(x):
         other = x | dict(state=1 - x["state"], state_change=-x["state_change"], if_present=x["if_absent"], if_absent=x["if_present"],
-                         present_change=x["absent_change"], absent_change=x["present_change"])
+                         present_change=x["absent_change"], absent_change=x["present_change"],
+                         sensitivity=x["false_positive"], false_positive=x["sensitivity"])
         here, there = predict(**x), predict(**other)
         return here["action"] + 3 * here["change"] + 7 * here["from_state"], there["action"] + 3 * there["change"] + 7 * there["from_state"]
 
@@ -166,6 +191,11 @@ def invariants():
         y = predict(**x)
         return y["from_opportunity"] + y["from_state"] + y["from_response"], after["action"] - y["action"]
 
+    def complement(x):
+        y = predict(**x)
+        negative = predict(**x | dict(sensitivity=1 - x["sensitivity"], false_positive=1 - x["false_positive"]))
+        return y["reported_action_min"] + negative["reported_action_max"], y["action"]
+
     def undone(x):
         keys = ("opportunity", "state", "if_present", "if_absent")
         moves = ("opportunity_change", "state_change", "present_change", "absent_change")
@@ -175,6 +205,7 @@ def invariants():
                 -there["from_opportunity"] - 3 * there["from_state"] - 7 * there["from_response"])
 
     return [holds("Relabeling the states and exchanging conditional rates preserves total action", sample, relabeled),
+            holds("The least action with a positive report leaves the most with a negative report", sample, complement),
             holds("The three parts add up to the whole change", sample, whole),
             holds("Undoing a change reverses every part of it", sample, undone)]
 
@@ -234,11 +265,12 @@ def _commute(workers, at_home, no_vehicle, drive_with, drive_without):
 
 def checks():
     # Of 100 windows, 80 are eligible. Of those, 20 have the state and 60 do not.
-    case = predict(0.8, 0.25, 0.75, 0.1)
+    case = predict(0.8, 0.25, 0.75, 0.1, sensitivity=0.6, false_positive=0.05)
     # Then the state turns up in 40 of the 80 and the response to it drops to one in two.
     moved = predict(0.8, 0.25, 0.75, 0.1, state_change=0.25, present_change=-0.25)
     return [compare(key, case[key], count / 100, method="count outcomes in 100 synthetic windows")
-            for key, count in dict(with_state=15, without_state=6, state_only=5, action=21).items()] + [
+            for key, count in dict(with_state=15, without_state=6, state_only=5, action=21,
+                                   reported=15, missed=8, reported_action_min=7, reported_action_max=15).items()] + [
         compare("Change", moved["change"], 0.03, method="24 of 100 windows after and 21 before"),
         compare("Part due to more frequent states", moved["from_state"], 0.105,
                 method="mean of 13 windows with the old response and 8 with the new one"),

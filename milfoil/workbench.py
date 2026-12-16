@@ -63,7 +63,11 @@ def experiments():
             "Heat transfer": read_document(folder / "heat.yaml"),
             "Thermostat": read_document(folder / "controller.yaml"),
             "Urge and response": read_document(folder / "behavior.yaml"),
-            "Starting and continuing": read_document(folder / "practice.yaml")}
+            "Noticing an urge": read_document(folder / "noticing.yaml"),
+            "Starting and continuing": read_document(folder / "practice.yaml"),
+            "Repetition without reward": read_document(folder / "repetition.yaml"),
+            "Return after a lapse": read_document(folder / "return.yaml"),
+            "Who gets a reminder": read_document(folder / "reminder.yaml")}
 
 
 def opening():
