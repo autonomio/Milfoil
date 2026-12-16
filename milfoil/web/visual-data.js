@@ -163,18 +163,29 @@ function hatching(x0, y0, w, h, pitch) {
 }
 
 // A matrix of values. The selected row is bracketed, never recoloured, so its
-// density still compares fairly with the other rows.
+// density still compares fairly with the other rows. What the columns are
+// heads them at the right, as an x axis title would; what the rows are heads
+// the row names.
 function heatmap(k) {
   const {chart, width: w, element, selected, size} = k;
-  const {items, labels, unit} = element;
+  const {items, labels, unit, x_label, y_label} = element;
   const data = items.map(d => d.values), n = items.length, cols = data[0].length;
-  const left = clamp(Math.max(...items.map(d => measure(d.label, size))) + 16, size * 3, w * .3);
+  const [xName, xUnit] = parts(x_label), [yName, yUnit] = parts(y_label);
+  const columns = title(xName, xUnit), rows = title(yName, yUnit);
+  const left = clamp(Math.max(...items.map(d => measure(d.label, size)), rows ? Math.min(measure(rows, size), w * .3) : 0)
+    + 16, size * 3, w * .3);
   const dx = (w - left - 2) / cols, dy = clamp(232 / n, size * 1.8, size * 3);
-  const top = size * 1.6, [lo, hi] = extent(data.flat());
+  const head = columns ? size * 1.4 : 0, names = head + size * .75;
+  const top = head + size * 1.6, [lo, hi] = extent(data.flat());
   const pitch = v => hi === lo ? 4.5 : 9 - 6.6 * (v - lo) / (hi - lo);
   const name = j => labels[j] || String(j + 1), widest = Math.max(dx - 4, size * 3);
+  // Every cell carries its number when all of them fit, else none does and
+  // the readout carries the selected row, as in a histogram.
+  const numbered = data.flat().every(v => measure(number(v), size) + 8 < dx);
+  if (columns) text(chart, columns, w - 1, size * .75, {anchor: "end", size, fill: INK.muted, width: w - left - 1});
+  if (rows) text(chart, rows, 1, names, {size, fill: INK.muted, width: left - 16});
   for (const {v: j, x} of labelled([...Array(cols).keys()], j => left + (j + .5) * dx, name, size, 1, w - 1, widest))
-    text(chart, name(j), x, size * .75, {anchor: "middle", size, fill: INK.muted, width: widest});
+    text(chart, name(j), x, names, {anchor: "middle", size, fill: INK.muted, width: widest});
   data.forEach((v, i) => {
     const g = item(k, i, items[i].label + " · " + reading(element, i)), y = top + i * dy, active = i === selected;
     text(g, items[i].label, 1, y + dy / 2, {width: left - 16, size, fill: active ? INK.info : INK.text,
@@ -182,8 +193,7 @@ function heatmap(k) {
     v.forEach((value, j) => {
       const x = left + j * dx, inset = Math.min(2, dx * .1);
       path(g, hatching(x + inset, y + inset, dx - 2 * inset, dy - 2 * inset, pitch(value)), INK.mark, PEN.guide);
-      const s = number(value);
-      if (measure(s, size) + 8 < dx) text(g, s, x + dx / 2, y + dy / 2, {anchor: "middle", size, fill: INK.text});
+      if (numbered) text(g, number(value), x + dx / 2, y + dy / 2, {anchor: "middle", size, fill: INK.text});
     });
     if (active) path(g, `M${left - 7} ${y + 3}h-3V${y + dy - 3}h3`, INK.info, PEN.bold);
     hit(g, 0, y, w, dy);

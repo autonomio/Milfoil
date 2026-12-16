@@ -38,38 +38,57 @@ LAB = {
 }
 TIMED = [form for form, (purpose, _, _) in LAB.items() if purpose.endswith(TIME)]
 
-DIAGRAMS = {
-    "sequence": "Ordered process or argument, one item per stage",
-    "cycle": "Closed feedback loop in item order. Optionally [polarity] for every item: 1 when the next item"
-             " moves the same way, -1 when it moves the opposite way",
-    "tree": "Hierarchy in parent-first order. Root links=[], each other item links=[index of parent]."
-            " Optionally [value] for every item",
-    "decision": "Paths from a question, one item and consequence per choice",
-    "timeline": "Chronology, optionally [position] for every item, ascending",
-    "venn": "Three items in order: left only, shared, right only. labels: the two set names, left then right",
-    "dots": "Unit grid. One item [highlighted,total], integers, total 1..400",
-    "treemap": "Relative sizes, each [positive weight]",
-    "funnel": "Successive stages, [count] decreasing or level",
-    "allocation": "Parts of one budget, each [nonnegative amount]",
+# Each purpose says when to use the form, the shape of its item values and
+# what the shared fields mean for it. Errors quote it, so it names the shape.
+DATA = {
+    "bars": "Compare one signed magnitude across items [value]",
+    "slope": "Each item's change between two moments [before,after]. labels: the two moments, or []",
+    "waterfall": "Signed effects that add up to a net change, in order [signed change]",
+    "interval": "Estimates with their uncertainty, such as confidence intervals [low,estimate,high]",
+    "box": "Distributions compared by quartiles [min,q1,median,q3,max]",
+    "scatter": "How two measures relate across items [x,y]. x_label and y_label: the two measures",
+    "line": "Series over evenly spaced positions, one item per series of 2..64 aligned y values."
+            " labels: one name per position, such as years, or []",
+    "heatmap": "A matrix, one item per row of 1..16 aligned values. labels: the column names."
+               " x_label: what the columns are. y_label: what the rows are. unit: of the cells",
+    "histogram": "How one measure is distributed, non-overlapping ordered bins [low,high,count]."
+                 " x_label: the measure. unit: its unit",
+    "pareto": "Options by cost and gain [cost,gain], the frontier joining those no other option beats."
+              " x_label: the cost. y_label: the gain",
+    "calibration": "Forecast reliability [predicted probability,observed frequency], both 0..1",
+    "band": "A central value and its range across successive settings, one item per setting [low,central,high]",
+    "dots": "A count out of a total, one mark per unit. One item [highlighted,total], integers, total 1..400."
+            " unit: what is counted",
+    "treemap": "Shares of a whole by area [positive weight]",
+    "funnel": "How many remain through successive stages [count], decreasing or level. unit: what is counted",
+    "allocation": "Parts of one budget [nonnegative amount]",
 }
 
-DATA = {
-    "bars": "Compare signed magnitudes [value]",
-    "slope": "Paired changes [before,after]",
-    "waterfall": "Cumulative effects [signed change]",
-    "interval": "Bounds [low,estimate,high]",
-    "box": "Distribution [min,q1,median,q3,max]",
-    "scatter": "Pairs [x,y]",
-    "line": "One item per series of 2..64 aligned y values",
-    "heatmap": "One item per matrix row of 1..16 aligned values",
-    "histogram": "Non-overlapping ordered bins [low,high,count]",
-    "pareto": "Non-dominated options [cost,gain]",
-    "calibration": "Reliability [predicted probability,observed frequency], both 0..1",
-    "band": "Uncertainty across successive settings [low,central,high]",
+DIAGRAMS = {
+    "sequence": "An ordered process or argument, one item per stage",
+    "cycle": "A closed feedback loop in item order. Optionally [polarity] for every item: 1 when the next item"
+             " moves the same way, -1 when it moves the opposite way",
+    "tree": "A hierarchy in parent-first order. Root links=[], each other item links=[index of parent]."
+            " Optionally [value] for every item, in unit",
+    "decision": "Paths from a question, one item per choice with its consequence in detail",
+    "timeline": "A chronology, optionally [position] for every item, ascending, such as a year",
+    "venn": "Two overlapping sets. Three items in order: left only, shared, right only."
+            " labels: the two set names, left then right",
+}
+
+# What every form of a group has in common, ahead of its forms in the guide.
+INTRO = {
+    "data": "Data charts show values measured, reported by a named source or derived from this turn's results,"
+            " never invented. x_label and y_label name the axes and may end in \" · unit\". unit is the unit of"
+            " the values unless a form says otherwise. Leave labels [] unless a form names them.",
+    "diagram": "Diagrams show structure and reasoning, basis conceptual unless the items come from a named source."
+               " Each item's detail is what the reader sees on selecting it.",
+    "model": "Models are built-in equations the reader can move, basis illustrative. parameters hold the"
+             " answer's starting values in the order given; each slider spans the neighbourhood of its value.",
 }
 
 FORMS = {**DATA, **DIAGRAMS, **{k: v[0] for k, v in LAB.items()}}
-LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3)
+LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treemap=12, funnel=12, allocation=12)
 LENGTHS = dict(bars=1, slope=2, waterfall=1, interval=3, box=5, scatter=2, histogram=3, pareto=2,
                calibration=2, band=3, tradeoff=2, dots=2, treemap=1, funnel=1, allocation=1)
 
@@ -89,10 +108,11 @@ def catalog():
 
 CATALOG = catalog()
 GUIDE = "\n".join(
-    f"{key} ({info['max_items']} items max) {info['purpose']}"
-    + (". parameters in order: " + ", ".join(f"{c['label']} {c['min']}..{c['max']}"
-                                            for c in info["controls"]) if info["controls"] else "")
-    for key, info in CATALOG.items())
+    "\n".join([intro] + [f"{key} ({info['max_items']} items max) {info['purpose']}"
+                         + (". parameters in order: " + ", ".join(f"{c['label']} {c['min']}..{c['max']}"
+                                                                 for c in info["controls"]) if info["controls"] else "")
+                         for key, info in CATALOG.items() if info["group"] == group])
+    for group, intro in INTRO.items())
 
 
 class Item(Record):
@@ -183,20 +203,21 @@ class Visual(Record):
 
 
 def complete_visual(answer):
-    """For text-only replies, illustrate the actual decision or argument, never invented numbers."""
+    """For text-only replies, draw the argument's steps, never invented numbers.
+
+    The choices already stand as buttons under every answer, so the figure traces
+    the sections that lead to them: the titled sections, or else the finding and
+    the question it leaves."""
     if any(element["kind"] != "text" for element in answer["elements"]):
         return
-    choices = [c for c in answer["choices"] if c.strip()]
-    decision = len(choices) >= 2
-    entries = [(c, "") for c in choices] if decision else [
-        (e["title"], e["text"]) for e in answer["elements"] if e["title"].strip()]
+    entries = [(e["title"], e["text"]) for e in answer["elements"] if e["title"].strip()]
     if len(entries) < 2:
         entries = [(answer["title"], answer["insight"])]
         if answer["question"].strip():
             entries.append((answer["question"], ""))
-    visual = Visual(kind="visual", form="decision" if decision else "sequence",
-                    title=(answer["question"].strip() if decision else "") or answer["title"],
-                    description=answer["insight"], basis="conceptual", x_label="", y_label="", unit="",
-                    labels=[], parameters=[], items=[Item(label=k, detail=v, values=[], links=[]) for k, v in entries[:12]])
+    visual = Visual(kind="visual", form="sequence", title="The argument, step by step",
+                    description="The steps of this answer, in the order it argues them.", basis="conceptual",
+                    x_label="", y_label="", unit="", labels=[], parameters=[],
+                    items=[Item(label=k, detail=v, values=[], links=[]) for k, v in entries[:12]])
     visual.check()
     answer["elements"].append(visual.model_dump())
