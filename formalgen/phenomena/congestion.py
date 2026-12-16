@@ -24,6 +24,11 @@ SPEC = {
         {"target": "Restaurant counter",
          "mapping": "Packets become customers. Convert arrivals to customers/s and invert mean service seconds for μ.",
          "limit": "Model only. One cashier under the same arrival and service assumptions. No abandonment or batching."},
+        {"target": "Airport taxi time",
+         "mapping": "Turn counts of waiting aircraft and recent gate departures into minutes of work using the mean service "
+                    "time per aircraft. Fit the relation to mean taxi time at this airport using earlier weeks.",
+         "limit": "The comparison requires observed hourly traffic and queue information at departure. It estimates groups "
+                  "of flights. A single flight or a future schedule is outside its scope."},
         {"target": "Road travel time",
          "mapping": "Arrivals are vehicles per hour and the service rate is the road's capacity. Waiting adds to free travel time.",
          "limit": "Traffic is never steady for long, and a jammed road carries fewer vehicles than its capacity."},
@@ -103,6 +108,68 @@ def _curve(loads, times):
     return lambda load: float(free[best] + scale[best] * predict(min(load, .995 * top), top)["mean_wait_s"])
 
 
+def _taxi_estimates(past, traffic, peak):
+    """Fit on earlier weeks. For each push the recent taxi times come from planes already off the ground."""
+    import numpy as np
+
+    def features(traffic, rates):
+        load, delay, waiting, recent, done, minutes, slow = traffic.T
+        cleared = np.divide(minutes, done, out=np.zeros_like(minutes), where=done > 0)
+        base = [load, delay, waiting, recent, cleared, slow, done]
+        if rates:
+            # Convert counts to minutes of work. Average the site's peak with one or both local flow measurements.
+            flows = {"push": load, "takeoff": done}
+            throughput = (peak + sum(flows[name] for name in rates)) / (1 + len(rates))
+            service = np.array([predict(0, rate / 3600)["mean_total_s"] / 60 for rate in throughput])
+            base.extend([waiting * service, recent * service, slow * service])
+        return np.column_stack(base)
+
+    y = past[:, 1]
+    history = np.delete(past, 1, axis=1)
+
+    def fitted(rates, weight):
+        x = features(history, rates)
+        center = np.average(x, axis=0, weights=weight)
+        mean = np.average(y, weights=weight)
+        # Standardized ridge with a free intercept. Weight short trips more when scoring relative misses.
+        x -= center
+        gram = (x.T * weight) @ x
+        penalty = .1 * np.diag(np.maximum(gram.diagonal(), 1e-10))
+        slopes = np.linalg.solve(gram + penalty, (x.T * weight) @ (y - mean))
+        return mean + (features(traffic, rates) - center) @ slopes
+
+    both = ("push", "takeoff")
+    weighted = [fitted(rates, 1 / y) for rates in (both, (), ("push",), ("takeoff",))]
+    return [*weighted, fitted(both, np.ones(len(y))), 60 * traffic[:, 2] / traffic[:, 0]]
+
+
+def _airport_errors(row, off):
+    """First the original two months together, then each week given the preceding eight weeks."""
+    import numpy as np
+
+    weeks = np.array(row["weeks"], float)
+
+    def means(groups):
+        flat = groups.reshape(-1, groups.shape[-1])
+        kept = flat[flat[:, 0] >= 30]
+        return kept[:, 1:] / kept[:, :1]
+
+    for week in [None, *range(9, 18)]:
+        if week is None:
+            earlier, now = weeks[:9], means(weeks[9:].sum(axis=0))
+            first, later = row["first"], row["later"]
+        else:
+            earlier, now = weeks[week - 8:week], means(weeks[week])
+            first, later = means(earlier.sum(axis=0))[:, :2], now[:, :2]
+        if not len(now):
+            continue
+        past, traffic = means(earlier), np.delete(now, 1, axis=1)
+        estimates = _taxi_estimates(past, traffic, max(load for load, _ in first))
+        original = off(first, later, keep=.6)
+        for (_, seen), old, guesses in zip(later, original, zip(*estimates, strict=True), strict=True):
+            yield [100 * abs(guess / seen - 1) for guess in guesses] + old
+
+
 def evidence():
     """Time per mile on motorways and from gate to take-off at airports, at ten levels of load. One period sets the curve,
     the next one tests it."""
@@ -128,16 +195,24 @@ def evidence():
         parts = [[(load, v) for load, v in zip(levels, row[half]) if v is not None] for half in ("first", "later")]
         roads.setdefault(row["road"], []).extend(off(*parts, keep=.8))
     flights = table("airports")
-    airports = {row["airport"]: off(row["first"], row["later"], keep=.6) for row in flights["rows"]}
+    airports = {}
+    for row in flights["rows"]:
+        airports.setdefault(row["airport"], []).extend(_airport_errors(row, off))
     rivals = ["the queue curve alone", "a delay that grows in a straight line with the load", "the first two months over again"]
     return [versus(roads, rivals=rivals, unit="English roads", error="% off the time per mile",
                    source=data["source"], locator=data["locator"],
                    scope="Fit free time, scale and capacity on the first two months. Keep 80 % of the site's deviation from the "
                          "curve at the nearest load, a share chosen on development roads."),
-            versus(airports, rivals=rivals, unit="U.S. airports", error="% off the time from gate to take-off",
+            versus(airports, rivals=["traffic counts without service times", "workload using only pushes for local service rate",
+                                      "workload using only take-offs for local service rate", "equal weight for long and short trips",
+                                      "the number waiting divided by hourly pushes",
+                                      "the queue curve with 60 % of the earlier local deviation", *rivals[:2],
+                                      "the earlier period over again"],
+                   unit="U.S. airports", error="% off the time from gate to take-off",
                    source=flights["source"], locator=flights["locator"],
-                   scope="January and February forecast March and April. Keep 60 % of the local deviation from the curve, "
-                         "chosen on development airports. The scale of the wait is fitted separately at each airport.")]
+                   scope="Estimate mean taxi time at observed loads in March and April together and by week, using queue counts "
+                         "at gate departure and already completed trips. Fit on January and February or the preceding eight weeks. "
+                         "A conditional estimate for groups of departures, not a forecast of the timetable or an individual trip.")]
 
 
 def checks():

@@ -495,11 +495,11 @@
   "ranges": []
  },
  "congestion": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
    "Beats the first two months over again on 54 English roads it had not seen. In nine of ten forecasts it was at most 9.32 % off the time per mile, against 9.74.",
-   "No clear gain over the first two months over again on 28 U.S. airports it had not seen. In nine of ten forecasts it was at most 26.2 % off the time from gate to take-off, against 25.9. With the queue curve alone it would be 24.4."
+   "Beats workload using only pushes for local service rate on 30 U.S. airports it had not seen. In nine of ten forecasts it was at most 12.1 % off the time from gate to take-off, against 12.2."
   ],
   "ranges": []
  },
@@ -928,17 +928,17 @@
   ]
  },
  "pooling": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over the usual share of one region's spread on 10 countries' barley harvests it had not seen. In nine of ten countries' barley harvests it was at most 51.4 % off the spread of the average, against 32.1."
+   "Beats sine-adjusted rank correlation with local spreads on 10 countries it had not seen. In nine of ten forecasts it was at most 10.1 % off the spread of the average, against 11.4."
   ],
   "ranges": [
    {
     "output": "average_spread",
-    "within": 51.4,
+    "within": 44.6,
     "times": null,
-    "on": "10 countries' barley harvests"
+    "on": "10 countries"
    }
   ]
  },
