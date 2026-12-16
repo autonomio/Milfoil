@@ -1,0 +1,11 @@
+version: milfoil/experiment/v1
+question: Can reminders look harmful when they help regular and occasional practitioners equally?
+kind: simulation
+model: causation
+fixed: {with_a: 0.85, without_a: 0.75, with_b: 0.35, without_b: 0.25}
+controls:
+  share_a: [0.25, 0.5, 0.75]
+hypotheses:
+  equal_offer: {treated_a: 0.5, treated_b: 0.5}
+  mostly_occasional: {treated_a: 0.2, treated_b: 0.8}
+displays: [association, effect, bias]
