@@ -218,6 +218,10 @@ def main(argv=None):
         from milfoil.agent import main as agent
 
         return agent(argv[1:])
+    if argv[:1] == ["behavior"]:
+        from milfoil.behavior import main as behavior
+
+        return behavior(argv[1:])
     if argv[:1] == ["investigate"]:
         parser = argparse.ArgumentParser(prog="milfoil investigate",
                                          description="Rank finite tests by expected information per cost.")
@@ -274,7 +278,7 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(
         prog="milfoil", description=__doc__,
-        epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, chat, compose, equations, fluids, investigate, phenomena, "
+        epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, behavior, chat, compose, equations, fluids, investigate, phenomena, "
                "relationships, texts, training, units, verify, workbench, world. Use milfoil COMMAND --help for details.",
     )
     parser.add_argument("--version", action="version", version=f"Milfoil {__version__}")

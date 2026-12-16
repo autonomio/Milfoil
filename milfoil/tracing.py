@@ -92,7 +92,7 @@ def traced(function, *, operation=None):
             request = args[0] if args else kwargs.get("document")
             op = request.get("operation") if isinstance(request, dict) else None
             name = op if op in ("experiment", "evaluate", "phenomenon", "investigate",
-                                "equation", "symbolic", "catalog") else "invalid"
+                                "equation", "symbolic", "catalog", "behavior") else "invalid"
             if name == "experiment" and request.get("action") in ("run", "replay", "compare", "fork", "compile"):
                 event["action"] = request["action"]
         event.update(operation=name, request_id=_identity(request))
