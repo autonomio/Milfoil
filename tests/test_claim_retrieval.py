@@ -4,12 +4,13 @@ from copy import deepcopy
 from hashlib import sha256
 from io import StringIO
 import json
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from milfoil import _claim_reader, chat
+from milfoil import _claim_reader, chat, claim_store
 from milfoil.inquiry import Inquiry, Recall, Reply, context_for, parse_reply
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
@@ -47,9 +48,9 @@ class RetrievalTests(unittest.TestCase):
         return continuation(self.desk.book)["research_state"]["claims"][0]["id"]
 
     def test_pinned_resolvent_reader(self):
-        # autonomio/resolvent scripts/claim_reader.py, core 1.23.0. MIT notice in data/.
+        # autonomio/resolvent scripts/claim_reader.py, core 1.24.0. MIT notice in data/.
         self.assertEqual(sha256(Path(_claim_reader.__file__).read_bytes()).hexdigest(),
-                         "c7d1b03043602730519220ed53b788df31bd2d8db45b4e7ce5f434c3036cb809")
+                         "d5d1f25c975dd4a2f65d46cfc6ff4d0f35a50bb4ab6df9bbd7fadcb0c6b0b2de")
 
     def test_worker_reads_beyond_both_snapshots_without_mutating_the_ledger(self):
         key = self.save(3, "The original calibration passed at 16 L.")
@@ -157,7 +158,8 @@ class RetrievalTests(unittest.TestCase):
         with patch("milfoil.chat.codex_turn", side_effect=[Reply.model_validate(r) for r in script]):
             key = call("alpha")["claims"][0]["id"]
         with patch("milfoil.chat.publish_chat") as publish:
-            self.assertEqual(call("alpha", "--find", "calibration")["items"][0]["id"], key)
+            with patch.object(Inquiry, "_restore", side_effect=AssertionError("Fetched full thread")):
+                self.assertEqual(call("alpha", "--find", "calibration")["items"][0]["id"], key)
             self.assertEqual(call("beta", "--find", "")["total"], 0)
             self.assertEqual(call("alpha", "--expand", key)["items"], [])
             self.assertEqual(json.loads(call("alpha", "--inspect", key)["text"])["claim"]["id"], key)
@@ -199,3 +201,86 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(desk.book["phase"], "interrupted")
         self.assertIn("Read budget", desk.book["error"])
         self.assertEqual(len(calls[-1]["recalled"]), 2)
+
+    def test_index_matches_frozen_reader_without_loading_the_ledger(self):
+        first = self.save(3, "Étalon outlet")
+        with patch.object(claim_store, "_history", side_effect=AssertionError("Rebuilt on append")):
+            second = self.save(4, "Outlet comparison", [first])
+        thread = self.desk.book["id"]
+
+        def compare():
+            db = self.desk.db
+            raw, = db.execute("SELECT body FROM inquiries WHERE id=?", (thread,)).fetchone()
+            expected = claim_reader(json.loads(raw))
+            trace = []
+            db.set_trace_callback(trace.append)
+            try:
+                for history in (False, True):
+                    for op, query in (("find", "ÉTALON outlet outlet"), ("find", ""),
+                                      ("find", "missing"), ("expand", second), ("inspect", first)):
+                        args = dict(include_retired=history, max_bytes=1024, limit=1)
+                        if op != "find" and not history and expected.claims[query]["state"] != "active":
+                            with self.assertRaises(ValueError):
+                                claim_store.read(db, thread, op, query, **args)
+                            continue
+                        offset = 0
+                        while offset is not None:
+                            page = claim_store.read(db, thread, op, query, offset=offset, **args)
+                            self.assertEqual(page, expected.read(op, query, offset=offset, **args))
+                            offset = page["next_offset"]
+            finally:
+                db.set_trace_callback(None)
+            self.assertFalse(any("FROM inquiries" in sql for sql in trace))
+            details = [sql for sql in trace if "SELECT detail" in sql]
+            self.assertTrue(details and all(first in sql for sql in details))
+            self.assertTrue(any("FROM claim_terms" in sql for sql in trace))
+            self.assertTrue(any("FROM claim_edges" in sql for sql in trace))
+
+        compare()
+        self.save(2, "Corrected outlet", supersedes=[first])
+        compare()
+        self.save(3, "Reintroduced calibration")
+        compare()
+        self.assertEqual(claim_store.read_saved(self.path, thread, "find", "étalon")["total"], 0)
+
+    def test_old_databases_backfill_once_and_old_writers_invalidate_the_index(self):
+        first = self.save(3, "First calibration")
+        before = deepcopy(self.desk.book)
+        thread = before["id"]
+        second = self.save(4, "Following observation", [first])
+        path = self.home / "legacy.sqlite"
+        legacy = sqlite3.connect(path)
+        self.addCleanup(legacy.close)
+        legacy.execute("CREATE TABLE inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
+        with legacy:
+            legacy.execute("INSERT INTO inquiries VALUES (?,1,'',?)", (thread, json.dumps(before)))
+        self.assertEqual(claim_store.read_saved(path, thread, "find", "")["total"], 1)
+        with legacy:
+            legacy.execute("UPDATE inquiries SET body=?", (json.dumps(self.desk.book),))
+        page = claim_store.read_saved(path, thread, "find", "observation")
+        self.assertEqual(page["items"][0]["id"], second)
+        self.assertEqual(page["revision"], self.desk.book["turns"][-1]["id"])
+        self.assertEqual(claim_store.read(legacy, thread, "find", "", book=before)["total"], 1)
+        with patch.object(claim_store, "update_index", side_effect=AssertionError("Repeated backfill")):
+            self.assertEqual(claim_store.read_saved(path, thread, "expand", first)["items"][0]["id"], second)
+        with legacy:
+            legacy.execute("DELETE FROM inquiries WHERE id=?", (thread,))
+        self.assertEqual(claim_store.read_saved(path, thread, "find", "")["total"], 0)
+        for table in ("claim_docs", "claim_terms", "claim_edges", "claim_views"):
+            self.assertEqual(legacy.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+
+    def test_identical_receipts_are_scoped_and_a_failed_save_rolls_back(self):
+        first = self.save(3, "Original")
+        original = self.desk.book["id"]
+        send(self.desk, "new")
+        another = self.desk.book["id"]
+        self.assertEqual(self.save(3, "Alternate"), first)
+        self.assertEqual(claim_store.read_saved(self.path, original, "find", "alternate")["total"], 0)
+        self.assertEqual(claim_store.read_saved(self.path, another, "find", "original")["total"], 0)
+        db = self.desk.db
+        before = db.execute("SELECT body FROM inquiries WHERE id=?", (another,)).fetchone()
+        with patch.object(claim_store, "update_index", side_effect=sqlite3.OperationalError("abort")):
+            with self.assertRaises(sqlite3.OperationalError):
+                send(self.desk, "turn", text="Not committed", design=DESIGN)
+        self.assertEqual(db.execute("SELECT body FROM inquiries WHERE id=?", (another,)).fetchone(), before)
+        self.assertEqual(db.execute("SELECT valid FROM claim_views WHERE thread=?", (another,)).fetchone(), (1,))

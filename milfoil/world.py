@@ -65,31 +65,43 @@ def _history(turns, *, remove=()):
     return entries, _supported(premises)
 
 
+def completed(book):
+    turns = book["turns"]
+    return turns[:-1] if turns and turns[-1]["answer"] is None else turns
+
+
+def claim_data(turn, check, finding):
+    """Project the same statement and directed links for both readers."""
+    replayed = turn.get("replayed")
+    statement = (finding["statement"].strip() if finding
+                 else record_for(check, replayed)["claim"]["statement"])
+    links = [("premise", prior, record_ids(check)[1])
+             for prior in (finding or {}).get("premise_claim_ids", [])]
+    # Corrections apply to the turn, without assuming one-to-one replacements.
+    links.extend(("correction_turn", prior, turn["id"])
+                 for prior in turn["answer"].get("supersedes", []))
+    return statement, links, (check, replayed, finding)
+
+
+def claim_detail(check, replayed, finding):
+    return dict(**record_for(check, replayed, finding=finding),
+                request=check["request"], response=check["response"])
+
+
 def claim_reader(book):
     """Pin reads to completed checks on this branch. Never expose the transcript."""
-    turns = book["turns"]
-    if turns and turns[-1]["answer"] is None:
-        turns = turns[:-1]
+    turns = completed(book)
     entries, active = _history(turns)
     claims, links = {}, []
 
-    def record(key):
-        turn, check, finding = entries[key]
-        return record_for(check, turn.get("replayed"), finding=finding)
-
     def detail(key):
-        _, check, _ = entries[key]
-        return dict(**record(key), request=check["request"], response=check["response"])
+        turn, check, finding = entries[key]
+        return claim_detail(check, turn.get("replayed"), finding)
 
-    for key, (turn, check, finding) in entries.items():
-        statement = finding["statement"].strip() if finding else record(key)["claim"]["statement"]
+    for key, entry in entries.items():
+        statement, edges, _ = claim_data(*entry)
         claims[key] = dict(statement=statement, state="active" if key in active else "retired")
-        for prior in (finding or {}).get("premise_claim_ids", []):
-            links.append((key, "premise", prior, record_ids(check)[1]))
-        # Supersession belongs to the whole turn. A multi-check correction does
-        # not establish which individual check replaced each earlier claim.
-        for prior in turn["answer"].get("supersedes", []):
-            links.append((key, "correction_turn", prior, turn["id"]))
+        links.extend((key, *edge) for edge in edges)
     revision = turns[-1]["id"] if turns else book["id"]
     return ClaimReader(revision, claims, links, detail)
 
@@ -122,9 +134,7 @@ def check_update(turn, previous):
 
 
 def continuation(book, *, legacy=False, worker=False, reserved=0):
-    turns = book["turns"]
-    if turns and turns[-1]["answer"] is None:
-        turns = turns[:-1]
+    turns = completed(book)
     state = research_state(book["id"], turns, legacy=legacy, worker=worker, reserved=reserved)
     return dict(continue_research=bool(turns), research_state=state)
 

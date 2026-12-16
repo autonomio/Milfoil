@@ -49,7 +49,21 @@ a dependent finding if its full support cannot fit, and signals the omission.
 A turn's own reply can still refer to earlier turns. Checking these links
 establishes traceability. The interpretation still needs review.
 
-The [Resolvent reader](https://github.com/autonomio/resolvent/blob/ecccae4e41640e401a1fdbc0263408e606466152/scripts/claim_reader.py)
+Milfoil indexes each distinct word once per claim in local SQLite. The index
+is a disposable projection of completed turns. Opening an existing thread for
+its first indexed read or save builds the projection once. Ordinary appends
+index only new receipts. Corrections and repeated receipts rebuild that
+thread to account for changed support. A ledger write by an older client
+invalidates cached reads. A save commits the ledger and index together.
+
+Standalone reads open the index directly, including after process restart.
+Search reads matching IDs, then fetches the selected statements. Expansion
+loads the requested neighborhood. Inspection decompresses only the requested
+calculation. An empty search or very common word can still match every ID.
+Editing a thread still opens the full inquiry. The local tables do not travel
+with exports, archives or GitHub mirrors. The agent commands are unchanged.
+
+The [Resolvent reader](https://github.com/autonomio/resolvent/blob/58aed61e750ba99097e6e6ccfac54fa88da6ab5d/scripts/claim_reader.py)
 is included unchanged as `milfoil/_claim_reader.py`, pinned by digest in
 `tests/test_claim_retrieval.py` under the bundled Resolvent MIT license.
 Milfoil supplies the thread view and loads calculation details locally.
