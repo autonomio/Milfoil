@@ -284,3 +284,19 @@ class RetrievalTests(unittest.TestCase):
                 send(self.desk, "turn", text="Not committed", design=DESIGN)
         self.assertEqual(db.execute("SELECT body FROM inquiries WHERE id=?", (another,)).fetchone(), before)
         self.assertEqual(db.execute("SELECT valid FROM claim_views WHERE thread=?", (another,)).fetchone(), (1,))
+
+    def test_selective_search_starts_from_terms_even_without_statistics(self):
+        key = self.save(3, "Distinctive")
+        db, thread = self.desk.db, self.desk.book["id"]
+        scope, = db.execute("SELECT scope FROM claim_views WHERE thread=?", (thread,)).fetchone()
+        with db:
+            db.executemany("INSERT INTO claim_docs(scope,id,active,statement) VALUES (?,?,1,'Other')",
+                           ((scope, str(i)) for i in range(5000)))
+            db.execute("UPDATE claim_views SET amount=amount+5000 WHERE thread=?", (thread,))
+        # A document-first join exceeds this VM instruction budget by orders of magnitude.
+        db.set_progress_handler(lambda: 1, 2000)
+        try:
+            page = claim_store.read(db, thread, "find", "distinctive missing")
+        finally:
+            db.set_progress_handler(None, 0)
+        self.assertEqual([r["id"] for r in page["items"]], [key])

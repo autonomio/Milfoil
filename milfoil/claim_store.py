@@ -123,8 +123,10 @@ class _View:
         return card["state"] if card else None
 
     def postings(self, term, history):
+        # Keep the term lookup first even on a fresh database without statistics.
+        # Otherwise SQLite can walk every document in the scope for each word.
         rows = self.db.execute("""
-            SELECT d.id,d.active FROM claim_terms t JOIN claim_docs d INDEXED BY claim_ids
+            SELECT d.id,d.active FROM claim_terms t CROSS JOIN claim_docs d INDEXED BY claim_ids
             ON d.doc=t.doc AND d.scope=t.scope
             WHERE t.scope=? AND t.term=? AND d.active>=?""", (self.scope, term, int(not history)))
         for key, active in rows:
