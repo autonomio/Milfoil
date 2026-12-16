@@ -14,6 +14,63 @@ milfoil run examples/experiments/practice.yaml > practice.json
 milfoil phenomena switching --check
 ```
 
+## Analyze observations
+
+The five lenses work with scalar inputs. The 14 studies below also accept observations such as linked episodes, choices and trial assignments. Each study includes a JSON schema, a synthetic example, equations, limits and links into a common index of 153 sources. The **fit** and **test** fields describe research designs. The table gives the calculations available in this release. Numerical fitting uses SciPy from `milfoil[solvers]`.
+
+```sh
+milfoil behavior                         # index of studies and sources
+milfoil behavior --source B02            # passage, proposed measurement, test and limits
+milfoil behavior R04                     # schema and example inputs
+milfoil behavior R04 --example           # run the example
+milfoil behavior R04 episodes.json       # run your own data
+echo '{"version":"milfoil/v1","operation":"behavior","study":"R03","data":{"reported":0.32,"sensitivity":[0.7,0.9],"specificity":[0.95,1]}}' | milfoil agent
+```
+
+In the R04 example, three of six opportunities end in action. Suppose that when craving arises, the conditional chance of clinging falls from two thirds to one fifth. How often would the person act if everything else stayed the same?
+
+```python
+from milfoil import analyze_behavior
+
+data = analyze_behavior("R04")["example"]
+data["replace"] = {"clinging": {"1": {"0": 0.8, "1": 0.2}}}
+result = analyze_behavior("R04", data)
+arm = result["estimates"]["arms"]["pause"]["all"]
+print(arm["observed"]["risk"], arm["scenario"]["action"])  # 0.5 0.325
+```
+
+The replacement changes the prediction to **32.5%**. Craving still arises in half the windows. The example uses separate observations for each stage, including action without craving. Propagation assumes each transition depends only on the preceding stage within context and arm, with access gating action independently. An unobserved branch with positive mass stops the calculation. To test whether training causes a change, assign equal-length pauses with and without the instruction to notice, retain everyone in their assigned groups and measure subsequent outcomes. A simulated transition cannot establish that effect.
+
+| Study | Calculation | What to check |
+| --- | --- | --- |
+| R01 Opportunity | Tabulate eligible windows, conditional responses and possible scheduled risks with missing outcomes. Estimate attempts per exposure and completions per attempt. | Wilson intervals assume independent trials. Empty branches have no measured response rate. |
+| R02 Prompt | Fit intercept, additive and interaction logistic models to eligible decisions with independent working correlation and person-clustered errors. Compare risks and calibration by ease. | Use assignment, keep detection separate and specify any ridge penalty. A person omitted entirely from training counts as a new person. |
+| R03 Detection | Invert sensitivity and specificity or intersect the feasible ranges. With calibrated emissions and transition rates, filter and smooth a binary hidden state. | Report fractions condition on eligibility. Missing probes carry no signal. Smoothed states use future information. The bounds express compatibility with stated rates. |
+| R04 Pathway | Compare observed episodes, onset, persistence, reverse conditioning and stage substitutions. Fit within-person lagged ratings by cumulative logit or linear regression. | Use separate windows in temporal order. Provide the next rating only for a valid linked pair. Leave it null across gaps or split boundaries. |
+| R05 Timing | Fit both choices and times by a [two-boundary diffusion likelihood](https://www.sciencedirect.com/science/article/pii/S0022249609000200) with unit noise and a midpoint start. Estimate [stop time](https://elifesciences.org/articles/46323) separately using the integration method. | Use seconds. Go omissions take the longest observed time. Inspect response probability, trigger failures, failed-stop latency and sample size before interpreting a race estimate. |
+| R06 Choice | Fit hyperbolic, exponential and reward-per-time alternatives by binary likelihood. Fit matching by binomial allocation counts. | Use positive reinforcement rates and a common time overhead. Vary amounts and delays independently. Suppress unidentified estimates. |
+| R07 Learning | Update chosen values and all repetition traces within the visited cue. Fit softmax repetition, reward, hybrid and optional planning models. A full table of potential rewards runs simulation and refitting for every rival. | Choice precedes reward. Plan scores must be known before choice. Held-out trials are scored before updating. Repeat recovery across seeds before interpreting a mechanism. |
+| R08 Retrieval | Fit recall half-life, optionally compare independent retrieval from earlier rehearsals, and compare flat, elapsed-time and repetition curves with subject random intercepts when supported. | Supply time since each rehearsal in the same unit. Check how much of the fitted rise was observed. Record action after recall separately. |
+| R09 Effort | Fit linked entry and exit, stationary share, forecasts, survival with censoring, geometric and interval-censored Weibull spells. | Use separate wanted and unwanted histories with equally spaced slots. Null breaks a link. Duration analysis requires known onsets. Stationarity need not imply convergence. |
+| R10 Adaptation | Compare [adaptive trial rules](https://pmc.ncbi.nlm.nih.gov/articles/PMC12594441/) by products of inverse assignment probabilities. Retain the full randomized denominator and compare paired contributions. | Encode stage and history in each decision key. Stop at withdrawal. Inspect matched paths, effective sample size and support. |
+| R11 Control | Fit a scalar lagged response or supply dynamics. Enumerate permitted schedules and check burden and state limits through withdrawal. Compare against no support. | Without a cost weight inspect the trade-off frontier. The calculation simulates outcomes and sends no prompts. |
+| R12 Social context | Compute weighted exposure on a baseline graph. Estimate direct and spillover differences by [joint exposure probabilities](https://arxiv.org/abs/1305.6156). For staggered rollout compare cohort changes with untreated units, including pretrends. | Isolates stay separate. Use the actual design, adequate clusters and prespecified threshold. A rollout comparison assumes parallel untreated trends. |
+| R13 Consequences | Compare benefit, adherence, harm, autonomy, attrition and costs by original assignment, horizon, subgroup and setting. Bound differences and transfer with missing outcomes. | Include each participant at every follow-up. Supply the limits. A harmed subgroup can veto a gain in the mean. |
+| R14 Identification | Fit weighted centered least squares with person-level errors, held-out scores, paired bootstrap and binary missingness bounds. For two-stage observational rules use sequential standardization over measured history. | Supply known assignment probabilities. If a target is specified use the target-to-actual probability ratio. Binary effects use an identity link. Observational effects require sufficient adjustment at both decisions. |
+
+Supply labels local to the study. Use pseudonyms and remove identifying text. Desk checks and saved inquiries retain requests. For data that should stay out of an inquiry, use the local Python or CLI interface. Study checks on the desk require a compatible selected lens, explicit data and the usual experiment. Keep simulated observations clearly labeled. For fitted models examine convergence, `at_bound` indices, sample size and held-out losses. A missing estimate denotes insufficient information for the specified calculation. Statistical uncertainty and sensitivity to assumptions are separate.
+
+## Reproduce the field checks
+
+From the repository root run `uv run --with . benchmark/behavior.py`. The script downloads the four public archives into temporary storage, verifies hashes before parsing, runs Milfoil and checks against previously computed aggregates. These are selected tests of numerical reproduction. They give no general guarantee of predictive accuracy.
+
+| Archive | Reanalysis |
+| --- | --- |
+| [Klasnja et al., HeartSteps V1](https://github.com/klasnja/HeartStepsV1/tree/3016391de426116bdef41880d72bc8cd4b9b2477) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | R14 reconstructs the study day, filters available decisions and models log steps plus a 0.5 offset at 6,061 decision points. Compare a constant effect with one varying by day. |
+| [Bell et al., Drink Less](https://osf.io/w3szp/) | R09 uses the first 20 days for 349 users to forecast the next ten evenings. Predicted activity was 9.95%, observed activity 5.82%. |
+| [Blanke et al., Thinking mindfully](https://osf.io/nvt6a/) | R04 predicts the next rumination rating. On 845 later pairs, mean squared error fell from 1.671 to 1.636 after adding distress, attention and a reversed judgment item. These measures do not establish a causal sequence. |
+| [Grüning et al., one sec](https://osf.io/p4wy6/) | R01 distinguishes attempts and completed openings among 280 included users. From week one to week six, attempts fell 36.90% and openings fell 24.72%. Both weeks include the intervention. |
+
 ## Five layers
 
 Milfoil preserves the observations of contemplative practitioners alongside behavioral studies. Each source answers a particular question. Record what a practitioner observed, what a study measured and what a proposed equation assumes. The equations below are modern representations.

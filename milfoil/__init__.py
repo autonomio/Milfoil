@@ -1,6 +1,6 @@
 """Public Python interface for Milfoil."""
 
-__version__ = "0.1.0.dev38"
+__version__ = "0.1.0.dev39"
 
 from formalgen.equation_catalog import check_equation, equation, lookup
 from formalgen.inference import investigate
@@ -9,6 +9,7 @@ from formalgen.solver_evidence import Claim, Evidence, QUESTIONS, STATUSES
 from formalgen.milfoil import Stage, evaluate, evaluate_plan
 
 from .experiments import compile_experiment, run_experiment, replay, fork, compare
+from .behavior import analyze_behavior
 
 # Only the public entry points are traced. Internal imports stay off the event path.
 from .tracing import traced as _traced
@@ -29,5 +30,5 @@ compare = _traced(compare)
 __all__ = [
     "Claim", "Evidence", "QUESTIONS", "STATUSES", "Stage", "check_equation",
     "equation", "evaluate", "evaluate_plan", "investigate", "lookup", "predict", "report",
-    "compile_experiment", "run_experiment", "replay", "fork", "compare",
+    "compile_experiment", "run_experiment", "replay", "fork", "compare", "analyze_behavior",
 ]

@@ -19,6 +19,7 @@ from formalgen.milfoil import BACKENDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
 from .symbolic import Reading
+from .behavior import analyze_behavior, catalog as behavior_catalog
 from .tracing import local_events, traced
 
 
@@ -116,6 +117,16 @@ class Experiment(_Request):
     choice: str | None = None
 
 
+class Behavior(_Request):
+    """List studies or supply study R01–R14. Omit data for the input schema and synthetic example."""
+
+    operation: Literal["behavior"]
+    study: str | None = None
+    data: dict | None = None
+    example: bool = False
+    source: str | None = None
+
+
 class Symbolic(_Request, Reading):
     """I Ching and BaZi hypotheses for a named subject, outside the evidence profiles."""
 
@@ -135,7 +146,7 @@ class Failure(_Object):
     message: str
 
 
-_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate | Symbolic | Experiment,
+_REQUEST = TypeAdapter(Annotated[Catalog | Equation | Phenomenon | Evaluate | Investigate | Symbolic | Experiment | Behavior,
                                  Field(discriminator="operation")])
 
 
@@ -149,6 +160,7 @@ def _execute(request, trusted_base):
     if isinstance(request, Catalog):
         return {
             "package_version": __version__,
+            "behavior": behavior_catalog(),
             "equations": {item["id"]: item["equations"] for item in catalogs()},
             "phenomena": {key: family["name"] for key, family in FAMILIES.items()},
             "standing": {key: standing(key)["grade"] for key in FAMILIES},
@@ -160,6 +172,8 @@ def _execute(request, trusted_base):
     if isinstance(request, Symbolic):
         return request.analyze()
     args = request.model_dump(exclude={"operation", "version"})
+    if isinstance(request, Behavior):
+        return analyze_behavior(**args)
     if isinstance(request, Experiment):
         from .experiment_cli import dispatch
 

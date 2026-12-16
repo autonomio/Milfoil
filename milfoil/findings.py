@@ -14,7 +14,7 @@ _SERIES = {"ranking", "history", "target_excluded_points", "regions", "boundarie
 
 
 def evidence_rows(result):
-    if "plan" not in result and "profiles" not in result and ("prediction" in result or "ranking" in result):
+    if "plan" not in result and "profiles" not in result and {"prediction", "ranking", "estimates"} & result.keys():
         return
     profiles = result["result"].get("evidence", {"profiles": {}}) if "plan" in result else result
     for question, group in profiles["profiles"].items():

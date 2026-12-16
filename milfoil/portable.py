@@ -167,6 +167,12 @@ def _check_receipt(check, design, previous):
                 or {"plan", "profiles"} & result.keys()):
             raise ValueError("Expected a matching prediction")
         return
+    elif request["operation"] == "behavior":
+        if (result.get("study") != request["study"] or result.get("data_id") != digest(request["data"])
+                or result.get("example") is not False or not isinstance(result.get("estimates"), dict)
+                or {"plan", "profiles"} & result.keys()):
+            raise ValueError("Expected a matching behavior study")
+        return
     elif request["operation"] == "investigate":
         if (result.get("prior") != distribution(request["prior"]) or result.get("cost_unit") != request["cost_unit"]
                 or not isinstance(result.get("ranking"), list) or not isinstance(result["conflict"], (str, type(None)))
@@ -228,7 +234,7 @@ def _check_thread(thread):
         for i, check in enumerate(raw["checks"]):
             _check_receipt(check, design, raw["checks"][:i])
         if ("limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks)
-                or any(c.template or c.request["operation"] in ("investigate", "phenomenon") for c in turn.checks)):
+                or any(c.template or c.request["operation"] in ("investigate", "phenomenon", "behavior") for c in turn.checks)):
             _coverage(design, [c.request for c in turn.checks], turn.limits, partial=turn.partial)
             if any(not c.response.ok for c in turn.checks):
                 raise ValueError("A failed request cannot establish a completed run")
