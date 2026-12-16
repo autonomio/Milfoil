@@ -294,7 +294,8 @@ export function certainty(element, catalog = {}) {
 // A derived figure names the checks it reads, and a reported one the sources
 // read this turn; Milfoil matched every value to their results or text. One
 // that names none, or was saved before figures named them, was never matched.
-export function stamp(root, basis, replayed = false, rerun = false, read) {
+// A model that sketches a lens names it, since only the lens computes it.
+export function stamp(root, basis, replayed = false, rerun = false, read, sketch) {
   let [word, help] = certainties[basis] ?? [];
   if (!word) return;
   root.dataset.basis = basis;
@@ -307,6 +308,9 @@ export function stamp(root, basis, replayed = false, rerun = false, read) {
     : "Every value matches the sources read this turn.";
   if (basis === "reported" && read === null) {
     help = "Values the agent reports from the researcher or a named source. Not matched to a source read this turn.";
+  }
+  if (basis === "illustrative" && sketch) {
+    help = "A built-in equation that sketches what the " + sketch + " lens computes. Not computed by the engine.";
   }
   mark.title = help;
   const swatch = svg("svg", {class:"mf-swatch", viewBox:"0 0 24 4", "aria-hidden":true}, mark);
@@ -327,7 +331,8 @@ export function figure(element, turn, selection = {}, onInspect = () => {}, cata
     : element.basis === "reported" ? element.sources?.length
       ? [...new Set(element.sources.map(i => host(turn?.sources?.[i]?.url)).filter(Boolean))] : null
     : undefined;
-  stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true, read);
+  const sketch = element.kind === "visual" && catalog[element.form]?.group === "model" ? catalog[element.form].sketches : null;
+  stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true, read, sketch);
   if (element.kind === "visual") observers.set(visual(root,element,selection,onInspect,catalog[element.form]), root);
   else if (element.kind === "map") network(root, element, selection, onInspect);
   else if (element.kind === "drawing") drawing(root, element, selection, onInspect);

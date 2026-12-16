@@ -13,6 +13,7 @@ from milfoil.execution import Derivation
 from milfoil.inquiry import Inquiry, Reply, _Completion, _read, _stated, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
+from formalgen.phenomena.catalog import FAMILIES
 from milfoil.visuals import CATALOG, GUIDE, INTRO, LAB, TIMED, Visual, complete_visual
 
 
@@ -93,6 +94,21 @@ class VisualTests(unittest.TestCase):
         self.assertEqual([it["label"] for it in short["elements"][-1]["items"]], ["The backlog grows", "Which pilot first?"])
         self.assertFalse({"Evening clinic", "Online triage"} & {it["label"] for e in (written, short)
                                                                for it in e["elements"][-1]["items"]})
+
+    def test_eight_models_name_the_lens_whose_phenomenon_they_sketch(self):
+        sketches = {form: info["lens"] for form, info in CATALOG.items() if info["lens"]}
+        self.assertEqual(sketches, dict(balance="balance", queue="congestion", oscillator="oscillation", cooling="heat",
+                                        sampling="sampling", growth="growth", bayes="inference", diffusion="diffusion"))
+        for form, lens in sketches.items():
+            with self.subTest(form=form):
+                self.assertEqual(CATALOG[form]["group"], "model")
+                self.assertEqual(CATALOG[form]["sketches"], FAMILIES[lens]["name"])
+                self.assertIn(f"{form} (0 items max) ", GUIDE)
+                self.assertTrue(next(line for line in GUIDE.splitlines() if line.startswith(form + " "))
+                                .endswith(f". Sketches the {lens} lens"))
+        # The guide sends a turn that runs a check to the lens, and the rest have no lens to name.
+        self.assertIn("When the answer runs a check, plot the lens instead", INTRO["model"])
+        self.assertFalse({info["lens"] for form, info in CATALOG.items() if form not in sketches} - {None})
 
     def test_the_guide_introduces_each_group_before_its_forms(self):
         groups = {g: [k for k, info in CATALOG.items() if info["group"] == g] for g in INTRO}

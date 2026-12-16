@@ -6,6 +6,8 @@ from math import isfinite
 import re
 from typing import Literal
 
+from formalgen.phenomena.catalog import FAMILIES
+
 from .manifest import Record
 
 # These are the domains of the built-in equations. The agent chooses initial
@@ -40,6 +42,12 @@ LAB = {
                  " labels: the names of A and B", False, [("Weight of A", 0, 1, .01, .5)]),
 }
 TIMED = [form for form, (purpose, _, _) in LAB.items() if purpose.endswith(TIME)]
+# Eight models sketch, with a hand-written equation, what a lens computes. A
+# turn that runs a check plots the lens instead, with a receipt, and the reader
+# reruns it with other givens. A sketch is for an answer that runs none. Four
+# share their lens's name for that reason.
+SKETCHES = dict(balance="balance", queue="congestion", oscillator="oscillation", cooling="heat",
+                sampling="sampling", growth="growth", bayes="inference", diffusion="diffusion")
 
 # Each purpose says when to use the form, the shape of its item values and
 # what the shared fields mean for it. Errors quote it, so it names the shape.
@@ -107,7 +115,10 @@ INTRO = {
     "diagram": "Diagrams show structure and reasoning, basis conceptual unless the items come from a named source."
                " Each item's detail is what the reader sees on selecting it.",
     "model": "Models are built-in equations the reader can move, basis illustrative. parameters hold the"
-             " answer's starting values in the order given; each slider spans the neighbourhood of its value.",
+             " answer's starting values in the order given; each slider spans the neighbourhood of its value."
+             " A model that names a lens only sketches what that lens computes. When the answer runs a check,"
+             " plot the lens instead: its values carry a receipt and the reader reruns it with other givens."
+             " Use the sketch in an answer that runs no check.",
 }
 
 FORMS = {**DATA, **DIAGRAMS, **{k: v[0] for k, v in LAB.items()}}
@@ -153,8 +164,10 @@ def catalog():
         controls = [dict(label=label, min=low, max=high, step=step, initial=initial)
                     for label, low, high, step, initial in parameters]
         limit = 0 if key in LAB and key != "tradeoff" else LIMITS.get(key, 16 if key in DATA else 12)
+        lens = SKETCHES.get(key)
         result[key] = dict(group="model" if key in LAB else "data" if key in DATA else "diagram",
-                           purpose=purpose, controls=controls, motion=motion, max_items=limit)
+                           purpose=purpose, controls=controls, motion=motion, max_items=limit,
+                           lens=lens, sketches=FAMILIES[lens]["name"] if lens else None)
     return result
 
 
@@ -163,6 +176,7 @@ GUIDE = "\n".join(
     "\n".join([intro] + [f"{key} ({info['max_items']} items max) {info['purpose']}"
                          + (". parameters in order: " + ", ".join(f"{c['label']} {c['min']}..{c['max']}"
                                                                  for c in info["controls"]) if info["controls"] else "")
+                         + (f". Sketches the {info['lens']} lens" if info["lens"] else "")
                          for key, info in CATALOG.items() if info["group"] == group])
     for group, intro in INTRO.items())
 
