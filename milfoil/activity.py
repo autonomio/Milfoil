@@ -37,6 +37,11 @@ class EventLog:
                     for seq, body in self.db.execute("SELECT seq,body FROM events ORDER BY seq")]
 
 
+# What the canvas may show of an attempt's steps: counts and flags, never content.
+_STEP_FIELDS = ("index", "count", "failed", "complete")
+_STEPS = 120
+
+
 class Cancelled(RuntimeError):
     def __init__(self):
         super().__init__("Turn cancelled. Retry when you’re ready.")
@@ -51,12 +56,22 @@ class Activity:
         self.started = self.last = monotonic()
         self.stopping = Event()
         self.status = None
+        self.steps = []
+        self.batch = None
         self.report(action, **setup)
 
     def snapshot(self):
         now = monotonic()
-        return dict(status=self.status, elapsed=int(now - self.started), idle=int(now - self.last),
-                    attempt=self.meta["attempt"], cancelling=self.stopping.is_set())
+        live = dict(status=self.status, elapsed=int(now - self.started), idle=int(now - self.last),
+                    attempt=self.meta["attempt"], cancelling=self.stopping.is_set(), steps=list(self.steps))
+        if self.batch is not None:
+            live["batch"] = list(self.batch)
+        return live
+
+    def plan(self, purposes):
+        """The experiments now running, for this desk's canvas only. Never written to the log."""
+        with self.log.lock:
+            self.batch = None if purposes is None else list(purposes)
 
     def check(self):
         if self.stopping.is_set():
@@ -76,3 +91,9 @@ class Activity:
             self.recorded = self.last
             self.status = status
             self.log.write(dict(**self.meta, elapsed=round(self.last - self.started, 3), status=status, **fields))
+            step = dict(status=status, elapsed=round(self.last - self.started, 1),
+                        **{k: fields[k] for k in _STEP_FIELDS if k in fields})
+            # Samples of a continuing status add nothing, so a long turn keeps its first steps.
+            if len(step) > 2 or not self.steps or self.steps[-1]["status"] != status:
+                self.steps.append(step)
+                del self.steps[:-_STEPS]

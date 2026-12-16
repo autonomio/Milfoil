@@ -4,6 +4,7 @@ import {mountSettings} from "./settings.js";
 import {caption, svg} from "./plot.js";
 import {field} from "./field.js";
 import {figure, disposeFigures} from "./figures.js";
+import {notebook, history} from "./notebook.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -26,7 +27,8 @@ const icons = {
   solver:"M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
   rubric:"M3 6l1.5 1.5L8 4m3 2h10M3 12l1.5 1.5L8 10m3 2h10M3 18l1.5 1.5L8 16m3 2h10",
   write:"M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z",
-  down:"M6 9l6 6 6-6"
+  down:"M6 9l6 6 6-6",
+  formed:"M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"
 };
 function icon(key) {
   const shape = svg("svg", {viewBox:"0 0 24 24", width:19, height:19, "aria-hidden":true, class:"icon"});
@@ -154,6 +156,7 @@ async function read() {
         if (writing || state.revision!==before) return;
         if (next.revision===before && next.progress) {
           showProgress(next.progress);
+          updateFormed(next.progress);
           return;
         }
       }
@@ -211,8 +214,6 @@ $("setup").onclick=()=>view({right:!state.layout.right,left:false});
 $("close-left").onclick=()=>view({left:false});
 $("close-right").onclick=()=>view({right:false});
 $("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
-$("retry").onclick=()=>send("retry");
-$("cancel-turn").onclick=()=>send("cancel");
 $("retry-sync").onclick=()=>send("sync");
 const lensTip=add(document.body,"div","lens-tip");
 lensTip.role="tooltip";
@@ -471,6 +472,9 @@ $("clear").onclick=()=>{
 $("save").onclick=()=>send("configure",{design,layout:{right:false}});
 
 let reader, replyMode="", decisionKey;
+// The notebook of how a turn formed: shown while a turn runs, kept until its answer is
+// opened, and reopened for any turn from How this formed.
+let formedFor=null, formed=null, formedKey="", formedSteps=[], shownForming=false;
 function revealReply(mode) {
   replyMode=mode;
   const open=mode==="manual" || mode==="end";
@@ -687,6 +691,7 @@ function canvas(parent,turn,index,anchor) {
   nav.role="navigation";
   nav.ariaLabel="Answer sections";
   const actions=add(tools,"div","story-actions");
+  button(actions,"How this formed",()=>{ formedFor=thread.id+":"+index; render(state); },"link").append(icon("formed"));
   if (past) button(actions,"Latest",()=>show(null),"link").append(icon("arrow"));
   else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
   forkButton(actions).id="fork";
@@ -764,6 +769,52 @@ function canvas(parent,turn,index,anchor) {
     }
   });
   reader=story({surface:$("surface"),page:parent,nav,sections,icon,button,add,bottom:atEnd,away:leaveEnd,anchor});
+}
+
+function formedPage(parent,turn,index) {
+  const book=state.thread, tools=$("story-tools");
+  tools.hidden=false;
+  const origin=add(tools,"div","story-origin");
+  label(origin,"Turn "+(index+1));
+  add(origin,"span","nb-clock");
+  add(tools,"div","section-nav");
+  const actions=add(tools,"div","story-actions");
+  const open=()=>{ formedFor=null; render(state); };
+  button(actions,"Open the answer",open,"link nb-open").append(icon("arrow"));
+  button(actions,"Cancel turn",()=>send("cancel"),"link nb-cancel").prepend(icon("close"));
+  formed=notebook(parent,{surface:$("surface"),add,button,icon,stages,onOpen:open,onRetry:()=>send("retry"),
+    lensName:id=>catalog.lenses[id]?.name||id, solverName:id=>solverNames[id]||id});
+  formedKey=book.id+":"+index;
+  formedSteps=[];
+  updateFormed(state.progress);
+  if (turn.answer || !state.progress) loadSteps();
+}
+// A finished turn's step times come from this desk's event log, for as long as it keeps them.
+async function loadSteps() {
+  const key=formedKey, [id,index]=key.split(":");
+  try {
+    const response=await request(api+"/events");
+    if (!response.ok) return;
+    const steps=history((await response.json()).events,id,+index);
+    if (formed && formedKey===key && steps.length) {
+      formedSteps=steps;
+      updateFormed(null);
+    }
+  } catch {}
+}
+function updateFormed(progress) {
+  if (!formed || !state) return;
+  const book=state.thread, index=state.layout.focus??book.turns.length-1, turn=book.turns[index];
+  if (!turn || formedKey!==book.id+":"+index) return;
+  if (progress?.steps) formedSteps=progress.steps;
+  formed.update({turn,phase:book.phase,error:book.error,previews:state.previews,progress,steps:formedSteps});
+  const tools=$("story-tools"), live=!turn.answer && progress;
+  tools.querySelector(".nb-clock").textContent=live?" · "+Math.floor(progress.elapsed/60)+":"+
+    String(progress.elapsed%60).padStart(2,"0"):"";
+  tools.querySelector(".nb-open").hidden=!turn.answer;
+  const cancel=tools.querySelector(".nb-cancel");
+  cancel.hidden=!live;
+  cancel.disabled=!!progress?.cancelling;
 }
 
 function forkLink(step,entry,text,focus) {
@@ -922,15 +973,7 @@ const stages={
   provider_warning:"Provider reported an issue",cancelling:"Cancelling"
 };
 function showProgress(progress) {
-  $("running").hidden=!progress;
-  if (!progress) return;
-  const {status,elapsed,idle,cancelling}=progress;
-  const stage=cancelling?"Cancelling":stages[status]||"Working";
-  $("stage").textContent=stage;
-  $("elapsed").textContent=Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0")+
-    (idle>=15&&!cancelling?" · Last activity "+idle+"s ago":"");
-  $("cancel-turn").disabled=cancelling;
-  $("phase").textContent=stage;
+  if (progress) $("phase").textContent=progress.cancelling?"Cancelling":stages[progress.status]||"Working";
 }
 
 function render(next) {
@@ -945,7 +988,11 @@ function render(next) {
   const index=l.focus??turns.length-1, turn=turns[index];
   const pendingTurn=!turn?.answer && !empty;
   const editable=phase==="ready"||phase==="empty";
-  const starting=current&&(empty||pendingTurn);
+  const key=book.id+":"+index;
+  if (changed || !current || formedFor!==key) formedFor=null;
+  if (current && latest && pendingTurn) formedFor=key;
+  const forming=current && formedFor===key;
+  const starting=current&&empty;
   const surface=$("surface"), page=$("page");
   document.documentElement.dataset.theme=l.theme;
   document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
@@ -1000,28 +1047,35 @@ function render(next) {
     choice=draft?.choice??null;
   }
   $("start").hidden=!starting;
-  $("start").classList.toggle("pending",pendingTurn);
   document.querySelector("main").classList.toggle("opening",starting);
   page.hidden=starting;
-  $("composer").hidden=!current||!latest||!editable;
+  $("composer").hidden=!current||!latest||!editable||forming;
   if (!$("composer").hidden) decision(turn?.answer);
   starts(empty && !$("composer").hidden);
   if (starting) {
-    $("prompt").textContent=empty?"What do you want to find out?":phase==="interrupted"?"This turn paused":
-      phase==="waiting"?"Waiting for your agent":phase==="checking"?"Interpreting the results…":
-      turns.length>1?"Following your lead…":"Exploring your question…";
-    $("activity").textContent=book.error||[turn?.selected,turn?.input].filter(Boolean).join(" · ");
-    $("retry").hidden=phase!=="interrupted";
-    animate($("input").value||book.title,selected.lenses.length,pending());
+    $("prompt").textContent="What do you want to find out?";
+    $("activity").textContent=book.error;
+    animate($("input").value||book.title,selected.lenses.length,false);
   }
-  const redraw=pageChanged || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
-    || !same(old.thread.design,book.design) || turn?.checks.length!==old.thread.turns[index]?.checks.length;
+  // A running notebook updates in place, so its scroll position and open details survive.
+  const keep=forming && formed && formedKey===key && !pageChanged;
+  const redraw=!keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+    || !same(old.thread.design,book.design) || turn?.checks.length!==old.thread.turns[index]?.checks.length);
+  if (keep) {
+    updateFormed(next.progress);
+    // Without live progress, such as with an attached agent, the log times each step as it lands.
+    const was=old.thread.turns[index];
+    if (turn.answer && !was?.answer || !next.progress && (!!turn.formulation!==!!was?.formulation
+      || turn.checks.length!==was?.checks.length || turn.sources?.length!==was?.sources?.length)) loadSteps();
+  }
   if (redraw) {
     const top=surface.scrollTop;
-    const reset=pageChanged || old?.thread.phase!==phase;
+    const reset=pageChanged || forming!==shownForming || old?.thread.phase!==phase;
     const anchor=!reset && reader ? reader.position() : null;
     reader?.dispose();
     reader=null;
+    formed=null;
+    formedKey="";
     $("story-tools").replaceChildren();
     $("story-tools").hidden=true;
     surface.classList.toggle("reading",current && !starting);
@@ -1029,11 +1083,12 @@ function render(next) {
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
     disposeFigures();
     page.replaceChildren();
-    page.className=current?"answer":path?"timeline":"journal";
+    page.className=forming?"notebook":current?"answer":path?"timeline":"journal";
     if (path) thread(page);
     else if (!current) journal(page);
     if (reset) surface.scrollTop=0;
-    if (!starting && current) canvas(page,turn,index,anchor);
+    if (forming) formedPage(page,turn,index);
+    else if (!starting && current) canvas(page,turn,index,anchor);
     else if (!reset) surface.scrollTop=top;
     if (!current && pageChanged && !latest) {
       const entry=path?page.querySelector(".rail").children[index]:page.querySelector('[data-turn="'+index+'"]');
@@ -1045,6 +1100,7 @@ function render(next) {
       requestAnimationFrame(()=>{if(document.activeElement===document.body) restore();});
     }
   }
+  shownForming=forming;
   if (!old || $("notice").textContent.endsWith("Retrying")) notice("");
   document.body.inert=false;
 }

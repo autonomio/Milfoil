@@ -82,9 +82,7 @@ main.opening { justify-content:center; overflow:auto }
 canvas { display:block; width:100%; height:100% }
 #prompt { padding:0 14px; margin-top:1vh; font-size:clamp(31px,4cqw,49px) }
 #activity { max-width:min(38em,88%); font-size:18px; color:var(--muted); max-height:24vh; overflow:auto }
-#activity:not(:empty), #retry { margin-top:18px }
-#running { margin:16px 12px 0; font-size:16px; font-variant-numeric:tabular-nums }
-#cancel-turn { display:flex; margin:12px auto 0; padding:6px 12px; border:1px solid var(--line) }
+#activity:not(:empty) { margin-top:18px }
 #composer { flex:none }
 .opening #composer { padding-top:32px }
 #reply { width:min(754px,100% - 48px); margin-inline:auto }
@@ -111,7 +109,7 @@ textarea { resize:none; display:block; line-height:1.35; width:100%; outline:non
 #send:disabled { background:var(--edge); color:var(--ink); opacity:.95 }
 #send:enabled:hover,.primary:enabled:hover { filter:brightness(1.13) }
 #send svg { width:23px; height:23px; stroke-width:1.8 }
-.primary, #retry { margin-top:16px; padding:6px 14px; color:var(--ink); border:1px solid var(--pink); font-size:16px }
+.primary { margin-top:16px; padding:6px 14px; color:var(--ink); border:1px solid var(--pink); font-size:16px }
 .primary svg { color:var(--pink); stroke-width:2 }
 aside { display:flex; flex:none; flex-direction:column; width:min(355px,100%); background:var(--paper); padding:20px; gap:14px }
 #left { border-right:1px solid var(--line); width:min(320px,100%) }
@@ -208,7 +206,7 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
 .fork-link small { display:block; margin-bottom:2px; font-size:14px }
 .fork-link small, .fork-link svg { color:var(--blue) }
 @media(prefers-reduced-motion:no-preference) {
-  #page,.entry,.pending #prompt,aside { animation:appear .24s ease-out }
+  #page,.entry,aside { animation:appear .24s ease-out }
   @keyframes appear { from { opacity:.35; transform:translateY(4px) } }
 }
 @media(max-width:980px) {
