@@ -99,27 +99,110 @@ def invariants():
                   halfway)]
 
 
+_MONTHS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def _survival(monthly, days):
+    """Probability of staying below the level, one product for each possible start of a 365-day year."""
+    import numpy as np
+
+    cycle = np.repeat(monthly, _MONTHS)
+    return np.lib.stride_tricks.sliding_window_view(np.r_[cycle, cycle[:days - 1]], days).prod(1)
+
+
+def seasonal_exceedance(quiet_week, after_week, days):
+    """Estimate the chance of crossing a level in 8–365 days from twelve pairs of monthly rates.
+
+    In each month take the fraction of days preceded by seven quiet days, and the fraction of those days
+    that exceed the level. Beyond a week assume only the month and the last seven quiet days matter.
+    """
+    import numpy as np
+
+    rates = np.asarray([quiet_week, after_week], dtype=float)
+    if rates.shape != (2, 12) or not np.all((0 <= rates) & (rates <= 1)):
+        raise ValueError("Give each rate as twelve monthly probabilities.")
+    if not 8 <= days <= 365 or int(days) != days:
+        raise ValueError("Use a whole number of days from 8 to 365.")
+    # Day eight fixes the month for the initial week. All remaining days must pass without a crossing.
+    quiet = np.repeat(rates[0], _MONTHS)
+    return float(1 - (quiet * _survival(1 - rates[1], int(days) - 7)).mean())
+
+
+def _rates(events, counts):
+    """Use the station's overall rate for a month with no observations."""
+    import numpy as np
+
+    pooled = sum(events) / max(1, sum(counts))
+    return np.divide(events, counts, out=np.full(12, pooled), where=np.asarray(counts) != 0)
+
+
+def _rain_estimates(row, days):
+    import numpy as np
+
+    total, events = row["first_days"]
+    earlier = events / total
+    counts, high, *runs = row["monthly"]
+    current = sum(high) / sum(counts)
+    tail = _rates(high, counts)
+    estimates = {
+        "84 % independent days at the earlier rate": predict(earlier, days, .84)["exceedance"],
+        "independent days": predict(earlier, days)["exceedance"],
+        "a risk in proportion to the days": min(1, days * earlier),
+        "84 % independent days at the same-period rate": predict(current, days, .84)["exceedance"],
+        "independent days at the same-period rate": predict(current, days)["exceedance"],
+        "a proportional risk at the same-period rate": min(1, days * current),
+        "a fixed month with 84 % independent days": 1 - ((1 - tail) ** (.84 * days)).mean(),
+        "a changing month with 84 % independent days": 1 - (_survival(1 - tail, days) ** .84).mean(),
+        "independent days at monthly exceedance rates": 1 - _survival(1 - tail, days).mean(),
+    }
+    for lag, label, (valid, below, crossed) in ((1, "day", runs[:3]), (7, "week", runs[3:])):
+        quiet, next_high = _rates(below, valid), _rates(crossed, below)
+        start = sum(below) / sum(valid)
+        hazard = sum(crossed) / max(1, sum(below))
+        estimates.update({
+            f"independent {label}s at the observed quiet fraction": 1 - start ** (days / lag),
+            f"a quiet {label} then a fixed daily risk": 1 - start * (1 - hazard) ** (days - lag),
+            f"the risk after a quiet {label} throughout": 1 - (1 - hazard) ** days,
+            f"independent {label}s within a fixed month": 1 - (quiet ** (days / lag)).mean(),
+            f"independent {label}s with seasonal rates": 1 - (_survival(quiet, days) ** (1 / lag)).mean(),
+            f"a quiet {label} then the risk for that month": 1 - (quiet * (1 - next_high) ** (days - lag)).mean(),
+            f"the seasonal risk after a quiet {label} throughout": 1 - _survival(1 - next_high, days).mean(),
+        })
+        if lag == 1:
+            estimates["a quiet day then seasonal daily risks"] = 1 - (
+                np.repeat(quiet, _MONTHS) * _survival(1 - next_high, days - 1)).mean()
+        else:
+            estimate = seasonal_exceedance(quiet, next_high, days)
+    return estimate, estimates
+
+
 def evidence():
-    """Rain at one station per country. A level passed on one day in a hundred, and the wettest of 10, 30 and 90 later days."""
-    errors, data = {}, table("rain")
-    separate = "independent days"
-    shares = {}
+    """Estimate how often a fixed window contains heavy rain from pooled monthly counts, without the dates of the storms."""
+    data = table("rain_windows")
+    original = {r["station"] for r in table("rain")["rows"] if r["later_windows"]}
+    shares, errors = {}, {}
     for row in data["rows"]:
-        for size, n, seen in row["later_windows"] or ():
-            shares.setdefault(size, {})[row["station"]] = seen / n
+        for n, blocks, crossed, starts, wet in row["windows"]:
+            for phase, observed in enumerate((crossed / blocks, wet / starts)):
+                shares.setdefault((row["level"], n, phase), {})[row["station"]] = observed
     for row in data["rows"]:
-        if row["later_windows"]:
-            days, above = row["first_days"]
-            errors[row["station"]] = [[100 * abs(guess - seen / n) for guess in (
-                predict(above / days, size, independent=.84)["exceedance"], predict(above / days, size)["exceedance"],
-                min(1, size * above / days), usual(shares[size], row["station"]))]
-                for size, n, seen in row["later_windows"]]
-    return [versus(errors, rivals=[separate, "a risk in proportion to the days", "the usual share at other stations"],
-                   variants={"lens": dict(independent=.84), separate: dict(independent=1)}, unit="weather stations",
+        key = row["station"]
+        for n, *_ in row["windows"]:
+            estimate, guesses = _rain_estimates(row, n)
+            for phase in (0, 1):
+                group = shares[row["level"], n, phase]
+                guesses["the usual share at the original stations"] = usual({k: p for k, p in group.items() if k in original}, key)
+                guesses["the usual share at other stations"] = usual(group, key)
+                errors.setdefault(key, []).append([100 * abs(p - group[key]) for p in (estimate, *guesses.values())])
+    return [versus(errors, rivals=list(guesses),
+                   variants={"84 % independent days at the earlier rate": dict(independent=.84),
+                             "independent days": dict(independent=1)}, unit="weather stations",
                    error="points off the share of windows", source=data["source"], locator=data["locator"],
                    gives="exceedance", times=(.01,),
-                   scope="Share of windows whose wettest day passes the level. Heavy days come in runs. Development stations "
-                         "set the effective number of independent draws at 84 % of the days.")]
+                   scope="Estimate the fraction of 10, 30 and 90 day windows with heavy rain from monthly summaries of the "
+                         "same years. Start with a quiet week and use the monthly risk after seven quiet days for each "
+                         "remaining day. Disjoint blocks and all starts count equally. The gain is inconclusive on 30 and "
+                         "90 days alone. Direct forecasts keep ranges measured using only the earlier daily rate.")]
 
 
 def checks():

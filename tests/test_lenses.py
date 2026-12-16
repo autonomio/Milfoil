@@ -25,6 +25,36 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_extremes_after_a_quiet_week(self):
+        lens = model("extremes")
+        for days in (8, 10, 30, 90, 365):
+            estimate = lens.seasonal_exceedance([.98 ** 7] * 12, [.02] * 12, days)
+            self.assertAlmostEqual(estimate, lens.predict(.02, days)["exceedance"])
+        # A risky January can be reached from December too. For two remaining days 32 starts reach it.
+        self.assertAlmostEqual(lens.seasonal_exceedance([1] * 12, [1] + [0] * 11, 9), 32 / 365)
+        # The month is the one containing the day immediately after the initial week.
+        self.assertAlmostEqual(lens.seasonal_exceedance([0] + [1] * 11, [1] + [0] * 11, 8), 31 / 365)
+        for args in (([1] * 12, [0] * 12, 7), ([1] * 11, [0] * 11, 10), ([1] * 12, [float("nan")] * 12, 10)):
+            with self.assertRaises(ValueError):
+                lens.seasonal_exceedance(*args)
+
+    def test_extremes_keep_the_original_blocks_and_the_ranges_for_the_earlier_rate(self):
+        old = {r["station"]: r for r in evidence.table("rain")["rows"] if r["later_windows"]}
+        added = evidence.table("rain_windows")["rows"]
+        rows = {r["station"]: r for r in added if r["level"] == "p99"}
+        self.assertEqual(len(added), 4 * len(rows))
+        for key, row in old.items():
+            self.assertEqual(row["first_days"], rows[key]["first_days"])
+            self.assertEqual(row["later_windows"], [v[:3] for v in rows[key]["windows"]])
+        study, = model("extremes").evidence()
+        self.assertEqual(study["sources"], len(rows))
+        self.assertEqual(len(study["tried"]), 27)
+        within = study["held_back"]["within"]
+        for item in standing("extremes")["ranges"]:
+            column = next(k for k, condition in study["variants"].items() if condition == item["when"])
+            self.assertNotEqual(column, "lens")
+            self.assertEqual(item["within"], within[column])
+
     def test_layered_magnets_need_independent_spin_information(self):
         magnet = model("criticality")
         self.assertAlmostEqual(magnet.order_exponent("axis"), 1 / 8, places=6)

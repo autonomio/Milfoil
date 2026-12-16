@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 36 were great, 23 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 37 were great, 22 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -127,6 +127,19 @@ The same split and grading rule apply. The previous results on these sources wer
 - **Congestion.** For [US airports](https://doi.org/10.7910/DVN/HG7NV7), use observed hourly departures, gate delay, aircraft waiting, recent gate departures, take-offs, their mean taxi time and the count waiting over 15 minutes. At each gate departure count only earlier events for the queue and completed trips. Divide workload counts by a service rate averaging the prior peak load, hourly departures and recent take-offs. Fit the counts and workloads by ridge regression on earlier weeks at the same airport, weighting by inverse taxi time. The test covers 16,782 load groups in March and April together and by week, 2006–08. Across 30 held-back airports the average miss was 5.51% against 5.53% using only departures to update the service rate. The 90th percentiles were 12.1% and 12.2%. The gain is small and inconclusive for 2006 or 2008 alone. These are estimates at observed loads. Earlier flights from the same period can contribute after take-off. The result does not cover future schedules, individual flights or packet delays.
 - **Landscape.** Estimate the number of peaks from the summary of a complete binary table. With three to seven switches, use midranks and code each switch as ±1. The [single and pair coefficients](https://www.cs.cmu.edu/~odonnell/papers/Analysis-of-Boolean-Functions-by-Ryan-ODonnell.pdf#page=25) are averages of rank multiplied by the corresponding sign or sign product. Pass the single coefficients, pair coefficients in lower triangle order and residual root mean square to `formalgen.phenomena.landscape.peaks_from_effects`. With three switches only one sign is unknown. Average the counts for the two possible signs. With more switches use [independent Gumbel noise](https://arxiv.org/abs/2110.01515) with the observed residual spread. Count strict peaks, with a minimum of one as in the original comparison.
   The 76 original tables and all restrictions leaving at least three switches free give 6,062 counts. Each of the 24 papers carries the same weight. Across 12 held-back papers the average error fell from 0.178 to 0.144 doublings versus independent noise at every size. The 90th percentiles were 0.641 and 0.415. All of the gain comes from the 4,178 three-switch tables. Full tables alone and tables without ties alone were inconclusive. The comparison estimates a count on the same designs. It supplies no range for new designs or the one-slope model.
+
+### Extremes from a week of quiet days
+
+How often does a stretch of days contain heavy rain? When only monthly summaries are available, use `formalgen.phenomena.extremes.seasonal_exceedance(quiet_week, after_week, days)`. A quiet day stays at or below the chosen level. In each month count days with eight complete readings ending on that day.
+
+- `quiet_week` gives the fraction of these days preceded by seven quiet days.
+- `after_week` gives the fraction of those preceded by a quiet week that cross the level.
+
+Give both lists in calendar order, January first. Day eight determines which month's quiet fraction to use. For each day from the eighth through the last, multiply the chance of staying quiet by one minus that month's crossing rate. Average over all 365 possible starting dates and subtract from one. The approximation assumes a week captures the relevant recent history. It cannot see storm dates or which windows contained a crossing.
+
+The [GHCN-Daily](https://www.ncei.noaa.gov/products/land-based-station/global-historical-climatology-network-daily) comparison keeps all 43 original stations and adds 134 reference stations. Each new site is at least 500 km from the others. Test 10, 30 and 90 days at 10, 20 and 50 mm and at the earlier 99th percentile. Disjoint blocks and all starting dates count equally. Each station gets one vote.
+
+On 80 held-back stations the mean miss was 0.944 percentage points against 1.15 for independent weeks with seasonal rates. Nine in ten misses were within 2.67 points against 3.06. The improvement held for the new sites alone. It was inconclusive on the original sites alone, on 30 and 90 days alone, and in a separate check on 2016–25. The estimate uses summary counts from the same years as the windows, 2001–15. Direct forecasts from the earlier daily rate retain separate ranges of 13.4 points with 84% independent days and 18 points with independent days.
 
 ### Criticality in layered magnets
 
