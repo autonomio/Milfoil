@@ -966,10 +966,10 @@
   ]
  },
  "landscape": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over the usual number of peaks elsewhere on 12 papers it had not seen. In nine of ten forecasts it was at most 1.5 doublings off the number of peaks, against 1.32."
+   "Beats pair effects with independent noise at every size on 12 papers it had not seen. In nine of ten forecasts it was at most 0.415 doublings off the number of peaks, against 0.641."
   ],
   "ranges": []
  }
