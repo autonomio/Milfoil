@@ -99,7 +99,14 @@ def _graph(manifest):
     return nodes, inputs, {name: outputs[name] for name in manifest.displays}
 
 
-def _validate_roles(m, inputs, grid):
+def _neutral(m, nodes):
+    """Inputs a lens gained after this manifest was written, at the values that leave its earlier equation unchanged."""
+    stated = m.fixed.keys() | m.controls.keys() | m.projections.keys() | {k for v in m.hypotheses.values() for k in v}
+    return {node["external"][key]: value for node in nodes for key, value in phenomena.neutral(node["model"]).items()
+            if key in node["external"] and node["external"][key] not in stated}
+
+
+def _validate_roles(m, inputs, grid, neutral):
     groups = {name: set(params) for name, params in m.hypotheses.items()}
     varying = next(iter(groups.values()), set())
     if groups and (not varying or any(not name.strip() or keys != varying for name, keys in groups.items())):
@@ -107,7 +114,7 @@ def _validate_roles(m, inputs, grid):
     fixed, controlled = set(m.fixed), set(grid.input_names)
     if fixed & controlled or varying & (controlled | fixed):
         raise ValueError("Each input must be fixed, controlled or uncertain exactly once")
-    bound = fixed | controlled | varying
+    bound = fixed | controlled | varying | neutral.keys()
     if bound != inputs.keys():
         raise ValueError(f"Missing inputs {sorted(inputs.keys()-bound)}, unknown inputs {sorted(bound-inputs.keys())}")
     if not m.question.strip():
@@ -147,10 +154,11 @@ class _Experiment:
         m = self.manifest = Manifest.model_validate(json.loads(canonical(raw)))
         self.trusted_base = None if trusted_base is None else Path(trusted_base)
         nodes, inputs, displays = _graph(m)
+        self.neutral = _neutral(m, nodes)
         spec = m.model_dump()
         self.grid = Sweep(spec["controls"], spec["projections"], budget=m.sweep.budget,
                           mode=m.sweep.mode, seed=m.sweep.seed)
-        roles = _validate_roles(m, inputs, self.grid)
+        roles = _validate_roles(m, inputs, self.grid, self.neutral)
         self.cases = m.hypotheses or {"baseline": {}}
         profile = self.grid.profile()
         count = profile["evaluations"]
@@ -196,6 +204,8 @@ class _Experiment:
         self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
                          inputs=inputs, roles=roles, displays=displays, profile=profile,
                          files=_bindings(m, self.trusted_base), engine=_identity(m))
+        if self.neutral:
+            self.plan["neutral"] = self.neutral
         if m.design:
             self.plan["measurement_basis"] = basis
         self.plan["plan_id"] = digest(self.plan)
@@ -224,7 +234,7 @@ class _Experiment:
         for index, (controls, projected, weight) in enumerate(self.grid.points()):
             predictions = {}
             for case, values in self.cases.items():
-                supplied = m.fixed | values | projected
+                supplied = self.neutral | m.fixed | values | projected
                 outputs = {}
                 for node in plan["nodes"]:
                     args = {k: supplied[v] for k, v in node["external"].items()}

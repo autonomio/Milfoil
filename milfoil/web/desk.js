@@ -197,13 +197,14 @@ function hideLensTip() {
   lensTarget=null;
   lensTip.hidden=true;
 }
-function showLensTip(item,detail) {
+function showLensTip(item,lines) {
   hideLensTip();
   lensTarget=item;
   lensTimer=setTimeout(()=>{
     const row=item.getBoundingClientRect();
     if (!row.height) return;
-    lensTip.textContent=detail;
+    lensTip.replaceChildren();
+    for (const line of lines) add(lensTip,"p","",line);
     lensTip.hidden=false;
     const {width,height}=lensTip.getBoundingClientRect();
     const beside=row.left>width+20;
@@ -391,8 +392,9 @@ function options() {
   const names=Object.keys(catalog[section]).sort((a,b)=>a.localeCompare(b));
   for (const id of names) {
     const name=section==="lenses"?catalog.lenses[id].name:solverNames[id]||id;
-    const detail=section==="lenses"?catalog.lenses[id].question:catalog.guide[id];
-    if (!(id+" "+name+" "+detail).toLowerCase().includes(query)) continue;
+    const {question,standing}=section==="lenses"?catalog.lenses[id]:{};
+    const detail=question||catalog.guide[id];
+    if (!(id+" "+name+" "+detail+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
     const item=add(list,"label","item");
     const box=add(item,"input");
     box.type="checkbox";
@@ -403,9 +405,13 @@ function options() {
       countSetup();
     };
     const copy=add(item,"div","",name);
-    if (section==="lenses") {
-      box.setAttribute("aria-description",detail);
-      item.onpointerenter=()=>showLensTip(item,detail);
+    if (standing) {
+      const lines=[question,...standing.lines];
+      const grade=add(item,"small","",standing.grade);
+      // Most lenses hold up, so a check mark leaves the exceptions readable.
+      if (standing.grade==="holds up") grade.replaceChildren(icon("check"));
+      box.setAttribute("aria-description",lines.join(" "));
+      item.onpointerenter=()=>showLensTip(item,lines);
       item.onpointerleave=box.onblur=ev=>{
         if (lensTarget===item && ev.pointerType!=="touch") hideLensTip();
       };
@@ -416,7 +422,7 @@ function options() {
       item.onpointercancel=hideLensTip;
       // Tab may scroll the row into view before the next frame.
       box.onfocus=()=>requestAnimationFrame(()=>{
-        if (box.matches(":focus-visible")) showLensTip(item,detail);
+        if (box.matches(":focus-visible")) showLensTip(item,lines);
       });
     } else add(copy,"p","",detail);
   }

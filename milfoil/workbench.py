@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from formalgen.phenomena import FAMILIES
+from formalgen.phenomena import FAMILIES, standing
 from formalgen.milfoil import BACKENDS
 from . import __version__
 from .artifacts import build_folder, files_for
@@ -413,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
                                   visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
                                   sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))
         if self.path == API + "/catalog":
-            lenses = {k: dict(name=v["name"], number=v["number"], template=template(k))
+            lenses = {k: dict(name=v["name"], number=v["number"], standing=standing(k)["lines"], template=template(k))
                       for k, v in FAMILIES.items()}
             return self.send(dict(version=__version__, lenses=lenses, experiments=experiments(),
                                   solvers={k: kind for k, (_, kind) in BACKENDS.items()}))

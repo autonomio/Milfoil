@@ -1,15 +1,18 @@
 """Spatial pattern formation."""
 
-from math import sqrt
+from math import isfinite, sqrt
 
 from . import compare, finite_inputs
+from .evidence import holds, shows
 
 
 SPEC = {
+    "basis": "theorem",
     "title": "Spatial pattern formation",
     "native": "Two coupled fields are linearized about a uniform stationary state. Compare uniform "
-              "and spatial perturbations.",
-    "relation": "The largest real part of an eigenvalue of J − k² diag(D₁,D₂) determines the mode growth rate.",
+              "and spatial perturbations and find the wave that grows fastest.",
+    "relation": "The largest real part of an eigenvalue of J − k² diag(D₁,D₂) determines the mode growth rate. The fastest "
+                "steady wave has k² = [(D₁+D₂) sqrt(−bc/(D₁D₂)) − (a−d)]/(D₂−D₁) for D₂ > D₁.",
     "inputs": {
         "a": "J11 in 1/s",
         "b": "J12 in 1/s",
@@ -23,6 +26,8 @@ SPEC = {
         "uniform_rate": "1/s",
         "mode_rate": "1/s",
         "unstable_mode": "1 if uniform mode decays and this mode grows, else 0",
+        "fastest_wave_number": "rad/m, 0 if no nonzero wave outgrows the uniform mode",
+        "fastest_rate": "1/s",
     },
     "domain": "Nonnegative diffusivities and wave number. Normalized fields. Linear onset only. The "
               "geometry must admit the mode.",
@@ -39,6 +44,8 @@ SPEC = {
         "https://polymathic-ai.org/the_well/datasets_overview/",
     ],
 }
+# The other seven flow, travel, act at a distance or were tuned to the spacing.
+UNTESTED = "Only 4 of 11 systems with a published model and a measured spacing meet its assumptions, too few to judge."
 
 
 @finite_inputs(SPEC)
@@ -46,7 +53,8 @@ def predict(a, b, c, d, diff_a, diff_b, wave_number):
     if min(diff_a, diff_b, wave_number) < 0:
         raise ValueError(SPEC["domain"])
 
-    def rate(x, y):
+    def rate(square):
+        x, y = a - diff_a * square, d - diff_b * square
         # The real part is half the trace for a complex pair.
         discriminant = ((x - y) / 2) ** 2 + b * c
         half_trace = (x + y) / 2
@@ -57,9 +65,56 @@ def predict(a, b, c, d, diff_a, diff_b, wave_number):
             return (x * y - b * c) / (half_trace - root)
         return half_trace + root
 
-    uniform = rate(a, d)
-    mode = rate(a - diff_a * wave_number**2, d - diff_b * wave_number**2)
-    return dict(uniform_rate=uniform, mode_rate=mode, unstable_mode=int(uniform < 0 < mode))
+    uniform = rate(0)
+    mode = rate(wave_number**2)
+    # Only opposite-signed coupling and unequal spreading let a nonzero wave outgrow the uniform mode.
+    fastest = 0
+    if b * c < 0 < min(diff_a, diff_b) and diff_a != diff_b:
+        pull = (diff_a + diff_b) * sqrt(-b / diff_a * c / diff_b)
+        sides = ((pull + sign * (a - d)) / (sign * (diff_a - diff_b)) for sign in (1, -1))
+        fastest = max((square for square in sides if square > 0 and isfinite(square)), key=rate, default=0)
+        if rate(fastest) <= uniform:
+            fastest = 0
+    return dict(uniform_rate=uniform, mode_rate=mode, unstable_mode=int(uniform < 0 < mode),
+                fastest_wave_number=sqrt(fastest), fastest_rate=rate(fastest))
+
+
+def sample(r):
+    return dict(a=r.uniform(-3, 3), b=r.uniform(-3, 3), c=r.uniform(-3, 3), d=r.uniform(-3, 3), diff_a=r.uniform(0, 3),
+                diff_b=r.uniform(0, 3), wave_number=r.uniform(0, 5))
+
+
+def own_test():
+    fields = dict(a=1, b=-2, c=2, d=-3)
+    apart = [predict(**fields, diff_a=.1, diff_b=10, wave_number=k) for k in (0, .5, 1, 2, 5)]
+    alike = [predict(**fields, diff_a=1, diff_b=1, wave_number=k)["mode_rate"] for k in (.5, 1, 2, 5)]
+    return [
+        shows("The uniform state alone is stable", apart[0]["uniform_rate"], "<", 0),
+        shows("With one field spreading faster a band of waves grows", min(x["mode_rate"] for x in apart[1:4]), ">", 0),
+        shows("Very short waves still die out", apart[4]["mode_rate"], "<", 0),
+        shows("With both spreading alike no wave grows", max(alike), "<", 0),
+    ]
+
+
+def invariants():
+    def uniform(x):
+        return (predict(**x)["uniform_rate"],
+                predict(**x | dict(diff_a=2 * x["diff_a"] + 1, diff_b=x["diff_b"] + 5))["uniform_rate"])
+
+    def swapped(x):
+        names = dict(a="d", b="c", c="b", d="a", diff_a="diff_b", diff_b="diff_a")
+        there = predict(**x | {k: x[v] for k, v in names.items()})
+        here = predict(**x)
+        return here["mode_rate"] + here["fastest_rate"], there["mode_rate"] + there["fastest_rate"]
+
+    def stretched(x):
+        wide = predict(**x | dict(diff_a=9 * x["diff_a"], diff_b=9 * x["diff_b"], wave_number=x["wave_number"] / 3))
+        here = predict(**x)
+        return here["mode_rate"] + here["fastest_wave_number"], wide["mode_rate"] + 3 * wide["fastest_wave_number"]
+
+    return [holds("Diffusion leaves the uniform mode unchanged", sample, uniform),
+            holds("Renaming the two fields changes nothing", sample, swapped),
+            holds("Nine times the spreading makes the same pattern three times as wide", sample, stretched)]
 
 
 def checks():
@@ -72,4 +127,7 @@ def checks():
                 method="Laplacian eigenvalue four shifts both roots down by four"),
         compare("Rotating decay", predict(-1, 1, -1, -1, 0, 0, 0)["mode_rate"], -1,
                 method="complex conjugate roots −1 ± i"),
+        compare("Fastest wave", predict(1, -2, 2, -3, .1, 10, 1)["fastest_rate"],
+                max(predict(1, -2, 2, -3, .1, 10, i / 1000)["mode_rate"] for i in range(4000)), atol=1e-6,
+                method="best of 4000 wave numbers"),
     ]

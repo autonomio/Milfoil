@@ -15,7 +15,7 @@ from pydantic import Field, ValidationError
 
 from formalgen.codex_client import read_reply, run_codex
 from formalgen.milfoil import BACKENDS
-from formalgen.phenomena import FAMILIES, model
+from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, files_for, validate_files
@@ -242,6 +242,10 @@ how to distinguish them"}. This loads executable specifications once for this tu
 Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
 brief. Choose compatible solvers now. Simulation is inherent in an experiment, use []
 for solvers if no independent check applies. Never claim preparation is execution.
+lenses names every lens with its grade on measurements held back while it was built: holds
+up, mixed, unclear, falls short or untested. Among lenses that fit, prefer the better grade.
+standing in models says what was compared. If a finding rests on a lens that does not hold
+up, say so in the journal.
 With design.lenses already supplied you may proceed directly to checks. Use only the
 current design. The answer's proposal is for future turns and does not change it.
 Write for full-screen slides in plain text. Open with a short headline stating the
@@ -431,7 +435,7 @@ def _prior_runs(turns):
 
 def lens_spec(name):
     spec = model(name).SPEC
-    return dict(descriptors=FAMILIES[name]["descriptors"],
+    return dict(descriptors=FAMILIES[name]["descriptors"], standing={k: standing(name)[k] for k in ("grade", "lines")},
                 **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})
 
 
@@ -465,7 +469,7 @@ def context_for(book):
                 formulation=current.get("formulation"), limits=current.get("limits", []),
                 prior_runs=list(_prior_runs(turns[:-1])),
                 models={k: lens_spec(k) for k in design["lenses"]},
-                lenses={k: v["name"] for k, v in FAMILIES.items()}, solvers=SOLVER_GUIDE,
+                lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=SOLVER_GUIDE,
                 bindings={k: _BINDINGS[k] for k in design["solvers"]},
                 templates=[template(k) for k in design["lenses"]], checks=checks,
                 plot_sources=list(_plot_sources(current["checks"])))

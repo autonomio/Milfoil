@@ -95,8 +95,8 @@ class CompiledExperiments(unittest.TestCase):
         self.assertEqual(result["patterns"]["baseline"]["reached_limit"]["count"], 2)
         for row in result["rows"]:
             values = d["fixed"] | row["controls"]
-            command = predict("feedback", {k: values[k] for k in model("feedback").SPEC["inputs"]})
-            room = predict("heat", {k.split(".")[1]: v for k, v in values.items() if "." in k} | command)
+            command = predict("feedback", {k: values[k] for k in model("feedback").SPEC["inputs"] if k in values})["power_W"]
+            room = predict("heat", {k.split(".")[1]: v for k, v in values.items() if "." in k} | {"power_W": command})
             self.assertEqual(row["predictions"]["baseline"]["room.temperature_K"], room["temperature_K"])
         for src in ("missing", "room.temperature_K", "room.outflow_W"):
             d["steps"][0]["links"]["power_W"] = src

@@ -10,6 +10,7 @@ from math import isclose, isfinite
 from pathlib import Path
 
 from .catalog import DESCRIPTORS, FAMILIES
+from .evidence import standing
 
 MODELS = tuple(FAMILIES)
 _NUMBERS = {int(family["number"]): name for name, family in FAMILIES.items()}
@@ -56,11 +57,24 @@ def model(name):
     return import_module(f".{_resolve(name)}", __name__)
 
 
+def neutral(name):
+    """Inputs a model gained after its first version, each at the value that leaves the earlier equation unchanged."""
+    return {key: p.default for key, p in signature(model(name).predict).parameters.items() if p.default is not p.empty}
+
+
+def complete(name, inputs):
+    """Spell out every input a prediction uses. Only neutral values may be left unstated."""
+    spec = model(name).SPEC
+    values = neutral(name) | inputs if isinstance(inputs, dict) else {}
+    if values.keys() != spec["inputs"].keys():
+        raise ValueError(f"Expected inputs {spec['inputs']}")
+    return {key: values[key] for key in spec["inputs"]}
+
+
 def predict(name, inputs):
-    """Use only the named model and its declared inputs. No implicit defaults or unit inference."""
+    """Use only the named model and its declared inputs. No unit inference."""
     module = model(name)
-    if not isinstance(inputs, dict) or inputs.keys() != module.SPEC["inputs"].keys():
-        raise ValueError(f"Expected inputs {module.SPEC['inputs']}")
+    inputs = complete(name, inputs)
     try:
         if any(type(x) not in (int, float) or not isfinite(x) for x in inputs.values()):
             raise ValueError("Inputs must be finite JSON numbers in the listed units")
@@ -76,15 +90,20 @@ def report(name, inputs=None, check=False, *, discriminate=None, generalize=None
     name = _resolve(name)
     module = model(name)
     spec = deepcopy(module.SPEC)
-    values = dict(spec["example"]) if inputs is None else inputs
-    result = dict(id=name, version=1, **spec, prediction={"inputs": values, "outputs": predict(name, values)})
+    values = complete(name, spec["example"] if inputs is None else inputs)
+    result = dict(id=name, version=1, **spec, neutral=neutral(name),
+                  prediction={"inputs": values, "outputs": predict(name, values)})
     if hasattr(module, "information"):
         result["information"] = module.information(values, result["prediction"]["outputs"])
     if check or discriminate is not None or generalize is not None:
         result["reference_checks"] = module.checks()
-        if hasattr(module, "observations"):
-            result["observations"] = module.observations()
+        result["own_test"] = module.own_test()
+        result["invariants"] = module.invariants()
+        for key in ("observations", "evidence"):
+            if hasattr(module, key):
+                result[key] = getattr(module, key)()
     result["family"] = deepcopy(FAMILIES[name])
+    result["standing"] = standing(name)
     if discriminate is not None or generalize is not None:
         from .. import discovery
 
@@ -100,7 +119,9 @@ def main(argv=None):
     parser.add_argument("name", nargs="?", type=_resolve, help="Model name or family number (01–57)")
     parser.add_argument("--canon", action="store_true", help="List families, distinguishing tests and descriptors")
     parser.add_argument("--input", type=Path, help="Complete JSON object of model inputs in the listed units")
-    parser.add_argument("--check", action="store_true", help="Replay fixed checks and available observations")
+    parser.add_argument("--check", action="store_true",
+                        help="Replay fixed checks, each lens's own test, its invariants and its evidence")
+    parser.add_argument("--standing", action="store_true", help="List what each family has passed so far")
     parser.add_argument("--discriminate", type=float, metavar="SIGMA",
                         help="Rank paired growth or heat forecasts with assumed Gaussian measurement noise")
     parser.add_argument("--generalize", type=float, metavar="SIGMA",
@@ -110,6 +131,10 @@ def main(argv=None):
         if args.name or args.input or args.check or args.discriminate is not None or args.generalize is not None:
             parser.error("--canon lists the entire catalog and takes no other options")
         print(json.dumps(dict(families=FAMILIES, descriptors=DESCRIPTORS), indent=2, ensure_ascii=False))
+        return
+    if args.standing:
+        for name in [args.name] if args.name else MODELS:
+            print(FAMILIES[name]["number"], name, f"({standing(name)['grade']})", *standing(name)["lines"])
         return
     if args.input and not args.name:
         parser.error("--input needs a phenomenon name")
@@ -132,5 +157,5 @@ def main(argv=None):
         parser.error(str(error))
     if args.check:
         for record in ([data] if args.name else data):
-            if not all(c["passed"] for c in record["reference_checks"]):
+            if not all(c["passed"] for key in ("reference_checks", "own_test", "invariants") for c in record[key]):
                 return 1

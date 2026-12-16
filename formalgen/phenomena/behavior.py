@@ -1,6 +1,10 @@
 """One opportunity, a binary state and an action that can occur in either state."""
 
+from itertools import permutations
+from statistics import mean
+
 from . import compare, finite_inputs
+from .evidence import held_back, holds, shows, table, versus
 
 
 HOFMANN = "https://doi.org/10.1037/a0026545"
@@ -62,25 +66,37 @@ CANON = {
 }
 
 SPEC = {
+    "basis": "model",
     "title": "Behavior change",
-    "native": "Split action at a necessary opportunity by a recorded state such as an urge.",
-    "relation": "action = opportunity × (state × if_present + (1 − state) × if_absent)",
+    "native": "Split action at a necessary opportunity by a recorded state such as an urge. Split a change in action between the "
+              "opportunity, the state and the response to it.",
+    "relation": "action = opportunity × (state × if_present + (1 − state) × if_absent). Each part of a change is what moving that "
+                "factor alone does, averaged over every order in which the three can move.",
     "inputs": {
         "opportunity": "probability of an eligible window",
         "state": "probability of the state given eligibility",
         "if_present": "action probability given eligibility and state present",
         "if_absent": "action probability given eligibility and state absent",
+        "opportunity_change": "added to opportunity",
+        "state_change": "added to state",
+        "present_change": "added to if_present",
+        "absent_change": "added to if_absent",
     },
     "outputs": {
         "action": "active probability",
         "with_state": "joint probability of state and action per window",
         "without_state": "joint probability of state absence and action per window",
         "state_only": "probability of an eligible window with the state and no action",
+        "change": "action after the changes minus action before",
+        "from_opportunity": "part of it due to opportunity",
+        "from_state": "part due to how often the state arises",
+        "from_response": "part due to what people do with and without it",
     },
-    "domain": "All probabilities in [0,1] for one population and window. Action requires eligibility. "
+    "domain": "All probabilities in [0,1] for one population and window, also after the changes. Action requires eligibility. "
               "Use conditional rates from the same population. A zero-weight branch contributes nothing. "
               "Unknown state or action is missing, never absence.",
-    "example": {"opportunity": 1, "state": 0.5, "if_present": 0.75, "if_absent": 0.25},
+    "example": {"opportunity": 1, "state": 0.5, "if_present": 0.75, "if_absent": 0.25, "opportunity_change": 0,
+                "state_change": 0, "present_change": 0, "absent_change": 0},
     "transfers": [
         {"target": "Urge and response",
          "mapping": "Measure urge before choice. Compare fewer urges with less action given an urge.",
@@ -95,21 +111,131 @@ SPEC = {
 
 
 @finite_inputs(SPEC)
-def predict(opportunity, state, if_present, if_absent):
-    if not all(0 <= p <= 1 for p in (opportunity, state, if_present, if_absent)):
+def predict(opportunity, state, if_present, if_absent, opportunity_change=0, state_change=0, present_change=0, absent_change=0):
+    before = (opportunity, state, (if_present, if_absent))
+    after = (opportunity + opportunity_change, state + state_change, (if_present + present_change, if_absent + absent_change))
+    if not all(0 <= p <= 1 for o, s, response in (before, after) for p in (o, s, *response)):
         raise ValueError(SPEC["domain"])
     present = opportunity * state
     with_state = present * if_present
     without_state = opportunity * (1 - state) * if_absent
+    parts = [0, 0, 0]
+    for order in permutations(range(3)):
+        now = list(before)
+        for k in order:
+            start, now[k] = _action(*now), after[k]
+            parts[k] += (_action(*now) - start) / 6
     return dict(action=min(opportunity, with_state + without_state), with_state=with_state,
-                without_state=without_state, state_only=present * (1 - if_present))
+                without_state=without_state, state_only=present * (1 - if_present), change=sum(parts),
+                from_opportunity=parts[0], from_state=parts[1], from_response=parts[2])
+
+
+def _action(opportunity, state, response):
+    return opportunity * (state * response[0] + (1 - state) * response[1])
+
+
+def sample(r):
+    before = [r.random() for _ in range(4)]
+    after = [r.choice([p, r.random()]) for p in before]
+    names = list(SPEC["inputs"])
+    return dict(zip(names, before)) | {name: b - a for name, a, b in zip(names[4:], before, after)}
+
+
+def own_test():
+    resisted, rare = predict(1, .5, .5, .1), predict(1, .2, .9, .15)
+    fewer, weaker = predict(1, .5, .8, .2, state_change=-.25), predict(1, .5, .8, .2, present_change=-.3)
+    return [
+        shows("Two groups act equally often", resisted["action"], "=", rare["action"]),
+        shows("One feels the urge and resists it far more often", resisted["state_only"], ">", 10 * rare["state_only"]),
+        shows("Action falls as much through fewer urges", fewer["change"], "=", weaker["change"]),
+        shows("as through a weaker response, and the parts tell which", fewer["from_response"], "=", weaker["from_state"]),
+    ]
+
+
+def invariants():
+    def relabeled(x):
+        other = x | dict(state=1 - x["state"], state_change=-x["state_change"], if_present=x["if_absent"], if_absent=x["if_present"],
+                         present_change=x["absent_change"], absent_change=x["present_change"])
+        here, there = predict(**x), predict(**other)
+        return here["action"] + 3 * here["change"] + 7 * here["from_state"], there["action"] + 3 * there["change"] + 7 * there["from_state"]
+
+    def whole(x):
+        keys = ("opportunity", "state", "if_present", "if_absent")
+        moves = ("opportunity_change", "state_change", "present_change", "absent_change")
+        after = predict(**{key: min(1, max(0, x[key] + x[move])) for key, move in zip(keys, moves)})
+        y = predict(**x)
+        return y["from_opportunity"] + y["from_state"] + y["from_response"], after["action"] - y["action"]
+
+    def undone(x):
+        keys = ("opportunity", "state", "if_present", "if_absent")
+        moves = ("opportunity_change", "state_change", "present_change", "absent_change")
+        back = {key: min(1, max(0, x[key] + x[move])) for key, move in zip(keys, moves)} | {move: -x[move] for move in moves}
+        here, there = predict(**x), predict(**back)
+        return (here["from_opportunity"] + 3 * here["from_state"] + 7 * here["from_response"],
+                -there["from_opportunity"] - 3 * there["from_state"] - 7 * there["from_response"])
+
+    return [holds("Relabeling the states and exchanging conditional rates preserves total action", sample, relabeled),
+            holds("The three parts add up to the whole change", sample, whole),
+            holds("Undoing a change reverses every part of it", sample, undone)]
+
+
+def evidence():
+    """The response is taken from the same place before a change, then from other studies."""
+    commutes, intentions = table("commutes"), table("intentions")
+    within, between = {}, {}
+    for row in commutes["rows"]:
+        (before, drove), *later = map(_commute, *(row[key] for key in commutes["columns"][1:]))
+        off = []
+        for now, drive in later:
+            going = now["opportunity"] - before["opportunity"]
+            x = predict(**before, opportunity_change=going, state_change=now["state"] - before["state"])
+            off.append((abs(x["action"] + x["change"] - drive), abs(drove + going - drive)))
+        within[row["state"]] = [100 * mean(errors) for errors in zip(*off)]
+
+    known = [row for row in intentions["rows"] if not held_back(row["sample"])]
+    for row in intentions["rows"]:
+        others = [other for other in known if other is not row]
+        alike = [other for other in others if other["behavior"] == row["behavior"]]
+        pool = alike if len(alike) > 2 else others
+        people = row["meant_to"] + row["others"]
+        meant, did = row["meant_to"] / people, (row["and_did"] + row["and_did_too"]) / people
+        guess = predict(1, meant, mean(other["and_did"] / other["meant_to"] for other in pool),
+                        mean(other["and_did_too"] / other["others"] for other in pool))["action"]
+        between[row["sample"]] = [100 * abs(guess - did), 100 * abs(meant - did)]
+    return [
+        versus(within, rival="solo driving that falls point for point with commuting", unit="U.S. states", error="points off",
+               source=commutes["source"], locator=commutes["locator"],
+               scope="Each state's rates of 2019 forecast the share of workers driving alone in 2021 to 2024, after many began to "
+                     "work from home. The opportunity is going out to work, the state is having a vehicle at home. On the other half "
+                     "of the states leaving the vehicle out did nearly as well, so this tests the opportunity more than the state. "
+                     "The national totals were known when the test was chosen."),
+        versus(between, rival="counting everyone who said they would", unit="samples of people", error="points off",
+               source=intentions["source"], locator=intentions["locator"],
+               scope="The state is having said yes. The rates of acting with and without it come from other samples, of the same "
+                     "behavior where there are at least three. They differ too much between behaviors and populations to be "
+                     "borrowed. Measure them where they will be used."),
+    ]
+
+
+def _commute(workers, at_home, no_vehicle, drive_with, drive_without):
+    """The lens inputs for one year, and the share of all workers who drove alone."""
+    going = workers - at_home
+    inputs = dict(opportunity=going / workers, state=1 - no_vehicle / going,
+                  if_present=drive_with / (going - no_vehicle), if_absent=drive_without / no_vehicle)
+    return inputs, (drive_with + drive_without) / workers
 
 
 def checks():
     # Of 100 windows, 80 are eligible. Of those, 20 have the state and 60 do not.
     case = predict(0.8, 0.25, 0.75, 0.1)
+    # Then the state turns up in 40 of the 80 and the response to it drops to one in two.
+    moved = predict(0.8, 0.25, 0.75, 0.1, state_change=0.25, present_change=-0.25)
     return [compare(key, case[key], count / 100, method="count outcomes in 100 synthetic windows")
-            for key, count in dict(with_state=15, without_state=6, state_only=5, action=21).items()]
+            for key, count in dict(with_state=15, without_state=6, state_only=5, action=21).items()] + [
+        compare("Change", moved["change"], 0.03, method="24 of 100 windows after and 21 before"),
+        compare("Part due to more frequent states", moved["from_state"], 0.105,
+                method="mean of 13 windows with the old response and 8 with the new one"),
+    ]
 
 
 def observations():

@@ -135,11 +135,14 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
 .lenses .item { user-select:none; align-items:center; gap:9px; padding:3px 4px; min-height:25px; font-size:15px; line-height:1.2; border-radius:5px }
 .lenses .item input { width:14px; height:14px; margin:0 }
 .lenses .item:hover, .lenses .item:focus-within { background:var(--panel) }
+.lenses .item small { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap }
+.lenses .item small svg { display:block; width:15px; height:15px; color:var(--blue) }
 .lens-tip {
   position:fixed; z-index:6; pointer-events:none; width:min(288px,100% - 16px); padding:10px 12px;
   background:var(--panel); border:1px solid var(--edge); border-radius:8px; box-shadow:0 6px 22px #0002;
   font-size:15px; line-height:1.35
 }
+.lens-tip p + p { margin-top:7px; color:var(--muted); font-size:14px }
 #apply { justify-content:space-between; border-top:1px solid var(--line); padding-top:15px }
 #save { margin:0 }
 #notice { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--panel);

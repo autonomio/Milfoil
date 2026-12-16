@@ -8,7 +8,7 @@ Import these names from `milfoil`. The [quickstart](quickstart.md) shows a predi
 
 | Call | Return value |
 | --- | --- |
-| `predict(name, inputs)` | Output quantities for one named or numbered phenomenon. Supply **all** inputs in the declared units. |
+| `predict(name, inputs)` | Output quantities for one named or numbered phenomenon. Supply **all** inputs in the declared units, except those the report lists under `neutral`. |
 | `report(name, inputs=None, check=False, *, discriminate=None, generalize=None)` | Specification, example or supplied prediction, family descriptors and optional reference comparisons. The two comparison arguments take a positive noise scale for supported models. |
 | `lookup(reference)` | One equation and its source metadata for a `catalog/id` string. |
 | `equation(reference, *, check=None, example=False, dimensions=False)` | Record or calculation using the same options as `milfoil equations`. Supply a check object or request an information example. |

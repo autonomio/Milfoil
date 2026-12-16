@@ -2,7 +2,7 @@
 
 Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question in your own words. For example, “How could I use less water on tomatoes without reducing the harvest?”
 
-1. In **Setup**, select lenses and independent solvers and describe your constraints under **Conditions**. For example, “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** keeps those choices for subsequent turns. Leave a selection empty to let the agent choose for the current turn.
+1. In **Setup**, select lenses and independent solvers and describe your constraints under **Conditions**. For example, “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** keeps those choices for subsequent turns. Leave a selection empty to let the agent choose for the current turn. A check mark means the lens came closer to [measurements held back from it](phenomena.md#what-each-lens-has-passed) than its simplest rival. Any other grade is spelled out. Point at a lens to read the comparison.
 2. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to preview the suggestion in the composer above any notes you’ve typed. Edit it or choose another suggestion before sending. To write your own reply, choose **Write a reply** or scroll to the end. Use **Send** or Enter to submit and Shift-Enter for a line break.
 3. Open **Thread** to revisit earlier decisions, inputs and findings.
 4. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
@@ -116,7 +116,7 @@ People and agents use the same endpoints. Read the current state, then POST `app
 | --- | --- |
 | `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings` and `revision`. |
 | `GET /api/v1/inquiry/events` | Read private operational events in sequence order. The inquiry state also exposes a per-turn `execution` summary. |
-| `GET /api/v1/inquiry/catalog` | Discover lens IDs, solver IDs and their supported uses. |
+| `GET /api/v1/inquiry/catalog` | Discover lens IDs with their `standing` on held-back measurements, solver IDs and their supported uses. |
 | `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
 | `POST /api/v1/inquiry` | Apply an action and return the new state. |
 | `GET /api/v1/inquiry/file` | Save the portable file. Append `?revision=REVISION` to reject a changed snapshot. |

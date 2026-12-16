@@ -51,7 +51,7 @@ class AgentTests(unittest.TestCase):
         response = agent.run(document)
         self.assertEqual(cli(json.dumps(document)), (0, response))
         result = response["result"]
-        self.assertEqual(result["prediction"]["outputs"], {"volume": 16, "change": 4})
+        self.assertEqual(result["prediction"]["outputs"], {"volume": 16, "change": 4, "lost": 0})
         self.assertEqual(milfoil.predict("01", document["inputs"]), result["prediction"]["outputs"])
         self.assertTrue(all(c["passed"] for c in result["reference_checks"]))
         self.assertEqual(document, example("agent"))
