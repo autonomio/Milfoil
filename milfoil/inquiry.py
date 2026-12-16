@@ -154,6 +154,18 @@ class JournalEntry(Record):
     remark: str
 
 
+class FindingReading(Record):
+    row: int
+    case: str
+    display: str
+
+
+class Finding(Record):
+    check: int
+    statement: str
+    reading: FindingReading | None
+
+
 class Answer(Record):
     title: str
     insight: str
@@ -162,6 +174,7 @@ class Answer(Record):
     question: str
     choices: list[str]
     context: str
+    findings: list[Finding] = []
     supersedes: list[str] = []
     journal: JournalEntry | None = None
     files: list[Artifact] = []
@@ -191,6 +204,7 @@ class _Canvas(Answer):
     visual: Visual | Plot
     drawings: list[Drawing]
     journal: JournalEntry
+    findings: list[Finding]
     supersedes: list[str]
     files: list[Artifact]
     derivations: list[execution.Derivation]
@@ -374,6 +388,18 @@ use the most informative plot from that list once, in answer.visual or elements.
 a useful title in the researcher's language. If omitted, Milfoil shows the first requested display.
 Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
+
+In answer.findings give one finding per experiment check, keyed by its zero-based
+check index. Skip supplemental checks. Use [] for a no_run answer.
+Each statement must stand alone as the actual finding of that check. Name the case,
+rule, decisive values with units and conclusion, including ties, failures or limits.
+Distinguish a requested endpoint from a condition over the whole sweep. Report
+what changed in comparisons. Never substitute coverage or a task description.
+If one retained prediction is decisive, set reading to its {row,case,display}
+using the row's index and exact keys in predictions. Milfoil binds the exact value.
+For a comparison, aggregate or conclusion with no single decisive reading, use
+reading=null and include the relevant results in the statement. Use only this
+check's evidence. Keep interpretation distinct from independent measurement.
 
 Before any outside calculation, including a comparison or input arithmetic, first check
 the available Milfoil operations. Consider projections, target regions, sensitivity,

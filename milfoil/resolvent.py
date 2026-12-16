@@ -50,7 +50,7 @@ def validate(record):
             raise ValueError("Claim value differs from its statement")
 
 
-def _prediction(result, legacy):
+def _prediction(result, legacy, finding):
     plan, values = result["plan"], result["result"]
     manifest = plan["manifest"]
     model = manifest["model"]
@@ -59,12 +59,28 @@ def _prediction(result, legacy):
     conditions = [f"{k}={canonical(v)}" for k, v in inputs.items()] or ["Default model inputs"]
     statement = f"{model} simulation under {', '.join(conditions)}"
     outcome = dict(name=model)
-    # A grid, even with one retained row, is not a single prediction.
     rows = values["rows"]
-    if (plan["profile"].get("logical_points") == 1 and values["covered_points"] == 1 and plan["profile"]["coverage"] == "exact"
+    if finding is not None:
+        statement = finding["statement"].strip()
+        if not statement or len(statement) > 1024:
+            raise ValueError("Give each finding a nonempty statement of at most 1024 characters")
+        reading = finding["reading"]
+        if reading is None:
+            return statement, outcome, dict(type="qualitative", text=statement), conditions
+        index, case, name = reading["row"], reading["case"], reading["display"]
+        if (not 0 <= index < len(rows) or name not in manifest["displays"]
+                or name not in rows[index]["predictions"].get(case, {})):
+            raise ValueError("Choose a retained finding row, case and display from this experiment")
+        prediction = rows[index]["predictions"][case][name]
+        conditions.append("reading=" + canonical(reading))
+    # Historical answers have no finding selection. Preserve their original spans.
+    elif (plan["profile"].get("logical_points") == 1 and values["covered_points"] == 1 and plan["profile"]["coverage"] == "exact"
             and rows and len(rows[0]["predictions"]) == 1 and manifest["displays"]):
         name = manifest["displays"][0]
         prediction = next(iter(rows[0]["predictions"].values()))[name]
+    else:
+        prediction = None
+    if prediction is not None:
         decimal = format(Decimal(str(prediction)), "f")
         if len(decimal) <= 40 or not legacy:
             # Canary claim_envelopes.number strips precision that a calculation
@@ -73,7 +89,7 @@ def _prediction(result, legacy):
                 decimal = decimal.rstrip("0").rstrip(".")
                 if decimal == "-0":
                     decimal = "0"
-            prefix = f"{statement} predicts {name} = "
+            prefix = f"{statement} · {name} = " if finding else f"{statement} predicts {name} = "
             unit = plan["displays"][name]
             outcome = dict(name=name, **({"unit": unit} if unit else {}))
             if len(decimal) > 40:
@@ -94,14 +110,14 @@ def record_ids(check):
     return "c-" + suffix, "e-" + suffix, "s-" + suffix
 
 
-def record_for(check, replayed, *, legacy=False):
-    """Derive a candidate from the saved check, without asking a model to transcribe values."""
+def record_for(check, replayed, *, finding=None, legacy=False):
+    """Keep the worker's interpretation separate from the recorded calculation."""
     result = check["response"]["result"]
     receipt = check["receipt_id"]
     claim_id, ev, src = record_ids(check)
     simulation = check["request"]["operation"] == "experiment"
     if simulation:
-        statement, outcome, value, conditions = _prediction(result, legacy)
+        statement, outcome, value, conditions = _prediction(result, legacy, finding)
         method = result["plan"]["manifest"]["model"]
         inputs = [c.replace("=", " = ", 1) if "=" in c else "inputs = defaults" for c in conditions]
     else:
@@ -128,7 +144,11 @@ def record_for(check, replayed, *, legacy=False):
     limits = ["Model-dependent result. No independent observation."]
     if not replayed:
         limits.append("Complete replay not recorded.")
-    evidence = dict(id=ev, kind="simulation" if simulation else "derivation", summary=statement,
+    summary = statement
+    if finding:
+        limits.append("Replay checks the calculation, not the interpretation.")
+        summary = f'{method} simulation of {", ".join(result["plan"]["manifest"]["displays"])}'
+    evidence = dict(id=ev, kind="simulation" if simulation else "derivation", summary=summary,
                     source_ids=[src], independent=False, limitations=limits, premise_claim_ids=[])
     source = dict(id=src, kind="simulation" if simulation else "reasoning", title=method, uri=None, date=None,
                   locator=receipt, excerpt=excerpt(check["response"]), access="inspected")

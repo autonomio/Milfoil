@@ -17,6 +17,22 @@ def _claim(check):
     return check["response"]["ok"] and check["request"]["operation"] in ("experiment", "evaluate")
 
 
+def _records(turn, *, legacy=False):
+    checks = turn["checks"]
+    # Older turns predate finding selection. Keep their projections byte-stable.
+    findings = turn["answer"].get("findings")
+    selected = {}
+    if findings is not None:
+        experiments = {i for i, c in enumerate(checks)
+                       if c["response"]["ok"] and c["request"]["operation"] == "experiment"}
+        selected = {f["check"]: f for f in findings}
+        if len(selected) != len(findings) or selected.keys() != experiments:
+            raise ValueError(f"Give exactly one finding per experiment check: {sorted(experiments)}")
+    for i, check in enumerate(checks):
+        if _claim(check):
+            yield record_for(check, turn.get("replayed"), finding=selected.get(i), legacy=legacy)
+
+
 def check_update(turn, previous):
     """Validate before committing an answer, including any explicit correction."""
     removed = turn["answer"].get("supersedes", [])
@@ -28,12 +44,10 @@ def check_update(turn, previous):
             current.update(record_ids(c)[0] for c in prior["checks"] if _claim(c))
         if len(set(removed)) != len(removed) or not set(removed) <= current:
             raise ValueError("Only supersede distinct active claim IDs from this thread")
-    for check in turn["checks"]:
-        if _claim(check):
-            record = record_for(check, turn.get("replayed"))
-            validate(record)
-            if record["claim"]["id"] in removed:
-                raise ValueError("A repeated check cannot supersede itself")
+    for record in _records(turn):
+        validate(record)
+        if record["claim"]["id"] in removed:
+            raise ValueError("A repeated check cannot supersede itself")
 
 
 def continuation(book, *, legacy=False):
@@ -65,10 +79,7 @@ def research_state(thread, turns, *, legacy=False):
     seen, paths = set(), set()
     for index in reversed(range(len(turns))):
         turn = turns[index]
-        for check in turn["checks"]:
-            if not _claim(check):
-                continue
-            record = record_for(check, turn.get("replayed"), legacy=legacy)
+        for record in _records(turn, legacy=legacy):
             key = record["claim"]["id"]
             if key in seen:
                 continue

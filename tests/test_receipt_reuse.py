@@ -113,7 +113,9 @@ class ReceiptTests(unittest.TestCase):
 
     def test_automatic_ranking_then_experiment(self):
         ranking = request("investigate", **example("investigation"))
-        replies = iter([batch(ranking, True), checks(), answer(discussion=False)])
+        result = answer(discussion=False)
+        result["answer"]["findings"] = [dict(check=1, statement="The tank can exceed 19 L.", reading=None)]
+        replies = iter([batch(ranking, True), checks(), result])
         desk = self.desk(lambda context: Reply.model_validate(next(replies)))
         book = wait_for_answer(desk)
         self.assertEqual(book["phase"], "ready", book["error"])
