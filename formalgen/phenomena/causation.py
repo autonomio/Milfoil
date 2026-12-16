@@ -30,6 +30,12 @@ SPEC = {
               "Finite outcomes. The kind is the only common cause, and nobody's treatment affects anyone else.",
     "example": {"share_a": 0.5, "treated_a": 0.8, "treated_b": 0.2, "with_a": 0.5, "without_a": 0.4, "with_b": 0.9, "without_b": 0.8},
     "transfers": [{
+        "target": "Does a reminder help people practice?",
+        "mapping": "Separate regular and occasional practitioners before offering support. Compare the observed "
+                   "difference with the difference standardized to the same mix of practitioners.",
+        "limit": "Both groups need exposed and unexposed people. Baseline practice must suffice for adjustment. "
+                 "Do not stratify on noticing the reminder or an urge measured after assignment.",
+    }, {
         "target": "A product feature and whether customers stay",
         "mapping": "Kinds are heavy and light users. Treatment is turning the feature on, the outcome is the share that stays.",
         "limit": "Valid only if use is all that makes both the feature and staying more likely. An unmeasured cause leaves a bias that "
