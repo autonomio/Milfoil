@@ -1472,26 +1472,53 @@ def motorways():
 
 
 @collects("airports", source="https://doi.org/10.7910/DVN/HG7NV7",
-          locator="U.S. airline on-time records, file 2008.csv.bz2. Airports with at least 40 departures a day. Flights that left the "
-                  "gate in the same hour, and mean minutes from gate to take-off, at ten levels up to the busiest hour. January "
-                  "and February against March and April",
-          licence="CC0", columns=["airport", "first", "later"])
+          locator="U.S. airline on-time records, January to April 2006–08. Airports averaging at least 40 departures a day. "
+                  "Mean hourly departures and taxi minutes by load, January–February and March–April. Weeks before and after "
+                  "March 1, each by ten loads. Cells hold count and sums of load, taxi minutes, delay clipped to 0–60, "
+                  "aircraft waiting, pushes in 30 minutes, take-offs and their taxi minutes in one hour, waiting over 15 minutes.",
+          licence="CC0", columns=["airport", "year", "first", "later", "weeks"])
 def airports():
-    d = pd.read_csv(io.BytesIO(bz2.decompress(get("https://dataverse.harvard.edu/api/access/datafile/1374917", timeout=600))),
-                    usecols=["Month", "DayofMonth", "DepTime", "TaxiOut", "Origin", "Cancelled"], low_memory=False)
-    d = d[(d.Cancelled == 0) & d.TaxiOut.notna() & d.DepTime.notna()]
-    d["hour"] = (d.DepTime // 100).astype(int) % 24
-    d["flights"] = d.groupby(["Origin", "Month", "DayofMonth", "hour"]).TaxiOut.transform("size").astype(float)
-    days = len(d[["Month", "DayofMonth"]].drop_duplicates())
-    for airport, flights in d.groupby("Origin"):
-        if len(flights) < 40 * days:
-            continue
-        later = flights.Month > 2
-        level = ((flights.flights - .5) * 10 / flights.flights[~later].quantile(.995)).astype(int)
-        halves = [[flights[half & (level == k)] for k in range(10)] for half in (~later, later)]
-        halves = [[[short(p.flights.mean(), 4), short(p.TaxiOut.mean(), 4)] for p in parts if len(p) >= 30] for parts in halves]
-        if min(map(len, halves)) >= 8:
-            yield airport, *halves
+    for year, file in ((2006, 1374922), (2007, 1374918), (2008, 1374917)):
+        stream = bz2.BZ2File(io.BytesIO(get(f"https://dataverse.harvard.edu/api/access/datafile/{file}", timeout=600)))
+        fields = ["Month", "DayofMonth", "DepTime", "TaxiOut", "Origin", "Cancelled", "DepDelay"]
+        with pd.read_csv(stream, usecols=fields, chunksize=250000, low_memory=False) as chunks:
+            d = pd.concat(chunk[chunk.Month <= 4] for chunk in chunks)
+        d = d[(d.Cancelled == 0) & d.TaxiOut.notna() & d.DepTime.notna()].copy()
+        d["hour"] = (d.DepTime // 100).astype(int) % 24
+        d["flights"] = d.groupby(["Origin", "Month", "DayofMonth", "hour"]).TaxiOut.transform("size").astype(float)
+        days = len(d[["Month", "DayofMonth"]].drop_duplicates())
+        feb = monthrange(year, 2)[1]
+        day = d.DayofMonth - 1 + d.Month.map({1: -31 - feb, 2: -feb, 3: 0, 4: 31})
+        d["minute"] = day * 1440 + (d.DepTime // 100) * 60 + d.DepTime % 100
+        d["week"] = day // 7 + 9
+        for airport, flights in d.groupby("Origin"):
+            if len(flights) < 40 * days:
+                continue
+            later = flights.Month > 2
+            level = ((flights.flights - .5) * 10 / flights.flights[~later].quantile(.995)).astype(int)
+            halves = [[flights[half & (level == k)] for k in range(10)] for half in (~later, later)]
+            halves = [[[short(p.flights.mean(), 4), short(p.TaxiOut.mean(), 4)] for p in parts if len(p) >= 30] for parts in halves]
+            if min(map(len, halves)) >= 8:
+                yield airport, year, *halves, taxi_weeks(flights, level)
+
+
+def taxi_weeks(flights, level):
+    """Count only changes strictly before the minute each flight left its gate, including across midnight."""
+    start = flights.minute.to_numpy()
+    taxi = flights.TaxiOut.to_numpy()
+    end = start + taxi
+    pushes, takeoffs = np.sort(start), np.sort(end)
+    before, done = np.searchsorted(pushes, start), np.searchsorted(takeoffs, start)
+    hour = np.searchsorted(takeoffs, start - 60)
+    minutes = np.r_[0, taxi[np.argsort(end)].cumsum()]
+    # The interval of waiting over 15 minutes starts at minute 15 and is empty for shorter trips.
+    slow = np.searchsorted(pushes + 15, start) - np.searchsorted(np.sort(np.maximum(start + 15, end)), start)
+    stats = flights.assign(count=1, late=flights.DepDelay.clip(0, 60), waiting=before - done,
+                           recent=before - np.searchsorted(pushes, start - 30),
+                           completed=done - hour, served=minutes[done] - minutes[hour], slow=slow)
+    columns = ["count", "flights", "TaxiOut", "late", "waiting", "recent", "completed", "served", "slow"]
+    totals = stats.groupby([flights.week, level])[columns].sum()
+    return totals.reindex(pd.MultiIndex.from_product([range(18), range(10)]), fill_value=0).to_numpy().reshape(18, 10, 9)
 
 
 SPLIT = r"NUM 1\.00(?: \S+ \S+){5} NUM \S+ END | 1\.00 NUM \S+ NUM \S+ NUM \S+ NUM \S+ NUM \S+ \S+ \S+ END"
@@ -2552,11 +2579,17 @@ def plants():
 
 
 @collects("harvests", source="https://ec.europa.eu/eurostat/databrowser/view/apro_cpshr/",
-          locator="Eurostat apro_cpshr, barley: production at standard humidity over area, NUTS 2 regions. For each country the longest "
-                  "set of common years, ten or more, over four or more regions",
-          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "years", "region", "tonnes_per_ha"])
+          locator="Eurostat apro_cpshr, non-rice cereals, production at standard humidity over area, NUTS 2 regions. "
+                  "For each country and crop use the longest common span from the 10, 12 and 14 year availability "
+                  "cutoffs. Require at least ten common years and four regions. Regions in code order.",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "crop", "years", "region", "tonnes_per_ha"])
 def harvests():
-    area, made = (eurostat("apro_cpshr", crops="C1300", strucpro=k) for k in ("AR_THS_HA", "HPRD_HUMD_EU_THS_T"))
+    for crop in ("C1300", "C1110", "C1120", "C1200", "C1410", "C1420", "C1500", "C1600", "C1700", "C1900"):
+        yield from cereal(crop)
+
+
+def cereal(crop):
+    area, made = (eurostat("apro_cpshr", crops=crop, strucpro=k) for k in ("AR_THS_HA", "HPRD_HUMD_EU_THS_T"))
     d = area.merge(made, on=["geo", "time"], suffixes=("_area", "_made"))
     d = d[(d.geo.str.len() == 4) & ~d.geo.str.endswith("ZZ") & (d.v_area > 0) & (d.v_made > 0)]
     d = d.assign(v=d.v_made / d.v_area)
@@ -2568,7 +2601,7 @@ def harvests():
                 best = kept
         if best is not None:
             for region, row in best.iterrows():
-                yield country, [int(y) for y in best], region, short(row.to_numpy(), 4)
+                yield country, crop, [int(y) for y in best], region, short(row.to_numpy(), 4)
 
 
 @collects("grasslands", source="https://doi.org/10.5061/dryad.0dt27vb",
