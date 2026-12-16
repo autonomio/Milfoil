@@ -96,13 +96,22 @@ def evidence():
     for row in data["rows"]:
         cruises.setdefault(row["cruise"], []).append([row[f"light_{d}m"] for d in (5, 15, 25)])
     left = {name: mean(c / b for _, b, c in casts) for name, casts in cruises.items()}
-    errors = {name: [[100 * abs(guess - c) / a for guess in (
-        predict(b, 0, log(a / b) / 10, 10)["radiance"], max(0, 2 * b - a), b * usual(left, name, mean))] for a, b, c in casts]
-        for name, casts in cruises.items()}
-    return [versus(errors, rivals=["the same loss every meter", "the usual share of the light at 15 m"], unit="cruises",
+    errors = {}
+    for name, casts in cruises.items():
+        typical = usual(left, name, mean)
+        errors[name] = []
+        for a, b, c in casts:
+            local = log(a / b) / 10
+            absorption = .75 * local + .25 * (-log(typical) / 10)
+            guesses = (predict(b, 0, absorption, 10)["radiance"], max(0, 2 * b - a), b * typical,
+                       predict(b, 0, local, 10)["radiance"])
+            errors[name].append([100 * abs(guess - c) / a for guess in guesses])
+    return [versus(errors, rivals=["the same loss every meter", "the usual share of the light at 15 m",
+                                   "absorption from the first ten meters alone"], unit="cruises",
                    error="% of the light at 5 m off",
                    source=data["source"], locator=data["locator"],
-                   scope="351 daytime casts in the northeast Atlantic. Broad daylight rather than one wavelength.")]
+                   scope="351 daytime casts in the northeast Atlantic. Give the absorption from 5 to 15 m three quarters of "
+                         "the weight and that implied by the mean transmission on other development cruises one quarter.")]
 
 
 def checks():

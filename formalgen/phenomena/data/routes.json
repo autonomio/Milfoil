@@ -1,9 +1,9 @@
 {
  "source": "https://www.usenix.org/conference/nsdi11/design-implementation-and-evaluation-congestion-control-multipath-tcp",
- "locator": "Two to four routes measured one at a time and then together on the same equipment, 14 papers and test beds with their links: radio and wired networks, satellites, a cluster with two networks and servers with two kinds of memory. Rates in each author's own unit. Together: one value per way of sharing the load that is printed",
- "licence": "Figures quoted from the papers, each with its link",
+ "locator": "Two to four routes measured one at a time and then together on the same equipment, 15 sources with their links: radio and wired networks, satellites, a cluster with two networks and servers with two kinds of memory. Rates in each author's own unit. Together: one value per way of sharing the load that is printed",
+ "licence": "Figures quoted from the sources, each with its link",
  "retrieved": "2026-12-16",
- "raw_sha256": "e68fbfd8de24cb07998a61f9293e27455203502216bb140f18ff587fc9d42da9",
+ "raw_sha256": "f86f9b0e32e03dc554c69b7f57594d64f6a33b8b8a694a55dd3da069b1b95941",
  "columns": ["system", "link", "alone", "together"],
  "rows": [
   ["Wischik 2011","https://www.usenix.org/legacy/event/nsdi11/tech/full_papers/Wischik.pdf",[14.4,2.1],[17.3]],
@@ -43,6 +43,8 @@
   ["Edinburgh UG4 2023","https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf",[229,261],[407,396]],
   ["Edinburgh UG4 2023","https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf",[215,112],[265,248]],
   ["Edinburgh UG4 2023","https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf",[253,195],[399,391]],
-  ["Edinburgh UG4 2023","https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf",[238,139],[337,334]]
+  ["Edinburgh UG4 2023","https://project-archive.inf.ed.ac.uk/ug4/20233680/ug4_proj.pdf",[238,139],[337,334]],
+  ["WO2021129861A1","https://patents.google.com/patent/WO2021129861A1/en",[34.8,40.5],[88.9]],
+  ["WO2021129861A1","https://patents.google.com/patent/WO2021129861A1/en",[15.7,35],[52.3]]
  ]
 }

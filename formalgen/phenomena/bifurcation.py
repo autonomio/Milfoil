@@ -1,9 +1,10 @@
 """Instability, bifurcation and multiple equilibria."""
 
-from math import acos, cbrt, cos, sqrt
+from math import acos, cbrt, cos, isfinite, log, sqrt
+from statistics import median
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -28,9 +29,12 @@ SPEC = {
                  "probability of choosing a branch.",
     }, {
         "target": "Liquid and vapor below the critical point",
-        "mapping": "For relative distance t below the critical temperature use μ = (t / 0.05)^0.692. Multiply the stable "
-                   "amplitude by the measured density difference at t = 0.05.",
-        "limit": "An effective exponent fitted over t = 0.01 to 0.10. It does not describe the limiting behavior at t = 0.",
+        "mapping": "Divide the density gap at 5% below the critical temperature by the critical density. Clamp that "
+                   "ratio g to [1.24, 1.58]. For relative distance t put r = t / 0.05 and "
+                   "μ = r^(2 × (0.343 − 0.09 × (g − 1.4) − 0.004 × ln r)). With zero bias multiply the stable amplitude "
+                   "by the original density gap at 5%.",
+        "limit": "Calibrated on saturation curves from 1 to 10% below the critical temperature. The fit does not "
+                 "describe the limiting behavior at the critical point.",
     }],
     "sources": [
         "https://ocw.mit.edu/courses/12-006j-nonlinear-dynamics-chaos-fall-2022/pages/lecture-notes/",
@@ -100,23 +104,39 @@ def invariants():
             holds("μ, x and h scaled by the powers 2, 1 and 3 give the same picture", sample, rescaled)]
 
 
+def fluid_control(below, gap):
+    """Map reduced temperature distance and the reduced density gap at 5% to the pitchfork control."""
+    # The first NIST temperature rounds to as little as 0.009998 below critical.
+    if not .009998 <= below <= .10 or not isfinite(gap) or gap <= 0:
+        raise ValueError("Expected a relative distance from 0.009998 to 0.10 and a positive finite gap at 5%.")
+    # Fit log(gap(t)/gap(.05)) to x, (gap(.05) − 1.4)x and x² on development fluids, x = log(t/.05).
+    # Keep the exponent at the edge of the training interval when the reference gap lies outside it.
+    ratio = below / .05
+    exponent = .343 - .09 * (min(1.58, max(1.24, gap)) - 1.4) - .004 * log(ratio)
+    return ratio ** (2 * exponent)
+
+
 def evidence():
     """Liquid and vapor become one at the critical point. One point 5% below it sets the scale for the rest."""
     errors, data, known = {}, table("bifurcation"), 4  # All fluids have the same ten distances, the fifth is 5%.
+    anchors = {r["fluid"]: r["gap"][known] for r in data["rows"] if not held_back(r["fluid"])}
     others = [{row["fluid"]: row["gap"][i] / row["gap"][known] for row in data["rows"]} for i in range(10)]
     for row in data["rows"]:
         fluid, below, gap = row["fluid"], row["below"], row["gap"]
-        # A pitchfork opens as sqrt(μ). The fluid's control need not be linear in temperature.
         unit = gap[known]
+        candidates = (name for name in anchors if name != fluid)
+        close = sorted(candidates, key=lambda name: abs(anchors[name] - unit))[:5]
         errors[fluid] = [[100 * abs(guess / gap[i] - 1) for guess in (
-            unit * predict(ratio ** .692, 0)["stable_amplitude"], unit * sqrt(ratio), unit * ratio,
-            unit * usual(others[i], fluid))]
+            unit * predict(fluid_control(t, unit), 0)["stable_amplitude"], unit * sqrt(ratio), unit * ratio,
+            unit * usual(others[i], fluid), unit * ratio ** .346, unit * median(others[i][name] for name in close))]
             for i, t in enumerate(below) if i != known for ratio in [t / below[known]]]
     return [versus(errors, rivals=["a square root of the distance", "a gap that closes in proportion to the distance",
-                                   "the usual ratio in other fluids"],
+                                   "the usual ratio in other fluids", "one exponent for all fluids",
+                                   "the median ratio in the five fluids with the nearest gap at 5%"],
                    unit="fluids", error="% off the gap", source=data["source"], locator=data["locator"], gives="stable_amplitude",
+                   variants={"lens": {"bias": 0}},
                    scope="1 to 10% below the critical temperature. The densities come from equations of state fitted to "
-                         "measurements. The development fluids set one exponent, 0.346, for the gap relative to its value at 5 %.")]
+                         "measurements. The gap at 5% sets the scale and enters the exponent fitted on development fluids.")]
 
 
 def checks():
