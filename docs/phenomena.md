@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 41 were great, 18 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 42 were great, 17 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -177,7 +177,15 @@ The [GHCN-Daily](https://www.ncei.noaa.gov/products/land-based-station/global-hi
 
 On 80 held-back stations the mean miss was 0.944 percentage points against 1.15 for independent weeks with seasonal rates. Nine in ten misses were within 2.67 points against 3.06. The improvement held for the new sites alone. It was inconclusive on the original sites alone, on 30 and 90 days alone, and in a separate check on 2016–25. The estimate uses summary counts from the same years as the windows, 2001–15. Direct forecasts from the earlier daily rate retain separate ranges of 13.4 points with 84% independent days and 18 points with independent days.
 
-### Criticality in layered magnets
+### Criticality · estimating the order exponent
+
+The improvement requires **two separately fitted exponents from the same continuous transition**. Use `formalgen.phenomena.criticality.widom_beta(gamma, delta)` with the susceptibility exponent γ and the critical isotherm exponent δ. The slope of log magnetization against log field at the transition is 1/δ. Widom scaling gives β = γ/(δ−1). In [CrI₃, Table I](https://arxiv.org/pdf/1803.01326v1#page=5), use the isotherm value 5.32 with γ = 1.136 to estimate β ≈ 0.263. The 5.37 in the same row as γ already uses the measured β of 0.260.
+
+The [144 measurements](../formalgen/phenomena/data/exponents.json) from 93 papers favor Kouvel–Fisher fits for β and γ where available. The estimates can share magnetization data, so this checks consistency across fits. Repeated materials, compositions in one paper and field settings count together. Combining these with the layered magnets below gives 135 families. On 66 held-back families the average miss was 0.0255 against 0.0372 for a power law fitted to γ and δ. Nine in ten misses were within 0.0788 against 0.0800. Without either input both methods use the original spin estimate.
+
+Results on the first 110 measurements were known before the last 34 were collected. On all 44 held-back families with both inputs, the average miss was 0.0203 against 0.0379. The 14 new held-back families alone were inconclusive. Multiplying the Widom estimate by a median correction from other families made no clear difference. This comparison gives no error range for the magnetization itself.
+
+#### Layered magnets without both fits
 
 The order equation assumes that spins can point only along one line. Before using `formalgen.phenomena.criticality.order_exponent`, check the spin constraints independently of the exponent. The groups below are approximations. A preferred orientation can coexist with other anisotropies.
 

@@ -181,13 +181,45 @@ class LensTests(TestCase):
         self.assertLessEqual(set(keys), {r["magnet"] for r in rows})
         with patch.object(magnet, "versus", lambda errors, **kwargs: errors):
             errors, = magnet.evidence()
-        self.assertEqual((len(errors), sum(map(len, errors.values()))), (52, 53))
+        names = {r["magnet"].partition(" (B ")[0] for r in rows}
+        self.assertEqual((len(names), len(rows)), (52, 53))
+        self.assertLessEqual(names, errors.keys())
         low, high = errors["Rb2 MnCl4"]
         self.assertAlmostEqual(low[0], .00125, places=6)
         self.assertAlmostEqual(high[0], .03)
         self.assertAlmostEqual(high[1], .135, places=6)
         unknown, = errors["ErCl3"]
         self.assertEqual(unknown[0], unknown[3])
+
+    def test_widom_uses_the_measured_isotherm(self):
+        magnet = model("criticality")
+        self.assertEqual(magnet.widom_beta(1, 3), .5)
+        self.assertEqual(magnet.widom_beta(1.75, 15), .125)
+        for invalid in [(0, 3), (1, 1), (-1, 5), (1, float("inf")), (float("nan"), 2)]:
+            self.assertRaises(ValueError, magnet.widom_beta, *invalid)
+        rows = evidence.table("exponents")["rows"]
+        # CrI3, Table I. The isotherm gives 5.32. The 5.37 in the Kouvel-Fisher row uses beta itself.
+        first = next(r for r in rows if "1803.01326" in r["paper"])
+        self.assertEqual((first["beta"], first["gamma"], first["delta"]), (.260, 1.136, 5.32))
+        with patch.object(magnet, "versus", lambda errors, **kwargs: errors):
+            errors, = magnet.evidence()
+        self.assertAlmostEqual(errors["CrI3"][0][0], abs(1.136 / 4.32 - .26))
+        self.assertEqual(len(errors["CrI3"]), 3)
+        self.assertEqual(len(errors["Cr2 Si2 Te6"]), 2)
+        self.assertEqual((len(errors), sum(map(len, errors.values()))), (135, 197))
+        sources = {}
+        for row in rows:
+            self.assertEqual(sources.setdefault(row["paper"], row["family"]), row["family"])
+        self.assertEqual((len(sources), len(set(sources.values())), len(rows)), (93, 84, 144))
+
+    def test_widom_alternatives_exclude_the_family_and_held_back_measurements(self):
+        magnet = model("criticality")
+        families = {}
+        for row in evidence.table("exponents")["rows"]:
+            families.setdefault(row["family"], []).append((row["beta"], row["gamma"], row["delta"]))
+        name = next(k for k in families if not evidence.held_back(k) and len(families[k]) > 1)
+        refs = {k: v for k, v in families.items() if not evidence.held_back(k) and k != name}
+        self.assertEqual(magnet._alternatives(families, name, 1, 3), magnet._alternatives(refs, name, 1, 3))
 
     def test_own_test_and_invariants(self):
         for name in MODELS:
