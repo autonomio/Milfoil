@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from milfoil.activity import Cancelled
-from milfoil.inquiry import Inquiry, Reply, codex_turn, context_for, parse_reply
+from milfoil.inquiry import Inquiry, Reply, _calculate, codex_turn, context_for, parse_reply
 from milfoil.manifest import digest
 from milfoil.workbench import API, experiments, inquiry_view, serve
 
@@ -330,7 +330,11 @@ class InquiryTests(unittest.TestCase):
         while (live := request(API + "/inquiry/progress"))["progress"]["status"] != "reasoning":
             self.assertLess(monotonic(), deadline)
             sleep(.01)
-        self.assertEqual(live["progress"].keys(), {"status", "elapsed", "idle", "attempt", "cancelling"})
+        self.assertEqual(live["progress"].keys(), {"status", "elapsed", "idle", "attempt", "cancelling", "steps"})
+        # The notebook times each step of this attempt from these, so they carry no content.
+        steps = live["progress"]["steps"]
+        self.assertEqual([s["status"] for s in steps], ["turn", "starting", "working", "reasoning"])
+        self.assertTrue(all(s.keys() == {"status", "elapsed"} for s in steps))
         self.assertEqual(request()["progress"]["attempt"], live["progress"]["attempt"])
         # Another desk on this database must not close the attempt still running here.
         with serve(0, database=database, responder=codex_turn) as other:
@@ -352,6 +356,53 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual({(e["route"], e["model"], e["effort"]) for e in events}, {("local", "gpt-6.3-astra", "ultra")})
         self.assertEqual(events[0]["attempt"], live["progress"]["attempt"])
         self.assertNotIn("Private test question", json.dumps(events))
+
+    def test_step_times_skip_samples_of_a_continuing_status(self):
+        import sqlite3
+        from threading import RLock
+        from milfoil.activity import Activity, EventLog
+
+        log = EventLog(sqlite3.connect(":memory:"), RLock())
+        clock = iter(range(0, 1000, 31))
+        with patch("milfoil.activity.monotonic", lambda: next(clock)):
+            activity = Activity(log, dict(id="thread", turns=[{}]), dict(route="automatic"), "turn")
+            for _ in range(3):
+                activity.report("reasoning")
+            activity.report("checking", index=1, count=2, request_id="sha256:private")
+            steps = activity.snapshot()["steps"]
+        self.assertEqual([e["status"] for e in log.read()], ["turn", "reasoning", "reasoning", "reasoning", "checking"])
+        self.assertEqual(steps, [dict(status="turn", elapsed=31), dict(status="reasoning", elapsed=62),
+                                 dict(status="checking", elapsed=155, index=1, count=2)])
+
+    def test_this_desk_lists_its_experiments_while_they_run_and_never_logs_them(self):
+        fake_codex(self, dict(reply=checks()), dict(events=4, pause=.2, reply=automatic(PLOT, discussion=False)))
+        desk = Inquiry(responder=codex_turn, monitored=True)
+        self.addCleanup(desk.db.close)
+        running = []
+
+        def watch(check, request, activity, index):
+            running.append(activity.snapshot())
+            return _calculate(check, request, activity, index)
+
+        with patch("milfoil.inquiry._calculate", watch):
+            send(desk, "turn", text="Private test question", design=DESIGN)
+            deadline = monotonic() + 5
+            while not any(s["status"] == "checks_saved" for s in (desk.progress()["progress"] or {}).get("steps", [])):
+                self.assertLess(monotonic(), deadline)
+                sleep(.01)
+            saved = desk.progress()["progress"]
+            self.assertEqual(wait_for_answer(desk)["phase"], "ready")
+        live, = running
+        self.assertEqual(live["batch"], ["Test the limit"])
+        self.assertEqual({k: v for k, v in live["steps"][-1].items() if k != "elapsed"},
+                         dict(status="checking", index=1, count=1))
+        self.assertNotIn("batch", saved)
+        statuses = [s["status"] for s in saved["steps"]]
+        self.assertEqual(statuses[statuses.index("checking"):statuses.index("checks_saved") + 1],
+                         ["checking", "executed", "replaying", "replayed", "checks_saved"])
+        self.assertTrue(all(s.keys() <= {"status", "elapsed", "index", "count", "failed", "complete"}
+                            for s in saved["steps"]))
+        self.assertNotIn("Test the limit", json.dumps(desk.events.read()))
 
     def test_local_codex_stops_after_inactivity_not_elapsed_time(self):
         home = fake_codex(self, dict(events=6, pause=.3, reply=automatic()), dict(events=1, silent=30, orphan=True))
@@ -451,6 +502,10 @@ class InquiryTests(unittest.TestCase):
         self.assertIsNone(request(API + "/inquiry/progress")["progress"])
         request(data=dict(action="cancel", revision=waiting["revision"]), status=400)
         checked = request(data=dict(action="respond", revision=waiting["revision"], reply=checks()))
+        # The notebook gives each saved experiment its first line and curves before the answer.
+        preview = checked["previews"]["0"]
+        self.assertEqual(preview.keys(), {"case", "x", "y", "note"})
+        self.assertRegex(preview["note"], r"^Volume rises from [\d.]+ L to [\d.]+ L as inflow goes from ")
         ready = request(data=dict(action="respond", revision=checked["revision"], reply=answer(PLOT, discussion=False)))
         self.assertEqual(ready["thread"]["phase"], "ready")
         self.assertEqual(ready["drawings"]["0"]["figure"]["y"], "volume")

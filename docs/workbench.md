@@ -3,9 +3,10 @@
 Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question in your own words. For example, “How could I use less water on tomatoes without reducing the harvest?”
 
 1. In **Setup**, select lenses and independent solvers and describe your constraints under **Conditions**. For example, “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** keeps those choices for subsequent turns. Leave a selection empty to let the agent choose for the current turn. A check mark means the lens came closer to [measurements held back from it](phenomena.md#what-each-lens-has-passed) than its simplest rival. Any other grade is spelled out. Point at a lens to read the comparison.
-2. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to preview the suggestion in the composer above any notes you’ve typed. Edit it or choose another suggestion before sending. To write your own reply, choose **Write a reply** or scroll to the end. Use **Send** or Enter to submit and Shift-Enter for a line break.
-3. Open **Thread** to revisit earlier decisions, inputs and findings.
-4. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
+2. While a turn runs, **Canvas** keeps a notebook of how it is forming: your question, the sources read, the lenses and solvers chosen, each experiment as it runs and replays, then the answer. Times count from the start of the attempt. Select **Open the answer** to read it. **How this formed** reopens the notebook for any answer.
+3. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to preview the suggestion in the composer above any notes you’ve typed. Edit it or choose another suggestion before sending. To write your own reply, choose **Write a reply** or scroll to the end. Use **Send** or Enter to submit and Shift-Enter for a line break.
+4. Open **Thread** to revisit earlier decisions, inputs and findings.
+5. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
 
 **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
 
@@ -27,9 +28,9 @@ For a hosted client, use the same authenticated session on all API calls. Read `
 
 ### Hosted turn progress
 
-On hosted desks and local desks with automatic Codex replies, the canvas shows the current activity and elapsed time. The five-minute timeout counts provider inactivity. A turn can run longer while the provider reports progress. **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
+On hosted desks and local desks with automatic Codex replies, the notebook shows the current activity, the elapsed time and when each step happened. The five-minute timeout counts provider inactivity. A turn can run longer while the provider reports progress. **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
 
-Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
+Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. `steps` lists the attempt’s statuses so far with their elapsed seconds and any check index, count and flags. While a batch runs, `batch` lists the purposes of its experiments. This list stays in memory and never enters the event log. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
 
 Hosted events include the provider, model and effort. Provider errors include a category, HTTP status and exit code when available. Repeated activity is sampled every 30 seconds.
 
@@ -114,7 +115,7 @@ People and agents use the same endpoints. Read the current state, then POST `app
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings` and `revision`. |
+| `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings`, experiment `previews` and `revision`. |
 | `GET /api/v1/inquiry/events` | Read private operational events in sequence order. The inquiry state also exposes a per-turn `execution` summary. |
 | `GET /api/v1/inquiry/catalog` | Discover lens IDs with their `standing` on held-back measurements, solver IDs and their supported uses. |
 | `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
@@ -167,7 +168,7 @@ For example, an agent comparing two tank scenarios could include this entry in `
 
 ### Generating a canvas
 
-`GET /api/v1/inquiry` returns `sections` for the displayed answer. Each entry has a `kind` and `title`. An `element` index points to the original `answer.elements` array. The lead pairs the headline and insight with the first visual if available. The other elements keep their order, followed by any files, evidence, setup and review. Reading a section does not write to the thread. `turn` accepts `choice` (zero-based), `text` or both. Earlier answers keep all their original choices.
+`previews` gives each saved experiment of the displayed turn, keyed by zero-based check index, a one-line `note` and the `case`, `x` and `y` of its first display. `GET /api/v1/inquiry` returns `sections` for the displayed answer. Each entry has a `kind` and `title`. An `element` index points to the original `answer.elements` array. The lead pairs the headline and insight with the first visual if available. The other elements keep their order, followed by any files, evidence, setup and review. Reading a section does not write to the thread. `turn` accepts `choice` (zero-based), `text` or both. Earlier answers keep all their original choices.
 
 Give each answer a lead figure. Automatic replies have a required visual field. Attached agents put the figure in `answer.elements`. The catalog at `GET /api/v1/inquiry/catalog` describes 32 forms under `visuals`, with item limits, parameter order, ranges and defaults. Use measured or derived quantities only when supported. A diagram can trace a choice or explain a process when quantities would be misleading. If the agent omits a plot, Milfoil includes the first available retained display. Without a retained display, a text-only answer receives a diagram of its own choices or argument. Earlier answers keep their original content.
 

@@ -34,6 +34,7 @@ SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
           "story.js": "text/javascript", "story.css": "text/css",
+          "notebook.js": "text/javascript", "notebook.css": "text/css",
           "sharing.js": "text/javascript", "sharing.css": "text/css",
           "settings.js": "text/javascript", "settings.css": "text/css",
           "visuals.js": "text/javascript", "visual-data.js": "text/javascript",
@@ -235,6 +236,25 @@ def _figure(receipt, view, scene, prefer=None, present=False):
     return figure | dict(display=shown, cases=names) if present else figure
 
 
+def _previews(turn, prefer):
+    """One line and the curves of each experiment, for the notebook of how a turn formed."""
+    previews = {}
+    for i, check in enumerate(turn["checks"]):
+        receipt = check["response"].get("result") or {}
+        if receipt.get("version") != RECEIPT or not receipt["result"]["rows"]:
+            continue
+        display = next(iter(receipt["plan"]["manifest"]["displays"]), None)
+        case = next(iter(receipt["result"]["surfaces"]), None)
+        if display is None or case is None:
+            continue
+        try:
+            figure = _figure(receipt, View(case=case, display=display), Scene(), prefer, present=True)
+        except ValueError:
+            continue
+        previews[str(i)] = dict(case=case, x=figure["x"], y=figure["y"], note=figure["note"])
+    return previews
+
+
 class Conflict(Exception):
     pass
 
@@ -344,13 +364,14 @@ def inquiry_view(state):
     turns, layout = state["thread"]["turns"], state["layout"]
     artifacts = {str(i): files for i, t in enumerate(turns)
                  if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
-    drawings, sections = {}, []
+    drawings, sections, previews = {}, [], {}
     book = state["thread"]
     prefer = presentation.preference(" ".join([book.get("title") or "", (book.get("design") or {}).get("rubric") or "",
                                                *(t.get("input") or "" for t in turns)]))
     if turns and layout["page"] == "current":
         active = layout["focus"] if layout["focus"] is not None else len(turns) - 1
         turn = turns[active]
+        previews = _previews(turn, prefer)
         if turn["answer"]:
             review = layout["focus"] is not None or state["thread"]["phase"] == "finished"
             sections = list(_sections(turn, review, turn["answer"].get("files") or str(active) in artifacts))
@@ -368,7 +389,7 @@ def inquiry_view(state):
                                         figure=_figure(receipt, view, Scene(), prefer, present=True))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
-    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections,
+    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections, previews=previews,
                         execution=[turn_record(t) for t in turns])
 
 
