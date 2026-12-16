@@ -247,6 +247,22 @@ export function logScale([d0, d1], [r0, r1]) {
   f.invert = p => 10 ** (l0 + (p - r0) / k);
   return f;
 }
+// A regime map as drawn: the positions from its labels, the floor under its
+// first regime, and each regime's share of the map, in log terms on a log axis.
+// The floor is zero, or the round value at least a tenth of the map's span
+// under its lowest boundary when that is far from zero: on a log axis, the
+// decade under it.
+export function regimeMap({labels, items}) {
+  const xs = labels.map(s => Number(String(s).trim().replace(/^−/, "-"))), bounds = items.map(it => it.values);
+  const all = bounds.flat(), log = logarithmic(all), lo = Math.min(...all), top = Math.max(...bounds.at(-1));
+  const floor = log ? 10 ** (Math.ceil(Math.log10(lo) - 1e-9) - 1)
+    : lo >= 0 && lo <= top / 4 ? 0 : ticks(lo - (top - lo) / 10, top).domain[0];
+  const t = log ? Math.log10 : v => v;
+  const area = row => row.slice(1).reduce((s, v, j) => s + (t(v) + t(row[j])) / 2 * (xs[j + 1] - xs[j]), 0);
+  const under = area(xs.map(() => floor)), areas = bounds.map(area), whole = areas.at(-1) - under;
+  const shares = areas.map((a, i) => whole > 0 ? (a - (i ? areas[i - 1] : under)) / whole : 1 / bounds.length);
+  return {xs, bounds, floor, top, log, shares};
+}
 export function scale([d0, d1], [r0, r1]) {
   const k = d1 === d0 ? 0 : (r1 - r0) / (d1 - d0);
   const f = v => d1 === d0 ? (r0 + r1) / 2 : r0 + (v - d0) * k;
@@ -390,6 +406,12 @@ export function reading(element, i, column) {
       return (x || "Cost") + ": " + quantity(v[0], xUnit) + " · " + (y || "Gain") + ": " + quantity(v[1], unit || yUnit)
         + (beaten ? " · dominated" : " · on the frontier");
     }
+    case "scorecard": {
+      const a = labels[0] || "Lens", b = labels[1] || "Rival";
+      return a + " " + q(v[0]) + " · " + b + " " + q(v[1]) + " · "
+        + (v[0] < v[1] ? a + " lower" : v[1] < v[0] ? b + " lower" : "level") + (v[2] ? " · held back" : "");
+    }
+    case "regime": return percent(regimeMap(element).shares[i]) + " of the map";
     case "calibration": return "Predicted " + percent(v[0]) + " · observed " + percent(v[1])
       + (v.length > 2 ? " · " + number(v[2]) + (v[2] === 1 ? " forecast" : " forecasts") : "");
     case "band": return q(v[1]) + " (" + range(v[0], v[2]) + ")" + (v.length > 3 ? " · observed " + q(v[3]) : "");

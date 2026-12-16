@@ -283,7 +283,7 @@ for (const element of cases) {
       if (!shown.some(s => s.includes(words(it.label)))) fail(`${where}: label "${it.label}" is dropped`);
     }
     // Set and criterion names are lettered whole, or cut with a title.
-    if (["venn", "tradeoff"].includes(element.form)) for (const name of element.labels) {
+    if (["venn", "tradeoff", "scorecard"].includes(element.form)) for (const name of element.labels) {
       if (!shown.includes(words(name))) fail(`${where}: name "${name}" is dropped`);
     }
     // Every item is a button, one tab stop, and the arrow keys move between them.

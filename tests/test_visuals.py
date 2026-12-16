@@ -23,6 +23,7 @@ ROWS = {
     "calibration": [[.1, .2], [.4, .45], [.9, .8]], "band": [[1, 2, 4], [2, 5, 7], [3, 4, 8]],
     "dots": [[73, 100]], "treemap": [[45], [34], [21]], "funnel": [[100], [72], [56]],
     "allocation": [[34], [41], [25]], "tradeoff": [[25, 85], [54, 60], [80, 31]],
+    "scorecard": [[4, 6], [5, 5], [3, 8]], "regime": [[1, 2, 2], [2, 3, 4], [5, 5, 5]],
 }
 
 
@@ -30,7 +31,7 @@ def example(form):
     info = CATALOG[form]
     rows = ROWS.get(form, [[], [], []] if info["max_items"] else [])
     return dict(kind="visual", form=form, title="What changes?", description="An illustrative comparison.",
-                basis="illustrative", x_label="", y_label="", unit="", labels=[],
+                basis="illustrative", x_label="", y_label="", unit="", labels=["0", "1", "2"] if form == "regime" else [],
                 items=[dict(label=["Baseline", "Revision", "Alternative"][i], detail="Inspect this setting.",
                             links=[0] if form == "tree" and i else [], values=row) for i, row in enumerate(rows)],
                 parameters=[c["initial"] for c in info["controls"]])
@@ -47,7 +48,7 @@ def answer(desk, elements):
 
 class VisualTests(unittest.TestCase):
     def test_all_forms_survive_selection_portability_and_fork(self):
-        self.assertEqual(len(CATALOG), 32)
+        self.assertEqual(len(CATALOG), 34)
         for form, info in CATALOG.items():
             desk = Inquiry()
             with self.subTest(form=form), closing(desk.db):
@@ -93,7 +94,7 @@ class VisualTests(unittest.TestCase):
 
     def test_the_guide_introduces_each_group_before_its_forms(self):
         groups = {g: [k for k, info in CATALOG.items() if info["group"] == g] for g in INTRO}
-        self.assertEqual({g: len(forms) for g, forms in groups.items()}, dict(data=16, diagram=6, model=10))
+        self.assertEqual({g: len(forms) for g, forms in groups.items()}, dict(data=18, diagram=6, model=10))
         # Counts and parts of a whole are data, whatever draws them.
         self.assertTrue({"dots", "treemap", "funnel", "allocation"} <= set(groups["data"]))
         lines = GUIDE.splitlines()
@@ -189,6 +190,38 @@ class RenderTests(unittest.TestCase):
                                (reliability, lambda v: v["items"][4]["values"].pop()),
                                (reliability, lambda v: v["items"][0]["values"].__setitem__(2, 12.5)),
                                (reliability, lambda v: v["items"][0]["values"].__setitem__(2, -1))):
+            broken.append(deepcopy(visual))
+            change(broken[-1])
+        for visual in broken:
+            with self.assertRaises(ValueError):
+                Visual.model_validate(visual).check()
+
+    def test_a_scorecard_holds_back_sources_last_and_a_regime_map_stacks_its_boundaries(self):
+        cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
+        card, outbreak = cases["How the queueing lens did against a seasonal guess"], cases["When an outbreak takes hold"]
+        # Neither the names nor the held-back flags are required, and positions
+        # may be written as any plain number.
+        plain, written = deepcopy(card), deepcopy(outbreak)
+        plain["labels"] = []
+        for item in plain["items"]:
+            item["values"] = item["values"][:2]
+        written["labels"] = ["−1", "0", ".5", "1e1"]
+        for item in written["items"]:
+            item["values"] = item["values"][:4]
+        for visual in (card, outbreak, plain, written):
+            Visual.model_validate(visual).check()
+        broken = []
+        for visual, change in ((card, lambda v: v["items"][7]["values"].__setitem__(2, 0)),
+                               (card, lambda v: v["items"][0]["values"].__setitem__(2, .5)),
+                               (card, lambda v: v["items"][1]["values"].__setitem__(0, -1)),
+                               (card, lambda v: v["items"][2]["values"].pop()),
+                               (card, lambda v: v.__setitem__("labels", ["Lens"])),
+                               (outbreak, lambda v: v.__setitem__("labels", v["labels"][::-1])),
+                               (outbreak, lambda v: v.__setitem__("labels", ["low"] + v["labels"][1:])),
+                               (outbreak, lambda v: v["labels"].pop()),
+                               (outbreak, lambda v: v["items"][1]["values"].__setitem__(4, .2)),
+                               (outbreak, lambda v: v["items"].pop()),
+                               (written, lambda v: v["labels"].__setitem__(3, "ten"))):
             broken.append(deepcopy(visual))
             change(broken[-1])
         for visual in broken:

@@ -1,6 +1,7 @@
 """Portable, inert figure descriptions shared by the canvas and research agents."""
 
 from math import isfinite
+import re
 from typing import Literal
 
 from .manifest import Record
@@ -45,6 +46,10 @@ DATA = {
     "slope": "Each item's change between two moments [before,after]. labels: the two moments, or []",
     "waterfall": "Signed effects that add up to a net change, in order [signed change]",
     "interval": "Estimates with their uncertainty, such as confidence intervals [low,estimate,high]",
+    "scorecard": "A lens against its rival, source by source, lower error better, one item per source"
+                 " [lens error,rival error], or [lens error,rival error,1 if held back else 0] for every item"
+                 " with the held-back sources last. labels: the two names, lens then rival, or []. x_label: the"
+                 " error measure. unit: its unit",
     "box": "Distributions compared by quartiles [min,q1,median,q3,max]",
     "scatter": "How two measures relate across items [x,y]. x_label and y_label: the two measures",
     "line": "Series over ordered positions, one item per series of 2..64 aligned y values."
@@ -52,6 +57,10 @@ DATA = {
             " space the positions as those numbers",
     "heatmap": "A matrix, one item per row of 1..16 aligned values. labels: the column names."
                " x_label: what the columns are. y_label: what the rows are. unit: of the cells",
+    "regime": "Two or more regimes over two parameters, one item per regime from the bottom up with its upper"
+              " boundary at each x. The last regime's boundary is the top of the map; the floor is zero, or a little under the"
+              " lowest boundary when that is far from zero. labels: the x positions, ascending numbers."
+              " x_label and y_label: the two parameters",
     "histogram": "How one measure is distributed, non-overlapping ordered bins [low,high,count]."
                  " x_label: the measure. unit: its unit",
     "pareto": "Options by cost and gain [cost,gain], the frontier joining those no other option beats."
@@ -86,8 +95,8 @@ INTRO = {
     "data": "Data charts show values measured, reported by a named source or derived from this turn's results,"
             " never invented. x_label and y_label name the axes and may end in \" · unit\". unit is the unit of"
             " the values unless a form says otherwise. Leave labels [] unless a form names them. Points, lines,"
-            " bands, histograms, intervals and boxes read on a log axis where its values are all positive and"
-            " span a thousandfold or more.",
+            " bands, histograms, intervals, boxes, scorecards and regime maps read on a log axis where its values"
+            " are all positive and span a thousandfold or more.",
     "diagram": "Diagrams show structure and reasoning, basis conceptual unless the items come from a named source."
                " Each item's detail is what the reader sees on selecting it.",
     "model": "Models are built-in equations the reader can move, basis illustrative. parameters hold the"
@@ -95,7 +104,18 @@ INTRO = {
 }
 
 FORMS = {**DATA, **DIAGRAMS, **{k: v[0] for k, v in LAB.items()}}
-LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treemap=12, funnel=12, allocation=12)
+LIMITS = dict(line=16, scatter=64, histogram=32, band=32, dots=1, venn=3, treemap=12, funnel=12, allocation=12,
+              regime=6)
+# A number as the figures read a position from a label.
+NUMBER = re.compile(r"[−-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+
+
+def ascending(labels):
+    """Whether labels are all numbers, each above the one before."""
+    if not all(NUMBER.fullmatch(s.strip()) for s in labels):
+        return False
+    xs = [float(s.strip().replace("−", "-")) for s in labels]
+    return all(isfinite(x) for x in xs) and all(b > a for a, b in zip(xs, xs[1:]))
 LENGTHS = dict(bars=1, slope=2, waterfall=1, interval=3, box=5, scatter=2, histogram=3, pareto=2,
                calibration=2, band=3, tradeoff=2, dots=2, treemap=1, funnel=1, allocation=1)
 
@@ -154,7 +174,8 @@ class Visual(Record):
         limit = CATALOG[form]["max_items"]
         if not self.title.strip() or not self.description.strip():
             raise ValueError("Give each visual a title and an explanation of its basis")
-        if len(items) > limit or (limit and not items) or (form == "venn" and len(items) != 3):
+        if (len(items) > limit or (limit and not items) or (form == "venn" and len(items) != 3)
+                or form == "regime" and len(items) < 2):
             raise ValueError(f"Invalid item count for {form}. {FORMS[form]}, maximum {limit}")
         check_parameters(form, self.parameters)
         if form in LAB and self.basis != "illustrative":
@@ -169,17 +190,23 @@ class Visual(Record):
             raise ValueError(f"Give the {form} model one short time unit in labels, such as [\"min\"], or [] for seconds")
         if form == "tradeoff" and self.labels and len(self.labels) != 2:
             raise ValueError("Name the two criteria in labels, A then B, or leave labels empty")
+        if form == "scorecard" and self.labels and len(self.labels) != 2:
+            raise ValueError("Name the lens and its rival in labels, or leave labels empty")
+        if form == "regime" and not (2 <= len(self.labels) <= 64 and ascending(self.labels)):
+            raise ValueError(f"Give the x positions in labels, ascending numbers. {FORMS[form]}")
         if form == "threshold" and self.labels not in ([], ["above"], ["below"]):
             raise ValueError('Give a threshold labels ["below"] when falling under the limit is the breach, else []')
         for i, item in enumerate(items):
             v = item.values
             length = LENGTHS.get(form, 0)
-            if form in ("line", "heatmap", "timeline", "cycle", "tree", "calibration"):
+            if form in ("line", "heatmap", "timeline", "cycle", "tree", "calibration", "scorecard"):
                 length = len(items[0].values)
                 if (form == "line" and not 2 <= length <= 64 or form == "heatmap" and not 1 <= length <= 16
                         or form in ("timeline", "cycle", "tree") and length > 1
-                        or form == "calibration" and length not in (2, 3)):
+                        or form in ("calibration", "scorecard") and length not in (2, 3)):
                     raise ValueError(FORMS[form])
+            if form == "regime":
+                length = len(self.labels)
             # The observed outcome is a fourth value, from the first setting on.
             if form == "band" and len(v) == 4 and (not i or len(items[i - 1].values) == 4):
                 length = 4
@@ -199,6 +226,11 @@ class Visual(Record):
                 raise ValueError(FORMS[form])
             if form == "tradeoff" and not all(0 <= n <= 100 for n in v):
                 raise ValueError(FORMS[form])
+            if form == "scorecard" and (min(v[:2]) < 0 or v[2:] and (v[2] not in (0, 1)
+                                                                   or i and v[2] < items[i - 1].values[2])):
+                raise ValueError(FORMS[form])
+            if form == "regime" and i and any(b < a for a, b in zip(items[i - 1].values, v)):
+                raise ValueError(f"Each regime's boundary stays at or above the one under it. {FORMS[form]}")
             if form == "dots" and not (0 <= v[0] <= v[1] <= 400 and v[1] >= 1 and all(n.is_integer() for n in v)):
                 raise ValueError(FORMS[form])
             if form == "histogram" and (v[0] >= v[1] or v[2] < 0
