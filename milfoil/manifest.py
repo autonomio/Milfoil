@@ -65,13 +65,15 @@ class Probe(Record):
     sigma: Number = Field(gt=0)
     cost: Number = Field(gt=0)
     threshold: Number | None = None
+    thresholds: list[Number] | None = Field(default=None, min_length=2)
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         # Preserve the canonical manifest of existing midpoint probes.
         data = handler(self)
-        if self.threshold is None:
-            data.pop("threshold", None)
+        for key in ("threshold", "thresholds"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
 

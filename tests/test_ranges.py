@@ -1,6 +1,7 @@
 """A forecast from a lens that was judged on it carries its range to the agent and into the figure."""
 
 import unittest
+from unittest.mock import patch
 
 from formalgen.phenomena import standing
 from milfoil import agent
@@ -28,6 +29,20 @@ def draw(response, case="tight", scene=None, display="volume"):
 
 
 class ForTheAgent(unittest.TestCase):
+    def test_retained_rows_include_ranges_without_predicting_again(self):
+        from formalgen import phenomena
+
+        with patch.object(phenomena, "predict", wraps=phenomena.predict) as predict:
+            response = run(controls=dict(minutes=["1/2", 1, 2]), projections=dict(duration=dict(terms=dict(minutes=60))))
+            result = response["result"]["result"]
+            self.assertEqual(predict.call_count, result["model_calls"])
+        for row in result["rows"]:
+            for case, values in TANK["hypotheses"].items():
+                inputs = TANK["fixed"] | values | row["inputs"]
+                expected = phenomena.report("balance", inputs)["prediction"]["give_or_take"]
+                self.assertEqual(row["forecast_ranges"][case]["volume"], expected["volume"])
+        self.assertNotIn("forecast_ranges", run(displays=["change"])["result"]["result"]["rows"][0])
+
     def test_lowest_highest_and_last_forecast_have_their_range(self):
         response = run()
         before = canonical(response)

@@ -674,7 +674,8 @@ function evidence(parent, turn, index) {
         const test=study.next_test, rank=study.ranking.find(r=>r.test===test);
         if (rank) {
           const probe=study.tests[test];
-          const rule=probe.law==="bernoulli"?"Bernoulli observation":"Threshold "+probe.threshold;
+          const rule=probe.law==="bernoulli"?"Bernoulli observation":
+            probe.thresholds?"Thresholds "+probe.thresholds.join(", "):"Threshold "+probe.threshold;
           add(row,"p","","Next measurement · "+test+" · "+rule+" · "+rank.expected_bits.toPrecision(4)+
             " expected bits for "+rank.cost+" "+study.cost_unit);
           const tied=study.ranking.filter(r=>r.test!==test && r.bits_per_cost===rank.bits_per_cost);

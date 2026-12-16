@@ -1,13 +1,59 @@
 """Edit a mechanism diagram and check which parent maps and domains changed."""
+from bisect import bisect_right
 from copy import deepcopy
 from fractions import Fraction
-from math import erfc, fsum, isfinite, sqrt
+from math import erf, erfc, exp, fsum, isfinite, pi, sqrt
 
 from .inference import Investigation, distribution, score
 
 
-def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_unit, threshold=None):
-    """Score a Gaussian readout at a fixed threshold or each setting's prediction midpoint."""
+def validate_thresholds(threshold, thresholds):
+    if threshold is not None and (type(threshold) not in (int, float) or not isfinite(threshold)):
+        raise ValueError("Use a finite threshold in the readout unit.")
+    if thresholds is not None and (
+        threshold is not None or not isinstance(thresholds, list) or len(thresholds) < 2
+        or not all(type(x) in (int, float) and isfinite(x) for x in thresholds)
+        or any(a >= b for a, b in zip(thresholds, thresholds[1:]))
+    ):
+        raise ValueError("Use a single threshold or two or more strictly increasing finite thresholds.")
+
+
+def _gap(x, y):
+    # Subtract large integer readings before rounding the gap to a float.
+    if (type(x) is int and abs(x) > 2**53) or (type(y) is int and abs(y) > 2**53):
+        return float(Fraction(x) - Fraction(y))
+    return x - y
+
+
+def _gaussian_bins(value, sigma, cutoff):
+    if not isinstance(cutoff, list):
+        z = _gap(cutoff, value) / sigma / sqrt(2)
+        law = dict(below=erfc(-z) / 2, at_or_above=erfc(z) / 2)
+    else:
+        z = [_gap(cut, value) / sigma / sqrt(2) for cut in cutoff]
+        law = {"bin_0": erfc(-z[0]) / 2}
+        for i, (a, b) in enumerate(zip(z, z[1:]), 1):
+            # Two standardized edges can round to the same float. For tiny
+            # widths the midpoint density error is quadratic in width.
+            width = _gap(cutoff[i], cutoff[i-1]) / sigma / sqrt(2)
+            if width * (1 + max(abs(a), abs(b))) < 1e-8:
+                mid = (a + b) / 2
+                mass = width * exp(-mid * mid) / sqrt(pi)
+            elif a >= .5:
+                mass = (erfc(a) - erfc(b)) / 2
+            elif b <= -.5:
+                mass = (erfc(-b) - erfc(-a)) / 2
+            else:
+                mass = (erf(b) - erf(a)) / 2
+            law[f"bin_{i}"] = mass
+        law[f"bin_{len(z)}"] = erfc(z[-1]) / 2
+    if not all(mass > 0 for mass in law.values()):
+        raise ValueError("Measurement tail underflow. Review the unit and noise model.")
+    return law
+
+
+def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_unit, threshold=None, thresholds=None):
+    """Score one Gaussian readout at fixed boundaries or the prediction midpoint."""
     prior = distribution(prior)
     if (sum(p > 0 for p in prior.values()) < 2 or not isinstance(predictions, dict)
             or not isinstance(costs, dict) or predictions.keys() != costs.keys()):
@@ -16,37 +62,25 @@ def measurement_design(predictions, prior, *, readout, unit, sigma, costs, cost_
         raise ValueError("Declare the common readout and unit.")
     if type(sigma) not in (int, float) or not isfinite(sigma) or sigma <= 0:
         raise ValueError("Use a positive finite standard deviation in the readout unit.")
-    if threshold is not None and (type(threshold) not in (int, float) or not isfinite(threshold)):
-        raise ValueError("Use a finite threshold in the readout unit.")
-    thresholds, tests = {}, {}
+    validate_thresholds(threshold, thresholds)
+    boundaries, tests = {}, {}
     for name, means in predictions.items():
         if (not isinstance(means, dict) or means.keys() != prior.keys()
                 or not all(type(x) in (int, float) and isfinite(x) for x in means.values())):
             raise ValueError("Supply a finite prediction from every model at every point.")
-        cutoff = threshold
+        cutoff = thresholds if thresholds is not None else threshold
         if cutoff is None:
             values = [x for model, x in means.items() if prior[model]]
             low, high = min(values), max(values)
             cutoff = low / 2 + high / 2
             if low != high and not low < cutoff < high:
                 raise ValueError("The measurement midpoint loses precision. Recenter or rescale the readout.")
-        thresholds[name] = cutoff
-        laws = {}
-        for model, value in means.items():
-            # Subtract large integer readings before rounding the gap to a float.
-            if (type(cutoff) is int and abs(cutoff) > 2**53) or (type(value) is int and abs(value) > 2**53):
-                gap = float(Fraction(cutoff) - Fraction(value))
-            else:
-                gap = cutoff - value
-            z = gap / sigma / sqrt(2)
-            # Evaluate both tails directly. A rounded 1 minus a tiny probability would lose it.
-            laws[model] = dict(below=erfc(-z) / 2, at_or_above=erfc(z) / 2)
-            if not all(laws[model].values()):
-                raise ValueError("Measurement tail underflow. Review the unit and noise model.")
+        boundaries[name] = deepcopy(cutoff)
+        laws = {model: _gaussian_bins(value, sigma, cutoff) for model, value in means.items()}
         tests[name] = dict(cost=costs[name], likelihoods=laws)
     study = Investigation(prior, tests, cost_unit)
     measurement = dict(readout=readout, unit=unit, sigma=sigma, noise="additive Gaussian",
-                       predictions=deepcopy(predictions), thresholds=thresholds)
+                       predictions=deepcopy(predictions), thresholds=boundaries)
     return dict(prior=study.prior, tests=study.tests, cost_unit=cost_unit, measurement=measurement)
 
 
@@ -93,7 +127,10 @@ def measured_outcome(measurement, name, value):
         return None
     if type(value) not in (int, float) or not isfinite(value):
         raise ValueError("A measurement must be finite or missing.")
-    return "below" if value < measurement["thresholds"][name] else "at_or_above"
+    cutoff = measurement["thresholds"][name]
+    if isinstance(cutoff, list):
+        return f"bin_{bisect_right(cutoff, value)}"
+    return "below" if value < cutoff else "at_or_above"
 
 
 def paired_design(observations, sigma):

@@ -1,6 +1,8 @@
 """Reconstruct execution from saved receipts. Never dispatch a check or trust an agent's counts."""
 
 from collections import Counter
+from fractions import Fraction
+from math import isfinite
 import re
 from typing import Literal
 
@@ -55,6 +57,35 @@ def match_work(derivations, justifications):
         raise ValueError("Justify each calculation before doing it. Match kind, checks and method in order.")
 
 
+def _number(value, node):
+    """Keep interval endpoints exact until the receiving field needs a JSON number."""
+    places = node.get("places", 0)
+    if type(places) is not int or not 0 <= places <= 64:
+        raise ValueError("Use 0 to 64 fixed-point places")
+    if isinstance(value, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]*)", value):
+        value = int(value)
+    elif (isinstance(value, str) and node["path"][-3:-1] == ["details", "enclosure"]
+          and re.fullmatch(r"-?[0-9]+/[1-9][0-9]*", value)):
+        value = Fraction(value)
+    if "places" in node:
+        if type(value) is not int:
+            raise ValueError("Fixed-point places require an integer receipt value")
+        value = Fraction(value, 10**places)
+    if type(value) not in (int, float, Fraction):
+        raise ValueError("Select a numeric receipt value")
+    if node.get("decimal"):
+        return str(value)
+    if isinstance(value, Fraction):
+        try:
+            number = float(value)
+        except OverflowError as error:
+            raise ValueError("Receipt value exceeds the numeric range") from error
+        if not isfinite(number) or (value and not number):
+            raise ValueError("Receipt value exceeds the numeric range")
+        return number
+    return value
+
+
 def resolve(template, checks):
     """Bind only numbers from successful earlier checks. No expressions or dispatch."""
     sources = {}
@@ -67,7 +98,7 @@ def resolve(template, checks):
         if "$check" not in node:
             return {key: visit(value) for key, value in node.items()}
         index, path = node["$check"], node.get("path")
-        if (node.keys() - {"$check", "path", "decimal"} or type(node.get("decimal", False)) is not bool
+        if (node.keys() - {"$check", "path", "decimal", "places"} or type(node.get("decimal", False)) is not bool
                 or type(index) is not int or not 0 <= index < len(checks)
                 or not checks[index]["response"]["ok"] or not isinstance(path, list)):
             raise ValueError("Reference a successful earlier check by zero-based index and path")
@@ -80,13 +111,8 @@ def resolve(template, checks):
                 value = value[key]
             else:
                 raise ValueError(f"Unknown result path in check {index}")
-        # Interval enclosures encode integral endpoints as exact strings.
-        if isinstance(value, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]*)", value):
-            value = int(value)
-        if type(value) not in (int, float):
-            raise ValueError("Select a numeric receipt value")
         sources[index] = source["receipt_id"]
-        return str(value) if node.get("decimal") else value
+        return _number(value, node)
 
     request = visit(template)
     links = dict(template=template, source_receipt_ids=[sources[i] for i in sorted(sources)]) if sources else {}
