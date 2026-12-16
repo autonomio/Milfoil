@@ -181,6 +181,12 @@ The API key for **Conditions** remains `rubric`. Read `turn.formulation` when pr
 6. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 7. For each previously justified calculation copy its `kind`, `checks` and `method` in order into `answer.derivations` and add the `result`. Include skipped and failed work. Direct readings require `derivations: []`. Older files may lack a declaration or justification.
 
+8. Supply one `answer.findings` entry for each experiment, skipping supplemental solver evaluations. Use `[]` for discussion. Give the zero-based `check`, a standalone `statement` of up to 1024 characters and a `reading`. If one retained prediction decides the question, identify its row index and the exact case and display keys. For comparisons or aggregate findings use `reading: null` and state the outcomes and decisive values in the text. Keep the scope of each conclusion within its check.
+
+```json
+{"check": 0, "statement": "At 4 L/s inflow, the tank exceeds the 19 L limit after four seconds.", "reading": {"row": 1, "case": "baseline", "display": "volume"}}
+```
+
 ### Before calculating outside Milfoil
 
 First check native options such as projections, target regions and solver claims. If they cannot answer the question or require disproportionate work, submit a separate `respond` with a reply like this one. Wait for the saved `justifications` before proceeding.

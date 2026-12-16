@@ -19,6 +19,10 @@ To mirror every thread in a library, open [Settings → GitHub](workbench.md#gen
 
 ## Interoperability
 
+For each experiment the answering worker supplies a scoped conclusion in `answer.findings`. The conclusion becomes the claim statement. When one retained value is decisive, Milfoil appends the exact prediction and unit from the selected row, case and display. For comparisons and aggregate decisions the envelope carries the conclusion as a qualitative assertion. The receipt is the source in either case. Replay verifies the calculation. The worker's interpretation still requires review. Supplemental solver checks keep their recorded verdicts.
+
+The original SQLite turns and archives remain unchanged. Reading an older answer without `findings` reproduces its original claim and span. A new answer can supersede it using the same receipt-based ID.
+
 A `milfoil chat` reply includes the current turn’s `claims`, `evidence`, `sources` and `coverage`. A discussion carries no fresh claims. Every claim uses the same [Resolvent 1.5 envelope as Canary](https://github.com/autonomio/canary/blob/ea94705d6cfd4c2bce84383e970450ce887af4d6/src/canary/claim_envelopes.py). The state, GitHub folder and contribution preserve that envelope. Calculated values drop trailing fractional zeros before Milfoil writes their statement and exact span. Inputs and evidence identify the calculation. A simulation carries an empty observed scope and no human study identifiers or study assessments.
 
 - `--state` and `GET /api/v1/inquiry/research-state` return Canary’s `research_state` and `continue_research` inputs. The flag becomes true after the first completed turn. The local state names its thread and last completed turn digest. It makes no claim to a Git revision, reviewed studies or Resolvent admission. The current thread always resumes automatically. Starting another thread never selects a previous chat.
