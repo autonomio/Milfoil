@@ -61,7 +61,7 @@ class ResearchTests(unittest.TestCase):
         self.assertTrue(replay(unpack(pack(book, desk.layout))[0])[0]["matched"])
         send(desk, "turn", text="Compare to the last run")
         wait_for_answer(desk)
-        self.assertEqual(contexts[-1]["prior_runs"][0]["receipt_id"], book["turns"][0]["checks"][0]["receipt_id"])
+        self.assertEqual(contexts[-1]["research_state"]["sources"][0]["locator"], book["turns"][0]["checks"][0]["receipt_id"])
 
     def test_any_catalog_lens_can_run_with_its_actual_inputs(self):
         for name in FAMILIES:

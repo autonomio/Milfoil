@@ -209,6 +209,10 @@ def main(argv=None):
         from milfoil.texts import main as texts
 
         return texts(argv[1:])
+    if argv[:1] == ["chat"]:
+        from milfoil.chat import main as chat
+
+        return chat(argv[1:])
     if argv[:1] == ["agent"]:
         from milfoil.agent import main as agent
 
@@ -268,7 +272,7 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(
         prog="milfoil", description=__doc__,
-        epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, compose, equations, fluids, investigate, phenomena, "
+        epilog="Experiments: " + ", ".join(COMMANDS) + ". Commands: agent, chat, compose, equations, fluids, investigate, phenomena, "
                "relationships, texts, training, units, verify, workbench, world. Use milfoil COMMAND --help for details.",
     )
     parser.add_argument("--version", action="version", version=f"Milfoil {__version__}")
