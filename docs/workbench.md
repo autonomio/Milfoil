@@ -2,10 +2,13 @@
 
 Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question in your own words. For example, “How could I use less water on tomatoes without reducing the harvest?”
 
-1. In **Setup**, select lenses and independent solvers and describe your constraints under **Conditions**. For example, “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** keeps those choices for subsequent turns. Leave a selection empty to let the agent choose for the current turn.
-2. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to preview the suggestion in the composer above any notes you’ve typed. Edit it or choose another suggestion before sending. To write your own reply, choose **Write a reply** or scroll to the end. Use **Send** or Enter to submit and Shift-Enter for a line break.
-3. Open **Thread** to revisit earlier decisions, inputs and findings.
-4. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
+1. In **Setup**, select lenses and independent solvers and describe your constraints under **Conditions**. For example, “Minimize irrigation per kilogram while maintaining marketable yield.” **Apply setup** keeps those choices for subsequent turns. Leave a selection empty to let the agent choose for the current turn. A check mark means the lens came closer to [measurements held back from it](phenomena.md#what-each-lens-has-passed) than its simplest rival. Any other grade is spelled out. Point at a lens to read the comparison.
+2. While a turn runs, **Canvas** keeps a notebook of how it is forming: your question, the sources read, the lenses and solvers chosen, each experiment as it runs and replays, then the answer. Times count from the start of the attempt. Select **Open the answer** to read it. **How this formed** reopens the notebook for any answer.
+3. On **Canvas**, scroll through the answer or use the section arrows, progress marks or Page Up and Page Down. Each section fills the available space. Taller content scrolls normally. Select **A**, **B**, **C** or **D** to preview the suggestion in the composer above any notes you’ve typed. Edit it or choose another suggestion before sending. To write your own reply, choose **Write a reply** or scroll to the end. Use **Send** or Enter to submit and Shift-Enter for a line break.
+4. Under a computed figure, **Assuming** lists what its experiment held fixed, in your units. Drag a value, use the arrow keys or select it to type, and the engine reruns the experiment at once. The saved curve stays behind the rerun as faint dots, the stamp reads **Computed · Rerun** and the answer’s text steps back, since it was written for the saved givens. **Ask about this** puts the rerun into your reply. **Reset** returns to the saved figure. A rerun changes nothing in the turn, its receipts or its file. It is not a fork. The canvas keeps it until you reset it or move on, and the next turn hears which givens you changed. **Keep** puts the rerun under **Kept**, beside the givens, so one click brings it back after a reset, a reload or another question. Select **Kept** in the bar to take it off again. A figure keeps up to eight reruns. They travel with the file and with forks of that turn, and the Thread page counts them. The next turn hears them too, so you can ask the agent to compare them.
+5. When an experiment has several cases, the figure shows one future at a time, framed so all of them fit. Step through them with the arrows, and the futures you have seen stay as faint traces. **Show all** draws every future. **Add what you know** takes a reading you made at one point of the sweep, with a margin. The futures whose engine values miss it by more than the margin turn dashed, a line says which remain, and the figure moves to one of them. A reading works with a rerun, so you can test whether other givens would fit what you saw. The canvas keeps the reading, and the next turn hears which futures it leaves.
+6. Open **Thread** to revisit earlier decisions, inputs and findings.
+7. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
 
 **Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
 
@@ -27,9 +30,9 @@ For a hosted client, use the same authenticated session on all API calls. Read `
 
 ### Hosted turn progress
 
-The canvas shows the current activity and elapsed time. The five-minute timeout counts provider inactivity. A turn can run longer while the provider reports progress. **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
+On hosted desks and local desks with automatic Codex replies, the notebook shows the current activity, the elapsed time and when each step happened. The five-minute timeout counts provider inactivity. A turn can run longer while the provider reports progress. **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
 
-Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
+Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. `steps` lists the attempt’s statuses so far with their elapsed seconds and any check index, count and flags. While a batch runs, `batch` lists the purposes of its experiments. This list stays in memory and never enters the event log. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
 
 Hosted events include the provider, model and effort. Provider errors include a category, HTTP status and exit code when available. Repeated activity is sampled every 30 seconds.
 
@@ -81,16 +84,29 @@ Use `milfoil workbench --attached` to leave replies to an agent using the API. T
 
 ## Save, reopen and branch
 
-**Download inquiry** saves one inquiry as a `.milfoil` JSON file. It includes the submitted questions, choices, answers, setups, canvas elements, calculation requests and results, and the selected turn and point or frame. Keep it private. Unsent drafts and other inquiries stay outside the file.
+**Download inquiry** saves one inquiry as a `.milfoil` JSON file. It includes the submitted questions, choices, answers, setups, canvas elements, calculation requests and results, kept reruns, and the selected turn and point or frame. Keep it private. Unsent drafts and other inquiries stay outside the file.
 
 - Use **Open inquiry file** to check the file, then **Open as copy** to continue under a new ID. Earlier JSON downloads also open. Opening makes no Codex call and runs no saved calculations. Use **Retry turn** for an unfinished reply.
-- Choose **Fork here** on a completed turn in **Thread** or **Canvas**. The new inquiry inherits the answers, choices, setup, files and receipts through that turn. Later changes stay on their respective branches.
+- Choose **Fork here** on a completed turn in **Thread** or **Canvas**. The new inquiry inherits the answers, choices, setup, files, receipts and kept reruns through that turn. Later changes stay on their respective branches.
 - **Inquiries** groups forks under their parent. **Thread** shows one branch at a time. Follow **Open fork** at the point of departure to see the first new step. Use **Parent thread** to return.
 - **Recheck calculations** reruns the recorded requests locally. Only use this on files you trust. Exact matches can depend on the original engine, runtime and installed solvers. The saved answers remain readable even when a calculation differs. A new Codex response can vary.
 
 To check a file without opening a workbench, run `milfoil verify study.milfoil`. This checks the file digest, linked turns and calculation receipts. Earlier JSON files lack the outer digest. These checks detect changes and cannot establish authorship or scientific validity. Add `--replay` to compare calculations. Exit codes are 0 for success, 1 for a replay mismatch or unavailable calculation and 2 for invalid input.
 
 To open a copy on a separate desk, run `milfoil workbench study.milfoil --port 8767`.
+
+## See every inquiry on the Board
+
+**Board** shows every saved inquiry on one surface. Each inquiry is a lane and each turn a station. A fork starts its own lane under the turn it left from, joined to it by a line, and draws only its new turns. Lanes follow their family's latest activity, newest first, and the open inquiry is marked **Open**.
+
+- Drag or scroll to move. Pinch, or hold ⌘ or Ctrl and scroll, to zoom.
+- **Overview** draws each turn as a dot in the pen of its lead figure: filled for computed, dashed for illustrations, dotted for concepts. **Cards** adds each turn's title and the letter of the choice that led on. **Detail** adds a thumbnail of the lead figure and every choice, with the turn or fork that followed it. A choice nobody followed ends in a short dotted stub.
+- Select a turn to open it beside the board, with its lead figure drawn as on the canvas. The way to it stays lit. **Previous turn** and **Next turn** follow the path.
+- **Open on canvas** opens the inquiry at that turn. **Rerun on canvas** and **Explore futures** also put you on the figure's givens or its futures.
+- On the newest turn of a ready inquiry, **Continue with this** asks for the next turn with that choice. On any other turn, **Fork with this** creates a fork after that turn and asks for its first turn with the choice. Both wait while the open inquiry has a turn in progress.
+- Use the arrow keys to move between turns, Enter to open one, Escape to close it, + and − to zoom and 0 to show everything.
+
+The board reads saved inquiries only. Leaving it and coming back keeps its position and the open turn. A file downloaded while the board is showing opens on the canvas.
 
 ## Generated files and private GitHub storage
 
@@ -114,15 +130,18 @@ People and agents use the same endpoints. Read the current state, then POST `app
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings` and `revision`. |
+| `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings`, their rerunnable `givens`, experiment `previews` and `revision`. |
 | `GET /api/v1/inquiry/events` | Read private operational events in sequence order. The inquiry state also exposes a per-turn `execution` summary. |
-| `GET /api/v1/inquiry/catalog` | Discover lens IDs, solver IDs and their supported uses. |
+| `GET /api/v1/inquiry/board` | Read every saved inquiry, newest first, with each turn's `answer` title, insight, question and choices, the reply that led to it, its kept rerun count and a `lead` thumbnail. The `open` inquiry's `phase` is live. |
+| `GET /api/v1/inquiry/board/turn` | Read the lead figure of a saved turn with `?thread=ID&turn=N`. A plot returns its `drawing` and `receipt`. Add `case` and `index` to draw another case or row. |
+| `GET /api/v1/inquiry/catalog` | Discover lens IDs with their `standing` on held-back measurements, solver IDs and their supported uses. |
 | `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
 | `POST /api/v1/inquiry` | Apply an action and return the new state. |
 | `GET /api/v1/inquiry/file` | Save the portable file. Append `?revision=REVISION` to reject a changed snapshot. |
 | `GET /api/v1/inquiry/export` | Read the original thread JSON without the view or file digest. |
 | `POST /api/v1/inquiry/verify` | Validate a portable or older file and return its summary without importing it. |
 | `POST /api/v1/inquiry/replay` | Verify and compare local calculations. Each result names the one-based turn and check, whether it matched and why. |
+| `POST /api/v1/inquiry/rerun` | Run one plotted experiment of a saved turn again with other fixed givens, without changing state. |
 | `POST /api/v1/inquiry/import` | Open a new copy. Supply the latest quoted inquiry ETag in `If-Match`. |
 | `GET /api/v1/inquiry/repository` | Read sync status, repository name, commit and URL, or `null` on a local desk. Sync status changes independently of the inquiry revision. |
 | `POST /api/v1/inquiry/sync` | Retry the configured destination with `{"revision":"CURRENT_REVISION"}`. Only the host CLI can configure a destination. |
@@ -141,9 +160,9 @@ For a fresh inquiry, replace the revision in this example with the current value
 ```
 
 - `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
-- `view` patches `layout`. Set `page` to `current` for Canvas, `path` for Thread or `journal` for Journal, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
+- `view` patches `layout`. Set `page` to `current` for Canvas, `path` for Thread, `journal` for Journal or `board` for Board, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
 - Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
-- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
+- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. Add `thread` to fork another saved inquiry, and a `choice` from the forked turn or `text` to ask for the fork's first turn in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
 
 ### Attached agent
 
@@ -175,7 +194,7 @@ The desk verifies the order and match of the declarations. It cannot observe unr
 
 ### Generating a canvas
 
-`GET /api/v1/inquiry` returns `sections` for the displayed answer. Each entry has a `kind` and `title`. An `element` index points to the original `answer.elements` array. The lead pairs the headline and insight with the first visual if available. The other elements keep their order, followed by any files, evidence, setup and review. Reading a section does not write to the thread. `turn` accepts `choice` (zero-based), `text` or both. Earlier answers keep all their original choices.
+`previews` gives each saved experiment of the displayed turn, keyed by zero-based check index, a one-line `note` and the `case`, `x` and `y` of its first display. `GET /api/v1/inquiry` returns `sections` for the displayed answer. Each entry has a `kind` and `title`. An `element` index points to the original `answer.elements` array. The lead pairs the headline and insight with the first visual if available. The other elements keep their order, followed by any files, evidence, setup and review. Reading a section does not write to the thread. `turn` accepts `choice` (zero-based), `text` or both. Earlier answers keep all their original choices.
 
 Give each answer a lead figure. Automatic replies have a required visual field. Attached agents put the figure in `answer.elements`. The catalog at `GET /api/v1/inquiry/catalog` describes 32 forms under `visuals`, with item limits, parameter order, ranges and defaults. Use measured or derived quantities only when supported. A diagram can trace a choice or explain a process when quantities would be misleading. If the agent omits a plot, Milfoil includes the first available retained display. Without a retained display, a text-only answer receives a diagram of its own choices or argument. Earlier answers keep their original content.
 
@@ -192,6 +211,20 @@ For a live model use `basis: "illustrative"`. A `balance` model with `items: []`
 Compose supporting elements from text, relationship maps, illustrations and plots. A `map` connects named nodes with zero-based `related` indices. A `plot` names a retained display and check. If Codex omits a plot after an experiment, Milfoil draws the first requested display with retained data.
 
 Use a `drawing` for a question-specific illustration. Supply a title, description and up to 96 marks on an 800 × 440 frame. Each mark has a pen number from 1 to 6, local SVG path data, plain label text, origin (`x`, `y`) and displacement (`dx`, `dy`). The path or label can be empty. A shared timeline linearly interpolates the marks. For example, `{"action":"view","revision":"CURRENT_REVISION","layout":{"inspect":{"element":0,"progress":50}}}` shows the midpoint of a drawing at element zero. Illustrations explain ideas. Only checks carry calculation receipts.
+
+### Rerunning a figure
+
+`givens` lists, for each plot element of the displayed turn, what its experiment held fixed: `key`, `label`, the saved `value` and lens `unit`, the `shown` axis for the reader's units, a round `step` in engine units, and any `min`, `max` or `whole` limit. Post `{"thread":"THREAD_ID","turn":0,"element":0,"fixed":{"initial":10}}` to `/api/v1/inquiry/rerun`, with an optional `case` and row `index`. The engine runs the saved request with those givens and without its solver claims, since verdicts belong to saved turns. The reply has `ok`, `fixed`, `case`, `ms`, the `receipt` and a `figure`. When the engine refuses the givens, `ok` is false and `message` names the lens, the setting where the sweep left it and the lens's domain. A rerun never changes the revision.
+
+To keep a rerun on the canvas, add `fixed` to the plot's `layout.inspect`, for example `{"element":0,"index":2,"case":"baseline","fixed":{"initial":10}}`. Each read then returns the rerun under `drawings[i].rerun`, or its `error`. The next turn records `inspected.rerun` with the changed givens and the saved ones they replace in `written_for`, and leaves out the saved `value`. The agent reruns those givens as a check before citing values.
+
+### Kept reruns
+
+Send `keep` with `kept` set to `{"turn":0,"element":0,"fixed":{"initial":10}}` to keep a rerun of a completed turn's plot, with a zero-based turn index. Send `unkeep` with the same entry to remove it. Either action can carry `layout`, so the canvas view and the shelf change together. The thread lists the entries in `kept` and omits the field when nothing is kept. Each entry names a plotted experiment and changes only givens from its `givens` list, each to a value other than the saved one. One figure keeps at most eight entries, with no duplicates. Keeping never waits for the agent, since the turns themselves never change. A fork carries the entries for the turns it copies. The next turn's context lists those of the last 12 turns under `kept`, with the `receipt_id` of the run and the saved values in `written_for`. A file whose entries break these rules is refused.
+
+### Futures and readings
+
+A plot whose experiment has several cases shows one at a time. Choose the case with `layout.inspect.case`, as for any plot. To place a reading, add `reading` with the row `index`, the observed `value` and a `tolerance` above zero, both in the display's engine unit, for example `{"element":0,"index":0,"case":"reading_mid","reading":{"index":28,"value":288.45,"tolerance":0.2}}`. The next turn records `inspected.reading` with the row's `controls` and, unless a rerun is active, `fits`: the cases whose saved predictions lie within the tolerance. With a rerun, `fits` is left out, since the saved predictions belong to other givens. A file that claims other `controls` or `fits` than the saved receipt gives is refused.
 
 For shared playback, include `started` (Unix seconds) alongside `progress`. Each client advances from that position at 25 percentage points per second and stops at 100. To pause, send the new position without `started`.
 

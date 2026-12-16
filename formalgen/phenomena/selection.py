@@ -1,11 +1,14 @@
 """Continuous selection between two strategies under random matching."""
 
 from math import ceil, exp, log
+from statistics import mean
 
 from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
 
 
 SPEC = {
+    "basis": "model",
     "title": "Competition and selection",
     "native": "Two strategies compete in a well-mixed population without mutation or drift.",
     "relation": "For A frequency x, dx/dt = x (1 - x) [x gap_vs_A + (1 - x) gap_vs_B].",
@@ -21,6 +24,9 @@ SPEC = {
          "mapping": "x is route A's traffic share. Gaps are cost B minus cost A times the switching rate "
                     "when everyone uses A or B respectively. Time counts adjustment periods.",
          "limit": "Model only. Two routes, fixed demand, affine costs and no exploration of unused routes."},
+        {"target": "Virus variants",
+         "mapping": "A is the new variant among all sequenced cases. Both gaps equal its advantage per week.",
+         "limit": "Steady advantage over a mix of older variants. Imports and changing immunity shift it."},
     ],
     "sources": ["https://doi.org/10.1016/0025-5564(78)90077-9", "https://doi.org/10.1109/OJCSYS.2024.3397270"],
 }
@@ -54,6 +60,62 @@ def predict(initial_A, gap_vs_A, gap_vs_B, generations):
         k4 = step(z + k3)
         z += (k1 + 2 * k2 + 2 * k3 + k4) / 6
     return {"frequency_A": share(z)}
+
+
+def sample(r):
+    return dict(initial_A=r.random(), gap_vs_A=r.uniform(-2, 2), gap_vs_B=r.uniform(-2, 2), generations=r.uniform(0, 5))
+
+
+def own_test():
+    def after(against_a, against_b, start=.3, time=6):
+        return predict(start, against_a, against_b, time)["frequency_A"]
+
+    up, down = after(.4, .4), after(-.4, -.4)
+    return [
+        shows("With the advantage A gains", up, ">", .3),
+        shows("With the advantage reversed it loses from the same start", down, "<", .3),
+        shows("A reversed advantage takes back exactly what was won", after(-.4, -.4, start=up), "=", .3),
+        shows("When being rare pays, both stay", abs(after(-1, 1, .02, 20) - .5), "<", 1e-3),
+    ]
+
+
+def invariants():
+    def pure(x):
+        return predict(**x | dict(initial_A=0))["frequency_A"] + 2 * predict(**x | dict(initial_A=1))["frequency_A"], 2
+
+    def renamed(x):
+        other = predict(1 - x["initial_A"], -x["gap_vs_B"], -x["gap_vs_A"], x["generations"])
+        return predict(**x)["frequency_A"] + other["frequency_A"], 1
+
+    def faster(x):
+        halved = {k: x[k] / 2 for k in ("gap_vs_A", "gap_vs_B")}
+        return predict(**x)["frequency_A"], predict(**x | halved | dict(generations=2 * x["generations"]))["frequency_A"]
+
+    return [holds("Pure strategies are absorbing", sample, pure),
+            holds("Renaming the strategies changes nothing", sample, renamed),
+            holds("Half the advantage takes twice the time", sample, faster)]
+
+
+def evidence():
+    """New virus variants in Europe. Four weeks of shares forecast the next five."""
+    def trend(y):
+        # Weeks 0 to 3.
+        slope = sum((i - 1.5) * v for i, v in enumerate(y)) / 5
+        return slope, mean(y) + 1.5 * slope
+
+    errors, data = {}, table("variants")
+    for row in data["rows"]:
+        off = []
+        for _, shares, later in row["waves"]:
+            gap, start = trend([log(s / (1 - s)) for s in shares])
+            slope, last = trend(shares)
+            for weeks, seen in later:
+                curve = predict(1 / (1 + exp(-start)), gap, gap, weeks)["frequency_A"]
+                off.append([100 * abs(guess - seen) for guess in (curve, min(1, max(0, last + slope * weeks)))])
+        errors[row["country"]] = [mean(e) for e in zip(*off)]
+    return [versus(errors, rival="a share that rises in a straight line", unit="European countries", error="points off the share",
+                   source=data["source"], locator=data["locator"],
+                   scope="Five waves of one virus, so countries are not fully independent. Each variant was picked because it won.")]
 
 
 def checks():

@@ -1,0 +1,31 @@
+/* Futures: one case of an experiment at a time, the others on demand, and readings that rule cases out. */
+.futures-line { display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; margin:8px 0 0; font-size:16px }
+.future-which { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 10px; min-width:0 }
+.future-count { color:var(--blue); font-variant-numeric:tabular-nums }
+.future-name { color:var(--ink); transition:color .2s }
+.future-name.out { color:var(--muted) }
+.future-tools { margin-left:auto; display:flex; align-items:center; flex-wrap:wrap; gap:2px }
+.future-tools button { min-height:30px; min-width:30px; margin:0; padding:0 8px; gap:6px; font-size:15px; color:var(--muted) }
+.future-tools button .icon { width:16px; height:16px }
+.future-tools .future-all { color:var(--ink) }
+.future-tools .know-open .icon { color:var(--pink) }
+.know { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-top:6px; font-size:15px }
+.know-form { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; color:var(--muted) }
+.know-form :is(select,input) {
+  min-height:30px; padding:2px 8px; border:1px solid var(--edge); border-radius:6px; background:var(--panel); color:var(--ink);
+  font:inherit; font-variant-numeric:tabular-nums
+}
+.know-form input { width:7ch }
+.know-form input:focus-visible, .know-form select:focus-visible { border-color:var(--pink); outline:none }
+.know-form .know-clear { min-height:30px; margin:0; padding:0 8px; font-size:15px; color:var(--muted) }
+.know .verdict:empty { display:none }
+.know .verdict { flex-basis:100%; margin:2px 0 0; max-width:62ch; padding-left:10px; border-left:2px solid var(--pink); line-height:1.45; color:var(--ink) }
+.know .verdict .ask { display:inline-flex; align-items:center; gap:4px; min-height:0; margin:0 0 0 8px; padding:0; font-size:inherit; vertical-align:baseline }
+.know .verdict .ask .icon { width:14px; height:14px; color:var(--pink) }
+/* The futures line is the one way to choose a future, so the figure's own case picker steps aside. */
+.mf-figure:has(.futures-line) .mf-readout select { display:none }
+.story-section .mf-figure:has(.futures-line) .mf-chart { height:clamp(180px,45cqh,470px) }
+.story-section .mf-figure:has(.futures-line):has(.givens) .mf-chart { height:clamp(170px,40cqh,440px) }
+@media (max-width:720px) {
+  .future-tools { margin-left:0 }
+}

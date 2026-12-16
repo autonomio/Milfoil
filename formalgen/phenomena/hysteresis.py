@@ -1,20 +1,26 @@
 """A sampled two-state transition with memory."""
 
 from math import log
+from statistics import mean
 
 from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
 
 
 FILM = "https://doi.org/10.1038/s41598-018-23412-4"
 SPEC = {
+    "basis": "rule",
     "title": "Phase transition and hysteresis",
-    "native": "An ideal relay models a jump between two regimes. It does not predict phase equilibria or kinetics.",
-    "relation": "Above upper set state to 1. Below lower set it to 0. Otherwise retain previous, including at equality.",
+    "native": "An ideal relay models a jump between two regimes. It does not predict phase equilibria or kinetics. A sensor or "
+              "a process that lags behind a moving signal widens the loop.",
+    "relation": "Above upper + rate × lag set state to 1. Below lower − rate × lag set it to 0. Otherwise retain previous, "
+                "including at equality.",
     "inputs": {"signal": "sample in a common unit", "lower": "signal units", "upper": "signal units",
-               "previous": "prior state, 0 or 1"},
-    "outputs": {"state": "new regime, 0 or 1", "switched": "1 for a transition, 0 otherwise"},
-    "domain": "lower < upper and previous in {0, 1}. Supply each sample in order, carrying state forward.",
-    "example": {"signal": 55, "lower": 52.8, "upper": 57.6, "previous": 1},
+               "previous": "prior state, 0 or 1", "rate": "speed of the sweep, signal units/s", "lag_s": "s of lag"},
+    "outputs": {"state": "new regime, 0 or 1", "switched": "1 for a transition, 0 otherwise",
+                "width": "signal units between switching up and switching down"},
+    "domain": "lower ≤ upper, previous in {0, 1}, nonnegative rate and lag. Supply each sample in order, carrying state forward.",
+    "example": {"signal": 55, "lower": 52.8, "upper": 57.6, "previous": 1, "rate": 0, "lag_s": 0},
     "transfers": [
         {"target": "Heating thermostat", "mapping": "Use heat.temperature_K and limits in K. State 0 powers the heater.",
          "limit": "Model only. The heater holds constant power between samples. No sensor delay."},
@@ -28,11 +34,62 @@ SPEC = {
 
 
 @finite_inputs(SPEC)
-def predict(signal, lower, upper, previous):
-    if lower >= upper or previous not in (0, 1):
+def predict(signal, lower, upper, previous, rate=0, lag_s=0):
+    if lower > upper or previous not in (0, 1) or min(rate, lag_s) < 0:
         raise ValueError(SPEC["domain"])
-    state = 1 if signal > upper else 0 if signal < lower else int(previous)
-    return {"state": state, "switched": int(state != previous)}
+    late = rate * lag_s
+    state = 1 if signal > upper + late else 0 if signal < lower - late else int(previous)
+    return {"state": state, "switched": int(state != previous), "width": upper - lower + 2 * late}
+
+
+def sample(r):
+    lower = r.uniform(-10, 10)
+    return dict(signal=r.uniform(-15, 20), lower=lower, upper=lower + r.choice([0, r.uniform(0, 8)]), previous=r.randint(0, 1),
+                rate=r.choice([0, r.uniform(0, 2)]), lag_s=r.uniform(0, 2))
+
+
+def own_test():
+    above, below = (predict(55, 52.8, 57.6, previous)["state"] for previous in (1, 0))
+    real, lagging = (dict(lower=a, upper=b) for a, b in ((52.8, 57.6), (55, 55)))
+    fast, slow = ([predict(55, **loop, previous=0, rate=speed, lag_s=1)["width"] for loop in (real, lagging)]
+                  for speed in (2, .01))
+    return [
+        shows("Held at the same point, the two approaches stay in different states", above, ">", below),
+        shows("A loop made by lag alone all but closes in a slow sweep", slow[1], "<", .1 * fast[1]),
+        shows("A real one stays open", slow[0], ">", .5 * fast[0]),
+    ]
+
+
+def invariants():
+    def between(x):
+        inside = x["lower"] + (x["upper"] - x["lower"]) * (x["signal"] + 15) / 35
+        return predict(**x | dict(signal=inside))["state"], x["previous"]
+
+    def mirror(x):
+        other = x | dict(signal=-x["signal"], lower=-x["upper"], upper=-x["lower"], previous=1 - x["previous"])
+        return predict(**other)["state"], 1 - predict(**x)["state"]
+
+    def still(x):
+        once = predict(**x)["state"]
+        return predict(**x | dict(previous=once))["state"], once
+
+    return [holds("State persists between thresholds", sample, between),
+            holds("Exchanging the two regimes and the sign of the signal exchanges the answer", sample, mirror),
+            holds("Holding the signal still changes nothing further", sample, still)]
+
+
+def evidence():
+    """Shape memory alloys change on heating and change back on cooling. Half of each paper's alloys give the loop width."""
+    errors, data = {}, table("hysteresis")
+    for row in data["rows"]:
+        turns = [((a + b) / 2, (c + d) / 2) for a, b, c, d in row["alloys"]]
+        half = len(turns) // 2
+        width = mean(warm - cold for cold, warm in turns[:half])
+        errors[row["paper"]] = [mean(abs(warm - w - cold) for cold, warm in turns[half:]) for w in (width, 0)]
+    return [versus(errors, rival="one switching point in both directions", unit="papers", error="°C off",
+                   source=data["source"], locator=data["locator"],
+                   scope="Where an alloy changes back on cooling, from where it changed on heating. The loop width is that of "
+                         "other alloys in the same paper.")]
 
 
 def observations():
@@ -56,6 +113,10 @@ def checks():
         errors = sum(a != b for a, b in zip(states, expected, strict=True))
         cases.append(compare(f"Relay mismatches from state {prior}", errors, 0,
                              method="Modelica truth table at both thresholds and in each region", atol=0))
+
+    cases.append(compare("Switch above the upper threshold", predict(60, 52.8, 57.6, 0)["switched"], 1, method="off turns on", atol=0))
+    cases.append(compare("Width in K at 2 K/s with half a second of lag", predict(55, 52.8, 57.6, 1, 2, .5)["width"], 6.8,
+                         method="both thresholds are passed one kelvin late"))
 
     # One half-life per sample moves T halfway toward 298 K with heat or 290 K without.
     temp, state = 290, 1

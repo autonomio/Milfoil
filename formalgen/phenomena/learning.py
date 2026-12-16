@@ -1,9 +1,11 @@
-"""Single-cue Rescorla-Wagner learning with a binary outcome."""
+"""Rescorla-Wagner learning of one cue, alone or next to others, with a binary outcome."""
 
 from fractions import Fraction
-from math import expm1
+from math import expm1, log1p, sqrt
+from statistics import mean
 
-from . import compare, heat
+from . import compare, finite_inputs, heat
+from .evidence import holds, shows, table, versus
 from ..equation_catalog import check_equation, lookup
 from ..inference import change, score
 from ..relationships import references
@@ -11,16 +13,23 @@ from ..relationships import references
 
 TRUST = "relationships/trust-update"
 SPEC = {
+    "basis": "model",
     "title": "Learning and adaptation",
-    "native": "After one cue, the learner corrects a fraction of the error in its reward prediction.",
-    "relation": "prediction_error = outcome - prior. next_expectation = prior + rate * prediction_error.",
+    "native": "After each trial the learner corrects a fraction of the error in its reward prediction. What other cues already "
+              "predict leaves less to learn.",
+    "relation": "prediction_error = outcome - prior - other. next_expectation = prior + prediction_error * (1 - (1 - rate)^trials), "
+                "which is prior + rate * prediction_error after one trial.",
     "inputs": {"prior": "normalized cue strength before the trial (dimensionless)",
                "rate": "fraction of error corrected this trial (dimensionless)",
-               "outcome": "observed reward present (1) or absent (0)"},
+               "outcome": "observed reward present (1) or absent (0), the same on every trial",
+               "trials": "number of trials",
+               "other": "strength that other cues present on these trials carry and keep (dimensionless)"},
     "outputs": {"prediction_error": "signed error before updating (dimensionless)",
-                "next_expectation": "normalized cue strength after the trial (dimensionless)"},
-    "domain": "Prior and rate in [0, 1]. One observed outcome of 0 or 1. No competing cues.",
-    "example": {"prior": 0.25, "rate": 0.4, "outcome": 1},
+                "next_expectation": "normalized cue strength after the trials (dimensionless)",
+                "expected_all": "reward expected from all cues together after the trials (dimensionless)"},
+    "domain": "Prior, rate and other in [0, 1] with prior + other at most 1. Outcome 0 or 1. One to a million trials. A cue shown "
+              "unrewarded next to another can end below zero.",
+    "example": {"prior": 0.25, "rate": 0.4, "outcome": 1, "trials": 1, "other": 0},
     "transfers": [
         {"target": "Repetition in one context",
          "mapping": "For behavior/habit, substitute observed action for reward and read the update as a repetition trace.",
@@ -37,22 +46,86 @@ SPEC = {
 }
 
 
-def predict(prior, rate, outcome):
-    if not (0 <= prior <= 1 and 0 <= rate <= 1 and outcome in (0, 1)):
+@finite_inputs(SPEC)
+def predict(prior, rate, outcome, trials=1, other=0):
+    if not (0 <= prior <= 1 and 0 <= rate <= 1 and outcome in (0, 1) and 0 <= other <= 1 and prior + other <= 1
+            and 1 <= trials <= 1e6 and int(trials) == trials):
         raise ValueError(SPEC["domain"])
-    error = outcome - prior
+    error = outcome - prior - other
+    learned = rate if trials == 1 or rate == 1 else -expm1(trials * log1p(-rate))
     # Preserve the small remaining expectation when a reward is omitted and rate approaches one.
-    updated = prior + rate * error if outcome else (1 - rate) * prior
-    return {"prediction_error": error, "next_expectation": updated}
+    updated = prior + learned * error if outcome or other else (1 - rate) ** trials * prior
+    return {"prediction_error": error, "next_expectation": updated, "expected_all": updated + other}
+
+
+def sample(r):
+    prior = r.random()
+    return dict(prior=prior, rate=r.random(), outcome=r.randint(0, 1), trials=r.choice([1, r.randint(2, 30)]),
+                other=r.choice([0, r.random() * (1 - prior)]))
+
+
+def own_test():
+    def trials_to_reverse(rate):
+        strength, n = predict(0, rate, 1, 50)["next_expectation"], 0
+        while strength > .5:
+            strength, n = predict(strength, rate, 0)["next_expectation"], n + 1
+        return n
+
+    alone, blocked = predict(0, .2, 1, 10), predict(0, .2, 1, 10, other=1)
+    return [
+        shows("After the reward stops a fast learner turns around sooner", trials_to_reverse(.5), "<", trials_to_reverse(.1)),
+        shows("A new cue shown alone with the reward is learned", alone["next_expectation"], ">", .8),
+        shows("Next to a cue that already predicts it, it is not", blocked["next_expectation"], "=", 0),
+        shows("Left out next to such a cue, the reward makes it a warning", predict(0, .2, 0, 10, other=1)["next_expectation"], "<", 0),
+    ]
+
+
+def invariants():
+    def bounded(x):
+        total = predict(**x)["expected_all"]
+        return total, min(1, max(0, total))
+
+    def stepwise(x):
+        strength = x["prior"]
+        for _ in range(x["trials"]):
+            strength += x["rate"] * (x["outcome"] - x["other"] - strength)
+        return predict(**x)["next_expectation"], strength
+
+    def mirrored(x):
+        x = x | dict(other=0)
+        other = x | dict(prior=1 - x["prior"], outcome=1 - x["outcome"])
+        return predict(**x)["next_expectation"], 1 - predict(**other)["next_expectation"]
+
+    return [holds("Expectation remains in the unit interval", sample, bounded),
+            holds("Many trials at once equal the same trials one by one", sample, stepwise),
+            holds("Expecting reward and expecting none are learned alike", sample, mirrored)]
+
+
+def evidence():
+    """People predict, see the outcome and predict again. The early half of their trials gives the share of the gap they close."""
+    papers, data = {}, table("learning")
+    for row in data["rows"]:
+        off = []
+        for early, late, moved in zip(row["early"], row["late"], row["moved"], strict=True):
+            closed = predict(0, min(1, max(0, early)), 1)["next_expectation"]
+            # Mean squared distance between the move made and a share of the gap, in units of the squared gap.
+            off.append([100 * sqrt(max(0, moved - 2 * share * late + share**2)) for share in (closed, round(closed))])
+        papers.setdefault(row["paper"], []).append([mean(e) for e in zip(*off)])
+    errors = {paper: [mean(e) for e in zip(*experiments)] for paper, experiments in papers.items()}
+    return [versus(errors, rival="each person either keeping the prediction or taking over the last outcome, whichever fit them before",
+                   unit="papers", error="% of the gap off", source=data["source"], locator=data["locator"],
+                   scope="One share per person, applied to the late half of the trials. Errors count by their squares, which favors a "
+                         "share over all or nothing. Never moving, always jumping, a fixed step and the running average did worse on "
+                         "the other half of the papers. Blocking and a share that changes with surprise are not tested.")]
 
 
 def information(inputs, outputs):
-    """Score only the Bernoulli interpretation of cue strength."""
+    """Score only the Bernoulli interpretation of the expectation from all cues."""
     def law(p):
         return {"absent": 1 - p, "present": p}
 
-    before = law(inputs["prior"])
-    after = law(outputs["next_expectation"])
+    before = law(min(1, inputs["prior"] + inputs["other"]))
+    after = law(min(1, max(0, outputs["expected_all"])))
     outcome = "present" if inputs["outcome"] else "absent"
     return dict(scope="Interpreting reward expectation as a Bernoulli probability.",
                 forecast=score(before, outcome), change=change(before, after))
@@ -71,6 +144,12 @@ def checks():
     for outcome, bound in enumerate(bounds):
         cases.append(compare(f"Partner return {outcome}", predict(0.25, 0.31, outcome)["next_expectation"],
                              float(Fraction(bound)), method="exact trust-update interval endpoints"))
+
+    cases.append(compare("Cue pretrained to three quarters", predict(0, 0.25, 1, 2, other=0.75)["next_expectation"], 7 / 64,
+                         method="a quarter of 1/4, then a quarter of 3/16"))
+
+    cases.append(compare("Error left by a second cue", predict(0.25, 0.4, 1, other=0.5)["prediction_error"], 0.25,
+                         method="one less a quarter and a half"))
 
     excess = 1
     for _ in range(5):

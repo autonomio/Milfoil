@@ -37,6 +37,7 @@ class CanonTests(TestCase):
             switching renewal branching extremes attachment percolation cascade consensus sorting
             congestion routing growth inheritance selection interaction sampling channel compression
             computation inference learning decision strategy signaling market matching voting allocation behavior
+            causation scaling work pooling delegation complementarity landscape
         """.split()
         self.assertEqual(list(MODELS), names)
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -67,23 +68,24 @@ class CanonTests(TestCase):
         invalid = [
             dict(duration=9), dict(C=0), dict(sigma=0), dict(time=-1), dict(rate=-1),
             dict(length=-1), dict(mass=0), dict(radius=0), dict(area_b=0), dict(drag=-1),
-            dict(left_speed=-1), dict(cycles_b=1.2), dict(energy=1e7), dict(singles=-1), dict(max_power_W=-1),
+            dict(gap=-1), dict(cycles_b=1.2), dict(energy=1e7), dict(singles=-1), dict(max_power_W=-1),
             dict(delay=-1), dict(fast_weight=1.1), dict(previous=2), dict(stiffness=0), dict(wavelength=0),
             dict(mu=float("inf")), dict(coupling=-1), dict(diff_a=-1), dict(steps=10001), dict(separation=1.5),
             dict(visibility=1.01), dict(angle=4), dict(start=-1), dict(leave=1.2), dict(shape=0),
-            dict(founders=0), dict(draws=0), dict(edges=99), dict(paths=0), dict(seeds=-1),
+            dict(litter=0.5), dict(draws=0), dict(edges=99), dict(paths=0), dict(seeds=-1),
             dict(a=-1), dict(current_total=0), dict(service_rate=1), dict(bridge=-1), dict(capacity=0),
             dict(gain=2), dict(initial_A=2), dict(contact=-1), dict(sample_rate=0), dict(input_one=-1),
             dict(distortion=1.2), dict(width=1), dict(likelihood=0, alternative=0), dict(outcome=0.5),
-            dict(plays=3), dict(discount=1), dict(premium=-1), dict(demand_slope=0), dict(first=2),
-            dict(bca=0.5), dict(budget=0), dict(state=1.1),
+            dict(plays=0), dict(discount=1), dict(premium=-1), dict(demand_slope=0), dict(first=2),
+            dict(bca=0.5), dict(budget=0), dict(state=1.1), dict(treated_a=1), dict(size=0), dict(cold_K=600),
+            dict(correlation=1.1), dict(success_idle=0.8), dict(substitution=1.1), dict(traits=2.5),
         ]
         for slug, change in zip(MODELS, invalid, strict=True):
             with self.subTest(slug=slug), self.assertRaises(ValueError):
                 run(slug, **change)
         with self.assertRaises(ValueError):
             run(1, capacity=10**400)
-        for args in [["00"], ["58"], ["--canon", "02"], ["--canon", "--check"],
+        for args in [["00"], ["65"], ["--canon", "02"], ["--canon", "--check"],
                      ["--canon", "--discriminate", "2"], ["--canon", "--generalize", "10"]]:
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 main(["phenomena", *args])
@@ -114,7 +116,7 @@ class CanonTests(TestCase):
         with self.assertRaises(TypeError):
             field(float("nan"))
         with self.assertRaises(TypeError):
-            field(1, 2, float("inf"))
+            field(1, 2, 0, 1, 0, float("inf"))
         with self.assertRaises(TypeError):
             field(1, 2, extra=float("nan"))
         with self.assertRaises(TypeError):

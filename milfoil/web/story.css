@@ -7,7 +7,7 @@
   padding:clamp(8px,2.4vh,24px) var(--gutter) 0; gap:20px; font-size:15px; color:var(--muted);
 }
 .story-origin, .story-actions, .section-nav, .section-track { display:flex; align-items:center; gap:10px }
-.story-actions { grid-column:3; justify-self:end; margin-right:-9px; gap:14px }
+.story-actions { grid-column:3; justify-self:end; margin-right:-9px; gap:14px; min-height:34px }
 .story-actions .link { color:var(--muted) }
 .story-actions .link:hover { color:var(--blue) }
 .story-actions svg { width:16px }

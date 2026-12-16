@@ -9,6 +9,22 @@ import subprocess
 import time
 
 
+def stop_codex(process):
+    """Stop the whole session started with start_new_session=True."""
+    if os.name == 'posix':
+        # macOS refuses to signal a group whose only member is an unreaped leader.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGTERM)
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=2)
+        # The leader can exit before a child that ignored SIGTERM.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+    else:
+        process.kill()
+    process.wait()
+
+
 def run_codex(command, prompt, folder, timeout_s, *, cwd=None, started=None):
     """Keep process output off the heap and clean up the whole session on interruption."""
     with (folder / 'events.jsonl').open('wb') as stdout, (folder / 'stderr.log').open('wb') as stderr:
@@ -19,17 +35,7 @@ def run_codex(command, prompt, folder, timeout_s, *, cwd=None, started=None):
                 started(process.pid)
             process.communicate(prompt, timeout=timeout_s)
         except BaseException as error:
-            if os.name == 'posix':
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGTERM)
-                with suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=2)
-                # The leader can exit before a child that ignored SIGTERM.
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-            else:
-                process.kill()
-            process.wait()
+            stop_codex(process)
             if isinstance(error, subprocess.TimeoutExpired):
                 raise TimeoutError(f'Codex CLI timed out after {timeout_s} seconds') from error
             raise

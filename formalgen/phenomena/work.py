@@ -1,0 +1,140 @@
+"""Available work."""
+
+from math import sqrt
+from statistics import mean
+
+from . import compare, finite_inputs
+from .evidence import holds, shows, table, versus
+
+
+SPEC = {
+    "basis": "law",
+    "title": "Available work",
+    "native": "Heat flows from a hot place to a cold one. Part of it can be turned into work on the way, and work can push heat back up. "
+              "The two temperatures alone set how much.",
+    "relation": "W = share × Q(1−Tc/Th). At full share no entropy is made. An engine run for the most power, with equal losses to both "
+                "sides, gets near 1−√(Tc/Th). Run backward, each unit of work delivers share × Th/(Th−Tc) units of heat.",
+    "inputs": {
+        "hot_K": "K",
+        "cold_K": "K",
+        "heat_J": "J taken from the hot side",
+        "share": "share of the limit that is reached",
+    },
+    "outputs": {"work_J": "J", "limit": "largest share of the heat that can become work",
+                "at_full_power": "share of the heat that becomes work at the most power, with equal losses",
+                "entropy_J_K": "J/K made by the engine", "heat_per_work": "J of heat delivered per J of work, run backward"},
+    "domain": "Two large reservoirs at fixed temperatures, hot above cold above 0 K. Heat at least 0, share in [0,1].",
+    "example": {"hot_K": 600, "cold_K": 300, "heat_J": 1000, "share": 1},
+    "transfers": [{
+        "target": "Warm water from a data center",
+        "mapping": "The hot side is the cooling water, the cold side outside air. Compare selling heat with making power from it.",
+        "limit": "The limit is for fixed temperatures. Water that cools as it gives off heat yields less.",
+    }],
+    "sources": [
+        "https://openstax.org/books/university-physics-volume-2/pages/4-5-the-carnot-cycle",
+        "https://doi.org/10.1119/1.10023",
+        "https://arxiv.org/abs/1008.2464",
+    ],
+}
+
+
+@finite_inputs(SPEC)
+def predict(hot_K, cold_K, heat_J, share):
+    if not 0 < cold_K < hot_K or heat_J < 0 or not 0 <= share <= 1:
+        raise ValueError(SPEC["domain"])
+    limit = (hot_K - cold_K) / hot_K
+    work = share * limit * heat_J
+    # Heat given up over the cold temperature, minus heat taken over the hot one.
+    return dict(work_J=work, limit=limit, at_full_power=1 - sqrt(cold_K / hot_K),
+                entropy_J_K=heat_J * (1 - share) * limit / cold_K, heat_per_work=share / limit)
+
+
+def sample(r):
+    cold = r.uniform(200, 400)
+    return dict(hot_K=cold * r.uniform(1.02, 4), cold_K=cold, heat_J=r.uniform(1, 1000), share=r.uniform(.05, 1))
+
+
+def own_test():
+    near, far = predict(330, 300, 1000, 1), predict(600, 300, 1000, 1)
+    return [
+        shows("A larger gap in temperature gives more work from the same heat", far["work_J"], ">", near["work_J"]),
+        shows("It also makes pushing heat back cost more", far["heat_per_work"], "<", near["heat_per_work"]),
+        shows("At the limit no entropy is made", far["entropy_J_K"], "=", 0),
+        shows("Short of it some is", predict(600, 300, 1000, .5)["entropy_J_K"], ">", 0),
+    ]
+
+
+def invariants():
+    def both(x):
+        y, z = predict(**x), predict(**x | dict(hot_K=3 * x["hot_K"], cold_K=3 * x["cold_K"]))
+        return y["work_J"] + y["at_full_power"], z["work_J"] + z["at_full_power"]
+
+    def entropy(x):
+        y = predict(**x)
+        return y["entropy_J_K"], (x["heat_J"] - y["work_J"]) / x["cold_K"] - x["heat_J"] / x["hot_K"]
+
+    def round_trip(x):
+        y = predict(**x | dict(share=1))
+        return y["work_J"] * y["heat_per_work"], x["heat_J"]
+
+    def two_stages(x):
+        middle = (x["hot_K"] * x["cold_K"]) ** .5
+        first = predict(x["hot_K"], middle, x["heat_J"], 1)["work_J"]
+        second = predict(middle, x["cold_K"], x["heat_J"] - first, 1)["work_J"]
+        return first + second, predict(**x | dict(share=1))["work_J"]
+
+    def full_power(x):
+        # Either of two engines in a row, at the geometric middle, has the efficiency found at full power.
+        middle = (x["hot_K"] * x["cold_K"]) ** .5
+        return predict(**x)["at_full_power"], predict(x["hot_K"], middle, 1, 1)["limit"]
+
+    return [holds("Only the ratio of the two temperatures matters", sample, both),
+            holds("Heat and work balance, and entropy never falls", sample, entropy),
+            holds("The best engine drives the best pump back to the start", sample, round_trip),
+            holds("Two best engines in a row do as much as one", sample, two_stages),
+            holds("Full power is one of two equal stages", sample, full_power)]
+
+
+OUTSIDE, COOL, WARM = (-7, 2, 7, 12), (34, 30, 27, 24), (52, 42, 36, 30)
+
+
+def _pumped(water, outside, share):
+    return predict(water + 273.15, outside + 273.15, 0, share)["heat_per_work"]
+
+
+def evidence():
+    """A heat pump keeps its share of the limit when its water must be warmer. Power plants share one share of the limit."""
+    pumps, plants = table("pumps"), table("plants")
+    errors = {}
+    for row in pumps["rows"]:
+        cases = []
+        for out, cool, warm, before, after in zip(OUTSIDE, COOL, WARM, row["cop_cool_water"], row["cop_warm_water"]):
+            share = min(1, before / _pumped(cool, out, 1))
+            cases.append([100 * abs(guess / after - 1) for guess in (_pumped(warm, out, share), before)])
+        errors[row["maker"]] = [mean(e) for e in zip(*cases)]
+    found = {row["plant"]: (row["hot_K"], row["cold_K"], row["efficiency"]) for row in plants["rows"]}
+    made = {}
+    for name, (hot, cold, efficiency) in found.items():
+        others = [v for other, v in found.items() if other != name]
+        share = mean(e / predict(h, c, 1, 1)["limit"] for h, c, e in others)
+        guesses = predict(hot, cold, 1, share)["work_J"], mean(e for *_, e in others)
+        made[name] = [100 * abs(guess - efficiency) for guess in guesses]
+    return [
+        versus(errors, rival="the same heat per unit of work at any temperature", unit="makers of heat pumps", error="% off the heat delivered",
+               source=pumps["source"], locator=pumps["locator"],
+               scope="Heat per unit of power with warm water from a test with cooler water, in the same outside air. Makers that sell each "
+                     "other's machines are counted apart."),
+        versus(made, rival="the same efficiency in every plant", unit="power plants", error="points of efficiency off",
+               source=plants["source"], locator=plants["locator"],
+               scope="Each plant from the others. They are of several kinds, and the observed efficiencies were known before this test was set up."),
+    ]
+
+
+def checks():
+    return [
+        compare("Half the heat", predict(600, 300, 1000, 1)["work_J"], 500, method="a cold side at half the temperature takes half"),
+        compare("Full power", predict(400, 100, 1, 1)["at_full_power"], .5, method="the root of a quarter"),
+        compare("Entropy of plain flow", predict(400, 200, 800, 0)["entropy_J_K"], 2, method="800/200 received less 800/400 given"),
+        compare("A heat pump", predict(300, 270, 0, .5)["heat_per_work"], 5, method="half of 300/30"),
+        compare("Share of the limit", predict(500, 300, 1, .3)["limit"], .4, method="two hundred of five hundred"),
+    ]

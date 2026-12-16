@@ -4,7 +4,7 @@ A manifest describes a question, what can change, competing assumptions, and the
 
 ## Run and replay
 
-Start with any of the [57 families](phenomena.md). The description shows the proposed contrast, roles, units and domain. The template supplies explicit inputs for a standalone experiment.
+Start with any of the [64 families](phenomena.md). The description shows the proposed contrast, roles, units and domain. The template supplies explicit inputs for a standalone experiment.
 
 ```sh
 milfoil experiment 19 --describe
@@ -48,13 +48,13 @@ Edit the child before running it to test a change. Source files can be JSON or s
 | `design` | Optional prior, probes, cost unit, measurements, held-out tests, policy or preference snapshot |
 | `claims` | Optional independent [solver bindings](plans.md) for the stated question |
 
-Each free input has exactly one source. The compiler rejects missing inputs, overlapping roles, unknown fields and links that would require implicit unit conversion. The [controller example](../examples/experiments/controller.yaml) connects a command to a thermal store and looks for a rise followed by a plateau. Each setting starts fresh. Time evolution needs explicit state inputs or a model that implements it.
+Each free input has exactly one source. The compiler rejects missing inputs, overlapping roles, unknown fields and links that would require implicit unit conversion. An input that a lens gained later may stay unstated. The plan then records its neutral value under `neutral`, and the result equals that of the earlier equation. The [controller example](../examples/experiments/controller.yaml) connects a command to a thermal store and looks for a rise followed by a plateau. Each setting starts fresh. Time evolution needs explicit state inputs or a model that implements it.
 
 ## Native sweep execution
 
 A Rust installation batches regular, increasing exact sweeps of one input to renewal, extremes or percolation. The input can be an affine projection of one varying control and fixed controls. Grid numerators and the denominator must fit the exact integer range of binary64. The compiler checks the model domain across the interval and splits at formula changes. Each batch specializes the graph to one varying input, hoists the fixed arithmetic and generates ticks without cumulative rounding.
 
-The optimization accepts 16 through 1,048,576 points. It reserves at most 12 MiB for values and level indices. Hypotheses, linked steps, explicit cutoff grids, patterns, measurement designs and other unsupported layouts use the streaming evaluator. A reversal in the actual predictions switches to the general summary without repeating any predictions. Bounds on model calls and the interpretation of coverage stay the same.
+The optimization accepts 16 through 1,048,576 points. It reserves at most 12 MiB for values and level indices. Hypotheses, linked steps, explicit cutoff grids, patterns, measurement designs and other unsupported layouts use the streaming evaluator. So do `worst_excess`, `largest` and any sweep that moves `independent`, `excess_scale`, `tail_shape` or `links` away from its neutral value. A reversal in the actual predictions switches to the general summary without repeating any predictions. Bounds on model calls and the interpretation of coverage stay the same.
 
 For a batched run, `plan.engine.kernels` records the hardware lane width, batch count and number of points evaluated in full vector blocks. A tail, a constant fill or an exact endpoint can require no vector arithmetic. Model evaluations still count every distinct input. The execution log includes `kernel_width`, `kernel_batches` and `vector_points`. Replay checks the compiled plan including the native library digest and dispatch width.
 

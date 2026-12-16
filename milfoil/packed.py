@@ -8,6 +8,10 @@ from math import isfinite, lcm, ulp
 from formalgen import kernels, numerics, phenomena
 
 
+# The one output of each model that the kernels compute.
+OUTPUTS = dict(renewal="event", extremes="exceedance", percolation="connected")
+
+
 @dataclass
 class Packed:
     control: str
@@ -70,12 +74,16 @@ class Packed:
 
 def compile_series(m, model, grid):
     if (numerics.series is None or m.steps or m.hypotheses or m.cutoffs or m.patterns or m.design
-            or m.sweep.mode != "exact" or model not in {"renewal", "extremes", "percolation"}):
+            or m.sweep.mode != "exact" or m.displays != [OUTPUTS.get(model)]):
         return None
     linear = grid.linear_input()
     if not linear:
         return None
     control, name, first, spacing, count = linear
+    # The kernels leave out inputs a model gained later, so each of those must keep its neutral value.
+    later = phenomena.neutral(model)
+    if name in later or any(m.fixed.get(key, value) != value for key, value in later.items()):
+        return None
     # Keep temporary storage bounded to 12 MiB. Other grids use the streaming evaluator.
     if not 16 <= count <= 2**20 or spacing <= 0:
         return None

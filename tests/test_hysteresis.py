@@ -14,7 +14,7 @@ class HysteresisTests(unittest.TestCase):
         self.assertEqual(trace, [(0, 0), (0, 0), (1, 1), (1, 0), (1, 0), (0, 1), (0, 0)])
 
     def test_domain(self):
-        for lower, upper, previous in ((1, 1, 0), (2, 1, 1), (0, 1, 0.5)):
+        for lower, upper, previous in ((1.5, 1, 0), (2, 1, 1), (0, 1, 0.5)):
             with self.assertRaises(ValueError):
                 predict("hysteresis", dict(signal=0, lower=lower, upper=upper, previous=previous))
 
