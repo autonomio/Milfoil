@@ -11,7 +11,7 @@ from test_inquiry import DISCUSSION
 from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
-from milfoil.visuals import CATALOG, Visual
+from milfoil.visuals import CATALOG, LAB, TIMED, Visual
 
 
 ROWS = {
@@ -141,6 +141,26 @@ class RenderTests(unittest.TestCase):
         for visual in broken:
             with self.assertRaises(ValueError):
                 Visual.model_validate(visual).check()
+
+    def test_models_take_their_time_unit_criteria_and_breach_side_from_labels(self):
+        cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
+        coffee, oxygen, site = (cases[title] for title in (
+            "Coffee left on the desk", "Oxygen falling under the minimum for trout", "Choosing a site for the new clinic"))
+        seconds, above, plain = deepcopy(coffee), deepcopy(oxygen), deepcopy(site)
+        seconds["labels"], above["labels"], plain["labels"] = [], ["above"], []
+        for visual in (coffee, oxygen, site, seconds, above, plain):
+            Visual.model_validate(visual).check()
+        broken = []
+        for visual, labels in ((coffee, ["min", "h"]), (coffee, [" "]), (coffee, ["minutes of brewing"]),
+                               (oxygen, ["under"]), (oxygen, ["below", "above"]), (site, ["Access"])):
+            broken.append(deepcopy(visual))
+            broken[-1]["labels"] = labels
+        for visual in broken:
+            with self.assertRaises(ValueError):
+                Visual.model_validate(visual).check()
+        # The catalog words time for any unit, so the agent reads its controls as written.
+        for form in TIMED:
+            self.assertNotIn("second", " ".join(label for label, *_ in LAB[form][2]).lower(), form)
 
     def test_figures_letter_every_label_without_overlap_or_raw_numbers(self):
         node = shutil.which("node")

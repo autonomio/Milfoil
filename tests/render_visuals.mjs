@@ -235,13 +235,15 @@ const flush = () => new Promise(resolve => setTimeout(resolve));
 
 for (const element of cases) {
   const info = catalog[element.form];
-  for (const width of WIDTHS) {
-    const where = `${element.form} "${element.title}" at ${width}px`;
+  // A figure that plays is checked on its way, not only where it ends.
+  const moments = info.motion ? [undefined, 0, 40] : [undefined];
+  for (const width of WIDTHS) for (const progress of moments) {
+    const where = `${element.form} "${element.title}" at ${width}px` + (progress === undefined ? "" : ` at ${progress}%`);
     const root = Object.assign(new Element("figure"), {connected: true, clientWidth: width, offsetHeight: 0});
     root.className = "mf-figure";
     let view;
     try {
-      view = visual(root, element, {}, () => {}, info);
+      view = visual(root, element, progress === undefined ? {} : {progress}, () => {}, info);
       await flush();
     } catch (error) {
       fail(`${where}: ${error.stack}`);
@@ -255,47 +257,48 @@ for (const element of cases) {
         if (/NaN|undefined|Infinity/.test(value)) fail(`${where}: ${node.tagName} ${name}="${value.slice(0, 60)}"`);
       }
     }
-    const strict = info.group !== "model";
     const texts = [...chart.descendants()].filter(n => n.tagName === "text"), boxes = texts.flatMap(rows);
     for (const t of texts) numbers(element, full(t), where);
     const readout = root.querySelector("output");
     if (readout) numbers(element, readout.textContent, where + " readout");
-    if (strict) {
-      if (texts.some(t => !t[BOX])) fail(`${where}: lettering outside the kit`);
-      for (const b of boxes) {
-        if (b.x0 < -.5 || b.x1 > w + .5 || b.y0 < -.5 || b.y1 > h + .5) {
-          fail(`${where}: "${b.text}" leaves the frame (${b.x0.toFixed(1)}, ${b.y0.toFixed(1)}, ${b.x1.toFixed(1)}, ${b.y1.toFixed(1)})`);
-        }
-        if (b.text.endsWith("…") && !b.node.querySelector("title")) fail(`${where}: "${b.text}" is cut with no title`);
+    if (texts.some(t => !t[BOX])) fail(`${where}: lettering outside the kit`);
+    for (const b of boxes) {
+      if (b.x0 < -.5 || b.x1 > w + .5 || b.y0 < -.5 || b.y1 > h + .5) {
+        fail(`${where}: "${b.text}" leaves the frame (${b.x0.toFixed(1)}, ${b.y0.toFixed(1)}, ${b.x1.toFixed(1)}, ${b.y1.toFixed(1)})`);
       }
-      boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => {
-        const across = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), down = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-        if (across > .5 && down > .5) fail(`${where}: "${a.text}" overlaps "${b.text}"`);
-      }));
-      // Lettering never crosses what a figure says.
-      const marks = chart.querySelectorAll(".mf-mark").flatMap(shapes);
-      for (const b of boxes) {
-        if (marks.some(m => crosses(m, b))) fail(`${where}: "${b.text}" crosses a mark`);
-      }
-      const shown = texts.map(full);
-      for (const it of promised(element, 0)) {
-        if (!shown.some(s => s.includes(it.label))) fail(`${where}: label "${it.label}" is dropped`);
-      }
-      if (element.form === "venn") for (const name of element.labels) {
-        if (!shown.includes(name)) fail(`${where}: set name "${name}" is dropped`);
-      }
-      // Every item is a button, one tab stop, and the arrow keys move between them.
-      const buttons = chart.querySelectorAll(".mf-item");
-      if (buttons.length !== element.items.length) fail(`${where}: ${buttons.length} buttons for ${element.items.length} items`);
-      if (buttons.filter(b => b.getAttribute("tabindex") === "0").length !== 1) fail(`${where}: not one tab stop`);
-      if (element.items.length > 1) {
-        const first = chart.querySelector('[data-figure-control="item-0"]');
-        first.focus();
-        first.onkeydown({key: "ArrowRight", preventDefault() {}});
-        const next = chart.querySelector('[data-figure-control="item-1"]');
-        if (next?.getAttribute("aria-pressed") !== "true") fail(`${where}: ArrowRight does not select the next item`);
-        if (document.activeElement !== next) fail(`${where}: focus does not follow the selection`);
-      }
+      if (b.text.endsWith("…") && !b.node.querySelector("title")) fail(`${where}: "${b.text}" is cut with no title`);
+    }
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => {
+      const across = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), down = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      if (across > .5 && down > .5) fail(`${where}: "${a.text}" overlaps "${b.text}"`);
+    }));
+    // Lettering never crosses what a figure says.
+    const marks = chart.querySelectorAll(".mf-mark").flatMap(shapes);
+    for (const b of boxes) {
+      if (marks.some(m => crosses(m, b))) fail(`${where}: "${b.text}" crosses a mark`);
+    }
+    // Lettering wraps on spaces, so a label is compared word by word.
+    const words = s => String(s).trim().split(/\s+/u).join(" "), shown = texts.map(t => words(full(t)));
+    for (const it of promised(element, 0)) {
+      if (!shown.some(s => s.includes(words(it.label)))) fail(`${where}: label "${it.label}" is dropped`);
+    }
+    // Set and criterion names are lettered whole, or cut with a title.
+    if (["venn", "tradeoff"].includes(element.form)) for (const name of element.labels) {
+      if (!shown.includes(words(name))) fail(`${where}: name "${name}" is dropped`);
+    }
+    // Every item is a button, one tab stop, and the arrow keys move between them.
+    const buttons = chart.querySelectorAll(".mf-item");
+    if (buttons.length !== element.items.length) fail(`${where}: ${buttons.length} buttons for ${element.items.length} items`);
+    if (element.items.length && buttons.filter(b => b.getAttribute("tabindex") === "0").length !== 1) {
+      fail(`${where}: not one tab stop`);
+    }
+    if (element.items.length > 1) {
+      const first = chart.querySelector('[data-figure-control="item-0"]');
+      first.focus();
+      first.onkeydown({key: "ArrowRight", preventDefault() {}});
+      const next = chart.querySelector('[data-figure-control="item-1"]');
+      if (next?.getAttribute("aria-pressed") !== "true") fail(`${where}: ArrowRight does not select the next item`);
+      if (document.activeElement !== next) fail(`${where}: focus does not follow the selection`);
     }
     view.disconnect();
   }
