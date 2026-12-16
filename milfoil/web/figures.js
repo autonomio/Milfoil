@@ -1,4 +1,5 @@
 import {axis, caption, draw, lettering, name, number, shown, svg} from "./plot.js";
+import {player} from "./visual-kit.js";
 import {visual} from "./visuals.js";
 
 // Each observer with the node it watches.
@@ -64,16 +65,18 @@ function network(root, {nodes}, selection, inspect) {
     button.setAttribute("aria-pressed", i === selected);
     const related = [...links[i]].map(j => nodes[j].name).join(", ");
     button.setAttribute("aria-description", nodes[i].detail + (related ? " Linked to " + related : ""));
+    // A node is chosen as an item is on every figure: by pointer, Enter or the
+    // arrows, from one tab stop, with focus going along. Pointing alone never
+    // changes what the figure says.
+    button.tabIndex = i === selected ? 0 : -1;
     button.onclick = () => inspect({node:i});
-    // A view update can replace the diagram beneath a stationary pointer.
-    // Only actual movement may preview a different node than the saved one.
-    button.onpointermove = e => { if (e.pointerType === "mouse" && active !== i) reveal(i); };
-    button.onfocus = e => { if (e.relatedTarget) reveal(i); };
     button.onkeydown = e => {
       const delta = {ArrowDown:1, ArrowRight:1, ArrowUp:-1, ArrowLeft:-1}[e.key];
       if (!delta) return;
       e.preventDefault();
-      buttons[(i + delta + nodes.length) % nodes.length].focus();
+      const next = (i + delta + nodes.length) % nodes.length;
+      buttons[next].focus();
+      inspect({node:next});
     };
     return button;
   });
@@ -98,8 +101,6 @@ function network(root, {nodes}, selection, inspect) {
     title.textContent = nodes[i].name;
     text.textContent = nodes[i].detail;
   }
-  graph.onpointerleave = () => reveal(selected);
-  graph.onfocusout = e => { if (!graph.contains(e.relatedTarget)) reveal(selected); };
   reveal(selected);
 
   // The text sets the geometry, so long names, narrow screens and font changes
@@ -147,7 +148,6 @@ function network(root, {nodes}, selection, inspect) {
       }
       svg("circle", {r:18, stroke:"none", fill:"transparent"}, mark);
       mark.onclick = () => buttons[i].click();
-      mark.onpointermove = () => { if (active !== i) reveal(i); };
       return mark;
     });
     reveal(active);
@@ -200,53 +200,9 @@ function drawing(root, {marks, description}, selection, inspect) {
       text.setAttribute("y", row-y);
     }
   });
-  if (layers.some(m => m.dx || m.dy)) {
-    const controls = add(root, "div", "mf-timeline");
-    const play = add(controls, "button", "", "Play");
-    const seek = add(controls, "input");
-    const percent = add(controls, "span");
-    play.type = "button";
-    play.dataset.figureControl = "play";
-    Object.assign(seek, {type:"range", min:0, max:100, value:selection.progress ?? 0});
-    seek.dataset.figureControl = "progress";
-    seek.setAttribute("aria-label", "Illustration progress");
-    let task;
-    function stop() {
-      cancelAnimationFrame(task);
-      task = null;
-      play.textContent = seek.valueAsNumber === 100 ? "Replay" : "Play";
-    }
-    function show(progress) {
-      seek.value = progress;
-      percent.textContent = progress + "%";
-      seek.setAttribute("aria-valuetext", percent.textContent);
-      frame(progress);
-    }
-    function commit() {
-      stop();
-      inspect({progress:seek.valueAsNumber});
-    }
-    show(seek.valueAsNumber);
-    stop();
-    seek.oninput = () => { stop(); show(seek.valueAsNumber); };
-    seek.onchange = commit;
-    play.onclick = () => {
-      if (task) return commit();
-      inspect({progress:seek.valueAsNumber % 100, started:Date.now()/1000});
-    };
-    if (selection.started != null) {
-      play.textContent = "Pause";
-      function tick() {
-        if (!sheet.isConnected) return;
-        const elapsed = Math.max(0, Date.now() - selection.started*1000);
-        const p = Math.min(100, selection.progress + Math.floor(elapsed/40));
-        if (p !== seek.valueAsNumber) show(p);
-        if (p === 100) stop();
-        else task = requestAnimationFrame(tick);
-      }
-      task = requestAnimationFrame(tick);
-    }
-  } else frame(0);
+  // A drawing opens as it is drawn, at 0, and plays on the timeline every figure shares.
+  if (layers.some(m => m.dx || m.dy)) frame(player(root, {selection, rest:0, show:frame, commit:inspect}).at);
+  else frame(0);
   // The stamp names the basis.
   add(root, "p", "mf-note", description);
 }

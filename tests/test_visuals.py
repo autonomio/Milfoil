@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import unittest
+from unittest.mock import patch
 
 from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks
 from milfoil.execution import Derivation
@@ -263,6 +264,36 @@ class RenderTests(unittest.TestCase):
         changed["id"] = digest({k: v for k, v in changed.items() if k != "id"})
         with self.assertRaisesRegex(ValueError, "do not give"):
             unpack(pack(forged, desk.layout))
+
+    def test_drawings_and_models_play_on_one_shared_timeline(self):
+        desk = Inquiry()
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Show the motion")
+        mark = dict(pen=5, x=50, y=70, dx=350, dy=0, path="M0 0h50", label="Position")
+        drawing = dict(kind="drawing", title="Travel", description="Illustration", marks=[mark])
+        model = example("balance")
+        send(desk, "respond", reply=reply_with(drawing, model, example("bars")))
+        playing = [dict(element=0, progress=20, started=998.0),
+                   dict(element=1, selected=0, progress=20, parameters=model["parameters"], started=998.0)]
+        with patch("milfoil.inquiry.time", return_value=1000.0):
+            for selection in playing:
+                with self.subTest(selection=selection):
+                    self.assertEqual(send(desk, "view", layout=dict(inspect=selection))["layout"]["inspect"], selection)
+                    # Two seconds on at 25 points a second, a file opens paused at 70 on the same settings.
+                    paused = {k: v for k, v in selection.items() if k != "started"} | dict(progress=70)
+                    self.assertEqual(pack(desk.book, desk.layout)["view"]["inspect"], paused)
+                    self.assertEqual(unpack(pack(desk.book, desk.layout))[1]["inspect"], paused)
+            # A page pauses by sending the position with started null.
+            inspect = send(desk, "view", layout=dict(inspect=playing[1] | dict(started=None)))["layout"]["inspect"]
+            self.assertEqual(inspect, {k: v for k, v in playing[1].items() if k != "started"})
+        with self.assertRaisesRegex(ValueError, "no timeline"):
+            send(desk, "view", layout=dict(inspect=dict(element=2, selected=0, progress=100, parameters=[], started=998.0)))
+        send(desk, "view", layout=dict(inspect=playing[1]))
+        with patch("milfoil.inquiry.time", return_value=1010.0):
+            send(desk, "turn", text="What happens here?")
+        inspected = context_for(desk.book)["inspected"]
+        self.assertEqual((inspected["progress"], inspected["parameters"]), (100, model["parameters"]))
+        self.assertNotIn("started", inspected)
 
     def test_a_reported_figure_reads_every_value_from_the_sources_it_names(self):
         desk = Inquiry()
