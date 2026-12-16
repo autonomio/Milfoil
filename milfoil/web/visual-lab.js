@@ -1,7 +1,9 @@
 import {svg, number} from "./plot.js";
 
 // Each plate is a pure view of the current controls. No simulation clock, random
-// state or executable expressions arrive from the agent.
+// state or executable expressions arrive from the agent. A plate's plotted
+// output takes the certainty pen (class mf-mark, dashed: every model is an
+// illustration). Pictures, reference lines, probes and hatching stay solid.
 const ink="var(--ink)", given="var(--blue)", decision="var(--pink)", paper="var(--paper)",
   quiet="var(--muted)", hair="var(--line)", danger="var(--danger)";
 const tau=2*Math.PI;
@@ -16,6 +18,7 @@ const scale=(a,b,c,d)=>v=>c+(v-a)/(b-a||1)*(d-c);
 const point=(x,y)=>x.toFixed(2)+" "+y.toFixed(2);
 const samples=(n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n));
 const curve=(x,y,n=128)=>"M"+samples(n,u=>point(x(u),y(u))).join("L");
+const content=node=>(node.classList.add("mf-mark"),node);
 let measure;
 
 function plate({width:w,chart,element:e,height},h) {
@@ -70,7 +73,7 @@ function balance(ctx, p, parameters) {
   // Horizontal level lines stay fixed to the vessel while the meniscus moves.
   for (let b=floor-6;b>y+3;b-=6) path(`M${l+4} ${b}H${r-4}`,hair,.7);
   path(`M${l} 65V${floor}H${r}V65`,ink,1.4);
-  path(`M${l} ${level(initial)}H${r}`,quiet,.8,"4 4");
+  path(`M${l} ${level(initial)}H${r}`,quiet,.7);
   path(`M${l} ${y}H${r}m0 0h8`,decision,2);
   circle(r,y,3.8,decision,paper,1.7);
   for (let i=0;i<11;i++) path(`M${l-1} ${floor-13*i}h${i%5?-4:-9}`,quiet,.7);
@@ -101,10 +104,10 @@ function queue(ctx,p,[arrival,service]) {
   const x=scale(0,1.3,9,w-9), cap=Math.max(15*base,stable?delay*1.1:0);
   const y=scale(0,cap,203,50), edge=x(1);
   path(`M${edge} 43H${w-9}V203H${edge}Z`,"none",0,"",danger);
-  path(`M${edge} 43V203`,ink,1,"5 4");
+  path(`M${edge} 43V203`,quiet,.7);
   // Trace the inverse response to approach the asymptote without sampling it.
   const wait=u=>base+(cap-base)*u*u;
-  path(curve(u=>x(1-base/wait(u)),u=>y(wait(u))),ink,1.4);
+  content(path(curve(u=>x(1-base/wait(u)),u=>y(wait(u))),ink,1.4));
   if (stable) probe(x(load),y(delay),203);
   else {
     const marker=x(Math.min(load,1.3));
@@ -132,10 +135,10 @@ function oscillator(ctx,p,[amplitude,frequency,damping]) {
   const coil=scale(0,11,50,b-11);
   const turns=Array.from({length:10},(_,i)=>point(pivot+(i%2?10:-10),coil(i+1)));
   path(`M${pivot} 45V50L${turns.join("L")}L${pivot} ${b-11}V${b}`);
-  path(`M${x(0)} 136H${x(4)}`,quiet,.7,"2 4");
-  for (const sign of [-1,1]) path(curve(u=>x(4*u),u=>y(sign*envelope(4*u))),given,.85,"5 4");
-  path(curve(u=>x(4*u),u=>y(displacement(4*u)),Math.max(160,Math.ceil(frequency*96))),ink,1.3);
-  path(`M${pivot} ${b}H${x(t)}`,decision,1,"2 4");
+  path(`M${x(0)} 136H${x(4)}`,quiet,.7);
+  for (const sign of [-1,1]) content(path(curve(u=>x(4*u),u=>y(sign*envelope(4*u))),given,.85));
+  content(path(curve(u=>x(4*u),u=>y(displacement(4*u)),Math.max(160,Math.ceil(frequency*96))),ink,1.3));
+  path(`M${pivot} ${b}H${x(t)}`,decision,.7);
   circle(pivot,b,8,ink,paper,1.5);
   circle(pivot,b,2.4,decision,decision);
   probe(x(t),b,224);
@@ -155,9 +158,9 @@ function cooling(ctx,p,[initial,ambient,rate]) {
   path(`M24 199V${y(value)}`,decision,2);
   circle(24,200,6,decision);
   for (let k=0;k<=10;k++) path(`M34 ${70+k*12.5}h${k%5?4:9}`,quiet,.7);
-  path(`M${x(0)} ${y(ambient)}H${x(10)}`,ink,1,"5 4");
-  path(curve(u=>x(10*u),u=>y(temperature(10*u))),ink,1.45);
-  path(`M24 ${y(value)}H${x(t)}`,decision,.9,"2 4");
+  path(`M${x(0)} ${y(ambient)}H${x(10)}`,quiet,.7);
+  content(path(curve(u=>x(10*u),u=>y(temperature(10*u))),ink,1.4));
+  path(`M24 ${y(value)}H${x(t)}`,decision,.7);
   probe(x(t),y(value),226);
   label(x(0),48,"Initial "+unit(initial),"start",quiet,(w-67)*.48);
   label(x(10),48,"Ambient "+unit(ambient),"end",given,(w-67)*.49);
@@ -173,8 +176,8 @@ function sampling(ctx,p,[frequency,rate]) {
   result(number(rate)+" samples/s",nulls?"All read 0":frequency<rate/2?"Resolved":"Aliased");
   const wave=(f,t)=>30*Math.sin(tau*f*t);
   for (const [cy,f,text] of [[85,frequency,"Signal"],[179,folded,"Apparent"]]) {
-    path(`M9 ${cy}H${w-9}`,quiet,.7,"2 4");
-    path(curve(x,u=>cy-wave(f,u),Math.max(120,Math.ceil(24*Math.abs(f)))),text==="Signal"?ink:given,1.2);
+    path(`M9 ${cy}H${w-9}`,quiet,.7);
+    content(path(curve(x,u=>cy-wave(f,u),Math.max(120,Math.ceil(24*Math.abs(f)))),text==="Signal"?ink:given,1.2));
     for (let k=0;k<=rate;k++) {
       const t=k/rate;
       circle(x(t),cy-wave(frequency,t),rate>w/10?1.65:2.55,t<=p?ink:quiet,paper);
@@ -202,11 +205,10 @@ function growth(ctx,p,[initial,rate,capacity]) {
     const theta=i*Math.PI*(3-Math.sqrt(5));
     circle(cx+r*Math.cos(theta),cy+r*Math.sin(theta),radius/42,given,given,.45);
   }
-  const cap=circle(cx,cy,radius*Math.sqrt(capacity/max),ink,"none",.8);
-  cap.setAttribute("stroke-dasharray","4 4");
+  circle(cx,cy,radius*Math.sqrt(capacity/max),quiet,"none",.7);
   circle(cx,cy,extent,decision,"none",1.4);
-  path(`M${x(0)} ${y(capacity)}H${x(10)}`,ink,1,"5 4");
-  path(curve(u=>x(10*u),u=>y(population(10*u))),ink,1.4);
+  path(`M${x(0)} ${y(capacity)}H${x(10)}`,quiet,.7);
+  content(path(curve(u=>x(10*u),u=>y(population(10*u))),ink,1.4));
   probe(x(t),y(value),220);
   label(cx,45,pct(value/capacity),"middle",given,2*radius);
   label(x(0),45,"Capacity "+unit(capacity),"start",quiet,x(10)-x(0));
@@ -231,7 +233,7 @@ function bayes(ctx,p,[prevalence,sensitivity,specificity]) {
       d+="M"+point(a+start,top+i-start)+"L"+point(a+end,top+i-end);
     }
     if (f>0) path(d,ink,.7);
-    path(`M${a} ${y}H${b}`,ink);
+    content(path(`M${a} ${y}H${b}`,ink));
   }
   path(`M${left} ${top}H${right}V${bottom}H${left}ZM${mid} ${top}V${bottom}`,quiet,.8);
   label(left,185,"True +  "+pct(tp),"start",given,w*.46);
@@ -253,9 +255,9 @@ function threshold(ctx,p,[intercept,slope,limit]) {
   const hit=slope?(limit-intercept)/slope:NaN;
   result((ctx.element.x_label||"x")+" = "+number(t),unit(value));
   if (hi>limit) path(`M10 60H${w-10}V${y(limit)}H10Z`,"none",0,"",danger);
-  path(`M10 ${y(limit)}H${w-10}`,ink,1,"5 4");
-  path(`M10 ${y(intercept)}L${x(10)} ${y(response(10))}`,ink,1.4);
-  if (hit>=0 && hit<=10) path(`M${x(hit)} ${y(limit)}V232`,given,1,"2 3");
+  path(`M10 ${y(limit)}H${w-10}`,quiet,.7);
+  content(path(`M10 ${y(intercept)}L${x(10)} ${y(response(10))}`,ink,1.4));
+  if (hit>=0 && hit<=10) path(`M${x(hit)} ${y(limit)}V232`,given,.7);
   probe(x(t),y(value),232);
   label(10,48,"Limit  "+unit(limit),"start",quiet,w*.46);
   const note=hit>=0 && hit<=10?"At x = "+number(hit):lo===hi?"On the limit":
@@ -285,12 +287,12 @@ function diffusion(ctx,p,[diffusivity,elapsed]) {
       patternTransform:"rotate(45)"},svg("defs",{},ctx.chart));
     svg("path",{d:"M1 0V3",stroke:ink,"stroke-width":.7},hatch);
     path(profile(sigma,sigma)+"V"+bottom+"H"+x(-sigma)+"Z","none",0,"",`url(#${id})`);
-    path(profile(final),given,.9,"4 4");
-    path(profile(sigma),ink,1.4);
+    content(path(profile(final),given,.9));
+    content(path(profile(sigma),ink,1.4));
     for (const z of [-sigma,sigma]) path(`M${x(z)} ${y(z,sigma)}V${bottom}`,decision,1.5);
     label(w/2,47,"68.27% within one σ","middle",quiet);
   } else {
-    path(`M${w/2} ${bottom}V67m-5 7l5 -7 5 7`,ink,1.4);
+    content(path(`M${w/2} ${bottom}V67m-5 7l5 -7 5 7`,ink,1.4));
     label(w/2,47,"Point source","middle",quiet);
   }
   ruler(10,w-10,bottom,number(-half),number(half),ctx.element.x_label||"Position");
@@ -308,14 +310,14 @@ function tradeoff(ctx,p,[weight]) {
   label(x(1),45,"A","end",quiet);
   label(w-5,45,"Score","end",quiet);
   for (const {item,i} of order) {
-    path(`M${x(0)} ${y(item.values[1])}L${x(1)} ${y(item.values[0])}`,i===ctx.selected?given:quiet,i===ctx.selected?1.6:.8);
+    content(path(`M${x(0)} ${y(item.values[1])}L${x(1)} ${y(item.values[0])}`,i===ctx.selected?given:quiet,i===ctx.selected?1.6:.8));
   }
   path(`M${x(weight)} ${y0}V${bottom}`,decision,1.4);
   order.forEach(({i,item,v},rank)=>{
     const row=y0+chartH*(rank+.5)/order.length;
     const pen=v===order[0].v?decision:i===ctx.selected?given:ink;
     const at=x(weight), b=y(v);
-    path(`M${at} ${b}C${x(1)+7} ${b} ${x(1)+14} ${row} ${offset-6} ${row}`,pen,.75,"2 3");
+    path(`M${at} ${b}C${x(1)+7} ${b} ${x(1)+14} ${row} ${offset-6} ${row}`,pen,.7);
     circle(at,b,3.2,pen,paper,1.5);
     label(offset,row+4,item.label,"start",i===ctx.selected?given:ink,w-offset-56);
     label(w-5,row+4,number(v),"end",ink,43);

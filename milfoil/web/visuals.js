@@ -21,10 +21,10 @@ export function visual(root,element,selection,inspect,info) {
   let selected=selection.selected??0, progress=selection.progress??100;
   const parameters=[...(selection.parameters??element.parameters)];
   const chart=svg("svg",{class:"mf-visual",role:"img","aria-label":element.title},root);
-  const scope=info.group==="model"?"Illustrative model":basis[element.basis];
+  // A stamped figure names its basis once, in the stamp. Elsewhere the note does.
   const note=add(root,"div","mf-visual-note");
-  add(note,"span","",scope);
-  add(note,"span","",element.description);
+  if (!root.dataset.basis) add(note,"span","",info.group==="model"?"Illustrative model":basis[element.basis]);
+  note.append(element.description);
   let frame=0, stop=()=>{}, selector, data, detail, slider, position;
   const controls=[];
   const save=()=>inspect({selected,progress,parameters:[...parameters]});
