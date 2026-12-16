@@ -1,6 +1,6 @@
 import {svg} from "./plot.js";
-import {INK, PEN, axis, content, figures, flag, hit, item, key, letterSize, measure, number, parts, percent, place, quantity,
-  reading, runs, scale, signed, text, thin, ticks} from "./visual-kit.js";
+import {BOX, INK, PEN, axis, content, figures, flag, hit, item, key, letterSize, logScale, logTicks, logarithmic, measure,
+  number, parts, percent, place, quantity, reading, runs, scale, signed, spot, text, thin, ticks} from "./visual-kit.js";
 
 // Data charts on the figure kit. Marks that carry data take the certainty pen;
 // axes, ticks, zero lines and guides are muted hairlines; the selected item is
@@ -14,9 +14,33 @@ const path = (parent, d, stroke = INK.mark, weight = PEN.mark, extra = {}) =>
   svg("path", {d, stroke, "stroke-width": weight, fill: "none", ...extra}, parent);
 const dot = (parent, cx, cy, r, stroke = INK.mark, weight = PEN.mark) =>
   svg("circle", {cx, cy, r, stroke, "stroke-width": weight, fill: INK.paper}, parent);
+const disc = (parent, cx, cy, r, fill = INK.text) => svg("circle", {cx, cy, r, fill, stroke: "none"}, parent);
+// A lettered box as runs, so later lettering keeps off it as it keeps off the data.
+const outline = ({x0, y0, x1, y1}) => [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0],
+  [x0, (y0 + y1) / 2, x1, (y0 + y1) / 2]];
 // The selected item is drawn last, so it stays on top.
 const later = (keys, selected) => [...keys].filter(i => i !== selected).concat(selected);
 const title = (...words) => words.filter(Boolean).join(" · ");
+// "customers" counts per customer; symbols, "species" and other words stay as given.
+const singular = unit => /^[a-z]+[^s]s$/i.test(unit) && !/(ies|us|is)$/i.test(unit) ? unit.slice(0, -1) : unit;
+// Labels that are all numbers, ascending, give the positions their real
+// spacing; any other labels space them evenly.
+function positions(labels) {
+  const v = labels.map(s => String(s).trim() ? Number(String(s).trim().replace(/^−/, "-")) : NaN);
+  return v.length > 1 && v.every((a, i) => Number.isFinite(a) && (!i || a > v[i - 1])) ? v : null;
+}
+// The x axis of a series: real positions, on a log axis across a thousandfold,
+// or evenly spaced columns named by their labels.
+const along = (real, names) => real
+  ? {xs: extent(real), edges: real, xFormat: v => names[real.indexOf(v)], xLog: logarithmic(real)}
+  : {xs: [0, Math.max(0, names.length - 1)], categories: names};
+const nearest = (xs, px) => xs.reduce((best, x, j) => Math.abs(x - px) < Math.abs(xs[best] - px) ? j : best, 0);
+// The stretch of the axis nearest each position, for pointing.
+function stretch(xs, i, lo, hi) {
+  const n = xs.length, half = j => n > 1 ? Math.abs(xs[j + 1] - xs[j]) / 2 : (hi - lo) / 2;
+  return [i ? (xs[i - 1] + xs[i]) / 2 : Math.max(lo, xs[0] - half(0)),
+    i < n - 1 ? (xs[i] + xs[i + 1]) / 2 : Math.min(hi, xs[i] + half(n - 2))];
+}
 let patternId = 0;
 
 // Readouts beside rows never lose digits to an ellipsis: the whole column
@@ -36,7 +60,17 @@ function labelled(values, at, label, size, lo, hi, widest = Infinity) {
     const half = Math.min(widest, measure(label(v), size)) / 2, c = clamp(at(v), lo + half, hi - half);
     return [v, [c - half, c + half, c]];
   }));
-  return thin(values, v => spans.get(v)).map(v => ({v, x: spans.get(v)[2]}));
+  // Evenly spaced labels thin to every n-th; uneven ones keep each that fits.
+  const xs = values.map(at), even = xs.every((x, i) => i < 2 || Math.abs(x - xs[i - 1] - (xs[1] - xs[0])) < 1);
+  return (even ? thin : sparse)(values, v => spans.get(v)).map(v => ({v, x: spans.get(v)[2]}));
+}
+// Labels at uneven positions: the first and the last, and between them each
+// one that clears the label kept before it and the last.
+function sparse(values, span, gap = 8) {
+  const s = values.map(span), last = values.length - 1, kept = [0];
+  for (let i = 1; i < last; i++) if (s[kept.at(-1)][1] + gap <= s[i][0] && s[i][1] + gap <= s[last][0]) kept.push(i);
+  if (last > 0 && s[kept.at(-1)][1] + gap <= s[last][0]) kept.push(last);
+  return kept.map(i => values[i]);
 }
 
 // Move lettering rather than data when neighbouring endpoints are close.
@@ -67,8 +101,11 @@ function ranked(k) {
   const unitWidth = unit ? Math.min(measure(unit, size), w * .3) : 0;
   const right = w - Math.max(size * 2.5, unitWidth + 8, ...readouts.map(r => measure(r, size) + 14));
   const domain = extent(waterfall ? sums : bars ? [0, ...data.flat()] : data.flat());
-  const t = ticks(domain[0], domain[1], Math.max(2, Math.floor((right - left) / 72)));
-  const x = scale(t.domain, [left, right]), tick = axis(t.values);
+  // Bars and waterfalls stand on zero. Estimates and quartiles spanning a
+  // thousandfold read on a log axis.
+  const log = !bars && !waterfall && logarithmic(data.flat());
+  const t = log ? logTicks(...domain) : ticks(domain[0], domain[1], Math.max(2, Math.floor((right - left) / 72)));
+  const x = (log ? logScale : scale)(t.domain, [left, right]), tick = axis(t.values);
   const step = clamp(238 / rows, size * 2, size * 3.3), lines = step >= size * 2.45 ? 2 : 1;
   const top = size * 2.2, bottom = top + rows * step;
   k.height(bottom + 6);
@@ -214,17 +251,19 @@ function heatmap(k) {
 
 // The shared frame for point and trace charts: round ticks with zero among
 // them, a zero line when the data cross it, and axis titles with the unit.
-function layout(k, {xs, ys, xFormat, yFormat, categories, edges, extra = 0, margin = 12}) {
+// A log axis has a tick at each decade.
+function layout(k, {xs, ys, xFormat, yFormat, categories, edges, extra = 0, margin = 12, xLog = false, yLog = false}) {
   const {width: w, size, available} = k;
   const top = size * 3;
   const bottom = Math.round(w < 420 ? 214 : clamp((available ?? 302) - size * 3.8 - extra, 164, 394));
-  const yt = ticks(ys[0], ys[1], Math.max(2, Math.floor((bottom - top) / 46)));
+  const yt = yLog ? logTicks(...ys) : ticks(ys[0], ys[1], Math.max(2, Math.floor((bottom - top) / 46)));
   const yLabel = yFormat ?? axis(yt.values);
   const left = clamp(Math.max(...yt.values.map(v => measure(yLabel(v), size))) + 12, 30, w * .25);
   const right = w - margin;
   const xt = categories ? null : edges ? {values: edges, domain: [edges[0], edges.at(-1)]}
-    : ticks(xs[0], xs[1], Math.max(2, Math.floor((right - left) / 80)));
-  const x = scale(categories ? xs : xt.domain, [left, right]), y = scale(yt.domain, [bottom, top]);
+    : xLog ? logTicks(...xs) : ticks(xs[0], xs[1], Math.max(2, Math.floor((right - left) / 80)));
+  const x = (xLog ? logScale : scale)(categories ? xs : xt.domain, [left, right]);
+  const y = (yLog ? logScale : scale)(yt.domain, [bottom, top]);
   const xLabel = categories ? j => categories[j] : xFormat ?? axis(xt.values);
   return {x, y, xt, yt, xLabel, yLabel, left, right, top, bottom, height: bottom + size * 3.4 + extra};
 }
@@ -258,15 +297,16 @@ function line(k) {
   const margin = named.length ? clamp(Math.max(...named.map(i => measure(items[i].label, size))) + 20, 44, w * .26) : 12;
   const categories = [...Array(count).keys()].map(j => labels[j] || String(j + 1));
   const [yName, yUnit] = parts(y_label), [xName, xUnit] = parts(x_label);
-  const f = layout(k, {xs: [0, count - 1], ys: extent(data.flat()), categories, margin});
-  axes(k, f, {categories, yTitle: title(yName, unit || yUnit), xTitle: title(xName, xUnit)});
+  const real = positions(labels), xAt = j => real ? real[j] : j;
+  const f = layout(k, {...along(real, categories), ys: extent(data.flat()), yLog: logarithmic(data.flat()), margin});
+  axes(k, f, {categories: real ? null : categories, yTitle: title(yName, unit || yUnit), xTitle: title(xName, xUnit)});
   const sample = clamp(Math.round(progress * (count - 1) / 100), 0, count - 1);
-  path(chart, `M${f.x(sample)} ${f.top - 6}V${f.bottom}`, INK.decision, PEN.guide);
+  path(chart, `M${f.x(xAt(sample))} ${f.top - 6}V${f.bottom}`, INK.decision, PEN.guide);
   const ends = spread(named.map(i => f.y(data[i].at(-1))), f.top, f.bottom, size * 1.3);
   for (const i of later(data.keys(), selected)) {
     const v = data[i], active = i === selected, pen = active ? INK.info : INK.mark;
     const g = item(k, i, items[i].label + " · " + reading(element, i, sample));
-    const points = v.map((a, j) => [f.x(j), f.y(a)]);
+    const points = v.map((a, j) => [f.x(xAt(j)), f.y(a)]);
     path(g, series(points), "transparent", 12);
     content(path(g, series(points), pen, active ? PEN.heavy : PEN.mark, {opacity: active ? 1 : .6}));
     if (count < 13) for (const [cx, cy] of points) content(dot(g, cx, cy, 2.4, pen));
@@ -276,43 +316,67 @@ function line(k) {
       text(g, items[i].label, f.right + 11, ends[at], {size, fill: active ? INK.info : INK.text, width: w - f.right - 12});
     }
   }
-  const value = data[selected][sample], cx = f.x(sample), cy = f.y(value);
+  const value = data[selected][sample], cx = f.x(xAt(sample)), cy = f.y(value);
   dot(chart, cx, cy, 4.5, INK.decision, PEN.bold);
-  const traces = data.flatMap(v => runs(v.map((a, j) => [f.x(j), f.y(a)])));
-  if (count < 13) for (const v of data) v.forEach((a, j) => traces.push([f.x(j) - 2.4, f.y(a), f.x(j) + 2.4, f.y(a)]));
+  const xs = data[0].map((_, j) => f.x(xAt(j)));
+  const traces = data.flatMap(v => runs(v.map((a, j) => [xs[j], f.y(a)])));
+  if (count < 13) for (const v of data) v.forEach((a, j) => traces.push([xs[j] - 2.4, f.y(a), xs[j] + 2.4, f.y(a)]));
   flag(chart, categories[sample] + " · " + quantity(value, unit || yUnit), beside(cx, cy, f, size),
     {frame: [f.left, f.top - 6, f.right, f.bottom], size, fill: INK.info, data: traces});
-  return {locate: px => Math.round(clamp(Math.round(f.x.invert(px)), 0, count - 1) * 100 / Math.max(1, count - 1))};
+  return {locate: px => Math.round(nearest(xs, px) * 100 / Math.max(1, count - 1))};
 }
 
-// A central path with its range across successive settings.
+// A central path with its range across successive settings, and the outcome
+// observed so far. Now stands at the last setting observed.
 function band(k) {
   const {chart, width: w, element, selected, size} = k;
   const {items, x_label, y_label, unit} = element;
   const data = items.map(d => d.values), n = items.length, categories = items.map(d => d.label);
+  const observed = data.filter(v => v.length > 3).length, all = data.flat();
   const [yName, yUnit] = parts(y_label), [xName, xUnit] = parts(x_label);
-  const f = layout(k, {xs: [0, Math.max(0, n - 1)], ys: extent(data.flat()), categories});
-  axes(k, f, {categories, yTitle: title(yName, unit || yUnit), xTitle: title(xName, xUnit)});
+  const real = positions(categories), xAt = i => real ? real[i] : i;
+  const f = layout(k, {...along(real, categories), ys: extent(all), yLog: logarithmic(all)});
+  const yTitle = title(yName, unit || yUnit);
+  axes(k, f, {categories: real ? null : categories, yTitle, xTitle: title(xName, xUnit)});
   const id = "mf-band-" + (++patternId), pattern = svg("pattern", {id, width: 8, height: 8,
     patternUnits: "userSpaceOnUse", patternTransform: "rotate(-45)"}, svg("defs", {}, chart));
   path(pattern, "M1 0V8", INK.mark, PEN.guide);
-  const trace = j => data.map((v, i) => [f.x(i), f.y(v[j])]);
+  const xs = data.map((_, i) => f.x(xAt(i)));
+  const trace = j => data.map((v, i) => [xs[i], f.y(v[j])]);
   content(path(chart, series([...trace(0), ...trace(2).reverse()]) + "Z", INK.muted, PEN.guide, {fill: `url(#${id})`}));
   content(path(chart, series(trace(1)), INK.mark, PEN.bold));
-  const step = n > 1 ? (f.right - f.left) / (n - 1) : f.right - f.left;
+  const outcome = data.slice(0, observed).map((v, i) => [xs[i], f.y(v[3])]);
+  if (observed > 1) content(path(chart, series(outcome), INK.text, PEN.mark));
+  const marks = [0, 1, 2].flatMap(j => runs(trace(j))).concat(runs(outcome));
+  if (observed && observed < n) {
+    const now = xs[observed - 1], half = measure("Now", size) / 2;
+    path(chart, `M${now} ${f.top - 6}V${f.bottom}`, INK.muted, PEN.guide);
+    text(chart, "Now", clamp(now, half + 1, w - 1 - half), f.top - size * 1.05, {anchor: "middle", size, fill: INK.muted});
+    marks.push([now, f.top - 6, now, f.bottom]);
+  }
   for (const i of later(data.keys(), selected)) {
-    const g = item(k, i, items[i].label + " · " + reading(element, i)), [lo, mid, hi] = data[i].map(f.y), cx = f.x(i);
+    const g = item(k, i, items[i].label + " · " + reading(element, i)), [lo, mid, hi] = data[i].map(f.y), cx = xs[i];
     const active = i === selected;
     if (active) path(g, `M${cx - 5} ${lo}h10M${cx} ${lo}V${hi}m-5 0h10`, INK.info, PEN.bold);
     content(dot(g, cx, mid, active ? 4.5 : 2.5, active ? INK.info : INK.mark, PEN.bold));
-    const x0 = Math.max(0, cx - step / 2);
-    hit(g, x0, f.top, Math.min(w, cx + step / 2) - x0, f.bottom - f.top);
+    if (i < observed) content(disc(g, cx, f.y(data[i][3]), active ? 3.5 : 2.5, active ? INK.info : INK.text));
+    const [x0, x1] = stretch(xs, i, 0, w);
+    hit(g, x0, f.top, x1 - x0, f.bottom - f.top);
   }
-  // The selected value is lettered beside its range, clear of the band.
-  const [lo, , hi] = data[selected].map(f.y), cx = f.x(selected);
-  const edges = [0, 1, 2].flatMap(j => runs(trace(j)));
+  // The outcome is named beside its latest value, or keyed over the plot when
+  // the data leave no room there. The selected value is lettered beside its
+  // range, clear of the data and of that name.
+  const frame = [f.left, f.top - 6, f.right, f.bottom];
+  if (observed) {
+    const [ox, oy] = outcome.at(-1), c = spot("Observed", beside(ox, oy, f, size), {frame, size, data: marks});
+    const x = c ? c.x : w - 1 - measure("Observed", size);
+    const y = c ? c.y : measure(yTitle, size) + size * 2 < x - 12 ? size * .8 : f.top - size * 1.05;
+    if (!c) disc(chart, x - 8, y, 3, INK.text);
+    marks.push(...outline(text(chart, "Observed", x, y, {anchor: c ? c.anchor : "start", size, fill: INK.text})[BOX]));
+  }
+  const [lo, , hi] = data[selected].map(f.y), cx = xs[selected];
   flag(chart, quantity(data[selected][1], unit || yUnit), [...beside(cx, hi, f, size), ...beside(cx, lo, f, size)],
-    {frame: [f.left, f.top - 6, f.right, f.bottom], size, fill: INK.info, data: edges});
+    {frame, size, fill: INK.info, data: marks});
 }
 
 // Places beside a point for its reading: away from the middle first, above
@@ -339,8 +403,13 @@ function histogram(k) {
   const [yName] = parts(y_label), [xName, xUnit] = parts(x_label);
   // Ticks stand on the bin edges, so each bin reads off the axis.
   const edges = [...new Set(data.flatMap(v => v.slice(0, 2)))].sort((a, b) => a - b);
-  const f = layout(k, {xs: [edges[0], edges.at(-1)], ys: [0, Math.max(...heights) || 1], edges});
-  axes(k, f, {yTitle: unequal ? "Count per " + (unit || xUnit || "unit") : yName || "Count", xTitle: title(xName, unit || xUnit)});
+  // Bins spanning a thousandfold read on a log axis, and so do heights that
+  // span one; the bars then stand on the lowest decade.
+  const xLog = logarithmic(edges), yLog = logarithmic(heights);
+  const f = layout(k, {xs: [edges[0], edges.at(-1)], ys: yLog ? extent(heights) : [0, Math.max(...heights) || 1],
+    edges, xLog, yLog});
+  axes(k, f, {yTitle: unequal ? "Count per " + singular(unit || xUnit || "unit") : yName || "Count",
+    xTitle: title(xName, unit || xUnit)});
   const bins = data.map(([a, b], i) => ({i, x0: f.x(a), x1: f.x(b), h: f.y(heights[i]), s: number(data[i][2])}));
   for (const {i, x0, x1, h} of later(data.keys(), selected).map(i => bins[i])) {
     const g = item(k, i, items[i].label + " · " + reading(element, i)), active = i === selected;
@@ -367,15 +436,22 @@ function points(k) {
   const [xName, xUnit] = parts(x_label), [yName, yUnit] = parts(y_label);
   const fmt = calibration ? v => percent(v, 3) : number;
   const xs = calibration ? [0, 1] : extent(data.map(v => v[0])), ys = calibration ? [0, 1] : extent(data.map(v => v[1]));
+  const xLog = !calibration && logarithmic(data.map(v => v[0])), yLog = !calibration && logarithmic(data.map(v => v[1]));
+  // A calibration point's area carries its number of forecasts, when given.
+  const counts = calibration && data[0].length > 2 ? data.map(v => v[2]) : null, most = Math.max(1, ...(counts ?? []));
+  const area = c => 1.5 + 5.5 * Math.sqrt(c / most), radius = i => counts ? area(counts[i]) : 4;
+  const sizes = counts ? size * 1.9 : 0;
   const describe = p => "(" + fmt(data[p.i][0]) + ", " + fmt(data[p.i][1]) + ")";
-  const spots = f => data.map(([a, b], i) => ({i, x: f.x(a), y: f.y(b), r: i === selected ? 8 : 4.5, label: items[i].label}));
+  const spots = f => data.map(([a, b], i) => ({i, x: f.x(a), y: f.y(b), r: radius(i) + (i === selected ? 4 : .5),
+    label: items[i].label}));
   const options = f => ({frame: [f.left + 2, f.top - size, f.right, f.bottom - 2], size,
     fill: p => p.i === selected ? INK.info : INK.text, obstacles: pareto ? frontierBoxes(f) : calibration ? stems(f) : []});
   const reserve = rows => rows ? rows * size * 1.35 + size * .5 : 0;
   // Lay out, place the names, and give the key the rows it needs.
   let rows = 0, f, keyed;
   for (let pass = 0; pass < 4; pass++) {
-    f = layout(k, {xs, ys, xFormat: calibration ? fmt : undefined, yFormat: calibration ? fmt : undefined, extra: reserve(rows)});
+    f = layout(k, {xs, ys, xFormat: calibration ? fmt : undefined, yFormat: calibration ? fmt : undefined,
+      extra: reserve(rows) + sizes, xLog, yLog});
     keyed = place(null, rank(spots(f)), options(f));
     const need = key(null, keyed, 1, 0, w - 2, size, describe);
     if (need <= rows) break;
@@ -391,13 +467,23 @@ function points(k) {
   for (const i of later(data.keys(), selected)) {
     const cx = f.x(data[i][0]), cy = f.y(data[i][1]), active = i === selected, beaten = pareto && !efficient(i);
     const g = item(k, i, items[i].label + " · " + reading(element, i));
-    if (active) dot(g, cx, cy, 8, INK.info, PEN.mark);
-    content(dot(g, cx, cy, beaten ? 2.5 : 4, active ? INK.info : beaten ? INK.muted : INK.mark, PEN.bold));
-    svg("circle", {class: "mf-hit", cx, cy, r: 11, fill: "transparent", stroke: "none"}, g);
+    if (active) dot(g, cx, cy, radius(i) + 4, INK.info, PEN.mark);
+    content(dot(g, cx, cy, beaten ? 2.5 : radius(i), active ? INK.info : beaten ? INK.muted : INK.mark, PEN.bold));
+    svg("circle", {class: "mf-hit", cx, cy, r: Math.max(11, radius(i) + 5), fill: "transparent", stroke: "none"}, g);
   }
   place(chart, rank(spots(f)), options(f));
   const used = key(chart, keyed, 1, f.bottom + size * 4.1, w - 2, size, describe);
   if (used > rows) k.height(f.height + reserve(used) - reserve(rows));
+  // Circles key the areas: the fewest forecasts and the most.
+  if (counts) {
+    const y = f.bottom + size * 4.35 + reserve(used);
+    let x = 1;
+    for (const c of new Set([Math.min(...counts), Math.max(...counts)])) {
+      const r = area(c);
+      dot(chart, x + r + 1, y, r, INK.mark, PEN.bold);
+      x = text(chart, number(c) + (c === 1 ? " forecast" : " forecasts"), x + 2 * r + 7, y, {size, fill: INK.muted})[BOX].x1 + size;
+    }
+  }
 
   // The selected point first, then the frontier, then the points farthest out.
   function rank(list) {

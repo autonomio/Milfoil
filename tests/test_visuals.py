@@ -170,6 +170,31 @@ class RenderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Visual.model_validate(visual).check()
 
+    def test_forecasts_take_outcomes_so_far_and_calibration_takes_counts_for_every_bin(self):
+        cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
+        forecast, backtest, reliability = (cases[title] for title in (
+            "Demand forecast against the demand observed", "A forecast with every outcome observed",
+            "How reliable were the rain forecasts?"))
+        # An outcome may fall outside its range; only the range is ordered.
+        outside, unknown = deepcopy(forecast), deepcopy(reliability)
+        outside["items"][3]["values"][3] = 90
+        for item in unknown["items"]:
+            item["values"] = item["values"][:2]
+        for visual in (forecast, backtest, reliability, outside, unknown):
+            Visual.model_validate(visual).check()
+        broken = []
+        for visual, change in ((forecast, lambda v: v["items"][2]["values"].pop()),
+                               (forecast, lambda v: v["items"][7]["values"].append(120)),
+                               (forecast, lambda v: v["items"][1]["values"].__setitem__(0, 103)),
+                               (reliability, lambda v: v["items"][4]["values"].pop()),
+                               (reliability, lambda v: v["items"][0]["values"].__setitem__(2, 12.5)),
+                               (reliability, lambda v: v["items"][0]["values"].__setitem__(2, -1))):
+            broken.append(deepcopy(visual))
+            change(broken[-1])
+        for visual in broken:
+            with self.assertRaises(ValueError):
+                Visual.model_validate(visual).check()
+
     def test_models_take_their_time_unit_criteria_and_breach_side_from_labels(self):
         cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
         coffee, oxygen, site = (cases[title] for title in (
