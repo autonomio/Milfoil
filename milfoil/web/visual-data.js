@@ -1,6 +1,7 @@
 import {svg} from "./plot.js";
 import {BOX, INK, PEN, axis, content, figures, flag, hit, item, key, letterSize, logScale, logTicks, logarithmic, measure,
-  number, parts, percent, place, quantity, reading, runs, scale, signed, spot, text, thin, ticks} from "./visual-kit.js";
+  number, parts, percent, place, quantity, reading, regimeMap, runs, scale, signed, spot, text, thin, ticks, wrap}
+  from "./visual-kit.js";
 
 // Data charts on the figure kit. Marks that carry data take the certainty pen;
 // axes, ticks, zero lines and guides are muted hairlines; the selected item is
@@ -252,11 +253,17 @@ function heatmap(k) {
 // The shared frame for point and trace charts: round ticks with zero among
 // them, a zero line when the data cross it, and axis titles with the unit.
 // A log axis has a tick at each decade.
-function layout(k, {xs, ys, xFormat, yFormat, categories, edges, extra = 0, margin = 12, xLog = false, yLog = false}) {
+function layout(k, {xs, ys, xFormat, yFormat, categories, edges, extra = 0, margin = 12, xLog = false, yLog = false,
+  floor}) {
   const {width: w, size, available} = k;
   const top = size * 3;
   const bottom = Math.round(w < 420 ? 214 : clamp((available ?? 302) - size * 3.8 - extra, 164, 394));
-  const yt = yLog ? logTicks(...ys) : ticks(ys[0], ys[1], Math.max(2, Math.floor((bottom - top) / 46)));
+  let yt = yLog ? logTicks(...ys) : ticks(ys[0], ys[1], Math.max(2, Math.floor((bottom - top) / 46)));
+  // A map starts at its floor, lettered unless a tick is close above it.
+  if (floor !== undefined && yt.domain[0] < floor) {
+    const above = yt.values.filter(v => v > floor), step = above[1] - above[0];
+    yt = {...yt, values: above[0] - floor < step / 2 ? above : [floor, ...above], domain: [floor, yt.domain[1]]};
+  }
   const yLabel = yFormat ?? axis(yt.values);
   const left = clamp(Math.max(...yt.values.map(v => measure(yLabel(v), size))) + 12, 30, w * .25);
   const right = w - margin;
@@ -517,10 +524,174 @@ function points(k) {
 const RANKED = new Set(["bars", "interval", "box", "waterfall"]);
 const POINTS = new Set(["scatter", "pareto", "calibration"]);
 
+// A lens against its rival, source by source, on one error scale where lower
+// is better. The tally heads the chart, and the held-back sources come last
+// under their own heading.
+function scorecard(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {items, labels, x_label, unit} = element;
+  const data = items.map(d => d.values), n = items.length, names = [labels[0] || "Lens", labels[1] || "Rival"];
+  const held = data.map(v => v[2] === 1), kept = held.filter(Boolean).length, first = held.indexOf(true);
+  const lower = data.map(v => v[0] < v[1]);
+  const count = (m, of, what) => m + " of " + of + " " + what;
+  const tally = names[0] + " lower on " + count(lower.filter(Boolean).length, n, n === 1 ? "source" : "sources")
+    + (kept === n ? ", all held back" : kept ? ", " + count(lower.filter((l, i) => l && held[i]).length, kept, "held back") : "");
+  // The key: a disc for the lens, a ring for the rival, on one row when both
+  // fit. The ring is the wider, so a source where the two are level shows both.
+  const glyph = (parent, x, y, lens, pen) => lens ? disc(parent, x, y, 3, pen) : dot(parent, x, y, 4.6, pen, PEN.bold);
+  const entry = j => 15 + measure(names[j], size);
+  const stacked = entry(0) + size * 1.2 + entry(1) > w - 2;
+  let x = 1;
+  names.forEach((name, j) => {
+    const y = size * (.8 + (stacked ? 1.4 * j : 0));
+    if (stacked) x = 1;
+    glyph(chart, x + 5, y, j === 0, INK.mark);
+    x = text(chart, name, x + 15, y, {size, width: w - x - 16})[BOX].x1 + size * 1.2;
+  });
+  // The tally takes the rows under the key, two at most.
+  const below = size * (stacked ? 3.6 : 2.2), wrapped = wrap(tally, w - 2, size, 2).rows.length;
+  const said = text(chart, tally, 1, below + (wrapped - 1) * size * .64, {size, fill: INK.muted, width: w - 2, lines: 2});
+  const all = data.flatMap(v => v.slice(0, 2)), log = logarithmic(all);
+  const left = clamp(Math.max(...items.map(d => measure(d.label, size)), measure("Held back", size)) + 14, size * 3, w * .32);
+  const right = w - 10, t = log ? logTicks(...extent(all)) : ticks(0, Math.max(...all) || 1,
+    Math.max(2, Math.floor((right - left) / 72)));
+  const xAt = (log ? logScale : scale)(t.domain, [left, right]), tick = axis(t.values);
+  const step = clamp(238 / n, size * 2, size * 3.3), lines = step >= size * 2.45 ? 2 : 1, heading = size * 1.8;
+  const top = said[BOX].y1 + size * .9;
+  const rowY = i => top + (i + .5) * step + (first >= 0 && i >= first ? heading : 0);
+  const bottom = top + n * step + (first >= 0 ? heading : 0);
+  if (first >= 0) {
+    const y = top + first * step + heading * .55;
+    if (first) path(chart, `M1 ${y - heading * .45}H${w - 2}`, INK.line, PEN.guide);
+    text(chart, "Held back", 1, y, {size, fill: INK.muted});
+  }
+  path(chart, `M${left} ${bottom + 4}H${right}`, INK.muted, PEN.guide);
+  for (const {v, x: at} of labelled(t.values, xAt, tick, size, 1, w - 1)) {
+    path(chart, `M${xAt(v)} ${bottom + 4}v4`, INK.muted, PEN.guide);
+    text(chart, tick(v), at, bottom + 4 + size * 1.1, {anchor: "middle", size, fill: INK.muted});
+  }
+  const [xName, xUnit] = parts(x_label), xTitle = title(xName, unit || xUnit);
+  if (xTitle) text(chart, xTitle, right, bottom + 4 + size * 2.5, {anchor: "end", size, fill: INK.muted, width: right - 1});
+  k.height(bottom + 4 + size * (xTitle ? 3.2 : 1.9));
+  for (const i of later(data.keys(), selected)) {
+    const y = rowY(i), active = i === selected, pen = active ? INK.info : INK.mark;
+    const g = item(k, i, items[i].label + " · " + reading(element, i));
+    text(g, items[i].label, 1, y, {width: left - 12, size, fill: active ? INK.info : INK.text, lines});
+    const [a, b] = data[i].slice(0, 2).map(xAt);
+    content(path(g, `M${a} ${y}H${b}`, active ? INK.info : INK.muted, active ? PEN.bold : PEN.mark));
+    content(glyph(g, b, y, false, pen));
+    content(glyph(g, a, y, true, pen));
+    hit(g, 0, y - step / 2, w, step);
+  }
+}
+
+// Regimes over two parameters. Each region runs from the boundary under it to
+// its own; the boundaries between regimes are the marks, the floor and the top
+// of the map are guides. Every regime is named in its region when all fit,
+// else all are keyed under the map.
+const FILLS = [null, [-45, 8], [45, 8], [0, 7], [-45, 4], [90, 7]];
+function regime(k) {
+  const {chart, width: w, element, selected, size} = k;
+  const {items, x_label, y_label} = element;
+  const {xs, bounds, floor, top, log} = regimeMap(element), n = items.length;
+  const [xName, xUnit] = parts(x_label), [yName, yUnit] = parts(y_label);
+  const under = i => i ? bounds[i - 1] : xs.map(() => floor);
+  // The map spans its positions exactly, each lettered where it fits.
+  const frame = extra => layout(k, {...along(xs, element.labels), ys: [floor, top], yLog: log, floor, extra});
+  const edge = (f, row) => xs.map((x, j) => [f.x(x), f.y(row[j])]);
+  // A name goes at its region's centre of area, else where the region is
+  // tallest: inside the region and clear of every edge.
+  const named = f => {
+    const sides = [[f.x(xs[0]), f.y(floor), f.x(xs[0]), f.y(bounds.at(-1)[0])],
+      [f.x(xs.at(-1)), f.y(floor), f.x(xs.at(-1)), f.y(bounds.at(-1).at(-1))]];
+    const lines = [...bounds, under(0)].flatMap(row => runs(edge(f, row))).concat(sides);
+    return items.map((it, i) => {
+      const lo = edge(f, under(i)), hi = edge(f, bounds[i]), half = measure(it.label, size) / 2;
+      const at = (row, px) => {
+        const j = clamp(row.findIndex(([x]) => x >= px), 1, row.length - 1), [x0, y0] = row[j - 1], [x1, y1] = row[j];
+        return x1 === x0 ? y0 : y0 + (y1 - y0) * (px - x0) / (x1 - x0);
+      };
+      const inside = ({x, y}) => at(hi, x) < y && y < at(lo, x);
+      const polygon = [...hi, ...lo.slice().reverse()];
+      let a = 0, cx = 0, cy = 0;
+      polygon.forEach(([x0, y0], j) => {
+        const [x1, y1] = polygon[(j + 1) % polygon.length], c = x0 * y1 - x1 * y0;
+        a += c;
+        cx += (x0 + x1) * c;
+        cy += (y0 + y1) * c;
+      });
+      const centre = Math.abs(a) > 1 ? [{anchor: "middle", x: clamp(cx / (3 * a), f.left + half + 3, f.right - half - 3),
+        y: cy / (3 * a)}] : [];
+      const order = xs.map((_, j) => j).sort((p, q) => (lo[q][1] - hi[q][1]) - (lo[p][1] - hi[p][1]));
+      const tallest = order.slice(0, 16).map(j => ({anchor: "middle", y: (lo[j][1] + hi[j][1]) / 2,
+        x: clamp(hi[j][0], f.left + half + 3, f.right - half - 3)}));
+      return spot(it.label, [...centre, ...tallest].filter(inside), {frame: [f.left + 1, f.top, f.right - 1, f.bottom - 1],
+        size, data: lines});
+    });
+  };
+  // The key, when it is needed: a swatch and a name for every regime, in rows.
+  const swatchW = size * 1.6, gap = size * 1.2, rowH = size * 1.5;
+  const keyRows = () => {
+    let rows = 1, x = 0;
+    for (const it of items) {
+      const width = swatchW + size * .5 + Math.min(measure(it.label, size), w - 2 - swatchW - size * .5);
+      if (x && x + width > w - 2) {
+        rows++;
+        x = 0;
+      }
+      x += width + gap;
+    }
+    return rows;
+  };
+  let f = frame(0), spots = named(f);
+  const keyed = spots.some(s => !s);
+  if (keyed) {
+    f = frame(keyRows() * rowH + size * .4);
+    spots = named(f);
+  }
+  axes(k, f, {xTitle: title(xName, xUnit), yTitle: title(yName, yUnit)});
+  const defs = svg("defs", {}, chart);
+  const fill = (i, stroke) => {
+    if (!FILLS[i % FILLS.length]) return "none";
+    const [angle, pitch] = FILLS[i % FILLS.length], id = "mf-regime-" + (++patternId);
+    const p = svg("pattern", {id, width: pitch, height: pitch, patternUnits: "userSpaceOnUse",
+      patternTransform: `rotate(${angle})`}, defs);
+    path(p, `M1 0V${pitch}`, stroke, PEN.guide);
+    return `url(#${id})`;
+  };
+  const shape = i => series([...edge(f, bounds[i]), ...edge(f, under(i)).reverse()]) + "Z";
+  for (const i of later(items.keys(), selected)) {
+    const active = i === selected, g = item(k, i, items[i].label + " · " + reading(element, i));
+    svg("path", {d: shape(i), fill: fill(i, active ? INK.info : INK.muted), stroke: "none"}, g);
+    if (active) path(g, shape(i), INK.info, PEN.bold);
+    svg("path", {class: "mf-hit", d: shape(i), fill: "transparent", stroke: "none"}, g);
+    if (!keyed) text(g, items[i].label, spots[i].x, spots[i].y, {anchor: "middle", size, fill: active ? INK.info : INK.text});
+  }
+  for (const row of bounds.slice(0, -1)) content(path(chart, series(edge(f, row)), INK.mark, PEN.bold));
+  path(chart, series(edge(f, bounds.at(-1))), INK.muted, PEN.guide);
+  if (f.y(floor) < f.bottom - .5) path(chart, series(edge(f, under(0))), INK.muted, PEN.guide);
+  if (keyed) {
+    let x = 1, y = f.bottom + size * 4.1;
+    items.forEach((it, i) => {
+      const width = swatchW + size * .5 + Math.min(measure(it.label, size), w - 2 - swatchW - size * .5);
+      if (x > 1 && x + width > w - 1) {
+        x = 1;
+        y += rowH;
+      }
+      const active = i === selected;
+      svg("rect", {x, y: y - size * .45, width: swatchW, height: size * .9, fill: fill(i, active ? INK.info : INK.muted),
+        stroke: active ? INK.info : INK.muted, "stroke-width": PEN.guide}, chart);
+      text(chart, it.label, x + swatchW + size * .5, y, {size, fill: active ? INK.info : INK.text,
+        width: w - 2 - x - swatchW - size * .5});
+      x += width + gap;
+    });
+  }
+}
+
 export function renderData(ctx) {
   const k = {...ctx, size: letterSize(ctx.width), progress: ctx.progress ?? 100};
   const {form} = ctx.element;
   if (RANKED.has(form)) return ranked(k);
   if (POINTS.has(form)) return points(k);
-  return {slope, heatmap, line, band, histogram}[form](k);
+  return {slope, heatmap, line, band, histogram, scorecard, regime}[form](k);
 }
