@@ -15,7 +15,7 @@ from pydantic import Field
 
 from formalgen.phenomena import FAMILIES, standing
 from formalgen.milfoil import BACKENDS
-from . import __version__
+from . import __version__, presentation
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
 from .sharing import Unavailable
@@ -113,7 +113,8 @@ def _label(key):
     return re.sub(r"_(m_s|s|kg|m|K|N|W|rad|Hz)$", "", key).replace("_", " ")
 
 
-def _figure(receipt, view, scene):
+def _figure(receipt, view, scene, prefer=None, present=False):
+    """Present shows values in the asker's terms. The experiment sheet keeps model units."""
     plan, result = receipt["plan"], receipt["result"]
     rows, cases = result["rows"], result["surfaces"]
     if not rows:
@@ -126,13 +127,35 @@ def _figure(receipt, view, scene):
     surface = cases[view.case]
     low, high = (surface["ranges"][y][key] for key in ("min", "max"))
     unit = plan["displays"][y]
+    hypotheses = plan["manifest"]["hypotheses"]
+    shown = dict(y=presentation.axis(unit, [s["ranges"][y][k]["value"] for s in cases.values() for k in ("min", "max")],
+                                prefer),
+                 x=x and presentation.axis(plan["inputs"].get(x, ""), [r["controls"][x] for r in rows], prefer))
+    names = presentation.case_names(hypotheses, plan["inputs"], prefer) if present else {k: k for k in cases}
+
+    def say(value, key, values=None):
+        if present:
+            axis = shown[key] if key in ("x", "y") else presentation.axis(plan["inputs"].get(key, ""), values, prefer)
+            return presentation.text(value, axis)
+        return f"{value:.5g} {unit if key == 'y' else plan['inputs'].get(x if key == 'x' else key, '')}".strip()
+
     label = _label(y).capitalize()
-    summary = f"{label} ranges from {low['value']:.5g} to {high['value']:.5g} {unit}."
+    summary = f"{label} ranges from {say(low['value'], 'y')} to {say(high['value'], 'y')}."
     ends = []
     if x and high["value"] != low["value"]:
-        xunit = plan["inputs"].get(x, "")
-        summary = f"{label} peaks at {high['value']:.5g} {unit} when {_label(x)} is {high['controls'][x]:.5g} {xunit}."
-        hypotheses = plan["manifest"]["hypotheses"]
+        xs = [r["controls"][x] for r in rows] + [high["controls"][x], low["controls"][x]]
+        start, end, peak, trough = min(xs), max(xs), high["controls"][x], low["controls"][x]
+        span = (f"over {say(end, 'x')}" if start == 0 and plan["inputs"].get(x) == "s"
+                else f"as {_label(x)} goes from {say(start, 'x')} to {say(end, 'x')}")
+        # An extreme at the edge of the sweep is where it starts or ends, not a peak.
+        if {peak, trough} == {start, end}:
+            move = "falls" if peak == start else "rises"
+            first, last = (high, low) if peak == start else (low, high)
+            summary = f"{label} {move} from {say(first['value'], 'y')} to {say(last['value'], 'y')} {span}."
+        elif peak not in (start, end):
+            summary = f"{label} peaks at {say(high['value'], 'y')} when {_label(x)} is {say(peak, 'x')}."
+        else:
+            summary = f"{label} bottoms out at {say(low['value'], 'y')} when {_label(x)} is {say(trough, 'x')}."
         if len(cases) > 1 and len(hypotheses[view.case]) == 1:
             key = next(iter(hypotheses[view.case]))
             ordered = sorted(cases, key=lambda k: hypotheses[k][key])
@@ -140,16 +163,25 @@ def _figure(receipt, view, scene):
             a, b = (cases[k]["ranges"][y]["max"]["controls"][x] for k in (first, last))
             if a != b:
                 ends = [first, last]
-                summary = (f"As {_label(key)} rises from {hypotheses[first][key]:g} to "
-                           f"{hypotheses[last][key]:g} {plan['inputs'][key]}, the {_label(y)} peak "
-                           f"moves from {a:.5g} to {b:.5g} {xunit}.")
+                levels = [hypotheses[k][key] for k in ordered]
+                summary = (f"As {_label(key)} rises from {say(levels[0], key, levels)} to "
+                           f"{say(levels[-1], key, levels)}, the {_label(y)} peak "
+                           f"moves from {say(a, 'x')} to {say(b, 'x')}.")
+        if present and len(cases) > 1:
+            final = rows[-1]
+            spread = sorted(cases, key=lambda k: final["predictions"][k][y])
+            lo, hi = (say(final["predictions"][k][y], "y") for k in (spread[0], spread[-1]))
+            count = presentation.count(len(cases))
+            at = f" At {say(final['controls'][x], 'x')}"
+            summary += (f"{at}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
+                        f"{at}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
     if result.get("targets"):
-        prefix = f"At {view.case}, " if len(cases) > 1 else ""
+        prefix = f"{'For' if present else 'At'} {names[view.case]}, " if len(cases) > 1 else ""
         summary += f" {prefix}{surface['hits']:,} of {surface['count']:,} settings meet the targets."
     design = result.get("design", {})
     if design.get("next_test"):
         test = design["tests"][design["next_test"]]
-        setting = ", ".join(f"{_label(k)} {v:g} {plan['inputs'].get(k, '')}" for k, v in test["controls"].items())
+        setting = ", ".join(f"{_label(k)} {say(v, k, [v])}" for k, v in test["controls"].items())
         summary += f" Next measurement · {_label(test['readout'])}" + (f" at {setting}." if setting else ".")
     if scene.frame:
         a, b, c, d = scene.frame
@@ -171,17 +203,18 @@ def _figure(receipt, view, scene):
             if not connected or len(rows) <= 24:
                 marks.append(Mark(kind="points", at="series", case=case, pen=pen, points=[["x", "y"]]))
             if case in ends and connected and cases[case]["ranges"][y]["max"]["index"] < len(rows):
-                marks.append(Mark(kind="label", at="high", case=case, text=case, points=[["x", "y"]]))
+                marks.append(Mark(kind="label", at="high", case=case, text=names[case], points=[["x", "y"]]))
         for side, value in (plan["manifest"]["targets"].get(y) or {}).items():
             if value is not None:
+                limit = say(value, "y") if present else f"{value:g} {unit}"
                 marks += [Mark(kind="path", dashed=True, points=[["min", value], ["max", value]]),
-                          Mark(kind="label", points=[["max", value]], text=f"{side} {value:g} {unit}")]
+                          Mark(kind="label", points=[["max", value]], text=f"{side} {limit}")]
         verdict = result.get("targets", {}).get("cases", {}).get(view.case, {})
         if verdict.get("display") == y and verdict["witness"]["index"] < len(rows):
             marks.append(Mark(kind="witness", at=verdict["witness"]["index"], points=[["x", "y"]]))
         marks += [Mark(kind="path", pen=6, points=[["x", "min"], ["x", "y"]]),
                   Mark(kind="points", pen=6, points=[["x", "y"]]),
-                  Mark(kind="label", points=[["x", "y"]], text="{y} " + unit)]
+                  Mark(kind="label", points=[["x", "y"]], text="{y} " + (shown["y"]["unit"] if present else unit))]
     total = 0
     for mark in marks:
         if mark.case is not None and mark.case not in cases:
@@ -197,8 +230,9 @@ def _figure(receipt, view, scene):
         total += len(mark.points) * (len(rows) if mark.at == "series" else 1)
     if total > 200_000:
         raise ValueError("Reduce the number of drawing points or retained rows")
-    return dict(x=x, y=y, note=scene.note or summary, marks=[mark.model_dump() for mark in marks],
-                frame=scene.frame, axes=scene.axes)
+    figure = dict(x=x, y=y, note=scene.note or summary, marks=[mark.model_dump() for mark in marks],
+                  frame=scene.frame, axes=scene.axes)
+    return figure | dict(display=shown, cases=names) if present else figure
 
 
 class Conflict(Exception):
@@ -311,6 +345,9 @@ def inquiry_view(state):
     artifacts = {str(i): files for i, t in enumerate(turns)
                  if t["answer"] and "files" not in t["answer"] and (files := files_for(t["answer"]))}
     drawings, sections = {}, []
+    book = state["thread"]
+    prefer = presentation.preference(" ".join([book.get("title") or "", (book.get("design") or {}).get("rubric") or "",
+                                               *(t.get("input") or "" for t in turns)]))
     if turns and layout["page"] == "current":
         active = layout["focus"] if layout["focus"] is not None else len(turns) - 1
         turn = turns[active]
@@ -327,7 +364,8 @@ def inquiry_view(state):
             index = selected.get("index", 0)
             view = View(case=case, display=element["display"], index=index)
             try:
-                drawings[str(i)] = dict(case=case, index=index, figure=_figure(receipt, view, Scene()))
+                drawings[str(i)] = dict(case=case, index=index,
+                                        figure=_figure(receipt, view, Scene(), prefer, present=True))
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
     return state | dict(drawings=drawings, artifacts=artifacts, sections=sections,

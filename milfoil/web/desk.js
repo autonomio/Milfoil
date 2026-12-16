@@ -40,6 +40,32 @@ function add(parent, tag, cls="", text="") {
   parent.append(node);
   return node;
 }
+// The composer, Setup and the docs call the rubric Conditions.
+const setupName=key=>key==="rubric"?"Conditions":key[0].toUpperCase()+key.slice(1);
+// Everyday questions that each exercise a different lens, as on autonom.io/milfoil.
+const starters=[
+  "Our café gets about 40 customers an hour at lunch and one barista takes 80 seconds per order. Would a second barista or a faster machine cut the wait more?",
+  "When my partner is in a bad mood, does it pull mine down, and does mine lift theirs?",
+  "If each person with a cold passes it to more than one other on average, why do some outbreaks die out on their own?",
+  "My test came back positive for something rare. Should I worry, and does retesting the same sample help?",
+  "When should I push the swing so my kid goes highest for the least effort?",
+  "Nine of us are choosing where to go for the team lunch. How should we vote?",
+  "Why do car wheels in videos sometimes seem to spin backwards?",
+  "Why won’t a file that’s already zipped get any smaller when I zip it again?"
+].map(q=>[Math.random(),q]).sort((a,b)=>a[0]-b[0]).slice(0,3).map(([,q])=>q);
+function starts(show) {
+  const box=$("starts");
+  box.hidden=!show;
+  if (!show || box.childElementCount) return;
+  add(box,"p","","Or begin with");
+  for (const question of starters) button(box,question,()=>{
+    const input=$("input");
+    input.value=question;
+    resizeInput();
+    input.focus({preventScroll:true});
+    input.setSelectionRange(question.length,question.length);
+  });
+}
 function button(parent, text, run, cls="") {
   const b=add(parent,"button",cls,text);
   b.type="button";
@@ -431,7 +457,7 @@ function options() {
 function countSetup() {
   for (const b of document.querySelectorAll("[data-section]")) {
     const key=b.dataset.section, value=design[key];
-    b.textContent=(key==="rubric"?"Conditions":key[0].toUpperCase()+key.slice(1))+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
+    b.textContent=setupName(key)+(value.length ? key==="rubric"?" ✓":" "+value.length : "");
   }
 }
 $("filter").oninput=options;
@@ -511,7 +537,7 @@ function decision(answer) {
   input.placeholder=answer?"Reply or take this in a different direction…":"Ask a question…";
   for(const b of document.querySelectorAll("[data-setup]")) {
     const k=b.dataset.setup, value=state.thread.design[k];
-    b.replaceChildren(icon(b.dataset.icon),k[0].toUpperCase()+k.slice(1));
+    b.replaceChildren(icon(b.dataset.icon),setupName(k));
     if (value.length) add(b,"span","count",k==="rubric"?"✓":value.length);
     else b.append(icon("down"));
   }
@@ -979,6 +1005,7 @@ function render(next) {
   page.hidden=starting;
   $("composer").hidden=!current||!latest||!editable;
   if (!$("composer").hidden) decision(turn?.answer);
+  starts(empty && !$("composer").hidden);
   if (starting) {
     $("prompt").textContent=empty?"What do you want to find out?":phase==="interrupted"?"This turn paused":
       phase==="waiting"?"Waiting for your agent":phase==="checking"?"Interpreting the results…":

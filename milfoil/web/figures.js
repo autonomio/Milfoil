@@ -1,4 +1,4 @@
-import {axis, caption, draw, name, number, svg} from "./plot.js";
+import {axis, caption, draw, lettering, name, number, shown, svg} from "./plot.js";
 import {visual} from "./visuals.js";
 
 const observers = new Set();
@@ -249,7 +249,7 @@ function experiment(root, element, turn, inspect) {
     const cases = add(readout, "select");
     cases.setAttribute("aria-label", "Experiment case");
     cases.dataset.figureControl = "case";
-    for (const value of Object.keys(surfaces)) cases.add(new Option(value, value));
+    for (const value of Object.keys(surfaces)) cases.add(new Option(figure.cases?.[value] ?? value, value));
     cases.value = key;
     cases.onchange = () => inspect({index, case:cases.value});
   }
@@ -260,9 +260,10 @@ function experiment(root, element, turn, inspect) {
   function show(i) {
     const row = rows[i], {x,y} = figure;
     ruler?.select(i);
-    position.textContent = x === null ? "Row " + (i+1) :
+    const {x:sx, y:sy} = figure.display || {};
+    position.textContent = x === null ? "Row " + (i+1) : sx ? name(x) + " " + shown(axis(row,x), sx) :
       name(x) + " " + number(axis(row,x)) + " " + (plan.inputs[x] || "");
-    value.textContent = number(row.predictions[key][y]) + " " + plan.displays[y];
+    value.textContent = sy ? shown(row.predictions[key][y], sy) : number(row.predictions[key][y]) + " " + plan.displays[y];
     if (cursor) {
       cursor.value = i;
       cursor.setAttribute("aria-valuetext", position.textContent + ", " + value.textContent);
@@ -284,8 +285,9 @@ function experiment(root, element, turn, inspect) {
   add(root, "p", "mf-scope", coverage + " · " + result.covered_points + " of " + plan.profile.logical_points
     + " settings covered · " + rows.length + (rows.length === 1 ? " row shown" : " rows shown"));
   const near = surfaces[key].near_target?.[figure.y];
+  const limit = v => figure.display ? shown(v, figure.display.y) : v;
   const warning = near ? " Rounding may affect the target count. The model returned " +
-    near.value + " at a limit of " + near.bound + "." : "";
+    limit(near.value) + " at a limit of " + limit(near.bound) + "." : "";
   add(root, "p", "mf-note", figure.note + warning);
   observe(chart, () => {
     // The live readout carries the cursor value. Keep the target labels clear.
@@ -303,10 +305,37 @@ function experiment(root, element, turn, inspect) {
   });
 }
 
+// One certainty convention for every figure. How a figure was made sets its pen and its stamp.
+const certainties = {
+  computed: ["Computed", "Calculated by the engine from this turn's experiment."],
+  derived: ["Derived", "Calculated from this turn's experiment results."],
+  reported: ["Reported", "Values reported by the sources this turn cites."],
+  illustrative: ["Illustration", "Shapes or values chosen to explain an idea. Not measured or computed."],
+  conceptual: ["Concept", "Relationships only. Nothing here is measured or computed."]
+};
+export function certainty(element, catalog = {}) {
+  if (element.kind === "plot") return element.error ? null : "computed";
+  if (element.kind === "visual") return catalog[element.form]?.group === "model" ? "illustrative" : element.basis;
+  return element.kind === "map" ? "conceptual" : "illustrative";
+}
+export function stamp(root, basis, replayed = false) {
+  const [word, help] = certainties[basis] ?? [];
+  if (!word) return;
+  root.dataset.basis = basis;
+  const mark = add(root, "div", "mf-stamp");
+  mark.title = help;
+  const swatch = svg("svg", {class:"mf-swatch", viewBox:"0 0 24 4", "aria-hidden":true}, mark);
+  svg("path", {d:"M1 2H23"}, swatch);
+  const text = word + (basis === "computed" && replayed ? " · Replayed" : "");
+  lettering(mark, text.toUpperCase(), "mf-word");
+  add(mark, "span", "mf-alt", text + ". " + help);
+}
+
 export function figure(element, turn, selection = {}, onInspect = () => {}, catalog = {}) {
   const root = document.createElement("figure");
   root.className = "mf-figure";
   add(root, "figcaption", "", element.title);
+  stamp(root, certainty(element, catalog), turn?.replayed);
   if (element.kind === "visual") observers.add(visual(root,element,selection,onInspect,catalog[element.form]));
   else if (element.kind === "map") network(root, element, selection, onInspect);
   else if (element.kind === "drawing") drawing(root, element, selection, onInspect);

@@ -454,6 +454,10 @@ class InquiryTests(unittest.TestCase):
         ready = request(data=dict(action="respond", revision=checked["revision"], reply=answer(PLOT, discussion=False)))
         self.assertEqual(ready["thread"]["phase"], "ready")
         self.assertEqual(ready["drawings"]["0"]["figure"]["y"], "volume")
+        # The canvas reads in the asker's units. The receipt keeps the lens's own.
+        figure = ready["drawings"]["0"]["figure"]
+        self.assertEqual((figure["display"]["x"]["unit"], figure["display"]["y"]["unit"]), ("L/s", "L"))
+        self.assertRegex(figure["note"], r"^Volume rises from [\d.]+ L to [\d.]+ L as inflow goes from [\d.]+ L/s ")
         self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "evidence", "setup"])
         self.assertEqual(ready["sections"][0]["element"], 0)
         self.assertEqual(request()["drawings"], ready["drawings"])
