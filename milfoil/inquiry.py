@@ -211,6 +211,8 @@ _CHOICES = "Give exactly four distinct actions of up to 64 characters each, with
 class _Visual(Visual):
     checks: list[int] = Field(description="For a derived figure, the zero-based checks of this turn whose results "
                                           "it reads. [] for every other basis")
+    sources: list[int] = Field(description="For a reported figure, the zero-based sources read this turn whose "
+                                           "text gives its values. [] for the researcher's values and every other basis")
     references: list[Reference] = Field(description="Target levels and event positions across a data chart, as "
                                                      "the data charts' introduction says. [] otherwise")
 
@@ -489,7 +491,7 @@ Use answer.visual for the lead figure. Never repeat it in elements.
 Use a retained plot there only with an actual plot source. Otherwise use kind visual.
 Additional figures in elements must answer different questions.
 Use kind visual with form from the catalog below, short title, description (interpretation
-and data source or assumption), basis (conceptual, illustrative, reported or derived), checks,
+and data source or assumption), basis (conceptual, illustrative, reported or derived), checks, sources,
 x_label, y_label, unit (use empty strings when absent), labels (as the form says, else []),
 references (as the data charts say, else []),
 items (each has label, detail, values as specified or [], links=[] except for tree),
@@ -498,7 +500,9 @@ basis illustrative and items=[] except tradeoff. Reported values must come from 
 or a named source. A derived figure lists in checks the distinct zero-based successful
 checks of this turn it reads. Each of its values must be one of their results, rounded
 no further than shown, or a number in the result of a derivation over them. Use checks []
-for every other basis. Neither is a solver check.
+for every other basis. Neither is a solver check. A reported figure from sources read this
+turn lists them in sources, zero-based, and gives each value as its source states it,
+rounded no further than shown. Use sources [] for the researcher's values and other bases.
 Do not duplicate a visual in another form. When inspected is present, address those
 settings before moving on. The figure library follows.
 """ + GUIDE
@@ -808,8 +812,48 @@ def _read(visual, checks, derivations):
                          "from their results, rounded no further than shown, or a derivation over them")
 
 
-def validate_answer(answer, checks, *, new=False):
-    """A new answer ties every derived figure to its checks. Earlier ones are checked where they name them."""
+# A source's text read every way it can be: grouped thousands and plain runs
+# of digits, thousands spaced apart, a decimal comma, and a scale word after a
+# number. A larger pool only lets more through, so no reading of the text can
+# reject a true value.
+_PLAIN = re.compile(r"[−-]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_SPACED = re.compile(r"[−-]?\d{1,3}(?:[\u00a0 ]\d{3})+(?:\.\d+)?")
+_COMMA = re.compile(r"[−-]?\d{1,3}(?:[.\u00a0\u2009\u202f ]\d{3})*,\d+")
+_SCALED = re.compile(r"([−-]?\d+(?:[.,]\d+)?)\s*(thousand|million|billion|trillion|k|mn|bn)\b", re.I)
+_SCALE = dict(thousand=1e3, k=1e3, million=1e6, mn=1e6, billion=1e9, bn=1e9, trillion=1e12)
+
+
+def _stated(text):
+    """Every number a source's text can be read to state."""
+    grouped, spaced = {ord(c): None for c in ",\u2009\u202f"}, {ord(c): None for c in ".\u00a0\u2009\u202f "}
+    for n in _WRITTEN.findall(text):
+        yield float(n.replace("−", "-").translate(grouped))
+    for n in _PLAIN.findall(text):
+        yield float(n.replace("−", "-"))
+    for n in _SPACED.findall(text):
+        yield float(n.replace("−", "-").translate({ord(c): None for c in "\u00a0 "}))
+    for n in _COMMA.findall(text):
+        yield float(n.replace("−", "-").translate(spaced).replace(",", "."))
+    for n, word in _SCALED.findall(text):
+        yield float(n.replace("−", "-").replace(",", ".")) * _SCALE[word.lower()]
+
+
+def _cite(visual, sources):
+    """A reported figure reads the sources of its turn it names: each value stands in their text."""
+    cited = visual.sources
+    if visual.basis != "reported":
+        raise ValueError(f'Figure "{visual.title}" is {visual.basis}. Only a reported figure lists sources')
+    if len(set(cited)) != len(cited) or any(not 0 <= i < len(sources) or sources[i]["error"] for i in cited):
+        raise ValueError(f'Figure "{visual.title}": list distinct zero-based sources read this turn')
+    if missing := visual.unread([n for i in cited for n in _stated(sources[i]["text"])]):
+        shown = "; ".join(f"{visual.items[i].label} {v:g}" for i, v in missing[:3])
+        raise ValueError(f'Figure "{visual.title}" shows values sources {cited} do not give: {shown}. Give each '
+                         "as its source states it, rounded no further than shown")
+
+
+def validate_answer(answer, checks, *, new=False, sources=()):
+    """A new answer ties every derived figure to its checks. Earlier ones are checked where they name them, and a
+    reported figure is checked against the sources it names."""
     answer.proposal.check()
     validate_files(answer.files)
     for derivation in answer.derivations or []:
@@ -827,6 +871,8 @@ def validate_answer(answer, checks, *, new=False):
                 _read(element, checks, answer.derivations or [])
             elif new and element.basis == "derived":
                 raise ValueError(f'Figure "{element.title}" is derived. List the checks it reads in checks')
+            if element.sources:
+                _cite(element, sources)
         if isinstance(element, Drawing):
             element.check()
         if isinstance(element, Map):
@@ -1432,7 +1478,7 @@ class Inquiry:
                 source = next(_plot_sources(turn["checks"]), None)
                 if source:
                     reply.answer.elements.insert(0, Plot.model_validate(source))
-            turn["answer"] = validate_answer(reply.answer, turn["checks"], new=True)
+            turn["answer"] = validate_answer(reply.answer, turn["checks"], new=True, sources=turn.get("sources", []))
             if turn["checks"]:
                 execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))
             complete_visual(turn["answer"])
