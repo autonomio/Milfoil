@@ -3,7 +3,7 @@
 import json
 
 from .artifacts import files_for
-from .resolvent import record_for, validate
+from .resolvent import record_for, record_ids, validate
 
 WORLD_BYTES = 512 * 1024
 
@@ -12,11 +12,15 @@ def size(value):
     return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
 
 
-def check_update(turn, thread, previous):
+def check_update(turn, previous):
     """Validate before committing an answer, including any explicit correction."""
     removed = turn["answer"].get("supersedes", [])
     if removed:
-        current = {c["id"] for c in research_state(thread, previous)["claims"]}
+        # A claim can leave the worker's view without being superseded.
+        current = set()
+        for prior in previous:
+            current.difference_update(prior["answer"].get("supersedes", []))
+            current.update(record_ids(c)[0] for c in prior["checks"] if c["response"]["ok"])
         if len(set(removed)) != len(removed) or not set(removed) <= current:
             raise ValueError("Only supersede distinct active claim IDs from this thread")
     for check in turn["checks"]:

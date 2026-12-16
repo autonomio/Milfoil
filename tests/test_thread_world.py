@@ -78,6 +78,33 @@ class ThreadWorldTests(unittest.TestCase):
         send(desk, "new")
         self.assertEqual(continuation(desk.book)["research_state"]["claims"], [])
 
+    def test_correction_can_name_a_live_claim_outside_the_worker_budget(self):
+        desk = self.desk
+        send(desk, "turn", text="First run", design=DESIGN)
+        send(desk, "respond", reply=tank(4))
+        finish(desk)
+        original = continuation(desk.book)["research_state"]["claims"][0]["id"]
+
+        send(desk, "turn", text="Save a large file")
+        reply = answer()
+        reply["answer"]["files"] = [dict(path="report.txt", content="x" * (WORLD_BYTES - 1024))]
+        send(desk, "respond", reply=reply)
+        state = continuation(desk.book)["research_state"]
+        self.assertTrue(state["coverage"]["omitted"])
+        self.assertEqual(state["claims"], [])
+
+        send(desk, "turn", text=f"Correct {original} to 3 L/s")
+        send(desk, "respond", reply=tank(3))
+        finish(desk, original)
+        restored, _, _ = unpack(pack(desk.book, desk.layout))
+        with patch("milfoil.world.WORLD_BYTES", 2 * WORLD_BYTES):
+            claim, = continuation(restored)["research_state"]["claims"]
+            self.assertNotEqual(claim["id"], original)
+        send(desk, "turn", text="Another correction")
+        send(desk, "respond", reply=tank(2))
+        with self.assertRaisesRegex(ValueError, "active claim"):
+            finish(desk, original)
+
     def test_budget_counts_utf8_and_never_orphans_a_claim_or_resurrects_files(self):
         self.assertEqual(WORLD_BYTES, 524288)
         desk = self.desk
