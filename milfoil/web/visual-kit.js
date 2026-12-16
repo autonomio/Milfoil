@@ -156,7 +156,7 @@ export function text(parent, value, x, y, {width = Infinity, anchor = "start", s
 }
 
 // The box a single line of lettering takes, centred on y.
-function box(value, x, y, anchor, size) {
+export function box(value, x, y, anchor, size) {
   const w = measure(value, size), x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
   return {x0, x1: x0 + w, y0: y - size / 2, y1: y + size / 2};
 }

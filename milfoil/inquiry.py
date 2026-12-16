@@ -30,7 +30,7 @@ from .rerun import adjustable, request as rerun_request
 from .research_models import ASTRA, MODELS, model_args
 from .tracing import destination
 from .turn_stream import TurnStream, _MESSAGES
-from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
+from .visuals import CATALOG, GUIDE, Reference, Visual, check_parameters, complete_visual
 from . import claim_store
 from .world import MAX_READS, WORLD_BYTES, check_update, continuation, size
 
@@ -211,6 +211,8 @@ _CHOICES = "Give exactly four distinct actions of up to 64 characters each, with
 class _Visual(Visual):
     checks: list[int] = Field(description="For a derived figure, the zero-based checks of this turn whose results "
                                           "it reads. [] for every other basis")
+    references: list[Reference] = Field(description="Target levels and event positions across a data chart, as "
+                                                     "the data charts' introduction says. [] otherwise")
 
 
 class _Canvas(Answer):
@@ -489,6 +491,7 @@ Additional figures in elements must answer different questions.
 Use kind visual with form from the catalog below, short title, description (interpretation
 and data source or assumption), basis (conceptual, illustrative, reported or derived), checks,
 x_label, y_label, unit (use empty strings when absent), labels (as the form says, else []),
+references (as the data charts say, else []),
 items (each has label, detail, values as specified or [], links=[] except for tree),
 parameters (ordered numbers for interactive models, [] otherwise). Built-in models have
 basis illustrative and items=[] except tradeoff. Reported values must come from the user
