@@ -111,9 +111,57 @@ class LensTests(TestCase):
         self.assertEqual(sum(map(len, actions.values())), 54)
         magnets, = cases("criticality")
         self.assertEqual(len(magnets["Rb2 MnCl4"]), 2)
-        _, networks = cases("interaction")
+        meals, networks = cases("interaction")
+        counts = {}
+        for r in evidence.table("intake")["rows"]:
+            if any(r["eaten"][::2]):
+                counts[r["paper"]] = counts.get(r["paper"], 0) + len(r["eaten"][1::2])
+        self.assertEqual({k: len(v) for k, v in meals.items()}, counts)
         self.assertEqual(sum(map(len, networks.values())), len(evidence.table("cultures")["rows"]))
         self.assertEqual(len(networks["green_2019_high_lattice"]), 42)
+
+    def test_household_adjustment_recovers_a_change_in_joining(self):
+        lens = model("aggregation")
+        start = [35, 29, 18, 12, 4, 2]
+        for factor in (.7, 1, 1.4):
+            sizes = (1, 2, 3, 4, 5, 6.5)
+            changed = [p * factor ** m for m, p in zip(sizes, start)]
+            average = sum(m * p for m, p in zip(sizes, changed)) / sum(changed)
+            for weight, estimate in zip(changed, lens._adjust(start, average), strict=True):
+                self.assertAlmostEqual(estimate, weight / sum(changed))
+        for row in evidence.table("aggregation")["rows"]:
+            self.assertTrue(all(y < row["year"] for y, *_ in row["earlier"]))
+
+    def test_network_core_and_finite_bounds_keep_their_own_scope(self):
+        from math import exp
+
+        lens = model("percolation")
+        self.assertEqual(lens._network(100, 0, 0, None)[0], .01)
+        self.assertEqual(lens._network(100, .02, 0, None)[0], .02)
+        for links in (.5, 1, 2, 10):
+            size, _ = lens._network(100, links, .2, .4)
+            self.assertAlmostEqual(size, 1 - .9 * exp(-.7 * links * size))
+        study = lens.evidence()[0]
+        self.assertEqual(standing("percolation")["ranges"][0]["within"],
+                         study["held_back"]["within"]["links placed at random"])
+
+    def test_tract_moments_match_predictions_made_one_at_a_time(self):
+        import numpy as np
+
+        lens = model("sorting")
+        x = np.array([.2, .1, .6, .2, .9, .8, .4, .9, .7])
+        y = np.array([-3., 1., -8., -3., -4., -7., -7., -2., -9.])
+        exposed = x * (1 - x**5)
+        for change in (y, -y):
+            slope = min(0, np.polyfit(exposed[::2], change[::2], 1)[0])
+            residual = change[::2] - slope * exposed[::2]
+            losses = np.zeros(3)
+            for i in range(1, len(x), 2):
+                distance = abs(np.arange(0, len(x), 2) - i)
+                guess = slope * exposed[i] + (residual.mean() + residual[distance < 4].mean()) / 2
+                nearby = (change[::2].mean() + change[::2][distance < 4].mean()) / 2
+                losses += (change[i] - np.array([guess, nearby, change[::2][distance < 8].mean()])) ** 2
+            np.testing.assert_allclose(lens._losses(lens._moments(x, change)), losses)
 
     def test_one_round_cannot_forecast_itself(self):
         market = model("market")

@@ -457,8 +457,8 @@ def phase():
 
 @collects("aggregation", source="https://ec.europa.eu/eurostat/databrowser/view/ilc_lvph03/",
           locator="Eurostat ilc_lvph03 households by number of people (percent: 1, 2, 3, 4, 5, 6 or more) and ilc_lvph01 "
-                  "average household size, latest year of each country",
-          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "year", "average", "shares"])
+                  "average household size, latest year of each country and earlier size distributions in year order",
+          licence="Eurostat, reuse with the source named (CC BY 4.0)", columns=["country", "year", "average", "shares", "earlier"])
 def aggregation():
     share, average = (eurostat(code) for code in ("ilc_lvph03", "ilc_lvph01"))
     average = average.set_index(["geo", "time"]).v
@@ -466,8 +466,9 @@ def aggregation():
     wide = wide[wide.index.isin(average.index)]
     for country, g in wide.groupby("geo"):
         if not country.startswith(("EU", "EA")):
-            year = g.index.get_level_values("time").max()
-            yield country, year, average[country, year], list(g.loc[(country, year)])
+            *years, year = sorted(g.index.get_level_values("time"))
+            earlier = [[t, *g.loc[(country, t)]] for t in years]
+            yield country, year, average[country, year], list(g.loc[(country, year)]), earlier
 
 
 @collects("feedback", source="https://data.bis.org/topics/CBPOL",
@@ -1141,9 +1142,10 @@ def attachment():
 
 
 @collects("percolation", source="https://networks.skewed.de",
-          locator="Netzschleuder catalogue: mean number of links per node, and share of nodes in the largest connected piece. "
-                  "Undirected networks of one kind of node without repeated links, at most three per collection",
-          licence="Each collection carries its own citation. Two summary numbers per network are kept",
+          locator="Netzschleuder catalogue: mean degree, largest component fraction, node count, global clustering and degree "
+                  "assortativity. Up to three undirected networks per collection, excluding bipartite networks and collections "
+                  "tagged Multigraph. Contact records may still include repeated links",
+          licence="Each collection carries its own citation. Five summary numbers per network are kept",
           columns=["collection", "networks"])
 def percolation():
     base = "https://networks.skewed.de/api/"
@@ -1159,7 +1161,8 @@ def percolation():
         for name, entry in zip(names, pool.map(read, names)):
             found = [entry["analyses"].get(part) or {} for part in entry.get("nets", [])]
             found = [a for a in found if not a.get("is_directed") and None not in (a.get("average_degree"), a.get("largest_component_fraction"))]
-            rows = [[a["average_degree"], a["largest_component_fraction"]] for a in found[:3] if not a.get("is_bipartite")]
+            rows = [[a["average_degree"], a["largest_component_fraction"], int(a["num_vertices"]),
+                     a["global_clustering"], a.get("degree_assortativity")] for a in found[:3] if not a.get("is_bipartite")]
             if rows and "Multigraph" not in (entry.get("tags") or []):
                 yield name, rows
 
@@ -1385,9 +1388,13 @@ def advice():
 @collects("sorting", source="https://opportunityinsights.org/data/",
           locator="Neighborhood characteristics by census tract: white share in 2000 and 2010, commuting zones with at least 100 "
                   "tracts. Tracts alternate between two halves. Per tenth of the 2000 share: tracts, summed change in points "
-                  "and summed squares, for both halves",
-          licence="Public research data, see the data page. Sums per zone and class are kept", columns=["zone", "classes"])
+                  "and summed squares, for both halves. Zone moments for exposure p(1 − p⁵) and change in points "
+                  "are defined in formalgen.phenomena.sorting._moments",
+          licence="Public research data, see the data page. Sums per zone and class are kept", columns=["zone", "classes", "moments"])
 def sorting():
+    sys.path.insert(0, str(FOLDER.parents[2]))
+    from formalgen.phenomena.sorting import _moments
+
     d = frame("https://opportunityinsights.org/wp-content/uploads/2018/10/tract_covariates.csv")
     d = d.dropna(subset=["cz", "share_white2000", "share_white2010"])
     for zone, tracts in d.groupby(d.cz.astype(int)):
@@ -1400,7 +1407,7 @@ def sorting():
             parts = [change[(place == k) & (other == half)] for half in (0, 1)]
             if sum(map(len, parts)):
                 rows.append([k / 10, *(v for p in parts for v in (len(p), short(p.sum(), 5), short(p @ p, 5)))])
-        yield f"cz_{zone}", rows
+        yield f"cz_{zone}", rows, _moments(start, change)
 
 
 @collects("motorways", source="https://webtris.nationalhighways.co.uk/api/swagger/ui/index",
@@ -1630,8 +1637,8 @@ def variants():
 
 
 @collects("intake", source="https://doi.org/10.5063/F17H1GTQ",
-          locator="FoRAGE: prey eaten per predator and day against prey density. The experiment with most densities of each paper, at "
-                  "least six, mean intake per density",
+          locator="FoRAGE: prey eaten per predator and day against prey density. Every experiment with at least six "
+                  "densities and some feeding. Mean intake per density, grouped by paper",
           licence="CC0", columns=["paper", "densities", "eaten"])
 def intake():
     d = frame("https://cn.dataone.org/cn/v2/resolve/urn:uuid:2820bef4-22da-4f4c-814e-95bd0276a314", encoding="latin1")
@@ -1641,13 +1648,10 @@ def intake():
         d[name] = pd.to_numeric(d[name], errors="coerce")
     d["density"] = d.flat.fillna(d.deep)
     d = d[(d.density > 0) & (d.eaten >= 0)].dropna(subset=["density", "eaten", "paper"])
-    best = {}
     for (_, paper), part in d.groupby(["experiment", "paper"]):
         means = part.groupby("density").eaten.mean()
-        if len(means) >= 6 and means.max() > 0 and len(means) > len(best.get(paper, ())):
-            best[paper] = means
-    for paper, means in best.items():
-        yield paper, short(means.index.to_numpy(), 3), short(means.to_numpy(), 3)
+        if len(means) >= 6 and means.max() > 0:
+            yield paper, short(means.index.to_numpy(), 3), short(means.to_numpy(), 3)
 
 
 @collects("cultures", source="https://doi.org/10.5281/zenodo.6234527",

@@ -28,8 +28,11 @@ SPEC = {
                  "finite network has no sharp infinite-size threshold.",
     }, {
         "target": "How much of a network hangs together",
-        "mapping": "Links is the mean number of ties per node. The largest piece is what a message could reach.",
-        "limit": "Ties placed at random. Hubs and tight groups shift the threshold.",
+        "mapping": "Use mean degree as links. For the empirical estimate multiply it by one minus the average of "
+                   "clustering and positive degree assortativity, giving k. Solve S = 1 − 0.9 exp(−kS). In a network "
+                   "of N nodes with E edges, keep S between 1/N and (E + 1)/N.",
+        "limit": "The empirical estimate assumes a connected core of 10%. The direct output uses the random graph "
+                 "without that core or discount.",
     }],
     "sources": [
         "https://users.cms.caltech.edu/~schulman/Courses/18cs150/lec5.pdf#page=1",
@@ -39,14 +42,14 @@ SPEC = {
 }
 
 
-def _largest(links):
-    """Share S of a large random network in one piece, from S = 1 − exp(−links × S)."""
-    if links <= 1:
+def _largest(links, core=0):
+    """Share S in one piece when a fraction core is already connected. Other nodes must link into S."""
+    if not core and links <= 1:
         return 0
     share = 1.0
     for _ in range(200):
         # Newton's steps fall to the root from above and never pass it.
-        rest = exp(-links * share)
+        rest = (1 - core) * exp(-links * share)
         step = (share - 1 + rest) / (1 - links * rest)
         share -= step
         if step < 1e-15:
@@ -106,20 +109,33 @@ def invariants():
             holds("A node is outside the largest piece only if all its links lead outside", sample, balanced)]
 
 
+def _network(nodes, links, clustering, assortativity):
+    """Discount links that lead back into the same group. The discount and core are empirical approximations."""
+    fresh = max(0, links * (1 - (clustering + max(0, assortativity or 0)) / 2))
+    # A component has at least one node, and each edge adds at most one more.
+    size = _largest(fresh, core=.1)
+    return max(1 / nodes, min(size, links / 2 + 1 / nodes)), 1 - exp(-fresh)
+
+
 def evidence():
-    """Real networks. The mean number of links per node forecasts the share of nodes that hang together."""
+    """Estimate the largest piece from a network's size and local link statistics."""
     errors, data = {}, table("percolation")
-    share = {row["collection"]: mean(seen for _, seen in row["networks"]) for row in data["rows"]}
+    share = {row["collection"]: mean(net[1] for net in row["networks"]) for row in data["rows"]}
+    random_links = "links placed at random"
     for row in data["rows"]:
-        # With links at random, a node has at least one with chance 1 - exp(-links).
-        errors[row["collection"]] = [[100 * abs(guess - seen) for guess in (
-            predict(1, 1, 1, links)["largest"], 1, 1 - exp(-links), usual(share, row["collection"]))] for links, seen in row["networks"]]
-    return [versus(errors, rivals=["every network hanging together", "all nodes with a link hanging together",
-                                   "the usual share elsewhere"], unit="network collections",
+        name = row["collection"]
+        errors[name] = []
+        for links, seen, nodes, triangles, mixing in row["networks"]:
+            estimate, linked = _network(nodes, links, triangles, mixing)
+            guesses = estimate, predict(1, 1, 1, links)["largest"], 1, 1 - exp(-links), usual(share, name), linked
+            errors[name].append([100 * abs(guess - seen) for guess in guesses])
+    return [versus(errors, rivals=[random_links, "every network hanging together", "all nodes with a link hanging together",
+                                   "the usual share elsewhere", "all nodes with a discounted link hanging together"], unit="network collections",
                    error="points off the largest piece", source=data["source"], locator=data["locator"],
-                   gives="largest", times=(.01,),
-                   scope="Undirected networks with one kind of node, nothing fitted. Links are taken as random, which real "
-                         "networks are not. Unconnected nodes are often dropped before publication.")]
+                   gives="largest", times=(.01,), variants={random_links: {}},
+                   scope="Undirected networks. Assume a connected tenth and reduce mean degree by the average of clustering "
+                         "and positive degree assortativity, counting missing assortativity as zero. Development collections "
+                         "set these choices. The direct random-network prediction retains its own error range.")]
 
 
 def checks():
