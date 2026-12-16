@@ -25,6 +25,42 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_drifter_arrival_uses_the_first_crossing_and_both_flanks(self):
+        import numpy as np
+
+        flow = model("advection")
+        # Cross after half an hour, return to the start, then cross again.
+        self.assertEqual(flow._crossing(np.array([2j, -2j, 2j]), 2j), .5)
+        steady = [[-30, 40]] * 12
+        self.assertAlmostEqual(flow.drifter_crossing(41, steady, [-360, 480], steady), 6)
+        left, right = np.array([[100, 0]] * 12), np.array([[10, 2]] * 12)
+        shift = np.array([250, 300])
+        time = flow.drifter_crossing(51, left, shift, right)
+        self.assertNotAlmostEqual(time, 6)
+        # Reflect in the equator. The direction of rotation also reverses.
+        self.assertAlmostEqual(time, flow.drifter_crossing(-51, left, shift * [1, -1], right * [1, -1]))
+        steps = flow._drift(51, [100] * 12, 250 + 300j, [10 + 2j] * 12)
+        self.assertAlmostEqual(abs(steps.sum() - (250 + 300j)), 0)
+        for bad in ([0, 0], [1], [1, float("nan")]):
+            self.assertRaises(ValueError, flow.drifter_crossing, 51, left, bad, right)
+        self.assertRaises(ValueError, flow.drifter_crossing, 90, left, shift, right)
+        self.assertRaises(ValueError, flow.drifter_crossing, 51, left[1:], shift, right)
+
+    def test_arrival_keeps_all_rivers_and_groups_drifters_by_region(self):
+        flow = model("advection")
+        tracks = evidence.table("drifters")["rows"]
+        counts = {}
+        for row in tracks:
+            counts[row["cell"]] = counts.get(row["cell"], 0) + 4
+        self.assertEqual((len({r["drifter"] for r in tracks}), len(counts)), (835, 245))
+        with patch.object(flow, "versus", side_effect=lambda errors, **kw: errors):
+            arrival, width = flow.evidence()
+        self.assertEqual({k: len(v) for k, v in arrival.items() if k not in width}, counts)
+        self.assertEqual((len(width), sum(map(len, width.values()))), (35, 85))
+        for k, cases in width.items():
+            self.assertEqual(len(arrival[k]), len(cases))
+        self.assertEqual([r["output"] for r in standing("advection")["ranges"]], ["width"])
+
     def test_parallel_output_needs_simultaneous_inputs_and_separate_limits(self):
         lens = model("routing")
         # Solo curves are linear here. A surplus on one path cannot use the other's spare capacity.
