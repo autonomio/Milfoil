@@ -1,7 +1,6 @@
 """Extremes and rare events."""
 
-from math import expm1, log1p
-
+from .. import numerics
 from . import compare
 
 
@@ -30,7 +29,7 @@ SPEC = {
 def predict(tail, draws):
     if not 0 <= tail <= 1 or not 1 <= draws <= 1_000_000_000 or int(draws) != draws:
         raise ValueError(SPEC["domain"])
-    return dict(exceedance=1 if tail == 1 else -expm1(draws * log1p(-tail)))
+    return dict(exceedance=1 if tail == 1 else numerics.any_success(tail, draws))
 
 
 def checks():

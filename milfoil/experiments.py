@@ -9,10 +9,12 @@ from math import copysign
 from pathlib import Path
 import platform
 
-from formalgen import phenomena, world_sources
+import kernelplan
+from formalgen import numerics, phenomena, world_sources
 from formalgen.milfoil import compile_claims, evaluate_plan
 
 from . import __version__
+from .crossing import compile_crossing
 from .experiment_design import Design, MAX_DESIGN_CELLS
 from .manifest import Manifest, canonical, digest, require_json
 from .patterns import Patterns
@@ -31,6 +33,8 @@ def _code_id():
     core = Path(phenomena.__file__).parent.parent
     files = [*package.glob("*.py"), *core.glob("*.py"), *(core / "phenomena").glob("*.py")]
     code = {p.relative_to(package.parent).as_posix(): sha256(p.read_bytes()).hexdigest() for p in files}
+    for path in Path(kernelplan.__file__).parent.glob("*.py"):
+        code["kernelplan/" + path.name] = sha256(path.read_bytes()).hexdigest()
     return digest(code)
 
 
@@ -147,6 +151,9 @@ class _Experiment:
         m = self.manifest = Manifest.model_validate(json.loads(canonical(raw)))
         self.trusted_base = None if trusted_base is None else Path(trusted_base)
         nodes, inputs, displays = _graph(m)
+        engine = _identity(m)
+        if any(node["model"] in {"renewal", "extremes", "percolation"} for node in nodes):
+            engine["kernels"] = numerics.BACKEND.copy()
         spec = m.model_dump()
         self.grid = Sweep(spec["controls"], spec["projections"], budget=m.sweep.budget,
                           mode=m.sweep.mode, seed=m.sweep.seed)
@@ -156,6 +163,12 @@ class _Experiment:
         count = profile["evaluations"]
         profile["model_calls_upper_bound"] = count * len(nodes) * len(self.cases)
         profile["within_budget"] = count <= m.sweep.budget
+        self.crossing = None
+        if m.crossing:
+            self.crossing = compile_crossing(m, nodes[0]["model"], self.grid)
+            profile["crossing_probes_upper_bound"] = self.crossing.limit
+            profile["model_calls_upper_bound"] += self.crossing.limit
+            profile["within_budget"] = count + self.crossing.limit <= m.sweep.budget
         self.regular = profile["coverage"] == "exact" and count == profile["logical_points"]
         self.patterns = {case: Patterns(spec["patterns"], displays, profile["cardinalities"],
                                         regular=self.regular, retain=m.sweep.retain)
@@ -173,7 +186,8 @@ class _Experiment:
                                                  "fixed", "kind", "displays")} |
                            {"sweep": m.sweep.model_dump(exclude={"retain"}), "units": displays,
                             "probes": spec["design"]["probes"], "prior": m.design.prior,
-                            "cost_unit": m.design.cost_unit, "code": _code_id()})
+                            "cost_unit": m.design.cost_unit, "code": engine["code"],
+                            **({"kernels": engine["kernels"]} if "kernels" in engine else {})})
             if m.design.basis is not None and m.design.basis != basis:
                 raise ValueError("The measurement basis changed. Rebind the observations to a fresh design.")
             if m.design.observations or m.design.holdout or m.design.policy or m.design.preference:
@@ -195,7 +209,7 @@ class _Experiment:
                                  **m.design.model_dump(exclude={"preference", "basis", "choice", "require_targets"}))
         self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
                          inputs=inputs, roles=roles, displays=displays, profile=profile,
-                         files=_bindings(m, self.trusted_base), engine=_identity(m))
+                         files=_bindings(m, self.trusted_base), engine=engine)
         if m.design:
             self.plan["measurement_basis"] = basis
         self.plan["plan_id"] = digest(self.plan)
@@ -206,6 +220,8 @@ class _Experiment:
         m, plan = self.manifest, self.plan
         profile = plan["profile"]
         if not profile["within_budget"]:
+            if self.crossing:
+                raise ValueError(f"Sweep and crossing need a budget of {profile['model_calls_upper_bound']}")
             raise ValueError(f"Exact sweep needs {profile['evaluations']} evaluations, over budget")
         if limit is not None and profile["model_calls_upper_bound"] > limit:
             raise ValueError(f"Experiment exceeds the host limit of {limit} model calls")
@@ -240,6 +256,8 @@ class _Experiment:
                     outputs.update({node["prefix"] + k: v for k, v in result.items()})
                 prediction = {d: outputs[d] for d in m.displays}
                 surfaces[case].add(index, controls, prediction, weight)
+                if self.crossing:
+                    self.crossing.observe(prediction[next(iter(m.targets))])
                 if self.patterns:
                     self.patterns[case].add(index, controls, prediction)
                 for d, cutoffs in self.cutoffs[case].items():
@@ -259,6 +277,17 @@ class _Experiment:
         result = dict(covered_points=covered, evaluations=total, model_calls=compute.cache_info().misses,
                       rows=rows, omitted_rows=total-len(rows),
                       surfaces={k: surface.report() for k, surface in surfaces.items()})
+        if self.crossing:
+            control, = m.controls
+            display, = m.targets
+
+            def evaluate(x):
+                return phenomena.predict(plan["nodes"][0]["model"], m.fixed | {control: x})[display]
+
+            refinement = self.crossing.refine(evaluate)
+            result["crossing"] = dict(control=control, display=display, places=m.crossing.places,
+                                      method="monotone_half_ticks", **refinement)
+            result["model_calls"] += refinement["probes"]
         if comparison:
             result["comparison"] = comparison.report()
         if self.patterns:
@@ -361,7 +390,8 @@ def compare(left, right):
     def summary(r):
         result = r["result"]
         return dict(run_id=r["run_id"], profile=r["plan"]["profile"],
-                    surfaces=result["surfaces"], next_test=result.get("design", {}).get("next_test"))
+                    surfaces=result["surfaces"], next_test=result.get("design", {}).get("next_test"),
+                    **({"crossing": result["crossing"]} if "crossing" in result else {}))
 
     return dict(changed=sorted(k for k in a.keys() | b.keys()
                                if k != "parent" and canonical(a.get(k)) != canonical(b.get(k))),

@@ -308,7 +308,12 @@ model inputs to {"offset":0,"terms":{"knob":1}}. Milfoil plans exact compression
 Keep within 100000 model calls per request, default sweep.budget 10000. Use explicit
 sweep.mode "sample" with seed only when justified. hypotheses maps rival names to
 distinct assignments of the same uncertain inputs. Do not force probabilities.
-targets maps displays to inclusive min and/or max. cutoffs maps each display to an
+targets maps displays to inclusive min and/or max. For the first continuous target crossing
+use crossing={"places":1} for tenths, adjusting decimal places as needed, instead of a dense grid.
+Use one regular increasing exact axis (renewal age or horizon, extremes tail, percolation p),
+one case without projections or steps, aligned ticks, and one interior probability min
+(max for renewal age with shape below 1). Read result.crossing and the probe count.
+cutoffs maps each display to an
 ascending {"start":0,"step":1,"count":3} grid, never an array. patterns maps names to {"display":"ID","ranks":[0,1,0]} for
 ordered shapes along the last sorted axis of a regular exact grid. Declare these wherever
 relevant. Evaluate sensitivity, interactions and failure boundaries, including edges.
@@ -326,7 +331,7 @@ For independent verification place claims in the manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
-After checks, send the answer without further checks or no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
+After checks, justify any necessary outside work before doing it, then answer without further checks or no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
 coverage, numerical precision near thresholds and any omissions. Use the actual retained
 results for the main finding and include the decisive setting and scope in the journal.
 Interpret real outcomes including errors and limits. If plot_sources is nonempty,

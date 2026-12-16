@@ -601,6 +601,12 @@ function evidence(parent, turn, index) {
       add(row,"p","",models.map(id=>catalog.lenses[id]?.name||id).join(" → "));
       add(row,"p","",profile.coverage+" coverage · "+values.covered_points+" of "+profile.logical_points+
         " settings · "+plural(values.model_calls,"model call")+" · "+plural(values.rows.length,"retained row"));
+      if (values.crossing) {
+        const {control,estimate,status,probes}=values.crossing;
+        const finding=status==="unreached"?"Target unreached":
+          (status==="met_at_start"?"Met at start":"Estimated crossing")+" · "+control+" "+estimate;
+        add(row,"p","",finding+" · "+plural(probes,"extra model call"));
+      }
       if (values.comparison?.common_hits!=null)
         add(row,"p","",values.comparison.common_hits+" settings met all targets under every hypothesis");
       const study=values.design;

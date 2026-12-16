@@ -38,7 +38,7 @@ solvers = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "Co
 
 [tool.setuptools]
 include-package-data = false
-packages = ["milfoil", "milfoil.studies", "formalgen", "formalgen.phenomena"]
+packages = ["kernelplan", "milfoil", "milfoil.studies", "formalgen", "formalgen.phenomena"]
 py-modules = ["codex_world"]
 
 [tool.setuptools.package-dir]

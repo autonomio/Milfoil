@@ -71,7 +71,7 @@ def excerpt(response) -> str:
     plan, values = result["plan"], result["result"]
     rows = values["rows"]
     fields = ("covered_points", "evaluations", "model_calls", "omitted_rows", "surfaces", "targets",
-              "cutoffs", "patterns", "design", "comparison", "evidence")
+              "cutoffs", "patterns", "design", "comparison", "evidence", "crossing")
     out = dict(run_id=result["run_id"], displays=plan["displays"], coverage=plan["profile"],
                roles=plan.get("roles"), **{k: values[k] for k in fields if k in values})
     # Reserve room for row counts and a representative setting.

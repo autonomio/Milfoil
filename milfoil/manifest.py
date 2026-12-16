@@ -50,6 +50,12 @@ class Bounds(Record):
     max: Number | None = None
 
 
+class CrossingRequest(Record):
+    """Round the first continuous target crossing to these decimal places."""
+
+    places: int = Field(ge=0, le=15)
+
+
 class Pattern(Record):
     display: str
     ranks: list[int | None] = Field(min_length=2, max_length=32)
@@ -106,11 +112,19 @@ class Manifest(Record):
     hypotheses: dict[str, dict[str, Number]] = {}
     sweep: Search = Search()
     targets: dict[str, Bounds] = {}
+    crossing: CrossingRequest | None = None
     patterns: dict[str, Pattern] = Field(default_factory=dict, max_length=32)
     cutoffs: dict[str, Grid] = {}
     design: Study | None = None
     claims: list[dict] = []
     parent: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        data = handler(self)
+        if self.crossing is None:
+            data.pop("crossing", None)
+        return data
 
 
 def template(name):
