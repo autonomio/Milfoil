@@ -95,6 +95,19 @@ To check a file without opening a workbench, run `milfoil verify study.milfoil`.
 
 To open a copy on a separate desk, run `milfoil workbench study.milfoil --port 8767`.
 
+## See every inquiry on the Board
+
+**Board** shows every saved inquiry on one surface. Each inquiry is a lane and each turn a station. A fork starts its own lane under the turn it left from, joined to it by a line, and draws only its new turns. Lanes follow their family's latest activity, newest first, and the open inquiry is marked **Open**.
+
+- Drag or scroll to move. Pinch, or hold ⌘ or Ctrl and scroll, to zoom.
+- **Overview** draws each turn as a dot in the pen of its lead figure: filled for computed, dashed for illustrations, dotted for concepts. **Cards** adds each turn's title and the letter of the choice that led on. **Detail** adds a thumbnail of the lead figure and every choice, with the turn or fork that followed it. A choice nobody followed ends in a short dotted stub.
+- Select a turn to open it beside the board, with its lead figure drawn as on the canvas. The way to it stays lit. **Previous turn** and **Next turn** follow the path.
+- **Open on canvas** opens the inquiry at that turn. **Rerun on canvas** and **Explore futures** also put you on the figure's givens or its futures.
+- On the newest turn of a ready inquiry, **Continue with this** asks for the next turn with that choice. On any other turn, **Fork with this** creates a fork after that turn and asks for its first turn with the choice. Both wait while the open inquiry has a turn in progress.
+- Use the arrow keys to move between turns, Enter to open one, Escape to close it, + and − to zoom and 0 to show everything.
+
+The board reads saved inquiries only. Leaving it and coming back keeps its position and the open turn. A file downloaded while the board is showing opens on the canvas.
+
 ## Generated files and private GitHub storage
 
 Expand a file in **Canvas** or **Thread** to inspect or download it. Milfoil stores the exact generated text with the answer. It can also recover complete fenced code blocks and consecutive Python definitions from earlier text answers. It never executes generated files. Review code and its dependencies before using it.
@@ -119,6 +132,8 @@ People and agents use the same endpoints. Read the current state, then POST `app
 | --- | --- |
 | `GET /api/v1/inquiry` | Read `thread`, `library`, `agent`, `layout`, visible plot `drawings`, their rerunnable `givens`, experiment `previews` and `revision`. |
 | `GET /api/v1/inquiry/events` | Read private operational events in sequence order. The inquiry state also exposes a per-turn `execution` summary. |
+| `GET /api/v1/inquiry/board` | Read every saved inquiry, newest first, with each turn's `answer` title, insight, question and choices, the reply that led to it, its kept rerun count and a `lead` thumbnail. The `open` inquiry's `phase` is live. |
+| `GET /api/v1/inquiry/board/turn` | Read the lead figure of a saved turn with `?thread=ID&turn=N`. A plot returns its `drawing` and `receipt`. Add `case` and `index` to draw another case or row. |
 | `GET /api/v1/inquiry/catalog` | Discover lens IDs with their `standing` on held-back measurements, solver IDs and their supported uses. |
 | `GET /api/v1/schema` | Inspect inquiry actions, replies, layout, sheet changes, views and manifests. |
 | `POST /api/v1/inquiry` | Apply an action and return the new state. |
@@ -145,9 +160,9 @@ For a fresh inquiry, replace the revision in this example with the current value
 ```
 
 - `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
-- `view` patches `layout`. Set `page` to `current` for Canvas, `path` for Thread or `journal` for Journal, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
+- `view` patches `layout`. Set `page` to `current` for Canvas, `path` for Thread, `journal` for Journal or `board` for Board, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
 - Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
-- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
+- Use `fork` to branch at the current focus or supply `layout.focus` in the same action. Add `thread` to fork another saved inquiry, and a `choice` from the forked turn or `text` to ask for the fork's first turn in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
 
 ### Attached agent
 

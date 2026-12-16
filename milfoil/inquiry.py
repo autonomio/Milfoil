@@ -704,7 +704,7 @@ class VisualFocus(Record):
 
 
 class Layout(Record):
-    page: Literal["current", "path", "journal"] = "current"
+    page: Literal["current", "path", "journal", "board"] = "current"
     focus: int | None = None
     left: bool = False
     right: bool = False
@@ -890,6 +890,17 @@ class Inquiry:
             yield dict(id=key, title=title, turns=size, origin=json.loads(origin) if origin else None,
                        first_step=first)
 
+    def saved(self, cached=()):
+        """Each saved inquiry's ID and last change, newest first, with its thread unless cached holds that change."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, updated FROM inquiries ORDER BY updated DESC").fetchall()
+            return [(key, updated, None if (key, updated) in cached else self.saved_book(key)) for key, updated in rows]
+
+    def saved_book(self, key):
+        with self.lock:
+            row = self.db.execute("SELECT body FROM inquiries WHERE id=?", (key,)).fetchone()
+            return json.loads(row[0]) if row else None
+
     def repository(self):
         with self.lock:
             if self.mirror:
@@ -1047,15 +1058,28 @@ class Inquiry:
                 if action == "open":
                     layout.update(event.layout)
             elif action == "fork":
+                # The board can fork any saved inquiry, not only the open one.
+                if event.thread and event.thread != book["id"]:
+                    row = self.db.execute("SELECT body FROM inquiries WHERE id=?", (event.thread,)).fetchone()
+                    if not row:
+                        raise ValueError("Unknown inquiry")
+                    book = self._restore(row)
+                    layout["inspect"] = {}
                 layout = Layout.model_validate(layout).check(book["turns"])
                 focus = layout["focus"]
                 turns = book["turns"] if focus is None else book["turns"][:focus + 1]
                 if not turns or turns[-1]["answer"] is None:
                     raise ValueError("Choose a completed turn to fork")
+                if event.choice is not None and not 0 <= event.choice < len(turns[-1]["answer"]["choices"]):
+                    raise ValueError("Choose an option from the turn you fork")
                 design = book["design"] if focus is None else turns[-1]["design"]
                 source = book | dict(turns=turns, design=design, phase="ready", error="")
                 layout.update(page="current", focus=None, left=False, right=False)
-                return self._copy(source, "fork", layout)
+                state = self._copy(source, "fork", layout)
+                if event.choice is None and not event.text.strip():
+                    return state
+                # Forking with a choice or a reply asks the agent for the fork's first turn at once.
+                return self.update(dict(revision=self.revision, action="turn", choice=event.choice, text=event.text))
             elif action == "finish" and book["phase"] == "ready":
                 book = book | dict(phase="finished")
             elif action == "resume" and book["phase"] == "finished":
