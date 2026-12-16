@@ -26,9 +26,13 @@ SPEC = {
 }
 
 
-def predict(tail, draws):
+def validate(tail, draws):
     if not 0 <= tail <= 1 or not 1 <= draws <= 1_000_000_000 or int(draws) != draws:
         raise ValueError(SPEC["domain"])
+
+
+def predict(tail, draws):
+    validate(tail, draws)
     return dict(exceedance=1 if tail == 1 else numerics.any_success(tail, draws))
 
 

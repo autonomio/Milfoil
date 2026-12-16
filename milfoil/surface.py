@@ -1,5 +1,6 @@
 """Streaming summaries of one hypothesis on a declared experiment design."""
 
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from copy import deepcopy
 from fractions import Fraction
@@ -101,6 +102,7 @@ class Surface:
         self._last = {}
         self._changes = {k: dict(rises=0, falls=0, ties=0, reversals=0) for k in displays}
         self._near = {}
+        self._ordered_levels = None
         self._levels = {key: Counter() for key in self._displays}
         self._pairs = tuple(islice(combinations(self._axes, 2), _MAX_PAIRS))
         self._watch = {index: axis for axis, index in self._offsets.items()}
@@ -170,7 +172,72 @@ class Surface:
             if self._axis is not None:
                 self._scan(point, hit)
 
+    def ordered(self, display, values, runs, controls_at, value_at):
+        """Summarize one verified monotone column. Run starts preserve first witnesses."""
+        n = len(values)
+        self._count = n
+        ascending = values[0] <= values[-1]
+        first, last = (0, runs[-1]) if ascending else (runs[-1], 0)
+
+        def point(i):
+            return dict(index=i, controls=controls_at(i))
+
+        self._ranges[display] = dict(min=dict(value=value_at(first), **point(first)),
+                                     max=dict(value=value_at(last), **point(last)))
+        self._reference = point(0)
+        axis, = self._axes
+        self._endpoints[axis] = controls_at(n - 1)[axis]
+        self._corners = {i: {display: value_at(i)} for i in (0, n - 1)}
+        changes = self._changes[display]
+        changes["rises" if ascending else "falls"] = len(runs) - 1
+        changes["ties"] = n - len(runs)
+        # Descending levels need only the retained prefix, even at zero retention.
+        self._levels[display] = None
+        if len(runs) <= 100_000:
+            levels = []
+            for j in range(min(self._retain, len(runs))):
+                i = len(runs) - 1 - j if ascending else j
+                hits = n - runs[i] if ascending else runs[i + 1] if i + 1 < len(runs) else n
+                levels.append(dict(threshold=value_at(runs[i]), hits=hits))
+            self._ordered_levels = dict(count=len(runs), levels=levels, omitted=len(runs) - len(levels))
+
+        if display not in self._bounds:
+            return None
+        lo, hi = self._bounds[display]
+        sign = 1 if ascending else -1
+        left, right = (lo, hi) if ascending else (-hi, -lo)
+        start = bisect_left(values, left, key=lambda x: sign * x)
+        stop = bisect_right(values, right, key=lambda x: sign * x)
+        self._hits = stop - start
+        if self._hits:
+            self._region_count = 1
+            self._shortest = self._hits
+            if self._retain:
+                self._regions.append(dict(start=point(start), end=point(stop - 1), size=self._hits))
+            for i, entering in ((start, True), (stop, False)):
+                if 0 < i < n:
+                    self._boundary_count += 1
+                    if self._boundary_count <= self._retain:
+                        self._boundaries.append({"from": point(i - 1), "to": point(i), "entering": entering})
+
+        for bound in (lo, hi):
+            if bound in (-inf, inf) or bound < -1 or bound > 2:
+                continue  # These columns are probabilities.
+            # Across a power of two, spacing may double. Check the original four-ULP rule.
+            radius = 8 * ulp(bound)
+            j = bisect_left(runs, sign * bound - radius, key=lambda i: sign * values[i])
+            while j < len(runs) and sign * values[runs[j]] <= sign * bound + radius:
+                i = runs[j]
+                v = value_at(i)
+                if (isinstance(v, float) and 0 < abs(v - bound) <= 4 * ulp(v)
+                        and (display not in self._near or i < self._near[display]["index"])):
+                    self._near[display] = dict(value=v, bound=bound, **point(i))
+                j += 1
+        return start, stop
+
     def _thresholds(self, levels):
+        if self._ordered_levels is not None:
+            return self._ordered_levels
         """Sweep every distinct predicted value as an inclusive lower bound."""
         if levels is None:
             return dict(reason="More than 100000 distinct outputs. Specify a cutoff grid.")
@@ -229,9 +296,13 @@ class Surface:
 
     def report(self):
         """Return an independent JSON snapshot. Null counts indicate no applicable scan."""
+        return deepcopy(self.summary())
+
+    def summary(self):
+        """Borrow the final data for immediate receipt serialization."""
         sensitivity, interactions = self._effects()
         n = len(self._axes)
-        return deepcopy(dict(
+        return dict(
             count=self._count, hits=self._hits if self._bounds else None, ranges=self._ranges,
             scan_basis="declared_order_within_row" if self._axis is not None else None,
             scan_axis=self._axis, boundary_count=self._boundary_count if self._axis is not None else None,
@@ -243,4 +314,4 @@ class Surface:
             effect_basis="first_to_last_at_first_point" if self._axes else None,
             reference=self._reference, sensitivity=sensitivity, interactions=interactions,
             omitted_pairs=n * (n - 1) // 2 - len(interactions) if self._regular else None,
-        ))
+        )

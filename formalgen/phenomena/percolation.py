@@ -26,10 +26,14 @@ SPEC = {
 }
 
 
-@finite_inputs(SPEC)
-def predict(p, length, paths):
+def validate(p, length, paths):
     if not 0 <= p <= 1 or any(int(v) != v or not 1 <= v <= 1_000_000 for v in (length, paths)):
         raise ValueError(SPEC["domain"])
+
+
+@finite_inputs(SPEC)
+def predict(p, length, paths):
+    validate(p, length, paths)
     single = p ** length
     return dict(connected=1 if single == 1 else numerics.any_success(single, paths))
 

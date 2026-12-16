@@ -35,6 +35,17 @@ class Crossing:
             self.previous = y
         self.seen += 1
 
+    def observe_ordered(self, values, start, stop):
+        """Consume the verified contiguous passing interval of a fully evaluated grid."""
+        if self.seen or len(values) != self.count or not 0 <= start <= stop <= self.count:
+            raise ValueError("Invalid threshold interval")
+        if start < stop:
+            if stop != self.count:
+                raise ValueError("Threshold reversed on the declared monotone grid")
+            self.first = (start, values[start])
+            self.previous = values[start - 1] if start else None
+        self.seen = self.count
+
     def refine(self, evaluate):
         if self.seen != self.count:
             raise ValueError("Incomplete observation grid")
