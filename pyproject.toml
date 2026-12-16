@@ -12,6 +12,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 dependencies = [
   "pydantic>=2.7,<3",
+  "jsonschema==4.26.0",
   "PyYAML>=6.0.2,<7",
   "aiohttp==3.14.5",
   "openai==3.13.0",
@@ -49,7 +50,7 @@ version = {attr = "milfoil.__version__"}
 
 [tool.setuptools.package-data]
 "milfoil.studies" = ["*.yaml"]
-milfoil = ["web/*.js", "web/*.css", "web/*.html", "web/*.woff2", "web/OFL.txt", "data/symbolic.json", "data/Eight-Characters-MIT.txt"]
+milfoil = ["web/*.js", "web/*.css", "web/*.html", "web/*.woff2", "web/OFL.txt", "data/symbolic.json", "data/resolvent-1.5.json", "data/RESOLVENT-LICENSE.txt", "data/Eight-Characters-MIT.txt"]
 "formalgen.phenomena" = ["npl.csv"]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/relationships/*.json", "data/training/*.json",
              "data/equations/*.json", "data/equations/*.txt",

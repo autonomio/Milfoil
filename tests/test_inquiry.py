@@ -110,13 +110,13 @@ class InquiryTests(unittest.TestCase):
         send(desk, "resume")
         send(desk, "turn", choice=0, text="Only on weekends")
         context = context_for(desk.book)
-        self.assertEqual(context["question"], saved["title"])
+        self.assertNotIn(saved["title"], json.dumps(context))
         self.assertEqual(context["selected"], "Inflow")
         self.assertEqual(context["input"], "Only on weekends")
         self.assertEqual(context["design"], design)
         self.assertEqual([template["model"] for template in context["templates"]], lenses)
-        self.assertEqual(context["context"], "Keep outflow fixed.")
-        self.assertEqual(context["history"][-1]["selected"], "Duration")
+        self.assertEqual(context["research_state"]["focus"]["synthesis"], "Keep outflow fixed.")
+        self.assertEqual(context["research_state"]["focus"]["selection"], "Duration")
 
     def test_unselected_lenses_and_solvers_never_reach_the_engine(self):
         for design in (DESIGN | dict(lenses=[]), DESIGN | dict(solvers=[])):
@@ -169,7 +169,7 @@ class InquiryTests(unittest.TestCase):
         send(desk, "respond", reply=legacy)
         self.assertNotIn("journal", desk.book["turns"][0]["answer"])
         send(desk, "turn", choice=0)
-        self.assertIsNone(context_for(desk.book)["prior_journal"])
+        self.assertNotIn("prior_journal", context_for(desk.book))
         for field in ("principle", "remark"):
             reply = answer()
             reply["answer"]["journal"][field] = " "
@@ -181,7 +181,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(state["sections"], [])
         self.assertEqual(state["thread"]["turns"][1]["answer"]["journal"], note)
         send(desk, "turn", choice=1)
-        self.assertEqual(context_for(desk.book)["prior_journal"], note)
+        self.assertNotIn(note["remark"], json.dumps(context_for(desk.book)))
 
     def test_only_generated_answers_require_four_distinct_actions(self):
         for choices in (ACTIONS[:3], [*ACTIONS, "Drain the tank"], [*ACTIONS[:3], " "],
@@ -297,6 +297,8 @@ class InquiryTests(unittest.TestCase):
 
         self.assertIn("inquiry", request(API + "/schema"))
         self.assertIn("balance", request(API + "/inquiry/catalog")["lenses"])
+        self.assertFalse(request(API + "/inquiry/research-state")["continue_research"])
+        request(API + "/inquiry/contribution", status=400)
         initial = request()
         self.assertFalse(initial["layout"]["left"] or initial["layout"]["right"])
         revision = initial["revision"]
@@ -313,6 +315,9 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "evidence", "setup"])
         self.assertEqual(ready["sections"][0]["element"], 0)
         self.assertEqual(request()["drawings"], ready["drawings"])
+        state = request(API + "/inquiry/research-state")
+        self.assertTrue(state["continue_research"])
+        self.assertEqual(state["research_state"]["claims"], request(API + "/inquiry/contribution")["claims"])
         self.assertEqual(request(API + "/inquiry/export"), ready["thread"])
         events = request(API + "/inquiry/events")["events"]
         self.assertEqual(events[0]["route"], "attached")

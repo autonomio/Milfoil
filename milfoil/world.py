@@ -1,0 +1,87 @@
+"""One Canary-compatible continuation per inquiry. Committed SQLite turns are the only ledger."""
+
+import json
+
+from .artifacts import files_for
+from .resolvent import record_for, validate
+
+WORLD_BYTES = 512 * 1024
+
+
+def size(value):
+    return len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode())
+
+
+def check_update(turn, thread, previous):
+    """Validate before committing an answer, including any explicit correction."""
+    removed = turn["answer"].get("supersedes", [])
+    if removed:
+        current = {c["id"] for c in research_state(thread, previous)["claims"]}
+        if len(set(removed)) != len(removed) or not set(removed) <= current:
+            raise ValueError("Only supersede distinct active claim IDs from this thread")
+    for check in turn["checks"]:
+        if check["response"]["ok"]:
+            record = record_for(check, turn.get("replayed"))
+            validate(record)
+            if record["claim"]["id"] in removed:
+                raise ValueError("A repeated check cannot supersede itself")
+
+
+def continuation(book):
+    turns = book["turns"]
+    if turns and turns[-1]["answer"] is None:
+        turns = turns[:-1]
+    return dict(continue_research=bool(turns), research_state=research_state(book["id"], turns))
+
+
+def research_state(thread, turns):
+    """Only completed turns from this branch. Keep each claim and its support together."""
+    state = dict(kind="milfoil.research-state", protocol="1.5",
+                 provenance=dict(thread=thread, revision=turns[-1]["id"] if turns else None),
+                 claims=[], sources=[], evidence=[], next_questions=[], focus=None, files=[],
+                 coverage=dict(omitted=False))
+    remaining = WORLD_BYTES - size(state)
+    if turns:
+        answer = turns[-1]["answer"]
+        focus = dict(synthesis=answer["context"], choices=answer["choices"],
+                     proposal=answer["proposal"], selection=turns[-1]["selected"])
+        questions = [answer["question"]] if answer["question"] else []
+        cost = size(focus) + size(questions) - size(None) - size([])
+        if cost <= remaining:
+            state.update(focus=focus, next_questions=questions)
+            remaining -= cost
+        else:
+            state["coverage"]["omitted"] = True
+
+    seen, paths = set(), set()
+    for index in reversed(range(len(turns))):
+        turn = turns[index]
+        for check in turn["checks"]:
+            if not check["response"]["ok"]:
+                continue
+            record = record_for(check, turn.get("replayed"))
+            key = record["claim"]["id"]
+            if key in seen:
+                continue
+            seen.add(key)
+            cost = sum(size(item) + 2 for item in record.values())
+            if cost <= remaining:
+                state["claims"].append(record["claim"])
+                state["evidence"].append(record["evidence"])
+                state["sources"].append(record["source"])
+                remaining -= cost
+            else:
+                state["coverage"]["omitted"] = True
+        seen.update(turn["answer"].get("supersedes", []))
+        for item in files_for(turn["answer"]):
+            if item["path"] in paths:
+                continue
+            paths.add(item["path"])
+            file = dict(turn=index + 1, **item)
+            cost = size(file) + 2
+            if cost <= remaining:
+                state["files"].append(file)
+                remaining -= cost
+            else:
+                state["coverage"]["omitted"] = True
+    return state
