@@ -202,7 +202,9 @@ In a later `request_json`, replace a numeric input with a reference to a success
 {"targets":{"bit_rate":{"max":{"$check":0,"path":["result","surfaces","baseline","ranges","capacity","min","value"]}}}}
 ```
 
-The path starts at `response.result`. Object keys are strings and list indices start at zero. Add `"decimal":true` beside `path` to supply a numeric value as a string to an exact solver. Bind the boundary predictions into a separate `evaluate` request instead of rerunning the sweep with claims. The saved check retains the template, resolved request and source receipt IDs. Opening a file verifies these links without executing the checks. Explicit replay executes each saved request independently.
+The path starts at `response.result`. Object keys are strings and list indices start at zero. Add `"decimal":true` beside `path` to supply a numeric value as a string to an exact solver. Scientific notation stays exact for interval and Z3 bindings. A saved interval endpoint such as `["profiles","mathematical_possibility",0,"evidence",0,"details","enclosure",0]` passes as an exact fraction with `decimal` enabled. Omit `decimal` to round that fraction once for a JSON number such as a test probability. For integer results explicitly scaled by a power of ten, add `"places":N` to divide by 10ᴺ (0–64). The template records the conversion.
+
+Bind the boundary predictions into a separate `evaluate` request instead of rerunning the sweep with claims. The saved check retains the template, resolved request and source receipt IDs. Opening a file verifies these links without executing the checks. Explicit replay executes each saved request independently.
 
 ### Before calculating outside Milfoil
 

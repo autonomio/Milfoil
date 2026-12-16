@@ -18,6 +18,17 @@ from .manifest import digest
 
 # A desk owns its events, even when several accounts share a server process.
 _destination = ContextVar("milfoil_destination", default=("local", {"route": "standalone"}))
+_open_lock = Lock()
+
+
+def _after_fork():
+    # The thread opening the parent's writer may no longer exist in the child.
+    global _open_lock
+    _open_lock = Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 @contextmanager
@@ -49,7 +60,10 @@ def _local_log(home, pid):
 
 
 def local_events(entry=None):
-    log = _local_log(Path.home(), os.getpid())
+    # lru_cache may call its factory concurrently on a cold miss. Only one
+    # connection may initialize the schema and switch the database to WAL.
+    with _open_lock:
+        log = _local_log(Path.home(), os.getpid())
     if entry is None:
         return log.read()
     log.write(entry)

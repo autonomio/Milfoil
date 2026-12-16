@@ -41,6 +41,27 @@ class ExperimentDesignTests(unittest.TestCase):
         self.assertEqual(result["tests"]["1:y"]["threshold"], 1.5)
         self.assertEqual(result["holdout"]["history"][0]["outcome"], "at_or_above")
 
+    def test_multiple_thresholds_keep_small_tails_and_reject_invalid_menus(self):
+        def detector(cuts, **options):
+            probe = dict(sigma=1, cost=1, thresholds=cuts)
+            return Design(PRIOR, {"x": probe}, {"x": "m"}, **options)
+
+        design = detector([-10, -9, 0, 1e-18, 9, 10], holdout=[dict(test="0:x", value=9)])
+        design.add(0, {}, {"slow": {"x": 0}, "fast": {"x": 1}})
+        result = design.report()
+        law = result["tests"]["0:x"]["likelihoods"]["slow"]
+        self.assertGreater(law["bin_1"], 0)
+        self.assertEqual(law["bin_1"], law["bin_5"])
+        self.assertGreater(law["bin_3"], 0)
+        self.assertEqual(result["holdout"]["history"][0]["outcome"], "bin_5")
+        for cuts in ([], [1], [1, 1], [2, 1], [0, math.nan], [False, 1], [0, math.inf]):
+            with self.assertRaises(ValueError):
+                detector(cuts)
+        with self.assertRaises(ValueError):
+            Design(PRIOR, {"x": dict(sigma=1, cost=1, threshold=0, thresholds=[0, 1])}, {"x": "m"})
+        with self.assertRaises(ValueError):
+            detector([0, 1], point_count=MAX_DESIGN_CELLS // 4 + 1)
+
     def test_equal_oscillator_amplitudes_only_phase_separates(self):
         probes = {"amplitude_m": dict(sigma=.1, cost=1), "lag_rad": dict(sigma=.2, cost=2)}
         design = Design({"soft": .5, "stiff": .5}, probes, oscillation.SPEC["outputs"])

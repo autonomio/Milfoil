@@ -94,7 +94,9 @@ def evidence():
         left = row["cycles_left"] / row["life_second"]
         metals.setdefault(row["metal"], []).append(
             [100 * abs(predict(*counts, sequence=s)["remaining"] / counts[3] - left) for s in (.4, 0)])
-    return [versus(metals, rivals=["the plain Palmgren–Miner sum"], unit="metals", error="% of life off",
+    linear = "the plain Palmgren–Miner sum"
+    return [versus(metals, rivals=[linear], unit="metals", error="% of life off",
+                   variants={"lens": dict(sequence=.4), linear: dict(sequence=0)},
                    source=data["source"], locator=data["locator"], gives="remaining", times=(.01, "life_b"),
                    scope="Life left at a second load after part of the life was spent at a first one, with sequence 0.4.")]
 

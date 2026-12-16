@@ -314,7 +314,9 @@ tighter range than every simpler guess. A level one was no better than the best 
 one that is behind was worse. Among lenses that fit, prefer the better grade. standing in
 models says what was compared. If a finding rests on a lens that is not great, say so in the
 journal and name the simpler guess that did as well or better.
-give_or_take in a check holds the range that goes with a forecast. On measurements the lens
+Read each retained row's forecast_ranges[case][display] for its low, high and on.
+An absent entry means there is no applicable range. Never rerun a point to check.
+give_or_take summarizes the ranges at the extremes and the last setting. On measurements the lens
 had not seen, a range this wide held nine in ten. State such a forecast with its range, never
 as a bare number. The range takes the inputs as exact and the case as one like those in
 judged_on. Say so where either is in doubt. If the answer rests on a forecast without a range,
@@ -364,7 +366,10 @@ Before giving findings, submit up to 12 checks total, answer null. Batch indepen
 Use partial=true only when a later batch depends on these results, false otherwise.
 Send only new checks. To reuse a number in request_json use
 {"$check":0,"path":["result","rows",0,"predictions","baseline","volume"]} from a saved
-zero-based check, starting at response.result. Add "decimal":true for a solver string.
+zero-based check, starting at response.result. Add "decimal":true for a solver string,
+including scientific notation and fractions. Bind an interval endpoint directly at
+["profiles","mathematical_possibility",0,"evidence",0,"details","enclosure",0].
+Omit decimal for numeric destinations. Use "places":20 only for an integer scaled by 10^20.
 For independent claims about prior results send an evaluate check. Point predictions
 (phenomenon with explicit inputs) and investigate rankings are supplemental checks.
 At least one experiment is required. Put limits on the final batch only. For each,
@@ -402,7 +407,10 @@ relevant. Evaluate sensitivity, interactions and failure boundaries, including e
 Use design only with defensible priors, noise scales and costs. State their basis and
 test sensitivity. Set prior by hypothesis, cost_unit, probes by display with sigma and
 cost for Gaussian noise, or {"law":"bernoulli","cost":1} only on a display predicting
-the probability of a binary outcome. A Gaussian probe scores a binary observation below
+the probability of a binary outcome. For multiple boundaries on ONE Gaussian reading,
+use one probe {"sigma":0.1,"cost":1,"thresholds":[0.3,0.65]} in one sweep. Outcomes
+are bin_0, bin_1, bin_2 in ascending order with ties in the higher bin.
+A single Gaussian threshold scores a binary observation below
 or at/above the reported threshold at that setting. When the instrument has a fixed
 threshold, include it in the probe, e.g. {"sigma":0.07,"cost":1,"threshold":0.5}.
 Otherwise the threshold defaults to the midpoint of the extreme active predictions
