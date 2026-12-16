@@ -4,9 +4,7 @@ from array import array
 import ctypes
 from math import inf, nextafter
 from pathlib import Path
-import platform
 import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,6 +14,7 @@ from kernelplan import build, kernel
 from kernelplan.packed import Series
 from milfoil import compile_experiment, replay, run_experiment
 from milfoil.manifest import canonical
+from milfoil.surface import Surface
 from test_kernels import SHUTTLE
 
 
@@ -25,8 +24,7 @@ class PackedTests(unittest.TestCase):
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
-        cls.directory = Path(temp.name)
-        output = cls.directory / "kernels.so"
+        output = Path(temp.name) / "kernels.so"
         build(kernels.KERNELS, temp.name, output)
         cls.series = Series(ctypes.CDLL(str(output)))
 
@@ -40,7 +38,7 @@ class PackedTests(unittest.TestCase):
             self.assertEqual(replay(actual), actual)
         return actual["result"]
 
-    def test_graph_composition_and_packed_tails(self):
+    def test_graph_composition_and_batch_offsets(self):
         @kernel
         def combined(p, length, paths):
             return kernels.any_success(p**length, paths)
@@ -49,7 +47,7 @@ class PackedTests(unittest.TestCase):
         cases = [(1, 300), (20, 200, 300, 1.5), (200, 20, 300, 1.5), (.25, 4), (.25, 3, 4)]
         for k, args in zip(kernels.KERNELS, cases, strict=True):
             for axis in range(k.arity):
-                for n in (1, self.series.width, 3 * self.series.width + 1):
+                for n in (1, 2, 17):
                     output = array("d", [-1]) * (n + 2)
                     self.series.fill(output, 1, n, k, axis, args, 1, 3, 101)
                     expected = [-1]
@@ -59,45 +57,56 @@ class PackedTests(unittest.TestCase):
                         expected.append(k(*values))
                     self.assertEqual(output.tolist(), expected + [-1])
 
-    def test_feature_dispatch_from_baseline_build(self):
-        # Exercise the baseline even when the host normally selects AVX.
-        symbol = kernels.wide_window.symbol
-        source = self.directory / "check.rs"
-        source.write_text(f"""
-include!("kernels.rs");
-fn main() {{
-    let mut out = [0.0; 8];
-    let expected: [f64; 8] = std::array::from_fn(|i| {symbol}(i as f64, 10.0, 20.0, 1.5));
-    #[cfg(any(target_arch="x86_64", target_arch="aarch64"))]
-    unsafe {{
-        base::{symbol}(&mut out, 0., 1., 1., 0, 0., 10., 20., 1.5);
-        assert_eq!(out, expected);
-    }}
-    #[cfg(target_arch="x86_64")]
-    if is_x86_feature_detected!("avx") {{
-        assert_eq!(kernel_width(), 4);
-        out.fill(-1.0);
-        unsafe {{ avx::{symbol}(&mut out, 0., 1., 1., 0, 0., 10., 20., 1.5); }}
-        assert_eq!(out, expected);
-    }} else {{
-        assert_eq!(kernel_width(), 2);
-    }}
-    println!("Native dispatch width {{}}", kernel_width());
-}}
-""")
-        binary = self.directory / "check"
-        flags = ["-C", "target-feature=-avx,-avx2"] if platform.machine() == "x86_64" else []
-        subprocess.run(["rustc", *flags, "-O", source, "-o", binary], check=True)
-        subprocess.run([binary], check=True)
+    def test_preserve_exact_ticks_and_invariant_results(self):
+        data = array("d", [0.0]) * 19
+        args = (1, 128)
+        for start, step in ((2**53 - 54, 3), (2**53, -3), (-27, 3)):
+            self.series.fill(data, 0, len(data), kernels.memoryless, 0, args, start, step, 2**50)
+            self.assertEqual(list(data), [kernels.memoryless((start + i * step) / 2**50, 128)
+                                          for i in range(len(data))])
+        self.series.fill(data, 0, len(data), kernels.memoryless, 2, args, 0, 1, 1)
+        self.assertEqual(list(data), [kernels.memoryless(*args)] * len(data))
+
+    def test_constant_span_evaluates_once_without_scanning(self):
+        doc = SHUTTLE | dict(fixed=SHUTTLE["fixed"] | dict(shape=1),
+                             controls=dict(age=dict(start=0, step=1, count=1000000)),
+                             sweep=dict(budget=1000010, retain=1))
+        with patch.object(numerics, "series", self.series), patch.object(
+                self.series, "fill", wraps=self.series.fill) as fill, patch.object(
+                self.series, "ordered_levels", side_effect=AssertionError):
+            receipt = run_experiment(doc)
+        fill.assert_called_once()
+        self.assertEqual(len(fill.call_args.args[0]), 1)
+        self.assertEqual(receipt["plan"]["engine"]["kernels"]["batch_points"], 1)
+        self.assertEqual(receipt["result"]["covered_points"], 1000000)
+        self.assertEqual(receipt["result"]["crossing"]["status"], "unreached")
+
+    def test_retained_witnesses_on_plateaus(self):
+        values = array("d", [0.0] * 30 + [.5] * 100 + [nextafter(.5, 1)] * 3 + [1.0] * 40)
+        for column in (values, values[::-1]):
+            count = self.series.ordered_levels(column)
+            self.assertEqual(count, 4)
+            for retain in (0, 1, 8):
+                def surface():
+                    return Surface(["y"], {"y": {"min": .5, "max": 1}}, {"x": len(column)},
+                                   regular=True, retain=retain)
+
+                reference, actual = surface(), surface()
+                for i, v in enumerate(column):
+                    reference.add(i, {"x": i}, {"y": v}, 1)
+                actual.ordered("y", column, count, lambda i: {"x": i}, column.__getitem__)
+                self.assertEqual(canonical(actual.report()), canonical(reference.report()))
 
     def test_span_validation_and_reversals(self):
         data = array("d", [0, 0, 1, 1, 2])
         for offset, count, denominator in ((-1, 3, 1), (2, 4, 1), (0, 0, 1), (0, 5, 0), (0, 5, 2**54)):
             with self.assertRaises(ValueError):
                 self.series.fill(data, offset, count, kernels.memoryless, 0, [0, 1], 0, 1, denominator)
-        self.assertEqual(list(self.series.runs(data)), [0, 2, 4])
+        self.assertEqual(self.series.ordered_levels(data), 3)
         data.append(1)
-        self.assertFalse(self.series.runs(data))
+        self.assertFalse(self.series.ordered_levels(data))
+        for invalid in (inf, -inf, float("nan")):
+            self.assertFalse(self.series.ordered_levels(array("d", [0.0, invalid])))
 
     def test_full_surfaces_and_projections(self):
         for shape in (.5, 1, 1.5, 10):
@@ -167,8 +176,7 @@ fn main() {{
             self.assertEqual(result["crossing"]["estimate"], 394.2337)
             self.assertEqual(result["model_calls"], 60001 + scalar.call_count)
             self.assertEqual(plan["engine"]["kernels"]["batches"], 2)
-            if self.series.width > 1:
-                self.assertGreaterEqual(plan["engine"]["kernels"]["vector_points"], 59995)
+            self.assertEqual(plan["engine"]["kernels"]["batch_points"], 60001)
 
     def test_fallback_keeps_domain_checks(self):
         with patch.object(numerics, "series", self.series):

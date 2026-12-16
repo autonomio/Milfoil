@@ -150,4 +150,5 @@ def build(kernels, directory, output):
     source.write_text("\n".join(
         f'#[no_mangle]\npub extern "C" fn {k.symbol}{k._body()}' for k in kernels
     ) + "\n" + packed_source(kernels))
-    subprocess.run(["rustc", "--crate-type=cdylib", "-C", "opt-level=3", "-o", output, source], check=True)
+    subprocess.run(["rustc", "--crate-type=cdylib", "-C", "opt-level=3",
+                    "-C", "no-vectorize-loops", "-C", "no-vectorize-slp", "-o", output, source], check=True)

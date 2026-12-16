@@ -129,9 +129,10 @@ def check_record(check):
         if "kernels" in plan["engine"]:
             kernel = plan["engine"]["kernels"]
             record["kernel_backend"] = kernel["backend"]
-            if "width" in kernel:
-                record.update(kernel_width=kernel["width"], kernel_batches=kernel["batches"],
-                              vector_points=kernel["vector_points"])
+            if "batches" in kernel:
+                record["kernel_batches"] = kernel["batches"]
+            if "batch_points" in kernel:
+                record["batch_points"] = kernel["batch_points"]
         if "crossing" in values:
             record["analyses"]["crossing"] = values["crossing"]["status"]
             record["crossing_probes"] = values["crossing"]["probes"]

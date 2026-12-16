@@ -1,94 +1,81 @@
-"""Generate one pass per graph over an exact rational axis with broadcast parameters."""
+"""Specialize each scalar graph for a single varying input on an exact rational axis."""
 
 from array import array
 import ctypes as c
 from functools import lru_cache
-from pathlib import Path
 
 
 def _specialize(kernel, axis):
-    """Propagate variation through the DAG. Broadcast only at the fixed/varying boundary."""
+    """Emit the fixed subgraph once and only its varying dependents inside the loop."""
     varying = {axis}
-    broadcast = set()
     fixed = [f"let r{i} = x{i};" for i in range(kernel.arity) if i != axis]
     hot = []
-    for i, name, args, statement in kernel.instructions():
+    for i, _, args, statement in kernel.instructions():
         if varying.isdisjoint(args):
             fixed.append(statement)
         else:
             varying.add(i)
-            broadcast.update(set(args) - varying)
-            op = "$" + name if name in {"add", "sub", "mul", "div", "neg"} else name
-            operands = ", ".join(f"r{j}" for j in args)
-            hot.append(f"let r{i} = {op}({operands});")
+            hot.append(statement)
     if kernel.output not in varying:
-        return f"{axis} => {{ {' '.join(fixed)} out.fill(r{kernel.output}); return out.len(); }}"
-    fixed.extend(f"let r{i} = $splat(r{i});" for i in sorted(broadcast))
+        return f"{axis} => {{ {' '.join(fixed)} out.fill(r{kernel.output}); }}"
     return f"""
         {axis} => {{
             {' '.join(fixed)}
-            let offsets: $raw = transmute(std::array::from_fn::<f64, WIDTH, _>(|j| j as f64 * step));
-            let denominator = $splat(den);
-            for dst in out.chunks_exact_mut(WIDTH) {{
-                let base = $splat(start + (i as f64) * step);
-                let r{axis} = $div($add(base, offsets), denominator);
+            let mut numerator = start;
+            for dst in out {{
+                let r{axis} = numerator / den;
                 {' '.join(hot)}
-                dst.copy_from_slice(&transmute::<$raw, [f64; WIDTH]>(r{kernel.output}));
-                i += WIDTH;
+                *dst = r{kernel.output};
+                numerator += step;
             }}
         }}"""
 
 
 def source(kernels):
-    loops, exports = [], []
+    # Only the number of levels is needed across the full column. The caller
+    # can locate the retained witnesses by binary search on the values.
+    exports = ["""
+    #[no_mangle]
+    pub unsafe extern "C" fn ordered_levels(src: *const f64, len: usize) -> usize {
+        let values = std::slice::from_raw_parts(src, len);
+        let mut previous = values[0];
+        let ascending = previous <= values[len - 1];
+        let mut levels = 1;
+        for &v in values {
+            if !v.is_finite() || (if ascending { v < previous } else { v > previous }) {
+                return 0;
+            }
+            levels += (v != previous) as usize;
+            previous = v;
+        }
+        levels
+    }
+    """]
     for k in kernels:
-        ident = k.symbol
         params = ", ".join(f"x{i}: f64" for i in range(k.arity))
         args = ", ".join(f"x{i}" for i in range(k.arity))
-        formals = f"start: f64, step: f64, den: f64, axis: usize, {params}"
-        actuals = f"out, start, step, den, axis, {args}"
-        scalar = ", ".join(f"if axis == {i} {{ tick }} else {{ x{i} }}" for i in range(k.arity))
         arms = [_specialize(k, i) for i in range(k.arity)]
-        loops.append(f"""
-        #[target_feature(enable = $feature)]
-        pub unsafe fn {ident}(out: &mut [f64], {formals}) -> usize {{
-            let mut i = 0;
-            match axis {{
-                {' '.join(arms)}
-                _ => {{ out.fill(super::{ident}({args})); return out.len(); }}
-            }}
-            i
-        }}""")
         exports.append(f"""
         #[no_mangle]
-        pub unsafe extern "C" fn {ident}_series(dst: *mut f64, n: usize, {formals}) {{
+        pub unsafe extern "C" fn {k.symbol}_series(dst: *mut f64, n: usize,
+                start: f64, step: f64, den: f64, axis: usize, {params}) {{
             let out = std::slice::from_raw_parts_mut(dst, n);
-            let first = match kernel_width() {{
-                #[cfg(target_arch = "x86_64")]
-                4 => avx::{ident}({actuals}),
-                #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-                2 => base::{ident}({actuals}),
-                _ => 0,
-            }};
-            for i in first..n {{
-                let tick = (start + (i as f64) * step) / den;
-                out[i] = {ident}({scalar});
+            match axis {{
+                {' '.join(arms)}
+                _ => out.fill({k.symbol}({args})),
             }}
         }}""")
-    template = Path(__file__).with_name("vector.rs").read_text()
-    return template.replace("// GENERATED LOOPS", "\n".join(loops)) + "\n".join(exports)
+    return "\n".join(exports)
 
 
 class Series:
-    """Reuse the library's packed entry points. All pointers refer to owned Python buffers."""
+    """Reuse the library's batched entry points. All pointers refer to owned Python buffers."""
 
     def __init__(self, library):
         self.library = library
-        library.kernel_width.restype = c.c_size_t
-        self.width = library.kernel_width()
-        self._runs = library.ordered_runs
-        self._runs.argtypes = [c.POINTER(c.c_double), c.c_size_t, c.POINTER(c.c_uint32)]
-        self._runs.restype = c.c_size_t
+        self._levels = library.ordered_levels
+        self._levels.argtypes = [c.POINTER(c.c_double), c.c_size_t]
+        self._levels.restype = c.c_size_t
 
     @lru_cache(maxsize=64)
     def _bind(self, kernel):
@@ -112,10 +99,9 @@ class Series:
         dst = (c.c_double * count).from_buffer(output, offset * output.itemsize)
         self._bind(kernel)(dst, count, start, step, denominator, axis, *args)
 
-    def runs(self, values):
-        if not isinstance(values, array) or values.typecode != "d" or not 0 < len(values) < 2**32:
+    def ordered_levels(self, values):
+        """Count distinct values in order. Return zero on reversal or nonfinite input."""
+        if not isinstance(values, array) or values.typecode != "d" or not values:
             raise ValueError("Expected a nonempty binary64 array")
         n = len(values)
-        indices = (c.c_uint32 * n)()
-        count = self._runs((c.c_double * n).from_buffer(values), n, indices)
-        return memoryview(indices).cast("B").cast("I")[:count]
+        return self._levels((c.c_double * n).from_buffer(values), n)
