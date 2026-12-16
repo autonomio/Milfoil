@@ -1,8 +1,9 @@
 """Extremes and rare events."""
 
-from math import expm1, log, log1p
+from math import expm1, log
 from statistics import mean
 
+from .. import numerics
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
 
@@ -53,7 +54,7 @@ def predict(tail, draws, independent=1, excess_scale=0, tail_shape=0):
     if excess_scale and level < tail:
         beyond = log(tail / level)
         worst = excess_scale * (expm1(tail_shape * beyond) / tail_shape if tail_shape else beyond)
-    return dict(exceedance=1 if tail == 1 else -expm1(draws * log1p(-tail)), worst_excess=worst)
+    return dict(exceedance=1 if tail == 1 else numerics.any_success(tail, draws), worst_excess=worst)
 
 
 def sample(r):

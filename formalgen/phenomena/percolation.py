@@ -1,8 +1,9 @@
 """Connectivity and percolation."""
 
-from math import exp, expm1, log, log1p
+from math import exp, log
 from statistics import mean
 
+from .. import numerics
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
 
@@ -59,7 +60,7 @@ def predict(p, length, paths, links=0):
             or not 0 <= links <= 1_000_000):
         raise ValueError(SPEC["domain"])
     single = p ** length
-    return dict(connected=1 if single == 1 else -expm1(paths * log1p(-single)), largest=_largest(p * links))
+    return dict(connected=1 if single == 1 else numerics.any_success(single, paths), largest=_largest(p * links))
 
 
 def sample(r):

@@ -42,12 +42,34 @@ Edit the child before running it to test a change. Source files can be JSON or s
 | `steps` | Optional ordered downstream models. A link connects an earlier output to an input of the same unit. Other downstream inputs and outputs use `step.field` names. |
 | `sweep` | `mode` defaults to `exact`, `budget` to 10,000 representative evaluations, `seed` to 0 and `retain` to 64 records per collection. Use zero retention for aggregates alone. |
 | `targets` | Inclusive minima or maxima on displays, combined by conjunction |
+| `crossing` | Optional decimal places for a continuous probability crossing on a known monotone axis |
 | `cutoffs` | Ascending grids of thresholds per display. Counts use the inclusive comparison display ≥ threshold. |
 | `patterns` | Named ordinal queries on a display within each ordered row |
 | `design` | Optional prior, probes, cost unit, measurements, held-out tests, policy or preference snapshot |
 | `claims` | Optional independent [solver bindings](plans.md) for the stated question |
 
 Each free input has exactly one source. The compiler rejects missing inputs, overlapping roles, unknown fields and links that would require implicit unit conversion. An input that a lens gained later may stay unstated. The plan then records its neutral value under `neutral`, and the result equals that of the earlier equation. The [controller example](../examples/experiments/controller.yaml) connects a command to a thermal store and looks for a rise followed by a plateau. Each setting starts fresh. Time evolution needs explicit state inputs or a model that implements it.
+
+## Refine a first crossing
+
+This manifest asks when the probability of departure in the next minute first reaches 30% during a wait of up to ten minutes.
+
+```json
+{
+  "version": "milfoil/experiment/v1", "model": "renewal",
+  "question": "When does the next-minute probability first reach 30%?",
+  "fixed": {"horizon": 60, "scale": 300, "shape": 1.5},
+  "controls": {"age": {"start": 0, "step": 30, "count": 21}},
+  "displays": ["event"], "targets": {"event": {"min": 0.30}},
+  "crossing": {"places": 1}
+}
+```
+
+The first passing grid point is 420 seconds. Between 390 and 420 seconds the model is increasing. Binary search tests the boundaries between possible rounded answers. Eight additional predictions place the crossing between 394.15 and 394.25 seconds, giving **394.2 seconds** to the nearest tenth. An exact tie goes to the lower tick. The rounded estimate can itself fall below the target.
+
+Use one increasing regular grid aligned to the requested decimal places (0–15), one case, no projections or linked steps, and one probability target strictly between zero and one. Supported controls are renewal age or horizon, extremes tail probability and percolation bond probability. Use a minimum except for renewal age with shape below one, where the target is a maximum. An already satisfied target returns `met_at_start`. A target outside the scanned range returns `unreached`. Both require zero extra probes.
+
+The budget and host limit reserve the worst-case probe count before execution. The grid retains its original coverage and statistics. The receipt includes the actual probes in `model_calls`, the bracket as control and prediction pairs, and the backend in `plan.engine.kernels`. Refinement is a numerical estimate subject to floating-point rounding. Replay checks the same backend and, for Rust, the binary digest.
 
 ## Read the surface
 

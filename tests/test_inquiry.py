@@ -91,6 +91,7 @@ def assert_session_stopped(test, home):
 def answer(*elements, choices=("Inflow", "Duration"), discussion=True):
     return dict(checks=[], no_run=DISCUSSION if discussion else None, answer=dict(
         title="Tank capacity", insight="Check the upper inflow.", elements=list(elements),
+        **({} if discussion else {"derivations": []}),
         proposal=DESIGN, question="What should we vary?", choices=list(choices),
         context="Keep outflow fixed.", journal=dict(
             principle="Conservation of volume", remark="With constant flows, V(t) = V₀ + (inflow − outflow)t.")))

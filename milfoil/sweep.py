@@ -284,6 +284,11 @@ class Sweep:
             "budget": self._budget, "mode": self._mode, "seed": self._seed,
         }
 
+    def lattice(self, name):
+        """Return the exact origin, optional spacing and count of a declared axis."""
+        axis = self._axes[name]
+        return axis.start, axis.step, axis.count
+
     def witness(self, controls: dict) -> dict[str, int]:
         """Recover zero-based ticks from a representative, including after JSON round-trip."""
         if _names(controls, "controls") != self.control_names:

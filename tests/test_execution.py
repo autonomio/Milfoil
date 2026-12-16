@@ -8,16 +8,24 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from milfoil.inquiry import Inquiry, parse_reply
+from milfoil.inquiry import Inquiry, Reply, _Completion, context_for, parse_reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import experiments, inquiry_view, verify, verify_main
 
-from test_inquiry import ACTIONS, DESIGN, answer, checks, send
+from test_inquiry import ACTIONS, DESIGN, answer, checks, send, wait_for_answer
 from test_research_turn import batch, prepare
 
 
 WORK = dict(kind="comparison", checks=[0], method="Compare private rows", result="Private difference")
+
+
+PLAN = dict(kind=WORK["kind"], checks=WORK["checks"], method=WORK["method"],
+            alternative="Native ranking", evidence="Missing fixed cutoff", reason="Respect the detector")
+
+
+def justify(*entries):
+    return dict(checks=[], answer=None, justify=list(entries))
 
 
 class ExecutionTests(unittest.TestCase):
@@ -32,13 +40,15 @@ class ExecutionTests(unittest.TestCase):
         send(self.desk, "respond", reply=checks())
         reply = answer(discussion=False)
         reply["answer"]["derivations"] = [WORK]
+        send(self.desk, "respond", reply=justify(PLAN))
         view = inquiry_view(send(self.desk, "respond", reply=reply))
         events = self.desk.events.read()
         self.assertEqual(len({e["attempt"] for e in events}), 1)
         self.assertEqual([e["status"] for e in events], [
             "turn", "prepared", "checking", "executed", "replaying", "replayed",
-            "checks_saved", "validating", "ready"])
-        for secret in ("Private question", DESIGN["rubric"], WORK["method"], WORK["result"], "Test the limit"):
+            "checks_saved", "justified", "validating", "ready"])
+        for secret in ("Private question", DESIGN["rubric"], WORK["method"], WORK["result"], PLAN["evidence"],
+                       PLAN["reason"], PLAN["alternative"], "Test the limit"):
             self.assertNotIn(secret, canonical(events))
         record, = view["execution"]
         checked, = record["checks"]
@@ -57,6 +67,10 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(events[-1]["derivations"][0]["declaration_id"], digest(WORK))
         work, = record["derivations"]
         self.assertEqual(work["source"], "agent_reported")
+        self.assertEqual(work["reason"], PLAN["reason"])
+        self.assertEqual(work["justification_id"], events[-3]["justification_id"])
+        self.assertEqual(events[-3]["justification_id"], digest(PLAN))
+        self.assertEqual(events[-3]["receipt_ids"], work["receipt_ids"])
         self.assertEqual(work["receipt_ids"], [check["receipt_id"]])
         self.assertEqual(record["replay_scope"], "checks_only")
         doc = pack(self.desk.book, self.desk.layout)
@@ -92,6 +106,9 @@ class ExecutionTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 send(self.desk, "respond", reply=reply)
         reply["answer"]["derivations"] = [WORK]
+        with self.assertRaisesRegex(ValueError, "Justify"):
+            send(self.desk, "respond", reply=reply)
+        send(self.desk, "respond", reply=justify(PLAN))
         send(self.desk, "respond", reply=reply)
         forged = deepcopy(self.desk.book)
         turn, = forged["turns"]
@@ -100,6 +117,60 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "indices"):
             unpack(forged)
 
+    def test_prior_step_is_separate_and_bound_to_the_actual_method(self):
+        for invalid in [justify(PLAN), checks() | dict(justify=[PLAN]), justify(PLAN | dict(checks=[]))]:
+            with self.assertRaises(ValueError):
+                send(self.desk, "respond", reply=invalid)
+        send(self.desk, "respond", reply=checks())
+        reply = answer(discussion=False)
+        reply["answer"].pop("derivations")
+        with self.assertRaisesRegex(ValueError, "derivations"):
+            send(self.desk, "respond", reply=reply)
+        for key in ("method", "alternative", "evidence", "reason"):
+            with self.assertRaises(ValueError):
+                send(self.desk, "respond", reply=justify(PLAN, PLAN | {key: " "}))
+        self.assertIn("justify", _Completion.model_json_schema()["required"])
+        self.assertEqual(context_for(self.desk.book)["justifications"], [])
+        send(self.desk, "respond", reply=justify(PLAN))
+        with self.assertRaisesRegex(ValueError, "already"):
+            send(self.desk, "respond", reply=justify(PLAN))
+        for work in ([], [WORK | dict(method="changed")], [WORK | dict(kind="external")], [WORK, WORK]):
+            reply["answer"]["derivations"] = work
+            with self.assertRaisesRegex(ValueError, "Justify"):
+                send(self.desk, "respond", reply=reply)
+        desk = Inquiry(self.home / "desk.sqlite")
+        self.addCleanup(desk.db.close)
+        self.assertEqual(context_for(desk.book)["justifications"], [PLAN])
+        reply["answer"]["derivations"] = [WORK]
+        send(desk, "respond", reply=reply)
+        doc = deepcopy(desk.book)
+        turn, = doc["turns"]
+        turn["justifications"][0]["method"] = "changed"
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "Justify"):
+            unpack(doc)
+        del turn["justifications"]  # An older file has no evidence of a prior step.
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        info = verify(doc, evidence=True)["execution"][0]["derivations"][0]
+        self.assertNotIn("justification_id", info)
+
+    def test_automatic_preprocessing_and_postprocessing(self):
+        first = PLAN | dict(kind="external", checks=[], method="Prepare input")
+        reply = answer(discussion=False)
+        reply["answer"]["derivations"] = [WORK | dict(kind="external", checks=[], method=first["method"]), WORK]
+        steps = iter([justify(first), checks(), justify(PLAN), reply])
+        contexts = []
+        def respond(context):
+            contexts.append(context["justifications"])
+            return Reply.model_validate(next(steps))
+        desk = Inquiry(responder=respond)
+        self.addCleanup(desk.db.close)
+        send(desk, "turn", text="Apply both", design=DESIGN)
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        self.assertEqual(contexts, [[], [first], [first], [first, PLAN]])
+        self.assertEqual(len(verify(pack(book, desk.layout), evidence=True)["execution"][0]["derivations"]), 2)
+
     def test_legacy_and_explicit_empty_disclosure_and_no_run(self):
         with self.assertRaisesRegex(ValueError, "derivations"):
             parse_reply(answer(choices=ACTIONS), {})
@@ -107,6 +178,7 @@ class ExecutionTests(unittest.TestCase):
         reply["answer"]["derivations"] = [WORK | dict(kind="external", checks=[])]
         with self.assertRaisesRegex(ValueError, "computational turn"):
             send(self.desk, "respond", reply=reply)
+        send(self.desk, "respond", reply=justify(PLAN | dict(kind="external", checks=[])))
         send(self.desk, "respond", reply=answer())
         send(self.desk, "turn", text="Discuss")
         reply["answer"]["derivations"] = []

@@ -170,6 +170,7 @@ class Calculation(Record):
 
 
 class Reply(Record):
+    justify: list[execution.Justification] = []
     prepare: Formulation | None = None
     limits: list[Limit] = []
     no_run: NoRun | None = None
@@ -197,6 +198,7 @@ class _Read(Reply):
 
 class _Completion(_Read):
     # Native providers require every property, including nullable fields.
+    justify: list[execution.Justification]
     prepare: Formulation | None
     limits: list[Limit]
     no_run: NoRun | None
@@ -228,7 +230,7 @@ Make the difference between actions clear in a few words (64 characters maximum)
 Use plain text without prefixes. The interface supplies A–D, free text and Finish.
 Avoid generic actions like "Continue". When the question is settled, give the conclusion
 and make the four actions optional follow-ups. Never withhold an answer to prolong a turn.
-Perform one step per reply. Use [] for unused fetch, checks and limits, null for unused
+Perform one step per reply. Use [] for unused fetch, checks, limits and justify, null for unused
 prepare, no_run and answer. A research result requires a compiled experiment on this turn.
 For a genuine discussion of existing evidence, clarification of missing inputs, or an
 unsupported question only, send an answer with no_run={"kind":"discussion" or
@@ -312,7 +314,12 @@ model inputs to {"offset":0,"terms":{"knob":1}}. Milfoil plans exact compression
 Keep within 100000 model calls per request, default sweep.budget 10000. Use explicit
 sweep.mode "sample" with seed only when justified. hypotheses maps rival names to
 distinct assignments of the same uncertain inputs. Do not force probabilities.
-targets maps displays to inclusive min and/or max. cutoffs maps each display to an
+targets maps displays to inclusive min and/or max. For the first continuous target crossing
+use crossing={"places":1} for tenths, adjusting decimal places as needed, instead of a dense grid.
+Use one regular increasing exact axis (renewal age or horizon, extremes tail, percolation p),
+one case without projections or steps, aligned ticks, and one interior probability min
+(max for renewal age with shape below 1). Read result.crossing and the probe count.
+cutoffs maps each display to an
 ascending {"start":0,"step":1,"count":3} grid, never an array. patterns maps names to {"display":"ID","ranks":[0,1,0]} for
 ordered shapes along the last sorted axis of a regular exact grid. Declare these wherever
 relevant. Evaluate sensitivity, interactions and failure boundaries, including edges.
@@ -330,7 +337,7 @@ For independent verification place claims in the manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
-After checks, send the answer without further checks or no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
+After checks, justify any necessary outside work before doing it, then answer without further checks or no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
 coverage, numerical precision near thresholds and any omissions. Use the actual retained
 results for the main finding and include the decisive setting and scope in the journal.
 Interpret real outcomes including errors and limits. If plot_sources is nonempty,
@@ -339,7 +346,17 @@ a useful title in the researcher's language. If omitted, Milfoil shows the first
 Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
-In answer.derivations disclose every material computation outside the returned checks.
+Before any outside calculation, including a comparison or input arithmetic, first check
+the available Milfoil operations. Consider projections, target regions, sensitivity,
+interval or Z3 claims and targeted refinement. Prefer an equivalent native result.
+If none is suitable, submit justify alone BEFORE calculation and wait for the next turn
+context. Give a list of {kind, checks, method, alternative, evidence, reason}. Name the
+native option, cite its actual limitation or disproportionate cost at the requested
+precision, and explain why the operation is needed. No private reasoning or results.
+For input preparation use external with checks=[] before checks. For work on results
+wait until checks have returned. Never resubmit existing justifications.
+In answer.derivations copy kind, checks and method exactly from justifications in order
+and add result for each. Report a failed or skipped operation honestly.
 Use kind "comparison" for a result derived by combining or comparing recorded outputs,
 or "external" for a separate calculation or tool. Give checks as the distinct zero-based
 source indices from this turn, method as a reproducible formula or procedure, and result
@@ -489,6 +506,7 @@ def context_for(book):
     previous = turns[-2]["answer"] if len(turns) > 1 else {}
     return dict(question=book["title"], history=history, context=previous.get("context", ""),
                 manifest_schema=Manifest.model_json_schema() if design["lenses"] and not checks else None,
+                justifications=current.get("justifications", []),
                 prior_journal=previous.get("journal"), sources=current.get("sources", []),
                 prior_files=_prior_files(turns[:-1]),
                 prior_proposal=previous.get("proposal"), prior_options=previous.get("choices", []),
@@ -973,7 +991,19 @@ class Inquiry:
             raise ValueError("Give a specific no_run reason only with an answer without any calculations")
         if reply.limits and not reply.checks:
             raise ValueError("Supply limits with checks only")
-        if reply.prepare:
+        if reply.justify:
+            if reply.prepare or reply.checks or reply.answer or isinstance(reply, _Read):
+                raise ValueError("Submit justifications alone before calculating")
+            planned = list(turn.get("justifications", []))
+            for item in reply.justify:
+                item.validate_sources(turn["checks"])
+                entry = item.model_dump()
+                if entry in planned:
+                    raise ValueError("This calculation is already justified")
+                planned.append(entry)
+            turn["justifications"] = planned
+            phase = "thinking" if self.responder else "waiting"
+        elif reply.prepare:
             if (turn["checks"] or "formulation" in turn or reply.checks or reply.answer
                     or isinstance(reply, _Read)):
                 raise ValueError("Send prepare alone once, before running checks")
@@ -1056,6 +1086,8 @@ class Inquiry:
                 if source:
                     reply.answer.elements.insert(0, Plot.model_validate(source))
             turn["answer"] = validate_answer(reply.answer, turn["checks"])
+            if turn["checks"]:
+                execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))
             complete_visual(turn["answer"])
             turn["id"] = digest(turn)
             phase = "ready"
@@ -1065,7 +1097,11 @@ class Inquiry:
             if activity:
                 activity.check()
             self._commit(self.book | dict(turns=[*turns[:-1], turn], phase=phase), self.layout)
-            if reply.prepare:
+            if reply.justify:
+                for item in reply.justify:
+                    activity.report("justified", kind=item.kind, justification_id=digest(item.model_dump()),
+                                    receipt_ids=[turn["checks"][i]["receipt_id"] for i in item.checks])
+            elif reply.prepare:
                 activity.report("prepared", **execution.setup(turn))
             elif reply.checks:
                 activity.plan(None)
@@ -1083,6 +1119,7 @@ class Inquiry:
         try:
             correction = rejected = None
             retries = 0
+            batches = 0
             while True:
                 if activity:
                     activity.check()
@@ -1095,8 +1132,12 @@ class Inquiry:
                     # A hosted workspace reads the attempt from its inquiry.
                     reply = (codex_turn(context, activity) if self.responder is codex_turn
                              else self.responder(context))
+                    if reply.justify and batches >= 12:
+                        raise ValueError("Finish the turn with the justifications already saved")
                     if self._respond(reply)["thread"]["phase"] == "ready":
                         return
+                    if reply.justify:
+                        batches += 1
                     correction, rejected, retries = None, None, 0
                 except ValueError as error:
                     retries += 1

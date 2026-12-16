@@ -7,23 +7,51 @@ from .findings import evidence_rows
 from .manifest import Record, digest
 
 
-class Derivation(Record):
+class Operation(Record):
     """Agent-reported work outside the engine. Check references are local to the turn."""
 
     kind: Literal["comparison", "external"]
     checks: list[int]
     method: str
-    result: str
 
     def validate_sources(self, checks):
-        if not checks or not self.method.strip() or not self.result.strip():
-            raise ValueError("Report a method and result only on a computational turn")
+        if not self.method.strip():
+            raise ValueError("Specify the method for outside work")
         if self.kind == "comparison" and not self.checks:
             raise ValueError("A comparison needs at least one source check")
         if len(set(self.checks)) != len(self.checks) or any(
             i < 0 or i >= len(checks) or not checks[i]["response"]["ok"] for i in self.checks
         ):
             raise ValueError("Use distinct successful check indices for each derivation")
+
+
+class Justification(Operation):
+    alternative: str
+    evidence: str
+    reason: str
+
+    def validate_sources(self, checks):
+        super().validate_sources(checks)
+        if not all(s.strip() for s in (self.alternative, self.evidence, self.reason)):
+            raise ValueError("Give a Milfoil alternative, evidence of its limitation and a reason")
+
+
+class Derivation(Operation):
+    result: str
+
+    def validate_sources(self, checks):
+        if not checks or not self.result.strip():
+            raise ValueError("Report a method and result only on a computational turn")
+        super().validate_sources(checks)
+
+
+def match_work(derivations, justifications):
+    if derivations is None:
+        raise ValueError("Disclose outside calculations in derivations. Use [] if there were none.")
+    fields = set(Operation.model_fields)
+    if [d.model_dump(include=fields) for d in derivations] != [
+            {k: j[k] for k in fields} for j in justifications]:
+        raise ValueError("Justify each calculation before doing it. Match kind, checks and method in order.")
 
 
 def setup(turn):
@@ -98,6 +126,11 @@ def check_record(check):
                       near_targets=sum(len(s.get("near_target", {})) for s in values["surfaces"].values()),
                       near_cutoffs=sum(len(row.get("near_cutoffs", [])) for row in cutoffs),
                       more_near_cutoffs=any(row.get("more_near_cutoffs") for row in cutoffs))
+        if "kernels" in plan["engine"]:
+            record["kernel_backend"] = plan["engine"]["kernels"]["backend"]
+        if "crossing" in values:
+            record["analyses"]["crossing"] = values["crossing"]["status"]
+            record["crossing_probes"] = values["crossing"]["probes"]
         if "targets" in values:
             record["target_outcomes"] = dict(Counter(
                 case["status"] for case in values["targets"]["cases"].values()))
@@ -114,12 +147,15 @@ def conclusion(turn):
     """Resolve indices against actual receipts. An omitted declaration is different from an empty one."""
     work = (turn.get("answer") or {}).get("derivations")
     checks = turn["checks"]
+    justifications = turn.get("justifications", [])
     return dict(turn_id=turn.get("id"), no_run=(turn.get("no_run") or {}).get("kind"),
                 recorded_replay=turn.get("replayed"), replay_scope="checks_only",
                 receipt_ids=[c["receipt_id"] for c in checks],
                 derivations=None if work is None else [
                     dict(kind=d["kind"], declaration_id=digest(d),
-                         receipt_ids=[checks[i]["receipt_id"] for i in d["checks"]]) for d in work])
+                         **(dict(justification_id=digest(justifications[n])) if justifications else {}),
+                         receipt_ids=[checks[i]["receipt_id"] for i in d["checks"]])
+                    for n, d in enumerate(work)])
 
 
 def turn_record(turn):
@@ -129,4 +165,6 @@ def turn_record(turn):
                   no_run_reason=(turn.get("no_run") or {}).get("reason"))
     for link, work in zip(record["derivations"] or [], (turn.get("answer") or {}).get("derivations") or []):
         link.update(method=work["method"], result=work["result"], source="agent_reported")
+    for link, plan in zip(record["derivations"] or [], turn.get("justifications", [])):
+        link.update(alternative=plan["alternative"], evidence=plan["evidence"], reason=plan["reason"])
     return record

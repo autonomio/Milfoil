@@ -1,7 +1,6 @@
 """Event timing and renewal."""
 
-from math import expm1, log1p
-
+from .. import numerics
 from . import compare, finite_inputs
 from .evidence import holds, shows, table, versus
 
@@ -39,13 +38,12 @@ def predict(age, horizon, scale, shape):
     if scale <= 0 or min(age, horizon) < 0 or max(age, horizon) / scale > 1e6 or not 0.1 <= shape <= 10:
         raise ValueError(SPEC["domain"])
     if shape == 1:
-        # Exponential intervals are memoryless for every age.
-        change = horizon / scale
-    elif age == 0 or horizon >= age:
-        change = (age / scale + horizon / scale)**shape - (age / scale)**shape
+        probability = numerics.memoryless(horizon, scale)
+    elif horizon >= age:
+        probability = numerics.wide_window(age, horizon, scale, shape)
     else:
-        change = (age / scale)**shape * expm1(shape * log1p(horizon / age))
-    return dict(event=-expm1(-change))
+        probability = numerics.short_window(age, horizon, scale, shape)
+    return dict(event=probability)
 
 
 def sample(r):

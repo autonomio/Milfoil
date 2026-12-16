@@ -32,7 +32,7 @@ def send(desk, action, **data):
 def answer(desk, *elements):
     result = dict(title="Tank capacity", insight="Inspect the highest inflow.",
                   elements=list(elements), proposal=DESIGN, question="What next?",
-                  choices=["Lower inflow", "Change duration"], context="Fixed outflow")
+                  choices=["Lower inflow", "Change duration"], context="Fixed outflow", derivations=[])
     send(desk, "respond", reply=dict(checks=[], no_run=None if elements else DISCUSSION, answer=result))
 
 
