@@ -13,6 +13,48 @@ The signed-in Codex CLI runs in a fresh temporary directory. Hosted desks use th
 
 The linked, completed turns are the durable ledger. The active state is derived from that prefix, newest first, with a 512 KiB UTF-8 budget. A claim and its evidence and source travel together. Repeated receipts count once. When whole records or files do not fit, `coverage.omitted` is true. Earlier file versions never substitute for a newer omitted version. A correction can name any active claim ID from this thread in `answer.supersedes`, including an ID supplied by the user for a claim outside the current view. This removes them from future active state and retains the original receipts. A comparison keeps both scenarios. `--retry` resumes an interrupted calculation without admitting it prematurely. Forks start with only the selected prefix.
 
+## Finding earlier claims
+
+SQLite retains the completed thread independently of the size of any one
+worker request. The worker starts with at most 64 KiB of recent claim bundles.
+It can ask for up to 12 pages of at most 32 KiB each during a turn. These
+pages, the starting state, kept reruns and files share a 512 KiB memory
+budget. The current question, instructions, tool schemas and current-turn
+results are separate. A read neither creates a turn nor changes the archive.
+Retrying starts a new read session. The state and contribution commands still
+use the original 512 KiB snapshot independently of the worker's smaller view.
+
+```sh
+milfoil chat --thread tank --find 'outlet volume'
+milfoil chat --thread tank --expand CLAIM_ID --include-retired
+milfoil chat --thread tank --inspect CLAIM_ID
+```
+
+Search uses distinct words in statements, ordered by overlap then ID. Try
+several relevant words, or an empty string to enumerate. An expansion follows
+direct links in either direction. A `premise` links a finding to an earlier
+claim it requires. A `correction_turn` identifies the turn that retired an
+earlier finding. It groups the turn's new and retired claims without guessing
+one-to-one replacements. Inspection returns JSON text for the claim, evidence,
+source, original request and calculation response. Use `--offset` with the
+returned `next_offset` on the same thread, query and revision until null. If
+the revision changed, restart the read. Join inspection pages before parsing
+the text. Historical claims require `--include-retired`.
+
+Give each new finding its actual prior premises in `premise_claim_ids`.
+Automatic workers may cite or retire only active IDs they saw. Milfoil checks
+membership and rejects circular support. Retiring a premise removes dependent
+findings from the active view. History remains inspectable. A snapshot omits
+a dependent finding if its full support cannot fit, and signals the omission.
+A turn's own reply can still refer to earlier turns. Checking these links
+establishes traceability. The interpretation still needs review.
+
+The [Resolvent reader](https://github.com/autonomio/resolvent/blob/ecccae4e41640e401a1fdbc0263408e606466152/scripts/claim_reader.py)
+is included unchanged as `milfoil/_claim_reader.py`, pinned by digest in
+`tests/test_claim_retrieval.py` under the bundled Resolvent MIT license.
+Milfoil supplies the thread view and loads calculation details locally.
+This needs no Resolvent installation, compiled package, network or migration.
+
 ## Private GitHub sync
 
 To mirror every thread in a library, open [Settings → GitHub](workbench.md#generated-files-and-private-github-storage) in the workbench. Desktop chats have a separate opt-in. The folder `threads/<id>/research-state.json` contains the same continuation as `milfoil chat --state`. The accompanying archive includes the full history, even when the working state omits older claims. This mirror never submits a Resolvent contribution.

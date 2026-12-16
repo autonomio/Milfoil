@@ -70,7 +70,7 @@ To enable the sharing directory, provision `/data/members.json` privately with t
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
 
-Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives your question, current input and setup, the previous canvas excerpt, journal entry, proposal and options, the running synthesis, and inputs, selections and findings from up to 12 prior turns. It also receives the latest versions of files on this branch, newest first, up to 64 files and 48,000 characters in total. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
+Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives the current question and setup, [bounded thread memory](world-model.md#finding-earlier-claims) and any current results. The worker can request earlier findings and follow their evidence within this thread. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
 
 ### Public datasets
 
@@ -180,11 +180,16 @@ The API key for **Conditions** remains `rubric`. Read `turn.formulation` when pr
 5. Include `answer.journal` with a short `principle` and a plain-text `remark`. Name the theory or method, then explain the key assumption, how it applies and what remains open. For example, “Conservation of volume” and “With constant flows and no leaks, V(t) = V₀ + (inflow − outflow)t. The upper inflow gives the largest final volume. The bound depends on the specified flow range.”
 6. Include reusable outputs in `answer.files` as objects with a relative `path` and complete UTF-8 `content`. Keep the same path for a revision. The limits are 1 MiB per file and 4 MiB per answer. Use `files: []` to declare that a turn has no files. Older answers that omit this field may yield derived files in `artifacts` keyed by zero-based turn index.
 7. For each previously justified calculation copy its `kind`, `checks` and `method` in order into `answer.derivations` and add the `result`. Include skipped and failed work. Direct readings require `derivations: []`. Older files may lack a declaration or justification.
-
-8. Supply one `answer.findings` entry for each experiment, skipping supplemental checks. Use `[]` for discussion. Give the zero-based `check`, a standalone `statement` of up to 1024 characters and a `reading`. If one retained prediction decides the question, identify its row index and the exact case and display keys. For comparisons or aggregate findings use `reading: null` and state the outcomes and decisive values in the text. Keep the scope of each conclusion within its check.
+8. Supply one `answer.findings` entry for each experiment, skipping supplemental checks. Use `[]` for discussion. Give the zero-based `check`, a standalone `statement` of up to 1024 characters and a `reading`. If one retained prediction decides the question, identify its row index and the exact case and display keys. For comparisons or aggregate findings use `reading: null` and state the outcomes and decisive values in the text. Keep the scope of each conclusion within its check. Put the distinct IDs of earlier active claims it requires in `premise_claim_ids`. Use `[]` for independent results.
 
 ```json
-{"check": 0, "statement": "At 4 L/s inflow, the tank exceeds the 19 L limit after four seconds.", "reading": {"row": 1, "case": "baseline", "display": "volume"}}
+{"check": 0, "premise_claim_ids": [], "statement": "At 4 L/s inflow, the tank exceeds the 19 L limit after four seconds.", "reading": {"row": 1, "case": "baseline", "display": "volume"}}
+```
+
+Attached agents can read older findings with `POST /api/v1/inquiry/recall`. Send the current desk `revision` with the operation. Use `find` with keywords, or `expand` and `inspect` with a claim ID as the query. Follow `next_offset` using the same parameters and revision. A stale revision returns 409. This is a read-only operation.
+
+```json
+{"revision":"CURRENT_REVISION","operation":"find","query":"outlet volume","offset":0,"include_retired":false}
 ```
 
 ### Dependent checks

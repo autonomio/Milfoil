@@ -26,7 +26,7 @@ from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .execution import turn_record
 from .findings import give_or_take
-from .inquiry import Action, Inquiry, Layout, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
+from .inquiry import Action, Inquiry, Layout, Recall, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
 API = "/api/v1"
@@ -36,6 +36,7 @@ REPOSITORIES = API + "/settings/repository"
 SHARES = API + "/shares"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 RERUN = INQUIRY + "/rerun"
+RECALL = INQUIRY + "/recall"
 BOARD = INQUIRY + "/board"
 SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
@@ -687,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
         settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
         repos = self.path == REPOSITORIES and getattr(self.workspace, "repositories", None)
         sharing = self.path == SHARES and hasattr(self.workspace, "shares")
-        if not settings and not repos and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, *FILE_ACTIONS):
+        if not settings and not repos and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, RECALL, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
@@ -728,6 +729,16 @@ class Handler(BaseHTTPRequestHandler):
                 state = inquiry_view(desk.import_file(request, revision), events=desk.events)
             elif self.path in FILE_ACTIONS:
                 return self.send(verify(request, replay=self.path.endswith("/replay"), events=self.workspace.inquiry.events))
+            elif self.path == RECALL:
+                from .world import claim_reader
+
+                desk = self.workspace.inquiry
+                with desk.lock:
+                    if not isinstance(request, dict) or request.pop("revision", None) != desk.revision:
+                        raise Conflict("Read from the current inquiry revision.")
+                    book, revision = desk.book, desk.revision
+                read = Recall.model_validate(request)
+                return self.send(claim_reader(book).read(**read.model_dump()), revision=revision)
             elif self.path == RERUN:
                 return self.send(self._rerun(request))
             elif self.path == INQUIRY:
