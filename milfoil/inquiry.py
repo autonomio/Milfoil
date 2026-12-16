@@ -23,6 +23,7 @@ from .artifacts import Artifact, files_for, validate_files
 from .manifest import Manifest, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt
 from .public_data import MAX_SOURCES, fetch
+from .rerun import request as rerun_request
 from .research_models import ASTRA, MODELS, model_args
 from .turn_stream import TurnStream, _MESSAGES
 from .visuals import CATALOG, GUIDE, Visual, check_parameters, complete_visual
@@ -222,6 +223,7 @@ Use the researcher's language. Answer the underlying question, no canned steps o
 Honor the latest input and any selected route. Combine the chosen lenses as one system
 under the researcher's shared rubric. Keep their choices distinct from your recommendations.
 Use inspected to resolve references like "this point". Inspecting is not accepting a proposal.
+A rerun in inspected replaced the givens in written_for. Run them as a check before citing values.
 End with one short question about the next decision and exactly four distinct choices.
 Each choice is a concrete action the researcher can take now, specific to this finding.
 Make the difference between actions clear in a few words (64 characters maximum).
@@ -637,6 +639,8 @@ class PlotFocus(Record):
     element: int = Field(ge=0)
     index: int = Field(ge=0)
     case: str
+    # Givens the reader changed to rerun this experiment. The saved turn keeps its own.
+    fixed: dict[str, int | float] | None = None
 
 
 class DrawingFocus(Record):
@@ -690,9 +694,13 @@ class Layout(Record):
                 data = turn["checks"][element["check"]]["response"]["result"]["result"]
                 if selected.case not in data["surfaces"] or selected.index >= len(data["rows"]):
                     raise ValueError("Unknown plot sample")
+                if selected.fixed is not None:
+                    rerun_request(turn["checks"][element["check"]]["request"], selected.fixed)
         layout = self.model_dump()
         if isinstance(selected, DrawingFocus) and selected.started is None:
             layout["inspect"].pop("started")
+        if isinstance(selected, PlotFocus) and selected.fixed is None:
+            layout["inspect"].pop("fixed")
         return layout
 
 
@@ -724,12 +732,17 @@ def _reference(turn, selection):
     if "node" in selection:
         return reference | dict(node=element["nodes"][selection["node"]])
     if "case" in selection:
-        receipt = turn["checks"][element["check"]]["response"]["result"]
+        check = turn["checks"][element["check"]]
+        receipt = check["response"]["result"]
         row = receipt["result"]["rows"][selection["index"]]
         display = element["display"]
-        return reference | dict(case=selection["case"], index=selection["index"], controls=row["controls"],
-                                display=display, value=row["predictions"][selection["case"]][display],
-                                unit=receipt["plan"]["displays"][display])
+        reference |= dict(case=selection["case"], index=selection["index"], controls=row["controls"],
+                          display=display, unit=receipt["plan"]["displays"][display])
+        if fixed := selection.get("fixed"):
+            # What the reader saw came from these givens, not from the saved receipt.
+            written = check["request"]["document"]["fixed"]
+            return reference | dict(rerun=dict(fixed=fixed, written_for={k: written[k] for k in fixed}))
+        return reference | dict(value=row["predictions"][selection["case"]][display])
     elapsed = max(0, time() - selection["started"]) if "started" in selection else 0
     return reference | dict(progress=min(100, selection["progress"] + int(elapsed * 25)))
 
