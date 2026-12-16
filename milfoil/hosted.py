@@ -15,6 +15,7 @@ from .manifest import Record, canonical
 from .providers import Providers
 from .research_models import ASTRA, FABLE, MODELS, label, model_args
 from .sharing import Shares, members
+from .sync import Repositories
 from .workbench import Conflict, Handler, Workbench
 
 HOST = "milfoil.autonom.io"
@@ -52,6 +53,7 @@ class Workspace:
         model_args(self.prefs.provider, self.prefs.model, self.prefs.effort)
         self.revision = token_hex(12)
         self.inquiry = Inquiry(path / "desk.sqlite", responder=self, monitored=True)
+        self.repositories = Repositories(self.inquiry, path / "desk.sqlite", self.user)
         self.inquiry.agent_label = self.label
         self.inquiry.layout["theme"] = self.prefs.theme
         self.workbench = Workbench()
@@ -172,6 +174,7 @@ class PortalServer(ThreadingHTTPServer):
         self.shares.db.close()
         for workspace in self.users.values():
             workspace.providers.cancel()
+            workspace.repositories.close()
             workspace.inquiry.db.close()
 
 

@@ -30,6 +30,7 @@ from .manifest import Manifest, Record, VERSION, canonical, digest, read_documen
 API = "/api/v1"
 INQUIRY = API + "/inquiry"
 SYNC = INQUIRY + "/sync"
+REPOSITORIES = API + "/settings/repository"
 SHARES = API + "/shares"
 FILE_ACTIONS = (INQUIRY + "/verify", INQUIRY + "/replay", INQUIRY + "/import")
 RERUN = INQUIRY + "/rerun"
@@ -565,6 +566,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error": "This share is unavailable."}, 404)
             except (ValueError, sqlite3.Error):
                 return self.send({"error": "Could not read the shared inquiry."}, 500)
+        if self.path == REPOSITORIES:
+            repos = getattr(self.workspace, "repositories", None)
+            return self.send(repos.status() if repos else None)
         if self.path == API + "/settings" and getattr(self.workspace, "hosted", False):
             return self.send(self.workspace.settings())
         if self.path in (INQUIRY + "/research-state", INQUIRY + "/contribution"):
@@ -646,8 +650,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send({"error": "Access denied"}, 403)
         settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
+        repos = self.path == REPOSITORIES and getattr(self.workspace, "repositories", None)
         sharing = self.path == SHARES and hasattr(self.workspace, "shares")
-        if not settings and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, *FILE_ACTIONS):
+        if not settings and not repos and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, *FILE_ACTIONS):
             return self.send({"error": "Unknown endpoint"}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({"error": "Expected application/json"}, 415)
@@ -656,11 +661,16 @@ class Handler(BaseHTTPRequestHandler):
             limit = 128 if self.path in FILE_ACTIONS else 16
             if sharing and not 0 < length <= 4096:
                 return self.send({"error": "Expected a small sharing request."}, 413)
-            if settings and not 0 < length <= 32768:
+            if (settings or repos) and not 0 < length <= 32768:
                 return self.send({"error": "Expected up to 32 KiB of settings."}, 413)
             if not 0 < length <= limit * 1024**2:
                 return self.send({"error": f"Expected 1 byte to {limit} MiB"}, 413)
             request = json.loads(self.rfile.read(length), object_pairs_hook=unique)
+            if repos:
+                try:
+                    return self.send(repos.update(request))
+                except OSError:
+                    return self.send({"error": "Could not save this repository connection. Reload settings."}, 400)
             if settings:
                 return self.send(self.workspace.apply(request))
             if sharing:
@@ -729,12 +739,14 @@ class Server(ThreadingHTTPServer):
     def server_close(self):
         super().server_close()
         if hasattr(self, "inquiry"):
-            if self.inquiry.mirror:
+            if getattr(self, "repositories", None):
+                self.repositories.close()
+            elif self.inquiry.mirror:
                 self.inquiry.mirror.close()
             self.inquiry.db.close()
 
 
-def serve(port, document=None, *, database=":memory:", responder=None):
+def serve(port, document=None, *, database=":memory:", responder=None, no_sync=False, repository=None):
     server = Server(("127.0.0.1", port), Handler)
     try:
         # Local databases can be shared, so leave other processes' attempts open.
@@ -744,6 +756,11 @@ def serve(port, document=None, *, database=":memory:", responder=None):
             document = None
         server.workbench = Workbench(document)
         server.home = "index.html" if document is None else "experiment.html"
+        if not no_sync and str(database) != ":memory:":
+            from .sync import Repositories, connect
+
+            connect(server.inquiry, database, repository)
+            server.repositories = Repositories(server.inquiry, database)
         return server
     except Exception:
         server.server_close()
@@ -769,7 +786,8 @@ def _read_saved(path):
     document = read_document(path / "inquiry.milfoil")
     if unpack(document)[2]["legacy"]:
         raise ValueError("Expected a portable Milfoil thread folder")
-    for relative, expected in build_folder(document).items():
+    legacy = read_document(path / "manifest.json").get("version") == "milfoil/thread-folder/v1"
+    for relative, expected in build_folder(document, legacy=legacy).items():
         if (path / relative).read_bytes() != expected:
             raise ValueError(f"Thread folder integrity check failed for {relative}")
     return document
@@ -803,11 +821,8 @@ def main(argv=None):
         db = args.database or Path.home() / ".local" / "share" / "milfoil" / f"desk-{args.port}.sqlite"
         db.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
         with serve(args.port, _read_saved(args.document) if args.document else None,
-                   database=db, responder=None if args.attached else codex_turn) as server:
-            if not args.no_sync:
-                from .sync import connect
-
-                connect(server.inquiry, db, args.repository)
+                   database=db, responder=None if args.attached else codex_turn,
+                   no_sync=args.no_sync, repository=args.repository) as server:
             print(f"Milfoil · http://127.0.0.1:{server.server_port}/", flush=True)
             server.serve_forever()
     except KeyboardInterrupt:

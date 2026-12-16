@@ -116,7 +116,7 @@ def files_for(answer: dict | None, *, legacy_empty=False) -> list[dict]:
     return files
 
 
-def build_folder(document: dict) -> dict[str, bytes]:
+def build_folder(document: dict, *, legacy=False) -> dict[str, bytes]:
     """Return one deterministic repository folder for a validated portable inquiry."""
     thread = document["thread"]
     folder = {"inquiry.milfoil": canonical(document).encode()}
@@ -139,9 +139,16 @@ def build_folder(document: dict) -> dict[str, bytes]:
             lines.append(f"- Turn {number} · [`{file['path']}`]({path})")
     if len(folder) == 1:
         lines.append("No generated files in this inquiry.")
+    if not legacy:
+        from .world import continuation
+
+        folder["research-state.json"] = json.dumps(continuation(thread), ensure_ascii=False,
+                                                   sort_keys=True, allow_nan=False).encode()
+        lines += ["", "[Research state](research-state.json) contains the latest completed turn's continuation."]
     lines += ["", "[File checksums](manifest.json) cover the saved inquiry, this page and all generated files.", ""]
     folder["README.md"] = "\n".join(lines).encode()
-    manifest = dict(version="milfoil/thread-folder/v1", milfoil_version=version, thread=thread["id"],
+    manifest = dict(version="milfoil/thread-folder/v1" if legacy else "milfoil/thread-folder/v2",
+                    milfoil_version=version, thread=thread["id"],
                     origin=thread.get("origin"), file_id=document["file_id"],
                     files={path: "sha256:" + sha256(data).hexdigest() for path, data in folder.items()})
     folder["manifest.json"] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()

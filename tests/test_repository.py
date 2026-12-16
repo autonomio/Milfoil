@@ -55,8 +55,12 @@ class RepositoryTests(unittest.TestCase):
             route = path.removeprefix("repositories/17/")
             if route == "branches/main":
                 response = dict(commit=dict(sha=TIP, commit=dict(tree=dict(sha=BASE))))
-            elif route == f"git/trees/{BASE}?recursive=1":
-                rows = [dict(path=self.prefix + key, type="blob", mode="100644", sha=repository._blob_id(data))
+            elif route == f"git/trees/{BASE}":
+                response = dict(tree=[dict(path="threads", type="tree")], truncated=False)
+            elif route == f"git/trees/{TIP}:threads/{self.key}?recursive=1":
+                if not self.remote:
+                    raise subprocess.CalledProcessError(1, args, output=b'{"status":"404"}')
+                rows = [dict(path=key, type="blob", mode="100644", sha=repository._blob_id(data))
                         for key, data in self.remote.items()]
                 response = dict(tree=rows, truncated=False)
             elif route.startswith("git/blobs/"):
@@ -165,3 +169,47 @@ class RepositoryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.publish(self.saved | {"../../.github/workflows/test.yml": b"blocked"})
         self.assertFalse(self.writes)
+
+    def test_upgrades_old_archives_and_preserves_remote_world_edits(self):
+        self.remote = build_folder(json.loads(self.saved["inquiry.milfoil"]), legacy=True)
+        self.assertEqual(self.publish(), COMMIT)
+        self.assertIn(self.prefix + "research-state.json", {f["path"] for f in self.writes[0][2]["tree"]})
+        self.remote = self.saved | {"research-state.json": b"private changes"}
+        with self.assertRaisesRegex(RuntimeError, "edited"):
+            self.publish()
+
+    def test_create_personal_private_repository_and_verify_id(self):
+        from unittest.mock import Mock
+
+        api = Mock(side_effect=[repository.NotFound(), dict(login="Research"), dict(private=True, id=17), REPO])
+        self.assertEqual(repository.create(NAME, api), 17)
+        api.assert_any_call("user/repos", "POST", name="desk", private=True, auto_init=True)
+        api.side_effect = [repository.NotFound(), dict(login="Research"), dict(private=True, id=77), REPO]
+        with self.assertRaisesRegex(ValueError, "verify"):
+            repository.create(NAME, api)
+
+    def test_hosted_transport_never_follows_redirects_or_reports_secrets(self):
+        token = "github_pat_secret"
+        request = repository.client(token)
+        with patch("milfoil.repository.HTTPSConnection") as https:
+            response = https.return_value.getresponse.return_value
+            response.status = 302
+            response.read.return_value = json.dumps(dict(error=token)).encode()
+            with self.assertRaises(RuntimeError) as error:
+                request("user")
+            self.assertNotIn(token, str(error.exception))
+            https.assert_called_once_with("api.github.com", timeout=45)
+            response.status = 404
+            with self.assertRaises(repository.NotFound):
+                request("repos/user/hidden")
+            response.status = 201
+            response.read.return_value = b'{"ok":true}'
+            self.assertEqual(request("user/repos", "POST", private=True), {"ok": True})
+
+    def test_only_a_github_404_can_offer_creation(self):
+        with patch("milfoil.repository.subprocess.run") as run:
+            for status in ("401", "403", "404", "500"):
+                run.side_effect = subprocess.CalledProcessError(1, ["gh"], output=json.dumps({"status": status}).encode())
+                with self.assertRaises(repository.NotFound if status == "404" else RuntimeError) as error:
+                    repository._api("repos/" + NAME)
+                self.assertEqual(isinstance(error.exception, repository.NotFound), status == "404")

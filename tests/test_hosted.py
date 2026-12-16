@@ -321,3 +321,41 @@ class HostedTests(unittest.TestCase):
         child = self.call(SHARES,fork,user="789")
         self.assertEqual(child["thread"]["phase"],"ready")
         self.assertEqual(self.call(INQUIRY)["thread"]["phase"],"finished")
+
+    def test_github_binding_is_private_per_member_and_survives_restart(self):
+        from test_repository import NAME, REPO
+        from test_thread_sync import wait_for
+
+        endpoint = SETTINGS + "/repository"
+        token = "github_pat_mock_secret"
+        state = self.call(endpoint)
+        self.assertEqual(state["scopes"], {"workbench": None})
+        check = dict(revision=state["revision"], scope="workbench", action="check", name=NAME, token=token)
+        with patch("milfoil.repository.client") as client, patch("milfoil.repository._api") as local, \
+                patch("milfoil.repository.publish", return_value="abc") as push:
+            api = client.return_value
+            api.side_effect = [dict(id=789), dict(id=123), REPO, REPO]
+            self.call(endpoint, check | {"scope": "chats"}, status=400)
+            self.call(endpoint, check, status=400)
+            preview = self.call(endpoint, check)
+            connect = dict(revision=state["revision"], scope="workbench", action="connect",
+                           confirmation=preview["confirmation"], token=token)
+            self.call(endpoint, connect, user="789", status=400)
+            settings = self.call(endpoint, connect)
+            wait_for(self.server.workspace("123").inquiry, "synced")
+            push.assert_called_once()
+            self.assertEqual(settings["scopes"]["workbench"]["name"], NAME)
+            self.assertIsNone(self.call(endpoint, user="789")["scopes"]["workbench"])
+            self.assertNotIn(token, json.dumps([preview, settings, self.call(), self.call(INQUIRY)]))
+            file = self.home / "123/github.json"
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.server.shutdown()
+            self.server.server_close()
+            self.start()
+            restored = self.call(endpoint)
+            wait_for(self.server.workspace("123").inquiry, "synced")
+            self.assertEqual(push.call_count, 2)
+            client.assert_called_with(token)
+            self.call(endpoint, dict(revision=restored["revision"], action="disconnect", scope="workbench", name=NAME))
+            self.assertFalse(file.exists())
+            local.assert_not_called()
