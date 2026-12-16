@@ -37,6 +37,7 @@ class CanonTests(TestCase):
             switching renewal branching extremes attachment percolation cascade consensus sorting
             congestion routing growth inheritance selection interaction sampling channel compression
             computation inference learning decision strategy signaling market matching voting allocation behavior
+            causation scaling work pooling delegation complementarity landscape
         """.split()
         self.assertEqual(list(MODELS), names)
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -76,14 +77,15 @@ class CanonTests(TestCase):
             dict(gain=2), dict(initial_A=2), dict(contact=-1), dict(sample_rate=0), dict(input_one=-1),
             dict(distortion=1.2), dict(width=1), dict(likelihood=0, alternative=0), dict(outcome=0.5),
             dict(plays=0), dict(discount=1), dict(premium=-1), dict(demand_slope=0), dict(first=2),
-            dict(bca=0.5), dict(budget=0), dict(state=1.1),
+            dict(bca=0.5), dict(budget=0), dict(state=1.1), dict(treated_a=1), dict(size=0), dict(cold_K=600),
+            dict(correlation=1.1), dict(success_idle=0.8), dict(substitution=1.1), dict(traits=2.5),
         ]
         for slug, change in zip(MODELS, invalid, strict=True):
             with self.subTest(slug=slug), self.assertRaises(ValueError):
                 run(slug, **change)
         with self.assertRaises(ValueError):
             run(1, capacity=10**400)
-        for args in [["00"], ["58"], ["--canon", "02"], ["--canon", "--check"],
+        for args in [["00"], ["65"], ["--canon", "02"], ["--canon", "--check"],
                      ["--canon", "--discriminate", "2"], ["--canon", "--generalize", "10"]]:
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 main(["phenomena", *args])

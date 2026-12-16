@@ -851,6 +851,131 @@ def _():
     return draw, second
 
 
+@lens("causation")
+def _():
+    def draw():
+        return dict(share_a=U(0, 1), treated_a=U(.01, .99), treated_b=U(.01, .99), with_a=U(-5, 5), without_a=U(-5, 5),
+                    with_b=U(-5, 5), without_b=U(-5, 5))
+
+    def second(share_a, treated_a, treated_b, **y):
+        # List every kind of person, then condition on treatment or weight by the inverse of its probability.
+        people = [(s * (p if t else 1 - p), p if t else 1 - p, t, y[f"{'with' if t else 'without'}_{k}"], y[f"with_{k}"] - y[f"without_{k}"])
+                  for k, s, p in (("a", share_a, treated_a), ("b", 1 - share_a, treated_b)) for t in (0, 1)]
+        found, weighted = ([np.average([v[3] for v in people if v[2] == t], weights=[w(v) for v in people if v[2] == t]) for t in (0, 1)]
+                           for w in (lambda v: v[0], lambda v: v[0] / v[1]))
+        taken = [v for v in people if v[2]]
+        return dict(association=found[1] - found[0], effect=weighted[1] - weighted[0], bias=found[1] - found[0] - weighted[1] + weighted[0],
+                    effect_on_treated=np.average([v[4] for v in taken], weights=[v[0] for v in taken]))
+    return draw, second
+
+
+@lens("scaling")
+def _():
+    def draw():
+        return dict(amount=U(.1, 10), size=U(.1, 10), new_size=U(.1, 10), exponent=U(-1, 2))
+
+    def second(amount, size, new_size, exponent):
+        # Grow in small relative steps, each adding its share times the exponent.
+        def grow(a, b):
+            return ode(lambda t, y: [exponent * math.log(b / a) * y[0]], [amount], 1)[0]
+        y = grow(size, new_size)
+        return dict(new_amount=y, per_unit=(y / new_size) / (amount / size), per_doubling=grow(1, 2) / amount)
+    return draw, second
+
+
+@lens("work", tol=1e-5)
+def _():
+    def draw():
+        cold = U(200, 400)
+        return dict(hot_K=cold * U(1.05, 4), cold_K=cold, heat_J=U(0, 1000), share=U(0, 1))
+
+    def second(hot_K, cold_K, heat_J, share):
+        # The most work is what is left once the cold side has received as much entropy as the hot side lost.
+        most = linprog([-1, 0], A_ub=[[0, -1 / cold_K]], b_ub=[-1 / hot_K], A_eq=[[1, 1]], b_eq=[1]).x[0]
+
+        # The engine touches each side through a conductor. Choose its hot end for the most power.
+        def power(x):
+            flow = hot_K - x
+            # Entropy balance inside: flow / x = (y - cold) / y.
+            y = cold_K / (1 - flow / x)
+            return -(flow - (y - cold_K)), y / x
+        x = minimize_scalar(lambda x: power(x)[0], bounds=(hot_K / 2 * (1 + cold_K / hot_K), hot_K), method="bounded",
+                            options=dict(xatol=1e-9)).x
+        work = share * most * heat_J
+        return dict(work_J=work, limit=most, at_full_power=1 - power(x)[1], heat_per_work=share / most,
+                    entropy_J_K=(heat_J - work) / cold_K - heat_J / hot_K)
+    return draw, second
+
+
+@lens("pooling")
+def _():
+    def draw():
+        return dict(risks=I(1, 40), spread=U(0, 10), correlation=U(0, 1))
+
+    def second(risks, spread, correlation):
+        table = spread**2 * (correlation * np.ones((risks, risks)) + (1 - correlation) * np.eye(risks))
+        share = np.full(risks, 1 / risks)
+        left = share @ table @ share
+        # However many join, what they share is the covariance of two of them.
+        return dict(average_spread=math.sqrt(left), total_spread=math.sqrt(table.sum()), worth_of=spread**2 / left,
+                    floor=spread * math.sqrt(correlation))
+    return draw, second
+
+
+@lens("delegation")
+def _():
+    def draw():
+        idle = U(0, .8)
+        return dict(success_tried=U(idle + .05, 1), success_idle=idle, cost=U(0, 20), value=U(0, 200), bonus=U(0, 100))
+
+    def second(success_tried, success_idle, cost, value, bonus):
+        def pay(b, tries):
+            p = success_tried if tries else success_idle
+            return sum(q * w for q, w in ((p, b), (1 - p, 0))) - tries * cost
+        least = brentq(lambda b: pay(b, 1) - pay(b, 0), -1, 1e4, xtol=1e-12)
+        tries = int(pay(bonus, 1) >= pay(bonus, 0))
+        p = success_tried if tries else success_idle
+        return dict(tries=tries, least_bonus=least, rent=pay(least, 1), owner=p * (value - bonus),
+                    surplus=success_tried * value - cost - success_idle * value)
+    return draw, second
+
+
+@lens("complementarity", tol=1e-5)
+def _():
+    def draw():
+        return dict(amount_a=U(.2, 10), amount_b=U(.2, 10), weight_a=U(.05, .95), substitution=R.choice([1, U(.05, 1), U(-4, -.05)]))
+
+    def second(amount_a, amount_b, weight_a, substitution):
+        r = substitution
+
+        def output(a, b):
+            # Solve for the output that makes the weighted powers balance.
+            return brentq(lambda y: weight_a * (a / y)**r + (1 - weight_a) * (b / y)**r - 1, min(a, b) * .999, max(a, b) * 1.001, xtol=1e-14)
+        h, k = 1e-4 * amount_a, 1e-4 * amount_b
+        corners = [[output(amount_a + i * h, amount_b + j * k) for j in (-1, 1)] for i in (-1, 1)]
+        return dict(output=output(amount_a, amount_b), worth_a=(output(amount_a + h, amount_b) - output(amount_a - h, amount_b)) / (2 * h),
+                    worth_b=(output(amount_a, amount_b + k) - output(amount_a, amount_b - k)) / (2 * k),
+                    boost=(corners[1][1] - corners[1][0] - corners[0][1] + corners[0][0]) / (4 * h * k))
+    return draw, second
+
+
+@lens("landscape")
+def _():
+    def draw():
+        return dict(traits=I(1, 8), slope=U(0, 2.5))
+
+    def second(traits, slope):
+        # Visit every design and integrate over its own random part.
+        def chance(away):
+            def below(x):
+                return stats.gumbel_r.pdf(x) * stats.gumbel_r.cdf(x - slope)**away * stats.gumbel_r.cdf(x + slope)**(traits - away)
+            return quad(below, -5, 45, points=[0, 5], limit=200)[0]
+        chances = [chance(d) for d in range(traits + 1)]
+        peaks = sum(chances[sum(design)] for design in itertools.product((0, 1), repeat=traits))
+        return dict(peaks=peaks, favored_peak=chances[0], of_chance=peaks / (2**traits / (traits + 1)))
+    return draw, second
+
+
 class SecondMethodTests(TestCase):
     def test_every_lens_agrees_with_a_second_method(self):
         self.assertEqual(set(SECOND), set(MODELS))

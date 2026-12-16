@@ -8,7 +8,7 @@ Run `milfoil phenomena NAME` to see the domain, input and output quantities, rel
 
 The reports are ordinary JSON. Existing Milfoil claim plans and their solver receipts remain separate.
 
-Explore 57 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the `solvers` extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
+Explore 64 families by stable number or model name. Each has one executable example, twelve descriptors and a test for distinguishing it from nearby explanations. Use the `solvers` extra for the reference checks. For your own prediction supply all inputs in the units shown by that model.
 
 ```sh
 milfoil phenomena
@@ -27,7 +27,7 @@ A report separates the prediction for your inputs, fixed reference cases and any
 
 ## Canon and model scope
 
-`milfoil phenomena --canon` returns the 57 families by model name and a guide to their twelve descriptors. `milfoil phenomena 03` and `milfoil phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. `own_test` shows that the equation can return both outcomes of it.
+`milfoil phenomena --canon` returns the 64 families by model name and a guide to their twelve descriptors. `milfoil phenomena 03` and `milfoil phenomena diffusion` select the same model. Each report includes the wider family question and a suggested distinguishing test under `family.descriptors["Intervention and evidence"]`. That suggestion can require new data or an additional model. `own_test` shows that the equation can return both outcomes of it.
 
 | Numbers | Group | Models in number order |
 |---|---|---|
@@ -41,6 +41,12 @@ A report separates the prediction for your inputs, fixed reference cases and any
 | 44–50 | Information and learning | sampling, channel, compression, computation, inference, learning, decision |
 | 51–56 | Strategic and institutional interaction | strategy, signaling, market, matching, voting, allocation |
 | 57 | Human behavior change | [behavior](behavior.md) |
+| 58 | Information and learning | causation |
+| 59 | Motion and structure | scaling |
+| 60, 63 | Balance, transport and transformation | work, complementarity |
+| 61 | Randomness and events | pooling |
+| 62 | Strategic and institutional interaction | delegation |
+| 64 | Population and evolution | landscape |
 
 An ID names a family of questions. Read the specific model before drawing conclusions. For example, 37 moves agents on a small board by one rule. It cannot predict the final segregation of a city. Family 24 compares finite trajectories. Separation alone cannot establish chaos. Family 13 accounts for energy during phase change, while 18 uses a two-state relay with no latent heat.
 
@@ -68,25 +74,28 @@ Each lens has to show three things.
 2. **Its invariants.** Both sides of every stated invariant agree at 48 random settings.
 3. **Evidence.** It comes closer to measurements than its simplest rival, across at least ten independent sources such as studies, countries, species or rivers. A fixed hash of its name decides whether a source is held back, which is about half of them. The rival, the units and the scope were chosen on the others. The sources held back then settled it once.
 
-`milfoil phenomena --standing` prints the result for all 57. `--check` adds the source, the scope, the errors on both halves and the 95% range of the difference.
+`milfoil phenomena --standing` prints the result for all 64. `--check` adds the source, the scope, the errors on both halves and the 95% range of the difference.
 
 | Grade | Meaning | Lenses |
 |---|---|---|
 | holds up | Closer than its rival in every comparison | The other 40 |
-| mixed | Closer in one comparison but not in another | congestion, growth, interaction, market, matching, behavior |
-| unclear | No clear difference | diffusion, dissipation, phase, chaos, routing, channel, decision, strategy, allocation |
-| falls short | Further off than its rival and never closer | None |
-| untested | No data from ten independent sources | pattern, signaling |
+| mixed | Closer in one comparison but not in another | congestion, growth, interaction, market, matching, behavior, scaling, work |
+| unclear | No clear difference | diffusion, dissipation, phase, chaos, routing, channel, decision, strategy, allocation, causation, pooling, landscape |
+| falls short | Further off than its rival and never closer | complementarity |
+| untested | Too little data to judge | pattern, signaling, delegation |
 
 Not every judgement was blind. For 19, 25–27, 39, 47, 49, 50, 53, 54 and 57 some of the sources held back had been visible while their data were being read. Two were judged twice. The rival of 36 was made stricter after its first judgement, and two reading errors in the school data of 54 were corrected after its verdict had been seen. Both verdicts stayed the same.
 
-Which half is held back is an accident. Each comparison is therefore repeated on 400 other random halves, and the result is called a close call if more than a third of them would have given another verdict. That changes no grade. It marks balance, feedback, quantum and selection among the lenses that hold up.
+The rules for 58–64 were written down before any score was seen, and all but one set of their sources held back were judged blind. The 13 power plants of 60 had been read before. Three designs changed after a look at the sources that are not held back. 61 now gives both sides the spread of a single region in the later years. 62 had a rounding error that made a bonus which is just enough fall short. 63 chooses its exponent from four values where it first had two.
+
+Which half is held back is an accident. Each comparison is therefore repeated on 400 other random halves, and the result is called a close call if more than a third of them would have given another verdict. That alone changes no grade. It marks balance, feedback, quantum and selection among the lenses that hold up, and also pooling and complementarity.
 
 A grade speaks only for the comparison it names. An unclear law of nature is not in doubt. Its simplest form did no better than the rival on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
-Two lenses still need data.
+Three lenses still need data.
 
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).
+- **Delegation** has 14 papers, but only two of them fell in the half that judges. On those two the lens was 13 points off the effort found and its rival 19. On the other twelve it was 29 off and the rival 17. By the rule alone that is a pass, and 90% of other halves would have said otherwise, so it is left open. People often try without being paid enough to, and often do not when they are.
 - **Signaling** needs experiments that print the premium, both costs, the share of high types and how often each type sent the message. Seven papers by five teams do so, for example [Szamado and others](https://doi.org/10.1098/rsos.220335) and [Potters and van Winden](https://pure.uva.nl/ws/files/2211444/26390_6.pdf).
 
 The measurements are small tables in [`formalgen/phenomena/data`](../formalgen/phenomena/data), each with its source, locator, licence and retrieval date. They keep the terms of their sources, some of which are stricter than this repository's licence or not stated. Read one from its source again with `python scripts/collect_lens_evidence.py NAME`, then judge the lenses again with `python scripts/collect_lens_evidence.py standing`. The [tests](../tests/test_lenses.py) compare the stored grades with a fresh measurement and [recompute every lens by a second method](../tests/test_second_method.py).
