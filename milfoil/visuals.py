@@ -34,11 +34,13 @@ LAB = {
 
 DIAGRAMS = {
     "sequence": "Ordered process or argument, one item per stage",
-    "cycle": "Closed feedback loop in item order",
-    "tree": "Hierarchy in parent-first order. Root links=[], each other item links=[index of parent]",
+    "cycle": "Closed feedback loop in item order. Optionally [polarity] for every item: 1 when the next item"
+             " moves the same way, -1 when it moves the opposite way",
+    "tree": "Hierarchy in parent-first order. Root links=[], each other item links=[index of parent]."
+            " Optionally [value] for every item",
     "decision": "Paths from a question, one item and consequence per choice",
     "timeline": "Chronology, optionally [position] for every item, ascending",
-    "venn": "Three items in order: left only, shared, right only",
+    "venn": "Three items in order: left only, shared, right only. labels: the two set names, left then right",
     "dots": "Unit grid. One item [highlighted,total], integers, total 1..400",
     "treemap": "Relative sizes, each [positive weight]",
     "funnel": "Successive stages, [count] decreasing or level",
@@ -128,13 +130,15 @@ class Visual(Record):
             raise ValueError("Use up to 64 short column labels")
         if form in ("line", "heatmap") and self.labels and len(self.labels) != len(items[0].values):
             raise ValueError("Provide one column label per value or leave labels empty")
+        if form == "venn" and self.labels and len(self.labels) != 2:
+            raise ValueError("Name the two sets in labels, left then right, or leave labels empty")
         for i, item in enumerate(items):
             v = item.values
             length = LENGTHS.get(form, 0)
-            if form in ("line", "heatmap", "timeline"):
+            if form in ("line", "heatmap", "timeline", "cycle", "tree"):
                 length = len(items[0].values)
                 if (form == "line" and not 2 <= length <= 64 or form == "heatmap" and not 1 <= length <= 16
-                        or form == "timeline" and length > 1):
+                        or form in ("timeline", "cycle", "tree") and length > 1):
                     raise ValueError(FORMS[form])
             if not item.label.strip() or len(v) != length or any(abs(x) > 1e15 for x in v):
                 raise ValueError(f"Invalid {form} item {i}. {FORMS[form]}")
@@ -145,6 +149,8 @@ class Visual(Record):
                 raise ValueError("Only child nodes in a tree need links")
             if form in ("box", "interval", "band") and v != sorted(v):
                 raise ValueError("Put bounds in ascending order")
+            if form == "cycle" and v and v[0] not in (-1, 1):
+                raise ValueError(FORMS[form])
             if form == "calibration" and not all(0 <= n <= 1 for n in v):
                 raise ValueError(FORMS[form])
             if form == "tradeoff" and not all(0 <= n <= 100 for n in v):

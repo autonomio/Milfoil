@@ -120,6 +120,28 @@ class RenderTests(unittest.TestCase):
             Visual.model_validate(case).check()
         self.assertEqual({case["form"] for case in cases}, set(CATALOG))
 
+    def test_loop_polarity_tree_values_and_set_names_are_optional_but_whole(self):
+        cases = {case["title"]: case for case in json.loads((HERE / "fixtures" / "visuals.json").read_text())}
+        loop, breakdown, sets = (cases[title] for title in (
+            "The feedback that keeps queues long", "What drives the delay", "Where the two theories agree"))
+        plain, unnamed = deepcopy(loop), deepcopy(sets)
+        for item in plain["items"]:
+            item["values"] = []
+        unnamed["labels"] = []
+        for visual in (loop, breakdown, sets, plain, unnamed):
+            Visual.model_validate(visual).check()
+        broken = []
+        for visual, change in ((loop, lambda v: v["items"][0].update(values=[2])),
+                               (loop, lambda v: v["items"][0].update(values=[])),
+                               (breakdown, lambda v: v["items"][3].update(values=[])),
+                               (breakdown, lambda v: v["items"][0].update(values=[96, 1])),
+                               (sets, lambda v: v.update(labels=["Demand account"]))):
+            broken.append(deepcopy(visual))
+            change(broken[-1])
+        for visual in broken:
+            with self.assertRaises(ValueError):
+                Visual.model_validate(visual).check()
+
     def test_figures_letter_every_label_without_overlap_or_raw_numbers(self):
         node = shutil.which("node")
         if not node:
