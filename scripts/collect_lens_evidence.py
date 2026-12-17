@@ -5,7 +5,7 @@
     python scripts/collect_lens_evidence.py standing   # judge every lens again on the stored tables
 
 Nothing is fitted or scored here. Each collector only selects, joins and rounds reported values, so the
-judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, h5py, rdata, PyMuPDF for plotted measurements, and pdftotext
+judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, pyreadstat, scipy, h5py, rdata, PyMuPDF for plotted measurements, and pdftotext
 for the scanned reports.
 """
 
@@ -4306,6 +4306,45 @@ def hard_task():
     for participant, group in data.groupby("ID"):
         assert group.Trial.tolist() == list(range(1, 44))
         yield participant, group.Probability.tolist(), group.Reward.tolist(), group.Choice.tolist()
+
+
+@collects("familiar_offers", source="https://doi.org/10.1371/journal.pone.0173439.s001",
+          locator="Bryant et al. (2017), S1 Dataset. Gallagher et al. (2025), https://osf.io/rv67g/, EEfRT.Data.sav. "
+                  "Nunez et al. (2022), https://doi.org/10.6084/m9.figshare.21127357.v2, both studies, usable placebo "
+                  "visits only. File and subject number, first 43 scheduled offers. 1 hard, 0 easy, null absent or timed out.",
+          licence="CC BY 4.0 for Bryant and Nunez. No separate licence stated for Gallagher's OSF data. Task facts only.",
+          columns=["participant", "probability", "reward", "hard"])
+def familiar_offers():
+    import pyreadstat
+
+    fields = ["Subject", "Trials", "Amount", "Choice", "Probability"]
+    bryant = frame("https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0173439.s001&type=supplementary",
+                   usecols=fields[:-1] + ["Probability_percent"]).rename(columns={"Probability_percent": "Probability"})
+    gallagher, _ = pyreadstat.read_sav(io.BytesIO(get("https://osf.io/download/kh3z8/")),
+                                      usecols=["Subj", "Trials", "Amount", "Choice", "Prob_Perc"])
+    gallagher = gallagher.rename(columns={"Subj": "Subject", "Prob_Perc": "Probability"})
+    cohorts = [("pone.0173439.s001.csv", bryant), ("EEfRT.Data.sav", gallagher)]
+    for name, file, placebo in [("Naltrexone", 37477369, 0), ("Nicotine", 37477372, "Placebo")]:
+        data = frame(f"https://ndownloader.figshare.com/files/{file}", usecols=fields + ["Drug", "EEfRT.Issue"])
+        visit = data[(data.Drug == placebo) & (data["EEfRT.Issue"] == 0)].copy()
+        visit["Probability"] /= 100
+        cohorts.append((name + "_PLoSOne.csv", visit))
+
+    # Six Bryant records skip offers. Every (chance, prize) pair identifies its position uniquely.
+    schedule = gallagher[gallagher.Trials <= 50].sort_values("Trials").drop_duplicates(["Trials", "Probability", "Amount"])
+    offers = list(zip(schedule.Probability, schedule.Amount))
+    assert schedule.Trials.tolist() == list(range(1, 51)) and len(set(offers)) == 50
+    for name, data in cohorts:
+        assert data.Choice.isin([0, 1, 2]).all()
+        for participant, group in data[data.Trials <= 43].sort_values("Trials").groupby("Subject"):
+            assert group.Trials.tolist() == list(range(1, 44))
+            positions = [offers.index(pair) for pair in zip(group.Probability, group.Amount)]
+            assert positions == sorted(set(positions))
+            hard = [None] * 43
+            for position, choice in zip(positions, group.Choice):
+                if position < 43 and choice != 2:
+                    hard[position] = choice
+            yield f"{name}:{int(participant)}", schedule.Probability[:43].tolist(), schedule.Amount[:43].tolist(), hard
 
 
 @collects("effort_offers", source="https://doi.org/10.1371/journal.pone.0262902",
