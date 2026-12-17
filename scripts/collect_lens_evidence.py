@@ -1282,6 +1282,7 @@ def _spot_records(data, entries, orbit, days=90):
           licence="Kepler public photometry. Derived summaries only. Cite Kirk and others 2016, doi:10.3847/0004-6256/151/3/68.",
           columns=["star", "depth", "windows"], digits=9)
 def spot_windows():
+    sys.path.insert(0, str(FOLDER.parents[2]))
     catalogue = _eclipses()
     for key, orbit, _ in synchronization():
         orbit = short(orbit)  # Match the periods stored in the published comparison.
