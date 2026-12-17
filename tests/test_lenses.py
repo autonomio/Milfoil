@@ -80,12 +80,52 @@ class LensTests(TestCase):
                 m.next_effort(invalid)
 
     def test_effort_experiment_keeps_the_contract_comparison(self):
-        original, task = model("delegation").evidence()
+        original, task, offers = model("delegation").evidence()
         self.assertEqual((original["sources"], original["held_back"]["sources"]), (14, 2))
         self.assertEqual((task["sources"], task["held_back"]["sources"]), (94, 53))
         self.assertEqual(task["held_back"]["average"], [.377, .378])
         self.assertEqual(task["verdict"], "level")
+        self.assertEqual((offers["sources"], offers["held_back"]["sources"]), (514, 260))
+        self.assertEqual(offers["held_back"]["average"], [.344, .347])
+        self.assertLess(offers["held_back"]["luck"], .05)
+        self.assertEqual(offers["verdict"], "level")
         self.assertEqual(standing("delegation")["ranges"], [])
+
+    def test_effort_on_a_new_offer_omits_the_person_and_every_answer_to_the_offer(self):
+        import numpy as np
+
+        m = model("delegation")
+        rows = evidence.table("effort_offers")["rows"]
+        terms, choices, train = m._trials(rows)
+        self.assertEqual((len(terms), np.isfinite(choices).sum()), (70, 24290))
+        self.assertEqual(len(set(map(tuple, terms[:, :2]))), len(terms))
+        self.assertAlmostEqual(terms[19, 0], .12)
+        self.assertEqual(np.isfinite(choices[:, 19]).sum(), len(rows))
+        self.assertEqual(choices[:, 19].sum(), 208)
+        self.assertEqual(choices[:, 13].sum(), 285)
+        self.assertLess(np.isfinite(choices[:, -1]).sum(), len(rows))
+        forecasts = m._unseen(terms, choices, train)
+        i = next(i for i, row in enumerate(rows) if evidence.held_back(row["participant"]))
+        row = rows[i]
+        history = list(zip(row["probability"], row["reward"], row["hard"], strict=True))[:19]
+        expected = forecasts[i, 19]
+        self.assertAlmostEqual(m.offer_chance(history, .12, 4.12), expected)
+        for r in rows:
+            r["hard"][19] = 1 - r["hard"][19]
+            if evidence.held_back(r["participant"]):
+                r["hard"] = [0] * len(r["hard"])
+        with patch.object(m, "table", return_value={"rows": rows}):
+            self.assertAlmostEqual(m.offer_chance(history, .12, 4.12), expected)
+        choices[train[0], 19:] = 1 - choices[train[0], 19:]
+        self.assertAlmostEqual(m._unseen(terms, choices, train)[train[0], 19], forecasts[train[0], 19])
+
+    def test_effort_offer_inputs_stay_in_the_studied_task(self):
+        m = model("delegation")
+        self.assertTrue(0 < m.offer_chance([], .5, 2.15) < 1)
+        for args in [([], .3, 2), ([], .5, 1), ([], .5, float("nan")), ([(.5, 2, 2)], .5, 2),
+                     ([(.5, 2, 1)] * 70, .5, 2)]:
+            with self.assertRaises(ValueError):
+                m.offer_chance(*args)
 
     def test_sending_by_type_uses_only_development_sessions(self):
         m = model("signaling")

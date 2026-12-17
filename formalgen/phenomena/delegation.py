@@ -111,13 +111,36 @@ def _level(costs, chances, bonus):
     return best / (len(costs) - 1)
 
 
-def _offers(rows):
-    """The easy task pays $1 with the same chance. Effort wins a chance at the difference."""
+def _terms(chances, prizes):
+    """The easy task earns one displayed unit on the same draw."""
     import numpy as np
 
-    chances, prizes = rows[0]["probability"], rows[0]["reward"]
     extra = [predict(p, 0, 0, reward - 1, 0)["surplus"] for p, reward in zip(chances, prizes, strict=True)]
     return np.column_stack([chances, np.subtract(prizes, 1), extra, np.arange(len(extra))])
+
+
+def _offers(rows):
+    sequence = max(rows, key=lambda row: len(row["probability"]))
+    return _terms(sequence["probability"], sequence["reward"])
+
+
+def _fit(x, choices, baseline, penalty):
+    """One regularized logistic response per person. Missing choices make no contribution."""
+    import numpy as np
+
+    observed = np.isfinite(choices)
+    coefficients = np.zeros((len(choices), x.shape[1]))
+    products = (x[:, :, None] * x[:, None, :]).reshape(len(x), -1)
+    for _ in range(12):
+        p = 1 / (1 + np.exp(-baseline - coefficients @ x.T))
+        curvature = (observed * p * (1 - p)) @ products
+        information = penalty * np.eye(x.shape[1]) + curvature.reshape(len(choices), x.shape[1], x.shape[1])
+        gradient = np.where(observed, choices - p, 0) @ x - penalty * coefficients
+        step = np.linalg.solve(information, gradient[:, :, None])[:, :, 0]
+        coefficients += step
+        if np.max(abs(step)) < 1e-9:
+            break
+    return coefficients
 
 
 def _profiles(features, choices):
@@ -127,12 +150,7 @@ def _profiles(features, choices):
     rate = (choices.sum(axis=0) + .5) / (len(choices) + 1)
     baseline = np.log(rate / (1 - rate))
     x = np.column_stack([np.ones(len(rate)), (features - features.mean(0)) / features.std(0)])
-    coefficients = np.zeros((len(choices), x.shape[1]))
-    for _ in range(10):
-        p = 1 / (1 + np.exp(-baseline - coefficients @ x.T))
-        information = np.eye(x.shape[1]) + np.einsum("ij,jk,jl->ikl", p * (1 - p), x, x)
-        gradient = (choices - p) @ x - coefficients
-        coefficients += np.linalg.solve(information, gradient[:, :, None])[:, :, 0]
+    coefficients = _fit(x, choices, baseline, 1)
     # Keep the average chance of accepting each offer at its observed, smoothed rate.
     shift = coefficients @ x.T
     for _ in range(10):
@@ -189,8 +207,90 @@ def _hard_task():
                                   "the last choice", "the earlier share of hard choices"],
                   unit="participants", error="root mean square error in choice probability", source=data["source"],
                   locator=data["locator"], scope="One choice ahead, using earlier choices to update how the participant "
-                  "responds to chance, prize, the expected extra pay and trial order. The easy task pays a dollar on the "
-                  "same draw. This tests taking on work, not the owner's return or whether the task was completed.")
+                  "responds to chance, prize, the expected extra pay and trial order. The easy task earns one displayed "
+                  "dollar on the same draw. Participants were offered 10% of winnings. This measures the choice to work.")
+
+
+def _trials(rows):
+    """Keep short sessions short. An unreached trial is not a choice of easy work."""
+    import numpy as np
+
+    terms = _offers(rows)
+    choices = np.full((len(rows), len(terms)), np.nan)
+    for i, row in enumerate(rows):
+        choices[i, :len(row["hard"])] = row["hard"]
+    train = np.flatnonzero([not held_back(row["participant"]) for row in rows])
+    return terms, choices, train
+
+
+def _new_profiles(terms, train, omit, query):
+    """Never use the take-up of the requested offer. Only the displayed schedule sets the units."""
+    import numpy as np
+
+    def design(features):
+        return np.column_stack([np.ones(len(features)), (features - terms.mean(0)) / terms.std(0)])
+
+    choices = train.copy()
+    choices[:, omit] = np.nan
+    coefficients = _fit(design(terms), choices, 0, .25)
+    return 1 / (1 + np.exp(-coefficients @ design(query).T))
+
+
+def offer_chance(history, probability, reward):
+    """Chance of choosing hard work. History contains (probability, displayed hard prize, chose hard) triples."""
+    import numpy as np
+
+    terms, choices, train = _trials(table("effort_offers")["rows"])
+    history = list(history)
+    offers = [(p, r) for p, r, _ in history] + [(probability, reward)]
+    past = [hard for _, _, hard in history]
+    if (len(offers) > len(terms) or any(choice not in (0, 1) for choice in past)
+            or any(p not in (.12, .5, .88) or not 1.24 <= r <= 4.21 for p, r in offers)):
+        raise ValueError("Use up to 69 earlier choices (0 or 1), chances .12, .5 or .88 and prizes from 1.24 to 4.21.")
+    query = _terms(*zip(*offers, strict=True))
+    omit = np.all(terms[:, :2] == query[-1, :2], axis=1)
+    profiles = _new_profiles(terms, choices[train], omit, query)
+    return list(_next(profiles, past))[-1]
+
+
+def _unseen(terms, choices, train):
+    """Predict each choice with its offer absent from every profile and its participant absent from the pool."""
+    import numpy as np
+
+    predictions = np.full_like(choices, np.nan)
+    for j in range(len(terms)):
+        rates = _new_profiles(terms, choices[train], j, terms[:j + 1])
+        past = choices[:, :j]
+        log_weight = (past == 1) @ np.log(rates[:, :j]).T + (past == 0) @ np.log1p(-rates[:, :j]).T
+        log_weight[train, np.arange(len(train))] = -np.inf
+        weights = np.exp(log_weight - log_weight.max(1, keepdims=True))
+        predictions[:, j] = (weights @ rates[:, j]) / weights.sum(1)
+    return predictions
+
+
+def _effort_offers():
+    """Can the offer's terms predict take-up without knowing its usual acceptance rate?"""
+    import numpy as np
+
+    data = table("effort_offers")
+    terms, choices, train = _trials(data["rows"])
+    # A separate indicator for the middle chance lets the three chances have independent thresholds.
+    chance, extra, expected, _ = terms.T
+    extended = np.column_stack([terms, chance == .5, np.log(extra), chance + expected])
+    columns = [(0, 1, 2, 3), (0, 1, 3), (0, 4, 1, 3), (0, 4, 5, 3), (0, 1, 2), (2, 3), (6, 3), (0, 3), (1, 3)]
+    forecasts = [_unseen(extended[:, use], choices, train) for use in columns]
+    previous = np.column_stack([np.full(len(choices), .5), choices[:, :-1]])
+    forecasts.extend([previous, (.5 + previous.cumsum(1)) / (2 + np.arange(len(terms)))])
+    misses = np.sqrt(np.mean((np.array(forecasts) - choices) ** 2, axis=2, where=np.isfinite(choices)))
+    errors = {row["participant"]: [miss] for row, miss in zip(data["rows"], misses.T, strict=True)}
+    return versus(errors, rivals=["separate effects of chance and prize", "a threshold per chance and a shared prize effect",
+                                  "a threshold per chance and the log of the extra prize", "a forecast without trial order",
+                                  "expected extra pay and trial order", "expected gross pay and trial order",
+                                  "chance and trial order", "prize and trial order", "the last choice",
+                                  "the earlier share of hard choices"],
+                  unit="participants", error="root mean square error in choice probability on unseen offers",
+                  source=data["source"], locator=data["locator"], scope="One choice ahead in two timed tasks. Every fit excludes "
+                  "the participant and all responses to the current offer. Each person counts once regardless of session length.")
 
 
 def evidence():
@@ -204,7 +304,7 @@ def evidence():
     return [versus(errors, rivals=["the usual effort elsewhere, whatever the pay"], unit="papers", error="points of the effort scale off",
                    source=data["source"], locator=data["locator"],
                    scope="Effort found, as the share that tried or the mean level, against the level that pays the worker most."),
-            _hard_task()]
+            _hard_task(), _effort_offers()]
 
 
 def checks():
