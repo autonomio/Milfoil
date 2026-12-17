@@ -1077,7 +1077,8 @@ class LensTests(TestCase):
                 module.evidence()
                 return [m.call_args_list for m in tracked]
 
-        tables = {k: evidence.table(k) for k in ("commutes", "commute_transit", "intentions", "action_panels", "causation")}
+        tables = {k: evidence.table(k) for k in ("commutes", "commute_transit", "intentions", "action_panels",
+                                                "causation", "canvassing")}
 
         def forecasts():
             return (inputs(model("behavior"), ["transfer_response", "_transit", "follow_through", "_consensus"], tables)
@@ -1090,7 +1091,7 @@ class LensTests(TestCase):
         for row in tables["intentions"]["rows"] + tables["action_panels"]["rows"]:
             if evidence.held_back(row["paper"]):
                 row["and_did"] = row["and_did_too"] = 0
-        for row in tables["causation"]["rows"]:
+        for row in tables["causation"]["rows"] + tables["canvassing"]["rows"]:
             if evidence.held_back(row["trial"].split(",")[0]):
                 row["effect"] += 1
         self.assertTrue(all(baseline))
@@ -1101,7 +1102,7 @@ class LensTests(TestCase):
         lifetimes, = model("renewal").evidence()
         trial, = model("causation").evidence()
         for result, counts, average in [(commute, (52, 25), [.778, .704]), (intentions, (56, 25), [14.2, 13.2]),
-                                        (lifetimes, (80, 38), [4.41, 4.44]), (trial, (21, 9), [23.9, 30.7])]:
+                                        (lifetimes, (80, 38), [4.41, 4.44]), (trial, (22, 9), [23.9, 32.2])]:
             self.assertEqual((result["sources"], result["held_back"]["sources"]), counts)
             self.assertEqual(result["held_back"]["average"], average)
             self.assertEqual(result["verdict"], "level")

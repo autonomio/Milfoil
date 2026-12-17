@@ -148,8 +148,8 @@ def selection_sensitivity(strata, reference):
 
 def evidence():
     """Trials in which many people did not take what they were offered. The random offer gives the effect on those who did."""
-    data, trials = table("causation"), {}
-    for row in data["rows"]:
+    data, extra, trials = table("causation"), table("canvassing"), {}
+    for row in data["rows"] + extra["rows"]:
         fewest, kinds = _two_kinds(row)
         if fewest < 20:
             continue
@@ -177,7 +177,8 @@ def evidence():
                                    "the usual effect elsewhere", "other trials of the same offer when available",
                                    "adjusting for all recorded kinds", "repeating the selection correction and pooling",
                                    "limiting the correction toward zero and pooling"], unit="trials",
-                   error="% of the usual outcome off the effect", source=data["source"], locator=data["locator"],
+                   error="% of the usual outcome off the effect", source=data["source"],
+                   locator=" ".join([data["locator"], extra["source"], extra["locator"]]),
                    scope="Predict the random-offer estimate from takers and others in two baseline groups, at least 20 per cell. "
                          "The sensitivity rival repeats the observed selection correction and averages with other development "
                          "trials, matching the offer when possible. The bounded variant uses zero for unmatched offers. "

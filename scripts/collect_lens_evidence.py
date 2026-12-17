@@ -4000,6 +4000,21 @@ def _halves(values):
     return above * (1 + (values > values[above].median()))
 
 
+@collects("canvassing", source="https://doi.org/10.7910/DVN/EWISS3",
+          locator="Foos and John, 2014 turnout. Compare assignment to canvassing with a leaflet alone. "
+                  "Contact at the household level, prior turnout in 2010 and adjustment for ward.",
+          licence="CC0 1.0", columns=["trial", "outcome", "split_by", "takers", "takers_mean", "others", "others_mean", "effect"])
+def canvassing():
+    d = frame(HARVARD + "2856803", sep="\t")
+    # Eight household IDs recur in both wards. Only the pair identifies a household.
+    household = d.groupby(["ward", "id"])
+    if household.group.nunique().max() != 1:
+        raise ValueError("Check assignment within household")
+    d = d.assign(contacted=household.contact.transform("max"), offered=d.group == 1)
+    yield ("United Kingdom 2014, canvassing", "voted", "voted before",
+           *_trial(d[d.group.isin([1, 2])], "turnout", "contacted", "offered", "turnout2010", "ward"))
+
+
 @collects("causation", source="https://doi.org/10.60600/YU/B9TZNZ",
           locator="23 random trials in which many people offered a treatment did not take it, from public files at Yale and Harvard "
                   "Dataverse, MIT, Edinburgh DataShare, CRAN and reifjulian.github.io. Those offered it are split by their outcome before "
