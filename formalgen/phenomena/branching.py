@@ -1,7 +1,9 @@
 """Branching and extinction."""
 
+from math import comb
+
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -98,20 +100,154 @@ def invariants():
                   children)]
 
 
+def _occupancy(h, n, s):
+    """Allocate s continuing children uniformly to n broods of h slots, without replacement.
+
+    Return the expected number of occupied broods, mean and variance of the number of continuing
+    sibling pairs, and its covariance with the number of empty broods.
+    """
+    m = n * h
+    empty = n * (comb(m - s, h) / comb(m, h))
+    if m < 2:
+        return n - empty, 0, 0, 0
+    pairs = s * (s - 1) * (h - 1) / (2 * (m - 1))
+    # Two distinct slot pairs can share one slot or none. Summing their indicator covariances gives
+    # the variance below. Conditional on an empty brood, the same s children occupy m-h slots.
+    variance = pairs * (m - h) * (m - s) * (m - s - 1) / ((m - 1) * (m - 2) * (m - 3)) if m >= 4 else 0
+    covariance = empty * pairs * h / (m - h - 1) if m - h >= 2 else 0
+    return n - empty, pairs, variance, covariance
+
+
+def _brood_counts(broods, pairs):
+    """Summaries of the parents that have grandchildren. No observed count of those parents enters here."""
+    total = links = parents = active = least = most = fewest_pairs = most_pairs = 0
+    independent = occupied = expected = variance = covariance = 0.
+    sizes = set()
+    for h, n, s in broods:
+        if (not all(type(v) is int for v in (h, n, s)) or h < 0 or n < 1 or h in sizes or not 0 <= s <= n * h):
+            raise ValueError("Give each brood size once, with its parent count and the number of continuing children.")
+        sizes.add(h)
+        total += n
+        if not h:
+            continue
+        parents += n
+        links += n * h
+        active += s
+        least += (s + h - 1) // h
+        most += min(n, s)
+        # Fewest pairs when spread evenly, most when filling one brood at a time.
+        q, r = divmod(s, n)
+        fewest_pairs += n * comb(q, 2) + r * q
+        q, r = divmod(s, h)
+        most_pairs += q * comb(h, 2) + comb(r, 2)
+        independent += n * (1 - (1 - s / (n * h)) ** h)
+        count, mu, var, cov = _occupancy(h, n, s)
+        occupied += count
+        expected += mu
+        variance += var
+        covariance += cov
+    if not total or (parents and not 1 <= parents - active <= total - links):
+        raise ValueError("The counts must include all nodes of the forest, including leaves.")
+    if type(pairs) is not int or not fewest_pairs <= pairs <= most_pairs:
+        raise ValueError("Supply nonempty brood counts and a consistent number of continuing sibling pairs.")
+    if active:
+        # For a brood with b continuing children, (b-j)(b-j-1) >= 0. Sum over occupied broods
+        # and take the strongest consecutive-integer bound. Also b(b-1) <= max(h) (b-1).
+        j = 1 + 2 * pairs // active
+        least = max(least, -((2 * pairs - 2 * j * active) // (j * (j + 1))))
+        most = min(most, active + (-2 * pairs) // max(sizes))
+        if least > most:
+            raise ValueError("Sibling pairs contradict the brood counts.")
+    excess = pairs - expected
+    adjust = excess * covariance / variance if variance else 0
+    return total, parents, links, least, most, independent, occupied, excess, adjust
+
+
+def _estimates(counts, training):
+    """Fit the correction and remaining bias per node, using only other development forests of this kind."""
+    import numpy as np
+
+    n, _, _, low, high, independent, occupied, excess, adjust = counts
+    width = high - low
+    raw = occupied - adjust
+    design = np.array([[(b - a) / size, delta / size, extra / size, (size - ended - base) / size]
+                       for (size, _, _, a, b, _, base, extra, delta), ended in training if b > a])
+    if not len(design):
+        raise ValueError("No development forests of this kind.")
+    x, y = design[:, :3], design[:, 3]
+
+    features = np.array([width, adjust, excess])
+
+    def fitted(*cols):
+        slope = np.linalg.lstsq(x[:, cols], y, rcond=None)[0]
+        return occupied + features[list(cols)] @ slope
+
+    estimate, scaled, linear = fitted(0, 1), fitted(1), fitted(0, 2)
+    guesses = (round(estimate), estimate, low, high, (low + high) / 2, independent, round(independent), occupied,
+               round(occupied), raw, round(raw), scaled, round(scaled), fitted(0), fitted(2), linear, round(linear))
+    return [n - min(high, max(low, v)) for v in guesses]
+
+
+def _forests(rows):
+    return {row["source"]: (_brood_counts(row["broods"], row["pairs"]), row["ended"]) for row in rows}
+
+
+def _training(forests, omit=None):
+    return [item for key, item in forests.items() if key != omit and not held_back(key)]
+
+
+def ended_chains(broods, pairs, kind):
+    """Estimate how many nodes have no grandchildren from child counts and one sibling-pair count.
+
+    Supply (brood size, node count, children with children) for every size including zero, and the total
+    number of unordered same-parent pairs of children who both have children. Use school, forum or word
+    for the kind of forest used for calibration.
+    """
+    counts = _brood_counts(broods, pairs)
+    known = _forests(row for row in table("broods")["rows"] if row["kind"] == kind)
+    return _estimates(counts, _training(known))[0]
+
+
+def _forest_errors(rows):
+    errors = {}
+    for kind in sorted({row["kind"] for row in rows}):
+        forests = _forests(row for row in rows if row["kind"] == kind)
+        rates = {key: ended / counts[0] for key, (counts, ended) in forests.items()}
+        for key, (counts, ended) in forests.items():
+            n, parents, links = counts[:3]
+            guesses = _estimates(counts, _training(forests, key))
+            direct = predict(parents / n, 1, links / parents, 2)["extinct_by"]
+            estimates = [guesses[0] / n, direct, 1 - parents / n, usual(rates, key), *(v / n for v in guesses[1:])]
+            errors[key] = [[100 * abs(guess - ended / n) for guess in estimates]]
+    return errors
+
+
 def evidence():
-    """Published outbreaks. How many cases infect anyone, and how many, forecasts how many have no one two steps on."""
-    errors, data = {}, table("branching")
+    """Reconstruct two-generation endings from counts. Preserve the earlier forecasts on published trees."""
+    data, broods = table("branching"), table("broods")
+    errors = _forest_errors(broods["rows"])
+    direct = "one chance and mean brood size for all nodes"
+    alternatives = ["the unrounded estimate", "the fewest continuing families allowed by the bounds",
+                    "the most allowed", "the middle of the bounds", "independent children of each brood size",
+                    "rounding the independent estimate", "filling slots at random", "rounding that allocation",
+                    "adjusting only for excess sibling pairs", "rounding that adjustment", "fitting its strength alone",
+                    "a rounded correction fitted to sibling pairs alone", "fitting only the distance between the bounds",
+                    "fitting only the excess pair count", "fitting both without the covariance", "rounding that fit"]
     ended = {row["paper"]: row["other_without_grandchildren"] / row["other_cases"] for row in data["rows"]}
     for row in data["rows"]:
         paper, p, brood = row["paper"], row["first_spreaders"] / row["first_cases"], row["first_infected"] / row["first_spreaders"]
-        errors[paper] = [[100 * abs(guess - ended[paper])
-                          for guess in (predict(p, 1, brood, 2)["extinct_by"], 1 - p, usual(ended, paper))]]
-    return [versus(errors, rivals=["chains that end only at their first case", "the usual share in other papers"],
-                   unit="outbreak papers", error="points off the share of ended chains", source=data["source"],
-                   locator=data["locator"], gives="extinct_by", times=(.01,),
-                   scope="Cases without anyone infected two steps on, in the half of each paper not used for the numbers. A "
-                         "random spread with the same mean does worse than all of these. Tracing stops at some point, which ends "
-                         "chains on paper, and outbreaks of one case are never published.")]
+        original = predict(p, 1, brood, 2)["extinct_by"]
+        # No sibling counts here. Keep the same forecast in every column requiring those extra measurements.
+        guesses = [original, original, 1 - p, usual(ended, paper)] + [original] * len(alternatives)
+        errors[paper] = [[100 * abs(guess - ended[paper]) for guess in guesses]]
+    return [versus(errors, rivals=[direct, "ending in one step", "the usual share in similar sources", *alternatives],
+                   unit="tree collections", error="points off the share without grandchildren",
+                   source=broods["source"], locator=broods["locator"] + ". " + data["source"] + ". " + data["locator"],
+                   gives="extinct_by", times=(.01,), variants={direct: {}},
+                   scope="The gain needs counts from both generations, including continuing sibling pairs. Estimate the number "
+                         "of lines ending within two steps, fitting the pair correction and bias by forest type. The range "
+                         "covers the direct equation across sources. The original 49 papers alone remain level. Tracing and "
+                         "observation cutoffs can end lines on paper.")]
 
 
 def checks():

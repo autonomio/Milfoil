@@ -1491,6 +1491,134 @@ def branching():
                    sum(ended for _, ended in other))
 
 
+# One treebank per language. Freeze the v2.16 files used, including single-file dev and train sets where available.
+TREEBANKS = """
+Abkhaz-AbNC/ab_abnc/test Afrikaans-AfriBooms/af_afribooms/test,dev,train Akkadian-RIAO/akk_riao/test
+Akuntsu-TuDeT/aqz_tudet/test Albanian-STAF/sq_staf/test,dev,train Amharic-ATT/am_att/test
+Arabic-NYUAD/ar_nyuad/test,dev,train Armenian-ArmTDP/hy_armtdp/test,dev,train Bambara-CRB/bm_crb/test
+Beja-Autogramm/bej_autogramm/test Belarusian-HSE/be_hse/test,dev,train Bhojpuri-BHTB/bho_bhtb/test
+Bokota-ChibErgIS/sab_chibergis/test Bororo-BDT/bor_bdt/test,dev,train Breton-KEB/br_keb/test
+Cappadocian-TueCL/cpg_tuecl/test Catalan-AnCora/ca_ancora/test,dev,train Chinese-CFL/zh_cfl/test
+Chukchi-HSE/ckt_hse/test Czech-CAC/cs_cac/test,dev,train Danish-DDT/da_ddt/test,dev,train
+Dutch-LassySmall/nl_lassysmall/test,dev,train English-CHILDES/en_childes/test,dev,train Erzya-JR/myv_jr/test,train
+Faroese-FarPaHC/fo_farpahc/test,dev,train Finnish-FTB/fi_ftb/test,dev,train French-GSD/fr_gsd/test,dev,train
+Frisian_Dutch-Fame/qfn_fame/test Georgian-GLC/ka_glc/test,dev,train German-HDT/de_hdt/test,dev Gheg-GPS/aln_gps/test
+Greek-GUD/el_gud/test,train Guajajara-TuDeT/gub_tudet/test Gwichin-TueCL/gwi_tuecl/test
+Haitian_Creole-Adolphe/ht_adolphe/test,dev,train Hausa-SouthernAutogramm/ha_southernautogramm/test
+Hebrew-IAHLTwiki/he_iahltwiki/test,dev,train Highland_Puebla_Nahuatl-ITML/azz_itml/test
+Icelandic-IcePaHC/is_icepahc/test,dev,train Ika-ChibErgIS/arh_chibergis/test Indonesian-GSD/id_gsd/test,dev,train
+Irish-IDT/ga_idt/test,dev,train Italian-Old/it_old/test,dev,train Javanese-CSUI/jv_csui/test Kangri-KDTB/xnr_kdtb/test
+Karelian-KKPP/krl_kkpp/test Karo-TuDeT/arr_tudet/test Kazakh-KTB/kk_ktb/test,train Kiche-IU/quc_iu/test
+Komi_Zyrian-Lattice/kpv_lattice/test,train Korean-Kaist/ko_kaist/test,dev,train Kyrgyz-KTMU/ky_ktmu/test,train
+Latin-LLCT/la_llct/test,dev,train Latvian-LVTB/lv_lvtb/test,dev,train Lithuanian-ALKSNIS/lt_alksnis/test,dev,train
+Low_Saxon-LSDC/nds_lsdc/test,train Maghrebi_Arabic_French-Arabizi/qaf_arabizi/test,dev,train
+Maltese-MUDT/mt_mudt/test,dev,train Manx-Cadhan/gv_cadhan/test,train Moksha-JR/mdf_jr/test,train
+Naija-NSC/pcm_nsc/test,dev,train North_Sami-Giella/sme_giella/test,train Northwest_Gbaya-Autogramm/gya_autogramm/test
+Norwegian-Bokmaal/no_bokmaal/test,dev,train Odia-ODTB/or_odtb/test Old_East_Slavic-RNC/orv_rnc/test,dev,train
+Ottoman_Turkish-BOUN/ota_boun/test,train Persian-PerDT/fa_perdt/test,dev,train Pesh-ChibErgIS/pay_chibergis/test
+Phrygian-KUL/xpg_kul/test Portuguese-GSD/pt_gsd/test,dev,train Romanian-RRT/ro_rrt/test,dev,train
+Russian-Taiga/ru_taiga/test,dev Sanskrit-Vedic/sa_vedic/test,dev,train Scottish_Gaelic-ARCOSG/gd_arcosg/test,dev,train
+Sindhi-Isra/sd_isra/test,dev,train Skolt_Sami-Giellagas/sms_giellagas/test,train Slovak-SNK/sk_snk/test,dev,train
+Slovenian-SSJ/sl_ssj/test,dev,train Spanish-AnCora/es_ancora/test,dev,train Spanish_Sign_Language-LSE/ssp_lse/test
+Swedish-Talbanken/sv_talbanken/test,dev,train Swedish_Sign_Language-SSLC/swl_sslc/test Tamil-MWTT/ta_mwtt/test
+Teko-TuDeT/eme_tudet/test Telugu-MTG/te_mtg/test,dev,train Tupinamba-TuDeT/tpn_tudet/test
+Turkish-Tourism/tr_tourism/test,dev,train Ukrainian-ParlaMint/uk_parlamint/test,dev,train
+Umbrian-IKUVINA/xum_ikuvina/test Upper_Sorbian-UFAL/hsb_ufal/test,train Uyghur-UDT/ug_udt/test,dev,train
+Vietnamese-VTB/vi_vtb/test,dev,train Welsh-CCG/cy_ccg/test,dev,train Western_Armenian-ArmTDP/hyw_armtdp/test,dev,train
+Wolof-WTB/wo_wtb/test,dev,train Xavante-XDT/xav_xdt/test Yakut-YKTDT/sah_yktdt/test Yupik-SLI/ess_sli/test
+Zaar-Autogramm/say_autogramm/test
+""".split()
+
+
+def school_trees():
+    """Each degree holder belongs to the family of one earlier adviser, if any."""
+    import sqlite3
+    from contextlib import closing
+
+    raw = get("https://zenodo.org/api/records/23652111/files/mg.db/content", timeout=180)
+    if sha256(raw).hexdigest() != "97c5d9f35ea20f5c753759e7c02f2fa46f21e5e5e68329d139d3c9f57fe1b506":
+        raise ValueError("Unexpected Mathematics Genealogy database")
+    degree, parent, children = {}, {}, {}
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(raw)
+        db.execute("PRAGMA query_only=ON")
+        for who, year, school in db.execute(
+                "SELECT DEGMGID, DEGYEAR, SCHOOL FROM degrees WHERE typeof(DEGYEAR)='integer' "
+                "AND DEGYEAR BETWEEN 1001 AND 2025 ORDER BY DEGYEAR, DEGREE_ID"):
+            degree.setdefault(who, (year, school))
+        for a, b in db.execute("SELECT ADVISOR, STUDENT FROM students"):
+            if a in degree and b in degree and degree[a][0] < degree[b][0]:
+                parent[b] = min(a, parent.get(b, a))
+    # Assign one adviser before cutting the trees at 1950, so no child changes family at the cutoff.
+    parent = {b: a for b, a in parent.items() if degree[a][0] >= 1950}
+    for child, adviser in parent.items():
+        children.setdefault(adviser, []).append(child)
+    for root in sorted(children.keys() - parent.keys()):
+        school = degree[root][1]
+        if school and school != "NONE":
+            yield school, root, children
+
+
+def reply_trees():
+    data = get("https://zissou.infosci.cornell.edu/convokit/datasets/subreddit-corpus/reddit-corpus-small.corpus.zip")
+    threads = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for record in json.loads(archive.read("reddit-corpus-small/utterances.json")):
+            key = record["meta"]["subreddit"], record["root"]
+            threads.setdefault(key, {})[record["id"]] = record["reply_to"]
+    for (forum, root), parents in threads.items():
+        if len(parents) >= 20 and root in parents:
+            children = {}
+            for child, parent in parents.items():
+                if parent in parents and parent != child:
+                    children.setdefault(parent, []).append(child)
+            yield forum, root, children
+
+
+def sentence_trees():
+    for bank in TREEBANKS:
+        repo, code, parts = bank.split("/")
+        for part in parts.split(","):
+            data = get(f"https://raw.githubusercontent.com/UniversalDependencies/UD_{repo}/r2.16/{code}-ud-{part}.conllu")
+            for sentence in data.decode().strip().split("\n\n"):
+                children = {}
+                for line in sentence.splitlines():
+                    fields = line.split("\t")
+                    if fields[0].isdigit():  # Omit multi-word forms, empty nodes and comments.
+                        children.setdefault(int(fields[6]), []).append(int(fields[0]))
+                if len(children.get(0, [])) == 1 and len(children) > 1:
+                    yield code.split("_")[0], children[0][0], children
+
+
+@collects("broods", source="https://doi.org/10.5281/zenodo.23652111",
+          locator="Bar et al., Mathematics Genealogy Project. First dated degrees, 1950–2025, earliest adviser ID among "
+                  "those with earlier degrees, grouped by the root's school. ConvoKit small Reddit corpus "
+                  "(https://convokit.cornell.edu/documentation/reddit-small.html), threads of at least 20 posts per forum. "
+                  "Universal Dependencies v2.16 (https://universaldependencies.org/), nontrivial basic dependency trees by "
+                  "language. File list in TREEBANKS. Counts by brood size give parents and children who themselves have "
+                  "children. One total counts unordered pairs of those children sharing a parent",
+          licence="Genealogy MIT. ConvoKit source terms. UD CC BY or BY-SA per treebank. Only counts retained",
+          columns=["kind", "source", "broods", "pairs", "ended"], digits=12)
+def broods():
+    for kind, trees in (("school", school_trees), ("forum", reply_trees), ("word", sentence_trees)):
+        groups = {}
+        for key, root, children in trees():
+            counts, links = groups.setdefault(key, ({}, [0, 0]))
+            stack = [root]
+            while stack:
+                brood = children.get(stack.pop(), ())
+                active = sum(child in children for child in brood)
+                row = counts.setdefault(len(brood), [0, 0])
+                row[0] += 1
+                row[1] += active
+                links[0] += active * (active - 1) // 2
+                links[1] += active == 0
+                stack.extend(brood)
+        for key, (counts, totals) in sorted(groups.items()):
+            if sum(n for n, _ in counts.values()) >= 20:
+                yield kind, key, [[size, *counts[size]] for size in sorted(counts)], *totals
+
+
 # Growing networks with dated links. In two-sided ones only the second side receives.
 GROWING = """opsahl-ucsocial dblp-cite wiki_talk_nds wiki_talk_eo wiki_talk_eu wiki_talk_gl wiki_talk_lv wiki_talk_bn
 wiki_talk_sk wiki_talk_el wiki_talk_sr wiki_talk_ca wiki_talk_sv wiki_talk_vi wiki_talk_ja wiki_talk_pl wiki_talk_nl wiki_talk_ru

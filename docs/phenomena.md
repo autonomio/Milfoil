@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 47 were great, 12 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 48 were great, 11 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -193,6 +193,18 @@ With rotation frequency n in revolutions per second and diameter D, the airspeed
 The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html) measures thrust and torque separately. Divide nominal speeds rounded to 100 rpm into lower and upper halves. The comparison covers 14,876 upper-half readings for 254 designs. On 126 held-back designs, mean torque error was 2.09% against 2.20% for a robust local line. Nine in ten misses were within 4.51% against 4.69%. Each method won on 63 designs. The gain was inconclusive inside the slower run's range of advance ratios alone, with speed increases below 5% removed, or with entire product lines held back.
 
 The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
+
+### Branching with sibling counts
+
+How many nodes have no grandchildren? Suppose three parents have two children each. Three of the six children go on to have one child each. If two of those three are siblings, two parents have grandchildren. If none are siblings, three parents do. Including the leaves, ten or nine of the twelve nodes have no grandchildren.
+
+Use `formalgen.phenomena.branching.ended_chains([[0,6,0], [1,3,0], [2,3,3]], 1, "school")` for the first case. Give one row per brood size, listing that size, the number of nodes with that many children and how many of their children have children. Count unordered pairs of continuing siblings across the whole forest. This requires observations through the second generation.
+
+Within each size, allocate the continuing children without replacement. Extra pairs imply more empty broods. Adjust the expected count by the excess pair count times the covariance of empty broods and pairs divided by the variance of pairs. Fit the strength of this correction and a bias proportional to the distance between the count bounds on other development sources of the same kind. Round within those bounds.
+
+The [counts](../formalgen/phenomena/data/broods.json) cover 498 schools from [mathematical genealogies](https://doi.org/10.5281/zenodo.23652111) (`school`), 100 [discussion forums](https://convokit.cornell.edu/documentation/reddit-small.html) (`forum`) and 100 languages from [Universal Dependencies](https://universaldependencies.org/) (`word`). On 357 held-back collections the mean miss fell from 0.150 to 0.124 percentage points. Nine in ten misses were within 0.338 against 0.424. The gain held on schools alone and on the 252 collections where the bounds left a choice. Forums and languages were inconclusive separately.
+
+Including the 49 original papers unchanged, the 90th percentile fell from 0.617 to 0.536 points. This comparison reused the split after earlier trials. The tail is sensitive to calibration. Fitting the same correction with pair variance in place of the width and leaving the count unrounded gave 0.521 across all sources and 0.387 on the new collections alone. The 10.4-point range on `extinct_by` measures the direct branching equation across all settings. On the papers alone that equation remains level with a 26.7-point range.
 
 ### Complementarity and combined efficiency
 
