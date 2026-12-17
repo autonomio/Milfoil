@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 49 were great, 10 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 50 were great, 9 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -193,6 +193,16 @@ With rotation frequency n in revolutions per second and diameter D, the airspeed
 The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html) measures thrust and torque separately. Divide nominal speeds rounded to 100 rpm into lower and upper halves. The comparison covers 14,876 upper-half readings for 254 designs. On 126 held-back designs, mean torque error was 2.09% against 2.20% for a robust local line. Nine in ten misses were within 4.51% against 4.69%. Each method won on 63 designs. The gain was inconclusive inside the slower run's range of advance ratios alone, with speed increases below 5% removed, or with entire product lines held back.
 
 The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
+
+### Selection between wavelengths
+
+Two wavelengths fade at different rates as light travels through water. The share of the first changes with the difference in attenuation. To estimate the 380 nm share of the sum at 380 and 490 nm, use `formalgen.phenomena.selection.spectral_share(upper, lower, middle)`. Give each endpoint as pressure in dbar and irradiance at 380, 412 and 490 nm in W/m²/nm. At the middle pressure supply only the last two bands. For example, `spectral_share([5, 4, 8, 4], [45, 1, 2, 4], [25, 4, 4])` gives one third.
+
+Interpolate the log ratios to 490 nm along pressure. Add the departure from that line at 412 nm to the log ratio at 380 nm, scaled by the wavelength span ratio 110/78. This assumes the departure changes linearly with wavelength. Apply the resulting change in log odds as the advantage over one interval.
+
+The [International Argo Program and contributing national programs](https://argo.ucsd.edu/data/acknowledging-argo/) provide the [profiles](https://doi.org/10.17882/42182) through the Global Ocean Observing System. The comparison covers 2,513 reconstructions in 479 profiles through 2025. All intervals on one float count together. With 143 floats held back, the mean miss fell from 0.497 percentage points with a linear correction to 0.472. The 90th percentile fell from 1.19 to 1.03 points. Excluding unverified readings retained the gain. Keeping only the shortest available interval per reading or testing 2026 separately was inconclusive. A quadratic correction after applying the constant-advantage model also tied at 1.03 points.
+
+Including the original 24 countries unchanged, the 90th percentile was 1.28 points against 1.47 with the linear correction and 1.43 for the tightest rival. The 4.47-point range on `frequency_A` combines both applications without the spectral correction. The country forecasts alone remain inconclusive with a 37.5-point range. The optical gain requires readings on both sides of the gap.
 
 ### Consensus from ranked revisions
 
