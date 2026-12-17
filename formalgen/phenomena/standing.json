@@ -948,8 +948,8 @@
   "lines": [
    "Model.",
    "Only 2 of 14 papers are held back, too few to rule out luck.",
-   "No clear gain over ignoring expected extra pay on 53 participants it had not seen. In nine of ten participants it was at most 0.477 root mean square error in choice probability, against 0.477.",
-   "No clear gain over a threshold per chance and the log of the extra prize on 260 participants it had not seen. In nine of ten participants it was at most 0.46 root mean square error in choice probability on unseen offers, against 0.461. With a forecast without trial order it would be 0.455."
+   "No clear gain over adapting response strength alone on 53 participants it had not seen. In nine of ten participants it was at most 0.462 root mean square error in choice probability, against 0.469.",
+   "Beats adapting to recent workload alone on 260 participants it had not seen. In nine of ten participants it was at most 0.448 root mean square error in choice probability on unseen offers, against 0.454."
   ],
   "ranges": []
  },

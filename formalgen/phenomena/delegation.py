@@ -172,6 +172,101 @@ def _next(profiles, history):
         yield float(weights @ profiles[:, len(history)])
 
 
+def effort_warning(history):
+    """Flag elevated forecast error on offers 18–34 from the shared first 17 choices alone."""
+    if len(history) != 17 or any(choice not in (0, 1) for choice in history):
+        raise ValueError("Give the first 17 choices in order, 0 for easy and 1 for hard.")
+    row = table("hard_task")["rows"][0]
+    return _warning(row["probability"], row["reward"], history)
+
+
+def _warning(chances, rewards, history):
+    pairs = reversals = 0
+    for i in range(17):
+        for j in range(17):
+            if (chances[i] >= chances[j] and rewards[i] >= rewards[j]
+                    and (chances[i] > chances[j] or rewards[i] > rewards[j])):
+                pairs += 1
+                reversals += int(history[i] < history[j])
+    return dict(pairs=pairs, reversals=reversals, elevated=10 * reversals >= pairs)
+
+
+def _load(past):
+    """Hard minus easy choices in the preceding three trials. Missing positions at the start count as zero."""
+    import numpy as np
+
+    load = np.column_stack([np.zeros(len(past)), (2.0 * past - 1).cumsum(1)])
+    load[:, 3:] -= load[:, :-3]
+    return load
+
+
+_STRENGTH = (.5, 1, 1.5, 2)
+_EFFECT = (-1 / 3, 0, 1 / 3)
+_ADAPTIVE_RIVALS = ["the earlier forecast", "adapting to recent workload alone", "adapting response strength alone",
+                    "adapting only during a warning"]
+
+
+def _logits(profiles):
+    import numpy as np
+
+    return np.array(_STRENGTH)[:, None, None] * np.log(profiles / (1 - profiles))
+
+
+def _mix(totals):
+    """Return full, original, workload-only and strength-only forecasts from the same weighted votes."""
+    import numpy as np
+
+    # Each entry carries total weight and the weight voting for hard, by case and response strength.
+    all_loads, no_load = sum(totals), totals[_EFFECT.index(0)]
+    unit = _STRENGTH.index(1)
+    mass, hard = np.stack([all_loads.sum(2), no_load[:, :, unit], all_loads[:, :, unit], no_load.sum(2)], axis=1)
+    return hard / mass
+
+
+def _sequence(profiles, history):
+    """Score one person's choices in order, updating the weight of each response after each choice."""
+    import numpy as np
+
+    end = min(len(history) + 1, profiles.shape[1])
+    base = _logits(profiles[:, :end])
+    load = _load(np.array([history]))[0, :end]
+    totals = []
+    for effect in _EFFECT:
+        chance = 1 / (1 + np.exp(-base - effect * load))
+        observed = np.where(history[:end - 1], chance[:, :, :-1], 1 - chance[:, :, :-1])
+        weight = np.ones_like(chance)
+        weight[:, :, 1:] = observed.cumprod(2)
+        totals.append(np.stack([weight.sum(1).T, (weight * chance).sum(1).T]))
+    return _mix(totals)
+
+
+def _adaptive(profiles, past, omit):
+    """Batch version of the last step of _sequence, excluding each person's own profile."""
+    import numpy as np
+
+    load = _load(past)
+    base = _logits(profiles).reshape(-1, profiles.shape[1])
+    earlier = base[:, :-1]
+    linear = past @ earlier.T
+    worked = (past * load[:, :-1]).sum(1, keepdims=True)
+    totals = []
+    for effect in _EFFECT:
+        # Sum log likelihood by the seven possible loads instead of building a person × profile × trial array.
+        score = linear + effect * worked
+        if effect == 0:
+            score -= np.logaddexp(0, earlier).sum(1)
+        else:
+            for level in range(-3, 4):
+                matches = load[:, :-1] == level
+                if matches.any():
+                    score -= matches @ np.logaddexp(0, earlier + effect * level).T
+        weight = np.exp(score)
+        weight.reshape(len(past), len(_STRENGTH), -1)[omit[0], :, omit[1]] = 0
+        chance = 1 / (1 + np.exp(-base[:, -1] - effect * load[:, -1:]))
+        totals.append(np.stack([weight, weight * chance]).reshape(2, len(past), len(_STRENGTH), -1).sum(3))
+    return _mix(totals)
+
+
 def next_effort(history):
     """Chance of choosing the harder task next, in the published 43-offer sequence."""
     import numpy as np
@@ -180,14 +275,40 @@ def next_effort(history):
     if len(history) >= len(rows[0]["hard"]) or any(choice not in (0, 1) for choice in history):
         raise ValueError("Give 0 for easy and 1 for hard on each earlier offer, at most 42 choices.")
     train = np.array([r["hard"] for r in rows if not held_back(r["participant"])])
-    return list(_next(_profiles(_offers(rows), train), history))[-1]
+    profiles = _profiles(_offers(rows), train)
+    return float(_sequence(profiles, history)[0, -1])
+
+
+def _choice_test(data, forecasts, rivals, error, scope):
+    """Keep every choice in the grade. Assess the advance warning separately on the next 17 choices."""
+    import numpy as np
+
+    rows = data["rows"]
+    _, choices, train = _trials(rows)
+    adaptive, original = forecasts[:2]
+    alerted = np.array([_warning(r["probability"], r["reward"], r["hard"])["elevated"] for r in rows])
+    gated = original.copy()
+    gated[alerted, 17:34] = adaptive[alerted, 17:34]
+    predictions = np.insert(forecasts, 4, gated, axis=0)
+    misses = np.sqrt(np.mean((predictions - choices) ** 2, axis=2, where=np.isfinite(choices)))
+    errors = {row["participant"]: [miss] for row, miss in zip(rows, misses.T, strict=True)}
+    study = versus(errors, rivals=[*_ADAPTIVE_RIVALS, *rivals], unit="participants", error=error,
+                   source=data["source"], locator=data["locator"], scope=scope)
+    later = np.sqrt(np.mean((adaptive[:, 17:34] - choices[:, 17:34]) ** 2, axis=1))
+    cutoff = np.sort(later[train])[int(np.ceil(.9 * len(train))) - 1]
+    unseen = np.ones(len(rows), dtype=bool)
+    unseen[train] = False
+    difficult = unseen & (later > cutoff)
+    study["warning"] = dict(through=17, until=34, cutoff=float(cutoff), flagged=int(sum(unseen & alerted)),
+                            high_error=int(sum(difficult)), caught=int(sum(difficult & alerted)))
+    return study
 
 
 def _hard_task():
     """Each worker faces the same offers. Compare the full set of probability forecasts once per worker."""
     import numpy as np
 
-    data, errors, fits = table("hard_task"), {}, {}
+    data, predictions, fits = table("hard_task"), [], {}
     rows = data["rows"]
     features = _offers(rows)
     columns = [(0, 1, 2, 3), (0, 1, 2), (0, 1, 3), (0, 1), (2,), (0,), (1,), ()]
@@ -197,18 +318,20 @@ def _hard_task():
         if omit not in fits:
             train = np.array([r["hard"] for r in rows if not held_back(r["participant"]) and r["participant"] != omit])
             fits[omit] = [_profiles(features[:, use], train) for use in columns]
-        forecasts = [list(_next(model, choices)) for model in fits[omit]]
-        forecasts.extend([fits[omit][0].mean(0), np.r_[.5, choices[:-1]],
+        profiles, *others = fits[omit]
+        forecasts = list(_sequence(profiles, choices))
+        forecasts.extend(list(_next(model, choices)) for model in others)
+        forecasts.extend([profiles.mean(0), np.r_[.5, choices[:-1]],
                           (1 + np.r_[0, choices[:-1].cumsum()]) / (2 + np.arange(len(choices)))])
-        errors[who] = [np.sqrt(np.mean((np.array(forecasts) - choices) ** 2, axis=1))]
-    return versus(errors, rivals=["ignoring trial order", "ignoring expected extra pay",
-                                  "separate effects of chance and prize", "extra pay alone",
-                                  "chance alone", "prize alone", "a personal offset", "the usual rate at that offer",
-                                  "the last choice", "the earlier share of hard choices"],
-                  unit="participants", error="root mean square error in choice probability", source=data["source"],
-                  locator=data["locator"], scope="One choice ahead, using earlier choices to update how the participant "
-                  "responds to chance, prize, the expected extra pay and trial order. The easy task earns one displayed "
-                  "dollar on the same draw. Participants were offered 10% of winnings. This measures the choice to work.")
+        predictions.append(forecasts)
+    return _choice_test(data, np.stack(predictions, axis=1),
+                        rivals=["ignoring trial order", "ignoring expected extra pay",
+                                "separate effects of chance and prize", "extra pay alone",
+                                "chance alone", "prize alone", "a personal offset", "the usual rate at that offer",
+                                "the last choice", "the earlier share of hard choices"],
+                        error="root mean square error in choice probability",
+                        scope="One choice ahead in a familiar sequence. Earlier choices update response strength "
+                        "and the effect of recent workload. Participants were offered 10% of displayed winnings.")
 
 
 def _trials(rows):
@@ -250,16 +373,21 @@ def offer_chance(history, probability, reward):
     query = _terms(*zip(*offers, strict=True))
     omit = np.all(terms[:, :2] == query[-1, :2], axis=1)
     profiles = _new_profiles(terms, choices[train], omit, query)
-    return list(_next(profiles, past))[-1]
+    return float(_sequence(profiles, past)[0, -1])
 
 
-def _unseen(terms, choices, train):
+def _unseen(terms, choices, train, *, adaptive=False):
     """Predict each choice with its offer absent from every profile and its participant absent from the pool."""
     import numpy as np
 
-    predictions = np.full_like(choices, np.nan)
+    predictions = np.full((4, *choices.shape) if adaptive else choices.shape, np.nan)
     for j in range(len(terms)):
         rates = _new_profiles(terms, choices[train], j, terms[:j + 1])
+        if adaptive:
+            active = np.flatnonzero(np.isfinite(choices[:, j]))
+            omit = np.where(active[:, None] == train)
+            predictions[:, active, j] = _adaptive(rates, choices[active, :j], omit)
+            continue
         past = choices[:, :j]
         log_weight = (past == 1) @ np.log(rates[:, :j]).T + (past == 0) @ np.log1p(-rates[:, :j]).T
         log_weight[train, np.arange(len(train))] = -np.inf
@@ -277,20 +405,20 @@ def _effort_offers():
     # A separate indicator for the middle chance lets the three chances have independent thresholds.
     chance, extra, expected, _ = terms.T
     extended = np.column_stack([terms, chance == .5, np.log(extra), chance + expected])
-    columns = [(0, 1, 2, 3), (0, 1, 3), (0, 4, 1, 3), (0, 4, 5, 3), (0, 1, 2), (2, 3), (6, 3), (0, 3), (1, 3)]
-    forecasts = [_unseen(extended[:, use], choices, train) for use in columns]
+    columns = [(0, 1, 3), (0, 4, 1, 3), (0, 4, 5, 3), (0, 1, 2), (2, 3), (6, 3), (0, 3), (1, 3)]
+    forecasts = list(_unseen(terms, choices, train, adaptive=True))
+    forecasts.extend(_unseen(extended[:, use], choices, train) for use in columns)
     previous = np.column_stack([np.full(len(choices), .5), choices[:, :-1]])
     forecasts.extend([previous, (.5 + previous.cumsum(1)) / (2 + np.arange(len(terms)))])
-    misses = np.sqrt(np.mean((np.array(forecasts) - choices) ** 2, axis=2, where=np.isfinite(choices)))
-    errors = {row["participant"]: [miss] for row, miss in zip(data["rows"], misses.T, strict=True)}
-    return versus(errors, rivals=["separate effects of chance and prize", "a threshold per chance and a shared prize effect",
-                                  "a threshold per chance and the log of the extra prize", "a forecast without trial order",
-                                  "expected extra pay and trial order", "expected gross pay and trial order",
-                                  "chance and trial order", "prize and trial order", "the last choice",
-                                  "the earlier share of hard choices"],
-                  unit="participants", error="root mean square error in choice probability on unseen offers",
-                  source=data["source"], locator=data["locator"], scope="One choice ahead in two timed tasks. Every fit excludes "
-                  "the participant and all responses to the current offer. Each person counts once regardless of session length.")
+    return _choice_test(data, np.array(forecasts),
+                        rivals=["separate effects of chance and prize", "a threshold per chance and a shared prize effect",
+                                "a threshold per chance and the log of the extra prize", "a forecast without trial order",
+                                "expected extra pay and trial order", "expected gross pay and trial order",
+                                "chance and trial order", "prize and trial order", "the last choice",
+                                "the earlier share of hard choices"],
+                        error="root mean square error in choice probability on unseen offers",
+                        scope="One choice ahead in two timed tasks, adapting to response strength and recent workload. "
+                        "Each fit omits the person and all responses to the current offer. Each person counts once.")
 
 
 def evidence():
