@@ -55,6 +55,12 @@ class LensTests(TestCase):
                 ratio = lens._larger_half(x, y, 1.15 if city else .75)
                 old = 100 * abs(ratio - 1) if city else abs(log(ratio, 2))
                 self.assertAlmostEqual(cases[name][len(x) // 2 - 1][3 if city else 4], old)
+        for study, original in zip(lens.evidence(), [.523, 31.3], strict=True):
+            self.assertEqual(study["forecast"]["verdict"], "level")
+            self.assertEqual(study["forecast"]["held_back"]["within"]["lens"], original)
+            line = evidence._sentence(study)
+            self.assertIn("two slopes fitted using the larger amounts", line)
+            self.assertIn("original forecast alone scored level", line)
         self.assertEqual(standing("scaling")["ranges"], [])
 
     def test_second_round_only_cooperators_facing_defection_can_switch(self):
