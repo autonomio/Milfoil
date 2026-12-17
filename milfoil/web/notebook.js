@@ -204,7 +204,11 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
         phase==="waiting" ? "Waiting for your agent" : phase==="checking" ? "Running experiments" : "Thinking";
       const count = progress?.batch?.length, step = steps.findLast(s => s.status==="checking");
       liveRow(status+(progress?.status==="checking" && count ? " · "+step.index+" of "+count : ""), progress?.elapsed);
-      live.idle.textContent = progress?.idle>=15 && !progress.cancelling ? "Last activity "+progress.idle+"s ago" : "";
+      const worker = progress?.worker?.state;
+      const health = {active:"Codex active", waiting:"Waiting for input", responding:"Claude connected",
+                      unconfirmed:"Status unconfirmed", starting:"Connecting"}[worker];
+      live.idle.textContent = progress && !progress.cancelling ?
+        [health, progress.idle>=15 ? "Last activity "+progress.idle+"s ago" : ""].filter(Boolean).join(" · ") : "";
     } else if (live) { drop("live"); live = null; }
     let latest = null;
     for (const e of entries.values()) if (e.id!=="live") latest = e;

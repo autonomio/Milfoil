@@ -59,12 +59,15 @@ class Activity:
         self.steps = []
         self.batch = None
         self.call_id = None
+        self.worker = None
         self.report(action, **setup)
 
     def snapshot(self):
         now = monotonic()
         live = dict(status=self.status, elapsed=int(now - self.started), idle=int(now - self.last),
                     attempt=self.meta["attempt"], cancelling=self.stopping.is_set(), steps=list(self.steps))
+        if self.worker:
+            live["worker"] = self.worker
         if self.batch is not None:
             live["batch"] = list(self.batch)
         return live
@@ -73,6 +76,16 @@ class Activity:
         """The experiments now running, for this desk's canvas only. Never written to the log."""
         with self.log.lock:
             self.batch = None if purposes is None else list(purposes)
+
+    def heartbeat(self, state):
+        """A supervisor observation must never advance the last provider activity."""
+        with self.log.lock:
+            if self.stopping.is_set():
+                return
+            now = monotonic()
+            self.worker = dict(state=state, heartbeat_at=time(), last_activity_at=self.last_at)
+            self.log.write(dict(**self.meta, elapsed=round(now - self.started, 3), status="heartbeat",
+                                stage=self.status, idle=int(now - self.last), worker=self.worker))
 
     def check(self):
         if self.stopping.is_set():
@@ -87,6 +100,17 @@ class Activity:
             if self.stopping.is_set() and status not in ("cancelling", "cancelled", "interrupted"):
                 return
             self.last = monotonic()
+            self.last_at = time()
+            if status in ("provider_complete", "provider_error", "reply_rejected", "cancelled", "interrupted"):
+                self.worker = None
+            elif status == "starting":
+                self.worker = dict(state="starting", heartbeat_at=self.last_at, last_activity_at=self.last_at)
+            elif self.worker:
+                self.worker = self.worker | dict(last_activity_at=self.last_at)
+                if status == "verified":
+                    self.worker["state"] = "responding"
+                elif status == "working" and self.meta.get("provider") == "codex" and self.worker["state"] == "starting":
+                    self.worker["state"] = "active"
             if self.status == status and not fields and self.last - self.recorded < 30:
                 return
             self.recorded = self.last
@@ -95,7 +119,10 @@ class Activity:
                 self.call_id = token_hex(12)
             if status in ("checking", "replaying", "executed", "check_failed", "replayed", "replay_failed"):
                 fields["call_id"] = self.call_id
-            self.log.write(dict(**self.meta, elapsed=round(self.last - self.started, 3), status=status, **fields))
+            entry = dict(**self.meta, elapsed=round(self.last - self.started, 3), status=status, **fields)
+            if self.worker:
+                entry.update(worker=self.worker, idle=0)
+            self.log.write(entry)
             step = dict(status=status, elapsed=round(self.last - self.started, 1),
                         **{k: fields[k] for k in _STEP_FIELDS if k in fields})
             # Samples of a continuing status add nothing, so a long turn keeps its first steps.

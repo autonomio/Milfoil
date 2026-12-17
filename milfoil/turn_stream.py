@@ -3,10 +3,15 @@
 import json
 import os
 import re
+import subprocess
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
 from time import monotonic
 
+from .codex_session import CodexSession
 from .manifest import canonical
+
+_HEARTBEAT = 5
+_LIMIT = 8 * 1024 * 1024
 
 _MESSAGES = {
     "authentication": "Sign in again in Settings and retry.",
@@ -19,7 +24,7 @@ _MESSAGES = {
     "selection": "The provider could not honor the selected model and effort. Review Settings.",
     "output_limit": "The provider response was too large.",
     "protocol": "The provider sent an unreadable status. Check the client version.",
-    "idle": "No provider activity for five minutes. Retry to continue.",
+    "stalled": "Codex twice confirmed the turn was no longer active without returning a result. Retry to continue.",
     "provider": "The model could not answer. Check your connection, model access and usage limits.",
 }
 
@@ -58,6 +63,8 @@ class TurnStream:
         self.failure = None
         self.failed = False
         self.verified = False
+        self.probe = 0
+        self.responding = False
         self.stage = "receiving"
 
     def report(self, status, **fields):
@@ -68,16 +75,29 @@ class TurnStream:
         self.report("provider_error", reason=reason, **fields)
         raise RuntimeError(self.messages[reason])
 
-    def event(self, data):
+    def error(self, data, *, retry=False):
+        reason = _diagnosis(data)
+        if retry:
+            self.report("provider_warning", **reason)
+        else:
+            self.fail(**reason)
+
+    def _claude_event(self, data):
         kind = data.get("type")
         if kind == "control_response":
             response = data["response"]
-            if response.get("request_id") == "settings" and not self.verified:
+            request_id = response.get("request_id")
+            initial = request_id == "settings" and not self.verified
+            if initial or request_id == f"health-{self.probe}":
+                if not initial and response.get("subtype") == "error":
+                    return
                 applied = response.get("response", {}).get("applied", {})
                 if applied.get("model") != self.model or applied.get("effort") != self.effort:
                     self.fail("selection", field="model" if applied.get("model") != self.model else "effort")
-                self.verified = True
-                self.report("verified")
+                self.responding = True
+                if initial:
+                    self.verified = True
+                    self.report("verified")
             return
         if kind in ("error", "turn.failed") or data.get("is_error"):
             diagnosis = _diagnosis(data)
@@ -110,86 +130,129 @@ class TurnStream:
             elif event["type"] == "message_delta":
                 tokens = event.get("usage", {}).get("output_tokens")
                 self.report("response_part", tokens=tokens if type(tokens) is int else None)
-        elif kind in ("item.started", "item.updated", "item.completed"):
-            item = data.get("item", {}).get("type")
-            self.report({"web_search": "searching", "reasoning": "reasoning",
-                         "agent_message": "writing"}.get(item, "working"))
-        elif kind in ("model.rerouted", "model/rerouted", "model_rerouted"):
-            self.fail("selection")
-        elif kind in ("thread.started", "turn.started", "turn.completed", "assistant", "user", "system"):
+        elif kind in ("assistant", "user", "system"):
             if data.get("model", self.model) != self.model or data.get("effort", self.effort) != self.effort:
                 self.fail("selection")
-            self.report("received" if kind == "turn.completed" else "working")
-        else:
-            return False
-        return True
+            self.report("working")
 
-    def read(self, process, prompt, timeout, limit, *, claude):
-        # Never block on a large stdin write while the CLI is emitting events.
-        if claude:
-            pending = b"".join((canonical(dict(type="control_request", request_id=name,
-                                              request=dict(subtype=action))) + "\n").encode()
-                               for name, action in (("init", "initialize"), ("settings", "get_settings")))
-        else:
-            pending = prompt.encode()
+    def _claude_check(self, pending):
+        if not self.verified:
+            return "starting"
+        state = "responding" if self.responding else "unconfirmed"
+        if not pending and not self.result and not self.failed:
+            self.probe += 1
+            self.responding = False
+            request = dict(type="control_request", request_id=f"health-{self.probe}",
+                           request=dict(subtype="get_settings"))
+            pending.extend((canonical(request) + "\n").encode())
+        return state
+
+    def _frames(self, pipe, stderr, buffer, poll):
+        """Decode complete JSON lines only. Diagnostics never enter the event payload."""
+        chunk = os.read(pipe.fileno(), 65536)
+        if not chunk:
+            poll.unregister(pipe)
+        buffer.extend(chunk)
+        while buffer:
+            end = buffer.find(b"\n")
+            if end < 0:
+                if len(buffer) > _LIMIT:
+                    self.fail("output_limit")
+                if chunk:
+                    break
+                end = len(buffer)
+            if end > _LIMIT:
+                self.fail("output_limit")
+            line = bytes(buffer[:end])
+            del buffer[:end+1]
+            if not line:
+                continue
+            if pipe is stderr:
+                diagnosis = _diagnosis(line)
+                if not self.failed and diagnosis["reason"] != "provider":
+                    self.failure = diagnosis
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                yield data
+
+    def _message(self, data, codex, pending, prompt):
+        if codex:
+            codex.event(data)
+            return
+        verified = self.verified
+        self._claude_event(data)
+        if self.verified and not verified:
+            message = dict(type="user", message=dict(role="user", content=prompt))
+            pending.extend((canonical(message) + "\n").encode())
+
+    def read(self, process, prompt, *, schema=None):
+        """Keep reading during writes, including while a large request is in flight."""
         self.report("starting")
-        last = monotonic()
-        buffers = {process.stdout: b"", process.stderr: b""}
+        codex = CodexSession(self, prompt, schema) if schema is not None else None
+        pending = codex.outbox if codex else bytearray()
+        if not codex:
+            for name, action in (("init", "initialize"), ("settings", "get_settings")):
+                pending.extend((canonical(dict(type="control_request", request_id=name,
+                                               request=dict(subtype=action))) + "\n").encode())
+        heartbeat = monotonic() + _HEARTBEAT
+        buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
         with DefaultSelector() as poll:
             for pipe in buffers:
                 poll.register(pipe, EVENT_READ)
             os.set_blocking(process.stdin.fileno(), False)
-            poll.register(process.stdin, EVENT_WRITE)
-            while poll.get_map() or process.poll() is None:
+            while True:
                 if self.activity:
                     self.activity.check()
-                left = timeout - (monotonic() - last)
-                if left <= 0:
-                    self.fail("idle", idle_seconds=round(timeout, 2))
-                for key, mode in poll.select(min(.25, left)):
+                code = process.poll()
+                if code is not None:
+                    # A final reply or error may still be buffered after exit.
+                    pending.clear()
+                    if not process.stdin.closed and process.stdin in poll.get_map():
+                        poll.unregister(process.stdin)
+                if monotonic() >= heartbeat and code is None:
+                    state = codex.check() if codex else self._claude_check(pending)
+                    if self.activity:
+                        self.activity.heartbeat(state)
+                    heartbeat = monotonic() + _HEARTBEAT
+                if pending and process.stdin not in poll.get_map():
+                    poll.register(process.stdin, EVENT_WRITE)
+                ready = poll.select(.25 if code is None else 0)
+                for key, mode in ready:
                     pipe = key.fileobj
                     if mode == EVENT_WRITE:
+                        if pipe.closed:
+                            continue
                         try:
-                            pending = pending[os.write(pipe.fileno(), pending):]
+                            del pending[:os.write(pipe.fileno(), pending)]
                         except BrokenPipeError:
-                            pending = b""
+                            self.fail("connection")
                         if not pending:
                             poll.unregister(pipe)
-                            if not claude or self.verified:
-                                pipe.close()
                         continue
-                    chunk = os.read(pipe.fileno(), 65536)
-                    if not chunk:
-                        poll.unregister(pipe)
-                    lines = (buffers[pipe] + chunk).split(b"\n")
-                    buffers[pipe] = lines.pop() if chunk else b""
-                    if len(buffers[pipe]) > limit:
-                        self.fail("output_limit")
-                    for line in lines:
-                        if not line:
-                            continue
-                        if pipe is process.stderr:
-                            diagnosis = _diagnosis(line)
-                            if not self.failed and diagnosis["reason"] != "provider":
-                                self.failure = diagnosis
-                            continue
-                        if len(line) > limit:
-                            self.fail("output_limit")
-                        try:
-                            data = json.loads(line)
-                        except ValueError:
-                            continue
-                        if not isinstance(data, dict):
-                            continue
-                        was_verified = self.verified
-                        if self.event(data):
-                            last = monotonic()
-                        if claude and not was_verified and self.verified:
-                            last = monotonic()
-                            pending = (canonical(dict(type="user", message=dict(role="user", content=prompt)))+"\n").encode()
-                            poll.register(process.stdin, EVENT_WRITE)
-        code = process.wait()
-        if code or self.failed or (claude and not (self.verified and self.result)):
-            self.fail(**(self.failure or dict(reason="provider")), exit_code=code)
+                    for data in self._frames(pipe, process.stderr, buffers[pipe], poll):
+                        self._message(data, codex, pending, prompt)
+                        if codex and self.result is not None:
+                            self.report("provider_complete")
+                            return self.result
+                        if (self.result or self.failed) and not process.stdin.closed:
+                            pending.clear()
+                            if process.stdin in poll.get_map():
+                                poll.unregister(process.stdin)
+                            process.stdin.close()
+                # A child may inherit the pipes. Drain available frames, but never
+                # wait indefinitely after the owner has exited or stdout has closed.
+                if code is not None and not ready:
+                    break
+                if process.stdout not in poll.get_map() and code is None:
+                    try:
+                        process.wait(timeout=.25)
+                    except subprocess.TimeoutExpired:
+                        self.fail("connection")
+        if code or self.failed or codex or not (self.verified and self.result):
+            self.fail(**(self.failure or dict(reason="connection" if codex else "provider")), exit_code=code)
         self.report("provider_complete", exit_code=code)
         return self.result
