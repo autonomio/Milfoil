@@ -117,7 +117,8 @@ def _sentence(study):
         return f"Only {part['sources']} of {study['sources']} {unit} are held back, too few to rule out luck."
     start = dict(great="Beats", level="No clear gain over", behind="Does worse than")[study["verdict"]]
     lens, rival = part["within"]["lens"], part["within"][study["rival"]]
-    text = (f"{start} {study['rival']} on {part['sources']} {unit} it had not seen. In nine of ten {study['cases']} it was "
+    sample = f"held-back {unit}" if "reconstruction" in study else f"{unit} it had not seen"
+    text = (f"{start} {study['rival']} on {part['sources']} {sample}. In nine of ten {study['cases']} it was "
             f"at most {lens:.3g} {study['error']}, against {rival:.3g}.")
     if study["verdict"] == "behind" and lens <= rival:
         own, other = part["average"]
@@ -125,6 +126,10 @@ def _sentence(study):
     tightest = min(part["within"], key=part["within"].get)
     if study["verdict"] == "level" and tightest not in ("lens", study["rival"]):
         text += f" With {tightest} it would be {part['within'][tightest]:.3g}."
+    if "reconstruction" in study:
+        text = f"Reconstruction from {study['reconstruction']}. " + text
+        if "forecast" in study:
+            text += f" The original forecast alone scored {study['forecast']['verdict']}."
     return text
 
 
