@@ -951,12 +951,16 @@ class RangeTests(TestCase):
 
     def test_a_forecast_lies_in_its_range_and_the_ends_miss_by_as_much_as_measured(self):
         for name in MODELS:
-            inputs = phenomena.complete(name, model(name).SPEC["example"])
-            outputs = predict(name, inputs)
-            ranges = standing(name)["ranges"]
-            for output in {known["output"] for known in ranges}:
+            example = phenomena.complete(name, model(name).SPEC["example"])
+            records = standing(name)["ranges"]
+            for record in records:
+                inputs = example | record.get("when", {})
+                outputs = predict(name, inputs)
+                output = record["output"]
+                ranges = [r for r in records if r["output"] == output and
+                          all(inputs.get(k) == v for k, v in r.get("when", {}).items())]
                 widest = []
-                for known in (k for k in ranges if k["output"] == output):
+                for known in ranges:
                     if known["times"] is None:
                         widest.append(lambda end, f=outputs[output], q=known["within"]: isclose(100 * abs(f - end), q * abs(end)))
                     else:
@@ -965,7 +969,7 @@ class RangeTests(TestCase):
                         top = 1 if known["times"] == [.01] else float("inf")
                         widest.append(lambda end, f=outputs[output], r=reach, t=top: end in (0, t) or isclose(abs(f - end), r))
                 span = phenomena.give_or_take(name, inputs, output, outputs[output])
-                with self.subTest(name=name, output=output):
+                with self.subTest(name=name, output=output, when=record.get("when")):
                     self.assertLessEqual(span["low"], outputs[output])
                     self.assertGreaterEqual(span["high"], outputs[output])
                     self.assertTrue(any(holds(span["low"]) and holds(span["high"]) for holds in widest), span)
