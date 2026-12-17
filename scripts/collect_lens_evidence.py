@@ -2079,6 +2079,44 @@ def generators():
                     yield f"EPA {site}", year, *result
 
 
+def _efficiency_samples(readings):
+    """Meter one hour in each hundredth of a unit's operating record, in time order."""
+    for (site, unit), group in readings.groupby(["Facility ID", "Unit ID"]):
+        if len(group) < 200:
+            continue
+        group = group.sort_values(["Date", "Hour"])
+        power, heat = group[["Gross Load (MW)", "Heat Input (mmBtu)"]].to_numpy().T
+        sample = ((np.arange(100) + .5) * len(group) / 100).astype(int)
+        p, h = power[sample].sum(), heat[sample].sum()
+        if 0 < 3.412 * p <= h:
+            yield site, [unit, len(group) - 100, p, h, power.sum() - p, heat.sum() - h]
+
+
+@collects("unit_efficiencies", source="https://zenodo.org/records/24051909",
+          locator="EPA CEMS 2018–25. Full operating hours with positive gross load and heat input. At least 200 hours "
+                  "per unit and sample efficiency at most one. Sample the middle hour of each of 100 equal parts. "
+                  "Pair eligible units in ID order within each plant and year. Each unit gives ID, remaining hours, "
+                  "sample MWh, sample million Btu and remaining MWh. Only scoring uses the remaining heat of the pair.",
+          licence="Public domain, EPA via Catalyst Cooperative",
+          columns=["site", "year", "first", "second", "remaining_heat"], digits=10)
+def unit_efficiencies():
+    fields = ["Facility ID", "Unit ID", "Date", "Hour", "Operating Time", "Gross Load (MW)", "Heat Input (mmBtu)"]
+    for year in range(2018, 2026):
+        data = get(f"https://zenodo.org/api/records/24051909/files/epacems-{year}.zip/content", timeout=300)
+        parts = []
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in sorted(archive.namelist()):
+                d = pd.read_csv(archive.open(name), encoding="latin1", dtype={"Unit ID": str}, usecols=fields)
+                parts.append(d[(d["Operating Time"] == 1) & (d["Gross Load (MW)"] > 0) & (d["Heat Input (mmBtu)"] > 0)])
+        pending = {}
+        for site, unit in _efficiency_samples(pd.concat(parts)):
+            if site in pending:
+                first = pending.pop(site)
+                yield f"EPA {site}", year, first[:-1], unit[:-1], first[-1] + unit[-1]
+            else:
+                pending[site] = unit
+
+
 @collects("technologies", source="https://ourworldindata.org/grapher/technology-adoption-by-households-in-the-united-states",
           locator="Share of U.S. households, or of use, by technology and year (Comin and Hobijn 2004 and others). Of three pairs "
                   "that name the same thing the longer series is kept",

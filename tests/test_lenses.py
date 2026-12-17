@@ -25,6 +25,31 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_efficiencies_use_output_shares_and_sample_heat(self):
+        lens = model("complementarity")
+        # A makes 75% of the remaining electricity in half the hours. Its sample efficiency is half B's.
+        pair = dict(first=["A", 500, 100, 1364.8, 300], second=["B", 500, 100, 682.4, 100])
+        sites = [f"site {i}" for i in range(20)]
+        held = next(k for k in sites if evidence.held_back(k))
+        rows = [dict(pair, site=k, remaining_heat=3.412 * (300 / .25 + 100 / .5)) for k in sites]
+        misses = lens._efficiencies(rows)
+        self.assertAlmostEqual(misses[held][0][0], 0)
+        for row in rows:
+            if row["site"] == held:
+                row["remaining_heat"] *= 1.1
+        changed = lens._efficiencies(rows)
+        self.assertAlmostEqual(changed[held][0][0], 10)
+        self.assertEqual({k: v for k, v in changed.items() if k != held}, {k: v for k, v in misses.items() if k != held})
+
+    def test_complementarity_keeps_separate_measurements(self):
+        meadows, plants = model("complementarity").evidence()
+        self.assertEqual((meadows["sources"], plants["sources"]), (25, 916))
+        self.assertEqual((meadows["verdict"], plants["verdict"]), ("level", "great"))
+        for w, r, on in [(.5, .5, "14 grasslands"), (.7, -1, "443 power plants"), (.7, .5, None), (.5, 0, None)]:
+            inputs = dict(weight_a=w, substitution=r, amount_a=.25, amount_b=.5)
+            span = phenomena.report("complementarity", inputs)["prediction"]["give_or_take"]
+            self.assertEqual(span.get("output", {}).get("on"), on)
+
     def test_shaft_estimate_uses_advance_and_thrust_but_no_faster_power(self):
         import numpy as np
 
