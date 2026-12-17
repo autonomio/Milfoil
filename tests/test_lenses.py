@@ -25,6 +25,33 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_interference_scan_and_path_record(self):
+        import numpy as np
+
+        m = model("quantum")
+        x = np.arange(32) / 8
+        y = 8 + 4 * np.cos(np.pi * x - .8)
+        readings = list(zip(x, y))
+        target = [4, 4.5, 5]
+        for period in (None, 2):
+            np.testing.assert_allclose(m.fringe_scan(readings, target, period), 8 + 4 * np.cos(np.pi * np.array(target) - .8))
+        np.testing.assert_allclose(m.fringe_scan(readings, target, marked=True), [8] * 3)
+        for args in [(readings[:5], target), (readings[::-1], target), (readings, [np.nan]), (readings, target, 0)]:
+            self.assertRaises(ValueError, m.fringe_scan, *args)
+
+    def test_interference_papers_are_kept_together(self):
+        m = model("quantum")
+        rows = evidence.table("fringes")["rows"]
+        self.assertEqual(len(rows), 103)
+        self.assertEqual(sum(r["marked"] for r in rows), 24)
+        self.assertEqual(sum(len(r["points"]) for r in rows), 6588)
+        self.assertEqual(len({r["arxiv"] for r in rows}), 23)
+        self.assertTrue(all(b[0] > a[0] for r in rows for a, b in zip(r["points"], r["points"][1:])))
+        original, scans = m.evidence()
+        self.assertEqual((original["sources"], original["held_back"]["sources"], original["verdict"]), (12, 5, "untested"))
+        self.assertEqual((scans["sources"], scans["held_back"]["sources"]), (23, 15))
+        self.assertEqual(standing("quantum")["ranges"], [])
+
     def test_spots_distinguish_a_half_period_from_rotation(self):
         import numpy as np
 
