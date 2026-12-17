@@ -65,6 +65,12 @@ from pathlib import Path
 args = sys.argv[1:]
 home = Path(sys.argv[0]).parent
 assert not (Path(os.environ["CODEX_HOME"]) / "config.toml").exists()
+if args == ["--version"]:
+    print("codex-cli 0.177.4")
+    sys.exit(0)
+if args == ["login", "status"]:
+    print("Logged in using ChatGPT")
+    sys.exit(0)
 model, prompt, schema = start()
 with open(home / "calls.jsonl", "a") as log:
     print(json.dumps(dict(args=args, model=model, prompt=prompt, schema=schema)), file=log)
@@ -107,7 +113,8 @@ def fake_codex(test, *plan):
     codex = home / "codex"
     codex.write_text(f"#!{sys.executable}\n{CODEX}")
     codex.chmod(0o700)
-    test.enterContext(patch.dict(os.environ, MILFOIL_CODEX=str(codex)))
+    test.enterContext(patch.dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"),
+                                 MILFOIL_CODEX=str(codex)))
     return home
 
 
@@ -166,6 +173,61 @@ def wait_for_answer(desk):
 
 
 class InquiryTests(unittest.TestCase):
+    def test_desktop_and_hosted_turns_make_the_same_correction(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from milfoil import chat
+        from milfoil.hosted import Workspace, Shares
+
+        bad = automatic()
+        del bad["answer"]["elements"]
+        home = fake_codex(self, *[dict(reply=r) for r in (bad, automatic()) * 3])
+        self.enterContext(patch.dict(os.environ, PATH=str(home) + os.pathsep + os.environ["PATH"]))
+        cli = home / ".codex"
+        cli.mkdir()
+        (cli / "auth.json").write_text("private")
+        (cli / "config.toml").write_text("never import")
+        server = self.enterContext(serve(0, responder=codex_turn))
+        Thread(target=server.serve_forever, kwargs=dict(poll_interval=.01), daemon=True).start()
+        self.addCleanup(server.shutdown)
+
+        def settings(body=None):
+            with closing(HTTPConnection(*server.server_address, timeout=5)) as client:
+                client.request("POST" if body else "GET", API + "/settings",
+                               json.dumps(body) if body else None, {"Content-Type": "application/json"})
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                return json.load(response)
+
+        before = settings()
+        self.assertTrue(before["accounts"]["codex"]["external"])
+        change = dict(model="gpt-6.2-sol", effort="high", instructions="Use SI", language="French")
+        saved = settings(dict(revision=before["revision"], action="save", changes=change))
+        shares = Shares(home)
+        self.addCleanup(shares.db.close)
+        hosted = Workspace(home / "123", shares)
+        self.addCleanup(hosted.inquiry.db.close)
+        self.addCleanup(hosted.repositories.close)
+        self.assertFalse(hosted.settings()["accounts"]["codex"].get("external"))
+        hosted.apply(dict(revision=hosted.revision, action="save", changes=change))
+        for desk in (server.inquiry, hosted.inquiry):
+            self.assertEqual(desk.agent_label, saved["agent"])
+            send(desk, "turn", text="Question")
+            self.assertEqual(wait_for_answer(desk)["phase"], "ready")
+        with patch("sys.stdin", StringIO("Question")), redirect_stdout(StringIO()) as out:
+            chat.main(["--thread", "parity"])
+        self.assertEqual(json.loads(out.getvalue())["title"], bad["answer"]["title"])
+        calls = codex_calls(home)
+        self.assertEqual(len(calls), 6)
+        for call in calls:
+            self.assertEqual(call["model"], change["model"])
+            self.assertIn('model_reasoning_effort="high"', call["args"])
+            context = json.loads(call["prompt"].splitlines()[-1])
+            self.assertEqual(context["researcher_preferences"], dict(language="French", instructions="Use SI"))
+        corrections = {json.loads(c["prompt"].splitlines()[-1])["correction"] for c in calls[1::2]}
+        self.assertEqual(len(corrections), 1)
+        self.assertEqual((cli / "auth.json").read_text(), "private")
+
     def test_sections_preserve_element_indices_and_old_decisions(self):
         desk = Inquiry()
         self.addCleanup(desk.db.close)
@@ -318,7 +380,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(desk.state()["agent"], "GPT-6.3 Astra · Ultra")
         send(desk, "turn", text="Can inflow exceed 3.5 L/s?", design=DESIGN)
         paused = wait_for_answer(desk)
-        self.assertEqual((paused["phase"], paused["error"]), ("interrupted", "Sign in again with codex login and retry."))
+        self.assertEqual((paused["phase"], paused["error"]), ("interrupted", "Sign in again in Settings and retry."))
         check, = paused["turns"][0]["checks"]
         self.assertEqual(check["receipt_id"], digest([check["request"], check["response"]]))
         receipt = check["response"]["result"]
@@ -340,7 +402,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(len(prompts), 4)
         self.assertIn(receipt["run_id"], prompts[2])
         self.assertIn(receipt["run_id"], prompts[3])
-        self.assertIn("four distinct actions", json.loads(prompts[3].splitlines()[-1])["correction"])
+        self.assertIn("four distinct short choices", json.loads(prompts[3].splitlines()[-1])["correction"])
         attempts = [e for e in desk.events.read() if e["status"] in ("turn", "retry")]
         self.assertEqual([e["route"] for e in attempts], ["local", "local"])
         self.assertNotEqual(attempts[0]["attempt"], attempts[1]["attempt"])
@@ -377,7 +439,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(live["progress"]["worker"]["state"], "active")
         # The notebook times each step of this attempt from these, so they carry no content.
         steps = live["progress"]["steps"]
-        self.assertEqual([s["status"] for s in steps], ["turn", "starting", "working", "reasoning"])
+        self.assertEqual([s["status"] for s in steps], ["turn", "connecting", "starting", "working", "reasoning"])
         self.assertTrue(all(s.keys() == {"status", "elapsed"} for s in steps))
         self.assertEqual(request()["progress"]["attempt"], live["progress"]["attempt"])
         # Another desk on this database must not close the attempt still running here.
@@ -395,8 +457,8 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(wait_for_answer(server.inquiry)["phase"], "ready")
         events = request(API + "/inquiry/events")["events"]
         self.assertEqual([e["status"] for e in events], [
-            "turn", "starting", "working", "reasoning", "cancelling", "cancelled", "retry",
-            "starting", "working", "writing", "received", "provider_complete", "validating", "ready"])
+            "turn", "connecting", "starting", "working", "reasoning", "cancelling", "cancelled", "retry",
+            "connecting", "starting", "working", "writing", "received", "provider_complete", "validating", "ready"])
         self.assertEqual({(e["route"], e["model"], e["effort"]) for e in events}, {("local", "gpt-6.3-astra", "ultra")})
         self.assertEqual(events[0]["attempt"], live["progress"]["attempt"])
         self.assertNotIn("Private test question", json.dumps(events))

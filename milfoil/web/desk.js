@@ -140,10 +140,10 @@ async function read() {
       const response=await request(api+"/catalog");
       if (!response.ok) throw new Error("Cannot open Milfoil");
       catalog=await response.json();
-      if (!catalog.hosted) openSettings=mountSettings(null,null,request,showRepository);
+      if (!catalog.settings) openSettings=mountSettings(null,null,request,showRepository);
     }
     let first=false;
-    if (catalog.hosted && !settings) {
+    if (catalog.settings && !settings) {
       const response=await request("/api/v1/settings");
       if (!response.ok) throw new Error("Cannot load settings");
       applySettings(await response.json());
