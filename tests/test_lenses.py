@@ -237,10 +237,46 @@ class LensTests(TestCase):
         self.assertAlmostEqual(changed[held][0][0], 10)
         self.assertEqual({k: v for k, v in changed.items() if k != held}, {k: v for k, v in misses.items() if k != held})
 
+    def test_interaction_and_scatter_recover_the_fourth_mean(self):
+        from math import sqrt
+        from statistics import mean
+
+        recover = model("complementarity").factorial_output
+        self.assertAlmostEqual(recover([1, 1], [4, 4], [9, 9], 1, 2), 26)
+        for groups in [([1], [2], [3], [4]), ([2, 0, 3], [9, 2, 4], [1, 2, 3], [1, 9, 0])]:
+            roots = [[sqrt(x) for x in group] for group in groups]
+            a, b, c, d = map(mean, roots)
+            delta = d - b - c + a
+            ss = sum((x - mean(group)) ** 2 for group in roots for x in group)
+            self.assertAlmostEqual(recover(*groups[:3], delta, ss), mean(groups[3]))
+            self.assertAlmostEqual(recover(groups[0], groups[2], groups[1], delta, ss), mean(groups[3]))
+        for args in [([], [], [], 0, 0), ([1], [2, 3], [4], 0, 0), ([-1], [2], [4], 0, 0),
+                     ([1], [2], [4], float("nan"), 0), ([1], [2], [4], 0, 1), ([0, 4], [1, 1], [1, 1], 0, 0)]:
+            self.assertRaises(ValueError, recover, *args)
+
+    def test_factorial_inputs_keep_the_same_grasslands_and_blocks(self):
+        from statistics import mean
+
+        plots = evidence.table("growth_contrasts")
+        means = evidence.table("grasslands")
+        self.assertEqual(plots["raw_sha256"], means["raw_sha256"])
+        self.assertEqual(sum(r["blocks"] for r in means["rows"]), 70)
+        for row, field in zip(plots["rows"], means["rows"], strict=True):
+            self.assertEqual(row["site"], field["site"])
+            for treatment, key in zip(("control", "first", "second"), ("neither", "nitrogen", "phosphorus")):
+                self.assertEqual(len(row[treatment]), field["blocks"])
+                self.assertAlmostEqual(mean(row[treatment]) / field[key], 1, delta=5e-5)
+        study = model("complementarity").evidence()[0]
+        self.assertEqual(study["forecast"]["verdict"], "level")
+        self.assertEqual(study["forecast"]["held_back"]["within"]["lens"], 44.5)
+        self.assertIn("joint treatment", evidence._sentence(study))
+        ranges = standing("complementarity")["ranges"]
+        self.assertEqual(next(r for r in ranges if r["on"] == "14 grasslands")["within"], 44.5)
+
     def test_complementarity_keeps_separate_measurements(self):
         meadows, plants = model("complementarity").evidence()
         self.assertEqual((meadows["sources"], plants["sources"]), (25, 916))
-        self.assertEqual((meadows["verdict"], plants["verdict"]), ("level", "great"))
+        self.assertEqual((meadows["verdict"], plants["verdict"]), ("great", "great"))
         for w, r, on in [(.5, .5, "14 grasslands"), (.7, -1, "443 power plants"), (.7, .5, None), (.5, 0, None)]:
             inputs = dict(weight_a=w, substitution=r, amount_a=.25, amount_b=.5)
             span = phenomena.report("complementarity", inputs)["prediction"]["give_or_take"]

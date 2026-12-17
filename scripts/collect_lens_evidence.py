@@ -3530,16 +3530,34 @@ def cereal(crop):
                 yield country, crop, [int(y) for y in best], region, short(row.to_numpy(), 4)
 
 
+def _growth_blocks():
+    d = frame("https://zenodo.org/api/records/5018352/files/Nutrient_Enrichment_Dataset.csv.csv/content")
+    d = d.assign(ANPP=pd.to_numeric(d.ANPP, errors="coerce"))
+    d = d[d.Treatment.isin(["Control", "N", "P", "NP"])].pivot_table(index=["site_code", "block"], columns="Treatment", values="ANPP").dropna()
+    return d.groupby("site_code")
+
+
 @collects("grasslands", source="https://doi.org/10.5061/dryad.0dt27vb",
           locator="Crowther et al. 2019, Nutrient Network, read from the copy at zenodo.org/records/5018352: plant growth above ground in "
                   "a year (g/m²), mean of the blocks, without nutrients, with nitrogen, with phosphorus and with both",
           licence="CC0 1.0", columns=["site", "blocks", "neither", "nitrogen", "phosphorus", "both"])
 def grasslands():
-    d = frame("https://zenodo.org/api/records/5018352/files/Nutrient_Enrichment_Dataset.csv.csv/content")
-    d = d.assign(ANPP=pd.to_numeric(d.ANPP, errors="coerce"))
-    d = d[d.Treatment.isin(["Control", "N", "P", "NP"])].pivot_table(index=["site_code", "block"], columns="Treatment", values="ANPP").dropna()
-    for site, g in d.groupby("site_code"):
+    for site, g in _growth_blocks():
         yield site, len(g), *g[["Control", "N", "P", "NP"]].mean()
+
+
+@collects("growth_contrasts", source="https://doi.org/10.5061/dryad.0dt27vb",
+          locator="Crowther et al. 2019, Nutrient Network. Same complete blocks as grasslands. Keep three groups of "
+                  "plot measurements in original units. Compute the interaction and within-cell sum of squares using "
+                  "square roots of all four groups, then round each summary to two decimals.",
+          licence="CC0 1.0", columns=["site", "control", "first", "second", "interaction", "within_ss"], digits=9)
+def growth_contrasts():
+    for site, g in _growth_blocks():
+        arrays = g[["Control", "N", "P", "NP"]].to_numpy().T
+        roots = np.sqrt(arrays)
+        a, b, c, d = roots.mean(axis=1)
+        ss = ((roots - roots.mean(axis=1, keepdims=True)) ** 2).sum()
+        yield site, *arrays[:3], round(d - b - c + a, 2), round(ss, 2)
 
 
 @collects("landscapes", source="https://github.com/COLA-Laboratory/GraphFLA",
