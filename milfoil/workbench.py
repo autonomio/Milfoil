@@ -609,8 +609,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == REPOSITORIES:
             repos = getattr(self.workspace, "repositories", None)
             return self.send(repos.status() if repos else None)
-        if self.path == API + "/settings" and getattr(self.workspace, "hosted", False):
-            return self.send(self.workspace.settings())
+        if self.path == API + "/settings" and self.workspace.inquiry.research:
+            return self.send(self.workspace.inquiry.research.settings())
         if self.path in (INQUIRY + "/research-state", INQUIRY + "/contribution"):
             from .resolvent import contribution
             from .world import continuation
@@ -671,6 +671,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"], **lens_spec(k))
                                           for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE,
                                   visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
+                                  settings=self.workspace.inquiry.research is not None,
                                   sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))
         if self.path == API + "/catalog":
             lenses = {k: dict(name=v["name"], number=v["number"], standing=standing(k)["lines"], template=template(k))
@@ -689,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local():
             return self.send({"error": "Access denied"}, 403)
-        settings = self.path == API + "/settings" and getattr(self.workspace, "hosted", False)
+        settings = self.path == API + "/settings" and self.workspace.inquiry.research
         repos = self.path == REPOSITORIES and getattr(self.workspace, "repositories", None)
         sharing = self.path == SHARES and hasattr(self.workspace, "shares")
         if not settings and not repos and not sharing and self.path not in (API, INQUIRY, SYNC, RERUN, RECALL, *FILE_ACTIONS):
@@ -712,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     return self.send({"error": "Could not save this repository connection. Reload settings."}, 400)
             if settings:
-                return self.send(self.workspace.apply(request))
+                return self.send(settings.apply(request))
             if sharing:
                 return self.send(self.workspace.shares.update(self.workspace, request))
             if self.path == SYNC:
@@ -789,6 +790,8 @@ class Server(ThreadingHTTPServer):
     def server_close(self):
         super().server_close()
         if hasattr(self, "inquiry"):
+            if self.inquiry.research:
+                self.inquiry.research.providers.cancel()
             if getattr(self, "repositories", None):
                 self.repositories.close()
             elif self.inquiry.mirror:

@@ -1,6 +1,7 @@
 **
 !README.md
 !pyproject.toml
+!constraints.txt
 !setup.py
 !kernelplan/
 !kernelplan/**

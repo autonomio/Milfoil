@@ -156,6 +156,25 @@ else:
 
 
 class ProviderTests(unittest.TestCase):
+    def test_local_claude_account_and_preferences_are_used_by_the_next_process(self):
+        from milfoil.inquiry import Inquiry, codex_turn
+
+        with patch.dict(os.environ, HOME=str(self.home), CODEX_HOME=str(self.home / ".codex")):
+            desk = Inquiry(responder=codex_turn)
+            self.addCleanup(desk.db.close)
+            research = desk.research
+            research.apply(dict(action="key", provider="claude", value=ANTHROPIC, revision=research.revision))
+            research.apply(dict(action="save", revision=research.revision, changes=dict(
+                provider="claude", language="English", instructions="Use SI", theme="light")))
+            other = Inquiry(responder=codex_turn)
+            self.addCleanup(other.db.close)
+            self.assertEqual(other.agent_label, "Opus 5.5 · Max")
+            self.assertEqual(other.layout["theme"], "light")
+            self.assertTrue(codex_turn(dict(input="synthetic input", expected_model="claude-opus-5-5")).answer)
+            self.assertNotIn(ANTHROPIC, research.file.read_text())
+            self.assertNotIn(ANTHROPIC, json.dumps(research.settings()))
+            self.assertFalse(self.p.accounts()["claude"]["connected"])
+
     def setUp(self):
         self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
         for provider in ("codex", "claude"):
