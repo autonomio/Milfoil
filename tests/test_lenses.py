@@ -237,6 +237,38 @@ class LensTests(TestCase):
         self.assertAlmostEqual(changed[held][0][0], 10)
         self.assertEqual({k: v for k, v in changed.items() if k != held}, {k: v for k, v in misses.items() if k != held})
 
+    def test_allocation_recovers_a_pair_from_the_whole_fit(self):
+        from statistics import linear_regression
+
+        recover = model("allocation").recover_pair
+        self.assertEqual(recover([2, 4, 6, 8, 10], [1, 2, 3], 0, 1), [4, 5])
+        self.assertRaises(ValueError, recover, [2, 4, 6, 8, 8 + 1e-10], [1, 2, 3], 0, 1)
+        for size in (1, 1000):
+            budgets = [size * v for v in (4, 6, 8, 12, 16)]
+            food = [size * v for v in (1.7, 2.2, 2.5, 3.1, 3.3)]
+            slope, intercept = linear_regression([log((b - a) / budgets[2]) for b, a in zip(budgets, food)],
+                                                  [log(a / budgets[2]) for a in food])
+            got = recover(budgets, food[:3], intercept, slope)
+            for predicted, observed in zip(got, food[3:], strict=True):
+                self.assertAlmostEqual(predicted / observed, 1)
+        for args in [([1], [], 0, 1), ([2, 3, 5, 7, 7], [1, 1, 1], 0, 1), (budgets, [1, 0, 2], 0, 1),
+                     (budgets, food[:3], 0, 0), (budgets, food[:3], float("nan"), 1), (budgets, food[:3], 0, -1)]:
+            self.assertRaises(ValueError, recover, *args)
+
+    def test_allocation_keeps_all_surveys_and_forecast_ranges(self):
+        lens = model("allocation")
+        study, = lens.evidence()
+        self.assertEqual(study["forecast"]["verdict"], "level")
+        self.assertEqual(study["sources"], 34)
+        self.assertEqual([r["within"] for r in standing("allocation")["ranges"]], [9.72, 23.5])
+        self.assertIn("both missing amounts", evidence._sentence(study))
+        self.assertEqual(study["held_back"]["within"]["lens"], .0344)
+        with patch.object(lens, "versus", lambda errors, **kwargs: dict(errors=errors)):
+            cases = lens.evidence()[0]["errors"]
+        self.assertEqual(sum(map(len, cases.values())), 324)
+        # Malta 2005 has a negative slope. The measured method uses the old split for both fifths.
+        self.assertEqual(sum(row[0] == row[1] for rows in cases.values() for row in rows), 2)
+
     def test_interaction_and_scatter_recover_the_fourth_mean(self):
         from math import sqrt
         from statistics import mean
