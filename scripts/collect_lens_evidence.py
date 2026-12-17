@@ -1197,6 +1197,101 @@ def synchronization():
             yield r["KIC"], float(r["Porb"]), round((float(r["P1min"]) + float(r["P1max"])) / 2, 3)
 
 
+_KEPLER = "https://keplerebs.villanova.edu"
+
+
+def _eclipses():
+    query = dict(sort="p", kics=[], campaign=["-2"], etvlong=True,
+                 cols="sdepth pdepth keff kic p morph sep pwidth swidth".split(), etvshort=True, incat1=True, kois=[])
+    data = get(_KEPLER + "/results/?q=" + quote(json.dumps(query, separators=(",", ":"))) + "&format=file_csv")
+    catalogue = {}
+    for line in data.decode().splitlines():
+        if line and not line.startswith("#"):
+            key, *rest = line.split(",")
+            catalogue.setdefault(key, []).append(tuple(float(x) for x in rest[:6]))
+    return catalogue
+
+
+def _kepler_flux(t, flux):
+    """Remove jumps, resample and subtract a smooth trend. Give long gaps zero residual."""
+    from formalgen.phenomena.synchronization import _CADENCE
+
+    jumps = np.diff(np.log(flux))
+    breaks = np.flatnonzero((np.diff(t) > 1) | (abs(jumps) > max(.01, 30 * np.median(abs(jumps))))) + 1
+    y = flux.copy()
+    for part in np.split(y, breaks):
+        part[:] = part / np.median(part) - 1 if len(part) > 5 else 0
+    elapsed = t - t[0]
+    grid = np.arange(int(elapsed[-1] / _CADENCE) + 1) * _CADENCE
+    j = np.searchsorted(elapsed, grid)
+    gaps = elapsed[j] - elapsed[np.maximum(j - 1, 0)] > 1.5
+    x = np.interp(grid, elapsed, y)
+    x[gaps] = 0
+
+    def clip(v):
+        limit = 4 * max(1e-8, 1.4826 * np.median(abs(v - np.median(v))))
+        return np.clip(v, -limit, limit)
+
+    radius = int(8 / _CADENCE)
+    hi = np.minimum(len(x), np.arange(len(x)) + radius)
+    lo = np.maximum(0, np.arange(len(x)) - radius)
+
+    def smooth(v):
+        total = np.cumsum(np.r_[0, v])
+        return (total[hi] - total[lo]) / (hi - lo)
+
+    x = clip(x)
+    x -= smooth(smooth(x))
+    x[gaps] = 0
+    return clip(x)
+
+
+def _spot_records(data, entries, orbit, days=90):
+    from formalgen.phenomena.synchronization import _spot_window
+
+    # The light curve may be folded on a different binary in the same field.
+    t, phase = data[:, :2].T
+    folded = np.median(np.diff(t)) / np.median(np.diff(phase))
+    p, _, _, width, second, separation = min(entries, key=lambda row: abs(row[0] - folded))
+    if abs(p / folded - 1) >= .01:
+        width = second = 0
+    windows = []
+    for j in range(1 + int((t[-1] - t[0]) / days)):
+        block = data[(t - t[0] >= j * days) & (t - t[0] < (j + 1) * days)]
+        if len(block) < 500:
+            continue
+        phase = block[:, 1]
+        keep = abs(phase) > max(.65 * width, .01)
+        if second > 0:
+            keep &= abs((phase - separation + .5) % 1 - .5) > .65 * second
+        if keep.mean() < .25:
+            keep = abs(phase) > .15
+        if keep.sum() < 32:
+            continue
+        x = _kepler_flux(block[keep, 0], block[keep, 4])
+        if len(x) >= 500:
+            windows.append(_spot_window(x, orbit))
+    return windows
+
+
+@collects("spot_windows", source=_KEPLER,
+          locator="Villanova Kepler Eclipsing Binary Catalog, third revision. For every KIC in synchronization use "
+                  "corrected long-cadence flux outside eclipses. Split into non-overlapping 90-day records starting at "
+                  "the first observation. Keep the primary eclipse depth, the leading Fourier period, the strongest "
+                  "autocorrelation lag and the first two harmonic summaries at the peak, twice it and the orbit.",
+          licence="Kepler public photometry. Derived summaries only. Cite Kirk and others 2016, doi:10.3847/0004-6256/151/3/68.",
+          columns=["star", "depth", "windows"], digits=9)
+def spot_windows():
+    catalogue = _eclipses()
+    for key, orbit, _ in synchronization():
+        orbit = short(orbit)  # Match the periods stored in the published comparison.
+        choices = catalogue.get(key) or [(orbit, 0, 0, 0, 0, 0)]
+        p, depth, *_ = min(choices, key=lambda row: abs(row[0] - orbit))
+        data = np.loadtxt(io.BytesIO(get(f"{_KEPLER}/data/?k={key}.00&cadence=lc&data=data")))
+        data = data[np.isfinite(data).all(1) & (data[:, 4] > 0)]
+        yield key, max(0, depth) if abs(p - orbit) <= .001 else 0, _spot_records(data, choices, orbit)
+
+
 # One line per experiment: name, arXiv number, pattern for the largest three-look sum. Knee's f is the sum plus one, reversed.
 LOOKS = r"""
 Goggin 2009 photons|0907.1679|maximum value of the LG correlation function of Bmax = (1\.436) ± 0\.053

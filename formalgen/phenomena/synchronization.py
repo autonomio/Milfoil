@@ -94,8 +94,113 @@ def invariants():
             holds("Only the ratio of detuning to coupling decides", sample, faster)]
 
 
+_CADENCE = .020434  # Kepler long cadence in days
+
+
+def _spot_window(x, orbit):
+    """The strongest Fourier period, its double and the orbit. Also keep a separate autocorrelation estimate."""
+    import numpy as np
+
+    freq = np.fft.rfftfreq(65536, _CADENCE)
+    height = abs(np.fft.rfft(x, 65536))
+    peaks = np.flatnonzero((height[1:-1] >= height[:-2]) & (height[1:-1] > height[2:])) + 1
+    peaks = peaks[(freq[peaks] > 1 / 50) & (freq[peaks] < 3)]
+    period = 1 / freq[peaks[height[peaks].argmax()]] if len(peaks) else orbit
+    corr = np.fft.irfft(abs(np.fft.rfft(x, 2 * len(x))) ** 2)[:len(x)]
+    kernel = np.exp(-.5 * (np.arange(-10, 11) / 3) ** 2)
+    corr = np.convolve(corr / max(corr[0], 1e-12), kernel / kernel.sum(), mode="same")
+    peaks = np.flatnonzero((corr[1:-1] >= corr[:-2]) & (corr[1:-1] > corr[2:])) + 1
+    peaks = peaks[peaks * _CADENCE > .33]
+    best = peaks[corr[peaks].argmax()] * _CADENCE if len(peaks) else orbit
+    y = x / max(np.mean(x ** 2) ** .5, 1e-15)
+
+    def measure(days):
+        # Drop a partial final turn. Use one partial turn when the period exceeds the record.
+        cycles = np.arange(len(x)) * _CADENCE / days
+        use = cycles < max(1, int(len(x) * _CADENCE / days))
+        index = cycles[use].astype(int)
+        base = np.exp(-2j * np.pi * cycles[use])
+        stats = []
+        for factor in (base, base ** 2):
+            wave = y[use] * factor
+            z = (np.bincount(index, wave.real) + 1j * np.bincount(index, wave.imag)) / np.bincount(index)
+            power = np.mean(abs(z) ** 2)
+            lag = z[1:] * z[:-1].conj()
+            aligned = np.mean(lag.real) / (power + .001) if len(lag) else 0
+            equal = np.mean(lag.real / (abs(lag) + .001)) if len(lag) else 0
+            stats.extend([power ** .5, aligned, equal, np.mean(abs(z))])
+        stats.append(np.interp(days, np.arange(len(corr)) * _CADENCE, corr, right=0))
+        return np.round(stats, 3)
+
+    return [period, best, *(measure(v) for v in (period, 2 * period, orbit))]
+
+
+def _spot_estimates(orbit, depth, window):
+    """Choose among the leading peak, a double wave and rotation with the orbit."""
+    peak, acf, *records = window
+    candidates = (peak, 2 * peak, orbit)
+    near = [abs(log(p / orbit)) < .25 for p in candidates]
+    short = orbit < 12
+    # The depth cut is empirical. Missing depths keep the ordinary short-orbit preference.
+    use = short and not 0 < depth < .002
+
+    def choose(scores):
+        return candidates[max(range(3), key=scores.__getitem__)]
+
+    def scores(a, x, u, m, b, y, v, n, corr):
+        # For each harmonic the measurements are RMS amplitude, normalized in-phase correlation
+        # on adjacent cycles, equal-cycle alignment and mean amplitude. The last entry is the flux autocorrelation.
+        amplitude = 4 * (a + b)
+        return (amplitude + x + y, amplitude, x + y, 4 * a + x, 4 * b + y, amplitude + x, amplitude + y,
+                amplitude + u + v, 4 * (m + n) + x + y, amplitude + corr, 4 * a + x + y, 4 * b + x + y, corr,
+                4 * (a * a + b * b) + x + y)
+
+    joint, *others = zip(*(scores(*row) for row in records))
+    rules = ["amplitude alone", "phase agreement alone", "the fundamental alone", "the second harmonic alone",
+             "only the first phase", "only the second phase", "equal weight for bright and faint cycles",
+             "mean amplitude", "autocorrelation with amplitude", "only the fundamental amplitude",
+             "only the second amplitude", "autocorrelation alone", "power instead of amplitude"]
+
+    def pick(values, bonus):
+        return choose([s + extra for s, extra in zip(values, bonus)])
+
+    preference = [close and use for close in near]
+    rivals = {"the strongest Fourier peak": peak, "twice the peak period": 2 * peak, "the strongest autocorrelation lag": acf,
+              "the same score ignoring eclipse depth": pick(joint, [close and short for close in near]),
+              "no orbital preference": choose(joint), "favoring every orbit": pick(joint, near),
+              "favoring only the exact orbit": pick(joint, [0, 0, use]),
+              "always favoring the exact orbit": pick(joint, [0, 0, 1]),
+              "exact short orbits regardless of depth": pick(joint, [0, 0, short]),
+              "every orbit except shallow eclipses": pick(joint, [c and not 0 < depth < .002 for c in near]),
+              "choosing the orbit on short cycles": orbit if use else choose(joint),
+              "choosing the orbit whenever it is short": orbit if short else choose(joint),
+              "the stronger of the two photometric candidates": candidates[int(joint[1] > joint[0])]}
+    for name, values in zip(rules, others):
+        rivals[name] = pick(values, preference)
+        rivals[name + " without orbital preference"] = choose(values)
+        rivals[name + " ignoring depth"] = pick(values, [close and short for close in near])
+    return pick(joint, preference), rivals
+
+
+def spot_period(orbit_days, depth, flux):
+    """Estimate a spin period in days from a uniformly sampled, detrended Kepler light curve.
+
+    Give the fractional primary eclipse depth (zero if unavailable) and one record of at most
+    90 days sampled every 0.020434 day. Mask both eclipses and fill gaps before calling.
+    This identifies a period in observed light. It cannot establish the cause of locking.
+    """
+    import numpy as np
+
+    x = np.asarray(flux, dtype=float)
+    if (not .1 <= orbit_days <= 10000 or not 0 <= depth <= 1 or x.ndim != 1
+            or not 500 <= len(x) <= 4405 or not np.isfinite(x).all() or x.max() == x.min()):
+        raise ValueError("Give an orbit of 0.1 to 10000 days, a depth from 0 to 1 and 500 to 4405 finite, varying samples.")
+    window = _spot_window(x / np.max(abs(x)), orbit_days)
+    return float(_spot_estimates(orbit_days, depth, window)[0])
+
+
 def evidence():
-    """Close double stars turn in step with their orbit. Wide ones keep a spin of their own."""
+    """Compare rotation estimates with and without a short record of the star’s brightness."""
     data = table("synchronization")
     stars = {f"KIC {row['star']}": (1 / row["orbit_days"], 1 / row["spin_days"]) for row in data["rows"]}
     known = [turns for star, turns in stars.items() if not held_back(star)]
@@ -112,12 +217,35 @@ def evidence():
         return orbit if orbit > 1 / cut else own
 
     cut = min(range(4, 41), key=lambda days: mean(abs(log(either(orbit, days) / spin)) for orbit, spin in known))
-    errors = {star: [[100 * abs(log(guess / spin)) for guess in (turns(orbit, longest), orbit, either(orbit, cut))]]
-              for star, (orbit, spin) in stars.items()}
-    return [versus(errors, rivals=["every pair turning in step", f"stars in step up to orbits of {cut} days and on their own beyond"],
-                   unit="double stars", error="% off the spin, in logarithms", source=data["source"], locator=data["locator"],
-                   scope=f"Two numbers come from the half not judged: a spin of {1 / own:.0f} days without a companion and locking "
-                         f"up to orbits of {longest} days. A spin that ignores the companion does far worse than all of these.")]
+    original = {star: [[100 * abs(log(guess / spin)) for guess in (turns(orbit, longest), orbit, either(orbit, cut))]]
+                for star, (orbit, spin) in stars.items()}
+    previous = ["every pair turning in step", f"stars in step up to orbits of {cut} days and on their own beyond"]
+    unit = "double stars"
+    error = "% off the spin, in logarithms"
+    forecast = versus(original, rivals=previous, unit=unit, error=error, source=data["source"], locator=data["locator"],
+                      scope=f"The development stars give a spin of {1 / own:.0f} days without a companion "
+                            f"and locking up to orbits of {longest} days.")
+    windows = table("spot_windows")
+    errors, methods = {}, []
+
+    def miss(days, spin):
+        return 100 * abs(log(days * spin))
+
+    for row in windows["rows"]:
+        key = f"KIC {row['star']}"
+        orbit, spin = stars[key]
+        errors[key] = []
+        for record in row["windows"]:
+            period, rivals = _spot_estimates(1 / orbit, row["depth"], record)
+            if not methods:
+                methods = list(rivals)
+            errors[key].append([miss(period, spin), *original[key][0], *(miss(rivals[m], spin) for m in methods)])
+    study = versus(errors, rivals=["the original tidal forecast", *previous, *methods], unit=unit, error=error,
+                   source=data["source"], locator=data["locator"] + ". " + windows["source"] + ". " + windows["locator"],
+                   scope="Recover the catalogued spin from each 90-day record of the same photometry. "
+                         "The empirical gain is exploratory. Records of 60 or 120 days were inconclusive. "
+                         "The comparison cannot validate tidal locking as the mechanism. Orbit alone remains inconclusive.")
+    return [study | dict(cases="records", reconstruction="Kepler brightness records", forecast=forecast)]
 
 
 def _turn(detuning, coupling, n=2000):
