@@ -397,19 +397,19 @@
   ]
  },
  "branching": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over the usual share in other papers on 23 outbreak papers it had not seen. In nine of ten outbreak papers it was at most 26.7 points off the share of ended chains, against 27.2."
+   "Beats a rounded correction fitted to sibling pairs alone on 380 tree collections it had not seen. In nine of ten tree collections it was at most 0.536 points off the share without grandchildren, against 0.617."
   ],
   "ranges": [
    {
     "output": "extinct_by",
-    "within": 26.7,
+    "within": 10.4,
     "times": [
      0.01
     ],
-    "on": "23 outbreak papers"
+    "on": "380 tree collections"
    }
   ]
  },

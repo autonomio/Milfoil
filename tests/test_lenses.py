@@ -25,6 +25,58 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_sibling_moments_match_every_small_allocation(self):
+        from itertools import combinations
+        from math import comb
+        from statistics import mean
+
+        moments = model("branching")._occupancy
+        for n, h in [(1, 3), (3, 1), (2, 2), (3, 4)]:
+            for s in range(n * h + 1):
+                counts, pairs = [], []
+                for chosen in combinations(range(n * h), s):
+                    sizes = [sum(i // h == j for i in chosen) for j in range(n)]
+                    counts.append(sum(size > 0 for size in sizes))
+                    pairs.append(sum(comb(size, 2) for size in sizes))
+                c, p = mean(counts), mean(pairs)
+                expected = c, p, mean((v - p)**2 for v in pairs), mean((c - u) * (v - p) for u, v in zip(counts, pairs))
+                self.assertTrue(same(moments(h, n, s), expected), (h, n, s))
+
+    def test_siblings_can_change_the_number_of_lines_that_end(self):
+        estimate = model("branching").ended_chains
+        # Three continuing children across three two-child families. A pair leaves just two families continuing.
+        broods = [[0, 6, 0], [1, 3, 0], [2, 3, 3]]
+        self.assertEqual(estimate(broods, 0, "school"), 9)
+        self.assertEqual(estimate(broods, 1, "school"), 10)
+        self.assertEqual(estimate([[0, 3, 0]], 0, "word"), 3)
+        for rows, pairs in [(broods, 2), (broods, .5), (broods[1:], 0), (broods * 2, 0), ([[0, 3, 1]], 0)]:
+            self.assertRaises(ValueError, estimate, rows, pairs, "school")
+        self.assertRaises(ValueError, estimate, broods, 0, "unknown")
+
+    def test_branching_separates_counts_from_scoring_and_preserves_prior_forecasts(self):
+        lens = model("branching")
+        rows = evidence.table("broods")["rows"]
+        self.assertEqual(len({r["source"] for r in rows}), 698)
+        row = next(r for r in rows if evidence.held_back(r["source"]) and r["kind"] == "forum")
+        with patch.object(lens, "versus", lambda errors, **kw: errors):
+            errors, = lens.evidence()
+        self.assertEqual(len(errors), 747)
+        n = sum(b[1] for b in row["broods"])
+        guess = lens.ended_chains(row["broods"], row["pairs"], row["kind"])
+        self.assertAlmostEqual(errors[row["source"]][0][0], 100 * abs(guess - row["ended"]) / n)
+        altered = [r | {"ended": 0} if r is row else r for r in rows if r["kind"] == "forum"]
+        changed = lens._forest_errors(altered)
+        self.assertAlmostEqual(changed[row["source"]][0][0], 100 * guess / n)
+        for key in changed:
+            if key != row["source"]:
+                self.assertEqual(errors[key], changed[key])
+        for paper in evidence.table("branching")["rows"]:
+            p = paper["first_spreaders"] / paper["first_cases"]
+            m = paper["first_infected"] / paper["first_spreaders"]
+            y = paper["other_without_grandchildren"] / paper["other_cases"]
+            self.assertAlmostEqual(errors[paper["paper"]][0][0], 100 * abs(1 - p + p * (1 - p)**m - y))
+        self.assertEqual(standing("branching")["ranges"][0]["within"], 10.4)
+
     def test_efficiencies_use_output_shares_and_sample_heat(self):
         lens = model("complementarity")
         # A makes 75% of the remaining electricity in half the hours. Its sample efficiency is half B's.
