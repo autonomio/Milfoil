@@ -5,7 +5,7 @@
     python scripts/collect_lens_evidence.py standing   # judge every lens again on the stored tables
 
 Nothing is fitted or scored here. Each collector only selects, joins and rounds reported values, so the
-judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, h5py, rdata, and pdftotext
+judgement stays in the lens modules. Needs pandas with a parquet reader and xlrd, scipy, h5py, rdata, PyMuPDF for fringes, and pdftotext
 for the scanned reports.
 """
 
@@ -1326,6 +1326,129 @@ def quantum():
             time.sleep(3)
         value = float(re.search(pattern, texts[number])[1])
         yield source, number, round(value + 1, 3) if value < 1 else value
+
+
+# PDF coordinates in points from the top left. Read the centres of measurement symbols, never fit lines.
+# Each entry gives arXiv ID, version, page, figure and panels (left, right, top, bottom, points per
+# full turn or None for a position scan, path resolved, marker width, samples per trace, traces).
+_FRINGES = [
+    ("quant-ph/0509011", 1, 7, "3 coincidences", [(241, 402, 176, 290.8, 36.8, False, 1.9, 102, 1)]),
+    ("quant-ph/0610241", 1, 5, "3", [(208, 419, 208, 320.2, 37.4, False, 3.5, 84, 2),
+                                    (208, 419, 358.8, 466.5, 37.4, True, 3.5, 84, 2)]),
+    ("quant-ph/0611185", 1, 4, "2", [(169, 339, 83.7, 199.8, None, False, w, n, 1)
+                                    for w, n in [(2.3, 85), (3.1, 87)]]),
+    ("0712.1990", 2, 3, "3 A–D", [(x, x + 98, y, y + 73.1, None, False, 1.5, n, 1)
+                                  for x, y, n in [(85, 53.5, 30), (188, 53.5, 30), (85, 136.1, 30), (188, 136.1, 60)]]),
+    ("1112.3524", 2, 4, "4", [(375, 521, 265.5, 349.6, 142.4, w == 3.8, w, 21, 1) for w in (3., 3.8)]),
+    ("1206.6578", 2, 4, "3 B,D", [(308, 432, y, y + 100.1, None, y < 100, 2.3, 15, 2) for y in (79.8, 180.1)]),
+    ("1208.2204", 3, 2, "2a", [(346, 470, 65.9, 135, 123, False, 1.9, 25, 2)]),
+    ("1601.06089", 1, 9, "4", [(x, x + 222, lo, hi, None, x > 300, 2.65, 91, 2)
+                                for lo, hi in [(77.1, 185.9), (232.2, 344.5), (390.8, 499.7)] for x in (100, 330)]),
+    ("1704.02141", 2, 3, "2a", [(100, 245, 69.6, 196.3, 140.2, False, 4., 19, 2)]),
+    ("1707.03991", 1, 4, "3a", [(92, 294, 57.2, 181.6, 96.6, False, 2., 73, 3)]),
+    ("1803.04398", 1, 4, "4b", [(190, 301.4, 60.6, 102.9, 37.1, False, .9, 48, 1)]),
+    ("2105.07832", 2, 8, "7 left", [(335, 437, y, y + 74.1, 92, False, 1.1, 101, 6) for y in (59, 144.5)]),
+    ("2605.25738", 1, 13, "3 b–d", [(x, x + 152, y, y + 92.4, None, False, 1., 82, n)
+                                    for x, y, n in [(329, 112.4, 2), (150, 230.1, 2), (329, 230.1, 4)]]),
+    ("quant-ph/9501016", 1, 5, "8", [(232, 426, 224, 318.9, 144.9, False, 2.6, 38, 2)]),
+    ("quant-ph/0604211", 1, 5, "4", [(343, 435, 290.4, 356, None, False, 1.2, 182, 1),
+                                     (458, 556, 284.6, 355, None, False, 1.3, 302, 1)]),
+    ("2006.03084", 2, 6, "4b,c", [(344, 464, y, y + 60, 59.6, y > 180, 2.2, 58, 1) for y in (114.8, 183)]),
+    ("2206.09785", 2, 5, "4", [(x - 1, x + turn + 1, y, y + 76.2, turn, False, 1.7, n, 3)
+                                            for x, y, turn, n in [(99.6, 65, 119.2, 16), (253.8, 64.6, 119.2, 21),
+                                                                  (412.2, 65.2, 113.7, 17), (105.3, 181, 113.7, 20),
+                                                                  (256.8, 180.7, 113.7, 23), (412.2, 180, 113.7, 17)]]),
+    ("quant-ph/9810003", 3, 2, "2a coincidences", [(346, 528, 58.8, 128.3, 89.05, False, 3.1, 37, 1)]),
+    ("quant-ph/0402191", 3, 9, "4 coincidences", [(247, 366, 79.9, 161.1, 52.15, False, 2.2, 39, 1)]),
+    ("1401.4868", 3, 8, "6", [(142, 303, 133.2, 259.1, 157.8, False, 1.2, 91, 4),
+                              (323, 485, 134.1, 258.2, 158.9, False, 1.2, 91, 4)]),
+    ("1711.01045", 2, 4, "4a", [(155, 307, 53.5, 147.5, 106.7, False, 2., 85, 4)]),
+    ("1807.10092", 2, 8, "5a", [(210, 354, 416.7, 521.9, 65.45, False, 8.7, 25, 2),
+                                (210, 354, 416.7, 521.9, 65.45, False, 10.3, 26, 2)]),
+    ("2308.14251", 1, 11, "4 a,b,d,e", [(x - 1, x + width + 1, y, y + 89, width / 2, False, size, 37, 1)
+                                       for x, y, width, size in [(105, 84.5, 128.3, 3.1), (257.4, 85.7, 128.3, 3.1),
+                                                                 (106.9, 213.3, 127.3, 4.1), (256.8, 212.8, 127.2, 4.1)]]),
+]
+
+
+def _fringe_points(number, drawings, panel):
+    left, right, top, bottom, period, marked, width, count, channels = panel
+    traces = {}
+    for symbol in drawings:
+        r = symbol["rect"]
+        x, y = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+        # Solid dots in Fig. 8 are eight filled quadrants (four painted twice).
+        if (number == "quant-ph/9501016" and left <= x <= right and top <= y <= bottom
+                and round(r.width, 1) == 1.4 and round(r.height, 1) == 1.4 and len(symbol["items"]) == 5):
+            traces.setdefault("dots", []).append((x, y))
+        if not (left <= x <= right and top - 1 <= y <= bottom + 2 and abs(r.width - width) < .16):
+            continue
+        colour = symbol["fill"]
+        if number in ("quant-ph/9501016", "quant-ph/0604211"):
+            if colour or abs(r.height - width) > .14:
+                continue
+            colour = symbol["color"]
+        if number == "quant-ph/0611185":  # outlines also include the end points
+            if colour or len(symbol["items"]) != (1 if width == 2.3 else 3):
+                continue
+            colour = symbol["color"]
+        elif number == "1704.02141":
+            if abs(r.height - 2) > .05:
+                continue
+            colour = symbol["color"]
+        elif abs(r.height - width) > .25:
+            continue
+        if number == "quant-ph/9810003" and len(symbol["items"]) != 4:
+            continue
+        if number == "quant-ph/0402191" and colour and colour[0] > .1:
+            continue
+        if number == "quant-ph/0509011" and colour and colour[0] < .8:
+            continue  # background counts
+        if number == "1707.03991" and colour and len(symbol["items"]) == 1:
+            continue
+        if number == "1707.03991" and colour is None:
+            colour = symbol["color"]
+            if colour != (1, 0, 0):
+                continue
+        if colour is not None:
+            traces.setdefault(colour, []).append((x, y))
+    if len(traces) != channels:
+        raise ValueError(f"{number} expected {channels} traces in {panel}, found {len(traces)}")
+    for colour, trace in traces.items():
+        if colour == "dots":
+            trace = np.mean(np.reshape(trace, (count, 8, 2)), axis=1).tolist()
+        # These plots draw a key or a magnified inset after the data.
+        if number in ("1112.3524", "1208.2204", "1711.01045", "2206.09785", "2105.07832", "2605.25738"):
+            trace = trace[:count]
+        if number == "1807.10092":
+            count = len(trace)
+            if count not in (25, 26):
+                raise ValueError(f"{number} has {count} points")
+        trace.sort()
+        if len(trace) != count or len({round(x, 2) for x, _ in trace}) != count:
+            raise ValueError(f"{number} expected {count} distinct positions in {panel}, found {len(trace)} points")
+        scale = period or (trace[-1][0] - trace[0][0])
+        side = number == "2206.09785" and round(colour[0], 2) in (.93, .49)
+        yield marked or side, bool(period), [[(x - trace[0][0]) / scale, (bottom - y) / (bottom - top)] for x, y in trace]
+
+
+@collects("fringes", source="https://arxiv.org/",
+          locator="Two-alternative interference. Each row gives the paper and figure, whether the path is resolved, "
+                  "whether the horizontal coordinate is in turns (otherwise fractions of scan), and measured points. "
+                  "The vertical coordinate is a fraction of the displayed scale.",
+          licence="Numeric readings from published plots. Each paper and figure identified in its row.",
+          columns=["arxiv", "version", "figure", "marked", "turns", "points"], digits=6)
+def fringes():
+    import pymupdf
+
+    for number, version, page, figure, panels in _FRINGES:
+        content = get(f"https://arxiv.org/pdf/{number}v{version}")
+        with pymupdf.open(stream=content, filetype="pdf") as doc:
+            drawings = doc[page - 1].get_drawings()
+            for panel in panels:
+                for trace in _fringe_points(number, drawings, panel):
+                    yield number, version, figure, *trace
+        time.sleep(3)
 
 
 @collects("tennis", source="https://github.com/ppaulojr/tennis_pointbypoint",

@@ -80,6 +80,96 @@ def invariants():
             holds("Path knowledge and fringe contrast trade off as squares", sample, traded)]
 
 
+def _scan(x, y, period):
+    import numpy as np
+
+    def fit(rate):
+        angle = tau * rate * (x - x[0])
+        basis = np.column_stack((np.ones(len(x)), np.cos(angle), np.sin(angle)))
+        mid, a, b = np.linalg.lstsq(basis, y, rcond=None)[0]
+        residual = y - (mid + a * basis[:, 1] + b * basis[:, 2])
+        return residual @ residual, mid, np.hypot(a, b), np.arctan2(b, a), rate
+
+    if period is not None:
+        return fit(1 / period)
+    # Estimate the period on the calibration interval. Require at least half a turn and
+    # at least four readings per turn on average.
+    span = x[-1] - x[0]
+    best = min(fit(cycles / span) for cycles in np.arange(.5, (len(x) - 1) / 4 + .001, .05))
+    for step in (1e-3, 1e-5, 1e-7, 1e-9):
+        best = min(fit(best[-1] + delta / span) for delta in np.arange(-50, 51) * step
+                   if .5 <= best[-1] * span + delta <= (len(x) - 1) / 4)
+    return best
+
+
+def _response(x, y, target, period, marked):
+    if marked:
+        return [float(y.mean())] * len(target), 0
+    _, mid, gain, shift, rate = _scan(x, y, period)
+    readings = [float(mid + gain * (2 * predict((tau * rate * (p - x[0]) - shift) % tau, 1)["zero"] - 1))
+                for p in target]
+    return readings, rate
+
+
+def fringe_scan(readings, positions, period=None, marked=False):
+    """Estimate detector readings on a balanced two-path scan. Phase advances linearly.
+
+    Supply (position, reading) pairs in increasing order and a full turn in position units,
+    or leave the period to be estimated. A full path record removes the phase dependence.
+    Values use the same gain and offset as the calibration readings.
+    """
+    import numpy as np
+
+    data = np.asarray(readings, float)
+    target = np.asarray(positions, float)
+    if (data.ndim != 2 or data.shape[1] != 2 or len(data) < 6 or not np.isfinite(data).all()
+            or np.any(np.diff(data[:, 0]) <= 0) or target.ndim != 1 or not np.isfinite(target).all()
+            or period is not None and not 0 < period < float("inf")):
+        raise ValueError("Give at least six ordered finite pairs, finite positions and a positive period if known.")
+    return _response(*data.T, target, period, marked)[0]
+
+
+def _fringe_errors(points, turns, marked, fraction=2 / 3):
+    import numpy as np
+
+    cut = int(len(points) * fraction)
+    x, y = np.array(points[:cut]).T
+    target, actual = np.array(points[cut:]).T
+    estimate, rate = _response(x, y, target, 1 if turns else None, marked)
+    # Compare with copying the nearest turn, and with straight sides between peaks and troughs.
+    phase = (x - x[0]) * rate
+    test = (target - x[0]) * rate
+    repeated = np.interp(test, phase, y, period=1)
+
+    def triangle(offset):
+        z = 4 * abs((phase + offset) % 1 - .5) - 1
+        a, b = np.linalg.lstsq(np.column_stack((z, np.ones(len(x)))), y, rcond=None)[0]
+        return sum((y - a * z - b) ** 2), offset, a, b
+
+    _, offset, a, b = min(triangle(i / 100) for i in range(50))
+    other = a * (4 * abs((test + offset) % 1 - .5) - 1) + b
+    line = np.polyval(np.polyfit(x, y, 1), target)
+    if marked:
+        repeated = other = np.full_like(target, y.mean())
+    forecasts = np.column_stack((estimate, np.full_like(target, y.mean()), np.full_like(target, y[-1]), line,
+                                 repeated, other))
+    return (100 * abs(forecasts - actual[:, None])).tolist()
+
+
+def _fringes():
+    data = table("fringes")
+    errors = {}
+    for row in data["rows"]:
+        cases = _fringe_errors(row["points"], row["turns"], row["marked"])
+        errors.setdefault(row["arxiv"], []).extend(cases)
+    return versus(errors, rivals=["the calibration mean", "the latest reading", "a straight trend",
+                                  "repeating the measured shape", "a triangular fringe"],
+                  unit="interference papers", error="% of the plotted scale", source=data["source"], locator=data["locator"],
+                  scope="Predict the final third in scan order after calibrating on the first two thirds. Each paper counts once. "
+                        "A fully recorded path gives a constant level. This tests the fringe shape, also possible with classical "
+                        "waves. It cannot distinguish interpretations of quantum physics.") | dict(cases="readings")
+
+
 def evidence():
     """One property looked at three times. If it had a value all along, the sum of agreements could not pass one."""
     data, found = table("quantum"), {}
@@ -93,7 +183,7 @@ def evidence():
                    source=data["source"], locator=data["locator"],
                    scope="Photons, neutrons, atoms, nuclear spins and circuits at the setting with the largest excess, assuming "
                          "full contrast. Experiments are published because they pass one, so this shows that it happens, not "
-                         "how often.")]
+                         "how often."), _fringes()]
 
 
 def _by_matrices(phase, visibility, path_knowledge):

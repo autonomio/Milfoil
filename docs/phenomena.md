@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 56 were great, 3 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 57 were great, 3 level, 1 behind and 3 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -206,6 +206,18 @@ The test computes both slopes from the same observations and rounds them to two 
 - Across 193 splits of 15 countries, the eight held-back countries gave an average miss of 0.736% of metropolitan GDP against 2.51% after adding half a unit to the group weight. The 90th percentile fell from 7.72% to 1.17%. Equal group sizes gave 2.99%.
 
 Both original half splits alone remain inconclusive. The comparison reused the split after other trials. It was also inconclusive with slopes rounded to one decimal. Close group sizes on the log scale can amplify rounding errors. The result requires summaries of the larger amounts and supplies no range for forecasting from smaller observations alone.
+
+### Quantum interference after a choice of measurement
+
+What changes when the apparatus records the path? [Amit Goswami’s account of quantum activism](https://amitgoswami.org/2016/03/23/an-introduction-to-quantum-activism/) asks what role an observer plays in measurement. The test here concerns a physical record. [Jacques and colleagues](https://arxiv.org/abs/quant-ph/0610241) changed the apparatus after the photon entered. [Ma and colleagues](https://arxiv.org/abs/1206.6578) and [Ashby and colleagues](https://arxiv.org/abs/1601.06089) sorted detections by the other photon's measurement. In the latter experiments the fringes appear in the sorted groups and can cancel in the total. These tests cannot establish that consciousness selects an outcome or that a later choice changes the past.
+
+Use `formalgen.phenomena.quantum.fringe_scan(readings, positions, period=None, marked=False)` for a scan with constant gain and offset. Give at least six pairs of position and reading in increasing position order. At a known period the fit uses a constant, cosine and sine, equivalent to calibrating the baseline, amplitude and phase offset of the two-output equation. Use a period of 360° for phase, 180° for a linear polarizer angle or 90° for a half-wave plate angle. Without a period, the fit searches from half a turn to one turn per four intervals on the calibration segment. A fully resolved path gives the calibration mean.
+
+The [table](../formalgen/phenomena/data/fringes.json) has 6,588 readings on 103 traces in 23 papers. It includes photon coincidences, polarization projections, Ramsey fringes, atom interferometers and a quantum circuit. The collector reads measurement symbols from specific figures in versioned PDFs using PyMuPDF. The selection requires a readable linear scan and distinct symbols. Plots can introduce rounding errors and the choice of axis limits affects the error unit. Each paper counts once. All channels and conditions from it stay together.
+
+Use the first two thirds of each trace in position order to predict the final third. This is a continuation along the horizontal axis, which need not be the order of acquisition. The rivals use the same calibration data. The repeating and triangular curves use the same period and the same flat prediction for resolved paths. Of 1,505 predictions from 15 held-back papers, the mean absolute miss was 3.73% of the vertical plotting span against 4.55% for the fitted triangle. The 90th percentiles were 9.66% and 10.3%. The result also held when calibrating on half or three quarters and when excluding the 24 resolved traces.
+
+The first 13 papers were inconclusive with two thirds for calibration. The next ten papers alone passed that same comparison. This is an exploratory sample. Classical waves can also follow this curve. The test gives no range for a single quantum measurement. The separate comparison of correlations at three times still has only five held-back experiments.
 
 ### Synchronization from a brightness record
 
@@ -379,7 +391,7 @@ Earlier results on these systems were known. The five-band estimate merges neigh
 
 - **Interaction** still has only 5 of 15 culture series or networks held back. Connected bottles count together. The feeding result does not establish accuracy on population changes.
 - **Routing** still needs measurements of the separate bottlenecks in networks and of flows through crossovers.
-- **Quantum and delegation** have 12 and 14 sources, with only 5 and 2 held back. Even a clean sweep of five could be luck. The [photon experiment in Table I of Moreva et al.](https://arxiv.org/abs/1710.00707) counts once.
+- **Delegation** has only 2 of 14 papers held back. **Quantum** has only 5 of 12 experiments held back in the three-time test. Even a clean sweep of five could be luck. The [photon experiment in Table I of Moreva et al.](https://arxiv.org/abs/1710.00707) counts once.
 - **Pattern** needs a published model in which both fields spread and neither flows, with a spacing that was measured and not used to tune the model. Four systems qualify so far, [fairy circles](https://doi.org/10.1073/pnas.1504289112), [Nodal and Lefty in cells](https://doi.org/10.1038/s41467-018-07847-x), [a reaction in a gel](https://arxiv.org/abs/physics/0301079) and [vascular cells](https://doi.org/10.1073/pnas.0308436101).
 - **Signaling** needs experiments that print the premium, both costs, the share of high types and how often each type sent the message. Seven papers by five teams do so, for example [Szamado and others](https://doi.org/10.1098/rsos.220335) and [Potters and van Winden](https://pure.uva.nl/ws/files/2211444/26390_6.pdf).
 
