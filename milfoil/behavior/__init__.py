@@ -19,6 +19,18 @@ LENSES = {
     "causation": ("R10", "R12", "R13", "R14"),
 }
 
+FORECASTS = {
+    "transfer_response": ("behavior", "Action after a change in opportunity"),
+    "follow_through": ("behavior", "Follow-through across studies"),
+    "next_move": ("learning", "Next adjustment after a prediction error"),
+    "age_forecast": ("renewal", "Event risk by elapsed time"),
+    "selection_sensitivity": ("causation", "Sensitivity to residual selection"),
+}
+
+
+def forecast_catalog(lens="behavior"):
+    return {k: title for k, (name, title) in FORECASTS.items() if lens in ("behavior", name)}
+
 
 @lru_cache
 def _records(name):
@@ -31,6 +43,8 @@ def catalog():
 
 
 def applies(study, lens):
+    if study in FORECASTS:
+        return study in forecast_catalog(lens)
     routes = _records("resources").get(study, {}).get("routes", [study])
     return any(key in LENSES.get(lens, ()) for key in routes)
 
@@ -102,8 +116,14 @@ def analyze_behavior(study=None, data=None, *, example=False, source=None):
             raise ValueError("Request one known source ID by itself")
         return deepcopy(_records("resources")[source])
     if study is None and data is None and not example:
-        return dict(studies=catalog(), sources={k: r["name"] for k, r in _records("resources").items()})
-    if study in catalog():
+        return dict(studies=catalog(), sources={k: r["name"] for k, r in _records("resources").items()}, forecasts=forecast_catalog())
+    if study in FORECASTS:
+        from .forecasts import MODELS
+
+        model, formula, limit, sources, demo = MODELS[study]
+        lens, name = FORECASTS[study]
+        entry = dict(id=study, lens=lens, name=name, formula=formula, limit=limit, sources=list(sources))
+    elif study in catalog():
         model = _model(study)
         entry = deepcopy(_records("models")[study])
 
@@ -120,7 +140,7 @@ def analyze_behavior(study=None, data=None, *, example=False, source=None):
             **{k: deepcopy(record[k]) for k in ("measurement", "test", "limit", "routes", "url", "locator")},
         )
     else:
-        raise ValueError("Select a behavior study or a source ID from the index")
+        raise ValueError("Select a behavior study, forecast or source ID from the index")
     if data is None:
         data = _native(demo())
         if not example:
@@ -159,7 +179,7 @@ def analyze_behavior(study=None, data=None, *, example=False, source=None):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="milfoil behavior", description=__doc__)
-    parser.add_argument("study", nargs="?", help="Study or source ID, e.g. R04, B12 or M01. Omit for the index.")
+    parser.add_argument("study", nargs="?", help="Study, forecast or source ID, e.g. R04, next_move or B12. Omit for the index.")
     parser.add_argument("input", nargs="?", help="JSON data file or - for stdin. Omit to inspect the study.")
     parser.add_argument("--example", action="store_true", help="Run the packaged synthetic example")
     parser.add_argument("--source", help="Inspect one source by ID")

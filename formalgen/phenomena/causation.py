@@ -1,9 +1,10 @@
 """Cause and association."""
 
+from math import isfinite
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -121,6 +122,27 @@ def _two_kinds(row):
                                      without_a=without_a, with_b=with_b, without_b=without_b)
 
 
+def selection_sensitivity(strata, reference):
+    """Predict an offer trial's effect on takers. This sensitivity scenario does not identify a causal effect.
+
+    Each baseline stratum gives taker count and mean, then non-taker count and mean.
+    Reference is an external effect in the same outcome units. Assume remaining selection
+    is as large and in the same direction as the selection removed by standardizing.
+    """
+    rows = list(strata)
+    if not rows or not isfinite(reference) or any(
+        not all(map(isfinite, (n, y, m, z))) or min(n, m) <= 0 for n, y, m, z in rows
+    ):
+        raise ValueError("Need a finite reference and both groups in every baseline stratum.")
+    taken = sum(n for n, _, _, _ in rows)
+    others = sum(m for _, _, m, _ in rows)
+    observed = sum(n / taken * y for n, y, _, _ in rows) - sum(m / others * z for _, _, m, z in rows)
+    standardized = sum(n / taken * (y - z) for n, y, _, z in rows)
+    selection = observed - standardized
+    return dict(standardized=standardized, selection=selection, reference=reference,
+                forecast=(standardized - selection + reference) / 2)
+
+
 def evidence():
     """Trials in which many people did not take what they were offered. The random offer gives the effect on those who did."""
     data, trials = table("causation"), {}
@@ -130,15 +152,29 @@ def evidence():
             continue
         guess, others = predict(**kinds), row["others"]
         outcome = sum(n * y for n, y in zip(others, row["others_mean"])) / sum(others)
-        trials.setdefault(row["trial"].split(",")[0], []).append(
-            [value / outcome for value in (row["effect"], guess["effect_on_treated"], guess["association"])])
-    average = {trial: mean(case[0] for case in cases) for trial, cases in trials.items()}
-    errors = {trial: [[100 * abs(guess - effect) for guess in (*guesses, 0, usual(average, trial, mean))] for effect, *guesses in cases]
-              for trial, cases in trials.items()}
-    return [versus(errors, rivals=["the difference as found", "no effect at all", "the usual effect elsewhere"], unit="trials",
+        trial, channel = row["trial"].split(", ", 1)
+        strata = list(zip(row["takers"], row["takers_mean"], others, row["others_mean"], strict=True))
+        trials.setdefault(trial, []).append((channel, strata, outcome, row["effect"] / outcome,
+                                              guess["effect_on_treated"] / outcome, guess["association"] / outcome))
+    average = {trial: mean(case[3] for case in cases) for trial, cases in trials.items()}
+    errors = {}
+    for trial, cases in trials.items():
+        prior = usual(average, trial, mean)
+        errors[trial] = []
+        for channel, strata, outcome, effect, previous, association in cases:
+            alike = [mean(c[3] for c in group if c[0] == channel) for name, group in trials.items()
+                     if name != trial and not held_back(name) and any(c[0] == channel for c in group)]
+            reference = mean(alike) if alike else prior
+            fit = selection_sensitivity(strata, reference * outcome)
+            guesses = (previous, association, 0, prior, reference, fit["standardized"] / outcome, fit["forecast"] / outcome)
+            errors[trial].append([100 * abs(value - effect) for value in guesses])
+    return [versus(errors, rivals=["the difference as found", "no effect at all",
+                                   "the usual effect elsewhere", "other trials of the same offer when available",
+                                   "adjusting for all recorded kinds", "repeating the selection correction and pooling"], unit="trials",
                    error="% of the usual outcome off the effect", source=data["source"], locator=data["locator"],
-                   scope="Effect on those who took a treatment, from takers and others of two kinds. The kinds differ in one thing recorded "
-                         "beforehand, mostly the same outcome. Groups of 20 or more. One team ran twelve of the trials.")]
+                   scope="Predict the random-offer estimate from takers and others in two baseline groups, at least 20 per cell. "
+                         "The sensitivity rival repeats the observed selection correction and averages with other development "
+                         "trials, matching the offer when possible. One team ran twelve trials.")]
 
 
 def checks():

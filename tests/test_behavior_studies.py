@@ -113,6 +113,84 @@ class Access(unittest.TestCase):
         self.assertTrue(all(r["matched"] for r in replay(thread)))
 
 
+class Forecasts(unittest.TestCase):
+    def test_forecasts_route_and_replay_through_the_agent(self):
+        forecasts = analyze_behavior()["forecasts"]
+        self.assertEqual(forecasts, lens_spec("behavior")["behavior_forecasts"])
+        self.assertEqual(len(forecasts), 5)
+        for key in forecasts:
+            with self.subTest(key=key):
+                info = analyze_behavior(key)
+                self.assertIn(key, lens_spec(info["lens"])["behavior_forecasts"])
+                self.assertTrue(set(info["sources"]) <= analyze_behavior()["sources"].keys())
+                req = request(study=key, data=info["example"])
+                design = dict(lenses=[info["lens"]])
+                _request(req, design)
+                with self.assertRaises(ValueError):
+                    _request(req, dict(lenses=["switching"]))
+                answer = agent.run(req)
+                self.assertTrue(answer["ok"], answer)
+                self.assertEqual(answer["result"]["estimates"], analyze_behavior(key, example=True)["estimates"])
+                _check_receipt(dict(request=req, response=answer, receipt_id=digest([req, answer])), design, [])
+
+    def test_agreement_or_abstention_on_intentions(self):
+        from formalgen.phenomena.behavior import follow_through
+
+        low, high = (.5, .1), (.9, .8)
+        for pairs in ([], [low], [low, high]):
+            self.assertEqual(follow_through(.7, pairs)["action"], .7)
+        self.assertAlmostEqual(follow_through(.7, [low, (.6, .1)])["action"], .45)
+        self.assertAlmostEqual(follow_through(.7, [high, (1, .9)])["action"], .87)
+
+    def test_response_shift_preserves_gates(self):
+        from formalgen.phenomena.behavior import transfer_response
+
+        base = dict(opportunity=.6, if_present=.5, if_absent=.2)
+        peers = [(base, dict(base, if_present=.75))]
+        self.assertAlmostEqual(transfer_response(base, .8, .5, peers)["action"], .8 * (.75 + .2) / 2)
+        self.assertEqual(transfer_response(base, 0, 1, peers)["action"], 0)
+        self.assertEqual(transfer_response(dict(base, if_present=1), .8, 1, peers)["action"], .8)
+        self.assertRaises(ValueError, transfer_response, base, .5, .5, [])
+
+    def test_adaptive_score_equals_direct_late_error(self):
+        from formalgen.phenomena import learning as m
+
+        early = [[(.2, .1, 0, 0), (-.4, -.1, .2, .1)], [(.5, .15, 0, 0)]]
+        late = [(.8, .4, -.4, -.1), (.3, .2, .8, .4), (.2, -.1, 0, 0)]
+        fit = m.fit_updates(early)[0]
+        test, _ = m._moments(late, fit["rms"])
+        residual = [*fit["weights"], -1]
+        direct = sum((y - m.next_move(g, a, b, **fit))**2 for g, y, a, b in late)
+        self.assertAlmostEqual(residual @ m._matrix([test])[0] @ residual, direct / sum(t[0]**2 for t in late))
+        doc = analyze_behavior("next_move")["example"]
+        doc["histories"][0][1]["restart"] = True
+        updated = analyze_behavior("next_move", doc)["estimates"]
+        reset = m.fit_updates([[(.5, .2, 0, 0), (-.2, -.1, 0, 0), (.3, .15, -.2, -.1)]])[0]
+        self.assertEqual(updated["weights"], reset["weights"])
+
+    def test_renewal_uses_exposure_and_respects_time_units(self):
+        from formalgen.phenomena.renewal import age_forecast
+
+        counts = [(100, 8), (92, 0), (89.5, 20)]
+        forecast = age_forecast([0, 1, 2, 4], counts)
+        days = age_forecast([0, 86400, 172800, 345600], counts)
+        self.assertEqual(forecast["direct"][1], 0)
+        self.assertGreater(forecast["event"][1], 0)
+        np.testing.assert_allclose(forecast["event"], days["event"])
+        for args in (([0, 1], [(1, 2)]), ([0, 1], [(1, 0)]), ([0, 0], [(4, 1)])):
+            self.assertRaises(ValueError, age_forecast, *args)
+
+    def test_selection_scenario_is_distinct_from_standardization(self):
+        from formalgen.phenomena.causation import selection_sensitivity
+
+        rows = [(80, .5, 20, .4), (20, .9, 80, .8)]
+        estimate = selection_sensitivity(rows, .05)
+        self.assertAlmostEqual(estimate["standardized"], .1)
+        self.assertAlmostEqual(estimate["selection"], -.24)
+        self.assertAlmostEqual(estimate["forecast"], (.34 + .05) / 2)
+        self.assertRaises(ValueError, selection_sensitivity, [(0, .5, 10, .2)], 0)
+
+
 class Measurements(unittest.TestCase):
     def test_scheduled_windows_and_unvisited_branches(self):
         out = run(1, windows=[dict(eligible=1, state=1, action=1), dict(eligible=0)])

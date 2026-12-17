@@ -107,21 +107,56 @@ def _fit(ages, counts, shapes):
     return best[1:]
 
 
+def age_forecast(ages, counts):
+    """Estimate event probabilities in the given age spans using a separate calibration cohort.
+
+    Each count pair is the number at risk (allowing half credit for censoring) and the event count.
+    Combine exposure in neighboring spans with a Weibull curve where events are sparse.
+    """
+    import numpy as np
+
+    ages, counts = np.asarray(ages, float), np.asarray(counts, float)
+    if (ages.ndim != 1 or len(ages) < 2 or counts.shape != (len(ages) - 1, 2)
+            or not np.isfinite(ages).all() or not np.isfinite(counts).all() or ages[0] != 0
+            or (np.diff(ages) <= 0).any() or (counts < 0).any()):
+        raise ValueError("Supply increasing age boundaries from zero and one nonnegative risk and event pair per span.")
+    risk, events = counts.T
+    if (events > risk).any() or not events.any():
+        raise ValueError("Need events and enough cases at risk in each span.")
+    curve = _fit(ages, counts, [.2 * 1.03 ** i for i in range(133)])
+    widths = np.diff(ages)
+    weibull = np.array([predict(a, h, *curve)["event"] for a, h in zip(ages, widths)])
+    # A Gaussian half a span wide pools exposure across nearby ages, even for irregular time intervals.
+    indices = np.arange(len(widths))
+    weights = np.exp(-2. * (indices[:, None] - indices) ** 2)
+    exposure = weights @ (risk * widths)
+    local = np.divide(widths * (weights @ events), exposure, out=weibull.copy(), where=exposure > 0)
+    pooled = (weibull + np.minimum(local, 1)) / 2
+    direct = np.divide(events, risk, out=np.zeros_like(events), where=risk > 0)
+    # Five events give equal weight to direct and pooled estimates, chosen on development studies.
+    chance = (events * direct + 5 * pooled) / (events + 5)
+    return dict(event=chance.tolist(), weibull=weibull.tolist(), direct=direct.tolist())
+
+
 def evidence():
     """Waiting times of 53 studies. One half of the cases sets the curve, the other half shows how many events come at each age."""
     errors, data = {}, table("renewal")
     for row in data["rows"]:
         ages = row["ages"]
-        curves = [_fit(ages, row["first"], shapes) for shapes in ([.2 * 1.03 ** i for i in range(133)], [1])]
+        forecast = age_forecast(ages, row["first"])
+        scale, shape = _fit(ages, row["first"], [1])
         errors[row["study"]] = [
             [100 * abs(guess - events / risk) for guess in (
-                *(predict(low, high - low, *curve)["event"] for curve in curves), before / cases if cases else 0)]
-            for low, high, (cases, before), (risk, events) in zip(ages, ages[1:], row["first"], row["other"]) if risk >= 10]
-    return [versus(errors, rivals=["a chance that ignores age", "the chance at that age in the first half of the cases"],
+                forecast["event"][i], forecast["weibull"][i], predict(ages[i], ages[i + 1] - ages[i], scale, shape)["event"],
+                forecast["direct"][i])]
+            for i, (risk, events) in enumerate(row["other"]) if risk >= 10]
+    original = "the fitted Weibull curve alone"
+    return [versus(errors, rivals=[original, "a chance that ignores age", "the chance at that age in the first half of the cases"],
                    unit="studies of how long things last", error="points off the chance per age span", source=data["source"], locator=data["locator"],
-                   gives="event", times=(.01,),
-                   scope="Illness, unemployment, strikes and machines, at ages that ten or more reached. Each is one renewal, the "
-                         "first, so this tests the age effect and not repeated renewals.")]
+                   gives="event", times=(.01,), variants={original: {}},
+                   scope="Fit on first-half risk sets and events, pooling sparse spans with neighboring exposure and a Weibull curve. "
+                         "Score first events in illness, unemployment, strikes and machines where ten or more remained at risk. "
+                         "Repeated renewals are untested.")]
 
 
 def checks():

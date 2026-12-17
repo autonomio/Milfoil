@@ -1029,6 +1029,44 @@ class LensTests(TestCase):
         refs = {k: v for k, v in families.items() if not evidence.held_back(k) and k != name}
         self.assertEqual(magnet._alternatives(families, name, 1, 3), magnet._alternatives(refs, name, 1, 3))
 
+    def test_held_back_actions_and_trial_effects_do_not_set_forecasts(self):
+        from contextlib import ExitStack
+
+        def inputs(module, methods, tables):
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(module, "table", tables.__getitem__))
+                tracked = [stack.enter_context(patch.object(module, name, wraps=getattr(module, name))) for name in methods]
+                module.evidence()
+                return [m.call_args_list for m in tracked]
+
+        tables = {k: evidence.table(k) for k in ("commutes", "intentions", "causation")}
+
+        def forecasts():
+            return (inputs(model("behavior"), ["transfer_response", "follow_through"], tables)
+                    + inputs(model("causation"), ["selection_sensitivity"], tables))
+
+        baseline = forecasts()
+        for row in tables["commutes"]["rows"]:
+            if evidence.held_back(row["state"]):
+                row["drive_with"][1:] = [0] * (len(row["drive_with"]) - 1)
+        for row in tables["intentions"]["rows"]:
+            if evidence.held_back(row["paper"]):
+                row["and_did"] = row["and_did_too"] = 0
+        for row in tables["causation"]["rows"]:
+            if evidence.held_back(row["trial"].split(",")[0]):
+                row["effect"] += 1
+        self.assertTrue(all(baseline))
+        self.assertEqual(forecasts(), baseline)
+
+    def test_learning_cross_products_reproduce_the_original_trials(self):
+        import numpy as np
+
+        learning = model("learning")
+        for row in evidence.table("learning")["rows"]:
+            early, late = (learning._matrix(row[k]) for k in ("training", "testing"))
+            for computed, key in [(early[:, 0, 4], "early"), (late[:, 0, 4], "late"), (late[:, 4, 4], "moved")]:
+                np.testing.assert_allclose(computed, row[key], rtol=.00051, atol=1e-12)
+
     def test_own_test_and_invariants(self):
         for name in MODELS:
             module = model(name)

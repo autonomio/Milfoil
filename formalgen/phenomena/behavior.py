@@ -215,18 +215,72 @@ def invariants():
             holds("Undoing a change reverses every part of it", sample, undone)]
 
 
+def transfer_response(before, opportunity, state, peers):
+    """Estimate current action when only other settings have reported their new response rates.
+
+    Before and each member of a peer (before, after) pair give opportunity, if_present
+    and if_absent. Only the change in opportunity predicts shifts in response odds.
+    """
+    import numpy as np
+
+    def logit(p):
+        return np.log(p) - np.log1p(-p)
+
+    def changes(start, end):
+        x = end["opportunity"] - start["opportunity"]
+        rates = np.array([[r[k] for k in ("if_present", "if_absent")] for r in (start, end)])
+        if not ((rates > 0) & (rates < 1)).all() or not all(0 <= r["opportunity"] <= 1 for r in (start, end)):
+            raise ValueError("Peer opportunities must be probabilities and response rates strictly between zero and one.")
+        return x, logit(rates[1]) - logit(rates[0])
+
+    pairs = [changes(*pair) for pair in peers]
+    if not pairs:
+        raise ValueError("Need a reference setting observed before and after the change.")
+    x, y = map(np.asarray, zip(*pairs))
+    dx = x - x.mean()
+    # Shrink the slope by one fifth and retain the average shift when all changes coincide.
+    slope = .8 * (dx @ y) / (dx @ dx) if np.ptp(x) > 1e-12 else 0
+    shift = y.mean(axis=0) + slope * (opportunity - before["opportunity"] - x.mean())
+    base = [before["if_present"], before["if_absent"]]
+    if not all(0 <= p <= 1 for p in (before["opportunity"], *base)):
+        raise ValueError(SPEC["domain"])
+    # Finite shifts in odds preserve a baseline probability of zero or one.
+    present, absent = [float(np.exp(-np.logaddexp(0, -logit(p) - d))) if 0 < p < 1 else p for p, d in zip(base, shift)]
+    return dict(action=predict(opportunity, state, present, absent)["action"], if_present=present, if_absent=absent)
+
+
+def follow_through(intention, responses):
+    """Use one (action given yes, action otherwise) pair per independent study of the same behavior.
+
+    Move away from stated intention only as far as at least two studies unanimously support.
+    The envelope is a description of transfer across these studies, not a confidence interval.
+    """
+    if not 0 <= intention <= 1:
+        raise ValueError(SPEC["domain"])
+    actions = [predict(1, intention, present, absent)["action"] for present, absent in responses]
+    low, high = (min(actions), max(actions)) if len(actions) >= 2 else (0, 1)
+    return dict(action=min(high, max(low, intention)), low=low, high=high, studies=len(actions))
+
+
 def evidence():
-    """The response is taken from the same place before a change, then from other studies."""
+    """Compare transfer across locations and across papers, keeping each source together."""
     commutes, intentions = table("commutes"), table("intentions")
     within, between = {}, {}
-    for row in commutes["rows"]:
-        (before, drove), *later = map(_commute, *(row[key] for key in commutes["columns"][1:]))
-        within[row["state"]] = []
-        for now, drive in later:
+    states = {row["state"]: list(map(_commute, *(row[key] for key in commutes["columns"][1:])))
+              for row in commutes["rows"]}
+    for name, ((before, drove), *later) in states.items():
+        within[name] = []
+        for year, (now, drive) in enumerate(later, 1):
+            peers = [(series[0][0], series[year][0]) for k, series in states.items() if k != name and not held_back(k)]
+            current = transfer_response(before, now["opportunity"], now["state"], peers)
             going = now["opportunity"] - before["opportunity"]
             x = predict(**before, opportunity_change=going, state_change=now["state"] - before["state"])
-            within[row["state"]].append([100 * abs(guess - drive) for guess in (
-                x["action"] + x["change"], drove + going, drove * now["opportunity"] / before["opportunity"])])
+            fixed = x["action"] + x["change"]
+            drift = mean(_action(1, now["state"], (b["if_present"] - a["if_present"], b["if_absent"] - a["if_absent"]))
+                         for a, b in peers)
+            within[name].append([100 * abs(guess - drive) for guess in (
+                current["action"], fixed, drove + going, drove * now["opportunity"] / before["opportunity"],
+                fixed + now["opportunity"] * drift)])
 
     # Several papers report separate samples. A paper must never help forecast another of its own samples.
     papers = {}
@@ -243,20 +297,25 @@ def evidence():
             alike = [group for group in others if group[0][0] == behavior]
             pool = alike if len(alike) >= 3 else others
             present, absent = (mean(mean(s[i] for s in group) for group in pool) for i in (3, 4))
-            guess = predict(1, meant, present, absent)["action"]
-            between[paper].append([100 * abs(g - did) for g in (guess, meant, usual(rates, paper))])
+            previous = predict(1, meant, present, absent)["action"]
+            comparable = [(mean(s[3] for s in group), mean(s[4] for s in group)) for group in alike]
+            guess = follow_through(meant, comparable)["action"]
+            between[paper].append([100 * abs(g - did) for g in (guess, previous, meant, usual(rates, paper))])
+    fixed_rates = "the state's 2019 response rates"
+    borrowed = "borrowing average response rates"
     return [
-        versus(within, rivals=["solo driving that falls point for point with commuting", "the same share of those who go out"],
+        versus(within, rivals=[fixed_rates, "solo driving that falls point for point with commuting",
+                               "the same share of those who go out", "the mean shift in response rates elsewhere"],
                unit="U.S. states' commuters", error="points off the share driving alone", source=commutes["source"], locator=commutes["locator"],
-               gives="action", times=(.01,),
-               scope="Each state's rates of 2019 forecast the share of workers driving alone in 2021 to 2024, after many began to "
-                     "work from home. The opportunity is going out to work, the state is having a vehicle at home. The national "
-                     "totals were known when the test was chosen."),
-        versus(between, rivals=["counting everyone who said they would", "the usual action rate in other papers"], unit="papers",
+               gives="action", times=(.01,), variants={fixed_rates: {}},
+               scope="Estimate solo driving in 2021 to 2024 given commuting and vehicle availability, updating 2019 response odds "
+                     "from other development states in the same year. This requires contemporary peer data. The national totals "
+                     "were known when the test was chosen."),
+        versus(between, rivals=[borrowed, "counting everyone who said they would", "the usual action rate in other papers"], unit="papers",
                error="points off the share that did it", source=intentions["source"], locator=intentions["locator"],
-               gives="action", times=(.01,),
-               scope="The state is having said yes. Estimate action with and without it from other development papers, each "
-                     "counting once. Use the same behavior if at least three papers cover it. Measure local rates when available."),
+               gives="action", times=(.01,), variants={borrowed: {}},
+               scope="Move the intended share only to the nearest forecast when two or more other development papers on this "
+                     "behavior all agree on the direction. Each paper contributes once. Measure local rates when available."),
     ]
 
 

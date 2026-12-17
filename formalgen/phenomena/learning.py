@@ -103,22 +103,93 @@ def invariants():
             holds("Expecting reward and expecting none are learned alike", sample, mirrored)]
 
 
+def _terms(gap, previous_gap, previous_move, rms):
+    surprise = abs(gap) / (rms + abs(gap)) - .5
+    return gap, gap * surprise, previous_gap, previous_move
+
+
+def _moments(trials, rms=None):
+    """Cross products per squared gap. Only early trials set the scale of surprise."""
+    import numpy as np
+
+    data = np.asarray(trials, float)
+    if data.ndim != 2 or not len(data) or data.shape[1] != 4 or not np.isfinite(data).all():
+        raise ValueError("Supply finite gaps, moves, previous gaps and previous moves.")
+    gap, move, old_gap, old_move = data.T
+    if rms is None:
+        rms = float(np.sqrt(np.mean(gap**2)))
+    if not (gap @ gap > 0 and rms > 0):
+        raise ValueError("Need a nonzero prediction error.")
+    design = np.column_stack((*_terms(gap, old_gap, old_move, rms), move))
+    cross = design.T @ design / (gap @ gap)
+    return cross[np.triu_indices(5)], rms
+
+
+def _matrix(moments):
+    import numpy as np
+
+    matrix = np.zeros((len(moments), 5, 5))
+    i, j = np.triu_indices(5)
+    matrix[:, i, j] = matrix[:, j, i] = moments
+    return matrix
+
+
+def _coefficients(early):
+    """Give each learner's early record and the experiment's average record equal weight."""
+    import numpy as np
+
+    pooled = early + early.mean(axis=0)
+    beta = np.linalg.solve(pooled[:, :4, :4] + .01 * np.eye(4), pooled[:, :4, 4:])[:, :, 0]
+    beta[:, 0] = np.clip(beta[:, 0], 0, 1)
+    return beta
+
+
+def fit_updates(histories):
+    """One early history per learner. Each row is (gap, move, previous gap, previous move).
+
+    Gap is outcome minus prediction, move is the next prediction minus this one.
+    Reset both lags to zero at a new stream, run or break in observation.
+    """
+    records = [_moments(history) for history in histories]
+    if not records:
+        raise ValueError("Need at least one learner.")
+    moments, scales = zip(*records)
+    return [dict(rms=rms, weights=list(map(float, beta)))
+            for rms, beta in zip(scales, _coefficients(_matrix(moments)))]
+
+
+def next_move(gap, previous_gap=0, previous_move=0, *, rms, weights):
+    """Predict a signed adjustment in the original units. The adjustment can overshoot."""
+    from math import isfinite
+
+    if rms <= 0 or len(weights) != 4 or not all(map(isfinite, (gap, previous_gap, previous_move, rms, *weights))):
+        raise ValueError("Need finite gaps, a previous move, a positive early RMS gap and four fitted weights.")
+    return sum(w * x for w, x in zip(weights, _terms(gap, previous_gap, previous_move, rms)))
+
+
 def evidence():
-    """People predict, see the outcome and predict again. The early half of their trials gives the share of the gap they close."""
+    """Fit on early moves only. Late products score the same next moves for every forecast."""
     papers, data = {}, table("learning")
     for row in data["rows"]:
         off, common = [], mean(min(1, max(0, early)) for early in row["early"])
-        for early, late, moved in zip(row["early"], row["late"], row["moved"], strict=True):
+        beta = _coefficients(_matrix(row["training"]))
+        for early, late, moved, weights, test in zip(row["early"], row["late"], row["moved"], beta,
+                                                     _matrix(row["testing"]), strict=True):
             closed = predict(0, min(1, max(0, early)), 1)["next_expectation"]
             # Mean squared distance between the move made and a share of the gap, in units of the squared gap.
-            off.append([100 * sqrt(max(0, moved - 2 * share * late + share**2)) for share in (closed, round(closed), common)])
+            residual = [*weights, -1]
+            adaptive = 100 * sqrt(max(0, residual @ test @ residual))
+            off.append([adaptive, *(100 * sqrt(max(0, moved - 2 * share * late + share**2))
+                                    for share in (closed, round(closed), common))])
         papers.setdefault(row["paper"], []).append([mean(e) for e in zip(*off)])
     errors = {paper: [[mean(e) for e in zip(*experiments)]] for paper, experiments in papers.items()}
-    return [versus(errors, rivals=["each person either keeping the prediction or taking over the last outcome, whichever fit them before",
+    return [versus(errors, rivals=["each person's fixed early share",
+                                   "each person either keeping the prediction or taking over the last outcome, whichever fit them before",
                                    "one share for everybody"],
                    unit="papers", error="% of the gap off", source=data["source"], locator=data["locator"],
-                   scope="One share per person, applied to the late half of the trials. Errors count by their squares, which favors a "
-                         "share over all or nothing. Blocking and a share that changes with surprise are not tested.")]
+                   scope="One move ahead given the current error, surprise and previous error and move in this stream. "
+                         "Only early trials set personal and group coefficients. Late trials score the forecasts. "
+                         "This tests adaptation, not cue blocking.")]
 
 
 def information(inputs, outputs):
