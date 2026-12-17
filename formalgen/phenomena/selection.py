@@ -96,8 +96,96 @@ def invariants():
             holds("Half the advantage takes twice the time", sample, faster)]
 
 
+def _spectral_inputs(upper, lower, middle):
+    from math import isfinite
+
+    # Compare samples at 380 and 412 nm to the same 490 nm reference.
+    p, a, b, c = upper
+    q, d, e, f = lower
+    z, g, h = middle
+    if not all(map(isfinite, [p, a, b, c, q, d, e, f, z, g, h])) or not 0 <= p < z < q or min(a, b, c, d, e, f, g, h) <= 0:
+        raise ValueError("Supply finite positive spectral readings, with the missing point strictly between the endpoints.")
+    t = (z - p) / (q - p)
+    first, last = log(a) - log(c), log(d) - log(f)
+    above, below, here = log(b) - log(c), log(e) - log(f), log(g) - log(h)
+    bend = here - ((1 - t) * above + t * below)
+    gap = t * (last - first) + (490 - 380) / (490 - 412) * bend
+    return 1 / (1 + c / a), gap, t, bend
+
+
+def spectral_share(upper, lower, middle):
+    """Estimate 380 nm's share of two readings at 380 and 490 nm inside a profile.
+
+    Endpoints give pressure and irradiance at 380, 412 and 490 nm in order. At the middle pressure
+    give only 412 and 490 nm. Use nonnegative pressure. Scale the deviation from a constant attenuation difference at 412 nm
+    by the ratio of wavelength spans. Use the resulting integrated advantage over one interval.
+    """
+    initial, gap, _, _ = _spectral_inputs(upper, lower, middle)
+    return predict(initial, gap, gap, 1)["frequency_A"]
+
+
+def _intervals(row):
+    points = row["readings"]
+    for end in (2, 4, 6):
+        if points[end] is not None and min(points[end][1:]) >= .001:
+            for j in range(1, end):
+                if points[j] is not None:
+                    yield end, j, points[0], points[end], points[j]
+
+
+def _spectra(rows):
+    typical = {}
+    for row in rows:
+        key = row["float"]
+        if not held_back(key):
+            for end, j, _, _, (_, a, _, b) in _intervals(row):
+                typical.setdefault((end, j), {}).setdefault(key, []).append(a / (a + b))
+    medians = {pair: {key: median(group) for key, group in values.items()} for pair, values in typical.items()}
+
+    errors = {}
+    for row in rows:
+        key = row["float"]
+        for end, j, upper, lower, (z, actual, violet, blue) in _intervals(row):
+            middle = z, violet, blue
+            estimate = spectral_share(upper, lower, middle)
+            x, gap, t, bend = _spectral_inputs(upper, lower, middle)
+            _, a, b, c = upper
+            _, d, e, f = lower
+            y = d / (d + f)
+            start, finish, observed = b / (b + c), e / (e + f), violet / (violet + blue)
+            initial = log(a / c)
+            delta = log(d / f) - initial
+            base = 1 / (1 + exp(-initial - t * delta))
+            move = gap * x * (1 - x)
+            other = median(v for name, v in medians[end, j].items() if name != key)
+            line = x + t * (y - x)
+            geometric = x ** (1 - t) * y ** t
+            shift = observed - ((1 - t) * start + t * finish)
+            factor = observed / (start ** (1 - t) * finish ** t)
+            marker = log(e / f) - log(b / c)
+            fraction = min(1, max(0, t + bend / marker)) if marker else t
+            guesses = [
+                estimate, line, x, other, base, y, observed, geometric,
+                1 / (1 + exp(-initial - t * delta - bend)),
+                1 / (1 + exp(-initial - t * delta - 2 * bend)),
+                1 / (1 + exp(-initial - fraction * delta)),
+                base + base * (1 - base) * (gap - t * delta),
+                x + move, x + move * (1 + (.5 - x) * gap),
+                x + move * (1 + (.5 - x) * gap + (1 / 6 - x * (1 - x)) * gap ** 2),
+                x * exp(gap),
+            ]
+            for scale in _SCALES:
+                guesses.extend((line + scale * shift, geometric * factor ** scale, geometric * exp(scale * bend)))
+            found = actual / (actual + blue)
+            errors.setdefault(key, []).append([100 * abs(min(1, max(0, v)) - found) for v in guesses])
+    return errors
+
+
+_SCALES = (.75, 1, 1.25, 110 / 78, 1.5, 1.75, 2)
+
+
 def evidence():
-    """New virus variants in Europe. Four weeks of shares forecast the next five."""
+    """Test changes in relative share across two settings. Keep the original forecasts unchanged."""
     def trend(y):
         # Weeks 0 to 3.
         slope = sum((i - 1.5) * v for i, v in enumerate(y)) / 5
@@ -116,10 +204,27 @@ def evidence():
                                    for week, share in path if week == weeks)
                 errors[country].append([100 * abs(guess - seen) for guess in (
                     curve, min(1, max(0, last + slope * weeks)), shares[-1], elsewhere)])
-    return [versus(errors, rivals=["a share that rises in a straight line", "the last share held",
-                                   "the usual path of other waves elsewhere"], unit="European countries' virus variants",
-                   error="points off the share", source=data["source"], locator=data["locator"], gives="frequency_A", times=(.01,),
-                   scope="Five waves of one virus, so countries are not fully independent. Each variant was picked because it won.")]
+    profiles = table("spectral_shares")
+    direct = "a constant advantage between the endpoints"
+    extra = [direct, "the final share", "the violet share", "geometric interpolation of the share",
+             "the violet correction at face value", "twice the violet correction", "progress along the violet profile",
+             "a linear correction to the constant-advantage share", "a first-order share change",
+             "a second-order share change", "a third-order share change", "exponential change in share"]
+    for scale in _SCALES:
+        extra.extend(f"{label} at {scale:.3g}" for label in ("additive share correction", "multiplicative share correction",
+                                                           "exponential correction to geometric interpolation"))
+    # The original series have no intervening wavelength. Every guess needing it keeps the original prediction.
+    combined = _spectra(profiles["rows"])
+    for country, cases in errors.items():
+        combined[country] = [case + [case[0]] * len(extra) for case in cases]
+    return [versus(combined, rivals=["a straight line in share", "the last share held", "a typical share elsewhere", *extra],
+                   unit="floats and countries", error="points off the share", source=profiles["source"],
+                   locator=profiles["locator"] + " " + data["source"] + ". " + data["locator"],
+                   gives="frequency_A", times=(.01,), variants={direct: {}},
+                   scope="The gain needs two endpoints and the intervening 412 and 490 nm readings. A float can supply "
+                         "several profiles and overlapping intervals. Raw readings include unverified values. The direct "
+                         "range combines both settings without the spectral correction. The original five waves alone "
+                         "remain inconclusive. Countries can share waves and each variant was picked because it won.")]
 
 
 def checks():

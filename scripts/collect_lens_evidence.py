@@ -329,6 +329,59 @@ def recessions():
                 yield site.river_region, site.station_id, period, flow[use]
 
 
+@collects("spectral_shares", source="https://doi.org/10.17882/42182",
+          locator="Argo GDAC argo_bio-profile_index, first three profiles per float through 2025 listing 380 and 490 nm. "
+                  "Closest readings within 3 dbar of 5, 15, ..., 65 dbar. Pressure and unadjusted downward irradiance "
+                  "at 380, 412, 490 nm in W/m²/nm. Keep positive readings with flags 0, 1 or 2. Require at least "
+                  "0.001 in every band at both endpoints. Start at 5 and end at 25, 45 or 65 dbar.",
+          licence="Freely available from International Argo and contributing national programs, part of the Global Ocean "
+                  "Observing System. https://argo.ucsd.edu/data/acknowledging-argo/",
+          columns=["float", "profile", "flags", "readings"], digits=9)
+def spectral_shares():
+    import h5py
+    from scipy.io import netcdf_file
+
+    root = "https://data-argo.ifremer.fr/"
+    index = frame(root + "argo_bio-profile_index.txt.gz", compression="gzip", comment="#")
+    index = index[(index.date < 20260101000000) & index.parameters.str.contains("DOWN_IRRADIANCE380")
+                  & index.parameters.str.contains("DOWN_IRRADIANCE490")]
+    paths = index.sort_values(["date", "file"]).groupby(index.file.str.split("/").str[1]).head(3).file
+    bands = [f"DOWN_IRRADIANCE{nm}" for nm in (380, 412, 490)]
+
+    def profile(path):
+        data = get(root + "dac/" + path)
+        netcdf = data.startswith(b"CDF")
+        with netcdf_file(io.BytesIO(data), mmap=False) if netcdf else h5py.File(io.BytesIO(data)) as handle:
+            f = handle.variables if netcdf else handle
+            if not all(name in f for name in bands):
+                return
+            values = np.stack([f[name][:] for name in ["PRES", *bands]], axis=-1).astype(float)
+            flags = np.stack([f[name + "_QC"][:] for name in bands], axis=-1)
+        valid = (values[:, :, 0] > 0) & (values[:, :, 0] <= 200) & (values < 9999).all(axis=2)
+        valid &= np.isin(flags, [b"0", b"1", b"2"]).all(axis=2)
+        if not valid.any():
+            return
+        i = valid.sum(axis=1).argmax()
+        v, q = values[i, valid[i]], flags[i, valid[i]]
+        order = v[:, 0].argsort()
+        v, q = v[order], q[order]
+        readings, status = [], []
+        for pressure in range(5, 66, 10):
+            j = abs(v[:, 0] - pressure).argmin()
+            if abs(v[j, 0] - pressure) > 3 or min(v[j, 1:]) <= 0:
+                readings.append(None)
+            else:
+                readings.append(v[j])
+                status.extend(q[j].astype(int))
+        if readings[0] is not None and min(readings[0][1:]) >= .001 and any(
+                readings[j] is not None and min(readings[j][1:]) >= .001 and any(r is not None for r in readings[1:j])
+                for j in (2, 4, 6)):
+            return path.split("/")[1], path, sorted(set(status)), readings
+
+    with ThreadPoolExecutor(4) as pool:
+        yield from filter(None, pool.map(profile, sorted(paths)))
+
+
 @collects("radiation", source="https://doi.org/10.1594/PANGAEA.608308",
           locator="British Oceanographic Data Centre casts on PANGAEA, downward light every ten meters from 5 m "
                   "to at most 105 m. Data sets 608308 and 23 like it",

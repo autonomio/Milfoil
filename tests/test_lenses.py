@@ -25,6 +25,40 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_spectral_interpolation_tracks_the_relative_loss(self):
+        lens = model("selection")
+        top, bottom = [5, 4, 8, 4], [45, 1, 2, 4]
+        # The violet band stays on the straight log-ratio path.
+        self.assertAlmostEqual(lens.spectral_share(top, bottom, [25, 4, 4]), 1 / 3)
+        # Its excess log loss is log(2), over 78 of the full 110 nm span.
+        expected = 1 / (1 + 2 * 2 ** (110 / 78))
+        self.assertAlmostEqual(lens.spectral_share(top, bottom, [25, 2, 4]), expected)
+        self.assertAlmostEqual(lens.spectral_share([5, 8, 16, 8], bottom, [25, 20, 40]), expected)
+        for missing in [[45, 2, 4], [4, 2, 4], [25, 0, 4], [25, 1, float("inf")]]:
+            self.assertRaises(ValueError, lens.spectral_share, top, bottom, missing)
+
+    def test_spectral_cases_preserve_floats_and_original_countries(self):
+        lens = model("selection")
+        rows = evidence.table("spectral_shares")["rows"]
+        self.assertEqual(len(rows), 479)
+        self.assertEqual(len({r["float"] for r in rows}), 278)
+        self.assertEqual(sum(1 for r in rows for _ in lens._intervals(r)), 2513)
+        self.assertTrue(all(r["float"] == r["profile"].split("/")[1] for r in rows))
+        with patch.object(lens, "versus", lambda errors, **kwargs: errors):
+            cases, = lens.evidence()
+        self.assertEqual(len(cases), 302)
+        for row in evidence.table("variants")["rows"]:
+            values = cases[row["country"]]
+            self.assertEqual(len(values), sum(len(w[-1]) for w in row["waves"]))
+            self.assertTrue(all(all(v == case[0] for v in case[4:]) for case in values))
+        row = rows[0]
+        _, _, upper, lower, (p, uv, violet, blue) = next(lens._intervals(row))
+        forecast = lens.spectral_share(upper, lower, [p, violet, blue])
+        self.assertAlmostEqual(cases[row["float"]][0][0], 100 * abs(forecast - uv / (uv + blue)))
+        study, = lens.evidence()
+        self.assertEqual(standing("selection")["ranges"][0]["within"],
+                         study["held_back"]["within"]["a constant advantage between the endpoints"])
+
     def test_revision_weights_respect_ties_units_and_direction(self):
         lens = model("consensus")
         # A quarter of four and half of two give the same move.

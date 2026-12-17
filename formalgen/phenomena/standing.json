@@ -591,19 +591,19 @@
   ]
  },
  "selection": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over the usual path of other waves elsewhere on 7 European countries' virus variants it had not seen. In nine of ten forecasts it was at most 37.5 points off the share, against 27.1."
+   "Beats a linear correction to the constant-advantage share on 150 floats and countries it had not seen. In nine of ten forecasts it was at most 1.28 points off the share, against 1.47."
   ],
   "ranges": [
    {
     "output": "frequency_A",
-    "within": 37.5,
+    "within": 4.47,
     "times": [
      0.01
     ],
-    "on": "7 European countries' virus variants"
+    "on": "150 floats and countries"
    }
   ]
  },
