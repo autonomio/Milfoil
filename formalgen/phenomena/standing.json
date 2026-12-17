@@ -384,16 +384,16 @@
   "grade": "level",
   "lines": [
    "Model.",
-   "No clear gain over the chance at that age in the first half of the cases on 27 studies of how long things last it had not seen. In nine of ten forecasts it was at most 10.1 points off the chance per age span, against 10."
+   "No clear gain over the earlier pooled forecast on 38 studies of how long things last it had not seen. In nine of ten forecasts it was at most 10.6 points off the chance per age span, against 11.4."
   ],
   "ranges": [
    {
     "output": "event",
-    "within": 12.3,
+    "within": 14.4,
     "times": [
      0.01
     ],
-    "on": "27 studies of how long things last"
+    "on": "38 studies of how long things last"
    }
   ]
  },
@@ -873,8 +873,8 @@
   "grade": "level",
   "lines": [
    "Model.",
-   "No clear gain over the mean shift in response rates elsewhere on 25 U.S. states' commuters it had not seen. In nine of ten forecasts it was at most 1.6 points off the share driving alone, against 1.81.",
-   "No clear gain over counting everyone who said they would on 19 papers it had not seen. In nine of ten forecasts it was at most 35.1 points off the share that did it, against 35.1."
+   "No clear gain over the mean shift after adjusting for transit on 25 U.S. states' commuters it had not seen. In nine of ten forecasts it was at most 1.48 points off the share driving alone, against 1.4.",
+   "No clear gain over the nearest forecast from comparable papers on 25 papers it had not seen. In nine of ten forecasts it was at most 29.2 points off the share that did it, against 29.2."
   ],
   "ranges": [
    {
@@ -887,11 +887,11 @@
    },
    {
     "output": "action",
-    "within": 37.4,
+    "within": 37.7,
     "times": [
      0.01
     ],
-    "on": "19 papers"
+    "on": "25 papers"
    }
   ]
  },
@@ -899,7 +899,7 @@
   "grade": "level",
   "lines": [
    "Proved, where its assumptions hold.",
-   "No clear gain over repeating the selection correction and pooling on 9 trials it had not seen. In nine of ten forecasts it was at most 46.3 % of the usual outcome off the effect, against 102. With adjusting for all recorded kinds it would be 46.2."
+   "No clear gain over limiting the correction toward zero and pooling on 9 trials it had not seen. In nine of ten forecasts it was at most 46.3 % of the usual outcome off the effect, against 102. With adjusting for all recorded kinds it would be 46.2."
   ],
   "ranges": []
  },
@@ -948,7 +948,7 @@
   "lines": [
    "Model.",
    "Only 2 of 14 papers are held back, too few to rule out luck.",
-   "No clear gain over adapting to recent workload alone on 166 participants it had not seen. In nine of ten participants it was at most 0.473 root mean square error in choice probability, against 0.475.",
+   "No clear gain over the local forecast alone on 426 participants it had not seen. In nine of ten participants it was at most 0.46 root mean square error in choice probability, against 0.462.",
    "Beats adapting to recent workload alone on 260 participants it had not seen. In nine of ten participants it was at most 0.448 root mean square error in choice probability on unseen offers, against 0.454."
   ],
   "ranges": []

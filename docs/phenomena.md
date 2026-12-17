@@ -297,6 +297,14 @@ Four more cohorts contributed 9,220 decisions from 218 people. [Bryant et al.](h
 
 The first two rows use the original method. After seeing those results we compared alternatives on development participants and repeated the test with one pool of 105 development participants for the four identical schedules. Every rival could use the pool. Geaney always kept its own fit. The strongest rival adapted only to workload in the first three rows and only to response strength in the last. **The advantage remains inconclusive.**
 
+### Do response patterns carry across studies?
+
+Pass `transfer=True` to `next_effort` for an equal mix of the local forecast and one learned from Ohmann development participants. Each external participant contributes a logistic adjustment to local offer odds based on the offer terms, trial position, recent workload and last two choices. Weight the adjustments by how well they predicted earlier choices. A skipped offer supplies no answer. The default stays local.
+
+We repeated the comparison after seeing the earlier results. Among the 113 held-back people in the four cohorts with the same schedule, mean error fell from 0.372 for the strongest rival to 0.368. None of 4,000 sign flips matched that gap. Including Geaney gave 0.369 against 0.370 across 166 people (p = 0.0775).
+
+We then reversed the direction, learning adjustments from the four cohorts and scoring every choice reached through offer 43 in the Ohmann studies. Mean error was 0.345 against 0.344 for the local forecast across 260 held-back people. Across both directions, 426 people contributed once each, with mean error 0.354 against 0.355 (p = 0.305) and 90th percentile 0.460 against 0.462. **The narrower gain did not generalize.** The unseen-offer comparison below reuses the Ohmann participants.
+
 ### Can we tell when the forecast will struggle?
 
 Use `formalgen.phenomena.delegation.effort_warning(history)` immediately after the first 17 offers, provided every choice is recorded. Among these offers, 98 pairs have one offer at least as good on both chance and prize and better on at least one. Count a reversal when someone chose hard for the weaker offer and easy for the stronger one, in either order. The warning turns on at 10 reversals. It concerns this person's **next 17 choices in this task**. Changing costs or fatigue can produce the same pattern.

@@ -128,6 +128,7 @@ def selection_sensitivity(strata, reference):
     Each baseline stratum gives taker count and mean, then non-taker count and mean.
     Reference is an external effect in the same outcome units. Assume remaining selection
     is as large and in the same direction as the selection removed by standardizing.
+    The bounded scenario allows the second correction only toward zero and stops there.
     """
     rows = list(strata)
     if not rows or not isfinite(reference) or any(
@@ -139,7 +140,9 @@ def selection_sensitivity(strata, reference):
     observed = sum(n / taken * y for n, y, _, _ in rows) - sum(m / others * z for _, _, m, z in rows)
     standardized = sum(n / taken * (y - z) for n, y, _, z in rows)
     selection = observed - standardized
+    correction = min(max(selection, min(standardized, 0)), max(standardized, 0))
     return dict(standardized=standardized, selection=selection, reference=reference,
+                bounded=(standardized - correction + reference) / 2,
                 forecast=(standardized - selection + reference) / 2)
 
 
@@ -166,15 +169,19 @@ def evidence():
                      if name != trial and not held_back(name) and any(c[0] == channel for c in group)]
             reference = mean(alike) if alike else prior
             fit = selection_sensitivity(strata, reference * outcome)
-            guesses = (previous, association, 0, prior, reference, fit["standardized"] / outcome, fit["forecast"] / outcome)
+            bounded = fit if alike else selection_sensitivity(strata, 0)
+            guesses = (previous, association, 0, prior, reference, fit["standardized"] / outcome,
+                       fit["forecast"] / outcome, bounded["bounded"] / outcome)
             errors[trial].append([100 * abs(value - effect) for value in guesses])
     return [versus(errors, rivals=["the difference as found", "no effect at all",
                                    "the usual effect elsewhere", "other trials of the same offer when available",
-                                   "adjusting for all recorded kinds", "repeating the selection correction and pooling"], unit="trials",
+                                   "adjusting for all recorded kinds", "repeating the selection correction and pooling",
+                                   "limiting the correction toward zero and pooling"], unit="trials",
                    error="% of the usual outcome off the effect", source=data["source"], locator=data["locator"],
                    scope="Predict the random-offer estimate from takers and others in two baseline groups, at least 20 per cell. "
                          "The sensitivity rival repeats the observed selection correction and averages with other development "
-                         "trials, matching the offer when possible. One team ran twelve trials.")]
+                         "trials, matching the offer when possible. The bounded variant uses zero for unmatched offers. "
+                         "One team ran twelve trials.")]
 
 
 def checks():

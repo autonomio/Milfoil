@@ -2,7 +2,7 @@
 
 from itertools import permutations
 from math import fsum
-from statistics import mean
+from statistics import mean, median
 
 from . import compare, finite_inputs
 from .evidence import held_back, holds, shows, table, usual, versus
@@ -262,29 +262,65 @@ def follow_through(intention, responses):
     return dict(action=min(high, max(low, intention)), low=low, high=high, studies=len(actions))
 
 
+def _transit(before, opportunity, state, transit, peers):
+    """Estimate solo driving when current public transit use among commuters is also known."""
+    import numpy as np
+
+    def base(start, vehicles, share):
+        fixed = _action(1, vehicles, (start["if_present"], start["if_absent"]))
+        return fixed * (1 - share) / (1 - start["transit"])
+
+    def features(start):
+        return start["if_present"], start["transit"]
+
+    # Only peers supply a current response. Use their change beyond the transit adjustment.
+    gap = np.array([_action(1, b["state"], (b["if_present"], b["if_absent"])) - base(a, b["state"], b["transit"])
+                    for a, b in peers])
+    x = np.array([features(a) for a, _ in peers])
+    scale = np.where(x.std(0) > 0, x.std(0), 1)
+    dx = (x - x.mean(0)) / scale
+    slope = np.linalg.solve(dx.T @ dx + len(peers) * np.eye(2), dx.T @ gap)
+    shift = (features(before) - x.mean(0)) / scale @ slope
+    fixed = base(before, state, transit)
+    return tuple(opportunity * p for p in (fixed + gap.mean() + shift, fixed, fixed + gap.mean()))
+
+
+def _consensus(intention, groups):
+    """Use median rates only where the other papers' intention gaps all point the same way."""
+    gaps = [mean(s[1] - s[2] for s in group) for group in groups]
+    if len(gaps) < 2 or min(gaps) <= 0 <= max(gaps):
+        return intention
+    rates = [median(mean(s[i] for s in group) for group in groups) for i in (3, 4)]
+    return _action(1, intention, rates)
+
+
 def evidence():
     """Compare transfer across locations and across papers, keeping each source together."""
     commutes, intentions = table("commutes"), table("intentions")
+    transit, panels = table("commute_transit"), table("action_panels")
     within, between = {}, {}
     states = {row["state"]: list(map(_commute, *(row[key] for key in commutes["columns"][1:])))
               for row in commutes["rows"]}
+    for row in transit["rows"]:
+        for (inputs, _), share in zip(states[row["state"]], row["transit"], strict=True):
+            inputs["transit"] = share
     for name, ((before, drove), *later) in states.items():
         within[name] = []
         for year, (now, drive) in enumerate(later, 1):
             peers = [(series[0][0], series[year][0]) for k, series in states.items() if k != name and not held_back(k)]
+            updated, base, shifted = _transit(before, now["opportunity"], now["state"], now["transit"], peers)
             current = transfer_response(before, now["opportunity"], now["state"], peers)
             going = now["opportunity"] - before["opportunity"]
-            x = predict(**before, opportunity_change=going, state_change=now["state"] - before["state"])
-            fixed = x["action"] + x["change"]
+            fixed = _action(now["opportunity"], now["state"], (before["if_present"], before["if_absent"]))
             drift = mean(_action(1, now["state"], (b["if_present"] - a["if_present"], b["if_absent"] - a["if_absent"]))
                          for a, b in peers)
             within[name].append([100 * abs(guess - drive) for guess in (
-                current["action"], fixed, drove + going, drove * now["opportunity"] / before["opportunity"],
-                fixed + now["opportunity"] * drift)])
+                updated, current["action"], fixed, drove + going, drove * now["opportunity"] / before["opportunity"],
+                fixed + now["opportunity"] * drift, base, shifted)])
 
     # Several papers report separate samples. A paper must never help forecast another of its own samples.
     papers = {}
-    for row in intentions["rows"]:
+    for row in intentions["rows"] + panels["rows"]:
         people = row["meant_to"] + row["others"]
         meant, did = row["meant_to"] / people, (row["and_did"] + row["and_did_too"]) / people
         papers.setdefault(row["paper"], []).append((row["behavior"], meant, did, row["and_did"] / row["meant_to"],
@@ -300,22 +336,27 @@ def evidence():
             previous = predict(1, meant, present, absent)["action"]
             comparable = [(mean(s[3] for s in group), mean(s[4] for s in group)) for group in alike]
             guess = follow_through(meant, comparable)["action"]
-            between[paper].append([100 * abs(g - did) for g in (guess, previous, meant, usual(rates, paper))])
+            between[paper].append([100 * abs(g - did) for g in (
+                _consensus(meant, alike), guess, previous, meant, usual(rates, paper))])
     fixed_rates = "the state's 2019 response rates"
     borrowed = "borrowing average response rates"
     return [
-        versus(within, rivals=[fixed_rates, "solo driving that falls point for point with commuting",
-                               "the same share of those who go out", "the mean shift in response rates elsewhere"],
-               unit="U.S. states' commuters", error="points off the share driving alone", source=commutes["source"], locator=commutes["locator"],
+        versus(within, rivals=["the earlier response odds forecast", fixed_rates, "solo driving that falls point for point with commuting",
+                               "the same share of those who go out", "the mean shift in response rates elsewhere",
+                               "adjusting only for transit", "the mean shift after adjusting for transit"],
+               unit="U.S. states' commuters", error="points off the share driving alone", source=commutes["source"],
+               locator=" ".join([commutes["locator"], transit["source"], transit["locator"]]),
                gives="action", times=(.01,), variants={fixed_rates: {}},
-               scope="Estimate solo driving in 2021 to 2024 given commuting and vehicle availability, updating 2019 response odds "
-                     "from other development states in the same year. This requires contemporary peer data. The national totals "
-                     "were known when the test was chosen."),
-        versus(between, rivals=[borrowed, "counting everyone who said they would", "the usual action rate in other papers"], unit="papers",
-               error="points off the share that did it", source=intentions["source"], locator=intentions["locator"],
+               scope="Estimate solo driving in 2021 to 2024 given current commuting, vehicle availability and transit use. "
+                     "Use 2019 driving and transit shares to estimate residual shifts from same-year development peers. "
+                     "Repeat comparison on the same states."),
+        versus(between, rivals=["the nearest forecast from comparable papers", borrowed, "counting everyone who said they would",
+                                "the usual action rate in other papers"], unit="papers",
+               error="points off the share that did it", source=intentions["source"],
+               locator=" ".join([intentions["locator"], panels["source"], panels["locator"]]),
                gives="action", times=(.01,), variants={borrowed: {}},
-               scope="Move the intended share only to the nearest forecast when two or more other development papers on this "
-                     "behavior all agree on the direction. Each paper contributes once. Measure local rates when available."),
+               scope="Use median response rates when two or more other development papers on this behavior all overestimate "
+                     "or all underestimate action from intention. Each paper contributes once. Published counts were visible during collection."),
     ]
 
 

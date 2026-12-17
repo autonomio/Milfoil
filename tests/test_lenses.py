@@ -79,8 +79,46 @@ class LensTests(TestCase):
             with self.assertRaises(ValueError):
                 m.next_effort(invalid)
 
+    def test_external_responses_use_only_development_people_and_past_choices(self):
+        import numpy as np
+
+        m = model("delegation")
+        tables = {k: evidence.table(k) for k in ("hard_task", "familiar_offers", "effort_offers")}
+        schedule = tables["familiar_offers"]["rows"][0]
+        for r in tables["effort_offers"]["rows"]:
+            for name in ("reward", "probability"):
+                self.assertEqual(r[name][:43], schedule[name][:len(r[name])])
+        history = [1, None, 0, 0, 1]
+        for key, schedule in [("hard_task", "geaney"), ("familiar_offers", "shared")]:
+            terms, choices, train = m._trials(tables[key]["rows"])
+            donors = m._donors(tables["effort_offers"]["rows"])
+            baseline = m._local_odds(np.vstack([choices, [np.nan] * 43]), train)[-1:]
+            j = len(history)
+            for future in (0, 1):
+                full = np.array([history + [future] * (43 - j)], float)
+                transferred = m._transfer(terms, full, baseline, donors)[0, j]
+                local = m.next_effort(history, schedule=schedule)
+                forecast = m.next_effort(history, schedule=schedule, transfer=True)
+                self.assertAlmostEqual(forecast, (local + transferred) / 2)
+            for table in (tables[key], tables["effort_offers"]):
+                for r in table["rows"]:
+                    if evidence.held_back(r["participant"]):
+                        r["hard"] = [0] * len(r["hard"])
+            with patch.object(m, "table", tables.__getitem__):
+                self.assertAlmostEqual(m.next_effort(history, schedule=schedule, transfer=True), forecast)
+
     def test_effort_experiment_keeps_the_contract_comparison(self):
-        original, combined, offers = model("delegation").evidence()
+        original, extended, offers = model("delegation").evidence()
+        combined = extended["previous"]
+        for study, counts, average, luck, verdict in [
+                (extended["replication"], (218, 113), [.368, .372], 0, "great"),
+                (extended["forward"], (312, 166), [.369, .370], .0775, "level"),
+                (extended["reverse"], (514, 260), [.345, .344], .558, "level"),
+                (extended, (826, 426), [.354, .355], .305, "level")]:
+            self.assertEqual((study["sources"], study["held_back"]["sources"]), counts)
+            self.assertEqual(study["held_back"]["average"], average)
+            self.assertEqual(study["held_back"]["luck"], luck)
+            self.assertEqual(study["verdict"], verdict)
         self.assertEqual((original["sources"], original["held_back"]["sources"]), (14, 2))
         task, fresh, pooled = combined["original"], combined["replication"], combined["pooled"]
         self.assertEqual((task["sources"], task["held_back"]["sources"]), (94, 53))
@@ -1039,17 +1077,17 @@ class LensTests(TestCase):
                 module.evidence()
                 return [m.call_args_list for m in tracked]
 
-        tables = {k: evidence.table(k) for k in ("commutes", "intentions", "causation")}
+        tables = {k: evidence.table(k) for k in ("commutes", "commute_transit", "intentions", "action_panels", "causation")}
 
         def forecasts():
-            return (inputs(model("behavior"), ["transfer_response", "follow_through"], tables)
+            return (inputs(model("behavior"), ["transfer_response", "_transit", "follow_through", "_consensus"], tables)
                     + inputs(model("causation"), ["selection_sensitivity"], tables))
 
         baseline = forecasts()
         for row in tables["commutes"]["rows"]:
             if evidence.held_back(row["state"]):
                 row["drive_with"][1:] = [0] * (len(row["drive_with"]) - 1)
-        for row in tables["intentions"]["rows"]:
+        for row in tables["intentions"]["rows"] + tables["action_panels"]["rows"]:
             if evidence.held_back(row["paper"]):
                 row["and_did"] = row["and_did_too"] = 0
         for row in tables["causation"]["rows"]:
@@ -1057,6 +1095,16 @@ class LensTests(TestCase):
                 row["effect"] += 1
         self.assertTrue(all(baseline))
         self.assertEqual(forecasts(), baseline)
+
+    def test_expanded_comparisons_keep_the_units_and_prior_forecasts(self):
+        commute, intentions = model("behavior").evidence()
+        lifetimes, = model("renewal").evidence()
+        trial, = model("causation").evidence()
+        for result, counts, average in [(commute, (52, 25), [.778, .704]), (intentions, (56, 25), [14.2, 13.2]),
+                                        (lifetimes, (80, 38), [4.41, 4.44]), (trial, (21, 9), [23.9, 30.7])]:
+            self.assertEqual((result["sources"], result["held_back"]["sources"]), counts)
+            self.assertEqual(result["held_back"]["average"], average)
+            self.assertEqual(result["verdict"], "level")
 
     def test_learning_cross_products_reproduce_the_original_trials(self):
         import numpy as np
@@ -1149,8 +1197,8 @@ class LensTests(TestCase):
                 return module.evidence()
 
         _, actions = cases("behavior")
-        self.assertEqual(set(actions), {r["paper"] for r in evidence.table("intentions")["rows"]})
-        self.assertEqual(sum(map(len, actions.values())), 54)
+        self.assertEqual(set(actions), {r["paper"] for k in ("intentions", "action_panels") for r in evidence.table(k)["rows"]})
+        self.assertEqual((len(actions), sum(map(len, actions.values()))), (56, 70))
         magnets, = cases("criticality")
         self.assertEqual(len(magnets["Rb2 MnCl4"]), 2)
         meals, networks = cases("interaction")

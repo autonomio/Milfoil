@@ -135,26 +135,37 @@ def age_forecast(ages, counts):
     direct = np.divide(events, risk, out=np.zeros_like(events), where=risk > 0)
     # Five events give equal weight to direct and pooled estimates, chosen on development studies.
     chance = (events * direct + 5 * pooled) / (events + 5)
-    return dict(event=chance.tolist(), weibull=weibull.tolist(), direct=direct.tolist())
+    # Alternative for sparse interior spans. Compare local failures with the number
+    # expected under the curve, allowing half a span of exposure for each failure.
+    hazard = -np.log1p(-np.minimum(weibull, 1 - 1e-12))
+    kernel = np.exp(-.5 * (indices[:, None] - indices) ** 2)
+    expected = kernel @ ((risk - events / 2) * hazard)
+    adjusted = -np.expm1(-hazard * (kernel @ events) / np.maximum(expected, 1e-10))
+    adjusted = direct + (adjusted - direct) * 100 / (100 + events ** 2)
+    adjusted[[0, -1]] = direct[[0, -1]]
+    return dict(event=chance.tolist(), adjusted=adjusted.tolist(), weibull=weibull.tolist(), direct=direct.tolist())
 
 
 def evidence():
-    """Waiting times of 53 studies. One half of the cases sets the curve, the other half shows how many events come at each age."""
-    errors, data = {}, table("renewal")
-    for row in data["rows"]:
+    """One half of each study sets the curve. Score the other half at each age."""
+    errors, data, extra = {}, table("renewal"), table("lifetimes")
+    for row in data["rows"] + extra["rows"]:
         ages = row["ages"]
         forecast = age_forecast(ages, row["first"])
         scale, shape = _fit(ages, row["first"], [1])
         errors[row["study"]] = [
             [100 * abs(guess - events / risk) for guess in (
-                forecast["event"][i], forecast["weibull"][i], predict(ages[i], ages[i + 1] - ages[i], scale, shape)["event"],
+                forecast["adjusted"][i], forecast["event"][i], forecast["weibull"][i],
+                predict(ages[i], ages[i + 1] - ages[i], scale, shape)["event"],
                 forecast["direct"][i])]
             for i, (risk, events) in enumerate(row["other"]) if risk >= 10]
     original = "the fitted Weibull curve alone"
-    return [versus(errors, rivals=[original, "a chance that ignores age", "the chance at that age in the first half of the cases"],
-                   unit="studies of how long things last", error="points off the chance per age span", source=data["source"], locator=data["locator"],
+    return [versus(errors, rivals=["the earlier pooled forecast", original, "a chance that ignores age",
+                                   "the chance at that age in the first half of the cases"],
+                   unit="studies of how long things last", error="points off the chance per age span", source=data["source"],
+                   locator=" ".join([data["locator"], extra["source"], extra["locator"]]),
                    gives="event", times=(.01,), variants={original: {}},
-                   scope="Fit on first-half risk sets and events, pooling sparse spans with neighboring exposure and a Weibull curve. "
+                   scope="Adjust the Weibull hazard using nearby observed and expected failures in interior spans. "
                          "Score first events in illness, unemployment, strikes and machines where ten or more remained at risk. "
                          "Repeated renewals are untested.")]
 

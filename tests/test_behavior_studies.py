@@ -177,6 +177,9 @@ class Forecasts(unittest.TestCase):
         self.assertEqual(forecast["direct"][1], 0)
         self.assertGreater(forecast["event"][1], 0)
         np.testing.assert_allclose(forecast["event"], days["event"])
+        np.testing.assert_allclose(forecast["adjusted"], days["adjusted"])
+        self.assertEqual(forecast["adjusted"][::2], forecast["direct"][::2])
+        self.assertGreater(forecast["adjusted"][1], 0)
         for args in (([0, 1], [(1, 2)]), ([0, 1], [(1, 0)]), ([0, 0], [(4, 1)])):
             self.assertRaises(ValueError, age_forecast, *args)
 
@@ -188,6 +191,10 @@ class Forecasts(unittest.TestCase):
         self.assertAlmostEqual(estimate["standardized"], .1)
         self.assertAlmostEqual(estimate["selection"], -.24)
         self.assertAlmostEqual(estimate["forecast"], (.34 + .05) / 2)
+        self.assertAlmostEqual(estimate["bounded"], (.1 + .05) / 2)
+        for sign in (-1, 1):
+            strata = [(80, .9 * sign, 20, .8 * sign), (20, .5 * sign, 80, .4 * sign)]
+            self.assertAlmostEqual(selection_sensitivity(strata, .05)["bounded"], .025)
         self.assertRaises(ValueError, selection_sensitivity, [(0, .5, 10, .2)], 0)
 
 
