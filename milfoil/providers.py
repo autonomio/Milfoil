@@ -61,13 +61,13 @@ def _challenge(provider, buf):
         if match:
             return dict(url=_DEVICE, code=match[1], needs_input=False,
                         message="Enter this code at OpenAI only if you started this sign-in. "
-                                "It authorizes Codex on the Milfoil server.")
+                                "It authorizes Codex for this Milfoil account.")
     if provider == "claude":
         for url in urls:
             if _authorize(url):
                 return dict(url=url, needs_input=True,
                             message="Sign in to Claude and paste the code here to authorize "
-                                    "Claude on the Milfoil server.")
+                                    "Claude for this Milfoil account.")
     return {}
 
 
@@ -83,14 +83,31 @@ def _stop(process):
 class Providers:
     """The host supplies a private, persistent home distinct from thread storage."""
 
-    def __init__(self, home: Path):
+    def __init__(self, home: Path, *, local=False):
         self.home = Path(home).resolve()
+        self.local = local
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._key = self.home / "claude" / "api-key"
         self._lock = RLock()
         self._cache = {}
         self._process = self._login = None
         self._active = set()
+
+    def _executable(self, provider):
+        if self.local:
+            if provider == "codex" and os.environ.get("MILFOIL_CODEX"):
+                return os.environ["MILFOIL_CODEX"]
+            binary = self.home.parent / "runtime/node_modules/.bin" / provider
+            if binary.is_file():
+                return str(binary)
+        return provider
+
+    def _desktop_auth(self):
+        """A Milfoil account takes precedence over an existing desktop Codex login."""
+        if self.local and not (self.home / "codex/.codex/auth.json").exists():
+            home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+            if (home / "auth.json").is_file():
+                return home
 
     def _root(self, provider):
         if not isinstance(provider, str) or provider not in _LOGIN:
@@ -111,13 +128,22 @@ class Providers:
                    XDG_CACHE_HOME=str(root / ".cache"), NO_COLOR="1", TERM="dumb",
                    BROWSER="/bin/false", DISABLE_AUTOUPDATER="1", DISABLE_TELEMETRY="1")
         if provider == "codex":
+            # Only status checks and turns can borrow a desktop login. Sign-in,
+            # key replacement and logout always operate on Milfoil's own account.
+            if cwd and (args[0] == "app-server" or args == ["login", "status"]):
+                auth = self._desktop_auth()
+                if auth:
+                    config = Path(cwd) / "config"
+                    config.mkdir(mode=0o700)
+                    for name in ("auth.json", "auth.json.lock"):
+                        (config / name).symlink_to(auth / name)
             env["CODEX_HOME"] = str(config)
         else:
             env.update(CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
             if key:
                 env["ANTHROPIC_API_KEY"] = self._key.read_text()
         try:
-            return subprocess.Popen([provider, *args], env=env, cwd=cwd or root,
+            return subprocess.Popen([self._executable(provider), *args], env=env, cwd=cwd or root,
                                     stdin=subprocess.PIPE, stdout=stdout,
                                     stderr=subprocess.STDOUT if merge else stderr,
                                     bufsize=0, umask=0o077, start_new_session=True)
@@ -125,8 +151,8 @@ class Providers:
             raise RuntimeError("The provider CLI is unavailable.") from None
 
     def _run(self, provider, args, data="", *, timeout=10, **options):
-        with TemporaryFile(dir=self._root(provider)) as output:
-            process = self._launch(provider, args, output, **options)
+        with TemporaryDirectory(dir=self._root(provider)) as folder, TemporaryFile(dir=folder) as output:
+            process = self._launch(provider, args, output, cwd=folder, **options)
             try:
                 process.communicate(data.encode(), timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -145,7 +171,7 @@ class Providers:
             until, account = self._cache[provider]
             if until > monotonic():
                 return account.copy()
-        account = dict(installed=bool(shutil.which(provider)), connected=False, identity="",
+        account = dict(installed=bool(shutil.which(self._executable(provider))), connected=False, identity="",
                        version="", detail="CLI unavailable")
         if account["installed"]:
             try:
@@ -160,6 +186,8 @@ class Providers:
                         account.update(connected=True, detail="Signed in with ChatGPT")
                     elif not rc and re.search(r"^Logged in using an API key\b", text, re.M):
                         account.update(connected=True, detail="OpenAI API key configured")
+                    if account["connected"] and self._desktop_auth():
+                        account.update(external=True, detail="Signed in through the Codex CLI")
                 elif self._key.is_file():
                     account.update(connected=True, detail="Anthropic API key configured")
                 else:
@@ -287,7 +315,7 @@ class Providers:
             if (not isinstance(value, str) or not re.fullmatch(r"sk-[\w-]{16,512}", value, re.ASCII)
                     or value.startswith("sk-ant-") != (provider == "claude")):
                 raise ValueError("Check the API key and selected provider.")
-            if not shutil.which(provider):
+            if not shutil.which(self._executable(provider)):
                 raise RuntimeError("The provider CLI is unavailable.")
             if provider == "codex":
                 rc, _ = self._run(provider, ["login", "--with-api-key"], value + "\n")
@@ -310,12 +338,15 @@ class Providers:
         with self._lock:
             self._check_idle(provider, answering=True)
             options = model_args(provider, model, effort)
-            connected = self._account(provider)["connected"]
+            account = self._account(provider)
+            connected = account["connected"]
             if connected:
                 self._active.add(provider)
         if not connected:
             if activity:
                 activity.report("disconnected")
+            if not account.get("installed", True):
+                raise RuntimeError(f"The {provider.title()} CLI is unavailable. Install it and retry.")
             raise RuntimeError("Connect your model in Settings and retry.")
         try:
             with TemporaryDirectory(dir=self._root(provider)) as tmp:

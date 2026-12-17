@@ -1,8 +1,11 @@
+ARG PYTHON_VERSION=3.13.18
 FROM node:22-bookworm-slim AS providers
-RUN npm install --global --include=optional @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.346 \
+ARG CODEX_VERSION=0.177.4
+ARG CLAUDE_VERSION=2.1.346
+RUN npm install --global --include=optional @openai/codex@${CODEX_VERSION} @anthropic-ai/claude-code@${CLAUDE_VERSION} \
     && codex --version && claude --version
 
-FROM python:3.13-slim-bookworm AS wheel
+FROM python:${PYTHON_VERSION}-slim-bookworm AS wheel
 RUN apt-get update && apt-get install -y --no-install-recommends rustc gcc libc6-dev
 WORKDIR /src
 COPY pyproject.toml setup.py README.md codex_world.py ./
@@ -12,7 +15,7 @@ COPY examples/experiments/ examples/experiments/
 COPY milfoil/ milfoil/
 RUN python -m pip wheel --no-deps -w /wheels .
 
-FROM python:3.13-slim-bookworm
+FROM python:${PYTHON_VERSION}-slim-bookworm
 COPY --from=providers /usr/local/bin/node /usr/local/bin/node
 COPY --from=providers /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --from=providers /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
@@ -23,9 +26,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 git \
     && groupadd -g 10001 milfoil && useradd --no-create-home --uid 10001 --gid milfoil milfoil \
     && install -d -o milfoil -g milfoil -m 0700 /data
 WORKDIR /app
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 RUN python -c "import tomllib; p=tomllib.load(open('pyproject.toml','rb'))['project']; print(*p['dependencies'],*p['optional-dependencies']['solvers'],sep='\n')" > requirements.txt \
-    && pip install --no-cache-dir -r requirements.txt
+    && pip install --no-cache-dir -c constraints.txt -r requirements.txt
 COPY --from=wheel /src/milfoil/web/ milfoil/web/
 COPY --from=wheel /wheels/ /wheels/
 RUN pip install --no-cache-dir --no-deps /wheels/*.whl

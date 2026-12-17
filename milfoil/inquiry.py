@@ -3,20 +3,15 @@
 from fractions import Fraction
 import json
 from math import isfinite
-import os
-from pathlib import Path
 import re
 from secrets import token_hex
 import sqlite3
-import subprocess
-from tempfile import TemporaryDirectory
 from threading import RLock, Thread
 from time import time
 from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from formalgen.codex_client import stop_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
@@ -27,9 +22,8 @@ from .manifest import Manifest, Number, Record, canonical, digest, template, uni
 from .findings import evidence_rows, excerpt, ranges
 from .public_data import MAX_SOURCES, fetch
 from .rerun import adjustable, request as rerun_request
-from .research_models import ASTRA, MODELS, model_args
+from .research_settings import Research
 from .tracing import destination
-from .turn_stream import TurnStream, _MESSAGES
 from .visuals import CATALOG, GUIDE, OFFERED, RETIRED, Reference, Visual, check_parameters, complete_visual
 from . import claim_store
 from .world import MAX_READS, WORLD_BYTES, check_update, continuation, size
@@ -545,42 +539,9 @@ def parse_reply(raw, context):
     return reply
 
 
-# The local desk has no Settings. Point to the Codex CLI instead.
-_LOCAL_ERRORS = _MESSAGES | dict(
-    authentication="Sign in again with codex login and retry.",
-    access=f"Codex denied access to {MODELS['codex'][ASTRA]['label']}. Check your plan and Codex CLI version.",
-    selection=f"Codex could not honor {MODELS['codex'][ASTRA]['label']}. Update the Codex CLI and retry.")
-
-
 def codex_turn(context, activity=None):
-    """Request a structured completion using the local Codex sign-in. Report to activity, if any."""
-    with TemporaryDirectory(prefix="milfoil-") as directory:
-        root = Path(directory)
-        # app-server has no exec --ignore-user-config flag. Expose only the
-        # signed-in CLI's credential and its lock, never user hooks or MCP servers.
-        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
-        config = root / "config"
-        config.mkdir(mode=0o700)
-        for name in ("auth.json", "auth.json.lock"):
-            (config / name).symlink_to(home / name)
-        cmd = [os.environ.get("MILFOIL_CODEX", "codex"), *model_args("codex", ASTRA)]
-        prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
-        stream = TurnStream(ASTRA, MODELS["codex"][ASTRA]["effort"], activity, messages=_LOCAL_ERRORS)
-        try:
-            process = subprocess.Popen(cmd, cwd=root, env=dict(os.environ, CODEX_HOME=str(config)),
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
-        except OSError:
-            stream.report("launch_failed")
-            raise RuntimeError("The Codex CLI is unavailable. Install it and sign in with codex login.") from None
-        with process:
-            try:
-                raw = stream.read(process, prompt, schema=_Completion.model_json_schema())
-            except (TypeError, KeyError, AttributeError, RecursionError):
-                stream.fail("protocol")
-            finally:
-                stop_codex(process)
-        return parse_reply(raw, context)
+    """Run one automatic turn using the desktop's selected account and model."""
+    return Research.local().answer(context, activity)
 
 
 def _design(turn):
@@ -1084,9 +1045,9 @@ class Inquiry:
     """One current inquiry per desk. Completed turns are immutable and digest-linked."""
     def __init__(self, path=":memory:", responder=None, *, monitored=False, recover=None, thread_id=None):
         self.lock = RLock()
-        self.responder = responder
-        self.agent_label = MODELS["codex"][ASTRA]["label"] if responder is codex_turn else (
-            "Codex" if responder else "Attached agent")
+        self.responder = Research.local() if responder is codex_turn else responder
+        self.research = self.responder if isinstance(self.responder, Research) else None
+        self.agent_label = "Codex" if responder else "Attached agent"
         self.mirror = None
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.monitored = monitored
@@ -1106,6 +1067,10 @@ class Inquiry:
             self.book["id"] = thread_id
         self._stored = row[0] if row else None
         self.layout = Layout().model_dump()
+        if self.research:
+            self.research.inquiry = self
+            self.agent_label = self.research.label
+            self.layout["theme"] = self.research.prefs.theme
         self.revision = token_hex(12)
 
     def _restore(self, row):
@@ -1225,10 +1190,8 @@ class Inquiry:
             return self._copy(source, "import", layout, file_id=report["file_id"])
 
     def _start_attempt(self, action):
-        if self.responder is codex_turn:
-            selection = dict(route="local", provider="codex", model=ASTRA, effort=MODELS["codex"][ASTRA]["effort"])
-        elif self.monitored and self.responder:
-            selection = self.responder.selection() | dict(route="hosted")
+        if self.research:
+            selection = self.research.selection()
         else:
             selection = dict(route="automatic" if self.responder else "attached")
         self.activity = Activity(self.events, self.book, selection, action,
@@ -1537,9 +1500,7 @@ class Inquiry:
                     context["rejected_reply"] = rejected
                 reply = None
                 try:
-                    # A hosted workspace reads the attempt from its inquiry.
-                    reply = (codex_turn(context, activity) if self.responder is codex_turn
-                             else self.responder(context))
+                    reply = self.responder(context)
                     if isinstance(reply, Recall):
                         if len(recalled) >= MAX_READS:
                             raise ValueError("Read budget used. Finish with the available evidence.")

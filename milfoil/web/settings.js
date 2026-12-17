@@ -45,7 +45,7 @@ function link(parent, text, href) {
 }
 
 export function mountSettings(initial, apply, requestRepo, showRepo) {
-  const local = !initial;
+  const local = !initial || initial.local;
   initial ??= {user:"Local workbench"};
   let state = initial, edits = {}, tab = "accounts", writing = false, timer, request = 0;
   const gear = icon(document.querySelector(".tools"),"Settings",
@@ -65,7 +65,7 @@ export function mountSettings(initial, apply, requestRepo, showRepo) {
   const tabs = add(dialog,"div","settings-tabs");
   tabs.role = "tablist";
   tabs.ariaLabel = "Settings";
-  const panels = local ? {github} : {accounts, models, research, github, appearance};
+  const panels = apply ? {accounts, models, research, github, appearance} : {github};
   const sections = Object.keys(panels);
   const pane = add(dialog,"div","settings-pane");
   pane.id = "settings-panel";
@@ -205,7 +205,7 @@ export function mountSettings(initial, apply, requestRepo, showRepo) {
         signingIn(box,login);
         continue;
       }
-      if (account.connected) {
+      if (account.connected && !account.external) {
         const disconnect = button(row,"Disconnect",() => {
           disconnect.hidden = true;
           const confirm = add(box,"div","settings-row");
@@ -217,9 +217,10 @@ export function mountSettings(initial, apply, requestRepo, showRepo) {
         disconnect.disabled = pending();
       } else {
         const retry = login?.status === "error";
-        const connect = button(row,retry ? "Retry" : "Connect",() => post("connect",{provider}),"settings-connect");
+        const connect = button(row,retry ? "Retry" : account.external ? "Use another account" : "Connect",
+          () => post("connect",{provider}),"settings-connect");
         connect.disabled = pending() || !account.installed;
-        if (retry || (account.detail && account.detail !== status)) {
+        if (retry || (!account.external && account.detail && account.detail !== status)) {
           add(box,"p","muted",retry ? login.message : account.detail).role = "status";
         }
         if (!pending() && state.api_keys && account.installed) {
@@ -238,7 +239,8 @@ export function mountSettings(initial, apply, requestRepo, showRepo) {
         switchTab("models");
       },"link");
     }
-    add(pane,"p","muted","Milfoil stores your credentials on the server until you disconnect.");
+    add(pane,"p","muted",local ? "These settings apply to the workbench and chats on this computer." :
+      "Milfoil stores your credentials on the server until you disconnect.");
   }
 
   function select(key, title, options, change) {
@@ -485,7 +487,7 @@ export function mountSettings(initial, apply, requestRepo, showRepo) {
     if (tabs.hidden) return message("Your portal account has changed. Reload Milfoil to continue.");
     switchTab(Object.hasOwn(panels,section) ? section : "accounts");
     if (tab === "accounts") focusProvider(value("provider"));
-    if (!local) refresh();
+    if (apply) refresh();
   }
   open.update = update;
   schedule();

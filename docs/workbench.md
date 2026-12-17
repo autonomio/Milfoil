@@ -20,13 +20,15 @@ Each experiment records its setup, parameter roles, plan, coverage, actual model
 
 **No calculation** identifies a discussion, missing input, unsupported question or earlier answer without a recorded check. You can continue these inquiries. Opening an existing file runs nothing. Each worker receives this branch’s [research state](world-model.md) and current input. The original history stays in the desk.
 
-## Portal access
+## Accounts and research settings
 
-Open [Milfoil](https://milfoil.autonom.io/) through [Autonomio Portal](https://portal.autonom.io/). Sign in with an allowed GitHub account. In **Settings → Accounts**, connect a ChatGPT or Claude subscription or enter the corresponding API key. Only authorize your own sign-in. Under **Settings → Models**, choose a model and **Reasoning effort**. GPT-6.3 Astra defaults to Ultra. GPT-6.2 Sol, Opus 5.5 and Fable 5.2 default to Max. Lower effort usually answers faster. Save to apply the choice to the next turn or retry. Check the status bar for the requested model and effort. Ultra allows Codex to delegate work and can use a different effort for individual requests. Availability and charges depend on your account. **Research** sets the answer language and standing instructions. **Appearance** controls theme and motion.
+Open [Milfoil](https://milfoil.autonom.io/) through [Autonomio Portal](https://portal.autonom.io/). Sign in with an allowed GitHub account. You can also run `milfoil workbench` on your computer.
+
+In **Settings → Accounts**, connect a ChatGPT or Claude subscription or enter the corresponding API key. Only authorize your own sign-in. Under **Settings → Models**, choose a model and **Reasoning effort**. GPT-6.3 Astra defaults to Ultra. GPT-6.2 Sol, Opus 5.5 and Fable 5.2 default to Max. Lower effort usually answers faster. Save to apply the choice to the next turn or retry. Check the status bar for the requested model and effort. Ultra allows Codex to delegate work and can use a different effort for individual requests. Availability and charges depend on your account. **Research** sets the answer language and standing instructions. **Appearance** controls theme and motion.
 
 The host keeps each member’s credentials, preferences and SQLite library in separate private directories on a persistent server volume. The selected provider receives your research context and instructions. Disconnect in **Accounts** to remove a connection. Local and hosted libraries are independent. Use a private download to move a thread between desks. Local GitHub sync and CLI logins stay on the original machine.
 
-For a hosted client, use the same authenticated session on all API calls. Read `GET /api/v1/settings` for the member’s accounts, sign-in state, models, preferences and settings revision. POST JSON with that revision, `action: "save"` and a `changes` object containing any of `provider`, `model`, `instructions`, `language`, `theme` or `motion`. The `models` list for each provider gives the allowed IDs. Each entry in `model_options` gives the model name, default `effort` and allowed `efforts`. Save provider, model ID and effort together. Changing models without specifying effort selects that model’s default. Other settings changes preserve the selection. Unsupported choices fail. Milfoil never retries with a different model or effort. Older settings with a retired model use Astra for Codex or Opus for Claude. For account actions send `provider` (`codex` or `claude`) and `action` (`connect`, `cancel`, `submit`, `key` or `disconnect`). Only `submit` and `key` take a secret `value`. While sign-in is pending, poll settings. Reread on 409. Never include these values in a question or file.
+On an automatic local or hosted desk, read `GET /api/v1/settings` for the researcher’s accounts, sign-in state, models, preferences and settings revision. POST JSON with that revision, `action: "save"` and a `changes` object containing any of `provider`, `model`, `instructions`, `language`, `theme` or `motion`. The `models` list for each provider gives the allowed IDs. Each entry in `model_options` gives the model name, default `effort` and allowed `efforts`. Save provider, model ID and effort together. Changing models without specifying effort selects that model’s default. Other settings changes preserve the selection. Unsupported choices fail. Milfoil never retries with a different model or effort. Older settings with a retired model use Astra for Codex or Opus for Claude. For account actions send `provider` (`codex` or `claude`) and `action` (`connect`, `cancel`, `submit`, `key` or `disconnect`). Only `submit` and `key` take a secret `value`. While sign-in is pending, poll settings. Reread on 409. Never include these values in a question or file.
 
 ### Turn progress
 
@@ -68,11 +70,13 @@ Only the recipient can read `GET /api/v1/shares/ID`. Fork returns the recipient�
 
 To enable the sharing directory, provision `/data/members.json` privately with the verified mapping of Portal GitHub IDs to login names, for example `{"123":"alice","456":"bob"}`. Keep it aligned with Portal membership. The service reads it on each sharing request. Portal authentication is always required. The local workbench has no sharing endpoints.
 
-## Storage and Codex
+## Local storage and accounts
 
 Milfoil saves turns in SQLite at `~/.local/share/milfoil/desk-8766.sqlite` by default. Use `--port` for a separate session and `--database PATH` to choose the file. The server binds to loopback. All tabs and local processes with access to the port can read and change the workspace.
 
-Local automatic replies request GPT-6.3 Astra at Ultra effort through the signed-in Codex CLI (`codex login status`). Codex receives the current question and setup, [bounded thread memory](world-model.md#finding-earlier-claims) and any current results. The worker can request earlier findings and follow their evidence within this thread. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends Codex the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
+The local workbench and `milfoil chat` share the selected model, effort, language and instructions in `~/.local/share/milfoil/settings.json`. Changes apply to the next turn or retry. Local accounts stay under `~/.local/share/milfoil/accounts`. If no dedicated Codex account is connected, Milfoil can use the existing desktop sign-in (`codex login status`). Manage that sign-in through Codex.
+
+The selected provider receives the current question and setup, [bounded thread memory](world-model.md#finding-earlier-claims) and any current results. The worker can request earlier findings and follow their evidence within this thread. Click a map node, plot point or illustration frame before asking about it. That selection travels with your next turn. Milfoil runs checks locally and sends the provider the requests and result excerpts for interpretation. Shell tools remain disabled. **Retry turn** continues an interrupted turn with saved sources and checks.
 
 ### Public datasets
 
@@ -82,7 +86,7 @@ Search terms go to the provider’s search service. Milfoil can make anonymous H
 
 The agent receives these excerpts. The turn’s optional `sources` list records each URL, UTC retrieval time, text, truncation flag and error. Saved excerpts travel with downloads, shares and private repository sync. Opening and replaying an inquiry never fetches them again. Replay checks the calculation using the recorded inputs. It cannot verify the publisher’s original observations.
 
-Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic Codex calls.
+Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic provider calls.
 
 ## Save, reopen and branch
 

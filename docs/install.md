@@ -23,6 +23,12 @@ On Windows use `.venv\Scripts\Activate.ps1` in PowerShell. The prediction should
 
 A wheel contains the Python modules, catalogs, data tables, notices and two Codex skills. Keep a checkout for the examples, notebooks, benchmarks, import scripts and Lean project. Use `pip install '.[solvers]'` again after updating a non-editable checkout. Reinstall after changing metadata or dependencies even for an editable install.
 
+## Follow the production release
+
+On macOS, with Git, uv, Node.js, npm and Rust installed, run `python3 scripts/sync_local.py --enable` from the checkout. This installs a per-user LaunchAgent that checks the Milfoil repository’s `main` branch every five minutes. It builds in a temporary directory, updates the Milfoil uv tool and refreshes the Codex skill link. New processes use the updated release. Restart an open workbench to load it.
+
+The updater uses the Python, Codex and Claude versions in the [production image](../Dockerfile) and the same [dependency constraints](../constraints.txt). It keeps the provider tools in `~/.local/share/milfoil/runtime`. Your system CLIs, checkout and research libraries stay in place. See `~/.local/share/milfoil/sync.log` for results. Use `--disable` to stop the timer or omit both flags for a single sync.
+
 ## External tools
 
 - **Lean.** Use [elan](https://lean-lang.org/install/manual/) with the [pinned 4.12.0 toolchain](../lean/lean-toolchain). Check `lean --version` for standalone certificates. For Mathlib and composition work run `cd lean`, `lake exe cache get` and `lake build`, then return to the repository root.
