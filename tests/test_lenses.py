@@ -25,6 +25,39 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_revision_weights_respect_ties_units_and_direction(self):
+        lens = model("consensus")
+        # A quarter of four and half of two give the same move.
+        for scale in [1, 1e-10, 1e10]:
+            weights = lens.ranked_weights([4 * scale, 2 * scale], [0, 1], [1, 1], .375, .125, scale)
+            self.assertTrue(same(weights, [.25, .5]))
+        self.assertTrue(same(lens.ranked_weights([2, 4], [1, 1], [0, 1], .5, 0, 1.5), [.5, .5]))
+        self.assertEqual(lens.ranked_weights([4], [0], [0], 2, 0, 8, away=True), [1])
+        for gaps, ranks, sd in [([0], [0], 0), ([1], [], 0), ([1], [0], .6), ([1], [float("nan")], 0)]:
+            self.assertRaises(ValueError, lens.ranked_weights, gaps, ranks, [0], .5, sd, .5)
+
+    def test_rank_pooling_respects_people_and_unequal_weights(self):
+        import numpy as np
+
+        order, _, _ = model("consensus")._ordering(np.array([0, 0, 0, 0, 1]), np.array([3, 1, 2, 2, 1]),
+                                                 np.array([1., 1., 1., 2., 1.]))
+        # Pool tied middle values, then the first three ranks. The last person stands alone.
+        self.assertTrue(same(order(np.array([1., 4., 1., 2., -2.])).tolist(), [2., 2., 2., 2., -2.]))
+
+    def test_ranked_revisions_separate_observations_from_estimates(self):
+        lens = model("consensus")
+        inputs = [[.2, .4], [1, 2], [1, 2], .5, .25, .175]
+        for observed, expected in [([.25, .75], 0), ([.25, .5], 10)]:
+            error = lens._advice_errors([[0, [inputs, observed], None]])
+            self.assertAlmostEqual(error[0], expected)
+        self.assertAlmostEqual(lens._advice_errors([[.04, None, None]])[0], 20)
+        advice, revisions = (evidence.table(name)["rows"] for name in ("advice", "revisions"))
+        self.assertEqual(len(revisions), 40)
+        self.assertEqual(sum(len(row["people"]) for row in revisions), 2199)
+        for a, b in zip(advice, revisions, strict=True):
+            self.assertEqual((a["paper"], a["source"], len(a["late"])), (b["paper"], b["source"], len(b["people"])))
+        self.assertFalse(standing("consensus")["ranges"])
+
     def test_sibling_moments_match_every_small_allocation(self):
         from itertools import combinations
         from math import comb

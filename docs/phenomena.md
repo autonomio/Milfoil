@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 48 were great, 11 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 49 were great, 10 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -193,6 +193,16 @@ With rotation frequency n in revolutions per second and diameter D, the airspeed
 The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html) measures thrust and torque separately. Divide nominal speeds rounded to 100 rpm into lower and upper halves. The comparison covers 14,876 upper-half readings for 254 designs. On 126 held-back designs, mean torque error was 2.09% against 2.20% for a robust local line. Nine in ten misses were within 4.51% against 4.69%. Each method won on 63 designs. The gain was inconclusive inside the slower run's range of advance ratios alone, with speed increases below 5% removed, or with entire product lines held back.
 
 The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
+
+### Consensus from ranked revisions
+
+How much of the advice did someone take? A move of one unit closes a quarter of a gap of four and half of a gap of two. If only summaries and ranks survived, `formalgen.phenomena.consensus.ranked_weights([4, 2], [1, 2], [1, 1], .375, .125, 1)` recovers weights of 0.25 and 0.50.
+
+Separate one person's partial moves toward advice from moves away (`away=True`). For each set give absolute gaps, ascending ranks of the fraction moved, ascending ranks of move size, the mean and population standard deviation of the fractions and the mean move size. Use magnitudes throughout and equal ranks for ties. Use the resulting weights for one step with the adviser fixed. For moves away set repulsion to one and tolerance to half the gap. A person who stays put gets weight zero. Anyone reaching or passing the advice gets one. A single move in a set is already determined by its mean.
+
+Start with normal scores at the midranks. Pool adjacent reversals in move size, weighting by inverse squared gap, then in the fraction moved. Restore the two means and the remaining spread orthogonal to the gaps. Repeat 64 times. This estimates the weights, with no guarantee of satisfying every constraint.
+
+The [advice studies](../formalgen/phenomena/data/advice.json) cover 40 experiments and 2,199 participants. Compute each person's root mean square error as a percentage of the root mean square gap on the same late questions, then average by experiment and paper. On 12 held-back papers the average fell from 3.97% with log odds of ranks to 3.96% (paired p = 0.023). The 90th percentile fell from 9.29% to 9.27%. Earlier trials used the same split. Reversing the order of the two pooling steps tied at the reported precision. Including all 10,956 eligible participants gave 4.28% and 4.27% respectively against log odds, with an inconclusive advantage over evenly spaced ranks. **Forecasting from early responses alone remains inconclusive.** The separate group experiment is unchanged.
 
 ### Branching with sibling counts
 

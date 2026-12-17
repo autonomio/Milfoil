@@ -98,8 +98,158 @@ def invariants():
             holds("Another unit or zero point of the scale changes nothing", sample, scaled)]
 
 
+def _ordering(group, ranks, weights):
+    """Least squares projection onto a reported ordering, pooling ties and adjacent reversals."""
+    import numpy as np
+
+    labels, ids, counts = np.unique(np.stack([group, ranks]), axis=1, return_inverse=True, return_counts=True)
+    ids = ids.ravel()
+    mass = np.bincount(ids, weights)
+    first = np.arange(len(mass))
+
+    def project(values):
+        total = np.bincount(ids, weights * values)
+        size, start = mass, first
+        while True:
+            level = total / size
+            merge = (np.diff(level) < 0) & (np.diff(labels[0, start]) == 0)
+            if not merge.any():
+                return np.repeat(level, np.diff(np.append(start, len(mass))))[ids]
+            keep = np.flatnonzero(np.r_[True, ~merge])
+            total, size = np.add.reduceat(total, keep), np.add.reduceat(size, keep)
+            start = start[keep]
+
+    return project, ids, counts
+
+
+def _reconstruct(groups):
+    """Estimate one weight per gap. Batch unrelated people together, with separate constraints for each."""
+    from statistics import NormalDist
+
+    import numpy as np
+
+    gaps, ranks, moves, means, spreads, distances, limits = zip(*groups)
+    count = np.array(list(map(len, gaps)))
+    group = np.repeat(np.arange(len(groups)), count)
+    gap = np.concatenate(gaps, dtype=float)
+    mean_w, sd, distance, limit = (np.asarray(v)[group] for v in (means, spreads, distances, limits))
+    scale = np.maximum.reduceat(gap, count.cumsum() - count)[group]
+    gap, distance = gap / scale, distance / scale
+    by_weight, ids, ties = _ordering(group, np.concatenate(ranks), np.ones_like(gap))
+    # A displacement error is a weight error multiplied by the gap.
+    by_move, _, _ = _ordering(group, np.concatenate(moves), gap ** -2)
+    mid = (ties.cumsum() - ties / 2)[ids] - (count.cumsum() - count)[group]
+    rank = mid / count[group]
+
+    def average(v):
+        return (np.bincount(group, v) / count)[group]
+
+    def ratio(a, b):
+        return np.divide(a, b, out=np.zeros_like(b), where=b > 1e-14)
+
+    # The mean weight and mean move fix the constant and gap components. Average the gaps at tied weights.
+    center = average(gap)
+    h = (np.bincount(ids, gap) / ties)[ids] - center
+    variance = average(h * h)
+    shift = ratio(distance - center * mean_w, variance) * h
+    base = mean_w + shift
+    remaining = np.sqrt(np.maximum(0, sd ** 2 - average(shift ** 2)))
+
+    def restore(v, spread=True, movement=True):
+        residual = v - average(v)
+        if movement:
+            residual -= ratio(average(residual * h), variance) * h
+        if spread:
+            residual *= ratio(remaining if movement else sd, np.sqrt(average(residual ** 2)))
+        return (base if movement else mean_w) + residual
+
+    probabilities, index = np.unique(rank, return_inverse=True)
+    normal = np.array(list(map(NormalDist().inv_cdf, probabilities)))[index]
+
+    def fit(scores, *, rounds=64, projection=by_move, spread=True, movement=True, bounded=True,
+            order=True, amount=True):
+        v = restore(scores)
+        for _ in range(rounds):
+            if bounded:
+                v = np.clip(v, 0, limit)
+            if amount:
+                v = projection(gap * v) / gap
+            if order:
+                v = by_weight(v)
+            v = restore(v, spread, movement)
+        return np.clip(v, 0, 1)
+
+    yield fit(normal)
+    equal, _, _ = _ordering(group, np.concatenate(moves), np.ones_like(gap))
+    yield fit(rank)
+    yield fit(np.log(rank / (1 - rank)))
+    yield fit(np.zeros_like(rank))
+    yield fit(normal, rounds=1)
+    yield fit(normal, projection=equal)
+    yield fit(normal, amount=False)
+    yield fit(normal, order=False)
+    yield fit(normal, spread=False)
+    yield fit(normal, movement=False)
+    yield fit(normal, bounded=False)
+    yield np.clip(mean_w, 0, 1)
+    yield np.clip(distance / center, 0, 1)
+
+
+def ranked_weights(gaps, weight_ranks, move_ranks, mean_weight, sd_weight, mean_move, *, away=False):
+    """Reconstruct unsigned one-step weights for partial moves or moves away. Ranks ascend with ties.
+
+    Use absolute gaps and moves, one unit throughout and population SD. For moves away, recorded magnitudes
+    can reach three times the gap. Return the usable weights capped at one for predict with repulsion=1.
+    """
+    import numpy as np
+
+    limit = 3 if away else 1
+    x, w, m = (np.asarray(v, dtype=float) for v in (gaps, weight_ranks, move_ranks))
+    if (x.ndim != 1 or not x.size or x.shape != w.shape or x.shape != m.shape or not np.isfinite([x, w, m]).all()
+            or min(x) <= 0 or min(x) / max(x) < 1e-150 or not 0 <= mean_weight <= limit
+            or not 0 <= sd_weight <= sqrt(mean_weight * (limit - mean_weight)) + 1e-12
+            or not 0 <= mean_move <= limit * mean(x)):
+        raise ValueError("Give finite equal-length ranks and positive gaps, with summaries inside the weight bounds.")
+    return next(_reconstruct([(x, w, m, mean_weight, sd_weight, mean_move, limit)])).tolist()
+
+
+_RANK_RIVALS = ["evenly spaced ranks", "log odds of ranks", "a flat start", "one pass", "equal weight on moves",
+                "only enforcing weight order", "only enforcing move order", "restoring just the means",
+                "restoring only weight moments", "no intermediate bounds", "the mean weight", "the ratio of mean move to mean gap"]
+
+
+def _advice_errors(people):
+    """Keep actual responses out of the fit. No change and full acceptance need no interpolation."""
+    import numpy as np
+
+    groups, owners, actual = [], [], []
+    for i, (_, toward, away) in enumerate(people):
+        for part, limit in ((toward, 1), (away, 3)):
+            if part:
+                inputs, found = part
+                groups.append((*inputs, limit))
+                actual.extend(found)
+                owners.extend([i] * len(found))
+    fixed = np.array([miss for miss, _, _ in people])
+    if not groups:
+        return [100 * np.sqrt(fixed).mean()] * (1 + len(_RANK_RIVALS))
+    gap = np.concatenate([g[0] for g in groups])
+    errors = []
+    for j, weights in enumerate(_reconstruct(groups)):
+        if j == 0:
+            # One step toward the advice or one step away. Score both by the magnitude of the move.
+            away = np.repeat([g[-1] == 3 for g in groups], [len(g[0]) for g in groups])
+            moves = [abs(predict(0, x, w, 0, 1, tolerance=x / 2 if backs else 0, repulsion=1)["left"])
+                     for x, w, backs in zip(gap, weights, away)]
+        else:
+            moves = gap * weights
+        total = fixed + np.bincount(owners, (moves - gap * actual) ** 2, minlength=len(people))
+        errors.append(100 * np.sqrt(total).mean())
+    return errors
+
+
 def evidence():
-    """People estimate, see others' estimates and revise. Each one's weight in the early rounds forecasts the late ones."""
+    """Forecast later group estimates and reconstruct individual revisions from summaries."""
     rivals = ["each person either keeping the estimate or taking over the others', whichever fit them before",
               "one weight for everybody"]
     groups, data = {}, table("consensus")
@@ -114,21 +264,24 @@ def evidence():
                 total[i] += (moved - 2 * step * later_shift + step ** 2 * later_pull) / rounds
         groups[row["group"]] = [[100 * sqrt(max(t, 0) / len(row["players"])) for t in total]]
     papers, advice = {}, table("advice")
-    for row in advice["rows"]:
+    revisions = table("revisions")
+    for row, record in zip(advice["rows"], revisions["rows"], strict=True):
+        if (row["paper"], row["source"], len(row["early"])) != (record["paper"], record["source"], len(record["people"])):
+            raise ValueError("Revision summaries must match the original experiment.")
         common = mean(min(1, max(0, early)) for early in row["early"])
         # Mean squared distance between the move made and a share of the gap, in units of the squared gap.
         off = [[100 * sqrt(max(0, moved - 2 * step * late + step ** 2)) for step in (*_steps(early), common)]
                for early, late, moved in zip(row["early"], row["late"], row["moved"], strict=True)]
-        papers.setdefault(row["paper"], []).append([mean(e) for e in zip(*off)])
+        papers.setdefault(row["paper"], []).append(_advice_errors(record["people"]) + [mean(e) for e in zip(*off)])
     return [versus(groups, rivals=["each player's early weight alone", *rivals], unit="groups", error="points off the revised guess", source=data["source"],
                    locator=data["locator"],
                    scope="Twelve players guess a correlation. Pool each early weight towards the group's with 0.8 units of "
                          "squared gap, then increase by 5 % up to one. Both constants come from development groups."),
-            versus({paper: [[mean(e) for e in zip(*experiments)]] for paper, experiments in papers.items()}, rivals=rivals, unit="papers",
-                   error="% of the gap off", source=advice["source"], locator=advice["locator"],
-                   scope="The same step in other tasks, with advice from people or machines. One weight per person, applied to the late "
-                         "half of the questions. Errors count by their squares, which favors going part of the way over all or "
-                         "nothing. Trust that depends on the adviser or the distance is not tested.")]
+            versus({paper: [[mean(e) for e in zip(*experiments)]] for paper, experiments in papers.items()},
+                   rivals=[*_RANK_RIVALS, "each person's early weight", *rivals], unit="papers with ranked revisions",
+                   error="% of the gap off", source=advice["source"], locator=revisions["locator"],
+                   scope="Reconstruct late revisions given direction, full acceptance, two orderings and three summaries per "
+                         "person and direction. The comparison using early responses alone remains inconclusive.")]
 
 
 def _steps(share):
