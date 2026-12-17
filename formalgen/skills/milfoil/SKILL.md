@@ -102,6 +102,8 @@ Compare state frequency with response given the state, including action when abs
 
 Use `switching` (29) for the four right efforts. Compare expected entries and exits even when final activity agrees. Check persistence after support ends. Use `renewal` (30) for independent times to return in seconds. Contrast reward and repetition in `learning` (49) with other=0. Use `causation` (58) for two sufficient baseline groups with overlap. Never adjust for noticing a prompt after assignment.
 
+For observations use `behavior_forecasts` in the agent or lens catalog. Run `milfoil behavior next_move` for the schema or `milfoil behavior next_move --example` to predict an adjustment from surprise and recent history. Reset both lags at breaks. Use `transfer_response` only with contemporary peer rates, `follow_through` with independent studies of the same action and `age_forecast` with comparable risk sets. Treat `selection_sensitivity` as a scenario only. Of these comparisons only the next adjustment reached Great, on seven held-back papers. Keep the scope of each comparison with its forecast.
+
 ## Compiled experiments
 
 For a sweep or competing explanations, use `milfoil experiment NAME --describe` to inspect roles and units and `milfoil experiment NAME` for editable source. Run `milfoil profile FILE`, then `milfoil run FILE` and preserve its complete JSON receipt. Use `milfoil replay RECEIPT` to check it. Agent requests use `operation: "experiment"` with `action` of `schema`, `template` or `describe` with a name where needed, or `profile`, `compile`, `run`, `replay`, `fork` or `compare` with inline `document`. Compare takes a second receipt in `other`.

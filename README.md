@@ -23,7 +23,7 @@ After [installation](#install), run `milfoil workbench` and open [the local canv
 ## Key features
 
 - **[Compile experiments](docs/experiments.md)** across all 64 families. Sweep controls, compare hypotheses, locate threshold crossings, select the next measurement and replay a saved run.
-- **[Study behavior change](docs/behavior.md)** through 14 studies and 153 runnable source IDs. Try `milfoil behavior R04 --example` for a pause before action or `milfoil behavior B02 --example` to separate onset of wanting from persistence.
+- **[Study behavior change](docs/behavior.md)** through 14 studies and 153 runnable source IDs. Try `milfoil behavior R04 --example` for a pause before action or `milfoil behavior B02 --example` to separate onset of wanting from persistence. Use [`milfoil behavior next_move --example`](docs/behavior.md#forecasts-from-observations) to predict the next adjustment after a surprise.
 - **Predict** with [64 executable models](docs/phenomena.md), from diffusion and feedback to queues and learning. Each specifies its units, domain and limits of transfer, and reports [how it did against simpler guesses](docs/phenomena.md#what-each-lens-has-passed) on measurements it had not seen. For 28 of them that also puts [a range](docs/phenomena.md#the-range-around-a-forecast) around their forecasts.
 - **Check equations** against input ranges and [trace them to their sources](docs/equations.md). Inspect dimensions, numerical examples and symbolic deductions.
 - **Test claims** with Lean, Z3, exact intervals, Shannon inequalities, SciPy, CalculiX, PyMC and CoolProp. Keep proofs, simulations and measured observations distinct.

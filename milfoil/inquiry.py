@@ -15,7 +15,7 @@ from pydantic import Field, ValidationError
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
-from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog, method_catalog
+from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog, forecast_catalog, method_catalog
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, validate_files
 from .manifest import Manifest, Number, Record, canonical, digest, template, unique
@@ -383,7 +383,7 @@ For independent claims about prior results send an evaluate check. Point predict
 For selected lenses with behavior_studies, analyze supplied observations using a supplemental
 {"version":"milfoil/v1","operation":"behavior","study":"R04","data":DATA} check.
 Use only observed or explicitly hypothetical inputs. Get the exact schema with milfoil behavior R04
-or the corresponding study or source ID (e.g. B12, M05). Keep reporting, latent experience and causal effects separate.
+or the corresponding study, forecast or source ID (e.g. next_move, B12). Keep reporting, latent experience and causal effects separate.
 At least one experiment is required. Put limits on the final batch only. For each,
 purpose explains its mapping, assumptions and observable. request_json encodes
 {"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}.
@@ -557,6 +557,8 @@ def lens_spec(name):
     if studies:
         extra["behavior_studies"] = {k: behavior_catalog()[k] for k in studies}
         extra["behavior_methods"] = method_catalog(name)
+        if forecasts := forecast_catalog(name):
+            extra["behavior_forecasts"] = forecasts
     return dict(descriptors=FAMILIES[name]["descriptors"], standing={k: standing(name)[k] for k in ("grade", "lines")},
                 **extra,
                 **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})

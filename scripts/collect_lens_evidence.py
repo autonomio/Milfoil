@@ -2840,7 +2840,7 @@ def by_trial(d, person, game, trial, choice, length, reward):
     return tries(wide.index.get_level_values(0), wide.iloc[:, :10], long - 4, values.iloc[:, :10])
 
 
-def moves(d, circle=False):
+def moves(d, circle=False, *, history=False):
     """How far predictions move toward the outcome just seen, in the early and the late half of each person's stream.
 
     `d` holds one row per trial with prediction p, the outcome o shown after it, and where given the run and stream it
@@ -2851,10 +2851,24 @@ def moves(d, circle=False):
 
     d = d.reset_index(drop=True).assign(**{k: 0 for k in ("run", "stream", "seen") if k not in d})
     later = d.groupby(["stream", "run"], sort=False, dropna=False)[["p", "seen"]].shift(-1)
-    d = d.assign(gap=turn(d.o - d.p), move=turn(later.p - d.p))[(d.seen != 1) & (later.seen != 1)].dropna(subset=["gap", "move"])
+    d = d.assign(gap=turn(d.o - d.p), move=turn(later.p - d.p))
+    eligible = (d.seen != 1) & (later.seen != 1) & d.gap.notna() & d.move.notna()
+    if history:
+        # A previous move ends at the current prediction. Never lag across a missing pair.
+        pair = d[["gap", "move"]].where(eligible)
+        d[["old_gap", "old_move"]] = pair.groupby([d.stream, d.run], dropna=False).shift().fillna(0)
+    d = d[eligible]
     trial, trials = d.groupby("stream").cumcount(), d.groupby("stream").gap.transform("size")
     early, late = d[trial < trials // 2], d[trial >= trials // 2]
-    return [(h.gap * h.move).sum() / (h.gap**2).sum() for h in (early, late)] + [(late.move**2).sum() / (late.gap**2).sum()]
+    sums = [(h.gap * h.move).sum() / (h.gap**2).sum() for h in (early, late)] + [(late.move**2).sum() / (late.gap**2).sum()]
+    if history:
+        from formalgen.phenomena.learning import _moments
+
+        columns = ["gap", "move", "old_gap", "old_move"]
+        train, rms = _moments(early[columns])
+        test, _ = _moments(late[columns], rms)
+        sums.extend((train, test))
+    return sums
 
 
 def predictions():
@@ -2988,13 +3002,15 @@ def predictions():
           locator="Open data of 16 papers, named row by row. People predict a position, color, reward, price, pain, shock or "
                   "machine error, see the outcome and predict again. For up to 40 people per experiment: sum of move times gap "
                   "over the sum of squared gaps in the early and in the late half of the trials, and the sum of squared moves "
-                  "over squared gaps in the late half",
+                  "over squared gaps in the late half. Training and testing hold normalized upper triangle cross products "
+                  "of gap, gap times centered surprise, last gap, last move and move, scaled using early RMS for surprise",
           licence="Open data, CC BY, CC BY-NC (Zika), CC0 (Afrouzi), MIT or none stated. Only these sums are kept",
-          columns=["paper", "source", "early", "late", "moved"])
+          columns=["paper", "source", "early", "late", "moved", "training", "testing"], digits=9)
 def learning():
+    sys.path.insert(0, str(FOLDER.parents[2]))
     for paper, source, people in predictions():
-        sums = [moves(d, paper in ("Vaghi 2017", "Seow 2020", "Loosen 2024", "Li 2026")) for d in people]
-        yield paper, source, *([short(x, 4) for x in column] for column in zip(*sums))
+        sums = [moves(d, paper in ("Vaghi 2017", "Seow 2020", "Loosen 2024", "Li 2026"), history=True) for d in people]
+        yield paper, source, *(short(column, 4 if i < 3 else 9) for i, column in enumerate(zip(*sums)))
 
 
 def _horizon_games():
