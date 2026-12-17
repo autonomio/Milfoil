@@ -1,9 +1,10 @@
 """Complements and substitutes."""
 
 from math import exp, expm1, log, log1p, sqrt
+from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -30,11 +31,17 @@ SPEC = {
         "target": "Two nutrients and the growth of a meadow",
         "mapping": "A and B are the nitrogen and phosphorus the plants can reach. A trial adds neither, one, the other and both.",
         "limit": "Says nothing about a third shortage, such as water, which can hold growth back whatever is added.",
+    }, {
+        "target": "Combined efficiency of two generating units",
+        "mapping": "A and B are gross efficiencies from separate samples. Set w to A's share of the remaining "
+                   "electricity output and r to −1. Heat inputs add, so reciprocals of efficiency average by output.",
+        "limit": "Reconstruction with a known output mix. Each sample must represent its unit at the remaining loads.",
     }],
     "sources": [
         "https://doi.org/10.2307/1927286",
         "https://en.wikipedia.org/wiki/Constant_elasticity_of_substitution",
         "https://doi.org/10.1111/j.1461-0248.2011.01651.x",
+        "https://www.eia.gov/tools/faqs/faq.php?id=107&t=1",
     ],
 }
 
@@ -107,9 +114,8 @@ def _both(row, r):
     return row["neither"] * predict(a, b, .5, r)["output"]
 
 
-def evidence():
+def _meadows(data):
     """Estimate each nutrient's effect from the site and the other development sites in equal parts on a log scale."""
-    data = table("grasslands")
 
     def off(row, guess):
         return 100 * abs(guess / row["both"] - 1)
@@ -128,11 +134,58 @@ def evidence():
         pooled(row), _both(row, r), added[row["site"]], row["nitrogen"] * row["phosphorus"] / row["neither"],
         max(row["nitrogen"], row["phosphorus"]),
         added[row["site"]] * usual(extra, row["site"]))]] for row in data["rows"]}
-    return [versus(errors, rivals=["the site's own gains alone", "gains that simply add up", "gains that multiply", "the better of the two alone",
-                                   "the usual extra elsewhere"], unit="grasslands", error="% off the growth with both",
-                   source=data["source"], locator=data["locator"], gives="output",
-                   scope="Growth with both nutrients from each alone. With r = 0.5, estimate each growth ratio by the geometric "
-                         "mean of the local value and the median on other development sites.")]
+    return versus(errors, rivals=["the site's own gains alone", "gains that simply add up", "gains that multiply",
+                                  "the better of the two alone", "the usual extra elsewhere"],
+                  unit="grasslands", error="% off the growth with both",
+                  source=data["source"], locator=data["locator"], gives="output",
+                  variants={"lens": {"weight_a": .5, "substitution": .5}},
+                  scope="Growth with both nutrients from each alone. With r = 0.5, estimate each growth ratio by the "
+                        "geometric mean of the local value and the median on other development sites.")
+
+
+def _efficiencies(rows):
+    """Only sample heat is known when predicting the efficiency over the other hours."""
+    found = {}
+    for row in rows:
+        if held_back(row["site"]):
+            continue
+        output = row["first"][-1] + row["second"][-1]
+        found.setdefault(row["site"], []).append(3.412 * output / row["remaining_heat"])
+    rates = {site: mean(values) for site, values in found.items()}
+    typical = {site: usual(rates, site) for site in {row["site"] for row in rows}}
+    errors = {}
+    for row in rows:
+        site = row["site"]
+        _, na, pa, ha, ga = row["first"]
+        _, nb, pb, hb, gb = row["second"]
+        a, b = 3.412 * pa / ha, 3.412 * pb / hb
+        w, hours = ga / (ga + gb), na / (na + nb)
+        linear = w * a + (1 - w) * b
+        variance = w * (1 - w) * (a - b) ** 2
+        guesses = (
+            predict(a, b, w, -1)["output"], (w * sqrt(a) + (1 - w) * sqrt(b)) ** 2,
+            linear, a**w * b**(1 - w), max(a, b), typical[site],
+            2 * a * b / (a + b), 3.412 * (pa + pb) / (ha + hb), min(a, b),
+            max(min(a, b), linear - variance / linear), (w / sqrt(a) + (1 - w) / sqrt(b)) ** -2,
+            hours * a + (1 - hours) * b, 1 / (hours / a + (1 - hours) / b),
+        )
+        observed = 3.412 * (ga + gb) / row["remaining_heat"]
+        errors.setdefault(site, []).append([100 * abs(guess / observed - 1) for guess in guesses])
+    return errors
+
+
+def evidence():
+    units = table("unit_efficiencies")
+    efficiency = ["square root mean squared", "arithmetic mean", "geometric mean", "higher efficiency",
+                  "usual efficiency at other plants", "equal output shares", "combined sample efficiency",
+                  "lower efficiency", "arithmetic mean less variance over mean", "power mean at −0.5",
+                  "arithmetic mean by hours", "harmonic mean by hours"]
+    plant = versus(_efficiencies(units["rows"]), rivals=efficiency, unit="power plants", error="% off combined gross efficiency",
+                    source=units["source"], locator=units["locator"], gives="output",
+                    variants={"lens": {"substitution": -1}},
+                    scope="Gross efficiency of two units outside 100 metered hours per unit, given their remaining "
+                          "electricity output shares. All pairs and years at one plant count together.")
+    return [_meadows(table("grasslands")), plant]
 
 
 def checks():

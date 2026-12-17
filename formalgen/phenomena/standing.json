@@ -954,14 +954,28 @@
   "grade": "level",
   "lines": [
    "Model.",
-   "No clear gain over the better of the two alone on 14 grasslands it had not seen. In nine of ten grasslands it was at most 44.5 % off the growth with both, against 31.2."
+   "No clear gain over the better of the two alone on 14 grasslands it had not seen. In nine of ten grasslands it was at most 44.5 % off the growth with both, against 31.2.",
+   "Beats arithmetic mean less variance over mean on 443 power plants it had not seen. In nine of ten forecasts it was at most 0.534 % off combined gross efficiency, against 0.555."
   ],
   "ranges": [
    {
     "output": "output",
     "within": 44.5,
     "times": null,
-    "on": "14 grasslands"
+    "on": "14 grasslands",
+    "when": {
+     "weight_a": 0.5,
+     "substitution": 0.5
+    }
+   },
+   {
+    "output": "output",
+    "within": 0.534,
+    "times": null,
+    "on": "443 power plants",
+    "when": {
+     "substitution": -1
+    }
    }
   ]
  },

@@ -194,6 +194,14 @@ The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html)
 
 The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
 
+### Complementarity and combined efficiency
+
+Two units supply 75% and 25% of a plant's gross electricity. Their sampled gross efficiencies are 25% and 50%. With electricity output fixed, heat required is inversely proportional to efficiency. Use `complementarity.predict(.25, .50, .75, -1)["output"]` to get 28.6%. Weighting efficiency directly by output would give 31.25%.
+
+The [EPA hourly records](https://zenodo.org/records/24051909) give 9,790 pairs of units over 2018–25. Sample 100 full operating hours per unit at regular intervals through the year. Compute gross efficiency as 3.412 times sampled MWh divided by sampled heat in million Btu. For the other hours only the output shares enter the estimate. The observed combined heat for those hours supplies the check.
+
+On 443 held-back plants, the mean miss was 0.242% against 0.255% for the output-weighted arithmetic mean less variance divided by that mean. Nine in ten misses were within 0.534% against 0.555%. The gain held in both four-year periods. With only 24 sampled hours the 90th percentiles tied. This reconstruction needs the output mix and representative samples. The separate grassland comparison remains inconclusive. Its 44.5% range applies only at equal weights and r = 0.5.
+
 ### Inheritance across repeated copies
 
 How often does the fifth copy agree with the original if we know only what changed between consecutive copies? Give `formalgen.phenomena.inheritance.copy_retention(transitions)` a square table of counts for each step, with the old state in rows and the new state in columns. Use even and odd indices for the two traits in each class. Each table must start with the counts the last one ended with. The estimate follows both starting groups through the tables, treating copies in the same state as interchangeable. Two reversals can cancel. Round the number still matching after each step to a whole count consistent with the end totals and the parity of the reversals.

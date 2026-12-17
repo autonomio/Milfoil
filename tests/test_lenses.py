@@ -25,6 +25,31 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_efficiencies_use_output_shares_and_sample_heat(self):
+        lens = model("complementarity")
+        # A makes 75% of the remaining electricity in half the hours. Its sample efficiency is half B's.
+        pair = dict(first=["A", 500, 100, 1364.8, 300], second=["B", 500, 100, 682.4, 100])
+        sites = [f"site {i}" for i in range(20)]
+        held = next(k for k in sites if evidence.held_back(k))
+        rows = [dict(pair, site=k, remaining_heat=3.412 * (300 / .25 + 100 / .5)) for k in sites]
+        misses = lens._efficiencies(rows)
+        self.assertAlmostEqual(misses[held][0][0], 0)
+        for row in rows:
+            if row["site"] == held:
+                row["remaining_heat"] *= 1.1
+        changed = lens._efficiencies(rows)
+        self.assertAlmostEqual(changed[held][0][0], 10)
+        self.assertEqual({k: v for k, v in changed.items() if k != held}, {k: v for k, v in misses.items() if k != held})
+
+    def test_complementarity_keeps_separate_measurements(self):
+        meadows, plants = model("complementarity").evidence()
+        self.assertEqual((meadows["sources"], plants["sources"]), (25, 916))
+        self.assertEqual((meadows["verdict"], plants["verdict"]), ("level", "great"))
+        for w, r, on in [(.5, .5, "14 grasslands"), (.7, -1, "443 power plants"), (.7, .5, None), (.5, 0, None)]:
+            inputs = dict(weight_a=w, substitution=r, amount_a=.25, amount_b=.5)
+            span = phenomena.report("complementarity", inputs)["prediction"]["give_or_take"]
+            self.assertEqual(span.get("output", {}).get("on"), on)
+
     def test_shaft_estimate_uses_advance_and_thrust_but_no_faster_power(self):
         import numpy as np
 
@@ -926,12 +951,16 @@ class RangeTests(TestCase):
 
     def test_a_forecast_lies_in_its_range_and_the_ends_miss_by_as_much_as_measured(self):
         for name in MODELS:
-            inputs = phenomena.complete(name, model(name).SPEC["example"])
-            outputs = predict(name, inputs)
-            ranges = standing(name)["ranges"]
-            for output in {known["output"] for known in ranges}:
+            example = phenomena.complete(name, model(name).SPEC["example"])
+            records = standing(name)["ranges"]
+            for record in records:
+                inputs = example | record.get("when", {})
+                outputs = predict(name, inputs)
+                output = record["output"]
+                ranges = [r for r in records if r["output"] == output and
+                          all(inputs.get(k) == v for k, v in r.get("when", {}).items())]
                 widest = []
-                for known in (k for k in ranges if k["output"] == output):
+                for known in ranges:
                     if known["times"] is None:
                         widest.append(lambda end, f=outputs[output], q=known["within"]: isclose(100 * abs(f - end), q * abs(end)))
                     else:
@@ -940,7 +969,7 @@ class RangeTests(TestCase):
                         top = 1 if known["times"] == [.01] else float("inf")
                         widest.append(lambda end, f=outputs[output], r=reach, t=top: end in (0, t) or isclose(abs(f - end), r))
                 span = phenomena.give_or_take(name, inputs, output, outputs[output])
-                with self.subTest(name=name, output=output):
+                with self.subTest(name=name, output=output, when=record.get("when")):
                     self.assertLessEqual(span["low"], outputs[output])
                     self.assertGreaterEqual(span["high"], outputs[output])
                     self.assertTrue(any(holds(span["low"]) and holds(span["high"]) for holds in widest), span)
