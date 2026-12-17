@@ -16,12 +16,28 @@ from .workbench import Conflict
 from .world import continuation, research_state
 
 
+def _progress(database, thread):
+    """Observe a running CLI from another process without reopening the inquiry."""
+    if not database.is_file():
+        return None
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("""SELECT body FROM events WHERE json_extract(body, '$.thread')=?
+                            ORDER BY seq DESC LIMIT 1""", (thread,)).fetchone()
+    if not row:
+        return None
+    event = json.loads(row[0])
+    return dict(status=event.get("stage", event["status"]), observed_at=event["at"],
+                **{k: event[k] for k in ("attempt", "turn", "provider", "model", "effort", "elapsed",
+                                         "idle", "worker", "reason") if k in event})
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="milfoil chat", description=__doc__)
     parser.add_argument("--thread", default=os.environ.get("CODEX_THREAD_ID"),
                         help="Stable local chat ID, defaults to CODEX_THREAD_ID")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--state", action="store_true", help="Inspect this thread's active world")
+    actions.add_argument("--progress", action="store_true", help="Read this thread's latest worker observation")
     actions.add_argument("--contribution", action="store_true", help="Export a Resolvent 1.5 candidate")
     actions.add_argument("--retry", action="store_true", help="Resume an interrupted turn")
     actions.add_argument("--find", metavar="WORDS", help="Find earlier claims by keyword, or list with an empty query")
@@ -38,6 +54,9 @@ def main(argv=None):
     thread = digest(args.thread)[7:31]
     database = chat_database()
     try:
+        if args.progress:
+            print(json.dumps(_progress(database, thread)))
+            return
         database.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         if read:
             page = read_saved(database, thread, read, getattr(args, read), offset=args.offset,

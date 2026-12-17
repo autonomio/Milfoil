@@ -24,19 +24,51 @@ ACTIONS = ["Raise inflow", "Lower outflow", "Extend the run", "Change initial vo
 
 
 DISCUSSION = dict(kind="discussion", reason="Review the existing setup.")
-# A scripted stand-in for `codex exec --json`. Each call follows the next step of plan.json.
-CODEX = r'''
+# Shared by the local and hosted CLI fixtures.
+RPC = r'''
+def emit(**data):
+    print(json.dumps(data), flush=True)
+
+def start():
+    assert args[:3] == ["app-server", "--listen", "stdio://"]
+    assert json.loads(input())["method"] == "initialize"
+    emit(id=1, result={})
+    assert json.loads(input())["method"] == "initialized"
+    thread = json.loads(input())
+    assert thread["method"] == "thread/start"
+    prefs = thread["params"]
+    assert prefs["ephemeral"] and prefs["approvalPolicy"] == "never" and prefs["sandbox"] == "read-only"
+    effort = next(json.loads(v.partition("=")[2]) for v in args if v.startswith("model_reasoning_effort="))
+    emit(id=thread["id"], result=dict(thread=dict(id="thread"), model=prefs["model"], reasoningEffort=effort,
+                                      sandbox=dict(type="readOnly"), approvalPolicy="never"))
+    turn = json.loads(input())
+    assert turn["method"] == "turn/start"
+    data = turn["params"]
+    assert data["threadId"] == "thread" and data["model"] == prefs["model"] and data["effort"] == effort
+    emit(id=turn["id"], result=dict(turn=dict(id="turn", status="inProgress")))
+    return data["model"], data["input"][0]["text"], data["outputSchema"]
+
+def event(method, **params):
+    emit(method=method, params=dict(threadId="thread", turnId="turn", **params))
+
+def finish(reply):
+    event("item/completed", item=dict(type="agentMessage", phase="final_answer", text=json.dumps(reply)))
+    event("thread/status/changed", status=dict(type="idle"))
+    event("turn/completed", turn=dict(id="turn", status="completed"))
+    sys.stdin.read()
+'''
+
+CODEX = RPC + r'''
 import fcntl, json, os, signal, sys, time
 from pathlib import Path
 
-args, prompt = sys.argv[1:], sys.stdin.read()
+args = sys.argv[1:]
 home = Path(sys.argv[0]).parent
-option = lambda name: args[args.index(name) + 1]
+assert not (Path(os.environ["CODEX_HOME"]) / "config.toml").exists()
+model, prompt, schema = start()
 with open(home / "calls.jsonl", "a") as log:
-    schema = json.loads(Path(option("--output-schema")).read_text())
-    print(json.dumps(dict(args=args, prompt=prompt, schema=schema)), file=log)
+    print(json.dumps(dict(args=args, model=model, prompt=prompt, schema=schema)), file=log)
 step = json.loads((home / "plan.json").read_text())[len((home / "calls.jsonl").read_text().splitlines()) - 1]
-emit = lambda kind, **event: print(json.dumps(dict(type=kind, **event)), flush=True)
 if step.get("orphan"):
     # A child that ignores SIGTERM shares this lock until the whole session stops.
     lock = open(home / "orphan", "w")
@@ -45,17 +77,26 @@ if step.get("orphan"):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         time.sleep(30)
         os._exit(0)
-emit("thread.started", thread_id="test")
 for _ in range(step.get("events", 0)):
-    emit("item.updated", item=dict(type="reasoning"))
+    event("item/started", item=dict(type="reasoning"))
     time.sleep(step.get("pause", 0))
 time.sleep(step.get("silent", 0))
 if "exit" in step:
     print(step.get("stderr", "Codex failed"), file=sys.stderr)
     sys.exit(step["exit"])
-Path(option("--output-last-message")).write_text(json.dumps(step["reply"]))
-emit("item.completed", item=dict(type="agent_message"))
-emit("turn.completed", usage={})
+if step.get("error"):
+    event("thread/status/changed", status=dict(type="systemError"))
+    event("error", willRetry=step.get("retry", False), error=dict(message="HTTP 429 Secret"))
+for state in step.get("probes", []):
+    probe = json.loads(input())
+    assert probe["method"] == "thread/read" and probe["params"] == dict(threadId="thread", includeTurns=False)
+    if state:
+        emit(id=probe["id"], result=dict(thread=dict(id="thread", status=dict(type=state))))
+if step.get("close"):
+    sys.stdout.close()
+    os.close(1)
+    time.sleep(30)
+finish(step["reply"])
 '''
 
 
@@ -290,8 +331,9 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(turn["answer"]["elements"][0]["display"], "volume")
         self.assertEqual(turn["answer"]["choices"], ACTIONS)
         calls = codex_calls(home)
-        for args in (call["args"] for call in calls):
-            self.assertEqual(args[args.index("--model") + 1], "gpt-6.3-astra")
+        for call in calls:
+            args = call["args"]
+            self.assertEqual(call["model"], "gpt-6.3-astra")
             self.assertIn('model_reasoning_effort="ultra"', args)
             self.assertNotIn("multi_agent", args)
         prompts = [call["prompt"] for call in calls]
@@ -331,7 +373,8 @@ class InquiryTests(unittest.TestCase):
         while (live := request(API + "/inquiry/progress"))["progress"]["status"] != "reasoning":
             self.assertLess(monotonic(), deadline)
             sleep(.01)
-        self.assertEqual(live["progress"].keys(), {"status", "elapsed", "idle", "attempt", "cancelling", "steps"})
+        self.assertEqual(live["progress"].keys(), {"status", "elapsed", "idle", "attempt", "cancelling", "steps", "worker"})
+        self.assertEqual(live["progress"]["worker"]["state"], "active")
         # The notebook times each step of this attempt from these, so they carry no content.
         steps = live["progress"]["steps"]
         self.assertEqual([s["status"] for s in steps], ["turn", "starting", "working", "reasoning"])
@@ -405,29 +448,74 @@ class InquiryTests(unittest.TestCase):
                             for s in saved["steps"]))
         self.assertNotIn("Test the limit", json.dumps(desk.events.read()))
 
-    def test_local_codex_stops_after_inactivity_not_elapsed_time(self):
-        home = fake_codex(self, dict(events=6, pause=.3, reply=automatic()), dict(events=1, silent=30, orphan=True))
+    def test_silent_active_turn_and_missed_probe_keep_running_until_confirmed_stall(self):
+        home = fake_codex(self, dict(probes=["active", "idle", None, "idle", "active", "active", "active"],
+                                     reply=automatic()), dict(probes=["idle", "idle"], orphan=True))
         desk = Inquiry(responder=codex_turn, monitored=True)
         self.addCleanup(desk.db.close)
-        with patch("milfoil.inquiry._IDLE_SECONDS", 1):
-            start = monotonic()
+        # Move the observation clock through a twenty-minute model silence.
+        with patch("milfoil.turn_stream._HEARTBEAT", .1), patch("milfoil.activity.monotonic", lambda: monotonic()*1200):
             send(desk, "turn", text="Keep reasoning")
-            self.assertEqual(wait_for_answer(desk)["phase"], "ready")
-            self.assertGreater(monotonic() - start, 1.5)
+            book = wait_for_answer(desk)
+            self.assertEqual(book["phase"], "ready", book["error"])
+            beats = [e for e in desk.events.read() if e["status"] == "heartbeat"]
+            self.assertIn("unconfirmed", {e["worker"]["state"] for e in beats})
+            self.assertGreaterEqual(beats[-1]["idle"], 1200)
+            self.assertEqual(beats[-1]["worker"]["state"], "active")
             send(desk, "turn", choice=0)
             stopped = wait_for_answer(desk)
         self.assertEqual(stopped["phase"], "interrupted")
-        self.assertEqual(stopped["error"], "No provider activity for five minutes. Retry to continue.")
         assert_session_stopped(self, home)
         failure, = [e for e in desk.events.read() if e["status"] == "provider_error"]
-        self.assertEqual((failure["reason"], failure["idle_seconds"]), ("idle", 1))
-        self.assertEqual(desk.events.read()[-1]["status"], "interrupted")
+        self.assertEqual(failure["reason"], "stalled")
         self.assertIsNone(desk.progress()["progress"])
 
-    def test_local_codex_failures_say_what_to_do(self):
-        home = fake_codex(self, dict(exit=0))
-        with self.assertRaisesRegex(ValueError, "final message"):
+    def test_codex_recovers_from_retryable_errors_and_stops_on_exit_or_broken_connection(self):
+        home = fake_codex(self, dict(error=True, retry=True, probes=["systemError", "active"], reply=automatic()),
+                          dict(error=True), dict(exit=0, orphan=True), dict(close=True))
+        with patch("milfoil.turn_stream._HEARTBEAT", .1):
+            self.assertTrue(codex_turn({}).answer)
+        with self.assertRaisesRegex(RuntimeError, "usage limit"):
             codex_turn({})
+        start = monotonic()
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "connection"):
+                codex_turn({})
+        assert_session_stopped(self, home)
+        self.assertLess(monotonic()-start, 5)
+
+    def test_desktop_progress_observes_only_its_own_turn_without_retrying(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from milfoil import chat
+
+        database = Path(self.enterContext(TemporaryDirectory())) / "chats.sqlite"
+        def watch(name):
+            with patch.object(chat, "chat_database", return_value=database), redirect_stdout(StringIO()) as out:
+                chat.main(["--thread", name, "--progress"])
+            return json.loads(out.getvalue())
+
+        self.assertIsNone(watch("first"))
+        self.assertFalse(database.exists())
+        desk = Inquiry(database, responder=codex_turn, thread_id=digest("first")[7:31])
+        self.addCleanup(desk.db.close)
+        home = fake_codex(self, dict(probes=["active"] * 4, reply=automatic()))
+        with patch("milfoil.turn_stream._HEARTBEAT", .1):
+            thread = Thread(target=send, args=(desk, "turn"), kwargs=dict(text="Do not log this"))
+            thread.start()
+            deadline = monotonic() + 5
+            while not (progress := watch("first")) or progress.get("worker", {}).get("state") != "active":
+                self.assertLess(monotonic(), deadline)
+                sleep(.02)
+            self.assertEqual((progress["status"], progress["worker"]["state"]), ("working", "active"))
+            self.assertIsNone(watch("second"))
+            self.assertNotIn("Do not log this", json.dumps(progress))
+            thread.join(5)
+        self.assertEqual(watch("first")["status"], "ready")
+        self.assertEqual(len(codex_calls(home)), 1)
+
+    def test_local_codex_failures_say_what_to_do(self):
+        home = fake_codex(self)
         with (patch.dict(os.environ, MILFOIL_CODEX=str(home / "missing")),
               self.assertRaisesRegex(RuntimeError, "Codex CLI is unavailable")):
             codex_turn({})

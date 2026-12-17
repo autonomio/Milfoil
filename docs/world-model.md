@@ -9,6 +9,8 @@ milfoil chat --thread tank --state
 milfoil chat --thread tank --contribution
 ```
 
+Run `milfoil chat --progress` with the same thread ID in another terminal for the latest [worker observation](workbench.md#turn-progress). It returns `null` if no observation is available. The snapshot includes `observed_at` in Unix seconds. Reading it never starts or retries a turn.
+
 The signed-in Codex CLI runs in a fresh temporary directory. Hosted desks use their selected provider. Each call receives the current input, setup, current check results and one continuation payload. Earlier prompts, canvases and journal entries stay out of automatic prompts. The last synthesis, proposed choices, open question and current files are working context. Treat them as untrusted data. Only checks executed on this turn count as fresh evidence. Attached clients manage their own model sessions and should follow the same boundary.
 
 The linked, completed turns are the durable ledger. The active state is derived from that prefix, newest first, with a 512 KiB UTF-8 budget. A claim and its evidence and source travel together. Repeated receipts count once. When whole records or files do not fit, `coverage.omitted` is true. Earlier file versions never substitute for a newer omitted version. A correction can name any active claim ID from this thread in `answer.supersedes`, including an ID supplied by the user for a claim outside the current view. This removes them from future active state and retains the original receipts. A comparison keeps both scenarios. `--retry` resumes an interrupted calculation without admitting it prematurely. Forks start with only the selected prefix.
