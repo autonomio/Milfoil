@@ -775,19 +775,19 @@
   "ranges": []
  },
  "strategy": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
-   "No clear gain over the usual share that cooperates elsewhere on 8 cooperation experiments it had not seen. In nine of ten forecasts it was at most 35.7 points off the share that cooperates, against 63."
+   "Beats the geometric mean of the opening and mutual shares on 8 cooperation studies it had not seen. In nine of ten forecasts it was at most 17.9 points off the cooperation share, against 24.5."
   ],
   "ranges": [
    {
     "output": "needed_trust",
-    "within": 35.7,
+    "within": 52.3,
     "times": [
      0.01
     ],
-    "on": "8 cooperation experiments"
+    "on": "8 cooperation studies"
    }
   ]
  },

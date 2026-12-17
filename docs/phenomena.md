@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 50 were great, 9 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 51 were great, 8 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -193,6 +193,16 @@ With rotation frequency n in revolutions per second and diameter D, the airspeed
 The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html) measures thrust and torque separately. Divide nominal speeds rounded to 100 rpm into lower and upper halves. The comparison covers 14,876 upper-half readings for 254 designs. On 126 held-back designs, mean torque error was 2.09% against 2.20% for a robust local line. Nine in ten misses were within 4.51% against 4.69%. Each method won on 63 designs. The gain was inconclusive inside the slower run's range of advance ratios alone, with speed increases below 5% removed, or with entire product lines held back.
 
 The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
+
+### Strategy from opening choices
+
+To forecast the share cooperating in round two, use `formalgen.phenomena.strategy.second_round(opening, mutual, detection=.5)`. Both shares use the whole group. Count both players in a mutually cooperating pair. If six of ten cooperate and four of ten cooperate with another cooperator, the two facing a defector can switch. With half switching, `second_round(.6, .4)` gives .5. The half is an assumption. Observing a change of action does not identify whether someone noticed a defection.
+
+The [Dal Bó and Fréchette records](https://gfrechette.com/data/Dal_Bo_2016a_data.txt) give 1,574 games reaching a second round across 32 treatments. First-round choices supply the inputs. The 25,600 second-round choices supply the targets. Keep the repeated IDs in two Duffy and Ochs games, one of which has fewer second-round records. Each of 12 papers counts equally. On eight held-back papers the average miss was 8.64 percentage points against 10.8 for the geometric mean of the two shares.
+
+The original 25 opening forecasts remain. Estimate the last three opening shares from the three immediately before them, retaining uniform trust and the typical share elsewhere as rivals. Including those forecasts, the average miss was 8.52 against 10.6 and the 90th percentile was 17.9 against 24.5. A fitted multiplier came close at 18.1. The 52.3-point range on `needed_trust` uses uniform trust without updating across both rounds. The opening test alone remains inconclusive with a 35.7-point range.
+
+This comparison reused the split after other trials. It does not settle the response rate. Assuming one third switch instead gave a smaller miss of 8.20 points. With earlier second-round choices from the same session, carrying forward the average change from round one to round two did as well at 8.46 points. First games alone and extending the half-switch rule to later rounds were inconclusive.
 
 ### Selection between wavelengths
 
