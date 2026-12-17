@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 58 were great, 3 level, 1 behind and 2 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 59 were great, 4 level and 1 behind. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -265,6 +265,28 @@ Interpolate the log ratios to 490 nm along pressure. Add the departure from that
 The [International Argo Program and contributing national programs](https://argo.ucsd.edu/data/acknowledging-argo/) provide the [profiles](https://doi.org/10.17882/42182) through the Global Ocean Observing System. The comparison covers 2,513 reconstructions in 479 profiles through 2025. All intervals on one float count together. With 143 floats held back, the mean miss fell from 0.497 percentage points with a linear correction to 0.472. The 90th percentile fell from 1.19 to 1.03 points. Excluding unverified readings retained the gain. Keeping only the shortest available interval per reading or testing 2026 separately was inconclusive. A quadratic correction after applying the constant-advantage model also tied at 1.03 points.
 
 Including the original 24 countries unchanged, the 90th percentile was 1.28 points against 1.47 with the linear correction and 1.43 for the tightest rival. The 4.47-point range on `frequency_A` combines both applications without the spectral correction. The country forecasts alone remain inconclusive with a 37.5-point range. The optical gain requires readings on both sides of the gap.
+
+### How quickly does a spatial pattern fade?
+
+A fine stripe and a broad stripe can disappear at different rates. If both fields spread at the same rate D, every growth rate shifts by −Dk² for wave number k. Measuring two rates on the same branch fixes the slope and the uniform part. For example, decay rates of 3 and 11 at wave numbers 1 and 3 predict 6 at wave number 2.
+
+Use `formalgen.phenomena.pattern.decay_rate(low_wave, low_rate, high_wave, high_rate, wave_number)` between the two measured wave numbers. Give positive rates for decay and use consistent units. This also applies to a single diffusing field with uniform loss. The two measurements cannot identify the coupling or tell whether the fields really spread equally.
+
+The [table](../formalgen/phenomena/data/mode_rates.json) contains 553 readings on 51 series in 20 papers, including [spin gratings](https://arxiv.org/abs/1110.6874), [scattering by particles](https://arxiv.org/abs/1109.3293) and [atomic diffusion](https://arxiv.org/abs/1308.2528). The collector records marker centres read by hand, checks their positions against versioned plots and converts horizontal distances to squared wave numbers in panel units. Each series has its own scale. Select experimental points on linear axes. Omit the open markers the authors identify as obscured by back-reflection in [Figure 3](https://arxiv.org/abs/1507.00479).
+
+Average repeated measurements at each end and withhold the 450 interior readings. Each paper counts once. On 334 readings in 11 held-back papers the average miss was 2.54% of the plotted vertical span against 6.49% for a straight line in wave number. Nine in ten misses were within 6.39% against 12.9%. This exploratory comparison measures interpolation. It gives no range for the fastest growing wave or for the spacing of spontaneous patterns. Of eleven candidate systems with measured spacing, only four met the assumptions after excluding flow, travelling waves, nonlocal effects and tuning to the answer.
+
+### When is the harder task worth taking?
+
+In [Geaney, Treadway and Smillie’s experiment](https://doi.org/10.1371/journal.pone.0131357) the easy task pays one dollar on a winning draw. The harder task pays more on the same draw. With a 12% chance and a $3.04 prize, choosing the harder task adds a chance at $2.04, worth about 24 cents before effort. Treat both tasks as completable and the extra work as buying that chance. The worker’s cost threshold is the expected extra pay.
+
+Use `formalgen.phenomena.delegation.next_effort(history)` only for the [43 offers in their original order](../formalgen/phenomena/data/hard_task.json). Start with an empty list. Append 0 for each easy choice and 1 for each hard choice. The result is a probability for the next choice. The task measures willingness to work, with no observation of an employer’s return.
+
+All 94 participants saw the same sequence. Each of 41 development participants contributes a logistic response to payout probability, extra prize, expected extra pay and trial number. A penalty of half the sum of squared coefficients shrinks the fits toward the average at each offer. After each decision, give more weight to profiles that predicted it. The comparison omits the entire participant when fitting and scores each person once by root mean square probability error.
+
+Across 53 held-back participants the average was 0.377 against 0.378 when the fit used probability, prize and trial number without their expected payoff term. The difference was inconclusive. The calibration is exploratory. Responses to the fixed sequence can reflect features specific to individual offers. A threshold based on expected extra pay alone was less accurate. The original comparison of 69 contracts in 14 papers remains separate, with only two papers held back.
+
+An additional check used the [two online piece-rate experiments](https://doi.org/10.17632/8svjvmskyh.1). Pay was certain and the worker’s choice also generated a donation. Among 114 workers, use both projects and the original one-based row number prefixed by `EER-D-13-00550_data_agents.dta:` to keep each worker together. The cost of effort e was e²/2. For the next rate, carry forward a fraction of the previous choice minus its cash optimum. Fit the fraction by least squares through zero on other development workers. Optimize over the 15 permitted levels. On 60 held-back workers the miss averaged 1.67 levels against 1.70 for a line in previous effort and new rate. That comparison was also inconclusive. The package does not redistribute the individual records.
 
 ### Who sends a costly message?
 

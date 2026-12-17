@@ -288,10 +288,10 @@
   "ranges": []
  },
  "pattern": {
-  "grade": "untested",
+  "grade": "great",
   "lines": [
    "Proved, where its assumptions hold.",
-   "Not yet compared with measurements. Only 4 of 11 systems with a published model and a measured spacing meet its assumptions, too few to judge."
+   "Beats a line in wave number on 11 relaxation papers it had not seen. In nine of ten readings it was at most 6.39 % of the plotted scale, against 12.9."
   ],
   "ranges": []
  },
@@ -944,10 +944,11 @@
   ]
  },
  "delegation": {
-  "grade": "untested",
+  "grade": "level",
   "lines": [
    "Model.",
-   "Only 2 of 14 papers are held back, too few to rule out luck."
+   "Only 2 of 14 papers are held back, too few to rule out luck.",
+   "No clear gain over ignoring expected extra pay on 53 participants it had not seen. In nine of ten participants it was at most 0.477 root mean square error in choice probability, against 0.477."
   ],
   "ranges": []
  },

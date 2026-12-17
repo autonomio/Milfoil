@@ -3,7 +3,7 @@
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -111,6 +111,88 @@ def _level(costs, chances, bonus):
     return best / (len(costs) - 1)
 
 
+def _offers(rows):
+    """The easy task pays $1 with the same chance. Effort wins a chance at the difference."""
+    import numpy as np
+
+    chances, prizes = rows[0]["probability"], rows[0]["reward"]
+    extra = [predict(p, 0, 0, reward - 1, 0)["surplus"] for p, reward in zip(chances, prizes, strict=True)]
+    return np.column_stack([chances, np.subtract(prizes, 1), extra, np.arange(len(extra))])
+
+
+def _profiles(features, choices):
+    """Fit one logistic response per development participant, shrinking the coefficients toward zero."""
+    import numpy as np
+
+    rate = (choices.sum(axis=0) + .5) / (len(choices) + 1)
+    baseline = np.log(rate / (1 - rate))
+    x = np.column_stack([np.ones(len(rate)), (features - features.mean(0)) / features.std(0)])
+    coefficients = np.zeros((len(choices), x.shape[1]))
+    for _ in range(10):
+        p = 1 / (1 + np.exp(-baseline - coefficients @ x.T))
+        information = np.eye(x.shape[1]) + np.einsum("ij,jk,jl->ikl", p * (1 - p), x, x)
+        gradient = (choices - p) @ x - coefficients
+        coefficients += np.linalg.solve(information, gradient[:, :, None])[:, :, 0]
+    # Keep the average chance of accepting each offer at its observed, smoothed rate.
+    shift = coefficients @ x.T
+    for _ in range(10):
+        p = 1 / (1 + np.exp(-baseline - shift))
+        baseline += (rate - p.mean(0)) / (p * (1 - p)).mean(0)
+    return 1 / (1 + np.exp(-baseline - shift))
+
+
+def _next(profiles, history):
+    """Every profile starts equally likely. Score a choice before using it to update the weights."""
+    import numpy as np
+
+    weights = np.ones(len(profiles)) / len(profiles)
+    for accepted, rates in zip(history, profiles.T):
+        yield float(weights @ rates)
+        weights *= rates if accepted else 1 - rates
+        weights /= weights.sum()
+    if len(history) < profiles.shape[1]:
+        yield float(weights @ profiles[:, len(history)])
+
+
+def next_effort(history):
+    """Chance of choosing the harder task next, in the published 43-offer sequence."""
+    import numpy as np
+
+    rows = table("hard_task")["rows"]
+    if len(history) >= len(rows[0]["hard"]) or any(choice not in (0, 1) for choice in history):
+        raise ValueError("Give 0 for easy and 1 for hard on each earlier offer, at most 42 choices.")
+    train = np.array([r["hard"] for r in rows if not held_back(r["participant"])])
+    return list(_next(_profiles(_offers(rows), train), history))[-1]
+
+
+def _hard_task():
+    """Each worker faces the same offers. Compare the full set of probability forecasts once per worker."""
+    import numpy as np
+
+    data, errors, fits = table("hard_task"), {}, {}
+    rows = data["rows"]
+    features = _offers(rows)
+    columns = [(0, 1, 2, 3), (0, 1, 2), (0, 1, 3), (0, 1), (2,), (0,), (1,), ()]
+    for row in rows:
+        who, choices = row["participant"], np.array(row["hard"])
+        omit = None if held_back(who) else who
+        if omit not in fits:
+            train = np.array([r["hard"] for r in rows if not held_back(r["participant"]) and r["participant"] != omit])
+            fits[omit] = [_profiles(features[:, use], train) for use in columns]
+        forecasts = [list(_next(model, choices)) for model in fits[omit]]
+        forecasts.extend([fits[omit][0].mean(0), np.r_[.5, choices[:-1]],
+                          (1 + np.r_[0, choices[:-1].cumsum()]) / (2 + np.arange(len(choices)))])
+        errors[who] = [np.sqrt(np.mean((np.array(forecasts) - choices) ** 2, axis=1))]
+    return versus(errors, rivals=["ignoring trial order", "ignoring expected extra pay",
+                                  "separate effects of chance and prize", "extra pay alone",
+                                  "chance alone", "prize alone", "a personal offset", "the usual rate at that offer",
+                                  "the last choice", "the earlier share of hard choices"],
+                  unit="participants", error="root mean square error in choice probability", source=data["source"],
+                  locator=data["locator"], scope="One choice ahead, using earlier choices to update how the participant "
+                  "responds to chance, prize, the expected extra pay and trial order. The easy task pays a dollar on the "
+                  "same draw. This tests taking on work, not the owner's return or whether the task was completed.")
+
+
 def evidence():
     """Experiments that pay a worker by a chance outcome. How much effort do they get?"""
     data, papers = table("contracts"), {}
@@ -121,7 +203,8 @@ def evidence():
               for paper, cases in papers.items()}
     return [versus(errors, rivals=["the usual effort elsewhere, whatever the pay"], unit="papers", error="points of the effort scale off",
                    source=data["source"], locator=data["locator"],
-                   scope="Effort found, as the share that tried or the mean level, against the level that pays the worker most.")]
+                   scope="Effort found, as the share that tried or the mean level, against the level that pays the worker most."),
+            _hard_task()]
 
 
 def checks():
