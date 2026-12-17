@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from milfoil.activity import Activity, Cancelled, EventLog
 from milfoil.providers import Providers, _challenge
+from test_inquiry import RPC
 
 DEVICE = "https://auth.openai.com/codex/device"
 CLAUDE_URL = ("https://claude.com/cai/oauth/authorize?code=true&client_id=dummy&response_type=code"
@@ -20,7 +21,7 @@ CLAUDE_URL = ("https://claude.com/cai/oauth/authorize?code=true&client_id=dummy&
               "&scope=user%3Aprofile&code_challenge=test&code_challenge_method=S256&state=fake")
 OPENAI = "sk-" + "x" * 24
 ANTHROPIC = "sk-ant-" + "y" * 24
-CLI = r'''
+CLI = RPC + r'''
 import json, os, sys, time
 from pathlib import Path
 
@@ -73,10 +74,11 @@ else:
             request_id="settings",response=dict(applied=applied)))),flush=True)
         prompt = json.loads(input())["message"]["content"]
     else:
-        prompt = sys.stdin.read()
+        model, prompt, schema = start()
     assert "synthetic input" in prompt and "answer.visual" in prompt
-    model = option("--model")
-    assert args.count("--model") == 1
+    if name == "claude":
+        model = option("--model")
+        assert args.count("--model") == 1
     ctx = json.loads(prompt.splitlines()[-1])
     expected = ctx.get("expected_model")
     assert not expected or model == expected
@@ -93,11 +95,23 @@ else:
     if ctx.get("mode") == "quota":
         print(json.dumps(dict(type="result", is_error=True, api_error_status=429, result="Secret")))
         sys.exit(1)
+    if ctx.get("mode") == "quiet":
+        for i in range(3):
+            probe = json.loads(input())
+            if name == "codex":
+                assert probe["method"] == "thread/read"
+                emit(id=probe["id"], result=dict(thread=dict(id="thread", status=dict(type="active"))))
+            else:
+                assert probe["request"]["subtype"] == "get_settings"
+                emit(type="control_response", response=dict(request_id=probe["request_id"],
+                                                            response=dict(applied=applied)))
     if ctx.get("mode") == "active":
         for i in range(7):
-            event = dict(type="item.updated",item=dict(type="reasoning")) if name == "codex" else dict(
-                type="stream_event",event=dict(type="content_block_delta",delta=dict(thinking="Secret")))
-            print(json.dumps(event), flush=True)
+            if name == "codex":
+                event("item/reasoning/textDelta", delta="Secret")
+            else:
+                print(json.dumps(dict(type="stream_event",event=dict(
+                    type="content_block_delta",delta=dict(thinking="Secret")))), flush=True)
             time.sleep(.08)
     if "fail" in prompt.splitlines()[-1]:
         print("Secret", file=sys.stderr)
@@ -115,15 +129,12 @@ else:
     if "malformed" in prompt.splitlines()[-1]:
         reply = dict(answer="Secret")
     if name == "codex":
-        assert args[-1] == "-" and "--ephemeral" in args and "--ignore-user-config" in args
-        assert option("--ask-for-approval") == "never" and option("--sandbox") == "read-only"
         assert "mcp_servers={}" in args and 'web_search="live"' in args
         disabled = [args[i+1] for i, a in enumerate(args) if a == "--disable"]
         assert ("multi_agent" in disabled) == (effort != "ultra")
         assert {"apps", "plugins", "hooks", "memories", "shell_tool", "unified_exec"} <= set(disabled)
         assert "ANTHROPIC_API_KEY" not in os.environ
-        schema = json.loads(Path(option("--output-schema")).read_text())
-        Path(option("--output-last-message")).write_text(json.dumps(reply))
+        finish(reply)
     else:
         assert option("--tools") == option("--allowedTools") == "WebSearch"
         assert option("--permission-mode") == "dontAsk"
@@ -268,23 +279,41 @@ class ProviderTests(unittest.TestCase):
         self.p.key("claude", ANTHROPIC)
         with self.assertRaises(ValueError):
             self.p.turn("claude", "--injected", {})
-        for mode, error in (("fail", RuntimeError), ("malformed", ValueError), ("timeout", RuntimeError)):
-            timeout = .2 if mode == "timeout" else 10
-            with patch("milfoil.providers._TURN_SECONDS", timeout), self.assertRaises(error) as failure:
+        for mode, error in (("fail", RuntimeError), ("malformed", ValueError)):
+            with self.assertRaises(error) as failure:
                 self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input", mode=mode))
             self.assertNotIn("Secret", str(failure.exception))
         self.assertTrue(self.p.turn("claude", "claude-opus-5-5", dict(input="synthetic input")).answer)
 
-    def test_idle_deadline_moves_with_activity_and_effort_is_explicit(self):
+    def test_heartbeat_does_not_limit_active_turns_and_effort_is_explicit(self):
         self.p.key("codex", OPENAI)
         self.p.key("claude", ANTHROPIC)
         for provider, model in (("codex", "gpt-6.3-astra"), ("claude", "claude-opus-5-5")):
             ctx = dict(input="synthetic input", effort="medium", mode="active")
-            with patch("milfoil.providers._TURN_SECONDS", .4):
+            with patch("milfoil.turn_stream._HEARTBEAT", .1):
                 self.assertTrue(self.p.turn(provider, model, ctx, effort="medium").answer)
         (self.p.home / "claude" / "cap").touch()
         with self.assertRaisesRegex(RuntimeError, "could not honor"):
             self.p.turn("claude", "claude-opus-5-5", ctx, effort="medium")
+
+    def test_quiet_provider_controls_do_not_invent_activity(self):
+        self.p.key("codex", OPENAI)
+        self.p.key("claude", ANTHROPIC)
+        for provider, model, expected in (("codex", "gpt-6.3-astra", "active"),
+                                          ("claude", "claude-opus-5-5", "responding")):
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            log = EventLog(db, RLock())
+            activity = Activity(log, dict(id="test", turns=[{}]), {}, "turn")
+            with patch("milfoil.turn_stream._HEARTBEAT", .1):
+                reply = self.p.turn(provider, model, dict(input="synthetic input", mode="quiet"), activity=activity)
+            self.assertTrue(reply.answer)
+            beats = [e["worker"] for e in log.read() if e["status"] == "heartbeat" and e["worker"]["state"] == expected]
+            self.assertGreaterEqual(len(beats), 2)
+            self.assertGreater(beats[-1]["heartbeat_at"], beats[0]["heartbeat_at"])
+            self.assertEqual(beats[-1]["last_activity_at"], beats[0]["last_activity_at"])
+            self.assertNotIn("worker", activity.snapshot())
+            self.assertNotIn("synthetic input", json.dumps(log.read()))
 
     def test_provider_errors_are_classified_and_cancel_stops_a_silent_process(self):
         self.p.key("claude", ANTHROPIC)

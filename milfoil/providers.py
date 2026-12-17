@@ -13,14 +13,13 @@ from threading import RLock, Thread
 from time import monotonic
 from urllib.parse import parse_qsl, urlsplit
 
-from formalgen.codex_client import read_reply
+from formalgen.codex_client import stop_codex
 from .inquiry import INSTRUCTIONS, Recall, Reply, _Completion, parse_reply
 from .manifest import canonical
 from .research_models import MODELS, model_args
 from .turn_stream import TurnStream
 
 _LOGIN_SECONDS = 600
-_TURN_SECONDS = 300
 _OUTPUT_LIMIT = 8 * 1024 * 1024
 _LOGIN = {"codex": ["login", "--device-auth"], "claude": ["auth", "login", "--claudeai"]}
 _DEVICE = "https://auth.openai.com/codex/device"
@@ -330,15 +329,9 @@ class Providers:
 
     def _answer(self, provider, options, context, root, stream):
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
-        schema = canonical(_Completion.model_json_schema())
+        schema = _Completion.model_json_schema()
         if provider == "codex":
-            spec, output = root / "reply.json", root / "answer.json"
-            spec.write_text(schema)
-            args = ["--ask-for-approval", "never", "exec", "--ephemeral", "--ignore-user-config",
-                    "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}",
-                    "-c", 'web_search="live"', "--json", "--output-schema", str(spec),
-                    "--output-last-message", str(output)]
-            args.extend([*options, "-"])
+            args = options
             key = False
         else:
             key = self._key.is_file()
@@ -347,7 +340,7 @@ class Providers:
                     "--strict-mcp-config",
                     "--permission-mode", "dontAsk", "--setting-sources", "",
                     "--settings", canonical(dict(switchModelsOnFlag=False, availableModels=[stream.model])),
-                    "--json-schema", schema, "--verbose", "--include-partial-messages",
+                    "--json-schema", canonical(schema), "--verbose", "--include-partial-messages",
                     "--input-format", "stream-json", "--output-format", "stream-json", *options]
         try:
             process = self._launch(provider, args, subprocess.PIPE, cwd=root, key=key, stderr=subprocess.PIPE)
@@ -356,14 +349,14 @@ class Providers:
             raise
         with process:
             try:
-                result = stream.read(process, prompt, _TURN_SECONDS, _OUTPUT_LIMIT, claude=provider == "claude")
+                result = stream.read(process, prompt, schema=schema if provider == "codex" else None)
             except (TypeError, KeyError, AttributeError, RecursionError):
                 stream.fail("protocol")
             finally:
-                _stop(process)
+                stop_codex(process)
         try:
             if provider == "codex":
-                raw = read_reply(output)
+                raw = result
             else:
                 raw = result.get("structured_output") or json.loads(result["result"])
             return parse_reply(raw, context)

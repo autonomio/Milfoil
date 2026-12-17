@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from formalgen.codex_client import read_reply, stop_codex
+from formalgen.codex_client import stop_codex
 from formalgen.milfoil import BACKENDS
 from formalgen.phenomena import FAMILIES, model, standing
 from . import agent, execution
@@ -545,9 +545,6 @@ def parse_reply(raw, context):
     return reply
 
 
-# As on hosted desks: five minutes without provider activity, never a fixed duration.
-_IDLE_SECONDS = 300
-_OUTPUT_LIMIT = 8 * 1024 * 1024
 # The local desk has no Settings. Point to the Codex CLI instead.
 _LOCAL_ERRORS = _MESSAGES | dict(
     authentication="Sign in again with codex login and retry.",
@@ -559,32 +556,30 @@ def codex_turn(context, activity=None):
     """Request a structured completion using the local Codex sign-in. Report to activity, if any."""
     with TemporaryDirectory(prefix="milfoil-") as directory:
         root = Path(directory)
-        schema, output = root / "reply.json", root / "answer.json"
-        schema.write_text(canonical(_Completion.model_json_schema()))
-        cmd = [os.environ.get("MILFOIL_CODEX", "codex"), "--ask-for-approval", "never", "exec",
-               "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only",
-               "-c", "mcp_servers={}", "-c", 'web_search="live"', "--json",
-               "--output-schema", str(schema), "--output-last-message", str(output),
-               *model_args("codex", ASTRA), "-"]
+        # app-server has no exec --ignore-user-config flag. Expose only the
+        # signed-in CLI's credential and its lock, never user hooks or MCP servers.
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+        config = root / "config"
+        config.mkdir(mode=0o700)
+        for name in ("auth.json", "auth.json.lock"):
+            (config / name).symlink_to(home / name)
+        cmd = [os.environ.get("MILFOIL_CODEX", "codex"), *model_args("codex", ASTRA)]
         prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
         stream = TurnStream(ASTRA, MODELS["codex"][ASTRA]["effort"], activity, messages=_LOCAL_ERRORS)
         try:
-            process = subprocess.Popen(cmd, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            process = subprocess.Popen(cmd, cwd=root, env=dict(os.environ, CODEX_HOME=str(config)),
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
         except OSError:
             stream.report("launch_failed")
             raise RuntimeError("The Codex CLI is unavailable. Install it and sign in with codex login.") from None
         with process:
             try:
-                stream.read(process, prompt, _IDLE_SECONDS, _OUTPUT_LIMIT, claude=False)
+                raw = stream.read(process, prompt, schema=_Completion.model_json_schema())
             except (TypeError, KeyError, AttributeError, RecursionError):
                 stream.fail("protocol")
             finally:
                 stop_codex(process)
-        try:
-            raw = read_reply(output)
-        except OSError:
-            raise ValueError("Return the structured Milfoil reply as your final message.") from None
         return parse_reply(raw, context)
 
 
