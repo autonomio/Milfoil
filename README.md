@@ -1,22 +1,66 @@
-# Milfoil
+# Milfoil turns questions into experiments.
 
-A programmable laboratory for scientific discovery. Explore a question on a live canvas, run experiments and inspect the evidence behind each result.
+Ask in plain language, test competing explanations, and trace each finding back to its assumptions, calculations and evidence.
 
-[Key features](#key-features) · [Examples](#examples) · [Install](#install) · [Documentation](docs/README.md) · [Agents](docs/agents.md) · [Support](#how-to-get-support) · [Cite](#citations) · [License](#license) · [Download](https://github.com/autonomio/Milfoil/archive/refs/heads/main.zip)
+[Milfoil at Autonomio](https://autonom.io/milfoil/) · [Workbench](#workbench) · [Key features](#key-features) · [Examples](#examples) · [Install](#install) · [Documentation](docs/README.md) · [Agents](docs/agents.md) · [Support](#how-to-get-support) · [Cite](#citations) · [License](#license) · [Download](https://github.com/autonomio/Milfoil/archive/refs/heads/main.zip)
 
 [![CI](https://github.com/autonomio/Milfoil/actions/workflows/milfoil.yml/badge.svg?branch=main)](https://github.com/autonomio/Milfoil/actions/workflows/milfoil.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-A simulation can predict how much water a tank will hold. Can you guarantee it will stay within capacity if the inflow varies? Which measurement would most reduce the uncertainty?
+Milfoil gives agents a formal framework for investigating any phenomenon. If you can name it, Milfoil can study it. If you can’t, Milfoil can help uncover it and name it.
 
-Milfoil lets you ask these questions separately. Start with a model, define the range of inputs and test a claim. Each solver reports what it checked, which assumptions it used and where the result stops applying. If a bound fails, you can often inspect the exact inputs that break it.
+At its foundation is **information theory**, which gives agents a way to measure uncertainty, determine how much can be learned from an experiment and decide what to investigate next. The agents work within a structured system of scientific models, mathematical relationships and formal methods that makes their ideas independently testable.
 
-Use [Python or the command line](docs/reference.md) for individual calculations, a [JSON plan](docs/plans.md) for repeatable checks, or the [agent interface](docs/agents.md) from another program.
+Milfoil runs the calculations using scientific and mathematical tools, presents the results on an interactive canvas and keeps a record of the evidence so you can inspect, reproduce and build on each finding.
+
+## What makes a minority powerful enough to overturn a social convention?
+
+Suppose you’ve observed that a group tends to abandon an established convention once roughly a quarter of its members adopt an alternative. Is there something fundamental about that proportion, or does it matter who those people are?
+
+### Which four people count?
+
+Milfoil’s agent simulated 17 people seated in a circle. When two or three people sitting together adopted the new convention, nobody followed. When four did, everyone switched.
+
+The agent formalized two competing explanations using Milfoil’s [network cascade model](formalgen/phenomena/cascade.py).
+
+- **Collective influence.** A person switches when any four others have adopted.
+- **Local influence.** A person switches when four of their eight nearest neighbours have adopted.
+
+Both models reproduced all three final counts exactly. With equal initial probabilities, **one full bit of uncertainty** remained about which rule was at work.
+
+For each of 17 follow-up experiments, Milfoil asked how much it could learn from a single observation. *Did a majority switch?* Thirteen experiments offered zero information about the two rules, including every test that changed only the size of the minority.
+
+Two experiments tied for first, each offering **0.952 bits of expected information gain** after allowing for counting error. Both kept the same four adopters and changed where they sat.
+
+A second agent tested both arrangements against the original simulation. The table shows how many of the 17 people ultimately adopted the new convention.
+
+| Starting seats | Collective prediction | Local prediction | Simulation result |
+| --- | ---: | ---: | ---: |
+| 1, 4, 7, 10 | 17 | 4 | **17** |
+| 1, 5, 9, 13 | 17 | 4 | **4** |
+
+Either experiment alone would have made one explanation look convincing. Together, they showed that each rule missed one outcome.
+
+Keeping the requirement of four adopters fixed, the second agent tested seven possible neighbourhood sizes. Only **five neighbours on either side** reproduced both outcomes, precisely the rule used to generate the original observations. In this simulation, the apparent tipping point concealed a measurable property of the network itself.
+
+### Behind the scenes
+
+The conversational agent completed eight checks in seven minutes and four seconds. Milfoil evaluated the models 237 times across those checks. The second agent used 16 further evaluations to test the two arrangements and compare the seven neighbourhood sizes.
+
+**Formulation.** The agent specified who could influence whom, how adoption spread from one round to the next and what counted as overturning the convention. The new convention needed a majority of at least nine people.
+
+**Computation.** Milfoil [compiled the experiment](docs/experiments.md) and ran both rules across all 20 combinations of one to five initial adopters and seating intervals of one to four places. The agent passed the three original counts into the comparison by [referencing the saved results](docs/workbench.md#dependent-checks) directly.
+
+**Information theory.** For each remaining setting, Milfoil calculated the probability of recording a majority under each rule, assuming Gaussian counting error with a standard deviation of two people. It used Bayesian inference to update the odds for each possible outcome. The expected reduction in Shannon entropy gave each experiment its [score in bits](docs/investigation.md). The same two placements ranked first when the agent doubled the counting error or gave collective influence an 80% prior probability.
+
+**Discovery.** The second agent varied the reach of influence from two to eight seats in each direction. At a reach of five, the people in seats 5 and 6 could see all four initial adopters in the first arrangement. They switched in the first round and everyone had switched by the third. In the second arrangement, nobody else could see all four.
+
+**Verification.** Milfoil recorded the inputs, assumptions and results of each check. It [replayed all eight checks](docs/workbench.md#what-actually-ran), confirmed that the results matched and linked each finding to its computational evidence.
 
 ## Workbench
 
-Portal members can [open Milfoil](https://milfoil.autonom.io/) and connect their own GPT or Claude account under **Settings**. Every new answer includes a figure. [Explore an answer](docs/workbench.md#visual-answers) by changing a parameter, choosing a point or stepping through a process.
+Portal members can [open Milfoil](https://milfoil.autonom.io/) and connect their own GPT or Claude account under **Settings**. Every new answer includes a figure. [Explore an answer](docs/workbench.md) by changing a parameter, choosing a point or stepping through a process.
 
 After [installation](#install), run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask a question. Choose lenses and solvers under one rubric, or let the model selected in **Settings** propose a setup. The local workbench and `milfoil chat` share the same accounts and research preferences. Follow a suggestion, add your own observations or change direction. **Canvas** shows the current answer. **Thread** traces how you reached it. **Journal** collects technical remarks on the principles and assumptions behind each answer. Inquiries are saved locally. You can [download, verify, reopen and fork an inquiry](docs/workbench.md#save-reopen-and-branch). See [the shared API and what goes to Codex](docs/workbench.md).
 
@@ -33,6 +77,8 @@ After [installation](#install), run `milfoil workbench` and open [the local canv
 
 ## Examples
 
+Use [Python or the command line](docs/reference.md) for individual calculations, a [JSON plan](docs/plans.md) for repeatable checks, or the [agent interface](docs/agents.md) from another program.
+
 A 20 L tank starts with 12 L. Water flows in at 3 L/s and out at 2 L/s. After four seconds it contains 16 L.
 
 ```python
@@ -40,7 +86,7 @@ from milfoil import predict
 
 tank = {"initial": 12, "inflow": 3, "outflow": 2, "duration": 4, "capacity": 20}
 print(predict("balance", tank))
-# {'volume': 16, 'change': 4}
+# {'volume': 16, 'change': 4, 'lost': 0}
 ```
 
 Now let the constant inflow be anywhere between 3 and 4 L/s. The [tank plan](examples/milfoil/tank.json) uses exact interval arithmetic to bound the final volume.
