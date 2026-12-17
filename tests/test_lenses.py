@@ -25,6 +25,49 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_choice_policy_conditions_on_history(self):
+        choose = model("decision").next_choice
+        here = [1, 2, 1, 4]
+        train = [[[*here, 1]] * 4, [[*here, 0]] * 4]
+        a, b = choose(train, [here, here])
+        self.assertTrue(0 < b < .5 < a < 1)
+        self.assertAlmostEqual(a + b, 1)
+        self.assertEqual(choose(train[::-1], [here, here]), [b, a])
+        self.assertAlmostEqual(choose(train, [[-x for x in here], here])[0], b)
+        self.assertAlmostEqual(choose([train[0] + train[1]], [here])[0], .5)
+        for h, s in [([], []), ([[]], [here]), (train, [here]), ([[here]], [here]),
+                     ([[[*here, 2]]], [here]), (train, [here, [0, 0, 1, 1]]),
+                     (train, [here, [1, 0, 1, float("inf")]]), (train, [here, [1, 0, 6, 1]])]:
+            self.assertRaises(ValueError, choose, h, s)
+
+    def test_next_choice_is_scored_after_prediction(self):
+        import numpy as np
+
+        m = model("decision")
+        rows = evidence.table("horizon_steps")["rows"]
+        people = {r["sample"]: r["people"] for r in evidence.table("horizons")["rows"]}
+        self.assertEqual(len(rows), 15)
+        self.assertEqual(sum(len(r["histories"]) for r in rows), 1236)
+        self.assertEqual(sum(len(r["cells"]) for r in rows), 595)
+        self.assertEqual(sum(len(b) for r in rows for a, b in r["histories"]), 97295)
+        for r in rows:
+            self.assertEqual(len(r["histories"]), people[r["sample"]])
+        # Only the group outcomes change. All fitted predictions must stay put.
+        row = rows[0]
+        x = row["histories"]
+        cells = row["cells"]
+        other = np.full(len(cells), .5)
+        y, p, _ = m._next_rates(x, cells, other)
+        blank, q, _ = m._next_rates(x, [[i, 0, a, b] for i, n, a, b in cells], other)
+        self.assertTrue(y.any() and not blank.any())
+        np.testing.assert_array_equal(p, q)
+        study, = m.evidence()
+        self.assertEqual(study["sources"], 21)
+        self.assertEqual(study["opening"]["verdict"], "level")
+        self.assertEqual(study["opening"]["held_back"]["within"]["lens"], 8.66)
+        self.assertIn("earlier games", evidence._sentence(study))
+        self.assertEqual(standing("decision")["ranges"], [])
+
     def test_scaling_group_mean_needs_no_common_power(self):
         from math import prod
         from statistics import linear_regression
