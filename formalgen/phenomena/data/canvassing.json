@@ -1,0 +1,11 @@
+{
+ "source": "https://doi.org/10.7910/DVN/EWISS3",
+ "locator": "Foos and John, 2014 turnout. Compare assignment to canvassing with a leaflet alone. Contact at the household level, prior turnout in 2010 and adjustment for ward.",
+ "licence": "CC0 1.0",
+ "retrieved": "2026-12-17",
+ "raw_sha256": "e5317dfa8785b8f780fca5b18b99d43bc046c6c75d041a0f7be0a1a6b935f28d",
+ "columns": ["trial", "outcome", "split_by", "takers", "takers_mean", "others", "others_mean", "effect"],
+ "rows": [
+  ["United Kingdom 2014, canvassing","voted","voted before",[437,371],[0.14874,0.48787],[614,461],[0.14658,0.3731],-0.047345]
+ ]
+}

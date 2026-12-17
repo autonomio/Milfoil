@@ -1660,6 +1660,15 @@ waiting for a liver|survival/transplant|futime|event != "censored"
 hoel mice|survival/hoel|days|1"""
 
 
+def _risk_counts(ages, times, observed):
+    rows = []
+    for low, high in zip(ages, ages[1:]):
+        there = (times > low) | (low == 0)
+        left = (there & (times < high) & (observed == 0)).sum()
+        rows.append([float(there.sum() - left / 2), int((there & (times <= high) & (observed == 1)).sum())])
+    return rows
+
+
 @collects("renewal", source=RDATASETS + "../datasets.html",
           locator="53 data sets of waiting times from R packages with at least 20 events. Cases alternate between two halves. "
                   "Ages are cut where an eighth of the first half's events fall. Cases at risk and events per age",
@@ -1679,15 +1688,43 @@ def renewal():
         events = np.sort(halves[0].t[halves[0].e == 1])
         last = max(h.t[h.e == 1].max() for h in halves)
         ages = sorted({0, *map(float, np.quantile(events, np.arange(1, 8) / 8)), float(last)})
-        counts = []
-        for h in halves:
-            rows = []
-            for low, high in zip(ages, ages[1:]):
-                there = (h.t > low) | (low == 0)
-                left = (there & (h.t < high) & (h.e == 0)).sum()
-                rows.append([float(there.sum() - left / 2), int((there & (h.t <= high) & (h.e == 1)).sum())])
-            counts.append(rows)
-        yield study, short(ages, 6), *counts
+        yield study, short(ages, 6), *(_risk_counts(ages, h.t, h.e) for h in halves)
+
+
+SMRD = "e1bd42d8ac9ef6b329e1941b87ae91430d73e431"
+
+
+@collects("lifetimes", source="https://github.com/Auburngrads/SMRD.data/tree/" + SMRD,
+          locator="27 reliability series with at least 20 exact events, allowing right censoring. "
+                  "Alternate after sorting by hash of study and unit index. Only the first half sets the age boundaries.",
+          licence="SMRD.data, GPL-2. Aggregate risk sets and event counts", columns=["study", "ages", "first", "other"], digits=14)
+def lifetimes():
+    import rdata
+
+    series = dict(hours="appliancea bulb devicea heater lfp1370 mechanicalswitch repairtimes tantalum voltageendurance",
+                  kilocycles="at7987 concrete deviceg laminatepanel parta piccioto superalloy titanium",
+                  cycles="inconel nicdbattery snubber turbinedevice", kcycles="bkfatigue10", days="cirpack5", kilohours="devicec",
+                  kilomiles="locomotivecontrol", megacycles="lzbearing", minutes="mylarpoly")
+    failures = {"Failed", "Failure", "Wearout", "Surge", "ProcessDefect", "Degradation"}
+    with zipfile.ZipFile(io.BytesIO(get("https://codeload.github.com/Auburngrads/SMRD.data/zip/" + SMRD))) as book:
+        for unit, names in series.items():
+            for name in names.split():
+                path = next(p for p in book.namelist() if p.endswith("/" + name + ".rda"))
+                data = next(iter(rdata.read_rda(io.BytesIO(book.read(path))).values()))
+                if "count" in data:
+                    data = data.loc[data.index.repeat(data["count"].astype(int))]
+                code = data["mode"] if name == "deviceg" else data.get("event")
+                if code is not None and set(code) - failures - {"Censored", "Survived", "Suspended", "Right"}:
+                    raise ValueError(f"Unknown censoring status in {name}")
+                observed = np.ones(len(data), bool) if code is None else code.isin(failures).to_numpy()
+                # Many files are ordered by failure time. Mix the units before splitting.
+                study = "SMRD.data/" + name
+                order = sorted(range(len(data)), key=lambda i: sha256(f"{study}:{i}".encode()).digest())
+                t, k = data[unit].to_numpy(dtype=float)[order], observed[order]
+                if k.sum() < 20 or not np.isfinite(t).all() or (t < 0).any():
+                    raise ValueError(f"Check lifetimes in {name}")
+                ages = np.unique(np.r_[0, np.quantile(t[::2][k[::2]], np.arange(1, 9) / 8)])
+                yield study, ages, _risk_counts(ages, t[::2], k[::2]), _risk_counts(ages, t[1::2], k[1::2])
 
 
 def rds(data):
@@ -3594,13 +3631,7 @@ def budgets():
             yield spending.attrs["places"][geo], int(year), list(wide[0].loc[(geo, year)]), list(wide[1].loc[(geo, year)])
 
 
-@collects("commutes", source="https://www2.census.gov/programs-surveys/acs/summary_file/",
-          locator="U.S. Census Bureau, American Community Survey, 1-year table B08141 of 2019 and 2021 to 2024, the 50 states, "
-                  "the District of Columbia and Puerto Rico. For each year the workers, those working from home, commuters with "
-                  "no vehicle at home, and people driving alone who have a vehicle at home and who have none",
-          licence="U.S. Census Bureau, public domain",
-          columns=["state", "workers", "at_home", "no_vehicle", "drive_with", "drive_without"])
-def commutes():
+def _commute_years():
     names = frame("https://www2.census.gov/geo/docs/reference/codes2020/national_state2020.txt", sep="|", dtype=str)
     names, years = dict(zip(names.STATEFP, names.STATE_NAME)), []
     for year in (2019, 2021, 2022, 2023, 2024):
@@ -3609,8 +3640,28 @@ def commutes():
         years.append(d[d.GEO_ID.str.startswith("0400000US")].set_index("GEO_ID"))
     for place in years[0].index:
         count = [d.loc[place] for d in years]
-        yield names[place[-2:]], *([int(sum(sign * int(c[f"B08141_E{cell:03}"]) for sign, cell in cells)) for c in count]
-                                   for cells in ([(1, 1)], [(1, 31)], [(1, 2), (-1, 32)], [(1, 6), (-1, 7)], [(1, 7)]))
+        yield names[place[-2:]], count
+
+
+@collects("commute_transit", source="https://api.census.gov/data/2024/acs/acs1/groups/B08141.html",
+          locator="ACS 1-year B08141, public transit as a share of commuters (E016 divided by E001 less E031), "
+                  "2019 and 2021 to 2024, in the same order as commutes",
+          licence="U.S. Census Bureau, public domain", columns=["state", "transit"], digits=14)
+def commute_transit():
+    for state, counts in _commute_years():
+        yield state, [int(c["B08141_E016"]) / (int(c["B08141_E001"]) - int(c["B08141_E031"])) for c in counts]
+
+
+@collects("commutes", source="https://www2.census.gov/programs-surveys/acs/summary_file/",
+          locator="U.S. Census Bureau, American Community Survey, 1-year table B08141 of 2019 and 2021 to 2024, the 50 states, "
+                  "the District of Columbia and Puerto Rico. For each year the workers, those working from home, commuters with "
+                  "no vehicle at home, and people driving alone who have a vehicle at home and who have none",
+          licence="U.S. Census Bureau, public domain",
+          columns=["state", "workers", "at_home", "no_vehicle", "drive_with", "drive_without"])
+def commutes():
+    for state, count in _commute_years():
+        yield state, *([int(sum(sign * int(c[f"B08141_E{cell:03}"]) for sign, cell in cells)) for c in count]
+                       for cells in ([(1, 1)], [(1, 31)], [(1, 2), (-1, 32)], [(1, 6), (-1, 7)], [(1, 7)]))
 
 
 # Asked first whether they would act, then followed. Counts typed from the place in the third column, where the last column
@@ -3680,9 +3731,13 @@ INTENTIONS = [
           licence="Counts from open papers and public reports",
           columns=["sample", "behavior", "paper", "meant_to", "and_did", "others", "and_did_too"])
 def intentions():
+    yield from _checked_intentions(INTENTIONS)
+
+
+def _checked_intentions(samples):
     eutils = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db="
     texts = {}
-    for *row, mark in INTENTIONS:
+    for *row, mark in samples:
         paper = row[2]
         if paper not in texts:
             if paper.startswith("PMC"):
@@ -3696,6 +3751,43 @@ def intentions():
         if _plain(mark) not in texts[paper]:
             raise ValueError(f"{row[0]}: {mark!r} is not in {paper}")
         yield row
+
+
+@collects("action_panels", source="https://doi.org/10.1136/bjsports-2022-106640",
+          locator="Feil et al. Appendix B study numbers and Appendix C prospective counts. One sample per paper, "
+                  "moderate activity, total sample or earliest follow-up if multiple. Also PMC13295560 and PMC9269367.",
+          licence="Aggregate counts from published research",
+          columns=["sample", "behavior", "paper", "meant_to", "and_did", "others", "and_did_too"])
+def action_panels():
+    report = pdf("https://bjsm.bmj.com/content/bjsports/early/2023/07/17/bjsports-2022-106640/DC1/embed/"
+                 "inline-supplementary-material-1.pdf?download=true")
+    results = _plain(" ".join(line[120:] for line in report.splitlines()))
+    # No intention (inactive, active), then intention (inactive, active).
+    for number, name, a, b, c, d in [
+            (1, "de Bruijn et al. 2009, moderate", 17, 5, 60, 104),
+            (2, "de Bruijn 2011", 165, 2, 104, 59),
+            (3, "de Bruijn et al. 2012", 111, 3, 130, 103),
+            (5, "Fiala and Rhodes 2010", 124, 13, 115, 85),
+            (6, "Godin et al. 1986", 42, 2, 45, 74),
+            (9, "Kerner et al. 2001", 15, 18, 21, 19),
+            (10, "Rhodes et al. 2003", 99, 6, 81, 114),
+            (11, "Rhodes and Plotnikoff 2006", 111, 19, 511, 551),
+            (12, "Rhodes et al. 2008", 35, 14, 213, 349),
+            (13, "Rhodes et al. 2010", 53, 11, 32, 57),
+            (14, "Rhodes et al. 2012", 31, 4, 78, 107),
+            (16, "Rhodes et al. 2020, six weeks", 1, 0, 80, 21),
+            (17, "Rhodes et al. 2021, six weeks", 14, 5, 79, 148),
+            (18, "Rhodes and Lithopoulos 2022", 554, 29, 440, 315),
+    ]:
+        marks = [f"n={a})", f"n={b})" if b else "(0%)", f"n={c})", f"n={c}/{c+d})"]
+        if not re.search(".{0,180}?".join(map(re.escape, marks)), results):
+            raise ValueError(f"Check prospective counts for {name}")
+        yield name, "exercise", f"10.1136/bjsports-2022-106640:Appendix B:{number}", c + d, d, a + b, b
+    yield from _checked_intentions([
+        ("Han et al. 2026", "exercise", "PMC13295560", 1119, 722, 551, 138,
+         "successful intender 722 43.23 unsuccessful intender 397 23.77 non-intender but active 138 8.26 non-intender inactive 413 24.73"),
+        ("Ki et al. 2022", "leaving a job", "PMC9269367", 112, 22, 379, 16, "Of the 112 with turnover intention, 22 left their jobs"),
+    ])
 
 
 def _plain(text):
@@ -3906,6 +3998,21 @@ def _halves(values):
     """None at the start, then the lower and the upper half of the rest."""
     above = values > 0
     return above * (1 + (values > values[above].median()))
+
+
+@collects("canvassing", source="https://doi.org/10.7910/DVN/EWISS3",
+          locator="Foos and John, 2014 turnout. Compare assignment to canvassing with a leaflet alone. "
+                  "Contact at the household level, prior turnout in 2010 and adjustment for ward.",
+          licence="CC0 1.0", columns=["trial", "outcome", "split_by", "takers", "takers_mean", "others", "others_mean", "effect"])
+def canvassing():
+    d = frame(HARVARD + "2856803", sep="\t")
+    # Eight household IDs recur in both wards. Only the pair identifies a household.
+    household = d.groupby(["ward", "id"])
+    if household.group.nunique().max() != 1:
+        raise ValueError("Check assignment within household")
+    d = d.assign(contacted=household.contact.transform("max"), offered=d.group == 1)
+    yield ("United Kingdom 2014, canvassing", "voted", "voted before",
+           *_trial(d[d.group.isin([1, 2])], "turnout", "contacted", "offered", "turnout2010", "ward"))
 
 
 @collects("causation", source="https://doi.org/10.60600/YU/B9TZNZ",

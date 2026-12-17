@@ -1,0 +1,26 @@
+{
+ "source": "https://doi.org/10.1136/bjsports-2022-106640",
+ "locator": "Feil et al. Appendix B study numbers and Appendix C prospective counts. One sample per paper, moderate activity, total sample or earliest follow-up if multiple. Also PMC13295560 and PMC9269367.",
+ "licence": "Aggregate counts from published research",
+ "retrieved": "2026-12-17",
+ "raw_sha256": "3c3b6ec07289db1a5a3fd2b163ae5474d37dbb46968c4c49a63c442bce01e802",
+ "columns": ["sample", "behavior", "paper", "meant_to", "and_did", "others", "and_did_too"],
+ "rows": [
+  ["de Bruijn et al. 2009, moderate","exercise","10.1136/bjsports-2022-106640:Appendix B:1",164,104,22,5],
+  ["de Bruijn 2011","exercise","10.1136/bjsports-2022-106640:Appendix B:2",163,59,167,2],
+  ["de Bruijn et al. 2012","exercise","10.1136/bjsports-2022-106640:Appendix B:3",233,103,114,3],
+  ["Fiala and Rhodes 2010","exercise","10.1136/bjsports-2022-106640:Appendix B:5",200,85,137,13],
+  ["Godin et al. 1986","exercise","10.1136/bjsports-2022-106640:Appendix B:6",119,74,44,2],
+  ["Kerner et al. 2001","exercise","10.1136/bjsports-2022-106640:Appendix B:9",40,19,33,18],
+  ["Rhodes et al. 2003","exercise","10.1136/bjsports-2022-106640:Appendix B:10",195,114,105,6],
+  ["Rhodes and Plotnikoff 2006","exercise","10.1136/bjsports-2022-106640:Appendix B:11",1062,551,130,19],
+  ["Rhodes et al. 2008","exercise","10.1136/bjsports-2022-106640:Appendix B:12",562,349,49,14],
+  ["Rhodes et al. 2010","exercise","10.1136/bjsports-2022-106640:Appendix B:13",89,57,64,11],
+  ["Rhodes et al. 2012","exercise","10.1136/bjsports-2022-106640:Appendix B:14",185,107,35,4],
+  ["Rhodes et al. 2020, six weeks","exercise","10.1136/bjsports-2022-106640:Appendix B:16",101,21,1,0],
+  ["Rhodes et al. 2021, six weeks","exercise","10.1136/bjsports-2022-106640:Appendix B:17",227,148,19,5],
+  ["Rhodes and Lithopoulos 2022","exercise","10.1136/bjsports-2022-106640:Appendix B:18",755,315,583,29],
+  ["Han et al. 2026","exercise","PMC13295560",1119,722,551,138],
+  ["Ki et al. 2022","leaving a job","PMC9269367",112,22,379,16]
+ ]
+}

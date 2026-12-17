@@ -270,8 +270,71 @@ def _adaptive(profiles, past, omit):
     return _mix(totals)
 
 
-def next_effort(history, *, schedule="geaney"):
-    """Chance of hard work on the next of 43 offers. Trial 20 pays with probability .50 (Geaney) or .12 (shared)."""
+def _response_design(terms, choices, simple=False):
+    """Offer terms and earlier workload, one design per participant. The full schedule is known in advance."""
+    import numpy as np
+
+    p, extra, pay, time = terms.T
+    columns = [p, extra, pay, time]
+    if not simple:
+        columns.extend([p == .5, np.log(extra), p * time, extra * time])
+    x = np.column_stack(columns)
+    x = (x - x.mean(0)) / x.std(0)
+    lag = [_load(choices)[:, :-1] / 2]
+    if not simple:
+        signed = np.nan_to_num(2 * choices - 1)
+        lag.extend(np.pad(signed[:, :-k], ((0, 0), (k, 0))) for k in (1, 2))
+    return np.concatenate([np.ones((*choices.shape, 1)), np.broadcast_to(x, (*choices.shape, x.shape[1])),
+                           np.stack(lag, axis=2)], axis=2)
+
+
+def _local_odds(choices, train):
+    """Log odds for the offer among other development participants."""
+    import numpy as np
+
+    hard = np.zeros_like(choices)
+    easy = np.zeros_like(choices)
+    hard[train] = choices[train] == 1
+    easy[train] = choices[train] == 0
+    return np.log((.5 + hard.sum(0) - hard) / (.5 + easy.sum(0) - easy))
+
+
+def _donors(rows, simple=False):
+    """One regularized logistic adjustment per external development participant, using only the first 43 offers."""
+    import numpy as np
+
+    terms, choices, train = _trials(rows)
+    baseline = _local_odds(choices[:, :43], train)[train]
+    y = choices[train, :43]
+    x = _response_design(terms[:43], y, simple)
+    xt = x.transpose(0, 2, 1)
+    coefficients = np.zeros((len(y), x.shape[2], 1))
+    for _ in range(10):
+        p = 1 / (1 + np.exp(-baseline - (x @ coefficients)[:, :, 0]))
+        residual = np.where(np.isfinite(y), y - p, 0)
+        curvature = np.where(np.isfinite(y), p * (1 - p), 0)
+        hessian = xt @ (x * curvature[:, :, None]) + np.eye(x.shape[2])
+        step = np.linalg.solve(hessian, xt @ residual[:, :, None] - coefficients)
+        coefficients += np.clip(step, -1, 1)
+    return coefficients[:, :, 0].T
+
+
+def _transfer(terms, choices, baseline, donors, simple=False):
+    """Apply the external responses at local offer rates. Only earlier answers can change a donor's weight."""
+    import numpy as np
+
+    x = _response_design(terms, choices, simple)
+    weights = np.ones((len(choices), donors.shape[1]))
+    forecasts = np.empty_like(choices)
+    for j, choice in enumerate(choices.T):
+        p = 1 / (1 + np.exp(-baseline[:, j, None] - x[:, j] @ donors))
+        forecasts[:, j] = (weights * p).sum(1) / weights.sum(1)
+        weights *= np.where(choice[:, None] == 1, p, np.where(choice[:, None] == 0, 1 - p, 1))
+    return forecasts
+
+
+def next_effort(history, *, schedule="geaney", transfer=False):
+    """Chance of hard work on the next of 43 offers. Optionally average with responses learned in Ohmann."""
     import numpy as np
 
     if schedule not in ("geaney", "shared"):
@@ -281,10 +344,17 @@ def next_effort(history, *, schedule="geaney"):
         raise ValueError("Give 0 for easy, 1 for hard or None for a missed offer, at most 42 choices.")
     terms, choices, train = _trials(rows)
     profiles = _profiles(terms, choices[train])
-    return float(_sequence(profiles, np.asarray(history, dtype=float))[0, -1])
+    local = float(_sequence(profiles, np.asarray(history, dtype=float))[0, -1])
+    if not transfer:
+        return local
+    past = np.full((1, len(terms)), np.nan)
+    past[0, :len(history)] = history
+    baseline = _local_odds(np.vstack([choices, past]), train)[-1:]
+    external = _transfer(terms, past, baseline, _donors(table("effort_offers")["rows"]))[0, len(history)]
+    return float((local + external) / 2)
 
 
-def _choice_test(data, forecasts, rivals, error, scope, transfer=None):
+def _choice_test(data, forecasts, rivals, error, scope, transfer=None, external=None):
     """Keep every choice in the grade. Assess the advance warning separately on the next 17 choices."""
     import numpy as np
 
@@ -296,9 +366,15 @@ def _choice_test(data, forecasts, rivals, error, scope, transfer=None):
     gated = original.copy()
     gated[alerted, 17:34] = adaptive[alerted, 17:34]
     predictions = np.insert(forecasts, 4, gated, axis=0)
+    names = [*_ADAPTIVE_RIVALS, *rivals]
+    if external is not None:
+        full, simple = external
+        predictions = np.concatenate([[(adaptive + full) / 2, full, (adaptive + simple) / 2], predictions])
+        names = ["external responses alone", "sharing only offer terms and recent workload", "the local forecast alone", *names]
+        adaptive = predictions[0]
     misses = np.sqrt(np.mean((predictions - choices) ** 2, axis=2, where=np.isfinite(choices)))
     errors = {row["participant"]: [miss] for row, miss in zip(rows, misses.T, strict=True)}
-    study = versus(errors, rivals=[*_ADAPTIVE_RIVALS, *rivals], unit="participants", error=error,
+    study = versus(errors, rivals=names, unit="participants", error=error,
                    source=data["source"], locator=data["locator"], scope=scope)
     later = np.sqrt(np.mean((adaptive[:, 17:34] - choices[:, 17:34]) ** 2, axis=1))
     eligible = np.isfinite(choices[:, :34]).all(1)
@@ -317,7 +393,7 @@ def _choice_test(data, forecasts, rivals, error, scope, transfer=None):
     return study
 
 
-def _familiar(rows):
+def _familiar(rows, *, local_only=False):
     """Fit one familiar sequence. Never learn from a skipped offer."""
     import numpy as np
 
@@ -326,12 +402,16 @@ def _familiar(rows):
     columns = [(0, 1, 2, 3), (0, 1, 2), (0, 1, 3), (0, 1), (2,), (0,), (1,), ()]
 
     def fit(indices):
-        return [_profiles(features[:, use], answers[indices]) for use in columns]
+        pool = answers[indices]
+        return [_profiles(features[:, use], pool) for use in (columns[:1] if local_only else columns)]
 
     shared = fit(train)
     for i, choices in enumerate(answers):
         profiles, *others = fit(train[train != i]) if i in train else shared
         forecasts = list(_sequence(profiles, choices))
+        if local_only:
+            predictions.append(forecasts[:1])
+            continue
         forecasts.extend(list(_next(model, choices)) for model in others)
         past = choices[:-1]
         count = np.r_[0, np.isfinite(past).cumsum()]
@@ -339,6 +419,15 @@ def _familiar(rows):
         forecasts.extend([profiles.mean(0), previous, (1 + np.r_[0, np.nancumsum(past)]) / (2 + count)])
         predictions.append(forecasts)
     return np.stack(predictions, axis=1)
+
+
+def _external(data, source):
+    import numpy as np
+
+    terms, choices, train = _trials(data["rows"])
+    baseline = _local_odds(choices, train)
+    return np.array([_transfer(terms, choices, baseline, _donors(source["rows"], simple), simple)
+                     for simple in (False, True)])
 
 
 def _hard_task():
@@ -372,7 +461,27 @@ def _hard_task():
     separate = np.concatenate([before[:1], after[:1]], axis=1)
     study["pooled"] = _choice_test(combined, np.concatenate([joint, separate]), **options)
     study["pooled"]["replication"] = _choice_test(fresh, np.concatenate([pooled, after[:1]]), transfer=cutoff, **options)
-    return study
+    # Reverse the transfer on Ohmann, retaining short sessions. Never fit a participant on their own responses.
+    other = table("effort_offers").copy()
+    other["rows"] = [dict(r, **{k: r[k][:43] for k in ("probability", "reward", "hard")}) for r in other["rows"]]
+    groups = groupby(other["rows"], key=lambda row: row["participant"].split(":")[0])
+    by_group = np.concatenate([_familiar(list(group), local_only=True) for _, group in groups], axis=1)
+    reverse = np.concatenate([_familiar(other["rows"]), by_group])
+    forward = np.concatenate([joint, separate])
+    shared = _external(fresh, other)
+    outward = np.concatenate([_external(original, other), shared], axis=1)
+    inward = _external(other, fresh)
+    options["scope"] = ("One choice ahead through offer 43. Average local responses with those learned in other studies. "
+                        "Each person counts once. Ohmann participants also face a separate unseen-offer test.")
+    all_rows = dict(rows=combined["rows"] + other["rows"], source=combined["source"],
+                    locator=" ".join([combined["locator"], other["source"], other["locator"]]))
+    result = _choice_test(all_rows, np.concatenate([forward, reverse], axis=1),
+                          external=np.concatenate([outward, inward], axis=1), **options)
+    result["forward"] = _choice_test(combined, forward, external=outward, **options)
+    result["replication"] = _choice_test(fresh, np.concatenate([pooled, after[:1]]), external=shared, **options)
+    result["reverse"] = _choice_test(other, reverse, external=inward, **options)
+    result["previous"] = study
+    return result
 
 
 def _trials(rows):

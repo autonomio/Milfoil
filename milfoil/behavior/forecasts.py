@@ -117,7 +117,7 @@ MODELS = {
         Intentions,
         "Project the intended share onto the range of action forecasts from at least two comparable studies.",
         "Supply one rate pair per independent study of the same action. Falls back to intention on disagreement or sparse evidence. "
-        "The range is descriptive. This did not beat stated intention alone.",
+        "The range describes the supplied studies. The expanded comparison found no clear gain from using median rates.",
         ("I09",), lambda: dict(intention=.7, responses=[dict(if_present=p, if_absent=.1) for p in (.5, .6)]),
     ),
     "next_move": (
@@ -130,13 +130,15 @@ MODELS = {
     ),
     "age_forecast": (
         Ages,
-        "Weight the observed event fraction by events / (events + 5), splitting the rest between local exposure and a Weibull fit.",
+        "Weight the observed event fraction by events / (events + 5), splitting the rest between local exposure and a Weibull fit. "
+        "The adjusted estimate uses nearby observed and expected event counts in interior spans.",
         "Start at age zero. Supply increasing interval ends and comparable risk sets, accounting for censoring. Tested on first events.",
         ("M13",), lambda: dict(intervals=[dict(end=t, risk=n, events=e) for t, n, e in ((1, 100, 8), (2, 92, 12), (4, 80, 20))]),
     ),
     "selection_sensitivity": (
         Sensitivity,
-        "Repeat the adjustment for baseline selection once and average with an external effect in the same units.",
+        "Repeat the adjustment for baseline selection once and average with an external effect in the same units. "
+        "The bounded scenario limits the second correction to movement toward zero before averaging.",
         "Sensitivity scenario only. Residual selection is assumed. The scenario performed worse than the two-group forecast.",
         ("M14",), lambda: dict(strata=[dict(takers=n, takers_mean=y, others=100-n, others_mean=z)
                                        for n, y, z in ((80, .5, .4), (20, .9, .8))], reference=.05),
