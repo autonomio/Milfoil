@@ -208,7 +208,7 @@ def ranked_weights(gaps, weight_ranks, move_ranks, mean_weight, sd_weight, mean_
     if (x.ndim != 1 or not x.size or x.shape != w.shape or x.shape != m.shape or not np.isfinite([x, w, m]).all()
             or min(x) <= 0 or min(x) / max(x) < 1e-150 or not 0 <= mean_weight <= limit
             or not 0 <= sd_weight <= sqrt(mean_weight * (limit - mean_weight)) + 1e-12
-            or not 0 <= mean_move <= limit * mean(x)):
+            or not 0 <= mean_move <= limit * mean(x) * (1 + 1e-11)):
         raise ValueError("Give finite equal-length ranks and positive gaps, with summaries inside the weight bounds.")
     return next(_reconstruct([(x, w, m, mean_weight, sd_weight, mean_move, limit)])).tolist()
 

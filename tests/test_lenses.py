@@ -33,6 +33,7 @@ class LensTests(TestCase):
             self.assertTrue(same(weights, [.25, .5]))
         self.assertTrue(same(lens.ranked_weights([2, 4], [1, 1], [0, 1], .5, 0, 1.5), [.5, .5]))
         self.assertEqual(lens.ranked_weights([4], [0], [0], 2, 0, 8, away=True), [1])
+        self.assertEqual(lens.ranked_weights([.00667260050555], [0], [0], 3, 0, .0200178015167, away=True), [1])
         for gaps, ranks, sd in [([0], [0], 0), ([1], [], 0), ([1], [0], .6), ([1], [float("nan")], 0)]:
             self.assertRaises(ValueError, lens.ranked_weights, gaps, ranks, [0], .5, sd, .5)
 
