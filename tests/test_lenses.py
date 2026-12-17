@@ -69,7 +69,7 @@ class LensTests(TestCase):
         self.assertTrue(0 < forecast < 1)
         profiles = m._profiles(m._offers(rows), np.array([r["hard"] for r in rows if not evidence.held_back(r["participant"])]))
         for future in ([0] * 39, [1] * 39):
-            self.assertAlmostEqual(list(m._next(profiles, history + future))[4], forecast)
+            self.assertAlmostEqual(m._sequence(profiles, history + future)[0, 4], forecast)
         for r in rows:
             if evidence.held_back(r["participant"]):
                 r["hard"] = [0] * 43
@@ -83,13 +83,52 @@ class LensTests(TestCase):
         original, task, offers = model("delegation").evidence()
         self.assertEqual((original["sources"], original["held_back"]["sources"]), (14, 2))
         self.assertEqual((task["sources"], task["held_back"]["sources"]), (94, 53))
-        self.assertEqual(task["held_back"]["average"], [.377, .378])
+        self.assertEqual(task["held_back"]["average"], [.374, .375])
+        self.assertEqual(task["held_back"]["within"]["the earlier forecast"], .477)
+        self.assertEqual(task["held_back"]["within"]["lens"], .462)
+        self.assertGreater(task["held_back"]["luck"], .05)
         self.assertEqual(task["verdict"], "level")
         self.assertEqual((offers["sources"], offers["held_back"]["sources"]), (514, 260))
-        self.assertEqual(offers["held_back"]["average"], [.344, .347])
+        self.assertEqual(offers["held_back"]["average"], [.341, .342])
+        self.assertEqual(offers["held_back"]["within"]["the earlier forecast"], .460)
+        self.assertEqual(offers["held_back"]["within"]["lens"], .448)
+        self.assertEqual(offers["held_back"]["within"]["adapting only during a warning"], .458)
         self.assertLess(offers["held_back"]["luck"], .05)
-        self.assertEqual(offers["verdict"], "level")
+        self.assertEqual(offers["verdict"], "great")
+        for study, counts in [(task, (10, 19, 9)), (offers, (34, 40, 14))]:
+            warning = study["warning"]
+            self.assertEqual((warning["through"], warning["until"]), (17, 34))
+            self.assertEqual((warning["flagged"], warning["high_error"], warning["caught"]), counts)
+        self.assertEqual(standing("delegation")["grade"], "level")
         self.assertEqual(standing("delegation")["ranges"], [])
+
+    def test_effort_warning_uses_only_the_common_opening(self):
+        m = model("delegation")
+        opening = evidence.table("hard_task")["rows"][0]
+        for row in evidence.table("effort_offers")["rows"]:
+            for key in ("probability", "reward"):
+                self.assertEqual(opening[key][:17], row[key][:17])
+            self.assertGreaterEqual(len(row["hard"]), 34)
+        history = [0] * 12 + [1, 0, 0, 0]
+        self.assertEqual(m.effort_warning(history + [0]), dict(pairs=98, reversals=10, elevated=True))
+        self.assertEqual(m.effort_warning(history + [1]), dict(pairs=98, reversals=9, elevated=False))
+        for invalid in [history, history + [0, 0], history + [2]]:
+            with self.assertRaises(ValueError):
+                m.effort_warning(invalid)
+
+    def test_adaptive_effort_replays_each_prefix_without_its_own_profile(self):
+        import numpy as np
+
+        m = model("delegation")
+        profiles = np.array([[.2, .5, .8, .7, .3], [.8, .9, .3, .1, .6], [.75, .2, .6, .1, .8]])
+        choices = np.array([[0, 1, 1, 0], [1, 1, 1, 1], [1, 0, 0, 0]], dtype=np.uint8)
+        np.testing.assert_array_equal(m._load(choices), [[0, -1, 0, 1, 1], [0, 1, 2, 3, 3], [0, 1, 0, -1, -3]])
+        for j in range(5):
+            batch = m._adaptive(profiles[:, :j + 1], choices[:, :j], (np.array([0, 1]), np.array([1, 0])))
+            for i, history in enumerate(choices):
+                pool = profiles if i == 2 else np.delete(profiles, 1 - i, axis=0)
+                np.testing.assert_allclose(batch[:, i], m._sequence(pool, history)[:, j])
+                self.assertAlmostEqual(batch[1, i], list(m._next(pool, history))[j])
 
     def test_effort_on_a_new_offer_omits_the_person_and_every_answer_to_the_offer(self):
         import numpy as np
@@ -104,7 +143,7 @@ class LensTests(TestCase):
         self.assertEqual(choices[:, 19].sum(), 208)
         self.assertEqual(choices[:, 13].sum(), 285)
         self.assertLess(np.isfinite(choices[:, -1]).sum(), len(rows))
-        forecasts = m._unseen(terms, choices, train)
+        forecasts = m._unseen(terms, choices, train, adaptive=True)[0]
         i = next(i for i, row in enumerate(rows) if evidence.held_back(row["participant"]))
         row = rows[i]
         history = list(zip(row["probability"], row["reward"], row["hard"], strict=True))[:19]
@@ -117,7 +156,8 @@ class LensTests(TestCase):
         with patch.object(m, "table", return_value={"rows": rows}):
             self.assertAlmostEqual(m.offer_chance(history, .12, 4.12), expected)
         choices[train[0], 19:] = 1 - choices[train[0], 19:]
-        self.assertAlmostEqual(m._unseen(terms, choices, train)[train[0], 19], forecasts[train[0], 19])
+        rates = m._new_profiles(terms, choices[train], 19, terms[:20])
+        self.assertAlmostEqual(m._sequence(rates[1:], choices[train[0], :19])[0, -1], forecasts[train[0], 19])
 
     def test_effort_offer_inputs_stay_in_the_studied_task(self):
         m = model("delegation")
