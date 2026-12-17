@@ -4,7 +4,7 @@ from math import isfinite
 from statistics import mean
 
 from . import compare, finite_inputs
-from .evidence import holds, shows, table, usual, versus
+from .evidence import held_back, holds, shows, table, usual, versus
 
 
 SPEC = {
@@ -115,20 +115,104 @@ def invariants():
             holds("Adding up the rounds gives the same margin", sample, played)]
 
 
+def second_round(opening, mutual, detection=.5):
+    """Forecast the next share cooperating from two opening shares of the whole group.
+
+    Count both partners in a mutually cooperating pair. Of the cooperators who met a defector,
+    a fraction detection switch to defection. Defectors never switch.
+    """
+    if (not all(map(isfinite, (opening, mutual, detection))) or not 0 <= detection <= 1
+            or not 0 <= opening <= 1 or not 0 <= mutual <= opening or 2 * opening - mutual > 1 + 1e-12):
+        raise ValueError("Supply feasible shares of complete pairs and a detection probability from zero to one.")
+    return opening - detection * (opening - mutual)
+
+
+def _rounds(rows):
+    groups, history = {}, {}
+    for row in rows:
+        key = row["study"]
+        trust = 1 - predict(1 + row["gain"], 1, 0, -row["loss"], row["discount"])["needed_trust"]
+        by_game = history[row["treatment"]] = {}
+        sessions = {}
+        for session, game, n, start, both, total, second in row["games"]:
+            by_game.setdefault(game, []).append((n, start))
+            past = sessions.setdefault(session, [])
+            p, c = start / n, both / n
+            if total:
+                recent = mean(past[-3:]) if past else p
+                last = past[-1] if past else p
+                groups.setdefault(key, []).append((p, c, trust, last, recent, second / total))
+            past.append(p)
+    return groups, history
+
+
+def _second_errors(groups):
+    import numpy as np
+
+    typical = {k: mean(r[-1] for r in cases) for k, cases in groups.items()}
+    errors = {}
+    for key, cases in groups.items():
+        # Estimate common response rates only from other development papers.
+        train = [records for k, records in groups.items() if k != key and not held_back(k)]
+        x, both, _, _, _, y = np.concatenate(train).T
+        mixed = x - both
+        q = mixed @ (x - y) / (mixed @ mixed)
+        drop = (x - y).mean()
+        ratio = y.mean() / x.mean()
+        # A multiplier minimizing mean absolute error, with each paper carrying equal weight.
+        rates = sorted((end / start, start / len(rows)) for rows in train for start, *_, end in rows if start)
+        values, weights = zip(*rates)
+        multiplier = values[np.searchsorted(np.cumsum(weights), sum(weights) / 2)]
+        slope, intercept = np.polyfit(x, y, 1)
+        a, b, d = np.linalg.lstsq(np.column_stack([x, both, np.ones(len(x))]), y, rcond=None)[0]
+        other = usual(typical, key)
+        for p, c, trust, last, recent, observed in cases:
+            f = p - c
+            guesses = (second_round(p, c), trust, other, p, last, recent, c, p * p, 1 - 2 * f,
+                       c + p * f, p - p * f, p - .5 * p * (1 - p), .9 * p, (last + c) / 2, (recent + c) / 2,
+                       p - q * f, p - drop, p * ratio, slope * p + intercept, a * p + b * c + d,
+                       (p * c) ** .5, p * multiplier)
+            errors.setdefault(key, []).append([100 * abs(observed - max(0, min(1, v))) for v in guesses])
+    return errors
+
+
 def evidence():
-    """Laboratory games. If every degree of trust is equally common, the share that cooperates is one minus the trust needed."""
-    found, data = {}, table("strategy")
+    """Forecast cooperation with opening records alone. Keep the 25 original opening forecasts."""
+    data, rounds = table("strategy"), table("second_rounds")
+    groups, history = _rounds(rounds["rows"])
+    errors = _second_errors(groups)
+    direct = "trust uniformly distributed and no update"
+    rivals = [direct, "the usual share that cooperates elsewhere", "the latest opening share", "the preceding opening",
+              "the last three openings", "only mutual cooperators", "independent pairs with full detection",
+              "switching after a mismatch", "continuing after betrayal at the opening rate",
+              "noticing betrayal at the opening rate", "independent pairs with half detection",
+              "keeping nine in ten cooperators", "averaging the prior opening and mutual cooperation",
+              "averaging three prior openings and mutual cooperation", "a fitted detection rate",
+              "a typical drop", "a typical multiplier", "a line on the opening share", "a plane on both opening shares",
+              "the geometric mean of the opening and mutual shares", "a multiplier fitted by absolute error"]
+    original = {}
     for row in data["rows"]:
-        needed = predict(1 + row["gain"], 1, 0, -row["loss"], row["discount"])["needed_trust"]
-        found.setdefault(row["study"], []).append((1 - needed, row["cooperate"]))
-    average = {study: mean(seen for _, seen in games) for study, games in found.items()}
-    errors = {study: [[100 * abs(guess - seen) for guess in (lens, usual(average, study))] for lens, seen in games]
-              for study, games in found.items()}
-    return [versus(errors, rivals=["the usual share that cooperates elsewhere"], unit="cooperation experiments",
-                   error="points off the share that cooperates", source=data["source"], locator=data["locator"],
-                   gives="needed_trust", times=(.01,),
-                   scope="First rounds, after people have played several games. Tests what payoffs and the chance of meeting again do "
-                         "to trust. Nothing here varies how well defections are noticed.")]
+        original.setdefault(row["study"], []).append(row["cooperate"])
+    averages = {k: mean(v) for k, v in original.items()}
+    for row in data["rows"]:
+        key = row["study"]
+        trust = 1 - predict(1 + row["gain"], 1, 0, -row["loss"], row["discount"])["needed_trust"]
+        games = history[row["treatment"]]
+        # Forecast the last three openings before any of the three is observed.
+        past = []
+        for game in sorted(games)[:-3]:
+            sizes, starts = zip(*games[game])
+            past.append(sum(starts) / sum(sizes))
+        recent = mean(past[-3:])
+        guesses = [recent, trust, usual(averages, key), past[-1], past[-1], recent] + [recent] * (len(rivals) - 5)
+        errors[key].append([100 * abs(row["cooperate"] - v) for v in guesses])
+    return [versus(errors, rivals=rivals, unit="cooperation studies", error="points off the cooperation share",
+                   source=rounds["source"], locator=rounds["locator"] + " " + data["source"] + ". " + data["locator"],
+                   gives="needed_trust", times=(.01,), variants={direct: {}},
+                   scope="The gain is for round two given first-round records alone. Half of unmatched cooperators "
+                         "switch. This is an assumption, not a measured detection probability. With earlier second "
+                         "rounds available the advantage disappears. The range uses uniform trust without updating "
+                         "across both rounds. The opening comparison alone remains inconclusive.")]
 
 
 def checks():

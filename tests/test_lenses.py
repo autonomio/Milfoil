@@ -25,6 +25,44 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_second_round_only_cooperators_facing_defection_can_switch(self):
+        forecast = model("strategy").second_round
+        for yes in range(6):
+            for mixed in range(6 - yes):
+                p, c = (2 * yes + mixed) / 10, 2 * yes / 10
+                self.assertAlmostEqual(forecast(p, c, 0), p)
+                self.assertAlmostEqual(forecast(p, c, 1), c)
+                self.assertAlmostEqual(forecast(p, c), (2 * yes + mixed / 2) / 10)
+        for args in [(.7, .3), (.3, .7), (0, 0, 1.1), (float("nan"), 0), (.1, 0, float("inf"))]:
+            self.assertRaises(ValueError, forecast, *args)
+
+    def test_round_records_preserve_all_original_openings(self):
+        lens = model("strategy")
+        rows = evidence.table("second_rounds")["rows"]
+        groups, history = lens._rounds(rows)
+        self.assertEqual((len(rows), len(groups), sum(map(len, groups.values()))), (32, 12, 1574))
+        self.assertEqual(sum(r[5] for row in rows for r in row["games"]), 25600)
+        for original in evidence.table("strategy")["rows"]:
+            games = history[original["treatment"]]
+            sizes, starts = zip(*(pair for j in sorted(games)[-3:] for pair in games[j]))
+            self.assertAlmostEqual(sum(starts) / sum(sizes), original["cooperate"], delta=1e-5)
+        study, = lens.evidence()
+        direct, = standing("strategy")["ranges"]
+        self.assertEqual(direct["within"], study["held_back"]["within"]["trust uniformly distributed and no update"])
+
+    def test_second_rounds_never_supply_features_or_held_back_fits(self):
+        lens = model("strategy")
+        groups, _ = lens._rounds(evidence.table("second_rounds")["rows"])
+        key = next(k for k in groups if evidence.held_back(k))
+        original = lens._second_errors(groups)
+        p, c, trust, last, recent, _ = groups[key][0]
+        groups[key][0] = (p, c, trust, last, recent, 0)
+        changed = lens._second_errors(groups)
+        self.assertAlmostEqual(changed[key][0][0], 100 * lens.second_round(p, c))
+        self.assertEqual(changed[key][1:], original[key][1:])
+        for k in groups.keys() - {key}:
+            self.assertEqual(changed[k], original[k])
+
     def test_spectral_interpolation_tracks_the_relative_loss(self):
         lens = model("selection")
         top, bottom = [5, 4, 8, 4], [45, 1, 2, 4]

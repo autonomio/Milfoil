@@ -2876,6 +2876,33 @@ def strategy():
         yield t.study.iloc[0], treatment, discount, gain, loss, t.person.nunique(), (late.choice == "coop").mean()
 
 
+@collects("second_rounds", source="https://gfrechette.com/data/Dal_Bo_2016a_data.txt",
+          locator="Dal Bó and Fréchette. Positive continuation probability. For each session and supergame keep "
+                  "the opening count, cooperators, players in mutually cooperating pairs, then the second-round "
+                  "count and cooperators. Use all records in each round, including repeated IDs in treatment 32.",
+          licence="None stated. Group counts only.",
+          columns=["study", "treatment", "discount", "gain", "loss", "games"], digits=9)
+def second_rounds():
+    d = frame("https://gfrechette.com/data/Dal_Bo_2016a_data.txt", sep="\t", skiprows=31)
+    d = d[(d.delta > 0) & d["round"].isin([1, 2])].copy()
+    d["own"], d["other"] = d.coop == "coop", d.ocoop == "coop"
+    d["both"] = d.own & d.other
+    for treatment, group in d.groupby("treatment"):
+        first = group.iloc[0]
+        counts = group.groupby(["session", "supergame", "round"]).agg(
+            players=("own", "size"), own=("own", "sum"), other=("other", "sum"), both=("both", "sum"))
+        if (counts.own != counts.other).any():
+            raise ValueError("Both players must contribute to the opening counts")
+        games = []
+        for (session, game), row in counts.xs(1, level="round").iterrows():
+            second = counts.loc[(session, game, 2)] if (session, game, 2) in counts.index else None
+            games.append([session, game, row.players, row.own, row.both,
+                          second.players if second is not None else 0, second.own if second is not None else 0])
+        yield first.paper, treatment, first.delta, first.g, first.l, games
+
+
+
+
 def _auction_terms(treatment, game, later):
     """Data overview.pdf, pp. 2–8. The posted orders need not include every participant."""
     buyers, sellers = list(range(103, 149, 5)), list(range(73, 119, 5))
