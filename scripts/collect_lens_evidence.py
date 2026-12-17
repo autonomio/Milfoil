@@ -4308,6 +4308,27 @@ def hard_task():
         yield participant, group.Probability.tolist(), group.Reward.tolist(), group.Choice.tolist()
 
 
+@collects("effort_offers", source="https://doi.org/10.1371/journal.pone.0262902",
+          locator="Ohmann, Kuper and Wacker (2022), https://osf.io/35k2w/, Studies 1 and 2, original EEfRT "
+                  "trial-by-trial files (bfjhp and yds2m). Study and participant number, displayed offers and "
+                  "choices only. 1 means hard. Each person completed a prefix of the same sequence.",
+          licence="CC BY 4.0", columns=["participant", "probability", "reward", "hard"])
+def effort_offers():
+    studies = []
+    for study, key in enumerate(("bfjhp", "yds2m"), 1):
+        rows = next(iter(sheets(get(f"https://osf.io/download/{key}/")).values()))
+        data = pd.DataFrame(rows[1:], columns=[name.lower() for name in rows[0]])
+        data["participant"] = f"Study{study}:" + data.vp.astype(int).astype(str)
+        studies.append(data[["participant", "trial", "prob", "rew", "choice"]])
+    data = pd.concat(studies).sort_values(["participant", "trial"])
+    assert data.choice.isin([0, 1]).all() and set(data.prob) == {1, 2, 3}
+    offers = data.groupby("trial")[["prob", "rew"]]
+    assert (offers.nunique() == 1).all().all() and len(offers.first().drop_duplicates()) == 70
+    for participant, group in data.groupby("participant"):
+        assert group.trial.tolist() == list(range(1, len(group) + 1))
+        yield participant, group.prob.map({1: .12, 2: .5, 3: .88}).tolist(), group.rew.tolist(), group.choice.tolist()
+
+
 def standing():
     """Keep what each lens has passed in step with its table."""
     sys.path.insert(0, str(FOLDER.parents[2]))
