@@ -4092,6 +4092,45 @@ def contracts():
         yield paper, contract, list(costs), list(chances), bonus, effort
 
 
+@collects("messages", source="https://doi.org/10.17632/dv4wn5jr2g.1",
+          locator="Számadó, Samu and Takács (2022), Szamado_data.csv and supplement Tables 8a–10. "
+                  "Potters and van Winden, Tables 1 and A2 at https://pure.uva.nl/ws/files/2211444/26390_6.pdf",
+          licence="Számadó et al., CC BY 4.0. Aggregate counts from Potters and van Winden.",
+          columns=["session", "block", "design", "share", "high_fee", "low_fee", "high_prize", "low_prize",
+                   "high_sent", "high_total", "low_sent", "low_total"], digits=9)
+def messages():
+    # Black is the high type. Either word costs the fee. The gain from B2 differs by type.
+    text = pdf("https://pure.uva.nl/ws/files/2211444/26390_6.pdf")
+    counts = r"\d?\.\d+ \((\d+)/(\d+)\)"
+    sessions = re.findall(r"(?m)^\s*([LH][PS]\d)\s+" + r"\s+".join([counts] * 4), text)
+    assert len(sessions) == 15 and "message costs 0.5 and 1.5" in text
+    for name, *numbers in sessions:
+        a, n, b, same_n, c, m, d, same_m = map(int, numbers)
+        assert n == same_n and m == same_m
+        fee, prize = (.5, 6) if name[0] == "L" else (1.5, 4)
+        scale = 4 if name[1] == "P" else 1
+        yield name, 1, "lobbying", 1 / 3, scale * fee, scale * fee, scale * prize, scale * 2, c + d, m, a + b, n
+
+    data = frame("https://data.mendeley.com/public-files/datasets/dv4wn5jr2g/files/"
+                 "8f23efe3-e19e-40ca-aea9-0ec5b8ceb5a9/file_downloaded", encoding_errors="replace")
+    data = data[(data.Signaler == 1) & data.Signal.isin([0, 1])].copy()
+    # The authors exclude two blocks with a reversed sign. Keep the other blocks on those dates.
+    arm = (data.tradeoff == 0) & (data.equilibriumcost == 1)
+    wrong = data.loc[arm & (data.State == 1) & (data.lowsignalcost == 100), "Date"].unique()
+    assert len(wrong) == 2
+    data = data[~(arm & data.Date.isin(wrong))].copy()
+    data["fee"] = data.lowsignalcost - data.highsignalcost
+    data["sent"] = data.Signal == 0
+    assert (data.SProfit - data.signalcost).max() == 1200
+    assert data.groupby(["tradeoff", "State"]).sent.agg(["sum", "count"]).values.tolist() == [
+        [388, 748], [388, 746], [192, 1027], [56, 1027], [451, 863], [58, 856]]
+    for (name, block), players in data.groupby(["Date", "order"]):
+        types = players.groupby("State")
+        assert types.fee.nunique().tolist() == [1, 1]
+        yield (name, block, "resource", .5, *types.fee.first(), 1200, 1200,
+               *types.sent.agg(["sum", "count"]).values.ravel())
+
+
 def standing():
     """Keep what each lens has passed in step with its table."""
     sys.path.insert(0, str(FOLDER.parents[2]))

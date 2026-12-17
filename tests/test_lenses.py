@@ -25,6 +25,32 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_sending_by_type_uses_only_development_sessions(self):
+        m = model("signaling")
+        rates = m.session_rates("resource", 200 / 1200, 1500 / 1200)
+        self.assertAlmostEqual(rates["high_sends"], .54507452)
+        self.assertAlmostEqual(rates["low_sends"], .10381088)
+        data = evidence.table("messages")
+        for r in data["rows"]:
+            if evidence.held_back(r["session"]):
+                r.update(high_sent=0, low_sent=r["low_total"])
+        with patch.object(m, "table", return_value=data):
+            self.assertEqual(rates, m.session_rates("resource", 1 / 6, 1.25))
+        with self.assertRaises(ValueError):
+            m.session_rates("new", 0, 0)
+        with self.assertRaises(ValueError):
+            m.session_rates("lobbying", -1, 0)
+
+    def test_messages_keep_both_types_and_all_blocks_together(self):
+        data = evidence.table("messages")["rows"]
+        self.assertEqual((len(data), sum(r["high_total"] + r["low_total"] for r in data)), (48, 6127))
+        self.assertEqual(len({(r["session"], r["block"]) for r in data}), 48)
+        study, = model("signaling").evidence()
+        self.assertEqual((study["sources"], study["held_back"]["sources"]), (27, 19))
+        self.assertEqual(study["rival"], "one cost for both types")
+        self.assertEqual(study["held_back"]["average"], [10.7, 12.6])
+        self.assertEqual(standing("signaling")["ranges"], [])
+
     def test_interference_scan_and_path_record(self):
         import numpy as np
 

@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 57 were great, 3 level, 1 behind and 3 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 58 were great, 3 level, 1 behind and 2 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -265,6 +265,16 @@ Interpolate the log ratios to 490 nm along pressure. Add the departure from that
 The [International Argo Program and contributing national programs](https://argo.ucsd.edu/data/acknowledging-argo/) provide the [profiles](https://doi.org/10.17882/42182) through the Global Ocean Observing System. The comparison covers 2,513 reconstructions in 479 profiles through 2025. All intervals on one float count together. With 143 floats held back, the mean miss fell from 0.497 percentage points with a linear correction to 0.472. The 90th percentile fell from 1.19 to 1.03 points. Excluding unverified readings retained the gain. Keeping only the shortest available interval per reading or testing 2026 separately was inconclusive. A quadratic correction after applying the constant-advantage model also tied at 1.03 points.
 
 Including the original 24 countries unchanged, the 90th percentile was 1.28 points against 1.47 with the linear correction and 1.43 for the tightest rival. The 4.47-point range on `frequency_A` combines both applications without the spectral correction. The country forecasts alone remain inconclusive with a 37.5-point range. The optical gain requires readings on both sides of the gap.
+
+### Who sends a costly message?
+
+When sending is more attractive to one type, how often does each type actually send? In the [lobbying game](https://pure.uva.nl/ws/files/2211444/26390_6.pdf) the fee is the same but the prize differs. In the [resource game](https://doi.org/10.1098/rsos.220335) the prize is the same but the fees can differ. Divide each fee by that type’s prize. The net gain at full belief is then one less this fraction.
+
+Use `formalgen.phenomena.signaling.session_rates(design, high_cost, low_cost)` with these fractions for a repeat of `"lobbying"` or `"resource"`. In the latter game, fees of 200 and 1,500 against a prize of 1,200 give estimated sending rates of 55% and 10%. A line in net gain allows an offset for each game and type. Each session has equal weight. The fit omits the entire session it predicts.
+
+The [counts](../formalgen/phenomena/data/messages.json) cover 6,127 decisions in 27 sessions. Use the actual counts in Table A2, including 50 decisions for HS4. Retain the equal-cost controls in the [resource data](https://doi.org/10.17632/dv4wn5jr2g.1) and omit the two incorrectly programmed blocks as the authors did. Eight sessions set the coefficients and choose the rival. In 19 held-back sessions the mean error was 10.7 percentage points against 12.6 using the same average cost for both types. The nine-in-ten limits were 21.2 and 22.8.
+
+This was exploratory. A logistic fit was inconclusive against its closest rival. The straight line had the smaller development error. Its advantage over dropping just the type offset is less certain. The study covers two games and five fee schedules. It cannot settle how people play a new game, what receivers believe or whether the equilibrium rates in `predict` are accurate. The wider search yielded only seven papers from five teams.
 
 ### Consensus from ranked revisions
 
