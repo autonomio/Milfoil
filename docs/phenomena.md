@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 52 were great, 7 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 53 were great, 6 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -255,7 +255,18 @@ Two units supply 75% and 25% of a plant's gross electricity. Their sampled gross
 
 The [EPA hourly records](https://zenodo.org/records/24051909) give 9,790 pairs of units over 2018–25. Sample 100 full operating hours per unit at regular intervals through the year. Compute gross efficiency as 3.412 times sampled MWh divided by sampled heat in million Btu. For the other hours only the output shares enter the estimate. The observed combined heat for those hours supplies the check.
 
-On 443 held-back plants, the mean miss was 0.242% against 0.255% for the output-weighted arithmetic mean less variance divided by that mean. Nine in ten misses were within 0.534% against 0.555%. The gain held in both four-year periods. With only 24 sampled hours the 90th percentiles tied. This reconstruction needs the output mix and representative samples. The separate grassland comparison remains inconclusive. Its 44.5% range applies only at equal weights and r = 0.5.
+On 443 held-back plants, the mean miss was 0.242% against 0.255% for the output-weighted arithmetic mean less variance divided by that mean. Nine in ten misses were within 0.534% against 0.555%. The gain held in both four-year periods. With only 24 sampled hours the 90th percentiles tied. This reconstruction needs the output mix and representative samples.
+
+### Complementarity in a factorial summary
+
+When all four treatments contributed to a report but the joint mean is missing, use `formalgen.phenomena.complementarity.factorial_output(control, first, second, interaction, within_ss)`. Supply the untreated group and each single treatment as equally long lists in original units. The last two inputs summarize **all four** groups on the square-root scale.
+
+- The interaction is the joint mean of square roots minus the two single-treatment means of square roots plus the control mean of square roots. This is the departure from additivity at substitution 0.5. Use the full difference of differences, with no division by four.
+- Within each treatment, subtract its own mean square root from each square root. Sum the squared differences across all four treatments to get `within_ss`. In a balanced analysis with blocks, include both block and residual sums of squares.
+
+For example, `factorial_output([1, 1], [4, 4], [9, 9], 1, 2)` returns 26. The joint mean on the root scale is 5. The remaining variance is 1, giving 25 + 1 in original units.
+
+The test derives both summaries from the [Nutrient Network measurements](https://doi.org/10.5061/dryad.0dt27vb) and rounds them to two decimals. It uses the original 70 blocks at 25 grasslands. The previous results on the split were known. On 14 held-back grasslands the mean miss was 0.0221% against 1.73% subtracting only the two single-treatment contributions to scatter. Nine in ten misses were within 0.05% against 2.82%. This checks recovery from a summary. Forecasts from single treatments alone remain inconclusive. The 44.5% range still applies only to the original pooled calculation at equal weights and substitution 0.5.
 
 ### Inheritance across repeated copies
 

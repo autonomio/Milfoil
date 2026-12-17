@@ -1,7 +1,7 @@
 """Complements and substitutes."""
 
-from math import exp, expm1, log, log1p, sqrt
-from statistics import mean
+from math import exp, expm1, isfinite, log, log1p, sqrt
+from statistics import mean, pvariance
 
 from . import compare, finite_inputs
 from .evidence import held_back, holds, shows, table, usual, versus
@@ -114,8 +114,53 @@ def _both(row, r):
     return row["neither"] * predict(a, b, .5, r)["output"]
 
 
+def _contrast(control, first, second, interaction, within_ss):
+    n = len(control)
+    if (not n or len(first) != n or len(second) != n
+            or not all(isfinite(x) and x >= 0 for group in (control, first, second) for x in group)
+            or not isfinite(interaction) or not isfinite(within_ss) or within_ss < 0):
+        raise ValueError("Give three equal, nonempty groups of nonnegative measurements, a finite contrast and nonnegative scatter.")
+    a, b, c = [[sqrt(x) for x in group] for group in (control, first, second)]
+    # At r = 1/2 the additive scale is square-root output. The interaction is the departure on this scale.
+    root = mean(b) + mean(c) - mean(a) + interaction
+    variances = list(map(pvariance, (a, b, c)))
+    # Allow for half a unit in the second decimal of rounding in the two summaries.
+    remaining = within_ss - n * sum(variances)
+    limit = n * (n - 1) * (root + .005) * (root + .005)
+    if not isfinite(root * root) or root < -.005 or remaining < -.005 or remaining > limit + .005:
+        raise ValueError("The summaries are inconsistent with the three supplied groups.")
+    return max(0., root), variances, within_ss / n if n > 1 else 0.
+
+
+def factorial_output(control, first, second, interaction, within_ss):
+    """Recover a missing fourth mean in a balanced two-by-two factorial summary.
+
+    Give the three observed groups in original units. On square roots, interaction is the difference
+    between the effect of the first input with and without the second. Supply the total within-cell
+    sum of squares on that same scale, including block variation. Rounding can affect the result.
+    """
+    root, variances, total = _contrast(control, first, second, interaction, within_ss)
+    # Squared mean plus variance on the root scale gives the original arithmetic mean.
+    result = root * root + max(0., total - sum(variances))
+    if not isfinite(result):
+        raise ValueError("The recovered mean is outside the supported numeric range.")
+    return result
+
+
+def _factorial_guesses(row):
+    x, y, z, delta, ss = (row[k] for k in ("control", "first", "second", "interaction", "within_ss"))
+    root, variances, total = _contrast(x, y, z, delta, ss)
+    a, b, c = map(mean, (x, y, z))
+    v0, v1, v2 = variances
+    fitted = root * root
+    return (factorial_output(x, y, z, delta, ss), fitted, fitted + total / 4, fitted + mean(variances),
+            fitted + v0, fitted + (v1 + v2) / 2, fitted + min(variances), fitted + max(variances),
+            fitted + max(0., total - v1 - v2), max(0., sqrt(b) + sqrt(c) - sqrt(a) + delta) ** 2,
+            fitted * (1 + total / (a + b + c + fitted)))
+
+
 def _meadows(data):
-    """Estimate each nutrient's effect from the site and the other development sites in equal parts on a log scale."""
+    """Reconstruct joint growth and retain the original pooled forecast as a comparison."""
 
     def off(row, guess):
         return 100 * abs(guess / row["both"] - 1)
@@ -130,17 +175,36 @@ def _meadows(data):
 
     added = {row["site"]: row["nitrogen"] + row["phosphorus"] - row["neither"] for row in data["rows"]}
     extra = {row["site"]: row["both"] / added[row["site"]] for row in data["rows"]}
-    errors = {row["site"]: [[off(row, guess) for guess in (
-        pooled(row), _both(row, r), added[row["site"]], row["nitrogen"] * row["phosphorus"] / row["neither"],
-        max(row["nitrogen"], row["phosphorus"]),
-        added[row["site"]] * usual(extra, row["site"]))]] for row in data["rows"]}
-    return versus(errors, rivals=["the site's own gains alone", "gains that simply add up", "gains that multiply",
-                                  "the better of the two alone", "the usual extra elsewhere"],
+    summary = table("growth_contrasts")
+    plots = {r["site"]: r for r in summary["rows"]}
+    errors = {}
+    for row in data["rows"]:
+        site = row["site"]
+        estimate, *alternatives = _factorial_guesses(plots[site])
+        guesses = [estimate, pooled(row), _both(row, r), added[site],
+                   row["nitrogen"] * row["phosphorus"] / row["neither"],
+                   max(row["nitrogen"], row["phosphorus"]), added[site] * usual(extra, site), *alternatives]
+        errors[site] = [[off(row, guess) for guess in guesses]]
+    direct = "the original pooled single-treatment gains"
+    previous = ["the site's own gains alone", "gains that simply add up", "gains that multiply",
+                "the better of the two alone", "the usual extra elsewhere"]
+    settings = {"weight_a": .5, "substitution": .5}
+    former = versus({site: [cases[0][1:7]] for site, cases in errors.items()}, rivals=previous, unit="grasslands",
+                    error="% off the growth with both", source=data["source"], locator=data["locator"], gives="output",
+                    variants={"lens": settings},
+                    scope="Growth with both nutrients from the pooled single-treatment gains at r = 0.5.")
+    study = versus(errors, rivals=[direct, *previous, "the squared root mean",
+                                  "pooled scatter", "the mean of the three known variances", "control variance",
+                                  "average single-treatment variance", "the smallest known variance", "the largest known variance",
+                                  "subtracting only single-treatment scatter", "applying the contrast to roots of means",
+                                  "sharing total scatter in proportion to output"],
                   unit="grasslands", error="% off the growth with both",
-                  source=data["source"], locator=data["locator"], gives="output",
-                  variants={"lens": {"weight_a": .5, "substitution": .5}},
-                  scope="Growth with both nutrients from each alone. With r = 0.5, estimate each growth ratio by the "
-                        "geometric mean of the local value and the median on other development sites.")
+                  source=data["source"], locator=data["locator"] + ". " + summary["locator"], gives="output",
+                  variants={direct: settings},
+                  scope="Reconstruct the mean from two rounded square-root summaries computed with the joint treatment. "
+                        "The direct range uses the previous geometric pooling of local and typical single-treatment "
+                        "gains at r = 0.5. Those forecasts alone remain inconclusive.")
+    return study | dict(reconstruction="an interaction and scatter measured with the joint treatment", forecast=former)
 
 
 def _efficiencies(rows):
