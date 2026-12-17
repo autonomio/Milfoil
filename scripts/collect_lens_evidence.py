@@ -2592,24 +2592,33 @@ def diagnoses():
             yield re.search(r"<review_id>(.*?)</review_id>", review).group(1), best
 
 
-def tries(person, choices, free):
+def tries(person, choices, free, rewards):
     """Mean over people of how often their first free choice takes the option shown once in four forced trials.
 
-    `choices` holds the first five choices of each game as 0 and 1, `free` the number of free choices, 1 or 6.
+    `choices` holds up to ten choices of each game as 0 and 1, `free` the number of free choices, 1 or 6.
     """
     choices = np.asarray(choices, float)
     d = pd.DataFrame(dict(person=np.asarray(person).astype(str), free=np.asarray(free), shown=choices[:, :4].sum(1),
                           less=np.where(choices[:, :4].sum(1) == 1, choices[:, 4] == 1, choices[:, 4] == 0).astype(float)))
-    d = d[np.isfinite(choices).all(1) & d.shown.isin([1, 3])]
+    d = d[np.isfinite(choices[:, :5]).all(1) & d.shown.isin([1, 3])]
     share = d.pivot_table(index="person", columns="free", values="less")[[1, 6]].dropna()
-    return len(share), share[1].mean(), share[6].mean()
+    points = pd.DataFrame(rewards).apply(pd.to_numeric, errors="coerce").to_numpy()
+    games = {k: [] for k in share.index}
+    for i, key in d[d.free == 6].person.items():
+        if key in games:
+            first = int(d.shown[i] == 1)
+            mask = choices[i, :4] == first
+            played = [(int(v == first) if v in (0, 1) else -1, r) for v, r in zip(choices[i, 4:], points[i, 4:])]
+            games[key].append((points[i, :4][mask].sum(), points[i, :4][~mask].sum(), played))
+    return len(share), share[1].mean(), share[6].mean(), games.values()
 
 
-def by_trial(d, person, game, trial, choice, length):
-    """One row per trial to the first five choices of each game."""
+def by_trial(d, person, game, trial, choice, length, reward):
+    """One row per trial to the ten possible choices of each game."""
     wide = d.pivot_table(index=[person, game], columns=trial, values=choice, aggfunc="first")
     long = d.groupby([person, game])[length].first().reindex(wide.index)
-    return tries(wide.index.get_level_values(0), wide.iloc[:, :5], long - 4)
+    values = d.pivot_table(index=[person, game], columns=trial, values=reward, aggfunc="first").reindex_like(wide)
+    return tries(wide.index.get_level_values(0), wide.iloc[:, :10], long - 4, values.iloc[:, :10])
 
 
 def moves(d, circle=False):
@@ -2769,13 +2778,7 @@ def learning():
         yield paper, source, *([short(x, 4) for x in column] for column in zip(*sums))
 
 
-@collects("horizons", source="https://doi.org/10.1037/a0038199",
-          locator="The Horizon Task of Wilson et al. 2014 in 21 groups of people, from open trial files (one printed in Harms et al. "
-                  "2024, Table 1). Share of first free choices that went to the option shown once and not three times, with one and "
-                  "with six free choices left. Conditions without treatment where a study had several",
-          licence="CC0, CC BY 4.0, MIT, or public without a stated licence. Averages are kept",
-          columns=["sample", "place", "people", "one_left", "six_left"])
-def horizons():
+def _horizon_games():
     hub = "https://huggingface.co/datasets/marcelbinz/{}/resolve/main/exp1/train-00000-of-00001.parquet"
     for sample, name in dict(wilson2014="wilson2014humans", feng2021="feng2021dynamics", sadeghiyeh2020="sadeghiyeh2020temporal",
                              somerville2017="somerville2017charting", waltz2020="waltz2020differential").items():
@@ -2785,9 +2788,9 @@ def horizons():
             # Five people are in the file twice, with the same response times.
             times = d.groupby("participant").RT.apply(lambda x: tuple(x.round(3)))
             d = d[~d.participant.isin(times.index[times.duplicated()])]
-        yield sample, hub.format(name), *by_trial(d, "participant", "task", "trial", "choice", "horizon")
-    for sample, url, names in (("zaller2021", "https://osf.io/download/7tzeb/", "Subject Block Trial Choice Horizon"),
-                               ("witte2025", "https://osf.io/download/raszt/", "ID block trial chosen Horizon")):
+        yield sample, hub.format(name), *by_trial(d, "participant", "task", "trial", "choice", "horizon", "reward")
+    for sample, url, names in (("zaller2021", "https://osf.io/download/7tzeb/", "Subject Block Trial Choice Horizon Outcome"),
+                               ("witte2025", "https://osf.io/download/raszt/", "ID block trial chosen Horizon reward")):
         yield sample, url, *by_trial(frame(url), *names.split())
     code = "https://raw.githubusercontent.com/ArminTi/A-causal-role-of-rDLPFC-in-random-exploration/main/TMSanalysis_192_data.csv"
     for sample, url, site in (("zajkowski2017", "https://dataverse.harvard.edu/api/access/datafile/3012333", "vertex"),
@@ -2795,21 +2798,26 @@ def horizons():
                               ("lifespan", "https://osf.io/download/w8j7t/", None)):
         d = frame(url, sep="\t" if sample == "zajkowski2017" else ",")
         d = d[d.expt_name == site] if site else d
-        yield sample, url, *tries(d.subjectID, d[[f"c{i}" for i in range(1, 6)]].apply(pd.to_numeric, errors="coerce") - 1,
-                                  d.gameLength - 4)
+        yield sample, url, *tries(d.subjectID, d[[f"c{i}" for i in range(1, 11)]].apply(pd.to_numeric, errors="coerce") - 1,
+                                  d.gameLength - 4, d[[f"r{i}" for i in range(1, 11)]])
     url = "https://ndownloader.figshare.com/files/62106243"
     d = frame(url)
-    yield "wang2026", url, *tries(d.subjectID, d[[f"choice_{i}" for i in range(1, 6)]] - 1, np.where(d.choice_6.notna(), 6, 1))
+    yield "wang2026", url, *tries(d.subjectID, d[[f"choice_{i}" for i in range(1, 11)]] - 1,
+                                  np.where(d.choice_6.notna(), 6, 1), d[[f"reward_{i}" for i in range(1, 11)]])
     url, games = "https://zenodo.org/records/4976752", []
     record = json.loads(get("https://zenodo.org/api/records/4976752"))["files"][0]["links"]["self"]
     for name, data in files_in(get(record), ".mat"):
         person = re.search(r"Horizon_(\d+)_", name)[1]
         for block in loadmat(io.BytesIO(data))["data"]:
-            value = {k: np.array([t[k].flat[0] if t[k].size else np.nan for t in block], float) for k in ("choice", "cp")}
+            value = {k: np.array([t[k].flat[0] if t[k].size else np.nan for t in block], float) for k in ("choice", "cp", "reward")}
             starts = [*np.flatnonzero(value["cp"] == 1), len(block)]
-            games += [(person, *value["choice"][a:a + 5] - 1, b - a - 4) for a, b in zip(starts, starts[1:]) if b - a in (5, 10)]
+            for a, b in zip(starts, starts[1:]):
+                if b - a in (5, 10):
+                    pad = (0, 10 - (b - a))
+                    games.append((person, *np.pad(value["choice"][a:b] - 1, pad, constant_values=np.nan), b - a - 4,
+                                  *np.pad(value["reward"][a:b], pad, constant_values=np.nan)))
     games = pd.DataFrame(games)
-    yield "warren2017", url, *tries(games[0], games.iloc[:, 1:6], games[6])
+    yield "warren2017", url, *tries(games[0], games.iloc[:, 1:11], games[11], games.iloc[:, 12:22])
     url, runs = "https://doi.org/10.5281/zenodo.15374835", []
     data = get("https://zenodo.org/api/records/15374835/files/cgoldman123/"
                "Kalman_Filter_Model_Horizon_Task_Methamphetamine_Study-v1.0.2.zip/content")
@@ -2819,12 +2827,69 @@ def horizons():
         # The run with a breathing load is left out.
         if found and found[1] in people.index and int(found[2]) != people.hor_task_counterbalance[found[1]]:
             d = pd.read_csv(io.BytesIO(text), sep="\t")
-            runs.append(d.assign(person=found[1], side=d.response.map(dict(left=0, right=1)),
+            runs.append(d.assign(person=found[1], reward=np.where(d.response == "left", d.left_reward, d.right_reward),
+                                 side=d.response.map(dict(left=0, right=1)),
                                  length=d.groupby("trial_number").trial_number.transform("size")))
     runs = pd.concat(runs)
     for sample, group in (("goldman2025-HC", 1), ("goldman2025-MUD", 3)):
         d = runs[runs.person.map(people.gif_tx_group) == group]
-        yield sample, url, *by_trial(d, "person", "trial_number", "bandit_num", "side", "length")
+        yield sample, url, *by_trial(d, "person", "trial_number", "bandit_num", "side", "length", "reward")
+
+
+def _choice_rows(people):
+    """Keep anonymous contrasts and cell totals. Predict each choice using only the preceding plays."""
+    histories, actual, earlier = [], Counter(), Counter()
+    for games in people:
+        train, test = [], []
+        for j, (single, many, moves) in enumerate(games):
+            counts, totals = [1, 3], [single, many]
+            last = 0
+            for turn, (pick, score) in enumerate(moves):
+                if pick not in (0, 1) or not isfinite(score):
+                    break
+                if turn:
+                    gap = totals[0] / counts[0] - totals[1] / counts[1]
+                    recent = last * (reward - totals[1 - prev] / counts[1 - prev])
+                    excess = counts[0] - counts[1] + 2
+                    state = [last, round(gap, 1), excess, round(recent, 1)]
+                    # Group by decision number, which option has more observations and ten-point reward bands.
+                    band = min(1, max(-2, int(np.floor(round(gap / 10, 4)))))
+                    cell = 12 * turn + 4 * int(np.sign(counts[1] - counts[0])) + band
+                    if 2 * j < len(games):
+                        train.append([*state, pick])
+                        earlier[cell, pick] += 1
+                    else:
+                        test.append([*state, cell])
+                        actual[cell] += pick
+                prev, last, reward = 1 - pick, 2 * pick - 1, score
+                counts[prev] += 1
+                totals[prev] += score
+        histories.append([sorted(train), sorted(test)])
+    return sorted(histories), [(i, n, earlier[i, 0], earlier[i, 1]) for i, n in sorted(actual.items())]
+
+
+@collects("horizon_steps", source="https://doi.org/10.1037/a0038199",
+          locator="The 15 horizons groups with later choices and points. Use the six-play games with one versus three "
+                  "initial observations. Split each person's games in file or game-index order, rounding the training "
+                  "half up. Stop at a missing move. Record the last side, mean advantage in points, excess free picks "
+                  "and signed last reward advantage. Append the next side in training, the cell in testing. Each cell "
+                  "records test picks of the initially less known option, then training counts against and for it.",
+          licence="See horizons. Only anonymous, unordered contrasts and group counts are retained.",
+          columns=["sample", "histories", "cells"])
+def horizon_steps():
+    for sample, _, _, _, _, games in _horizon_games():
+        yield sample, *_choice_rows(games)
+
+
+@collects("horizons", source="https://doi.org/10.1037/a0038199",
+          locator="The Horizon Task of Wilson et al. 2014 in 21 groups of people, from open trial files (one printed in Harms et al. "
+                  "2024, Table 1). Share of first free choices that went to the option shown once and not three times, with one and "
+                  "with six free choices left. Conditions without treatment where a study had several",
+          licence="CC0, CC BY 4.0, MIT, or public without a stated licence. Averages are kept",
+          columns=["sample", "place", "people", "one_left", "six_left"])
+def horizons():
+    for sample, url, n, short_rate, long_rate, _ in _horizon_games():
+        yield sample, url, n, short_rate, long_rate
     # These files already say whether the first free choice took the option shown once.
     for sample, url, names in (("xu2023-1", "https://osf.io/download/c3mwb/", "id game_length chose_high_info_value"),
                                ("xu2023-2", "https://osf.io/download/wz4mp/", "id game_length chose_high_info_value"),

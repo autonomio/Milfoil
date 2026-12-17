@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 54 were great, 5 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 55 were great, 4 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -206,6 +206,23 @@ The test computes both slopes from the same observations and rounds them to two 
 - Across 193 splits of 15 countries, the eight held-back countries gave an average miss of 0.736% of metropolitan GDP against 2.51% after adding half a unit to the group weight. The 90th percentile fell from 7.72% to 1.17%. Equal group sizes gave 2.99%.
 
 Both original half splits alone remain inconclusive. The comparison reused the split after other trials. It was also inconclusive with slopes rounded to one decimal. Close group sizes on the log scale can amplify rounding errors. The result requires summaries of the larger amounts and supplies no range for forecasting from smaller observations alone.
+
+### Decision one choice ahead
+
+For the Horizon Task, let A be the option shown once and B the option shown three times. After the first free pick, forecast the chance of A on the next play. Fit one policy for the group and shrink each player's coefficients toward it. Both fits use logistic regression with a quadratic penalty equal to the sum of squared deviations from the center. The group center is zero.
+
+```python
+from formalgen.phenomena.decision import next_choice
+
+# Last pick (+1 A or −1 B), mean A minus mean B, free picks A minus B,
+# last payoff minus the other mean signed by the last pick, then 1 for A or 0 for B.
+history = [[[1, 2, 1, 4, 1], [-1, -3, 0, -6, 0]]]
+chance, = next_choice(history, [[1, 2, 1, 4]])
+```
+
+Include forced observations in the means. Divide each payoff contrast by ten and apply tanh inside the fit. Divide the free pick difference by three. Give one history and one current situation per player. This is an empirical model of people's choices. The optimal Bernoulli decision and its value remain separate.
+
+All 21 opening forecasts remain in the comparison. Fifteen groups also have later decisions. For each of 1,236 people, the first half of their eligible games in file or game-index order calibrates the policy. In the rest, use only observations up to the preceding play. Compare the predicted and observed shares across 595 group situations defined by turn, which option has more observations and the mean advantage in ten-point bands split at −10, 0 and 10. Groups carry equal weight. The opening forecast alone remains inconclusive. The combined result is narrow and exploratory. Other variants with four inputs can match it, and multiple variants were examined on these groups.
 
 ### Strategy from opening choices
 
