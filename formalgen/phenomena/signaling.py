@@ -3,7 +3,7 @@
 from math import log2
 
 from . import compare, finite_inputs
-from .evidence import holds, shows
+from .evidence import held_back, holds, shows, table, versus
 
 
 SPEC = {
@@ -45,7 +45,6 @@ SPEC = {
         "https://economics.ucsd.edu/~jsobel/Paris_Lectures/20070527_Signal_encyc_Sobel.pdf#page=9",
     ],
 }
-UNTESTED = "Only 7 papers by 5 teams report what it needs, too few to judge."
 
 
 @finite_inputs(SPEC)
@@ -117,6 +116,69 @@ def invariants():
     return [holds("Common scaling preserves incentive signs", sample, scaled),
             holds("Beliefs average back to the share of high types", sample, averaged),
             holds("Neither type gains by doing the other thing", sample, settled)]
+
+
+def _offers(rows):
+    """Express each fee in units of that type's prize. Preserve the two rates in the same block."""
+    for r in rows:
+        offer = predict(1, r["high_fee"] / r["high_prize"], r["low_fee"] / r["low_prize"], r["share"])
+        common = (offer["high_gain"] + offer["low_gain"]) / 2
+        for kind in ("high", "low"):
+            yield (r["session"], r["design"] == "resource", kind == "high", offer[kind + "_gain"], common,
+                   r[kind + "_sent"] / r[kind + "_total"], offer[kind + "_sends"])
+
+
+def _rates(offers, omit=None):
+    """A straight line in gain, with an offset for the design and type. Each session carries equal weight."""
+    from collections import Counter
+    import numpy as np
+
+    sample = [r for r in offers if r[0] != omit and not held_back(r[0])]
+    counts = Counter(r[0] for r in sample)
+    weights = np.array([counts[r[0]] ** -.5 for r in sample])
+    x = np.array([[1, *r[1:5]] for r in sample]) * weights[:, None]
+    y = np.array([r[5] for r in sample]) * weights
+    # Compare against the same fit without the design, the type, the individual gain or both fees.
+    columns = [(0, 1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2, 4), (0, 1, 2), (0,)]
+    fits = np.zeros((len(columns), 5))
+    for i, use in enumerate(columns):
+        fits[i, use] = np.linalg.lstsq(x[:, use], y, rcond=None)[0]
+    return fits
+
+
+def session_rates(design, high_cost, low_cost):
+    """Sending shares in a repeat of either game. Give costs as fractions of the respective prizes."""
+    if design not in ("resource", "lobbying"):
+        raise ValueError("Choose resource or lobbying.")
+    gain = predict(1, high_cost, low_cost)
+    a, b, c, d, _ = _rates(list(_offers(table("messages")["rows"])))[0]
+    base = a + b * (design == "resource")
+    return {kind + "_sends": float(min(1, max(0, base + c * (kind == "high") + d * gain[kind + "_gain"])))
+            for kind in ("high", "low")}
+
+
+def evidence():
+    import numpy as np
+
+    data, errors, fits = table("messages"), {}, {}
+    offers = list(_offers(data["rows"]))
+    for session, design, high, gain, common, seen, raw in offers:
+        omit = None if held_back(session) else session
+        if omit not in fits:
+            fits[omit] = _rates(offers, omit)
+        rates = np.clip(fits[omit] @ [1, design, high, gain, common], 0, 1)
+        # Reuse the rate at this fee schedule if observed, otherwise the rate for that type in this design.
+        pool = [r for r in offers if r[0] != session and not held_back(r[0]) and r[1:3] == (design, high)]
+        same = [r for r in pool if r[3:5] == (gain, common)]
+        usual = np.mean([r[5] for r in same or pool])
+        errors.setdefault(session, []).append([100 * abs(rate - seen) for rate in (*rates, usual, raw, int(gain > 0))])
+    return [versus(errors, rivals=["one line across games", "no type offset", "one cost for both types",
+                                   "type and game alone", "the usual rate", "the rate at those fees",
+                                   "equilibrium play", "sending whenever the full prize covers the fee"],
+                   unit="signaling sessions", error="percentage points off", source=data["source"], locator=data["locator"],
+                   scope="Sending frequency by type in two laboratory games. Keep all blocks of each session together. "
+                         "Eight sessions calibrate the response to net gains. The comparison cannot establish transfer "
+                         "to other games or the equilibrium belief.")]
 
 
 def checks():
