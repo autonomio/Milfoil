@@ -280,26 +280,41 @@ Average repeated measurements at each end and withhold the 450 interior readings
 
 In [Geaney, Treadway and Smillie’s experiment](https://doi.org/10.1371/journal.pone.0131357) the easy task earns one displayed dollar on a winning draw. The harder task earns more on the same draw. With a 12% chance and a $3.04 prize, the expected increase is 0.12 × ($3.04 − $1) = $0.2448 on screen. Participants were offered 10% of winnings, so the extra work was worth **2.45 cents in expected cash**. For a worker who values only expected money and can complete either task, this is the most the extra effort and time can cost before the easy task pays better.
 
-Use `formalgen.phenomena.delegation.next_effort(history)` only for the [43 offers in their original order](../formalgen/phenomena/data/hard_task.json). Start with an empty list. Append 0 for each easy choice and 1 for each hard choice. The result is a probability for the next choice. The task measures willingness to work, with no observation of an employer’s return.
+Use `formalgen.phenomena.delegation.next_effort(history)` for [Geaney’s 43 offers](../formalgen/phenomena/data/hard_task.json). For the [four other cohorts](../formalgen/phenomena/data/familiar_offers.json) use `next_effort(history, schedule="shared")`. The sequences differ only on offer 20, with a 50% chance in Geaney and 12% in the others. Start with an empty list. Append 0 for easy, 1 for hard or `None` for a missed offer. The result is a probability for the next choice. The task measures willingness to work, with no observation of an employer’s return.
 
 All 94 participants saw the same sequence. Each of 41 development participants contributes a logistic response to payout probability, extra prize, expected extra pay and trial number. A penalty of half the sum of squared coefficients shrinks the fits toward the average at each offer. After each decision, give more weight to profiles that predicted it. The comparison omits the entire participant when fitting and scores each person once by root mean square probability error.
 
 Across 53 held-back people the earlier forecast had a mean error of 0.377. Adapting to response strength and recent workload lowered it to 0.374. The strongest simpler forecast, chosen on development participants, adapted to response strength alone and scored 0.375. The difference was inconclusive (paired sign flips, p = 0.24). The original comparison of 69 contracts in 14 papers remains separate, with only two papers held back.
 
+Four more cohorts contributed 9,220 decisions from 218 people. [Bryant et al.](https://doi.org/10.1371/journal.pone.0173439.s001) contributed 70 and [Gallagher et al.](https://osf.io/rv67g/) 100. In [Nunez et al.](https://doi.org/10.6084/m9.figshare.21127357.v2) use one usable placebo visit per person, 33 and 15 in the two studies. Split by source filename, a colon and the integer subject number. The chance and prize together identify each scheduled position, including six Bryant records with gaps. Missed offers occupy their position, contribute zero to recent workload and supply neither a likelihood update nor a scored choice.
+
+| Familiar offers | People held back | Mean error | Best rival | Paired p |
+|---|---:|---:|---:|---:|
+| Four new cohorts, separate fits | 113 | 0.379 | 0.380 | 0.612 |
+| Including Geaney, separate fits | 166 | 0.378 | 0.379 | 0.162 |
+| Four new cohorts, shared fit | 113 | 0.370 | 0.370 | 0.191 |
+| Including Geaney, shared fit for the four | 166 | 0.371 | 0.372 | 0.118 |
+
+The first two rows use the original method. After seeing those results we compared alternatives on development participants and repeated the test with one pool of 105 development participants for the four identical schedules. Every rival could use the pool. Geaney always kept its own fit. The strongest rival adapted only to workload in the first three rows and only to response strength in the last. **The advantage remains inconclusive.**
+
 ### Can we tell when the forecast will struggle?
 
-Use `formalgen.phenomena.delegation.effort_warning(history)` immediately after the first 17 choices shared by both tasks. Among these offers, 98 pairs have one offer at least as good on both chance and prize and better on at least one. Count a reversal when someone chose hard for the weaker offer and easy for the stronger one, in either order. The warning turns on at 10 reversals. It concerns this person's **next 17 choices in this task**. Changing costs or fatigue can produce the same pattern.
+Use `formalgen.phenomena.delegation.effort_warning(history)` immediately after the first 17 offers, provided every choice is recorded. Among these offers, 98 pairs have one offer at least as good on both chance and prize and better on at least one. Count a reversal when someone chose hard for the weaker offer and easy for the stronger one, in either order. The warning turns on at 10 reversals. It concerns this person's **next 17 choices in this task**. Changing costs or fatigue can produce the same pattern.
 
-Define high error as exceeding the 90th percentile of development participants’ root mean square probability errors on choices 18–34. Everyone reached trial 34. Each study group uses its own cutoff.
+Define high error as exceeding the 90th percentile of development participants’ root mean square probability errors on choices 18–34. The original two comparisons suggested the warning. We then fixed the rule and tested it on 81 of the 113 new held-back people who had all 34 choices. The last two rows score the same people with the separate fits above, using two definitions of high error.
 
 | Held-back group | Error cutoff | High error with warning | High error without warning |
 |---|---:|---:|---:|
 | Geaney, familiar offers | 0.423 | 9 of 10 | 10 of 43 |
 | Ohmann, unseen offers | 0.436 | 14 of 34 | 26 of 226 |
+| Four new cohorts, frozen Ohmann cutoff | 0.436 | 16 of 24 | 3 of 57 |
+| Four new cohorts, new development cutoff | 0.489 | 7 of 24 | 0 of 57 |
+
+With the earlier cutoff the warning caught 8 of 9 high errors in Bryant and 8 of 9 in Gallagher. All 24 warnings came from those two cohorts. The two placebo groups had only 16 complete held-back records and one high error, which the warning missed. With the follow-up shared forecast and the same earlier cutoff, 14 of the 24 flagged people and 3 of the 57 others had high error.
 
 Warnings miss many large errors. Both forecasts therefore adapt after **every** decision. Each fitted profile starts with 12 equally weighted possibilities. Multiply its log odds of choosing hard by ½, 1, 1½ or 2 to vary how consistently the person follows that profile. Add −⅓, 0 or ⅓ times the number of hard choices minus easy choices among the last three trials. This allows for rest, no effect or persistence. Average the resulting probabilities, then multiply each weight by the probability it gave the observed choice. The original forecast has multiplier 1 and zero workload effect.
 
-The comparison also tests switching to this forecast only on trials 18–34 after a warning. Every person and every observed choice still count. This is exploratory. Earlier analyses of the same participants suggested the warning, and alternative responses to recent work were compared on the development groups. A fresh sample would test how well it transfers.
+The comparison also tests switching to this forecast only on trials 18–34 after a warning. Every person and every observed choice still count in the forecast comparison. A warning is a reason for caution about the next predictions. It does not identify a lasting personal trait.
 
 ### Can we forecast a new offer?
 

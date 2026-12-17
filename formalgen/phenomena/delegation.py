@@ -1,5 +1,6 @@
 """Delegation and hidden effort."""
 
+from itertools import groupby
 from statistics import mean
 
 from . import compare, finite_inputs
@@ -147,7 +148,7 @@ def _profiles(features, choices):
     """Fit one logistic response per development participant, shrinking the coefficients toward zero."""
     import numpy as np
 
-    rate = (choices.sum(axis=0) + .5) / (len(choices) + 1)
+    rate = (np.nansum(choices, axis=0) + .5) / (np.isfinite(choices).sum(axis=0) + 1)
     baseline = np.log(rate / (1 - rate))
     x = np.column_stack([np.ones(len(rate)), (features - features.mean(0)) / features.std(0)])
     coefficients = _fit(x, choices, baseline, 1)
@@ -166,6 +167,8 @@ def _next(profiles, history):
     weights = np.ones(len(profiles)) / len(profiles)
     for accepted, rates in zip(history, profiles.T):
         yield float(weights @ rates)
+        if not np.isfinite(accepted):
+            continue
         weights *= rates if accepted else 1 - rates
         weights /= weights.sum()
     if len(history) < profiles.shape[1]:
@@ -192,10 +195,10 @@ def _warning(chances, rewards, history):
 
 
 def _load(past):
-    """Hard minus easy choices in the preceding three trials. Missing positions at the start count as zero."""
+    """Hard minus easy choices in the preceding three trials. Missing positions count as zero."""
     import numpy as np
 
-    load = np.column_stack([np.zeros(len(past)), (2.0 * past - 1).cumsum(1)])
+    load = np.column_stack([np.zeros(len(past)), np.nancumsum(2.0 * past - 1, axis=1)])
     load[:, 3:] -= load[:, :-3]
     return load
 
@@ -235,7 +238,7 @@ def _sequence(profiles, history):
         chance = 1 / (1 + np.exp(-base - effect * load))
         observed = np.where(history[:end - 1], chance[:, :, :-1], 1 - chance[:, :, :-1])
         weight = np.ones_like(chance)
-        weight[:, :, 1:] = observed.cumprod(2)
+        weight[:, :, 1:] = np.where(np.isfinite(history[:end - 1]), observed, 1).cumprod(2)
         totals.append(np.stack([weight.sum(1).T, (weight * chance).sum(1).T]))
     return _mix(totals)
 
@@ -267,26 +270,29 @@ def _adaptive(profiles, past, omit):
     return _mix(totals)
 
 
-def next_effort(history):
-    """Chance of choosing the harder task next, in the published 43-offer sequence."""
+def next_effort(history, *, schedule="geaney"):
+    """Chance of hard work on the next of 43 offers. Trial 20 pays with probability .50 (Geaney) or .12 (shared)."""
     import numpy as np
 
-    rows = table("hard_task")["rows"]
-    if len(history) >= len(rows[0]["hard"]) or any(choice not in (0, 1) for choice in history):
-        raise ValueError("Give 0 for easy and 1 for hard on each earlier offer, at most 42 choices.")
-    train = np.array([r["hard"] for r in rows if not held_back(r["participant"])])
-    profiles = _profiles(_offers(rows), train)
-    return float(_sequence(profiles, history)[0, -1])
+    if schedule not in ("geaney", "shared"):
+        raise ValueError("Choose the geaney or shared offer schedule.")
+    rows = table("hard_task")["rows"] if schedule == "geaney" else table("familiar_offers")["rows"]
+    if len(history) >= len(rows[0]["hard"]) or any(choice not in (0, 1, None) for choice in history):
+        raise ValueError("Give 0 for easy, 1 for hard or None for a missed offer, at most 42 choices.")
+    terms, choices, train = _trials(rows)
+    profiles = _profiles(terms, choices[train])
+    return float(_sequence(profiles, np.asarray(history, dtype=float))[0, -1])
 
 
-def _choice_test(data, forecasts, rivals, error, scope):
+def _choice_test(data, forecasts, rivals, error, scope, transfer=None):
     """Keep every choice in the grade. Assess the advance warning separately on the next 17 choices."""
     import numpy as np
 
     rows = data["rows"]
     _, choices, train = _trials(rows)
     adaptive, original = forecasts[:2]
-    alerted = np.array([_warning(r["probability"], r["reward"], r["hard"])["elevated"] for r in rows])
+    alerted = np.array([np.isfinite(history[:17]).all() and _warning(r["probability"], r["reward"], history)["elevated"]
+                        for r, history in zip(rows, choices)])
     gated = original.copy()
     gated[alerted, 17:34] = adaptive[alerted, 17:34]
     predictions = np.insert(forecasts, 4, gated, axis=0)
@@ -295,43 +301,78 @@ def _choice_test(data, forecasts, rivals, error, scope):
     study = versus(errors, rivals=[*_ADAPTIVE_RIVALS, *rivals], unit="participants", error=error,
                    source=data["source"], locator=data["locator"], scope=scope)
     later = np.sqrt(np.mean((adaptive[:, 17:34] - choices[:, 17:34]) ** 2, axis=1))
-    cutoff = np.sort(later[train])[int(np.ceil(.9 * len(train))) - 1]
-    unseen = np.ones(len(rows), dtype=bool)
+    eligible = np.isfinite(choices[:, :34]).all(1)
+    calibration = np.sort(later[train][eligible[train]])
+    unseen = eligible.copy()
     unseen[train] = False
-    difficult = unseen & (later > cutoff)
-    study["warning"] = dict(through=17, until=34, cutoff=float(cutoff), flagged=int(sum(unseen & alerted)),
-                            high_error=int(sum(difficult)), caught=int(sum(difficult & alerted)))
+
+    def warning(cutoff):
+        difficult = unseen & (later > cutoff)
+        return dict(through=17, until=34, cutoff=float(cutoff), eligible=int(unseen.sum()),
+                    flagged=int(sum(unseen & alerted)), high_error=int(sum(difficult)), caught=int(sum(difficult & alerted)))
+
+    study["warning"] = warning(calibration[int(np.ceil(.9 * len(calibration))) - 1])
+    if transfer is not None:
+        study["transfer"] = warning(transfer)
     return study
 
 
-def _hard_task():
-    """Each worker faces the same offers. Compare the full set of probability forecasts once per worker."""
+def _familiar(rows):
+    """Fit one familiar sequence. Never learn from a skipped offer."""
     import numpy as np
 
-    data, predictions, fits = table("hard_task"), [], {}
-    rows = data["rows"]
-    features = _offers(rows)
+    predictions = []
+    features, answers, train = _trials(rows)
     columns = [(0, 1, 2, 3), (0, 1, 2), (0, 1, 3), (0, 1), (2,), (0,), (1,), ()]
-    for row in rows:
-        who, choices = row["participant"], np.array(row["hard"])
-        omit = None if held_back(who) else who
-        if omit not in fits:
-            train = np.array([r["hard"] for r in rows if not held_back(r["participant"]) and r["participant"] != omit])
-            fits[omit] = [_profiles(features[:, use], train) for use in columns]
-        profiles, *others = fits[omit]
+
+    def fit(indices):
+        return [_profiles(features[:, use], answers[indices]) for use in columns]
+
+    shared = fit(train)
+    for i, choices in enumerate(answers):
+        profiles, *others = fit(train[train != i]) if i in train else shared
         forecasts = list(_sequence(profiles, choices))
         forecasts.extend(list(_next(model, choices)) for model in others)
-        forecasts.extend([profiles.mean(0), np.r_[.5, choices[:-1]],
-                          (1 + np.r_[0, choices[:-1].cumsum()]) / (2 + np.arange(len(choices)))])
+        past = choices[:-1]
+        count = np.r_[0, np.isfinite(past).cumsum()]
+        previous = np.r_[.5, past[np.isfinite(past)]][count]
+        forecasts.extend([profiles.mean(0), previous, (1 + np.r_[0, np.nancumsum(past)]) / (2 + count)])
         predictions.append(forecasts)
-    return _choice_test(data, np.stack(predictions, axis=1),
-                        rivals=["ignoring trial order", "ignoring expected extra pay",
-                                "separate effects of chance and prize", "extra pay alone",
-                                "chance alone", "prize alone", "a personal offset", "the usual rate at that offer",
-                                "the last choice", "the earlier share of hard choices"],
-                        error="root mean square error in choice probability",
-                        scope="One choice ahead in a familiar sequence. Earlier choices update response strength "
-                        "and the effect of recent workload. Participants were offered 10% of displayed winnings.")
+    return np.stack(predictions, axis=1)
+
+
+def _hard_task():
+    """Each person counts once. Keep the original result and the replication visible separately."""
+    import numpy as np
+
+    original, fresh = table("hard_task"), table("familiar_offers")
+    cohorts = groupby(fresh["rows"], key=lambda row: row["participant"].split(":")[0])
+    before = _familiar(original["rows"])
+    after = np.concatenate([_familiar(list(group)) for _, group in cohorts], axis=1)
+    combined = dict(rows=original["rows"] + fresh["rows"], source=original["source"],
+                    locator=original["locator"] + " " + fresh["source"] + " " + fresh["locator"])
+    options = dict(rivals=["ignoring trial order", "ignoring expected extra pay",
+                           "separate effects of chance and prize", "extra pay alone",
+                           "chance alone", "prize alone", "a personal offset", "the usual rate at that offer",
+                           "the last choice", "the earlier share of hard choices"],
+                   error="root mean square error in choice probability",
+                   scope="One choice ahead on up to 43 scheduled offers. Fit separately within each cohort. "
+                         "Earlier choices update response strength and the effect of recent workload.")
+    study = _choice_test(combined, np.concatenate([before, after], axis=1), **options)
+    study["original"] = _choice_test(original, before, **options)
+    # Freeze the earlier Ohmann development cutoff for the same opening schedule.
+    cutoff = .4356536672152738
+    study["replication"] = _choice_test(fresh, after, transfer=cutoff, **options)
+
+    # Follow-up on the same split. Share profiles only when all 43 offers match, for every rival too.
+    pooled = _familiar(fresh["rows"])
+    options["rivals"].append("fitting each cohort separately")
+    options["scope"] = "One choice ahead, sharing profiles across cohorts with the same 43 offers. Repeat comparison."
+    joint = np.concatenate([before, pooled], axis=1)
+    separate = np.concatenate([before[:1], after[:1]], axis=1)
+    study["pooled"] = _choice_test(combined, np.concatenate([joint, separate]), **options)
+    study["pooled"]["replication"] = _choice_test(fresh, np.concatenate([pooled, after[:1]]), transfer=cutoff, **options)
+    return study
 
 
 def _trials(rows):

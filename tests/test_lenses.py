@@ -80,14 +80,27 @@ class LensTests(TestCase):
                 m.next_effort(invalid)
 
     def test_effort_experiment_keeps_the_contract_comparison(self):
-        original, task, offers = model("delegation").evidence()
+        original, combined, offers = model("delegation").evidence()
         self.assertEqual((original["sources"], original["held_back"]["sources"]), (14, 2))
+        task, fresh, pooled = combined["original"], combined["replication"], combined["pooled"]
         self.assertEqual((task["sources"], task["held_back"]["sources"]), (94, 53))
         self.assertEqual(task["held_back"]["average"], [.374, .375])
         self.assertEqual(task["held_back"]["within"]["the earlier forecast"], .477)
         self.assertEqual(task["held_back"]["within"]["lens"], .462)
         self.assertGreater(task["held_back"]["luck"], .05)
         self.assertEqual(task["verdict"], "level")
+        for study, counts, average, luck in [
+                (fresh, (218, 113), [.379, .380], .612), (combined, (312, 166), [.378, .379], .162),
+                (pooled["replication"], (218, 113), [.370, .370], .191), (pooled, (312, 166), [.371, .372], .118)]:
+            self.assertEqual((study["sources"], study["held_back"]["sources"]), counts)
+            self.assertEqual(study["held_back"]["average"], average)
+            self.assertEqual(study["held_back"]["luck"], luck)
+            self.assertEqual(study["verdict"], "level")
+        self.assertEqual(pooled["held_back"]["within"]["fitting each cohort separately"], combined["held_back"]["within"]["lens"])
+        self.assertAlmostEqual(fresh["transfer"]["cutoff"], offers["warning"]["cutoff"])
+        for warning, counts in [(fresh["warning"], (81, 24, 7, 7)), (fresh["transfer"], (81, 24, 19, 16)),
+                                (pooled["replication"]["transfer"], (81, 24, 17, 14))]:
+            self.assertEqual(tuple(warning[k] for k in ("eligible", "flagged", "high_error", "caught")), counts)
         self.assertEqual((offers["sources"], offers["held_back"]["sources"]), (514, 260))
         self.assertEqual(offers["held_back"]["average"], [.341, .342])
         self.assertEqual(offers["held_back"]["within"]["the earlier forecast"], .460)
@@ -115,6 +128,36 @@ class LensTests(TestCase):
         for invalid in [history, history + [0, 0], history + [2]]:
             with self.assertRaises(ValueError):
                 m.effort_warning(invalid)
+
+    def test_effort_replication_keeps_the_schedule_and_skips_missing_answers(self):
+        import numpy as np
+
+        m = model("delegation")
+        rows = evidence.table("familiar_offers")["rows"]
+        self.assertEqual(len({r["participant"] for r in rows}), 218)
+        opening = evidence.table("hard_task")["rows"][0]
+        for row in rows:
+            self.assertEqual(row["probability"], opening["probability"][:19] + [.12] + opening["probability"][20:])
+            self.assertEqual(row["reward"], opening["reward"])
+        terms, choices, train = m._trials(rows)
+        self.assertEqual((len(train), np.isfinite(choices).sum(), np.isfinite(choices[:, :34]).all(1).sum()), (105, 9220, 149))
+        history = [1, None, 0, None]
+        with self.assertRaises(ValueError):
+            m.effort_warning(history + [0] * 13)
+        profiles = m._profiles(terms, choices[train])
+        past = np.array(history, dtype=float)
+        np.testing.assert_array_equal(m._load(past[None, :]), [[0, 1, 1, 0, -1]])
+        weights = profiles[:, 0] * (1 - profiles[:, 2])
+        self.assertAlmostEqual(list(m._next(profiles, past))[-1], np.average(profiles[:, 4], weights=weights))
+        forecast = m.next_effort(history, schedule="shared")
+        self.assertAlmostEqual(m._sequence(profiles, past)[0, -1], forecast)
+        for row in rows:
+            if evidence.held_back(row["participant"]):
+                row["hard"] = [0] * 43
+        with patch.object(m, "table", return_value={"rows": rows}):
+            self.assertAlmostEqual(m.next_effort(history, schedule="shared"), forecast)
+        with self.assertRaises(ValueError):
+            m.next_effort([], schedule="unknown")
 
     def test_adaptive_effort_replays_each_prefix_without_its_own_profile(self):
         import numpy as np
