@@ -3,7 +3,7 @@
 from math import isfinite, sqrt
 
 from . import compare, finite_inputs
-from .evidence import holds, shows
+from .evidence import holds, shows, table, versus
 
 
 SPEC = {
@@ -44,8 +44,6 @@ SPEC = {
         "https://polymathic-ai.org/the_well/datasets_overview/",
     ],
 }
-# The other seven flow, travel, act at a distance or were tuned to the spacing.
-UNTESTED = "Only 4 of 11 systems with a published model and a measured spacing meet its assumptions, too few to judge."
 
 
 @finite_inputs(SPEC)
@@ -115,6 +113,43 @@ def invariants():
     return [holds("Diffusion leaves the uniform mode unchanged", sample, uniform),
             holds("Renaming the two fields changes nothing", sample, swapped),
             holds("Nine times the spreading makes the same pattern three times as wide", sample, stretched)]
+
+
+def decay_rate(low_wave, low_rate, high_wave, high_rate, wave_number):
+    """Interpolate a relaxation rate when both fields spread equally. Rates are positive for decay."""
+    if not (all(map(isfinite, (low_wave, low_rate, high_wave, high_rate, wave_number)))
+            and 0 <= low_wave < high_wave and low_wave <= wave_number <= high_wave and 0 <= low_rate <= high_rate):
+        raise ValueError("Give two distinct ordered wave numbers bracketing the target and nonnegative, nondecreasing rates.")
+    # Equal spreading subtracts D k² from both eigenvalues. The anchors identify only the dominant rate.
+    diffusion = (high_rate - low_rate) / (high_wave ** 2 - low_wave ** 2)
+    uniform = diffusion * low_wave ** 2 - low_rate
+    return -predict(uniform, 0, 0, uniform, diffusion, diffusion, wave_number)["mode_rate"]
+
+
+def evidence():
+    from statistics import mean
+
+    data, errors = table("mode_rates"), {}
+    for row in data["rows"]:
+        points = row["points"]
+        lo, hi = min(x for x, _ in points), max(x for x, _ in points)
+        a, b = [mean(y for x, y in points if x == edge) for edge in (lo, hi)]
+        pure = (lo * a + hi * b) / (lo ** 2 + hi ** 2)
+        for x, rate in points:
+            if x == lo or x == hi:
+                continue
+            estimate = decay_rate(sqrt(lo), a, sqrt(hi), b, sqrt(x))
+            line = a + (b - a) * (sqrt(x) - sqrt(lo)) / (sqrt(hi) - sqrt(lo))
+            nearest = a if x - lo < hi - x else b
+            errors.setdefault(row["arxiv"], []).append(
+                [100 * abs(guess - rate) for guess in (estimate, a, b, (a + b) / 2, nearest, line, pure * x)])
+    return [versus(errors, rivals=["the coarsest mode", "the finest mode", "the mean of the endpoints",
+                                   "the closer endpoint in squared wave number", "a line in wave number",
+                                   "diffusion without uniform loss"],
+                   unit="relaxation papers", error="% of the plotted scale", source=data["source"], locator=data["locator"],
+                   scope="Use the two extreme wave numbers in each series to estimate the intermediate decay rates. "
+                         "This tests the mode rate with equal spreading. Only four of eleven candidate systems qualified "
+                         "for a separate test of spontaneous spacing, too few to judge.") | dict(cases="readings")]
 
 
 def checks():

@@ -25,6 +25,68 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_equal_spreading_preserves_the_uniform_part_of_decay(self):
+        m = model("pattern")
+        # A coupled pair has a dominant uniform eigenvalue of -1. Both fields spread at 0.4.
+        def decay(k):
+            return -m.predict(-2, 1, 1, -2, .4, .4, k)["mode_rate"]
+
+        for wave in (0, 1, 2, 3):
+            self.assertAlmostEqual(m.decay_rate(0, decay(0), 3, decay(3), wave), decay(wave))
+        self.assertAlmostEqual(m.decay_rate(1, 3, 3, 11, 2), 6)
+        for args in [(1, 2, 1, 3, 1), (0, 1, 2, 4, 3), (0, -1, 2, 3, 1), (0, 3, 2, 2, 1),
+                     (0, 1, 2, 3, float("nan"))]:
+            with self.assertRaises(ValueError):
+                m.decay_rate(*args)
+
+    def test_pattern_anchors_are_excluded_and_papers_stay_together(self):
+        rows = evidence.table("mode_rates")["rows"]
+        self.assertEqual((len(rows), sum(len(r["points"]) for r in rows)), (51, 553))
+        count = held = 0
+        for r in rows:
+            x = [k for k, _ in r["points"]]
+            self.assertEqual(x, sorted(x))
+            interior = sum(x[0] < k < x[-1] for k in x)
+            count += interior
+            if evidence.held_back(r["arxiv"]):
+                held += interior
+        self.assertEqual((count, held), (450, 334))
+        study, = model("pattern").evidence()
+        self.assertEqual((study["sources"], study["held_back"]["sources"]), (20, 11))
+        self.assertEqual(study["held_back"]["average"], [2.54, 6.49])
+        self.assertEqual(standing("pattern")["ranges"], [])
+
+    def test_effort_cost_uses_the_extra_prize_and_only_past_choices(self):
+        import numpy as np
+
+        m = model("delegation")
+        rows = evidence.table("hard_task")["rows"]
+        self.assertEqual(len(rows), 94)
+        self.assertEqual({len(r["hard"]) for r in rows}, {43})
+        self.assertAlmostEqual(m._offers(rows)[0, 2], .12 * (3.04 - 1))
+        history = [0, 1, 0, 1]
+        forecast = m.next_effort(history)
+        self.assertTrue(0 < forecast < 1)
+        profiles = m._profiles(m._offers(rows), np.array([r["hard"] for r in rows if not evidence.held_back(r["participant"])]))
+        for future in ([0] * 39, [1] * 39):
+            self.assertAlmostEqual(list(m._next(profiles, history + future))[4], forecast)
+        for r in rows:
+            if evidence.held_back(r["participant"]):
+                r["hard"] = [0] * 43
+        with patch.object(m, "table", return_value={"rows": rows}):
+            self.assertAlmostEqual(m.next_effort(history), forecast)
+        for invalid in ([2], [0] * 43):
+            with self.assertRaises(ValueError):
+                m.next_effort(invalid)
+
+    def test_effort_experiment_keeps_the_contract_comparison(self):
+        original, task = model("delegation").evidence()
+        self.assertEqual((original["sources"], original["held_back"]["sources"]), (14, 2))
+        self.assertEqual((task["sources"], task["held_back"]["sources"]), (94, 53))
+        self.assertEqual(task["held_back"]["average"], [.377, .378])
+        self.assertEqual(task["verdict"], "level")
+        self.assertEqual(standing("delegation")["ranges"], [])
+
     def test_sending_by_type_uses_only_development_sessions(self):
         m = model("signaling")
         rates = m.session_rates("resource", 200 / 1200, 1500 / 1200)
