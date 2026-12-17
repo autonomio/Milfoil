@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 51 were great, 8 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 52 were great, 7 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -193,6 +193,19 @@ With rotation frequency n in revolutions per second and diameter D, the airspeed
 The [UIUC Propeller Database](https://m-selig.ae.illinois.edu/props/propDB.html) measures thrust and torque separately. Divide nominal speeds rounded to 100 rpm into lower and upper halves. The comparison covers 14,876 upper-half readings for 254 designs. On 126 held-back designs, mean torque error was 2.09% against 2.20% for a robust local line. Nine in ten misses were within 4.51% against 4.69%. Each method won on 63 designs. The gain was inconclusive inside the slower run's range of advance ratios alone, with speed increases below 5% removed, or with entire product lines held back.
 
 The original 335 car comparisons remain inconclusive alone. The 11.5% range on force comes from keeping resistance coefficients fixed across both applications. The car-only range was 8.36%. Neither range measures the corrected shaft estimate.
+
+### Scaling from two fitted slopes
+
+Suppose a report gives individual amounts only for smaller members of a group. With all sizes and two fitted slopes, `formalgen.phenomena.scaling.group_amount(sizes, amounts, larger_sizes, overall_slope, larger_slope)` recovers the geometric mean amount of the larger members. For example, `group_amount([1], [3], [2, 8], 1, 1)` gives 12. Regress log amount on log size by ordinary least squares with an intercept, first for everyone, then for the larger group alone.
+
+Multiply each slope by the corresponding sum of squared deviations of log size. This gives the sum of cross-products. Subtract the two groups’ internal cross-products from the overall one. Divide what remains by the gap in mean log size and by the product of the group counts divided by their sum. That gives the gap in mean log amount. This identity works even when no single power describes the observations.
+
+The test computes both slopes from the same observations and rounds them to two decimals. It includes every split with at least one smaller and two larger members. Groups overlap. Each family or country counts equally. The earlier forecasts remain among the rivals.
+
+- Across 460 splits of 38 mammal families, the 15 held-back families gave an average miss of 0.0111 doublings against 0.0559 assuming equal group sizes. The 90th percentile fell from 0.155 to 0.023.
+- Across 193 splits of 15 countries, the eight held-back countries gave an average miss of 0.736% of metropolitan GDP against 2.51% after adding half a unit to the group weight. The 90th percentile fell from 7.72% to 1.17%. Equal group sizes gave 2.99%.
+
+Both original half splits alone remain inconclusive. The comparison reused the split after other trials. It was also inconclusive with slopes rounded to one decimal. Close group sizes on the log scale can amplify rounding errors. The result requires summaries of the larger amounts and supplies no range for forecasting from smaller observations alone.
 
 ### Strategy from opening choices
 

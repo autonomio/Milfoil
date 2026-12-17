@@ -25,6 +25,38 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_scaling_group_mean_needs_no_common_power(self):
+        from math import prod
+        from statistics import linear_regression
+
+        recover = model("scaling").group_amount
+        self.assertAlmostEqual(recover([1], [3], [2, 8], 1, 1), 12)
+        sizes, amounts = [1, 2, 3, 5, 6, 8, 9], [55, 17, 6, 13, 30, 2, 4]
+        for i in range(1, len(sizes) - 1):
+            def fit(j):
+                return linear_regression(list(map(log, sizes[j:])), list(map(log, amounts[j:]))).slope
+            actual = prod(amounts[i:]) ** (1 / (len(sizes) - i))
+            self.assertAlmostEqual(recover(sizes[:i], amounts[:i], sizes[i:], fit(0), fit(i)), actual)
+            self.assertAlmostEqual(recover([2 * x for x in sizes[:i]], [3 * y for y in amounts[:i]],
+                                            [2 * x for x in sizes[i:]], fit(0), fit(i)), 3 * actual)
+        for args in [([], [], [1, 2], 1, 1), ([1], [0], [2, 8], 1, 1), ([2], [1], [1, 3], 1, 1),
+                     ([1], [1], [2, 2], 1, 1), ([1], [1], [2, 3], 1, float("inf"))]:
+            self.assertRaises(ValueError, recover, *args)
+
+    def test_scaling_retains_the_original_half_split(self):
+        lens = model("scaling")
+        for table, city, count in [("metabolism", False, 460), ("cities", True, 193)]:
+            data = evidence.table(table)
+            cases = lens._groups(data, city)
+            self.assertEqual(sum(map(len, cases.values())), count)
+            for row in data["rows"]:
+                name, x, y = row.values()
+                self.assertEqual(len(cases[name]), len(x) - 2)
+                ratio = lens._larger_half(x, y, 1.15 if city else .75)
+                old = 100 * abs(ratio - 1) if city else abs(log(ratio, 2))
+                self.assertAlmostEqual(cases[name][len(x) // 2 - 1][3 if city else 4], old)
+        self.assertEqual(standing("scaling")["ranges"], [])
+
     def test_second_round_only_cooperators_facing_defection_can_switch(self):
         forecast = model("strategy").second_round
         for yes in range(6):
