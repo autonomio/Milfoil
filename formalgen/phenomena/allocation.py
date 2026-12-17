@@ -158,33 +158,125 @@ def invariants():
             holds("Changing budget units and weights together preserves the split", sample, rescaled)]
 
 
+def _two_missing(budgets, amounts, intercept, slope):
+    from math import isfinite
+
+    if (len(budgets) != 5 or len(amounts) != 3 or not all(isfinite(b) and b > 0 for b in budgets)
+            or not all(0 < a < b for a, b in zip(amounts, budgets)) or budgets[3] >= budgets[4]
+            or not isfinite(intercept) or not isfinite(slope) or slope <= 0):
+        raise ValueError("Give five positive budgets with the fourth below the fifth, three interior allocations, "
+                         "a finite intercept and a positive slope.")
+    scale = budgets[2]
+    x = [b / scale for b in budgets]
+    z = [a / scale for a in amounts]
+    if not all(isfinite(b) and b > 0 for b in x) or not all(0 < a < b for a, b in zip(z, x)):
+        raise ValueError("The normalized amounts must be finite and strictly inside the budget.")
+    other = [log(b - a) for b, a in zip(x, z)]
+    errors = [log(a) - intercept - slope * t for a, t in zip(z, other)]
+    # In a fit with an intercept both the sum of residuals and their product sum with log B vanish.
+    total = -sum(errors)
+    product = -sum(e * t for e, t in zip(errors, other))
+
+    def split(corrections):
+        if not all(-700 < intercept + c < 700 for c in corrections):
+            raise ValueError("The implied weights are outside the supported numeric range.")
+        return [predict(b, exp(intercept + c), 1, b, curvature=slope, curvature_a=1)["amount_a"]
+                for b, c in zip(x[3:], corrections)]
+
+    def adjust(left):
+        if min(left) <= 0:
+            raise ValueError("The implied split leaves no second allocation.")
+        a, b = map(log, left)
+        if b - a <= 1e-8:
+            raise ValueError("The two remaining amounts must be distinct and increasing.")
+        last = (product - a * total) / (b - a)
+        return total - last, last
+
+    return scale, x[3:], z[-1], split, adjust
+
+
+def recover_pair(budgets, amounts, intercept, slope):
+    """Estimate the last two allocations from an unweighted fit on all five, including the missing pair.
+
+    Regress log(A / scale) on log((budget - A) / scale), with scale the third budget. Supply only
+    the first three A amounts. This local solution assumes increasing spending on B in the last pair.
+    Rounded coefficients and close budgets can make recovery unreliable or impossible.
+    """
+    scale, x, _, split, adjust = _two_missing(budgets, amounts, intercept, slope)
+    current = split((0, 0))
+    for _ in range(32):
+        correction = adjust([b - a for b, a in zip(x, current)])
+        new = split(correction)
+        if all(isclose(v, w, rel_tol=1e-11) for v, w in zip(new, current)):
+            return [a * scale for a in new]
+        current = new
+    raise ValueError("The fitted split did not converge.")
+
+
+def _curve_guesses(budgets, amounts, intercept, slope):
+    scale, x, middle, split, adjust = _two_missing(budgets, amounts, intercept, slope)
+    base = split((0, 0))
+    out = [recover_pair(budgets, amounts, intercept, slope), [scale * v for v in base],
+           [scale * exp(intercept + slope * log(b)) for b in x]]
+    for left in ([b - a for b, a in zip(x, base)], x, [b - min(.9 * b, middle) for b in x],
+                 [b * (1 - middle) for b in x]):
+        d = adjust(left)
+        for guess in (split(d), [v * exp(e) for v, e in zip(base, d)],
+                      [v * (1 + e / (1 + slope * v / (b - v))) for b, v, e in zip(x, base, d)],
+                      [exp(intercept + e + slope * log(t)) for t, e in zip(left, d)]):
+            out.append([scale * min(b, max(0, v)) for b, v in zip(x, guess)])
+    return out
+
+
 def evidence():
-    """The middle fifth anchors unequal curvatures. The two richer fifths test them."""
+    """Reconstruct two allocations and compare with forecasts from the first three fifths alone."""
     power = 1 / .325
     fixed = "a need and a fixed share of the rest"
-    errors, data, surveys = {}, table("budgets"), {}
+    data, surveys = table("budgets"), {}
     for row in data["rows"]:
         food = [amount * share / 1000 for amount, share in zip(row["spending"], row["food_per_mille"])]
         surveys.setdefault(row["country"], []).append((row["spending"], food))
     more = [{country: mean(food[fifth] / food[2] for _, food in each) for country, each in surveys.items()} for fifth in (3, 4)]
+    original = "the original fixed-curvature allocation"
+    previous = [fixed, "the same amount of food whatever the budget", "the same step up from fifth to fifth",
+                "the usual ratio to the middle fifth elsewhere"]
+    fitted = ["the fitted curve alone", "using the whole budget in the curve"]
+    for left in ("the fitted remainder", "the whole budget", "the middle food amount", "the middle food share"):
+        fitted.extend(f"{method} using {left}" for method in (
+            "one allocation step", "multiplying by the residual factor", "a linear correction", "a direct power"))
+    raw, errors = {}, {}
     for country, each in surveys.items():
-        errors[country] = []
+        raw[country], errors[country] = [], []
         for spending, food in each:
             same = mean(food[:3])
             share = min(max(linear_regression(spending[:3], food[:3]).slope, 1e-9), 1 - 1e-9)
             need = max(0, (same - share * mean(spending[:3])) / (1 - share))
             weight = food[2] ** power / (spending[2] - food[2])
+            # Simulate reported coefficients. These use both of the allocations being recovered.
+            scale = spending[2]
+            fit = linear_regression([log((b - a) / scale) for b, a in zip(spending, food)], [log(a / scale) for a in food])
+            intercept, slope = round(fit.intercept, 4), round(fit.slope, 4)
+            guesses = _curve_guesses(spending, food[:3], intercept, slope) if slope > 0 else None
             for i, (budget, eaten) in enumerate(zip(spending[3:], food[3:])):
-                errors[country].append([100 * abs(guess / eaten - 1) for guess in (
+                old = [100 * abs(guess / eaten - 1) for guess in (
                     predict(budget, weight, 1, budget, curvature_a=power)["amount_a"],
                     predict(budget, share, 1 - share, budget, need)["amount_a"], same, food[2] + (i + 1) * (food[2] - food[1]),
-                    food[2] * usual(more[i], country))])
-    return [versus(errors, rivals=[fixed, "the same amount of food whatever the budget", "the same step up from fifth to fifth",
-                                   "the usual ratio to the middle fifth elsewhere"], unit="countries' household budgets",
-                   variants={"lens": dict(curvature_a=power, curvature=1, need_a=0), fixed: dict(curvature_a=0)},
-                   error="% off the spending on food", source=data["source"], locator=data["locator"], gives="amount_a",
-                   scope="Income fifths from 1988 to 2020. The middle fifth sets the weights, then the two richer fifths test "
-                         "the split. Food grows as other spending to the power 0.325, chosen on development countries. No cap.")]
+                    food[2] * usual(more[i], country))]
+                raw[country].append(old)
+                # A nonpositive slope cannot represent two diminishing marginal returns. Keep that survey in the score.
+                new = [100 * abs(g[i] / eaten - 1) for g in guesses] if guesses else [old[0]] * (1 + len(fitted))
+                errors[country].append([new[0], *old, *new[1:]])
+    description = dict(unit="countries' household budgets", error="% off the spending on food", source=data["source"],
+                       locator=data["locator"], gives="amount_a")
+    direct = dict(curvature_a=power, curvature=1, need_a=0)
+    simple = dict(curvature_a=0)
+    forecast = versus(raw, rivals=previous, variants={"lens": direct, fixed: simple}, **description,
+                      scope="The middle fifth anchors unequal curvatures. The two richer fifths test them.")
+    study = versus(errors, rivals=[original, *previous, *fitted], variants={original: direct, fixed: simple}, **description,
+                   scope="Recover the top two fifths from log food on log other spending fitted to all five, normalized "
+                         "by the middle budget and rounded to four decimals. A nonpositive slope uses the old split. "
+                         "The direct ranges apply only to the original equations. Forecasts alone remain inconclusive.")
+    return [study | dict(cases="reconstructions", reconstruction="a curve fitted using both missing amounts", forecast=forecast)]
 
 
 def checks():

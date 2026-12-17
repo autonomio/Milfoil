@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 53 were great, 6 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 54 were great, 5 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -256,6 +256,16 @@ Two units supply 75% and 25% of a plant's gross electricity. Their sampled gross
 The [EPA hourly records](https://zenodo.org/records/24051909) give 9,790 pairs of units over 2018–25. Sample 100 full operating hours per unit at regular intervals through the year. Compute gross efficiency as 3.412 times sampled MWh divided by sampled heat in million Btu. For the other hours only the output shares enter the estimate. The observed combined heat for those hours supplies the check.
 
 On 443 held-back plants, the mean miss was 0.242% against 0.255% for the output-weighted arithmetic mean less variance divided by that mean. Nine in ten misses were within 0.534% against 0.555%. The gain held in both four-year periods. With only 24 sampled hours the 90th percentiles tied. This reconstruction needs the output mix and representative samples.
+
+### Allocation from a fitted budget curve
+
+`formalgen.phenomena.allocation.recover_pair(budgets, amounts, intercept, slope)` estimates the last two allocations to A from five budgets, the first three allocations and a regression that used **all five** allocations. For each fifth, B is its budget minus A. Divide A and B by the third budget, then fit log A on log B with an intercept and equal weights. Use natural logs.
+
+A positive slope gives the curvature for B when A has unit curvature. First split each of the two larger budgets at equal marginal worth. The missing residuals must cancel both the sum of the three known residuals and their sum weighted by log B. Correct the two log weights, update both allocations and repeat. This gives a local solution. Nearly equal remaining amounts and coarse coefficients can make recovery unreliable.
+
+The comparison simulates reporting both coefficients to four decimal places from the [Eurostat household budgets](https://ec.europa.eu/eurostat/databrowser/view/hbs_str_t223/default/table?lang=en). It keeps 162 surveys across 34 countries. Malta in 2005 gave a negative slope, so the curve methods use the previous allocation there. On 12 held-back countries the average miss was 0.139% against 0.178% after just one correction. Nine in ten misses were within 0.0344% against 0.127%. The mean includes the much larger fallback errors. Earlier results were known and several precisions were tried. Three decimals gave no clear advantage.
+
+The original forecast from the middle fifth alone remains inconclusive. The 9.72% and 23.5% ranges still refer to the original unequal-curvature and common-curvature calculations respectively.
 
 ### Complementarity in a factorial summary
 
