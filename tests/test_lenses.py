@@ -25,6 +25,39 @@ def same(a, b):
 
 
 class LensTests(TestCase):
+    def test_spots_distinguish_a_half_period_from_rotation(self):
+        import numpy as np
+
+        m = model("synchronization")
+        t = np.arange(3600) * .020434
+        x = np.cos(2 * np.pi * t / 5) + 2 * np.sin(4 * np.pi * t / 5)
+        self.assertAlmostEqual(m._spot_window(x, 22)[0], 2.5, delta=.01)
+        self.assertAlmostEqual(m.spot_period(22, .1, x), 5, delta=.01)
+        self.assertEqual(m.spot_period(22, .1, x), m.spot_period(22, .1, -3 * x))
+        for args in [(0, 0, x), (1, -.1, x), (1, .1, x[:499]), (1, .1, np.zeros(900)),
+                     (1, .1, x.reshape(2, -1)), (1, .1, np.full(900, np.nan))]:
+            self.assertRaises(ValueError, m.spot_period, *args)
+
+    def test_spot_orbit_preference_and_scope(self):
+        m = model("synchronization")
+        # Only the orbital preference changes the winner. A missing depth has the default preference.
+        window = [3., 3., [.2] + [0.] * 8, [0.] * 9, [.1] + [0.] * 8]
+        self.assertEqual(m._spot_estimates(8, 0., window)[0], 8)
+        self.assertEqual(m._spot_estimates(8, .002, window)[0], 8)
+        self.assertEqual(m._spot_estimates(8, .001, window)[0], 3)
+        self.assertEqual(m._spot_estimates(12, .01, window)[0], 3)
+        windows = evidence.table("spot_windows")["rows"]
+        stars = evidence.table("synchronization")["rows"]
+        self.assertEqual([r["star"] for r in stars], [r["star"] for r in windows])
+        self.assertTrue(all(r["windows"] for r in windows))
+        self.assertEqual(sum(len(r["windows"]) for r in windows), 8875)
+        result, = m.evidence()
+        self.assertEqual(result["sources"], 581)
+        self.assertEqual(result["held_back"]["sources"], 298)
+        self.assertEqual(result["forecast"]["verdict"], "level")
+        self.assertIn("Kepler brightness", evidence._sentence(result))
+        self.assertEqual(standing("synchronization")["ranges"], [])
+
     def test_choice_policy_conditions_on_history(self):
         choose = model("decision").next_choice
         here = [1, 2, 1, 4]

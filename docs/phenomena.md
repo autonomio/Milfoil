@@ -83,7 +83,7 @@ A great lens gives a tighter range than anything simpler, on cases it has not se
 | behind | A guess does clearly better in at least one comparison |
 | untested | No measurements yet, or too few sources to rule out luck |
 
-`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 55 were great, 4 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
+`milfoil phenomena --standing` prints the grade of all 64 and each comparison in a sentence. In December 2026, 56 were great, 3 level, 1 behind and 4 untested. `--check` adds the source, the scope and how far off the lens and every guess were. To question a lens, add a stronger guess to its `evidence` and judge it again.
 
 A grade is a label and blocks nothing. It speaks only for the comparison it names. A law of nature that is level is not in doubt. Its simplest form did no better than a simple guess on those data, which matters to anyone using that form. For a theorem the data can only show how well a real case meets its assumptions.
 
@@ -206,6 +206,16 @@ The test computes both slopes from the same observations and rounds them to two 
 - Across 193 splits of 15 countries, the eight held-back countries gave an average miss of 0.736% of metropolitan GDP against 2.51% after adding half a unit to the group weight. The 90th percentile fell from 7.72% to 1.17%. Equal group sizes gave 2.99%.
 
 Both original half splits alone remain inconclusive. The comparison reused the split after other trials. It was also inconclusive with slopes rounded to one decimal. Close group sizes on the log scale can amplify rounding errors. The result requires summaries of the larger amounts and supplies no range for forecasting from smaller observations alone.
+
+### Synchronization from a brightness record
+
+Two active regions on opposite sides of a star can make the strongest brightness period half the actual rotation period. Use `formalgen.phenomena.synchronization.spot_period(orbit_days, depth, flux)` to choose among the strongest period, twice that period and the orbital period. Supply the fractional primary eclipse depth, or zero when unknown. Give a detrended record with eclipses removed and gaps filled, sampled every 0.020434 day. The collector shows the exact masking and resampling.
+
+Fold the signal at each candidate period. For the first two harmonics, add four times the root mean square amplitude and the real part of the correlation between adjacent turns normalized by power. For orbits shorter than 12 days, give one extra point to candidates within 0.25 natural log units of the orbital period. Omit this preference for a known depth below 0.002. These are empirical choices.
+
+The comparison uses 8,875 non-overlapping records of up to 90 days from the [Villanova catalog](https://keplerebs.villanova.edu/). Each of the 581 systems has the same total weight. The target is the [Lurie et al. catalog period](https://doi.org/10.3847/1538-3881/aa974d), derived from the same Kepler observations. Only 28 of 298 held-back stars have depths that turn off the preference. The advantage over ignoring depth is exploratory. Other choices of weights and record length were examined. With 60 or 120 days the comparison was inconclusive.
+
+This is a way to interpret a measured signal. The orbital forecast alone remains inconclusive. The comparison gives no error range for the phase equation and cannot establish that tides caused synchronization.
 
 ### Decision one choice ahead
 
