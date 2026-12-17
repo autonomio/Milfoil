@@ -478,11 +478,11 @@
   "ranges": []
  },
  "consensus": {
-  "grade": "level",
+  "grade": "great",
   "lines": [
    "Model.",
    "Beats each player's early weight alone on 50 groups it had not seen. In nine of ten groups it was at most 19.8 points off the revised guess, against 20.4.",
-   "No clear gain over one weight for everybody on 12 papers it had not seen. In nine of ten papers it was at most 44.6 % of the gap off, against 45.3."
+   "Beats log odds of ranks on 12 papers with ranked revisions it had not seen. In nine of ten papers with ranked revisions it was at most 9.27 % of the gap off, against 9.29."
   ],
   "ranges": []
  },

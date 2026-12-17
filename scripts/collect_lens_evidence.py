@@ -1902,6 +1902,16 @@ def advised():
         final=tens.pop("second_estimate"), advice=pd.DataFrame(tens).mean(axis=1), scale=1))
 
 
+def _advice_groups():
+    for paper, source, d in advised():
+        d = d.assign(**d[["first", "advice", "final"]].apply(pd.to_numeric, errors="coerce").div(
+            pd.to_numeric(d["scale"], errors="coerce").abs(), axis=0)).replace([np.inf, -np.inf], np.nan)
+        d = d.dropna(subset=["person", "first", "advice", "final"])
+        d = d[(d.advice != d["first"]) & ((d.final - d["first"]).abs() <= 3 * (d.advice - d["first"]).abs())]
+        groups = (g.sort_values("trial", kind="stable") for _, g in d.groupby("person", sort=False) if len(g) > 1)
+        yield paper, source, islice(groups, 60)
+
+
 @collects("advice", source="https://osf.io/jgmd6/",
           locator="Open data of 20 papers, named row by row. People estimate a distance, price, number, chance or direction, see what "
                   "other people or a machine say and estimate again. For up to 60 people per experiment: sum of move times gap over the "
@@ -1910,19 +1920,43 @@ def advised():
           licence="Open data, CC BY, CC BY-SA (Yavuz), LGPL (Anckaert), MIT or none stated. Only these sums are kept",
           columns=["paper", "source", "early", "late", "moved"])
 def advice():
-    for paper, source, d in advised():
-        d = d.assign(**d[["first", "advice", "final"]].apply(pd.to_numeric, errors="coerce").div(
-            pd.to_numeric(d["scale"], errors="coerce").abs(), axis=0)).replace([np.inf, -np.inf], np.nan)
-        d = d.dropna(subset=["person", "first", "advice", "final"])
-        d = d[(d.advice != d["first"]) & ((d.final - d["first"]).abs() <= 3 * (d.advice - d["first"]).abs())]
+    for paper, source, groups in _advice_groups():
         people = []
-        for _, g in d.groupby("person", sort=False):
-            if len(g) > 1 and len(people) < 60:
-                g = g.sort_values("trial", kind="stable").assign(none=np.nan)
-                # Each question is a run of two rows, the estimate before the advice and the one after it.
-                people.append(moves(pd.DataFrame(dict(p=g[["first", "final"]].to_numpy().ravel(), run=np.arange(len(g)).repeat(2),
-                                                      o=g[["advice", "none"]].to_numpy().ravel()))))
+        for g in groups:
+            g = g.assign(none=np.nan)
+            # Each question is a run of two rows, the estimate before the advice and the one after it.
+            people.append(moves(pd.DataFrame(dict(p=g[["first", "final"]].to_numpy().ravel(), run=np.arange(len(g)).repeat(2),
+                                                  o=g[["advice", "none"]].to_numpy().ravel()))))
         yield paper, source, *zip(*people)
+
+
+@collects("revisions", source="https://osf.io/jgmd6/",
+          locator="Same people and late questions as advice. Per person, normalize absolute gaps by their joint Euclidean "
+                  "length. For partial moves and moves away separately, keep gaps, ranks of absolute weight and absolute "
+                  "move (ties at ten decimal places before normalization), mean and population SD of weight, mean move. "
+                  "For scoring only, keep absolute weights and the sum of squared misses at or beyond full acceptance.",
+          licence="See advice and the original studies named there. Derived ratios, ranks and summaries only.",
+          columns=["paper", "source", "people"], digits=12)
+def revisions():
+    for paper, source, groups in _advice_groups():
+        people = []
+        for g in groups:
+            late = g.iloc[len(g) // 2:]
+            gap = (late.advice - late["first"]).to_numpy(float)
+            weight = (late.final - late["first"]).to_numpy(float) / gap
+            x = abs(gap) / np.linalg.norm(gap)
+            accepted = weight >= 1 - 1e-9
+            parts = []
+            for keep in ((weight > 0) & ~accepted, weight < 0):
+                if not keep.any():
+                    parts.append(None)
+                    continue
+                w = abs(weight[keep])
+                sizes = x[keep]
+                ranks = [np.unique(v.round(10), return_inverse=True)[1] for v in (w, abs(gap[keep]) * w)]
+                parts.append([[sizes, *ranks, w.mean(), w.std(), (sizes * w).mean()], w])
+            people.append([sum((x[accepted] * (weight[accepted] - 1)) ** 2), *parts])
+        yield paper, source, people
 
 
 @collects("sorting", source="https://opportunityinsights.org/data/",
