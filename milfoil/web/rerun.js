@@ -17,15 +17,17 @@ export function compact(v, a) {
 }
 
 // The saved curves stay in the figure as faint dots, so the change reads against the answer.
-function ghosted(latest, saved, drawing) {
+// A given held as a one-value control changes in every row, so rows match on the other controls.
+function ghosted(latest, saved, drawing, changed = []) {
   const receipt = structuredClone(latest.receipt), was = saved.result;
-  const at = new Map(was.rows.map(row => [JSON.stringify(row.controls), row.predictions]));
+  const id = row => JSON.stringify(Object.entries(row.controls).filter(([k]) => !changed.includes(k)));
+  const at = new Map(was.rows.map(row => [id(row), row.predictions]));
   const rows = receipt.result.rows;
   // A sweep that kept other settings has nothing to set beside the rerun.
-  if (!rows.every(row => at.has(JSON.stringify(row.controls)))) return {receipt, figure:latest.figure};
+  if (!rows.every(row => at.has(id(row)))) return {receipt, figure:latest.figure};
   for (const [k, s] of Object.entries(was.surfaces)) receipt.result.surfaces[SAVED+k] = s;
   for (const row of rows) {
-    for (const [k, v] of Object.entries(at.get(JSON.stringify(row.controls)))) row.predictions[SAVED+k] = v;
+    for (const [k, v] of Object.entries(at.get(id(row)))) row.predictions[SAVED+k] = v;
   }
   const ghosts = drawing.figure.marks.filter(m => m.kind==="path" && m.at==="series")
     .map(m => ({...m, case:SAVED+(m.case ?? drawing.case), pen:4, dashed:"2 4"}));
@@ -36,7 +38,7 @@ function ghosted(latest, saved, drawing) {
 const shelves = new Map();
 const KEPT = 8;
 
-export function rerun({key, stage, note, givens, drawing, saved, purpose, add, button, icon, post, ask,
+export function rerun({key, stage, note, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
                        kept = [], keep = null, unkeep = null}) {
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
@@ -69,7 +71,8 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, add, b
   };
   stage.add([sentence, shelf, bar], {
     look: extra => active() ?
-      {...extra, ...ghosted(latest, saved, drawing), case:latest.case, rerun:true, assumed:list(moved(), values)} : extra,
+      {...extra, ...ghosted(latest, saved, drawing, moved().map(g => g.key)), case:latest.case, rerun:true,
+        assumed:list(moved(), values)} : extra,
     after: drawn,
     kept: () => fixed() ? {fixed:fixed()} : {},
     // The canvas keeps a rerun once the engine has answered for the newest givens.
@@ -259,9 +262,13 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, add, b
       if (on) b.ariaLabel = "Kept on this turn. Remove it";
     }
     button(tools, "Reset", () => reset()).prepend(icon("close"));
-    if (ask && latest && !latest.error) button(tools, "Ask about this", () => ask(
-      "I reran “"+purpose+"” with "+list(changed, values)+" instead of "+list(changed, start)+
-      ". The engine says: "+latest.figure.note.split(/(?<=[.!?])\s/)[0]+" What does this change?"), "ask").append(icon("arrow"));
+    // The question names the figure as the reader saw it, and the case it shows when there are several.
+    if (ask && latest && !latest.error) button(tools, "Ask about this", () => {
+      const cases = latest.figure.cases || {}, which = Object.keys(cases).length > 1 && cases[latest.case];
+      const named = (title || purpose).replace(/[\s.!?:;,]+$/, "");
+      ask("I reran “"+named+"”"+(which ? " for "+which : "")+" with "+list(changed, values)+" instead of "+list(changed, start)+
+        ". The engine says: "+latest.figure.note.split(/(?<=[.!?])\s/)[0]+" What does this change?", bar);
+    }, "ask").append(icon("arrow"));
   }
 
   line();

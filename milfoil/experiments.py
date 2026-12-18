@@ -311,7 +311,9 @@ class _Experiment:
         return json.loads(canonical(receipt))
 
     def _forecast_ranges(self, rows):
-        """Calibrate retained root predictions only, outside the sweep."""
+        """Calibrate retained root predictions only, outside the sweep. A stated system forecasts nothing."""
+        if self.manifest.stated:
+            return
         name = self.plan["nodes"][0]["model"]
         judged = {r["output"] for r in phenomena.standing(name)["ranges"]}
         displays = [k for k in self.manifest.displays if k in judged]

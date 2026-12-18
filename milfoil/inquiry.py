@@ -21,7 +21,7 @@ from .artifacts import Artifact, validate_files
 from .manifest import Manifest, Number, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt, ranges
 from .public_data import MAX_SOURCES, fetch
-from .rerun import adjustable, request as rerun_request
+from .rerun import adjustable, held as rerun_held, request as rerun_request
 from .research_settings import Research
 from .tracing import destination
 from .visuals import CATALOG, GUIDE, OFFERED, RETIRED, Reference, Visual, check_parameters, complete_visual
@@ -324,6 +324,9 @@ models says what was compared. If a finding rests on a lens that is not great, s
 journal and name the simpler guess that did as well or better.
 Read each retained row's forecast_ranges[case][display] for its low, high and on.
 An absent entry means there is no applicable range. Never rerun a point to check.
+Set stated to true when the question itself gives the system and every input, as a
+textbook or what-if problem does. Its answer follows from those inputs exactly, so it
+carries no forecast range. Leave it out for anything measured or estimated.
 give_or_take summarizes the ranges at the extremes and the last setting. On measurements the lens
 had not seen, a range this wide held nine in ten. State such a forecast with its range, never
 as a bare number. The range takes the inputs as exact and the case as one like those in
@@ -626,7 +629,7 @@ def _kept_runs(turns, kept, sources):
         check = turn["checks"][element["check"]]
         if check["receipt_id"] not in known:
             continue
-        written = check["request"]["document"]["fixed"]
+        written = rerun_held(check["request"])
         runs.append(dict(turn=entry["turn"] + 1, figure=element["title"], purpose=check["purpose"],
                          receipt_id=check["receipt_id"], fixed=entry["fixed"],
                          written_for={k: written[k] for k in entry["fixed"]}))
@@ -963,7 +966,7 @@ def check_kept(turns, kept):
             raise ValueError("A kept rerun names no plotted experiment")
         request = turns[n]["checks"][answer["elements"][i]["check"]]["request"]
         rerun_request(request, fixed)
-        held = request["document"]["fixed"]
+        held = rerun_held(request)
         if not set(fixed) <= set(adjustable(request)) or any(fixed[k] == held[k] for k in fixed):
             raise ValueError("Keep only givens you changed on the figure")
         shelf = shelves.setdefault((n, i), [])
@@ -1037,7 +1040,7 @@ def _reference(turn, selection):
                 reference["reading"]["fits"] = fits(point, display, reading)
         if fixed := selection.get("fixed"):
             # What the reader saw came from these givens, not from the saved receipt.
-            written = check["request"]["document"]["fixed"]
+            written = rerun_held(check["request"])
             return reference | dict(rerun=dict(fixed=fixed, written_for={k: written[k] for k in fixed}))
         return reference | dict(value=row["predictions"][selection["case"]][display])
     return reference | dict(progress=_played(selection))
@@ -1295,7 +1298,15 @@ class Inquiry:
             elif action == "retry" and book["phase"] == "interrupted":
                 book = book | dict(phase="thinking" if self.responder else "waiting", error="")
                 launch = True
-            elif action in ("turn", "configure") and book["phase"] in ("empty", "ready"):
+            elif (action in ("turn", "configure") and book["phase"] in ("empty", "ready")
+                  or action == "turn" and book["phase"] == "interrupted" and book["turns"]
+                  and book["turns"][-1]["answer"] is None):
+                if book["phase"] == "interrupted":
+                    # A question cut off before its answer can be asked again in other words.
+                    # Its unanswered turn gives way, and a first question renames the inquiry.
+                    dropped, rest = book["turns"][-1], book["turns"][:-1]
+                    title = "" if not rest and book["title"] == dropped["input"] else book["title"]
+                    book = book | dict(turns=rest, title=title, phase="ready" if rest else "empty", error="")
                 if event.design is not None:
                     book = book | dict(design=event.design.check())
                 if action == "turn":

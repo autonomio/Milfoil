@@ -34,6 +34,24 @@ class Request(unittest.TestCase):
                          {k: v for k, v in request["document"].items() if k not in ("fixed", "claims")})
         self.assertNotEqual(request["document"]["claims"], [])
 
+    def test_a_control_held_at_one_value_is_a_given_too(self):
+        # A question's own rates often come as one-value controls, such as 12 L a minute written "12/60".
+        request, _ = saved("Tank capacity")
+        document = request["document"]
+        document["controls"] |= {"outflow": ["5/2"]}
+        del document["fixed"]["outflow"]
+        receipt = agent.run(request)["result"]
+        self.assertEqual(rerun.held(request), {"outflow": 2.5} | document["fixed"])
+        found = {g["key"]: g for g in rerun.givens(request, receipt)}
+        self.assertEqual((found["outflow"]["value"], found["outflow"]["unit"]), (2.5, "L/s"))
+        self.assertNotIn("inflow", found)
+        changed = rerun.request(request, {"outflow": 3, "initial": 10})
+        self.assertEqual(changed["document"]["controls"], document["controls"] | {"outflow": [3]})
+        self.assertEqual(changed["document"]["fixed"], document["fixed"] | {"initial": 10})
+        self.assertTrue(agent.run(changed)["ok"])
+        with self.assertRaises(ValueError):
+            rerun.request(request, {"inflow": 3})
+
     def test_refuses_givens_the_experiment_does_not_hold(self):
         request, _ = saved("Tank capacity")
         for fixed in ({}, {"inflow": 3}, {"nope": 1}, {"initial": float("nan")}, {"initial": float("inf")},
@@ -69,7 +87,9 @@ class Givens(unittest.TestCase):
         self.assertEqual(rerun._adjust(-3, "m/s signed", shown)["min"], None)
         whole = rerun._adjust(25, "individuals", shown)
         self.assertEqual((whole["whole"], whole["step"]), (True, 2))
-        self.assertEqual(rerun._inline("1/s share of the stock lost"), "1/s")
+        # A bare rate reads per second: "0 1/s" would read as "01/s".
+        self.assertEqual(rerun._inline("1/s share of the stock lost"), "per s")
+        self.assertEqual(rerun._inline("1/s"), "per s")
         self.assertEqual(rerun._inline("N s/m"), "N s/m")
 
     def test_refusals_name_the_lens_and_the_setting_where_the_sweep_left_it(self):
@@ -78,6 +98,14 @@ class Givens(unittest.TestCase):
         self.assertFalse(response["ok"])
         self.assertRegex(rerun.refusal(response["message"], receipt),
                          r"^Outside the Accumulation and conservation lens at inflow [\d.]+ L/s\. Nonnegative volumes")
+        # A given held as a one-value control is no place along the sweep, and it reads as the reader set it.
+        document = request["document"]
+        document["controls"] |= {"outflow": ["5/2"]}
+        del document["fixed"]["outflow"]
+        receipt = agent.run(request)["result"]
+        response = agent.run(rerun.request(request, {"outflow": 0}))
+        said = rerun.refusal(response["message"], receipt, fixed={"outflow": 0})
+        self.assertRegex(said, r"^Outside the Accumulation and conservation lens at inflow [\d.]+ L/s\. Nonnegative")
         self.assertEqual(rerun.refusal("Something else", receipt), "Something else")
         self.assertEqual(rerun.refusal(None, receipt), "The engine could not run these givens.")
 

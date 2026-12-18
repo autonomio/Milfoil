@@ -1,4 +1,4 @@
-import {svg} from "./plot.js";
+import {axis, svg} from "./plot.js";
 
 // How a turn formed, as a lab notebook: the question, what was read, the framing, each
 // experiment as it runs and replays, then the answer. Live while the turn runs, and kept
@@ -31,7 +31,7 @@ function host(url) {
 function sparkline(parent, check, preview) {
   const {rows, surfaces} = check.response.result.result;
   const chart = svg("svg", {class:"nb-spark", viewBox:"0 0 100 40", preserveAspectRatio:"none", "aria-hidden":true}, parent);
-  const xs = rows.map(r => preview.x==null ? r.index : r.controls[preview.x]);
+  const xs = rows.map(r => axis(r, preview.x ?? null));
   const keys = Object.keys(surfaces).sort((a,b) => (a===preview.case)-(b===preview.case));
   const ys = keys.flatMap(k => rows.map(r => r.predictions[k][preview.y]));
   const [x0,x1,y0,y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -43,7 +43,7 @@ function sparkline(parent, check, preview) {
   }
 }
 
-export function notebook(page, {surface, add, button, icon, lensName, solverName, stages, onOpen, onRetry}) {
+export function notebook(page, {surface, add, button, icon, lensName, solverName, stages, onOpen, onRetry, onEdit}) {
   const list = add(page, "ol", "nb-entries");
   const entries = new Map(), rows = [];
   let live = null, first = true;
@@ -161,7 +161,25 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
     const {body} = entry("paused", "Paused");
     const text = body.querySelector(".nb-text") || add(body, "p", "nb-text");
     text.textContent = error || "This turn stopped before it finished.";
-    if (!body.querySelector("button")) button(body, "Retry turn", onRetry, "primary").prepend(icon("retry"));
+    if (!body.querySelector("button")) {
+      const actions = add(body, "div", "nb-actions");
+      button(actions, "Retry turn", onRetry, "primary").prepend(icon("retry"));
+      if (onEdit) button(actions, "Edit the question", onEdit, "link").prepend(icon("write"));
+    }
+  }
+  // A retry starts its own clock. What the first attempt left carries no time of this one.
+  function retried(on) {
+    const body = entries.get("question")?.body;
+    const note = body?.querySelector(".nb-retried");
+    if (on && body && !note) add(body, "p", "nb-note nb-retried", "Retried after a pause. Times count from the retry.");
+    if (!on) note?.remove();
+    for (const e of entries.values()) {
+      // Untimed, or marked so by an earlier update and not stamped since.
+      const blank = !e.time.textContent || e.time.textContent === "earlier";
+      const earlier = on && blank && !["live", "paused"].includes(e.id);
+      if (blank) e.time.textContent = earlier ? "earlier" : "";
+      e.time.classList.toggle("nb-earlier", earlier);
+    }
   }
   function liveRow(text, t) {
     if (!live) {
@@ -198,6 +216,7 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
     if (turn.answer) { answer(turn); stamp("answer", at("ready")); }
     if (phase==="interrupted" && !turn.answer) paused(error);
     else drop("paused");
+    retried(steps[0]?.status==="retry");
     const pending = !turn.answer && phase!=="interrupted";
     if (pending) {
       const status = progress?.cancelling ? "Cancelling" : progress ? stages[progress.status] || "Working" :

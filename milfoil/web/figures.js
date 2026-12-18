@@ -1,4 +1,4 @@
-import {axis, caption, draw, lettering, name, number, shown, svg} from "./plot.js";
+import {axis, caption, draw, lettering, name, number, setting, shown, svg, varied} from "./plot.js";
 import {player} from "./visual-kit.js";
 import {visual} from "./visuals.js";
 
@@ -226,12 +226,13 @@ function experiment(root, element, turn, inspect) {
   const position = add(readout, "span");
   const value = add(readout, "output");
   const chart = svg("svg", {class:"mf-chart", role:"img"}, root);
+  const keys = figure.x === null ? varied(rows) : [];
   let ruler, cursor;
   function show(i) {
     const row = rows[i], {x,y} = figure;
     ruler?.select(i);
     const {x:sx, y:sy} = figure.display || {};
-    position.textContent = x === null ? "Row " + (i+1) : sx ? name(x) + " " + shown(axis(row,x), sx) :
+    position.textContent = x === null ? setting(row, keys, plan) : sx ? name(x) + " " + shown(axis(row,x), sx) :
       name(x) + " " + number(axis(row,x)) + " " + (plan.inputs[x] || "");
     const say = v => sy ? shown(v, sy) : number(v) + " " + plan.displays[y];
     const was = row.predictions[SAVED + key]?.[y];

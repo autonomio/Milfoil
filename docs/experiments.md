@@ -34,6 +34,7 @@ Edit the child before running it to test a change. Source files can be JSON or s
 | --- | --- |
 | `version`, `question`, `model` | `milfoil/experiment/v1`, a nonempty question, and a family name or number string |
 | `kind` | `simulation` by default, `observation` for sampling contexts or `control` for a prescribed intervention. A sweep alone establishes no real-world agency or causation. |
+| `stated` | `true` when the question gives the system and every input, as in a textbook or what-if problem. Its rows then carry no forecast ranges, because the answer follows from the inputs exactly. Leave it out for measured or estimated systems. |
 | `fixed` | Unchanged numeric inputs in model units |
 | `controls` | Named axes. Each is a list of distinct numbers or a grid with `start`, nonzero `step` and positive integer `count`. An empty mapping gives one setting. |
 | `projections` | Optional affine input mappings with an offset and control coefficients. Each term consumes its control. Remaining controls bind by name. Coefficients and offsets must produce the destination units. |

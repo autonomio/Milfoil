@@ -115,6 +115,9 @@ class Manifest(Record):
     model: str
     question: str = Field(min_length=1)
     kind: Literal["simulation", "observation", "control"] = "simulation"
+    # The question gives the system and every input, as a textbook or what-if problem does.
+    # The answer then follows from them exactly, so no forecast range applies.
+    stated: bool = False
     fixed: dict[str, Number]
     controls: dict[str, Grid | list[Tick]]
     displays: list[str] = Field(min_length=1)
@@ -135,6 +138,9 @@ class Manifest(Record):
         data = handler(self)
         if self.crossing is None:
             data.pop("crossing", None)
+        # Experiments made before this option keep their canonical bytes.
+        if not self.stated:
+            data.pop("stated", None)
         return data
 
 

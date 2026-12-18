@@ -77,6 +77,45 @@ class ForTheAgent(unittest.TestCase):
         self.assertNotIn("give_or_take", check["result_excerpt"])
 
 
+class Stated(unittest.TestCase):
+    def test_a_stated_system_is_no_forecast_and_older_experiments_keep_their_bytes(self):
+        response = run(stated=True)
+        self.assertNotIn("forecast_ranges", response["result"]["result"]["rows"][-1])
+        self.assertEqual(ranges(response), {})
+        figure, bands = draw(response)
+        self.assertEqual(bands, [])
+        self.assertNotIn("nine of ten", figure["note"])
+        plain = run()
+        self.assertNotIn("stated", plain["result"]["plan"]["manifest"])
+        self.assertEqual(run(stated=False)["result"]["plan"]["manifest_id"], plain["result"]["plan"]["manifest_id"])
+        self.assertTrue(draw(plain)[1])
+
+
+class Along(unittest.TestCase):
+    """A figure runs along what its rows vary. A control held at one value is a given, not an axis."""
+
+    def drawn(self, **controls):
+        fixed = {k: v for k, v in TANK["fixed"].items() if k not in controls}
+        return draw(run(fixed=fixed, controls=controls, projections=dict(duration=dict(terms=dict(minutes=60, seconds=1)))))[0]
+
+    def test_a_projection_that_adds_up_the_varied_controls(self):
+        figure = self.drawn(minutes=dict(start=0, step=1, count=3), seconds=[0, 30], inflow=["1/2"])
+        self.assertEqual(figure["x"], "duration")
+        self.assertIn("when duration is 150 s", figure["note"])
+        target = run(fixed={k: v for k, v in TANK["fixed"].items() if k != "inflow"}, targets=dict(volume=dict(min=50)),
+                     controls=dict(minutes=dict(start=0, step=1, count=3), seconds=[0, 30], inflow=["1/2"]),
+                     projections=dict(duration=dict(terms=dict(minutes=60, seconds=1))))
+        labels = [m["text"] for m in draw(target)[0]["marks"] if m["kind"] == "label"]
+        self.assertIn("at least 50 L", labels)
+
+    def test_the_one_control_that_varies(self):
+        self.assertEqual(self.drawn(minutes=dict(start=0, step=1, count=3), seconds=[30], inflow=["1/2"])["x"], "minutes")
+
+    def test_no_single_axis_when_the_rows_do_not_rise_along_one(self):
+        figure = self.drawn(minutes=dict(start=0, step=1, count=3), seconds=[0, 30], inflow=["1/2", "1/4"])
+        self.assertIsNone(figure["x"])
+
+
 class InTheFigure(unittest.TestCase):
     def test_a_band_never_connects_different_growth_equations(self):
         forecast = run(model="growth", fixed=dict(initial=20, capacity=100, rate_per_year=.4),
