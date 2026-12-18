@@ -278,6 +278,33 @@ class HostedTests(unittest.TestCase):
         self.assertNotIn("My own continuation", json.dumps(self.call(INQUIRY)))
         self.assertEqual(len(self.call(INQUIRY,user="789")["library"]),1)
 
+    def test_deleting_an_inquiry_withdraws_its_snapshots_but_never_the_forks_made_from_them(self):
+        self.directory()
+
+        def share(state, recipient):
+            return self.call(SHARES, dict(action="share", revision=state["revision"], recipient=recipient,
+                                          thread=state["thread"]["id"]))
+
+        first = self.turn("A question")
+        for recipient in ("789", "456"):
+            share(first, recipient)
+        snapshot, = self.call(SHARES, user="789")["received"]
+        target = self.call(INQUIRY, user="789")
+        child = self.call(SHARES, dict(action="fork", revision=target["revision"], id=snapshot["id"], turn=1), user="789")
+        self.call(INQUIRY, dict(action="new", revision=self.call(INQUIRY)["revision"]))
+        second = self.turn("Another question")
+        share(second, "789")
+        delete = dict(action="delete", thread=first["thread"]["id"])
+        self.call(INQUIRY, delete | {"revision": self.call(INQUIRY, user="789")["revision"]}, user="789", status=400)
+        self.assertEqual(len(self.call(SHARES)["sent"]), 3)
+        self.call(INQUIRY, delete | {"revision": self.call(INQUIRY)["revision"]})
+        kept = [second["thread"]["id"]]
+        self.assertEqual([item["thread"] for item in self.call(SHARES)["sent"]], kept)
+        self.assertEqual([item["thread"] for item in self.call(SHARES, user="789")["received"]], kept)
+        self.assertEqual(self.call(SHARES, user="456")["received"], [])
+        self.call(SHARES + "/" + snapshot["id"], user="789", status=404)
+        self.assertEqual(self.call(INQUIRY, user="789")["thread"], child["thread"])
+
     def test_damaged_snapshot_is_unavailable_for_preview_and_fork(self):
         self.directory()
         source = self.turn("Shared question")

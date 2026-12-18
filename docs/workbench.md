@@ -10,7 +10,7 @@ Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask
 6. Open **Thread** to revisit earlier decisions, inputs and findings.
 7. Open **Journal** to read the principle behind each new answer, how it applies and what remains uncertain. Select a turn number to see its answer on Canvas. **Download memo** saves the question and remarks as plain text. Earlier turns without remarks stay unchanged.
 
-**Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one.
+**Finish** pauses the inquiry until **Resume**. Use **New inquiry** for a separate question and **Inquiries** to reopen a saved one. To delete a saved inquiry, point at it in **Inquiries** and choose the bin. The desk asks first and says what goes with it. Its forks stay, with their own copies of its turns.
 
 ## What actually ran
 
@@ -56,7 +56,7 @@ Add `--replay` to run the recorded checks again in a compatible runtime. The fie
 
 On a hosted desk, open a thread and choose **Share**. Select the recipient by GitHub name and confirm **Share privately**. This sends a read-only snapshot of the whole thread, including every completed turn, journal entry, setup, check, figure and file. Selecting an earlier turn on the canvas does not shorten the snapshot. Other threads, account connections, private settings and future turns stay in your workspace.
 
-In **Inquiries → Shared with me**, the recipient can preview a turn and choose **Fork and continue**. The new thread includes the history through that turn and identifies the sender and branch point. The recipient answers with their own model. Use **Share → Revoke** to remove access to a snapshot. Existing copies remain independent. Sharing again after more turns creates another snapshot.
+In **Inquiries → Shared with me**, the recipient can preview a turn and choose **Fork and continue**. The new thread includes the history through that turn and identifies the sender and branch point. The recipient answers with their own model. Use **Share → Revoke** to remove access to a snapshot. Deleting the inquiry withdraws every snapshot of it you sent. Existing copies remain independent. Sharing again after more turns creates another snapshot.
 
 For agents, use the same signed-in Portal session. Read `GET /api/v1/shares` for `me`, eligible `members`, `received` and `sent`. Use the numeric GitHub ID strings returned by this endpoint. Send JSON to `POST /api/v1/shares` with the fields below.
 
@@ -122,7 +122,7 @@ Open **Settings → GitHub**. On a local desk, choose **Desktop chats** or **Thi
 
 Enter `owner/repository` and select **Check repository**. Confirm **Connect and sync** for an existing, initialized private repository with write access. If GitHub cannot find it, check the spelling and your permissions. GitHub can also hide private repositories you cannot access. Only **Create private repository and sync** creates a repository, initialized with a README.
 
-**Connecting uploads all existing and future threads in the selected library.** This includes prompts, answers, solver receipts, generated files, imports and forks. Everyone with repository access can read the entire history. **Disconnect** stops future uploads and leaves existing commits on GitHub.
+**Connecting uploads all existing and future threads in the selected library.** This includes prompts, answers, solver receipts, generated files, imports and forks. Everyone with repository access can read the entire history. **Disconnect** stops future uploads and leaves existing commits on GitHub. Deleting an inquiry removes its folder in the next commit, including files added to it on GitHub. Earlier commits keep it. A deletion made offline or with sync paused is applied at the next sync.
 
 - Local sync uses the signed-in GitHub CLI. The existing `milfoil workbench --repository OWNER/REPO` command connects that workbench database only. Use `--no-sync` to pause a workbench session. Chat sync has a separate connection that also works with the workbench closed.
 - Hosted sync requires a token for the signed-in GitHub user. Grant Contents read and write access. [Creating a repository](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user) also requires Administration write access for a fine-grained token. Prefer a token scoped to one existing repository. The server stores it in the member’s private directory with owner-only permissions and removes it on disconnect.
@@ -169,6 +169,7 @@ For a fresh inquiry, replace the revision in this example with the current value
 - `turn` accepts `text`, a zero-based `choice` from the last answer, or both. Omit `design` to keep the current setup. Use `configure` with a complete design to change it separately.
 - `view` patches `layout`. Set `page` to `current` for Canvas, `path` for Thread, `journal` for Journal or `board` for Board, and `focus` to a zero-based turn or `null` for the latest. Select a map node or plot sample with `inspect`.
 - Use `new` or `open` with a `thread` ID from `library` to switch inquiries. Use `finish` and `resume` to pause and continue. Use `retry` if interrupted.
+- `delete` removes the saved inquiry named by `thread`, with its event history. Deleting the open inquiry leaves a new, empty one. Forks keep their own copies. A running turn must finish first. A desk bound to one thread refuses it.
 - Use `fork` to branch at the current focus or supply `layout.focus` in the same action. Add `thread` to fork another saved inquiry, and a `choice` from the forked turn or `text` to ask for the fork's first turn in the same action. The copy records its source ID and turn count in `origin`. The library exposes each fork's `first_step`. Use `open` with its ID, `layout.page` set to `path` and `layout.focus` set to the first new turn index to jump directly there.
 
 ### Attached agent

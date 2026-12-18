@@ -774,6 +774,8 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == INQUIRY:
                 desk = self.workspace.inquiry
                 state = inquiry_view(desk.update(request), events=desk.events)
+                if request.get("action") == "delete" and hasattr(self.workspace, "shares"):
+                    self.workspace.shares.withdraw(self.workspace.user, request["thread"])
             else:
                 state = self.workspace.workbench.update(request)
         except Unavailable:

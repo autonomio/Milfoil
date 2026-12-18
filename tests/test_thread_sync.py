@@ -169,6 +169,39 @@ class ThreadTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 connect(other, self.path, "example/replacement")
 
+    def test_a_deleted_inquiry_leaves_the_repository_even_after_an_offline_restart(self):
+        desk, first = self.desk, self.desk.book["id"]
+
+        def pending(desk):
+            return [key for key, in desk.db.execute("SELECT id FROM deleted")]
+
+        with patch("milfoil.repository.resolve", return_value=123), \
+                patch("milfoil.repository.publish", return_value="abc") as push:
+            connect(desk, self.path, "example/private")
+            self.addCleanup(desk.mirror.close)
+            send(desk, "new")
+            send(desk, "turn", text="A second question")
+            answer(desk, "y = 1")
+            second = desk.book["id"]
+            wait_for(desk, "synced")
+            send(desk, "delete", thread=first)
+            wait_for(desk, "synced")
+            self.assertEqual(push.call_args.args[2], {first: None})
+            self.assertEqual(pending(desk), [])
+            with patch("milfoil.repository.publish", side_effect=RuntimeError("Offline")):
+                send(desk, "delete", thread=second)
+                wait_for(desk, "error")
+            desk.mirror.close()
+        self.assertEqual(pending(desk), [second])
+        other = Inquiry(self.path)
+        self.enterContext(closing(other.db))
+        with patch("milfoil.repository.publish", return_value="def") as push:
+            connect(other, self.path)
+            self.addCleanup(other.mirror.close)
+            self.assertEqual(wait_for(other, "synced")["commit"], "def")
+            self.assertEqual(push.call_args.args[2], {second: None})
+        self.assertEqual(pending(other), [])
+
     def test_sync_in_flight_preserves_new_turns_and_never_holds_the_desk_lock(self):
         started, release = Event(), Event()
         versions = []

@@ -986,7 +986,7 @@ def _shelve(book, kept):
 class Action(Record):
     revision: str
     action: Literal["turn", "configure", "view", "keep", "unkeep", "new", "open", "fork", "finish", "resume",
-                    "retry", "respond", "cancel"]
+                    "retry", "respond", "cancel", "delete"]
     text: str = Field(default="", max_length=16000)
     choice: int | None = None
     design: Design | None = None
@@ -1061,6 +1061,8 @@ class Inquiry:
         self.events = EventLog(self.db, self.lock, recover=monitored if recover is None else recover)
         self.activity = None
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
+        # A deleted inquiry waits here until its repository copy is removed, so a restart cannot leave it behind.
+        self.db.execute("CREATE TABLE IF NOT EXISTS deleted(id TEXT PRIMARY KEY, at REAL)")
         # A desktop call must never default to the most recently active *other* chat.
         self.thread_id = thread_id
         if thread_id is None:
@@ -1194,6 +1196,16 @@ class Inquiry:
             layout = self.layout | dict(left=False, right=False) | view
             return self._copy(source, "import", layout, file_id=report["file_id"])
 
+    def _delete(self, key):
+        """Remove a saved inquiry and its operational history. Its forks hold their own copies of its turns."""
+        with self.db:
+            if not self.db.execute("DELETE FROM inquiries WHERE id=?", (key,)).rowcount:
+                raise ValueError("Unknown inquiry")
+            self.db.execute("DELETE FROM events WHERE json_extract(body, '$.thread')=?", (key,))
+            self.db.execute("INSERT OR REPLACE INTO deleted VALUES (?, ?)", (key, time()))
+        if self.mirror:
+            self.mirror.queue(key)
+
     def _start_attempt(self, action):
         if self.research:
             selection = self.research.selection()
@@ -1255,6 +1267,12 @@ class Inquiry:
                 except ValueError as error:
                     self.activity.report("reply_rejected", error=type(error).__name__)
                     raise
+            elif action == "delete":
+                self._delete(event.thread)
+                if event.thread == book["id"]:
+                    # Deleting the open inquiry leaves a new one, so no other inquiry is reopened and reordered.
+                    book = blank()
+                    layout.update(page="current", focus=None, right=False, inspect={})
             elif action in ("new", "open"):
                 if action == "open":
                     row = self.db.execute("SELECT body FROM inquiries WHERE id=?", (event.thread,)).fetchone()

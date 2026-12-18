@@ -87,6 +87,11 @@ class Shares:
             summary, book, _ = self._read(user, key)
             return dict(share=summary, thread=book)
 
+    def withdraw(self, user, thread):
+        """A deleted inquiry takes back the snapshots its owner sent. Forks made from them stay with their owners."""
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM shares WHERE sender=? AND thread=?", (user, thread))
+
     def update(self, workspace, request):
         from .workbench import Conflict, inquiry_view
 

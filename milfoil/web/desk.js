@@ -33,6 +33,7 @@ const icons = {
   solver:"M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
   rubric:"M3 6l1.5 1.5L8 4m3 2h10M3 12l1.5 1.5L8 10m3 2h10M3 18l1.5 1.5L8 16m3 2h10",
   write:"M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z",
+  trash:"M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   down:"M6 9l6 6 6-6",
   formed:"M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"
 };
@@ -259,7 +260,7 @@ function showLensTip(item,lines) {
 $("options").onscroll=hideLensTip;
 window.addEventListener("resize",hideLensTip);
 document.addEventListener("keydown",ev=>{
-  if ($("preview").open) return;
+  if ($("preview").open || $("delete-dialog").open) return;
   if (ev.key==="Escape" && !lensTip.hidden) return hideLensTip();
   if (ev.key==="Escape" && state && (state.layout.left || state.layout.right)) view({left:false,right:false});
 });
@@ -392,7 +393,12 @@ function originLabel(origin) {
 }
 
 const isFork=entry=>entry.origin?.kind==="fork";
-const threadName=entry=>isFork(entry) && !entry.origin.shared_by ? entry.first_step||"Awaiting first step" : entry.title;
+// A fork is named by its first step beside its parent. A fork whose parent was deleted keeps the question it carries.
+const threadName=entry=>{
+  if (!isFork(entry) || entry.origin.shared_by) return entry.title;
+  if (entry.first_step) return entry.first_step;
+  return state?.library.some(e=>e.id===entry.origin.thread) ? "Awaiting first step" : entry.title;
+};
 const forkStart=(origin,count)=>origin?.kind==="fork"?Math.min(origin.turn,count-1):null;
 const openPath=(entry,focus=forkStart(entry.origin,entry.turns))=>send("open",{thread:entry.id,layout:{page:"path",focus}});
 
@@ -417,15 +423,51 @@ function library() {
     if (isFork(entry)) meta.prepend(icon("fork"));
     b.ariaPressed=entry.id===state.thread.id;
     b.disabled=pending();
+    const remove=button(group,"",()=>confirmDelete(entry),"remove");
+    remove.append(icon("trash"));
+    remove.ariaLabel="Delete “"+name+"”";
+    remove.title="Delete inquiry";
+    remove.disabled=pending();
     matched=matched||name.toLowerCase().includes(query);
     for (const child of forks||[]) branch(group,child,matched);
     // Keep the ancestry visible when only a descendant matches the search.
-    if (!matched && group.childElementCount===1) group.remove();
+    if (!matched && !group.querySelector(":scope > .branch")) group.remove();
   }
   for (const entry of children.get(null)||[]) branch(root,entry);
   if (!root.childElementCount) add(root,"p","muted",state.library.length ? "No matches" : "Your first question will appear here.");
 }
 $("find").oninput=library;
+// Deleting asks first and says what goes with the inquiry. Forks keep their own copies of its turns.
+const removal=$("delete-dialog");
+let removing=null;
+function confirmDelete(entry) {
+  removing=entry;
+  const forks=state.library.filter(e=>isFork(e) && e.origin.thread===entry.id).length;
+  const repo=state.repository;
+  $("delete-title").textContent=threadName(entry);
+  $("delete-info").textContent=[
+    "This removes "+plural(entry.turns,"turn")+" from this desk. It cannot be undone.",
+    forks===1 ? "Its fork stays, with its own copy of the turns." :
+      forks ? "Its "+forks+" forks stay, with their own copies of the turns." : "",
+    sharing ? "Any shares you sent of it are withdrawn." : "",
+    repo ? "The next sync removes its folder from "+repo.name+". Earlier commits keep it." : "",
+  ].filter(Boolean).join(" ");
+  removal.showModal();
+  $("keep-inquiry").focus();
+}
+$("keep-inquiry").onclick=()=>removal.close();
+removal.onclose=()=>{ removing=null; };
+$("delete-inquiry").onclick=async()=>{
+  const entry=removing;
+  removal.close();
+  if (!entry) return;
+  await send("delete",{thread:entry.id},{wait:true});
+  if (state.library.some(e=>e.id===entry.id)) return;
+  drafts.delete(entry.id);
+  sharing?.refresh();
+  // The deleted row took the focus with it.
+  if (state.layout.left) $("find").focus();
+};
 // The status bar and the Setup panel say the same thing: what the shown turn used, and what the next one will.
 const counted=spec=>[plural(spec.lenses.length,"lens"), plural(spec.solvers.length,"solver")].join(" · ");
 function setupSummary(turn,index) {

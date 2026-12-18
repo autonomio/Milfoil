@@ -93,6 +93,21 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(commit[2]["tree"], TREE)
         self.assertEqual(ref, ("PATCH", "repositories/17/git/refs/heads/main", dict(sha=COMMIT, force=False)))
 
+    def test_deleted_inquiry_leaves_the_tip_with_every_file_in_its_folder(self):
+        self.remote = self.saved | {"notes.txt": b"Mine"}
+        self.assertEqual(repository.publish(NAME, 17, {self.key: None}), COMMIT)
+        tree, commit, ref = self.writes
+        self.assertEqual(tree[2]["base_tree"], BASE)
+        self.assertEqual(sorted(tree[2]["tree"], key=lambda item: item["path"]),
+                         [dict(path=self.prefix + path, type="blob", mode="100644", sha=None)
+                          for path in sorted(self.remote)])
+        self.assertEqual((commit[2]["message"], commit[2]["parents"]), ("Remove Milfoil inquiries", [TIP]))
+        self.assertEqual(ref[2], dict(sha=COMMIT, force=False))
+        # A folder that never reached GitHub needs no commit.
+        self.writes, self.remote = [], {}
+        self.assertEqual(repository.publish(NAME, 17, {self.key: None}), TIP)
+        self.assertFalse(self.writes)
+
     def test_pending_sources_are_append_only(self):
         self.repos = [REPO] * 9
         document = json.loads(self.waiting["inquiry.milfoil"])

@@ -117,6 +117,15 @@
       <button id="import-file" class="primary" data-icon="plus" hidden>Open as copy</button>
     </div>
   </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-info">
+    <h2 id="delete-heading">Delete this inquiry?</h2>
+    <p id="delete-title"></p>
+    <p id="delete-info"></p>
+    <div id="delete-actions">
+      <button id="keep-inquiry">Keep it</button>
+      <button id="delete-inquiry" class="primary" data-icon="trash">Delete</button>
+    </div>
+  </dialog>
   <footer id="meta">
     <span id="agent"></span><i></i><span id="phase" aria-live="polite"></span>
     <span id="repository" hidden>

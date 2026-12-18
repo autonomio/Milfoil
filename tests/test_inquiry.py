@@ -601,6 +601,48 @@ class InquiryTests(unittest.TestCase):
         send(desk, "turn", text="What happens here?")
         self.assertEqual(context_for(desk.book)["inspected"], dict(title="Travel", element=0, progress=50))
 
+    def test_delete_removes_an_inquiry_and_its_history_but_never_its_forks(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
+        desk = Inquiry(path)
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text="How full is the tank?")
+        send(desk, "respond", reply=answer())
+        source = desk.book["id"]
+        fork = send(desk, "fork", layout={"focus": 0})["thread"]["id"]
+        send(desk, "open", thread=source)
+        send(desk, "turn", text="And after an hour?")
+        with self.assertRaisesRegex(ValueError, "Wait for the current turn"):
+            send(desk, "delete", thread=fork)
+        send(desk, "respond", reply=answer())
+        rows = {"inquiries": "id", "events": "json_extract(body, '$.thread')", "claim_views": "thread"}
+
+        def stored(key):
+            return {table: desk.db.execute(f"SELECT count(*) FROM {table} WHERE {column}=?", (key,)).fetchone()[0]
+                    for table, column in rows.items()}
+
+        self.assertTrue(all(stored(source).values()))
+        state = send(desk, "delete", thread=source)
+        # The open inquiry gives way to a new one. The library stays open where the delete began.
+        self.assertEqual((state["thread"]["phase"], state["layout"]["page"]), ("empty", "current"))
+        self.assertEqual([(e["id"], e["origin"]["thread"]) for e in state["library"]], [(fork, source)])
+        self.assertFalse(any(stored(source).values()))
+        self.assertTrue(stored(fork)["claim_views"])
+        self.assertEqual(desk.db.execute("SELECT id FROM deleted").fetchall(), [(source,)])
+        with self.assertRaisesRegex(ValueError, "Unknown inquiry"):
+            send(desk, "delete", thread=source)
+        send(desk, "open", thread=fork)
+        self.assertEqual(len(desk.book["turns"]), 1)
+        restarted = Inquiry(path)
+        self.enterContext(closing(restarted.db))
+        self.assertEqual([e["id"] for e in restarted.state()["library"]], [fork])
+        bound = Inquiry(path, thread_id=fork)
+        self.enterContext(closing(bound.db))
+        with self.assertRaisesRegex(ValueError, "bound to a single thread"):
+            send(bound, "delete", thread=fork)
+        send(desk, "new")
+        state = send(desk, "delete", thread=fork)
+        self.assertEqual((state["library"], state["thread"]["id"]), ([], desk.book["id"]))
+
     def test_waiting_turn_can_be_reopened_and_retried_under_codex(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         attached = Inquiry(path)

@@ -109,7 +109,8 @@ class Mirror:
     def queue(self, key=None):
         with self.desk.lock:
             if key is None:
-                self.pending.update(i for i, in self.desk.db.execute("SELECT id FROM inquiries"))
+                rows = self.desk.db.execute("SELECT id FROM inquiries UNION SELECT id FROM deleted")
+                self.pending.update(i for i, in rows)
             else:
                 self.pending.add(key)
             self.phase, self.error = "syncing", ""
@@ -140,9 +141,13 @@ class Mirror:
                     self.pending.difference_update(keys)
                     if self.pending:
                         self.wake.set()
-                    rows = {key: self.desk.db.execute("SELECT body FROM inquiries WHERE id=?", (key,)).fetchone()[0]
-                            for key in sorted(keys)}
-                folders = {key: build_folder(pack(json.loads(body), Layout().model_dump()))
+                    rows = {}
+                    for key in sorted(keys):
+                        row = self.desk.db.execute("SELECT body FROM inquiries WHERE id=?", (key,)).fetchone()
+                        # Only a deletion the desk recorded removes a folder from the repository.
+                        if row or self.desk.db.execute("SELECT 1 FROM deleted WHERE id=?", (key,)).fetchone():
+                            rows[key] = row and row[0]
+                folders = {key: body and build_folder(pack(json.loads(body), Layout().model_dump()))
                            for key, body in rows.items()}
                 commit = repository.publish(self.name, self.repo_id, folders, api=self.api)
             except Exception as error:
@@ -156,6 +161,9 @@ class Mirror:
                 retry = min(300, (retry or 15) * 2)
             else:
                 with self.desk.lock:
+                    removed = [(key,) for key, body in rows.items() if body is None and key not in self.pending]
+                    with self.desk.db:
+                        self.desk.db.executemany("DELETE FROM deleted WHERE id=?", removed)
                     self.commit = commit
                     self.phase, self.error = ("syncing" if self.pending else "synced"), ""
                 retry = None
