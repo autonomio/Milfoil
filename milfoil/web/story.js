@@ -17,8 +17,8 @@ function currents(slide,i) {
   }
 }
 
-export function story({surface, page, nav, sections, icon, button, add, bottom, away, anchor}) {
-  const slides = [...page.children];
+export function story({surface, page, nav, sections, icon, button, add, bottom, away, anchor, paged=true, onIndex}) {
+  const slides = [...page.children].filter(node => node.classList.contains("story-section"));
   slides.forEach(currents);
   if (!anchor) slides[0].classList.add("arrive");
   const abort = new AbortController();
@@ -73,6 +73,7 @@ export function story({surface, page, nav, sections, icon, button, add, bottom, 
         else step.removeAttribute("aria-current");
         step.classList.toggle("passed",i<index);
       });
+      onIndex?.(index);
     }
     const animate=motion();
     for (let i=0;i<slides.length;i++) {
@@ -134,7 +135,7 @@ export function story({surface, page, nav, sections, icon, button, add, bottom, 
     pointer=null;
   },{passive:true,signal});
   document.addEventListener("keydown",e=>{
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+    if (!paged || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
         document.querySelector("dialog[open]") || e.target.closest("form,aside,button,a,input,select,textarea,summary,pre,[contenteditable]")) return;
     if (e.key==="End") {
       surface.scrollTop=surface.scrollHeight;

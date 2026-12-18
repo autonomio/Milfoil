@@ -812,6 +812,36 @@ function forkButton(parent,index) {
   fork.disabled=pending();
   return fork;
 }
+// Three ways to lay out an answer: slides, a brief read straight through, or a map taken in at once.
+const layouts=[["slides","Slides"],["brief","Brief"],["map","Map"]];
+function canvasMode() {
+  const kept=localStorage.getItem("milfoil:canvas");
+  return layouts.some(([key])=>key===kept)?kept:"slides";
+}
+// A section title "Label · Title" carries its group in the label.
+function eyebrow(title) {
+  const at=title.indexOf(" · ");
+  return at>0 && at<32 ? [title.slice(0,at),title.slice(at+3)] : ["",title];
+}
+// Paragraphs as paragraphs. One that ends in a link is the source of what comes before it.
+function prose(parent,text) {
+  const box=add(parent,"div","story-prose");
+  // A paragraph made only of "Reference. URL" entries is the section's sources, set as a note beside the text.
+  const entry=/\s*(.*?)[\s,.;:]*(https?:\/\/\S+?)[.)]?(?=\s|$)/gs;
+  for (const para of text.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean)) {
+    const cites=para.length<900 && /https?:\/\/\S+[.)]?$/.test(para) ? [...para.matchAll(entry)] : [];
+    if (!cites.length || cites.map(m=>m[0]).join("").trim()!==para || cites.some(m=>m[1].length>220)) { add(box,"p","",para); continue; }
+    const note=add(box,"p","story-source");
+    for (const [,label,url] of cites) {
+      const item=add(note,"span","",label);
+      const link=add(item,"a","",url.replace(/^https?:\/\/(www\.)?/,"").replace(/^(.{44}).+$/,"$1…"));
+      link.href=url;
+      link.target="_blank";
+      link.rel="noopener";
+    }
+  }
+  return box;
+}
 function canvas(parent,turn,index,anchor) {
   const {thread,layout,drawings,sections}=state, answer=turn.answer;
   const past=layout.focus!==null;
@@ -823,6 +853,16 @@ function canvas(parent,turn,index,anchor) {
   nav.role="navigation";
   nav.ariaLabel="Answer sections";
   const actions=add(tools,"div","story-actions");
+  const mode=canvasMode();
+  parent.dataset.canvas=$("surface").dataset.canvas=mode;
+  const pick=add(actions,"div","canvas-layout");
+  pick.role="group";
+  pick.ariaLabel="Answer layout";
+  for (const [key,name] of layouts) button(pick,name,()=>{
+    localStorage.setItem("milfoil:canvas",key);
+    $("surface").scrollTop=0;
+    render(state);
+  }).ariaPressed=String(key===mode);
   button(actions,"How this formed",()=>{ formedFor=thread.id+":"+index; render(state); },"link").append(icon("formed"));
   if (past) button(actions,"Latest",()=>show(null),"link").append(icon("arrow"));
   else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
@@ -887,6 +927,21 @@ function canvas(parent,turn,index,anchor) {
       copy.append(controls);
     }
   }
+  const outline=mode==="brief"?add(parent,"nav","brief-outline"):null;
+  const marks=[];
+  if (outline) {
+    outline.ariaLabel="Contents";
+    let group="";
+    sections.forEach(({kind,title},i)=>{
+      const [tag,name]=kind==="text"?eyebrow(title):["",title];
+      if (tag && tag!==group) add(outline,"p","brief-group",tag);
+      if (tag) group=tag;
+      const text=kind==="lead"?"Answer":kind==="setup"?"Setup":name;
+      const mark=button(outline,text,()=>reader.jump(i),"brief-mark"+(kind==="text"||kind==="lead"?"":" quiet"));
+      mark.title=title;
+      marks.push(mark);
+    });
+  }
   sections.forEach(({kind,title,element},i)=>{
     const lead=kind==="lead";
     const slide=add(parent,"section","story-section");
@@ -895,7 +950,9 @@ function canvas(parent,turn,index,anchor) {
     const body=add(slide,"div","story-body");
     const copy=add(body,"div","story-copy");
     const frame=add(body,"div","story-frame");
-    const heading=add(copy,lead?"h1":"h2","",kind==="setup"?(applied && !past?"Active setup":"Proposed setup"):title);
+    const [tag,name]=mode!=="slides" && kind==="text"?eyebrow(title):["",title];
+    if (tag) add(copy,"p","story-eyebrow",tag);
+    const heading=add(copy,lead?"h1":"h2","",kind==="setup"?(applied && !past?"Active setup":"Proposed setup"):name);
     heading.id="section-title-"+(i+1);
     slide.setAttribute("aria-labelledby",heading.id);
     heading.classList.toggle("long",title.length>52);
@@ -906,11 +963,17 @@ function canvas(parent,turn,index,anchor) {
       else add(copy,"p","run-note",runLabel(turn));
     }
     if (kind==="text") {
-      add(frame,"p","story-text",answer.elements[element].text);
+      if (mode==="slides") add(frame,"p","story-text",answer.elements[element].text);
+      else prose(frame,answer.elements[element].text);
     } else if (element!=null) {
       illustration(copy,frame,element,lead);
     } else if (kind==="files") files(frame,answer,index);
-    else if (kind==="evidence") { evidence(frame,turn,index); executionLog(frame,index); }
+    else if (kind==="evidence") {
+      // Outside slides the record stays folded under its one-line summary.
+      const record=mode==="slides"?frame:details(frame,runLabel(turn));
+      evidence(record,turn,index);
+      executionLog(record,index);
+    }
     else if (kind==="setup") {
       const plan=answer.proposal;
       const section=add(frame,"div","approach");
@@ -933,13 +996,30 @@ function canvas(parent,turn,index,anchor) {
       if (answer.choices.length) add(review,"p","",answer.choices.join(" · "));
       if (past) button(review,"Return to latest",()=>show(null),"link").append(icon("arrow"));
     }
-    if (lead && sections.length>1) {
+    // On the map the lead's figure is a card of its own, so the headline and the parts share the first screen.
+    if (mode==="map" && lead && frame.childElementCount) {
+      const card=document.createElement("section");
+      card.className="map-card";
+      card.dataset.kind="figure";
+      card.append(frame);
+      slide.after(card);
+    }
+    if (mode==="map" && ["text","setup","review"].includes(kind)) {
+      slide.classList.add("folded");
+      const more=button(slide,"Read",()=>{
+        const open=slide.classList.toggle("open");
+        more.textContent=open?"Close":"Read";
+        if (open) slide.scrollIntoView({block:"nearest",behavior:motionOK()?"smooth":"auto"});
+      },"link map-more");
+    }
+    if (lead && sections.length>1 && mode==="slides") {
       const links=add(copy,"div","story-links");
       button(links,"Next section",()=>reader.jump(1),"link").append(icon("down"));
       if (suggested>1) button(links,applied?"View setup":"Review proposal",()=>reader.jump(suggested),"link");
     }
   });
-  reader=story({surface:$("surface"),page:parent,nav,sections,icon,button,add,bottom:atEnd,away:leaveEnd,anchor});
+  reader=story({surface:$("surface"),page:parent,nav,sections,icon,button,add,bottom:atEnd,away:leaveEnd,anchor,
+    paged:mode!=="map",onIndex:i=>marks.forEach((m,j)=>m.ariaCurrent=j===i?"location":null)});
 }
 
 function formedPage(parent,turn,index) {
