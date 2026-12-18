@@ -30,22 +30,32 @@
 .nb-sources span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .nb-sources small { color:var(--muted); font-size:14px; white-space:nowrap }
 .nb-sources .failed span { color:var(--muted) }
+/* An experiment's words keep the page's reading width. Its status and curve sit under them,
+   or beside them in the margin once the canvas is wide enough to hold them there. */
 .nb-run {
-  display:grid; grid-template-columns:22px minmax(0,1fr) 168px 118px; gap:16px; align-items:center;
+  display:grid; grid-template-columns:22px minmax(0,1fr); gap:8px 16px; align-items:start;
   padding:12px 0; border-top:1px solid var(--line)
 }
 .nb-body h3 + .nb-run { border-top:0; padding-top:4px }
 .nb-run[data-state=queued] { opacity:.55 }
-.nb-index { color:var(--blue); font-size:15px }
-.nb-purpose { font-size:16.5px; line-height:1.35 }
+.nb-index { color:var(--blue); font-size:15px; line-height:22px }
+.nb-words { min-width:0; max-width:64ch }
+.nb-purpose { font-size:16.5px; line-height:1.4 }
 .nb-result { font-size:15px; line-height:1.4; color:var(--muted); margin-top:3px }
 .nb-result:empty { display:none }
-.nb-mini { height:46px; min-width:0 }
+.nb-side { grid-column:2; display:flex; align-items:center; gap:16px; min-width:0 }
+.nb-mini { width:150px; height:30px; flex:none }
+.nb-mini:empty { display:none }
 .nb-spark { display:block; width:100%; height:100%; overflow:visible }
 .nb-spark path { fill:none; vector-effect:non-scaling-stroke; stroke-linejoin:round }
 .nb-spark .lead { stroke:var(--ink); stroke-width:1.3 }
 .nb-spark .other { stroke:var(--blue); stroke-width:.8; opacity:.85 }
-.nb-mark { display:flex; align-items:center; gap:6px; justify-content:end; color:var(--muted); font-size:14px; white-space:nowrap }
+.nb-mark { display:flex; align-items:center; gap:6px; min-height:22px; color:var(--muted); font-size:14px; white-space:nowrap }
+@container (min-width:1240px) {
+  .nb-run { grid-template-columns:22px minmax(0,1fr) 168px; margin-right:-184px }
+  .nb-side { grid-column:3; grid-row:1; flex-direction:column; align-items:stretch; gap:10px }
+  .nb-mini { width:auto; height:46px }
+}
 .nb-run:is([data-state=replayed],[data-state=running],[data-state=replaying]) .nb-mark { color:var(--blue) }
 .nb-mark .icon { width:16px; height:16px }
 .nb-receipts { margin-top:6px; color:var(--muted); font-size:14px; letter-spacing:.04em; font-variant-numeric:tabular-nums }
@@ -75,6 +85,5 @@
   .nb-entries::before { left:47px }
   .nb-entry { grid-template-columns:36px minmax(0,1fr); gap:22px }
   .nb-entry::before, .nb-live .nb-pulse { left:44px }
-  .nb-run { grid-template-columns:16px minmax(0,1fr) auto; gap:10px }
-  .nb-mini { display:none }
+  .nb-run { grid-template-columns:16px minmax(0,1fr); column-gap:10px }
 }

@@ -110,9 +110,10 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
       if (!r) {
         const row = add(body, "div", "nb-run");
         add(row, "span", "nb-index", String(i+1));
-        const words = add(row, "div", "nb-words");
+        // The words keep the reading width. The status and curve go under them, or in the margin.
+        const words = add(row, "div", "nb-words"), side = add(row, "div", "nb-side");
         r = rows[i] = {row, purpose:add(words, "p", "nb-purpose", purpose), result:add(words, "p", "nb-result"),
-          spark:add(row, "div", "nb-mini"), mark:add(row, "span", "nb-mark"), state:"", drawn:false};
+          mark:add(side, "span", "nb-mark"), spark:add(side, "div", "nb-mini"), state:"", drawn:false};
       }
       const check = turn.checks[i], preview = previews[i];
       let state = check ? "done" : "queued";
