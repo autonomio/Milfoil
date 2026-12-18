@@ -17,8 +17,8 @@ function currents(slide,i) {
   }
 }
 
-export function story({surface, page, nav, sections, icon, button, add, bottom, away, anchor, paged=true, onIndex}) {
-  const slides = [...page.children].filter(node => node.classList.contains("story-section"));
+export function story({surface, page, slides=[...page.children], nav, sections, icon, button, add, bottom, away, anchor,
+  paged=true, onIndex}) {
   slides.forEach(currents);
   if (!anchor) slides[0].classList.add("arrive");
   const abort = new AbortController();

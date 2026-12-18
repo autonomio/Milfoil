@@ -43,6 +43,7 @@ SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
           "story.js": "text/javascript", "story.css": "text/css",
+          "reading.js": "text/javascript", "reading.css": "text/css",
           "notebook.js": "text/javascript", "notebook.css": "text/css",
           "rerun.js": "text/javascript", "rerun.css": "text/css", "explore.js": "text/javascript",
           "futures.js": "text/javascript", "futures.css": "text/css",

@@ -1,0 +1,358 @@
+// The answer as a document to read. Each layout opens with the answer's own picture,
+// sets the reasons in order and keeps the calculations under "How we know".
+
+export const readings=[["guide","Guide"],["columns","Side by side"],["essay","Essay"]];
+
+// A section title "Label · Title" carries its group in the label.
+export function eyebrow(title) {
+  const at=title.indexOf(" · ");
+  return at>0 && at<32 ? [title.slice(0,at),title.slice(at+3)] : ["",title];
+}
+const fold=text=>text.toLowerCase().replace(/[–—]/g,"-").replace(/\s+/g," ").trim();
+
+// The picture the agent drew of its answer: a goal, the branches under it and the options under each.
+function picture(answer) {
+  const at=answer.elements.findIndex(e=>e.kind==="visual" && e.form==="tree" && e.items?.length>2);
+  if (at<0) return null;
+  const items=answer.elements[at].items;
+  const root=items.findIndex(item=>!item.links?.length);
+  if (root<0) return null;
+  const under=i=>items.flatMap((item,j)=>item.links?.includes(i)?[j]:[]);
+  const branches=under(root).map(j=>({label:items[j].label,detail:items[j].detail,options:under(j).map(k=>{
+    const [tag,name]=eyebrow(items[k].label);
+    return {tag,name,detail:items[k].detail};
+  })}));
+  if (!branches.length) return null;
+  return {element:at,description:answer.elements[at].description,goal:items[root],branches};
+}
+
+// Text sections keep their order. A label starts a chapter, and the sections after it belong to it.
+// A figure that is not a calculation stays where the agent put it, among the text.
+function chapters(order) {
+  const list=[];
+  let current=null;
+  order.forEach((section,i)=>{
+    if (i===0 || section.kind!=="text" && section.element==null) return;
+    const [tag]=section.kind==="text"?eyebrow(section.title):[""];
+    if (!current || tag && fold(tag)!==fold(current.label)) list.push(current={label:tag,sections:[]});
+    current.sections.push(i);
+  });
+  return list;
+}
+
+// The lead carries the answer's picture. Calculations move to the evidence, where they support a finding.
+function arrange(sections, answer, hero) {
+  const order=[], plots=[];
+  const place=i=>{
+    const item=answer.elements[i];
+    if (i===hero) return;
+    if (item.kind==="plot") plots.push(i);
+    else order.push({kind:item.kind,title:item.title,element:i});
+  };
+  for (const section of sections) {
+    if (section.kind==="lead") {
+      order.push({...section,element:null});
+      if (section.element!=null) place(section.element);
+    } else if (section.element!=null) place(section.element);
+    else order.push(section.kind==="evidence"?{...section,plots}:section);
+  }
+  return order;
+}
+
+const sources=/\s*(.*?)[\s,.;:]*(https?:\/\/\S+?)[.)]?(?=\s|$)/gs;
+// A paragraph made only of "Reference. URL" entries is the sources of the paragraph before it.
+function citations(para) {
+  if (para.length>900 || !/https?:\/\/\S+[.)]?$/.test(para)) return null;
+  const found=[...para.matchAll(sources)];
+  if (!found.length || found.map(m=>m[0]).join("").trim()!==para || found.some(m=>m[1].length>220)) return null;
+  return found.map(([,label,url])=>({label,url}));
+}
+const shortUrl=url=>url.replace(/^https?:\/\/(www\.)?/,"").replace(/^(.{44}).+$/,"$1…");
+
+export function reading(page, {mode, turn, answer, sections, add, button, details, runLabel, parts}) {
+  page.classList.add("doc");
+  const pic=picture(answer);
+  const order=arrange(sections, answer, pic?.element);
+  const parts_=chapters(order);
+  for (const chapter of parts_) {
+    const key=fold(chapter.label);
+    chapter.branch=key && pic?.branches.find(b=>{
+      const name=fold(b.label);
+      return name.includes(key) || key.includes(name);
+    }) || null;
+    if (chapter.branch) chapter.branch.chapter=chapter;
+  }
+  // Without a drawn picture, the chapters themselves are the branches.
+  const branches=pic?.branches ?? (parts_.filter(c=>c.label).length>1 ?
+    parts_.filter(c=>c.label).map(c=>(c.branch={label:c.label,detail:"",options:[],chapter:c})) : []);
+  const at=kind=>order.findIndex(s=>s.kind===kind);
+  const proof=at("evidence"), next=at("review");
+  const slides=[];
+  let reader=null;
+  const jump=i=>reader?.jump(i);
+  let note=0;
+
+  function section(holder, i) {
+    const {kind}=order[i];
+    const slide=add(holder,"section","story-section");
+    slide.id="section-"+(i+1);
+    slide.dataset.kind=kind;
+    slides[i]=slide;
+    return slide;
+  }
+  function moves(parent, branch, cls) {
+    if (!branch.options.length) return;
+    const list=add(parent,"dl",cls);
+    branch.options.forEach((option,k)=>{
+      const row=add(list,"div","r-move"+(k===0?" first":""));
+      add(row,"dt","",option.tag);
+      const what=add(row,"dd");
+      add(what,"strong","",option.name);
+      if (option.detail) add(what,"span","",option.detail);
+    });
+  }
+  // What to do first opens each chapter, before the reasons for it.
+  function opener(parent, chapter) {
+    const branch=chapter.branch;
+    const head=add(parent,"div","r-chapter");
+    add(head,"h2","r-chapter-title",branch?.label || chapter.label);
+    if (branch?.detail) add(head,"p","r-lede",branch.detail);
+    if (branch) moves(head,branch,"r-moves");
+  }
+  // Numbered marks in the text, the notes where the layout keeps them.
+  function prose(parent, text, notes) {
+    const body=add(parent,"div","r-prose");
+    let last=null;
+    for (const para of text.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean)) {
+      const found=citations(para);
+      if (!found) { last=add(body,"p","",para); continue; }
+      const host=last ?? add(body,"p");
+      for (const {label,url} of found) {
+        const n=++note;
+        if (mode!=="columns") add(host,"sup","r-mark",String(n));
+        const item=add(notes,"li");
+        item.value=n;
+        add(item,"span","",label);
+        const link=add(item,"a","",shortUrl(url));
+        link.href=url;
+        link.target="_blank";
+        link.rel="noopener";
+      }
+    }
+    return body;
+  }
+  function text(slide, i, notes) {
+    const {kind,title,element}=order[i];
+    add(slide,"h3","r-head",eyebrow(title)[1]);
+    if (kind==="text") prose(slide,answer.elements[element].text,notes);
+    else parts.figure(slide,element);
+  }
+
+  function lead(holder) {
+    const slide=section(holder,0);
+    slide.classList.add("r-lead");
+    const asked=[turn.selected,turn.input].filter(Boolean).join(" · ");
+    if (asked) add(slide,"p","r-asked",asked);
+    add(slide,"h1","r-title",answer.title);
+    add(slide,"p","r-insight",answer.insight);
+    const meta=add(slide,"p","r-meta");
+    if (proof>=0) button(meta,runLabel(turn),()=>jump(proof),"link");
+    else meta.textContent=runLabel(turn);
+    return slide;
+  }
+
+  // Guide: the picture stays beside the reading and shows where the reader is in it.
+  function panel() {
+    const box=add(page,"div","r-panel");
+    box.role="navigation";
+    box.ariaLabel="The answer at a glance";
+    if (pic) {
+      add(box,"p","r-goal",pic.goal.label);
+      if (pic.goal.detail) add(box,"p","r-goal-detail",pic.goal.detail);
+    }
+    const list=add(box,"ol","r-branches");
+    for (const branch of branches) {
+      const row=add(list,"li","r-branch");
+      branch.row=row;
+      const head=button(row,"",()=>branch.chapter && jump(branch.chapter.sections[0]),"r-branch-head");
+      head.disabled=!branch.chapter;
+      add(head,"span","r-when",branch.label);
+      if (branch.detail) add(head,"span","r-branch-detail",branch.detail);
+      if (branch.options.length) {
+        const options=add(row,"ul","r-options");
+        branch.options.forEach((option,k)=>{
+          const item=add(options,"li","r-option"+(k===0?" first":""));
+          add(item,"span","r-tag",option.tag);
+          add(item,"span","r-name",option.name);
+        });
+      }
+      if (branch.chapter) {
+        const ticks=add(row,"div","r-ticks");
+        branch.ticks=branch.chapter.sections.map(i=>{
+          const tick=button(ticks,"",()=>jump(i),"r-tick");
+          tick.title=tick.ariaLabel=eyebrow(order[i].title)[1];
+          return [i,tick];
+        });
+      }
+    }
+    const more=add(box,"p","r-panel-more");
+    if (proof>=0) button(more,"How we know",()=>jump(proof),"link");
+    if (next>=0) button(more,"Your next step",()=>jump(next),"link");
+    return box;
+  }
+
+  // Essay: the picture drawn once, as a figure the reader can enter at any branch.
+  function diagram(parent) {
+    const figure=add(parent,"figure","r-diagram");
+    const tree=add(figure,"div","r-tree");
+    if (pic) add(tree,"p","r-tree-goal",pic.goal.label);
+    const list=add(tree,"ol","r-tree-branches");
+    for (const branch of branches) {
+      const row=add(list,"li");
+      const head=button(row,branch.label,()=>branch.chapter && jump(branch.chapter.sections[0]),"r-tree-branch");
+      head.disabled=!branch.chapter;
+      if (!branch.options.length) continue;
+      const options=add(row,"ul","r-tree-options");
+      branch.options.forEach((option,k)=>{
+        const item=add(options,"li",k===0?"first":"");
+        add(item,"span","r-tag",option.tag);
+        add(item,"span","r-name",option.name);
+      });
+    }
+    if (pic?.description) add(figure,"figcaption","",pic.description);
+  }
+
+  function rest(holder, i) {
+    const {kind}=order[i];
+    const slide=section(holder,i);
+    if (kind==="evidence") {
+      add(slide,"h2","r-part","How we know");
+      add(slide,"p","r-lede",runLabel(turn));
+      const list=add(slide,"ol","r-findings");
+      const shown=new Set();
+      for (const finding of answer.findings) {
+        const item=add(list,"li");
+        add(item,"p","",finding.statement);
+        const plot=order[i].plots.find(p=>answer.elements[p].check===finding.check);
+        if (plot==null) continue;
+        shown.add(plot);
+        calculation(item,plot);
+      }
+      for (const plot of order[i].plots.filter(p=>!shown.has(p))) calculation(add(list,"li"),plot);
+      parts.record(details(slide,"The full record"));
+    } else if (kind==="setup") {
+      add(slide,"h2","r-part","Research setup");
+      parts.setup(slide);
+    } else if (kind==="review") {
+      add(slide,"p","r-part","Your next step");
+      if (answer.question) add(slide,"h2","r-ask",answer.question);
+      if (answer.choices.length) {
+        const choices=add(slide,"div","r-choices");
+        // A later turn already took one of them. The others stay as what was offered.
+        answer.choices.forEach((choice,k)=>{
+          if (parts.choose) button(choices,choice,()=>parts.choose(k),"r-choice");
+          else add(choices,"p","r-choice"+(choice===parts.picked?" picked":""),choice);
+        });
+        if (parts.picked) add(slide,"p","r-picked","The next turn took “"+parts.picked+"”.");
+      }
+      parts.review(slide);
+    } else if (kind==="files") {
+      add(slide,"h2","r-part","Files");
+      parts.files(slide);
+    }
+  }
+  // A calculation opens under its finding. It draws only once opened, at the width it then has.
+  function calculation(parent, plot) {
+    const box=details(parent,"Show the calculation");
+    box.classList.add("r-calc");
+    box.ontoggle=()=>{
+      if (box.open && !box.dataset.drawn) {
+        box.dataset.drawn="1";
+        parts.figure(box,plot);
+      }
+    };
+  }
+
+  const read=new Set(parts_.flatMap(c=>c.sections));
+  const after=order.map((_,i)=>i).filter(i=>i>0 && !read.has(i));
+  const notesList=parent=>{
+    const list=add(parent,"ol","r-notes");
+    list.ariaLabel="Sources";
+    return list;
+  };
+  // Sources follow the text they support.
+  const textThenNotes=(slide,i)=>{
+    const notes=document.createElement("ol");
+    text(slide,i,notes);
+    notes.className="r-notes";
+    notes.ariaLabel="Sources";
+    if (notes.childElementCount) slide.append(notes);
+  };
+
+  if (mode==="guide") {
+    panel();
+    const column=add(page,"div","r-read");
+    lead(column);
+    parts_.forEach(chapter=>chapter.sections.forEach((i,k)=>{
+      const slide=section(column,i);
+      if (k===0 && chapter.label) opener(slide,chapter);
+      const body=add(slide,"div","r-section");
+      const words=add(body,"div","r-words");
+      text(words,i,notesList(add(body,"div","r-margin")));
+    }));
+    for (const i of after) rest(column,i);
+  } else if (mode==="columns") {
+    lead(page);
+    const intro=parts_.filter(c=>!c.branch);
+    const sided=parts_.filter(c=>c.branch);
+    for (const chapter of intro) chapter.sections.forEach(i=>textThenNotes(section(page,i),i));
+    if (sided.length) {
+      const grid=add(page,"div","r-columns");
+      grid.style.setProperty("--columns",sided.length);
+      for (const chapter of sided) {
+        const column=add(grid,"div","r-column");
+        const head=add(column,"div","r-column-head");
+        add(head,"h2","r-chapter-title",chapter.branch.label);
+        if (chapter.branch.detail) add(head,"p","r-lede",chapter.branch.detail);
+        moves(head,chapter.branch,"r-moves");
+        add(column,"p","r-why","Why");
+        const body=add(column,"div","r-column-body");
+        chapter.sections.forEach(i=>textThenNotes(section(body,i),i));
+      }
+    }
+    for (const i of after) rest(page,i);
+  } else {
+    const column=add(page,"div","r-read");
+    const top=lead(column);
+    if (branches.length) diagram(top);
+    parts_.forEach(chapter=>{
+      let notes=null;
+      chapter.sections.forEach((i,k)=>{
+        const slide=section(column,i);
+        if (k===0 && chapter.label) opener(slide,chapter);
+        notes??=document.createElement("ol");
+        text(slide,i,notes);
+        if (k===chapter.sections.length-1 && notes.childElementCount) {
+          notes.className="r-notes";
+          notes.ariaLabel="Sources";
+          slide.append(notes);
+        }
+      });
+    });
+    for (const i of after) rest(column,i);
+  }
+
+  // Slides keep the order the reader meets them in.
+  const placed=[...page.querySelectorAll(".story-section")];
+  const shown=placed.map(node=>order[slides.indexOf(node)]);
+  function onIndex(index) {
+    const i=slides.indexOf(placed[index]);
+    for (const branch of branches) {
+      const active=branch.chapter?.sections.includes(i) ?? false;
+      branch.row?.classList.toggle("active",active);
+      for (const [j,tick] of branch.ticks ?? []) tick.ariaCurrent=j===i?"location":null;
+    }
+    page.querySelector(".r-panel")?.classList.toggle("focused",branches.some(b=>b.chapter?.sections.includes(i)));
+  }
+  return {slides:placed,sections:shown,onIndex,bind(r){ reader={jump:i=>r.jump(placed.indexOf(slides[i]))}; }};
+}
