@@ -174,12 +174,24 @@ def _changes(root, entries, key, files, api):
         yield dict(path=name, type="blob", mode="100644", content=data)
 
 
+def _removals(entries):
+    """Every file in a deleted inquiry's folder. Earlier commits keep them."""
+    for path, entry in entries.items():
+        if entry["type"] == "tree":
+            continue
+        if entry["type"] != "blob":
+            raise RuntimeError("A deleted inquiry's folder holds an entry Milfoil cannot remove.")
+        yield dict(path=path, type="blob", mode=entry["mode"], sha=None)
+
+
 def _tree(root, base, changes, confirm, api=None):
     # Use one tree request for small updates. Large files go through Git's
     # blob endpoint first and are referenced by their verified object IDs.
     api = api or _api
     budget = 6 * 1024**2
     for item in changes:
+        if "content" not in item:
+            continue  # A removal carries no content.
         data = item["content"]
         if len(data) > 100 * 1024**2:
             raise RuntimeError("A file exceeds GitHub's 100 MiB Git blob limit.")
@@ -199,8 +211,9 @@ def _tree(root, base, changes, confirm, api=None):
     return api(f"{root}/git/trees", "POST", base_tree=base, tree=changes)["sha"]
 
 
-def publish(name: str, repo_id: int, folders: dict[str, dict[str, bytes]], *, api=None) -> str:
-    """Append one fast-forward commit or return the existing tip if nothing changed."""
+def publish(name: str, repo_id: int, folders: dict[str, dict[str, bytes] | None], *, api=None) -> str:
+    """Append one fast-forward commit or return the existing tip if nothing changed.
+    A folder given as None belongs to a deleted inquiry and leaves the tip."""
     api = api or _api
     repo = _repository(name, api)
     if type(repo_id) is not int or repo["id"] != repo_id:
@@ -239,14 +252,15 @@ def publish(name: str, repo_id: int, folders: dict[str, dict[str, bytes]], *, ap
                     if subtree["truncated"] is not False:
                         raise RuntimeError("GitHub returned an incomplete thread listing. Sync stopped.")
                     entries = {f"threads/{key}/" + item["path"]: item for item in subtree["tree"]}
-            changes.extend(_changes(root, entries, key, files, api))
+            changes.extend(_removals(entries) if files is None else _changes(root, entries, key, files, api))
         if not changes:
             return head["sha"]
         tree = _tree(root, base, changes, confirm, api)
         if tree == base:
             return head["sha"]
-        commit = api(f"{root}/git/commits", "POST", message="Save Milfoil inquiries",
-                      tree=tree, parents=[head["sha"]])["sha"]
+        removed = all(item.get("sha", "") is None for item in changes)
+        message = "Remove Milfoil inquiries" if removed else "Save Milfoil inquiries"
+        commit = api(f"{root}/git/commits", "POST", message=message, tree=tree, parents=[head["sha"]])["sha"]
         confirm()
         ref = api(f"{root}/git/refs/heads/{quote(branch)}", "PATCH", sha=commit, force=False)
         if ref["object"]["sha"] != commit:

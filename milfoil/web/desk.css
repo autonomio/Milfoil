@@ -58,12 +58,16 @@ footer { height:36px; border-top:1px solid var(--line); font-size:14px; gap:10px
 #phase, #summary, #turns { white-space:nowrap }
 #summary { margin-left:auto }
 #turns { border-left:1px solid var(--line); padding-left:16px; margin-left:6px }
-#preview {
+#preview, #delete-dialog {
   width:min(440px,100% - 24px); max-height:calc(100dvh - 24px); padding:20px; color:var(--ink);
   background:var(--paper); border:1px solid var(--edge); border-radius:14px
 }
 #preview[open] { display:flex; flex-direction:column }
-#preview::backdrop { background:#10141bad }
+#preview::backdrop, #delete-dialog::backdrop { background:#10141bad }
+#delete-title { margin-top:14px; font-size:17px; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+#delete-info { margin-top:8px; color:var(--muted); font-size:15px }
+#delete-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px }
+#delete-actions button { margin-top:0; padding:6px 14px }
 #file-name, #file-info, #file-note { color:var(--muted); font-size:15px; margin-top:6px }
 #file-title { margin-top:16px; max-height:4.05em; overflow:auto }
 #file-title:empty { display:none }
@@ -130,6 +134,18 @@ aside { display:flex; flex:none; flex-direction:column; width:min(355px,100%); b
 #questions small { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:14px }
 #questions small svg { width:15px; height:15px; color:var(--blue) }
 #questions button[aria-pressed=true] { background:var(--panel) }
+/* Delete sits on each saved inquiry, out of sight until the pointer or the keyboard reaches it. */
+#questions .branch { position:relative }
+#questions .branch > button:first-child { padding-right:36px }
+#questions .remove {
+  position:absolute; top:6px; right:4px; width:30px; height:30px; padding:0; place-items:center; justify-content:center;
+  color:var(--muted); opacity:0
+}
+#questions .remove svg { width:16px; height:16px }
+#questions .branch > button:first-child:hover + .remove, #questions .remove:hover, #questions .remove:focus-visible { opacity:1 }
+#questions .remove:enabled:hover { color:var(--pink) }
+#questions .remove:disabled { display:none }
+@media(hover:none) { #questions .remove { opacity:.7 } }
 #sections { justify-content:space-between; padding-bottom:9px; border-bottom:1px solid var(--line) }
 #sections button { padding:0 6px }
 input[type=search], #rubric { background:var(--panel); padding:10px 12px; border:1px solid var(--edge); border-radius:10px }
@@ -218,7 +234,8 @@ pre { max-height:36vh; overflow:auto; background:var(--panel); padding:15px; fon
   @keyframes appear { from { opacity:.35; transform:translateY(4px) } }
 }
 @media(max-width:980px) {
-  aside { position:absolute; z-index:3; inset:0 auto 0 0; box-shadow:10px 0 32px #0002 }
+  /* An open panel covers the board's floating tools too. */
+  aside { position:absolute; z-index:5; inset:0 auto 0 0; box-shadow:10px 0 32px #0002 }
   #right { inset:0 0 0 auto }
   .tools span { display:none }
   #repo-name { display:none }
