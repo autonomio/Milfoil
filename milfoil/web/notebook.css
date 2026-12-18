@@ -60,6 +60,9 @@
 .nb-title { font-size:clamp(26px,2.4cqw,36px); line-height:1.1; letter-spacing:-.03em; font-weight:400; text-wrap:balance }
 .nb-insight { font-size:18px; line-height:1.45; margin-top:10px; color:color-mix(in srgb,var(--ink) 80%,var(--muted)); max-width:60ch }
 .nb-body .primary { margin-top:18px }
+.nb-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; margin-top:18px }
+.nb-actions .primary { margin-top:0 }
+.nb-entry time.nb-earlier { color:var(--muted); font-size:13px; padding-top:5px }
 #story-tools .nb-clock { font-variant-numeric:tabular-nums }
 @media (prefers-reduced-motion:no-preference) {
   .nb-enter { animation:nb-in .5s ease-out both }

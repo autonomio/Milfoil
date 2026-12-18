@@ -620,6 +620,30 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(turn["input"], saved["title"])
         respond.assert_called_once()
 
+    def test_an_interrupted_question_can_be_asked_again_in_other_words(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
+        attached = Inquiry(path)
+        with closing(attached.db):
+            send(attached, "turn", text="How much will the tnak hold?")
+        done = Reply.model_validate(answer(choices=ACTIONS))
+        respond = Mock(side_effect=[done, RuntimeError("The connection dropped"), done])
+        desk = Inquiry(path, responder=respond)
+        self.addCleanup(desk.db.close)
+        self.assertEqual(desk.book["phase"], "interrupted")
+        send(desk, "turn", text="How much will the tank hold?")
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        turn, = book["turns"]
+        self.assertEqual((turn["input"], book["title"]), ("How much will the tank hold?", "How much will the tank hold?"))
+        # Once answered, the turn stands. A later interruption gives way only for the question it cut off.
+        send(desk, "turn", text="And at twice the inflow?")
+        self.assertEqual(wait_for_answer(desk)["phase"], "interrupted")
+        send(desk, "turn", text="And at three times the inflow?")
+        book = wait_for_answer(desk)
+        self.assertEqual(respond.call_count, 3)
+        self.assertEqual([t["input"] for t in book["turns"]], ["How much will the tank hold?", "And at three times the inflow?"])
+        self.assertEqual(book["title"], "How much will the tank hold?")
+
     def test_http_shared_revision_and_export(self):
         server = self.enterContext(serve(0))
         thread = Thread(target=server.serve_forever, kwargs=dict(poll_interval=.01))

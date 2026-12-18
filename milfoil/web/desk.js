@@ -1,7 +1,7 @@
 import {story} from "./story.js";
 import {mountSharing} from "./sharing.js";
 import {mountSettings} from "./settings.js";
-import {caption, svg} from "./plot.js";
+import {caption, number, svg, varied} from "./plot.js";
 import {field} from "./field.js";
 import {figure, disposeFigures} from "./figures.js";
 import {notebook, history} from "./notebook.js";
@@ -195,6 +195,7 @@ async function send(action, data={}, {wait=false}={}) {
     if (action==="turn") {
       drafts.delete(draftKey(state.thread));
       $("input").value="";
+      rewordFor=null;
     }
     render(result);
   } catch (error) { notice(error.message); }
@@ -269,6 +270,12 @@ function resizeInput() {
   input.style.height=input.scrollHeight+"px";
   $("send").disabled=!input.value.trim();
   if (!state.thread.turns.length) animate(input.value, state.thread.design.lenses.length, false);
+  markChoice();
+}
+// The chosen option stays marked while its line leads the reply. Editing that line drops the link, visibly.
+function markChoice() {
+  const kept=reply().choice;
+  for (const b of $("decision").querySelectorAll("[data-choice]")) b.ariaPressed=String(+b.dataset.choice===kept);
 }
 $("input").oninput=resizeInput;
 window.addEventListener("resize",()=>{
@@ -282,7 +289,8 @@ $("input").onkeydown=e=>{
 };
 function reply() {
   const text=$("input").value;
-  const label=state.thread.turns.at(-1)?.answer?.choices[choice];
+  // A question cut off before its answer replies to the answer before it.
+  const label=state.thread.turns.findLast(t=>t.answer)?.answer?.choices[choice];
   // Keep the thread's choice marker only while its full line is intact.
   if (label && (text===label || text.startsWith(label+"\n"))) return {choice,text:text.slice(label.length+1)};
   return {text};
@@ -418,8 +426,33 @@ function library() {
   if (!root.childElementCount) add(root,"p","muted",state.library.length ? "No matches" : "Your first question will appear here.");
 }
 $("find").oninput=library;
+// The status bar and the Setup panel say the same thing: what the shown turn used, and what the next one will.
+const counted=spec=>[plural(spec.lenses.length,"lens"), plural(spec.solvers.length,"solver")].join(" · ");
+function setupSummary(turn,index) {
+  const {design:next}=state.thread;
+  if (turn?.formulation) return "Turn "+(index+1)+" used "+counted(turn.formulation);
+  if (next.lenses.length || next.solvers.length) return counted(next);
+  return "Lenses chosen per turn";
+}
+function shownTurn() {
+  const {thread:{turns},layout:{focus}}=state, index=focus??turns.length-1;
+  return {turn:turns[index], index};
+}
+function setupNote() {
+  const section=state.layout.setup, note=$("setup-note");
+  note.hidden=section==="rubric";
+  if (note.hidden) return;
+  const {turn,index}=shownTurn(), used=turn?.formulation?.[section];
+  const names=used?.map(id=>section==="lenses"?catalog.lenses[id]?.name||id:solverNames[id]||id).join(", ");
+  note.textContent=(used ? "Turn "+(index+1)+" used "+(names||"no "+section)+". " : "")+
+    (design[section].length ? "The next turn uses the "+section+" checked here." :
+      "With none checked, Milfoil chooses the "+section+" for each turn.");
+}
 function options() {
   const section=state.layout.setup, rubric=section==="rubric", list=$("options");
+  const {turn,index}=shownTurn(), used=turn?.formulation?.[section]||[];
+  setupNote();
+  $("grades").hidden=section!=="lenses";
   $("criterion").hidden=!rubric;
   $("rubric").value=design.rubric;
   list.hidden=$("filter").hidden=rubric;
@@ -444,8 +477,10 @@ function options() {
       if (box.checked) design[section].push(id);
       else design[section]=design[section].filter(v=>v!==id);
       countSetup();
+      setupNote();
     };
     const copy=add(item,"div","",name);
+    if (used.includes(id)) add(copy,"span","used","Turn "+(index+1));
     if (standing) {
       const lines=[question,...standing.lines];
       const grade=add(item,"small","",standing.grade);
@@ -488,7 +523,9 @@ $("save").onclick=()=>send("configure",{design,layout:{right:false}});
 let reader, replyMode="", decisionKey;
 // The notebook of how a turn formed: shown while a turn runs, kept until its answer is
 // opened, and reopened for any turn from How this formed.
-let formedFor=null, formed=null, formedKey="", formedSteps=[], shownForming=false;
+let formedFor=null, formed=null, formedKey="", formedAt=null, formedSteps=[], shownForming=false;
+// An interrupted question the reader is rewording: its turn's key while the reply shows it.
+let rewordFor=null;
 function revealReply(mode) {
   replyMode=mode;
   const open=mode==="manual" || mode==="end";
@@ -543,6 +580,9 @@ function decision(answer) {
             input.setSelectionRange(value.length,value.length);
             input.scrollTop=0;
           });
+          b.dataset.choice=i;
+          b.ariaPressed="false";
+          b.title=value;
           add(b,"span","choice-key",i<26?String.fromCharCode(65+i):String(i+1));
           add(b,"span","choice-label",value);
           b.append(icon("arrow"));
@@ -562,15 +602,19 @@ function decision(answer) {
   resizeInput();
 }
 // A rerun the reader wants to discuss goes into the reply, ready to edit or send.
-function draftAbout(text) {
+function draftAbout(text, from) {
   const input=$("input");
   const draft=input.value.trim()?input.value.trimEnd()+"\n\n"+text:text;
   if (draft.length>input.maxLength) return notice("Shorten your reply before adding this rerun.");
+  // The reply opens over the bottom of the page. The figure asked about comes back into view once it has.
+  const source=(from??document.activeElement)?.closest("figure, .story-frame");
   input.value=draft;
   revealReply("manual");
   input.focus({preventScroll:true});
   input.setSelectionRange(draft.length,draft.length);
+  if (source) setTimeout(()=>source.scrollIntoView({block:"nearest",behavior:motionOK()?"smooth":"auto"}),460);
 }
+const motionOK=()=>!matchMedia("(prefers-reduced-motion: reduce)").matches && document.documentElement.dataset.motion!=="reduced";
 function approach(parent, spec) {
   if (spec.lenses.length) add(parent,"p","",spec.lenses.map(id=>catalog.lenses[id].name).join(" · "));
   if (spec.solvers.length) add(parent,"p","",spec.solvers.map(id=>solverNames[id]||id).join(" · "));
@@ -620,6 +664,34 @@ function executionLog(parent, index) {
       text.textContent="Could not read the event log.";
     }
   };
+}
+const verdicts={supported:"supports it", counterexample:"found a counterexample", inconclusive:"could not decide",
+  unavailable:"was not available", error:"could not run", skipped:"skipped it"};
+function verdict(check) {
+  const who=solverNames[check.solver]||check.solver;
+  const at=check.counterexample?.assignments;
+  return who+" "+(verdicts[check.status]||check.status)+
+    (at?": "+Object.entries(at).map(([k,v])=>k+" = "+v).join(", "):"")+
+    (check.counterexample?.value!=null?" gives "+check.counterexample.value:"")+".";
+}
+// A target is a statement about every setting swept. Say it, then where it holds and where it first fails.
+function targetLines(receipt) {
+  const {plan:{manifest,displays},result:{targets,surfaces,rows}}=receipt;
+  // A miss names the settings that vary. Inputs held at one value are the same everywhere.
+  const moving=varied(rows);
+  const wants=Object.entries(manifest.targets).flatMap(([display,sides])=>Object.entries(sides)
+    .filter(([,v])=>v!=null).map(([side,v])=>display.replaceAll("_"," ")+" "+(side==="min"?"at least ":"at most ")+v+" "+(displays[display]||"")));
+  const names=manifest.hypotheses && Object.keys(targets.cases).length>1;
+  return Object.entries(targets.cases).map(([key,check])=>{
+    const surface=surfaces[key];
+    const head=(names?key+" · ":"")+"Target "+wants.join(" and ").trim()+": ";
+    if (check.status==="supported") return head+"met at all "+surface.count+" settings.";
+    if (check.status==="inconclusive") return head+"met at every sampled setting, not proven for the rest.";
+    const miss=check.witness, where=Object.entries(miss.controls).filter(([k])=>!moving.length || moving.includes(k))
+      .map(([k,v])=>k+" "+number(v)).join(", ");
+    return head+"met at "+surface.hits+" of "+surface.count+" settings. Missed at "+where+", where "+
+      check.display.replaceAll("_"," ")+" is "+number(miss.value)+" "+(displays[check.display]||"")+".";
+  });
 }
 function evidence(parent, turn, index) {
   const {checks,formulation,limits}=turn;
@@ -689,17 +761,18 @@ function evidence(parent, turn, index) {
       }
       if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
     }
+    // Each solver line says what was checked and what the solver found.
     const profiles=values?.evidence?.profiles || result?.profiles || {};
     for (const group of Object.values(profiles)) for(const claim of group) {
-      for(const check of claim.evidence) add(row,"p","",(solverNames[check.solver]||check.solver)+" · "+check.status);
+      const said=claim.claim?.statement?.replace(/[\s.]+$/,"");
+      for(const check of claim.evidence) add(row,"p","",(said?"“"+said+".” ":"")+verdict(check));
     }
     const summary=record.checks[i];
     if (summary.source_receipt_ids?.length) {
       const refs=summary.source_receipt_ids.map(id=>1+checks.findIndex(c=>c.receipt_id===id));
       add(row,"p","","Inputs from checks · "+refs.join(", "));
     }
-    if (summary.target_outcomes) add(row,"p","","Target checks by case · "+
-      Object.entries(summary.target_outcomes).map(([k,n])=>n+" "+k).join(" · "));
+    if (values?.targets) for (const line of targetLines(result)) add(row,"p","",line);
     if (summary.near_targets || summary.near_cutoffs)
       add(row,"p","","Rounding may affect target or cutoff counts. Inspect the numerical boundaries.");
     if (summary.analyses) {
@@ -768,7 +841,7 @@ function canvas(parent,turn,index,anchor) {
         note.className="written-note";
         note.hidden=true;
         (copy.querySelector(".insight")??copy.firstElementChild).after(note);
-        rerun({key:thread.id+":"+index+":"+i,stage:scene,note,givens,drawing:drawings[i],saved,purpose:check.purpose,
+        rerun({key:thread.id+":"+index+":"+i,stage:scene,note,givens,drawing:drawings[i],saved,purpose:check.purpose,title:item.title,
           kept:(thread.kept??[]).filter(k=>k.turn===index && k.element===i).map(k=>k.fixed),
           keep:shelve("keep"),unkeep:shelve("unkeep"),
           add,button,icon,ask:$("composer").hidden?null:draftAbout,
@@ -862,9 +935,21 @@ function formedPage(parent,turn,index) {
   const open=()=>{ formedFor=null; render(state); };
   button(actions,"Open the answer",open,"link nb-open").append(icon("arrow"));
   button(actions,"Cancel turn",()=>send("cancel"),"link nb-cancel").prepend(icon("close"));
-  formed=notebook(parent,{surface:$("surface"),add,button,icon,stages,onOpen:open,onRetry:()=>send("retry"),
+  // The cut-off question goes back into the reply, its choice still linked, to edit and ask again.
+  const edit=()=>{
+    const previous=book.turns[index-1]?.answer;
+    const kept=previous?.choices.indexOf(turn.selected) ?? -1;
+    choice=kept>=0?kept:null;
+    $("input").value=[turn.selected,turn.input].filter(Boolean).join("\n");
+    rewordFor=book.id+":"+index;
+    render(state);
+    revealReply("manual");
+    $("input").focus({preventScroll:true});
+  };
+  formed=notebook(parent,{surface:$("surface"),add,button,icon,stages,onOpen:open,onRetry:()=>send("retry"),onEdit:edit,
     lensName:id=>catalog.lenses[id]?.name||id, solverName:id=>solverNames[id]||id});
   formedKey=book.id+":"+index;
+  formedAt=turn.at;
   formedSteps=[];
   updateFormed(state.progress);
   if (turn.answer || !state.progress) loadSteps();
@@ -1076,7 +1161,8 @@ async function refreshRepository() {
     const res=await request(api+"/repository");
     if (!res.ok) throw new Error();
     const repo=await res.json();
-    if (state===current) repositoryStatus(repo);
+    // The state keeps what was read, so a later local redraw cannot bring back an older status.
+    if (state===current) showRepository(repo);
   } catch {
     if (state===current) repositoryTimer=setTimeout(refreshRepository,15000);
   }
@@ -1136,7 +1222,7 @@ function render(next) {
   showProgress(next.progress);
   repositoryStatus(next.repository);
   const selected=turn?.formulation||turn?.design||book.design;
-  $("summary").textContent=[plural(selected.lenses.length,"lens"), plural(selected.solvers.length,"solver")].join(" · ");
+  $("summary").textContent=setupSummary(turn,index);
   $("turns").textContent=plural(turns.length,"turn");
   $("open-file").disabled=pending();
   $("download").hidden=empty;
@@ -1170,8 +1256,9 @@ function render(next) {
   $("start").hidden=!starting;
   document.querySelector("main").classList.toggle("opening",starting);
   page.hidden=starting;
-  $("composer").hidden=!current||!latest||!editable||forming;
-  if (!$("composer").hidden) decision(turn?.answer);
+  const rewording=phase==="interrupted" && pendingTurn && latest && current && rewordFor===key;
+  $("composer").hidden=!current||!latest||!(editable||rewording)||forming&&!rewording;
+  if (!$("composer").hidden) decision(rewording?turns[index-1]?.answer:turn?.answer);
   starts(empty && !$("composer").hidden);
   if (starting) {
     $("prompt").textContent="What do you want to find out?";
@@ -1179,7 +1266,8 @@ function render(next) {
     animate($("input").value||book.title,selected.lenses.length,false);
   }
   // A running notebook updates in place, so its scroll position and open details survive.
-  const keep=forming && formed && formedKey===key && !pageChanged;
+  // A question asked again in other words is a new turn in the same place, so its notebook starts over.
+  const keep=forming && formed && formedKey===key && formedAt===turn?.at && !pageChanged;
   // The board stays where the reader left it and redraws its lanes only when the library changes.
   const stay=onBoard && boardView && old.layout.page==="board";
   if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
@@ -1244,5 +1332,14 @@ function render(next) {
 }
 document.addEventListener("visibilitychange",read);
 document.addEventListener("visibilitychange",refreshRepository);
-setInterval(read,950);
-read();
+// While a turn runs the desk reads about once a second. At rest, every four seconds is enough,
+// and a turn the reader starts is followed from the next tick.
+let lastRead=0;
+async function poll() {
+  if (!state || pending() || state.progress || Date.now()-lastRead>=4000) {
+    lastRead=Date.now();
+    await read();
+  }
+  setTimeout(poll,950);
+}
+poll();

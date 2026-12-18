@@ -62,7 +62,10 @@ def _sample(mapping, width):
 
 
 def give_or_take(manifest, case, controls, display, value):
-    """The range around one forecast, if it has one. A linked lens also carries the error of its source, which nobody measured."""
+    """The range around one forecast, if it has one. A linked lens also carries the error of its source, which nobody measured.
+    A stated system is no forecast: its answer follows from the inputs as given."""
+    if manifest.get("stated"):
+        return None
     model = manifest["model"]
     inputs = phenomena.neutral(model) | manifest["fixed"] | manifest["hypotheses"].get(case, {}) | controls
     for name, line in manifest["projections"].items():

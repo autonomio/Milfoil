@@ -68,7 +68,13 @@ export function shown(v, a, unit = true) {
   return unit && a.unit ? text+" "+a.unit : text;
 }
 export const name = key => key.replace(/_(m_s|s|kg|m|K|N|W|rad|Hz)$/,"").replaceAll("_"," ");
-export const axis = (row, x) => x === null ? row.index+1 : row.controls[x];
+// A figure runs along a control, or along a model input that adds up several controls.
+export const axis = (row, x) => x === null ? row.index+1 : row.controls[x] ?? row.inputs?.[x];
+// Without one axis, each setting is named by the controls that change from setting to setting.
+export const varied = rows => Object.keys(rows[0]?.controls ?? {}).filter(k => rows.some(r => r.controls[k] !== rows[0].controls[k]));
+export const setting = (row, keys, plan) => keys.length ?
+  keys.map(k => name(k)+" "+number(row.controls[k])+(plan.inputs[k] ? " "+plan.inputs[k] : "")).join(" · ") :
+  "Setting "+(row.index+1);
 
 function ticks(lo,hi,n) {
   const width = (hi-lo)/n, power = 10**Math.floor(Math.log10(width));
@@ -121,7 +127,7 @@ export function draw(plot, state) {
     const path = (d,pen) => svg("path",{d,class:pen},plot);
     path("M"+left+" "+top+"V"+bottom+"H"+right,"p2");
     letters(plot,name(y)+" / "+(sy?.unit ?? plan.displays[y]),left,14);
-    letters(plot,x===null?"ROW":name(x)+" / "+(sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,true);
+    letters(plot,x===null?"SETTING":name(x)+" / "+(sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,true);
     // Ticks fall on round values of the shown unit, then map back to engine units.
     const back = (v,a) => a ? (v-a.offset)/a.scale : v;
     // Tick numbers are written as on every figure, in one style per axis.

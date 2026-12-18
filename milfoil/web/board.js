@@ -26,6 +26,8 @@ const SHAPES = {
 
 // Where the reader left the board, so coming back from the canvas finds it as it was.
 let memory = null;
+// Once the reader has moved the board, the hint on how to move it stays away.
+let taught = false;
 
 export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
   const glyph = key => {
@@ -67,7 +69,13 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
   tip.hidden = true;
   const quiet = add(area, "p", "board-empty");
   quiet.hidden = true;
-  add(host, "p", "board-hint", "Drag or scroll to move · pinch or ⌘ scroll to zoom · select a turn");
+  const hint = add(host, "p", "board-hint" + (taught ? " used" : ""), "Drag or scroll to move · pinch or ⌘ scroll to zoom · select a turn");
+  hint.ariaHidden = "true";
+  const moved = () => {
+    if (taught) return;
+    taught = true;
+    hint.classList.add("used");
+  };
   const panel = add(host, "aside", "board-panel");
   panel.ariaLabel = "Turn";
   panel.hidden = true;
@@ -77,9 +85,22 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
   const zMax = 1.25;
   let view = {z:.05, cc:0, cl:0}, level = "", selected = null, onPath = new Set(), frame = 0;
   let disposed = false, data = null;
+  // Until the first load is laid out, the view is a placeholder: it is never remembered,
+  // and a refresh that arrives meanwhile waits for it.
+  let placed = false, stale = false;
+  // Tab reaches one turn. The arrow keys move between turns from there.
+  let rover = null;
+  function rove(s) {
+    if (rover === s) return;
+    if (rover) rover.node.tabIndex = -1;
+    rover = s;
+    if (s) s.node.tabIndex = 0;
+  }
 
   /* Lanes: each inquiry in order of its family's latest activity, each fork right under the turn it left from. */
   function build(next) {
+    const roved = rover && {thread:rover.lane.thread.id, turn:rover.i};
+    rover = null;
     data = next;
     for (const g of [rules, lines, badges, heads, layer]) g.replaceChildren();
     const threads = data.inquiries;
@@ -148,6 +169,8 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
     }
     ruled = lanes.slice(1).map(() => svg("path", {class:"rule"}, rules));
     for (const lane of lanes) laneHead(lane);
+    rove(roved && stations.find(t => t.lane.thread.id === roved.thread && t.i === roved.turn)
+      || open?.stations.at(-1) || latest);
   }
 
   // The same certainty words the figures use.
@@ -205,7 +228,7 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
     const title = answer.title || s.turn.input || s.turn.selected || "Turn " + (s.i + 1);
     const node = add(layer, "div", "station" + (s === latest ? " latest" : "") + (condition !== "answered" ? " " + condition : ""));
     node.dataset.basis = basis;
-    node.tabIndex = 0;
+    node.tabIndex = -1;
     node.role = "button";
     node.ariaLabel = `${s.lane.parent ? "Fork" : s.lane.thread.title}, turn ${s.i + 1}: ${title}`;
     const inner = add(node, "div", "station-inner");
@@ -247,6 +270,7 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
       next.node.focus({preventScroll:true});
       keepInView(next);
     };
+    node.onfocus = () => rove(s);
     node.onpointerenter = () => hover(s);
     node.onpointerleave = () => tip.hidden = true;
     Object.assign(s, {node, list, rows:null});
@@ -327,7 +351,7 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
       lane.head.style.transform = `translate(${x}px,${py + lane.index * lh + 17}px)`;
       lane.end.style.transform = `translate(${last.x + 16}px,${last.y}px) translateY(-50%)`;
     }
-    memory = {view, selected:selected && {thread:selected.lane.thread.id, turn:selected.i}};
+    if (placed) memory = {view, selected:selected && {thread:selected.lane.thread.id, turn:selected.i}};
   }
 
   /* Moving around */
@@ -353,12 +377,14 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
     settling = setTimeout(() => animateTo(view, 380), delay);
   }
   function pan(dx, dy) {
+    moved();
     view.cc -= dx / (COL * view.z);
     view.cl -= dy / laneHeight(level);
     view = loose(view);
     render();
   }
   function zoomAt(factor, cx, cy) {
+    moved();
     const W = area.clientWidth, H = area.clientHeight;
     const z = clamp(view.z * factor, zMin, zMax), from = levelOf(view.z), to = levelOf(z);
     const col = view.cc + (cx - W / 2) / (COL * view.z);
@@ -538,6 +564,7 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
   }
   function show(s, {choice = null, keep = false} = {}) {
     selected = s;
+    rove(s);
     onPath = pathTo(s);
     for (const t of stations) {
       t.node.classList.toggle("selected", t === s);
@@ -702,27 +729,37 @@ export function board(host, {load, loadTurn, catalog, add, button, icon, act}) {
     const back = memory;
     view = fitTarget();
     if (back) view = bounded(back.view);
+    placed = true;
     render();
     restore(back?.selected, {keep:true});
     if (!back && open && stations.length) {
       // The open inquiry is where the reader was; the overview starts with its newest turn in sight.
       keepInView(open.stations.at(-1));
     }
+    if (stale) {
+      stale = false;
+      refresh();
+    }
+  }
+  // New turns or forks redraw the board where it is, with the same turn open.
+  async function refresh() {
+    if (!placed) {
+      stale = true;
+      return;
+    }
+    let next;
+    try { next = await load(); } catch { return; }
+    if (disposed) return;
+    const was = selected && {thread:selected.lane.thread.id, turn:selected.i};
+    figures.clear();
+    build(next);
+    render();
+    restore(was, {keep:true});
   }
   start();
 
   return {
-    // New turns or forks redraw the board where it is, with the same turn open.
-    async refresh() {
-      let next;
-      try { next = await load(); } catch { return; }
-      if (disposed) return;
-      const was = selected && {thread:selected.lane.thread.id, turn:selected.i};
-      figures.clear();
-      build(next);
-      render();
-      restore(was, {keep:true});
-    },
+    refresh,
     dispose() {
       disposed = true;
       cancelAnimationFrame(frame);

@@ -1,4 +1,4 @@
-import {svg, caption, axis, name, number, draw} from "./plot.js";
+import {svg, caption, axis, name, number, draw, setting, varied} from "./plot.js";
 
 const $ = id => document.getElementById(id);
 const all = selector => document.querySelectorAll(selector);
@@ -109,7 +109,7 @@ function select(index) {
   selected=index;
   plot?.select(index);
   $("value").textContent=number(row.predictions[view.case][y])+" "+plan.displays[y];
-  $("position").textContent=x===null ? "Row "+(index+1) : name(x)+"  "+number(axis(row,x))+" "+(plan.inputs[x]||"");
+  $("position").textContent=x===null ? setting(row,varied(result.rows),plan) : name(x)+"  "+number(axis(row,x))+" "+(plan.inputs[x]||"");
   $("cursor").value=index;
 }
 function paint() {

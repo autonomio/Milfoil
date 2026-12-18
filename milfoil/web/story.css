@@ -2,13 +2,14 @@
 #story-tools, #surface.reading, main:not(.opening) #composer {
   --gutter:clamp(20px,5cqw,116px);
 }
+/* The actions keep one line each. Where they need more than their third, the turn label gives way. */
 #story-tools {
-  display:grid; grid-template-columns:1fr minmax(200px,24%) 1fr; align-items:center;
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(200px,24%) minmax(max-content,1fr); align-items:center;
   padding:clamp(8px,2.4vh,24px) var(--gutter) 0; gap:20px; font-size:15px; color:var(--muted);
 }
 .story-origin, .story-actions, .section-nav, .section-track { display:flex; align-items:center; gap:10px }
 .story-actions { grid-column:3; justify-self:end; margin-right:-9px; gap:14px; min-height:34px }
-.story-actions .link { color:var(--muted) }
+.story-actions .link { color:var(--muted); white-space:nowrap }
 .story-actions .link:hover { color:var(--blue) }
 .story-actions svg { width:16px }
 .section-nav { font-size:16px; justify-content:center }
@@ -131,6 +132,11 @@ main:not(.opening) #composer {
 }
 .choices button:is(:hover,:focus-visible) .icon { transform:translateX(3px); color:var(--blue) }
 .choices button:focus-visible, .write-reply:focus-visible { outline-offset:-3px }
+/* The option that leads the reply stays marked until its line is edited away. */
+.choices button[aria-pressed=true] {
+  border-color:var(--blue); background:color-mix(in srgb,var(--blue) 13%,var(--paper)); box-shadow:inset 0 0 0 1px var(--blue)
+}
+.choices button[aria-pressed=true] .icon { color:var(--blue) }
 main:not(.opening) #reply { display:grid; grid-template-rows:0fr; min-height:0; flex:none }
 main:not(.opening) #composer.expanded #reply { grid-template-rows:1fr }
 main:not(.opening) .reply-clip { min-height:0; overflow:hidden }
@@ -176,16 +182,29 @@ main:not(.opening) .expanded .entry { opacity:1; transform:none }
   .story-text { font-size:clamp(21px,4.2cqw,28px) }
   .story-actions button { padding:0 4px; gap:5px }
   .story-actions .link:first-child:has(.icon) { font-size:0; gap:0 }
-  #story-tools { gap:4px }
+  #story-tools { gap:4px 12px }
   .story-actions { margin-right:-4px }
   #story-tools .caption svg { width:56px; height:14px; overflow:visible }
   main:not(.opening) .entry { margin-top:7px }
 }
+@container(max-width:480px) {
+  /* On a phone the thread and latest links keep their icons. Fork keeps its word longer. */
+  .story-actions .link:nth-child(2):not(.nb-cancel):has(.icon) { font-size:0; gap:0 }
+}
 @container(max-width:390px) {
-  .choices { grid-template-columns:minmax(0,1fr) }
+  .choices button { font-size:14.5px; padding:7px 8px; gap:6px }
 }
 @container(max-width:360px) {
   .story-actions .fork { font-size:0; gap:0 }
+}
+/* On a short screen the answer keeps most of the height: options take two lines at most, the full text in their title. */
+@media(max-height:820px) {
+  main:not(.opening) #composer { max-height:48% }
+  .choices button { min-height:42px; padding-block:7px; font-size:clamp(15px,1.12cqw,18px) }
+  .choice-label { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+  /* While the reader writes, each option keeps one line. */
+  #composer.expanded .choice-label { -webkit-line-clamp:1 }
+  .decision-heading { padding-block:5px }
 }
 @media(max-height:600px) {
   #story-tools { padding-top:0 }

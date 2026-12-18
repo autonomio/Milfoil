@@ -1,6 +1,7 @@
 """A shared local research workspace for people and agents."""
 
 import argparse
+from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -129,6 +130,28 @@ def _label(key):
     return re.sub(r"_(m_s|s|kg|m|K|N|W|rad|Hz)$", "", key).replace("_", " ")
 
 
+def _projected(line, controls):
+    return float(sum((Fraction(step) * Fraction(controls[k]) for k, step in line["terms"].items()),
+                     Fraction(line.get("offset", 0))))
+
+
+def _along(manifest, rows):
+    """What a figure runs along: the one control its rows vary, else a projection that adds up the
+    controls they vary and rises from row to row. A control held at one value is a given, not an axis."""
+    controls = list(manifest["controls"])
+    varying = [k for k in controls if len({r["controls"][k] for r in rows}) > 1]
+    if len(varying) == 1:
+        return varying[0]
+    if not varying:
+        return controls[0] if len(controls) == 1 else None
+    for name, line in manifest["projections"].items():
+        if set(varying) <= set(line["terms"]):
+            values = [_projected(line, r["controls"]) for r in rows]
+            if all(a < b for a, b in zip(values, values[1:])):
+                return name
+    return None
+
+
 def _figure(receipt, view, scene, prefer=None, present=False):
     """Present shows values in the asker's terms. The experiment sheet keeps model units."""
     plan, result = receipt["plan"], receipt["result"]
@@ -137,8 +160,12 @@ def _figure(receipt, view, scene, prefer=None, present=False):
         raise ValueError("The canvas needs retained rows. Set sweep.retain to at least 1.")
     if view.case not in cases or view.display not in plan["displays"] or view.index >= len(rows):
         raise ValueError("Select an existing case, display and retained row")
-    axes = list(plan["manifest"]["controls"])
-    x = axes[0] if len(axes) == 1 else None
+    x = _along(plan["manifest"], rows)
+    projection = plan["manifest"]["projections"].get(x) if x not in plan["manifest"]["controls"] else None
+
+    def at(point):
+        """Where a row or an extreme sits along the figure."""
+        return _projected(projection, point["controls"]) if projection else point["controls"][x]
     y = view.display
     surface = cases[view.case]
     low, high = (surface["ranges"][y][key] for key in ("min", "max"))
@@ -146,7 +173,7 @@ def _figure(receipt, view, scene, prefer=None, present=False):
     hypotheses = plan["manifest"]["hypotheses"]
     shown = dict(y=presentation.axis(unit, [s["ranges"][y][k]["value"] for s in cases.values() for k in ("min", "max")],
                                 prefer),
-                 x=x and presentation.axis(plan["inputs"].get(x, ""), [r["controls"][x] for r in rows], prefer))
+                 x=x and presentation.axis(plan["inputs"].get(x, ""), [at(r) for r in rows], prefer))
     names = presentation.case_names(hypotheses, plan["inputs"], prefer) if present else {k: k for k in cases}
 
     def say(value, key, values=None):
@@ -161,8 +188,8 @@ def _figure(receipt, view, scene, prefer=None, present=False):
     # The value the summary leads to. Its range follows.
     told = high if high["value"] != low["value"] else dict(value=high["value"], controls=rows[-1]["controls"])
     if x and high["value"] != low["value"]:
-        xs = [r["controls"][x] for r in rows] + [high["controls"][x], low["controls"][x]]
-        start, end, peak, trough = min(xs), max(xs), high["controls"][x], low["controls"][x]
+        xs = [at(r) for r in rows] + [at(high), at(low)]
+        start, end, peak, trough = min(xs), max(xs), at(high), at(low)
         span = (f"over {say(end, 'x')}" if start == 0 and plan["inputs"].get(x) == "s"
                 else f"as {_label(x)} goes from {say(start, 'x')} to {say(end, 'x')}")
         # An extreme at the edge of the sweep is where it starts or ends, not a peak.
@@ -180,7 +207,7 @@ def _figure(receipt, view, scene, prefer=None, present=False):
             key = next(iter(hypotheses[view.case]))
             ordered = sorted(cases, key=lambda k: hypotheses[k][key])
             first, last = ordered[0], ordered[-1]
-            a, b = (cases[k]["ranges"][y]["max"]["controls"][x] for k in (first, last))
+            a, b = (at(cases[k]["ranges"][y]["max"]) for k in (first, last))
             if a != b:
                 ends = [first, last]
                 levels = [hypotheses[k][key] for k in ordered]
@@ -192,9 +219,9 @@ def _figure(receipt, view, scene, prefer=None, present=False):
             spread = sorted(cases, key=lambda k: final["predictions"][k][y])
             lo, hi = (say(final["predictions"][k][y], "y") for k in (spread[0], spread[-1]))
             count = presentation.count(len(cases))
-            at = f" At {say(final['controls'][x], 'x')}"
-            summary += (f"{at}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
-                        f"{at}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
+            when = f" At {say(at(final), 'x')}"
+            summary += (f"{when}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
+                        f"{when}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
     prefix = f"{'For' if present else 'At'} {names[view.case]}, " if len(cases) > 1 else ""
     connected = (x and plan["profile"]["coverage"] == "exact"
                  and result["evaluations"] == result["covered_points"] and len(rows) > 1)
@@ -207,7 +234,7 @@ def _figure(receipt, view, scene, prefer=None, present=False):
         banded = not any(varying.intersection(r.get("when", {})) for r in standing(manifest["model"])["ranges"]
                          if r["output"] == y)
     if span:
-        where = (f" when {_label(x)} is {say(told['controls'][x], 'x')}" if x
+        where = (f" when {_label(x)} is {say(at(told), 'x')}" if x
                  else " for the highest" if high["value"] != low["value"] else "")
         least = say(span["low"], "y").removesuffix(f" {shown['y']['unit'] if present else unit}")
         summary += (f" {prefix}{'expect' if prefix else 'Expect'} {least} to {say(span['high'], 'y')}{where}. "
@@ -233,11 +260,10 @@ def _figure(receipt, view, scene, prefer=None, present=False):
             summary += f" Showing 49 of {len(cases)} cases."
         if banded:
             # Only the case on show has its band. The chart leaves room for all of them, so stepping never rescales it.
-            some = sorted((rows[i] for i in {*range(0, len(rows), len(rows) // 1000 + 1), len(rows) - 1}),
-                          key=lambda r: r["controls"][x])
+            some = sorted((rows[i] for i in {*range(0, len(rows), len(rows) // 1000 + 1), len(rows) - 1}), key=at)
             spans = {k: [give_or_take(manifest, k, r["controls"], y, r["predictions"][k][y]) for r in some]
                      for k in (*others[:48], view.case)}
-            edge = [[[r["controls"][x], s[end]] for r, s in zip(some, spans[view.case])] for end in ("high", "low")]
+            edge = [[[at(r), s[end]] for r, s in zip(some, spans[view.case])] for end in ("high", "low")]
             marks.append(Mark(kind="band", at=0, case=view.case, pen=4, points=edge[0] + edge[1][::-1]))
             reach = [f(s[end] for found in spans.values() for s in found if s) for f, end in ((min, "low"), (max, "high"))]
         for case in others[:48] + [view.case]:
@@ -251,8 +277,9 @@ def _figure(receipt, view, scene, prefer=None, present=False):
         for side, value in (plan["manifest"]["targets"].get(y) or {}).items():
             if value is not None:
                 limit = say(value, "y") if present else f"{value:g} {unit}"
+                bound = {"min": "at least", "max": "at most"}[side]
                 marks += [Mark(kind="path", dashed=True, points=[["min", value], ["max", value]]),
-                          Mark(kind="label", points=[["max", value]], text=f"{side} {limit}")]
+                          Mark(kind="label", points=[["max", value]], text=f"{bound} {limit}")]
         verdict = result.get("targets", {}).get("cases", {}).get(view.case, {})
         if verdict.get("display") == y and verdict["witness"]["index"] < len(rows):
             marks.append(Mark(kind="witness", at=verdict["witness"]["index"], points=[["x", "y"]]))
@@ -309,7 +336,7 @@ def _rerun(turn, i, fixed, case=None, index=0, prefer=None):
     response = agent.run(request)
     ms = round((perf_counter() - started) * 1000, 1)
     if not response.get("ok"):
-        raise ValueError(reruns.refusal(response.get("message"), check["response"]["result"], prefer))
+        raise ValueError(reruns.refusal(response.get("message"), check["response"]["result"], prefer, fixed))
     receipt = response["result"]
     surfaces, rows = receipt["result"]["surfaces"], receipt["result"]["rows"]
     case = case if case in surfaces else next(iter(surfaces))
