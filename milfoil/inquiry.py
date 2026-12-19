@@ -580,7 +580,9 @@ def lens_spec(name):
             "explicit prior (uniform allowed). Label invented counts. For choosing an action, display the feasible "
             "actions and read result.worlds.decision for robust choices and regret. Set design.objective to "
             "decision to select a test by expected improvement per cost in one future success probability. "
-            "A test can teach us about the world without improving the choice.")
+            "Read decision.sensitivity for one-rate counterexamples. Separate losing in one world from losing "
+            "in expectation at fixed weights. Use assumption_values for the value of learning each rate within "
+            "the model. Stress scenarios may go outside the declared rates and carry no inferred probability.")
     if studies:
         extra["behavior_studies"] = {k: behavior_catalog()[k] for k in studies}
         extra["behavior_methods"] = method_catalog(name)

@@ -138,15 +138,16 @@ class CausalWorlds(Record):
     def counts(self):
         return sum(a.successes for a in self.actions.values()), sum(a.total for a in self.actions.values())
 
-    def predict(self, assumptions):
+    def predict(self, assumptions, *, exact=False):
         successes, total = self.counts()
         result = {}
         for name, a in self.actions.items():
             value = assumptions[name]
             if a.otherwise:
-                result[name] = float((a.successes + (total - a.total) * Fraction(str(value))) / total)
+                probability = (a.successes + (total - a.total) * Fraction(str(value))) / total
             else:
-                result[name] = a.successes / a.total if value else successes / total
+                probability = Fraction(a.successes, a.total) if value else Fraction(successes, total)
+            result[name] = probability if exact else float(probability)
         return result
 
     def report(self, next_test):
