@@ -158,6 +158,12 @@ function citations(para) {
   if (!found.length || found.map(m=>m[0]).join("").trim()!==para || found.some(m=>m[1].length>220)) return null;
   return found.map(([,label,url])=>({label,url}));
 }
+// What a part says, in its own first sentence: a passage's, or a figure's description.
+function gist(item) {
+  const text=(item?.kind==="text" ? item.text : item?.description) || "";
+  const para=text.split(/\n\s*\n/).map(p=>p.trim()).find(p=>p && !citations(p)) ?? "";
+  return (para.match(/^[\s\S]+?[.!?](?=\s|$)/)?.[0] ?? para).replace(/\s+/g," ").trim();
+}
 const shortUrl=url=>url.replace(/^https?:\/\/(www\.)?/,"").replace(/^(.{44}).+$/,"$1…");
 
 export function reading(page, {turn, answer, sections, add, button, details, runLabel, parts}) {
@@ -179,11 +185,12 @@ export function reading(page, {turn, answer, sections, add, button, details, run
     if (chapter.branch) chapter.branch.chapter=chapter;
   }
   // Without a drawn picture, the chapters themselves are the branches. Without chapters either,
-  // the answer's own sections are its map, one row each.
+  // the answer's own sections are its map, one row each. Either way each row says its part's point.
   const labelled=parts_.filter(c=>c.label);
+  const said=i=>gist(answer.elements[order[i].element]);
   const branches=pic?.branches ?? (labelled.length>1 ?
-    labelled.map(c=>(c.branch={label:c.label,detail:"",options:[],chapter:c})) :
-    parts_.flatMap(c=>c.sections).map(i=>({label:eyebrow(order[i].title)[1],detail:"",options:[],chapter:{sections:[i]},plain:true})));
+    labelled.map(c=>(c.branch={label:c.label,detail:"",gist:said(c.sections.find(i=>order[i].kind==="text") ?? c.sections[0]),options:[],chapter:c})) :
+    parts_.flatMap(c=>c.sections).map(i=>({label:eyebrow(order[i].title)[1],detail:"",gist:said(i),options:[],chapter:{sections:[i]},plain:true})));
   const at=kind=>order.findIndex(s=>s.kind===kind);
   const proof=at("evidence"), next=at("review");
   const slides=[];
@@ -277,6 +284,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       head.disabled=!branch.chapter;
       add(head,"span","r-when",branch.label);
       if (branch.detail) add(head,"span","r-branch-detail",branch.detail);
+      else if (branch.gist) add(head,"span","r-branch-detail r-gist",branch.gist).title=branch.gist;
       if (branch.options.length) {
         const options=add(row,"ul","r-options");
         branch.options.forEach((option,k)=>{

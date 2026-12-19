@@ -132,6 +132,7 @@ button.r-branch-head:enabled:hover { background:none }
 .r-when { display:block; font-size:19px; line-height:1.25; color:var(--ink) }
 .r-branch-head:enabled:hover .r-when { color:var(--blue) }
 .r-branch-detail { display:block; font-size:14.5px; line-height:1.45; color:var(--muted); margin-top:5px; text-wrap:pretty }
+.r-gist { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .r-options { list-style:none; margin-top:14px !important; padding:0; display:grid; gap:9px }
 .r-option { display:grid; grid-template-columns:100px minmax(0,1fr); gap:10px; align-items:baseline }
 .r-tag { font-size:11.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted) }
