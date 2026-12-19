@@ -54,14 +54,9 @@ export function stage(frame, make, {saved = {}, keep, notes = []}) {
   function hold() {
     const note = node.querySelector(":scope > .mf-note");
     if (!note) return;
-    const chart = node.querySelector(":scope > .mf-chart");
-    // On a slide the chart takes what the rest of the figure leaves of the screen, once, and keeps it.
-    const surface = node.closest("#surface.reading"), slide = surface && !node.closest("#page.doc") && node.closest(".story-section");
-    const room = slide ? surface.clientHeight : 0;
-    if (!held || held.width !== node.clientWidth || held.room !== room) {
+    if (!held || held.width !== node.clientWidth) {
       note.classList.remove("mf-held");
       note.style.height = "";
-      if (chart) chart.style.height = "";
       const shown = note.textContent, line = parseFloat(getComputedStyle(note).lineHeight) || 23;
       let lines = 0;
       for (const text of [shown, ...notes.filter(Boolean)]) {
@@ -69,21 +64,14 @@ export function stage(frame, make, {saved = {}, keep, notes = []}) {
         lines = Math.max(lines, Math.round(note.offsetHeight/line));
       }
       note.textContent = shown;
-      held = {width:node.clientWidth, room, line, lines:lines+1, chart:0};
-      note.style.height = held.lines*held.line+"px";
-      if (slide && chart) {
-        const pad = getComputedStyle(slide), inner = room-parseFloat(pad.paddingTop)-parseFloat(pad.paddingBottom);
-        held.chart = Math.round(Math.min(470, Math.max(150, inner-(node.offsetHeight-chart.getBoundingClientRect().height))));
-      }
+      held = {width:node.clientWidth, line, lines:lines+1};
     }
-    if (chart && held.chart) chart.style.height = held.chart+"px";
     note.classList.add("mf-held");
     note.style.setProperty("--lines", held.lines);
     note.style.height = held.lines*held.line+"px";
     note.title = note.scrollHeight > note.clientHeight+1 ? note.textContent : "";
     watch ??= new ResizeObserver(() => {
-      const surface = node.closest("#surface.reading"), room = surface && !node.closest("#page.doc") ? surface.clientHeight : 0;
-      if (node.isConnected && (node.clientWidth !== held?.width || room !== held?.room)) hold();
+      if (node.isConnected && node.clientWidth !== held?.width) hold();
     });
     watch.observe(node);
   }

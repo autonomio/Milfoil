@@ -1,26 +1,11 @@
-import {svg} from "./plot.js";
-
-// Sections stay in the document flow. Scroll position drives the type, figure
-// and background at different speeds, without taking over wheel or touch input.
+// Sections stay in the document flow. Scroll position marks the section being read,
+// without taking over wheel or touch input.
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = () => !reduced.matches && document.documentElement.dataset.motion!=="reduced";
 const pad = n => String(n).padStart(2,"0");
 
-// A quiet continuation of the opening canvas's orbital lines, below the copy.
-function currents(slide,i) {
-  const field=svg("svg",{viewBox:"0 0 680 168",preserveAspectRatio:"none",class:"story-lines","aria-hidden":true},slide);
-  const bend=26*Math.cos(i*1.72);
-  for (let j=0;j<23;j++) {
-    const t=j/22;
-    const d=`M-12 ${16+t*123} C138 ${280-t*260},287 ${-36+t*341+bend},690 ${186+t*64}`;
-    svg("path",{d,opacity:j===9?.95:.33+.32*t},field);
-  }
-}
-
 export function story({surface, page, slides=[...page.children], nav, sections, icon, button, add, bottom, away, anchor,
-  paged=true, onIndex}) {
-  slides.forEach(currents);
-  if (!anchor) slides[0].classList.add("arrive");
+  onIndex}) {
   const abort = new AbortController();
   const {signal} = abort;
   let index = 0, request = 0, height = 0, end = false, pointer = null;
@@ -75,15 +60,6 @@ export function story({surface, page, slides=[...page.children], nav, sections, 
       });
       onIndex?.(index);
     }
-    const animate=motion();
-    for (let i=0;i<slides.length;i++) {
-      const top=tops[i]-y, bottom=(tops[i+1]??page.offsetHeight)-y;
-      if (top>h+4 || bottom< -4) continue;
-      const distance=top>0 ? top : Math.min(0,bottom-h);
-      const offset=animate ? Math.min(h,Math.max(-h,distance)) : 0;
-      slides[i].style.setProperty("--drift",offset.toFixed(2)+"px");
-      slides[i].style.setProperty("--clarity",String(1-.55*Math.pow(Math.abs(offset/h),2)));
-    }
     // The editor can resize in one frame with reduced motion. Wait for measure()
     // to re-anchor the last section before interpreting that change as scrolling.
     if (h!==height) return;
@@ -114,9 +90,6 @@ export function story({surface, page, slides=[...page.children], nav, sections, 
   const observer=new ResizeObserver(measure);
   observer.observe(surface);
   for (const slide of slides) observer.observe(slide);
-  const preference=new MutationObserver(schedule);
-  preference.observe(document.documentElement,{attributes:true,attributeFilter:["data-motion"]});
-  reduced.addEventListener("change",schedule,{signal});
   surface.addEventListener("scroll",schedule,{passive:true,signal});
   // A one-screen conclusion has no native scroll event. A deliberate gesture
   // past its end should still reveal the editor, without focusing the keyboard.
@@ -134,31 +107,12 @@ export function story({surface, page, slides=[...page.children], nav, sections, 
     if (pointer!==null && pointer-e.changedTouches[0].clientY>30 && !e.target.closest("pre,input")) advance();
     pointer=null;
   },{passive:true,signal});
-  document.addEventListener("keydown",e=>{
-    if (!paged || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
-        document.querySelector("dialog[open]") || e.target.closest("form,aside,button,a,input,select,textarea,summary,pre,[contenteditable]")) return;
-    if (e.key==="End") {
-      surface.scrollTop=surface.scrollHeight;
-      advance();
-    } else if (e.key==="Home") jump(0);
-    else if (["PageDown","ArrowDown","PageUp","ArrowUp"].includes(e.key)) {
-      const step=e.key.endsWith("Down") ? 1 : -1;
-      const h=surface.clientHeight;
-      const top=slides[index].offsetTop-surface.scrollTop;
-      if (step>0 && top+slides[index].offsetHeight>h+2 || step<0 && top< -2) {
-        surface.scrollBy({top:step*h*.82,behavior:motion()?"smooth":"instant"});
-      } else if (step>0 && index===slides.length-1) advance();
-      else jump(index+step);
-    } else return;
-    e.preventDefault();
-  },{signal});
   measure();
   restore(anchor);
   cancelAnimationFrame(request);
   update();
   return {jump,position,dispose(){
     observer.disconnect();
-    preference.disconnect();
     abort.abort();
     cancelAnimationFrame(request);
   }};

@@ -1,5 +1,5 @@
 import {story} from "./story.js";
-import {reading as readAnswer, readings, hint, clearHints} from "./reading.js";
+import {reading as readAnswer, hint, clearHints} from "./reading.js";
 import {mountSharing} from "./sharing.js";
 import {mountSettings} from "./settings.js";
 import {caption, number, svg, varied} from "./plot.js";
@@ -539,7 +539,7 @@ $("clear").onclick=()=>{
 };
 $("save").onclick=()=>send("configure",{design,layout:{right:false}});
 
-let reader, replyMode="", decisionKey, shownCanvas=null;
+let reader, replyMode="", decisionKey;
 // The notebook of how a turn formed: shown while a turn runs, kept until its answer is
 // opened, and reopened for any turn from How this formed.
 let formedFor=null, formed=null, formedKey="", formedAt=null, formedSteps=[], shownForming=false;
@@ -629,7 +629,7 @@ function draftAbout(text, from) {
   const draft=input.value.trim()?input.value.trimEnd()+"\n\n"+text:text;
   if (draft.length>input.maxLength) return notice("Shorten your reply before adding this rerun.");
   // The reply opens over the bottom of the page. The figure asked about comes back into view once it has.
-  const source=(from??document.activeElement)?.closest("figure, .story-frame");
+  const source=(from??document.activeElement)?.closest("figure");
   input.value=draft;
   revealReply("manual");
   input.focus({preventScroll:true});
@@ -816,12 +816,6 @@ function forkButton(parent,index) {
   fork.disabled=pending();
   return fork;
 }
-// Slides pages through the answer. The reading layouts set it as one document.
-const layouts=[["slides","Slides"],...readings];
-function canvasMode() {
-  const kept=localStorage.getItem("milfoil:canvas");
-  return layouts.some(([key])=>key===kept)?kept:"slides";
-}
 function canvas(parent,turn,index,anchor) {
   const {thread,layout,drawings,sections}=state, answer=turn.answer;
   const past=layout.focus!==null;
@@ -833,21 +827,10 @@ function canvas(parent,turn,index,anchor) {
   nav.role="navigation";
   nav.ariaLabel="Answer sections";
   const actions=add(tools,"div","story-actions");
-  const mode=canvasMode();
-  parent.dataset.canvas=shownCanvas=mode;
-  const pick=add(origin,"div","canvas-layout");
-  pick.role="group";
-  pick.ariaLabel="Answer layout";
-  for (const [key,name] of layouts) button(pick,name,()=>{
-    localStorage.setItem("milfoil:canvas",key);
-    $("surface").scrollTop=0;
-    render(state);
-  }).ariaPressed=String(key===mode);
   button(actions,"How this formed",()=>{ formedFor=thread.id+":"+index; render(state); },"link").append(icon("formed"));
   if (past) button(actions,"Latest",()=>show(null),"link").append(icon("arrow"));
   else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
   forkButton(actions).id="fork";
-  const suggested=sections.findIndex(s=>s.kind==="setup");
   const applied=same(answer.proposal,thread.design);
   function setup(frame) {
     const plan=answer.proposal;
@@ -865,7 +848,7 @@ function canvas(parent,turn,index,anchor) {
       button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
   }
 
-  function illustration(copy,frame,i,lead) {
+  function illustration(copy,frame,i) {
     const item=answer.elements[i];
     const selected=layout.inspect.element===i?layout.inspect:{};
     const drawn={...drawings[i]};
@@ -876,7 +859,7 @@ function canvas(parent,turn,index,anchor) {
     const make=(extra={})=>{
       const node=figure({...item,...drawn,...extra},turn,selected,inspect,catalog.visuals);
       node.dataset.element=i;
-      if (!lead || item.title===answer.title) node.querySelector("figcaption").classList.add("story-alt");
+      node.querySelector("figcaption").classList.add("story-alt");
       return node;
     };
     const givens=state.givens?.[i];
@@ -890,7 +873,7 @@ function canvas(parent,turn,index,anchor) {
       scene=stage(frame,make,{saved:{...(selected.fixed && {fixed:selected.fixed}),...(selected.reading && {reading:selected.reading})},
         keep:explored=>view(settle(explored)),notes:[drawings[i].figure?.note,...drawings[i].notes??[]]});
       if (givens) {
-        rerun({key:thread.id+":"+index+":"+i,stage:scene,words:copy,givens,drawing:drawings[i],saved,purpose:check.purpose,title:item.title,
+        rerun({key:thread.id+":"+index+":"+i,stage:scene,givens,drawing:drawings[i],saved,purpose:check.purpose,title:item.title,
           kept:(thread.kept??[]).filter(k=>k.turn===index && k.element===i).map(k=>k.fixed),
           keep:shelve("keep"),unkeep:shelve("unkeep"),
           add,button,icon,ask:$("composer").hidden?null:draftAbout,
@@ -908,12 +891,10 @@ function canvas(parent,turn,index,anchor) {
       return;
     }
     const drawing=make();
-    if (!lead) {
-      const note=drawing.querySelector(".mf-visual-note");
-      if (note) {
-        note.dataset.element=i;
-        copy.append(note);
-      }
+    const note=drawing.querySelector(".mf-visual-note");
+    if (note) {
+      note.dataset.element=i;
+      copy.append(note);
     }
     frame.append(drawing);
     steady(drawing);
@@ -923,69 +904,26 @@ function canvas(parent,turn,index,anchor) {
       copy.append(controls);
     }
   }
-  if (mode!=="slides") {
-    const built=readAnswer(parent,{mode,turn,answer,sections,add,button,details,runLabel,parts:{
-      // A figure's notes and controls go above it, as they do beside it on a slide.
-      figure:(holder,i)=>{
-        const copy=add(holder,"div","r-figure-copy");
-        add(copy,"span");
-        illustration(copy,add(holder,"div","r-figure"),i,false);
-      },
-      record:node=>{ evidence(node,turn,index); executionLog(node,index); },
-      setup,
-      files:frame=>files(frame,answer,index),
-      review:frame=>{ if (past && $("composer").hidden) button(frame,"Return to latest",()=>show(null),"link").append(icon("arrow")); },
-      choose:$("composer").hidden?null:k=>$("decision").querySelector(`[data-choice="${k}"]`)?.click(),
-      picked:thread.turns[index+1]?.selected || null,
-      replaces:past && !$("composer").hidden ? "Turn "+(index+2)+" was cut off before its answer. What you send from here takes its place." : "",
-    }});
-    reader=story({surface:$("surface"),page:parent,slides:built.slides,nav,sections:built.sections,icon,button,add,
-      bottom:atEnd,away:leaveEnd,anchor,paged:false,onIndex:built.onIndex});
-    built.bind(reader);
-    const leave=reader.dispose;
-    reader.dispose=()=>{ leave(); built.dispose(); };
-    return;
-  }
-  sections.forEach(({kind,title,element},i)=>{
-    const lead=kind==="lead";
-    const slide=add(parent,"section","story-section");
-    slide.id="section-"+(i+1);
-    slide.dataset.kind=kind;
-    const body=add(slide,"div","story-body");
-    const copy=add(body,"div","story-copy");
-    const frame=add(body,"div","story-frame");
-    const heading=add(copy,lead?"h1":"h2","",kind==="setup"?(applied && !past?"Active setup":"Proposed setup"):title);
-    heading.id="section-title-"+(i+1);
-    slide.setAttribute("aria-labelledby",heading.id);
-    heading.classList.toggle("long",title.length>52);
-    if (lead) {
-      add(copy,"p","insight",answer.insight);
-      const proof=sections.findIndex(s=>s.kind==="evidence");
-      if (proof>=0) button(copy,runLabel(turn),()=>reader.jump(proof),"link");
-      else add(copy,"p","run-note",runLabel(turn));
-    }
-    if (kind==="text") {
-      add(frame,"p","story-text",answer.elements[element].text);
-    } else if (element!=null) {
-      illustration(copy,frame,element,lead);
-    } else if (kind==="files") files(frame,answer,index);
-    else if (kind==="evidence") { evidence(frame,turn,index); executionLog(frame,index); }
-    else if (kind==="setup") setup(frame);
-    else if (kind==="review") {
-      add(copy,"p","insight",[turn.selected,turn.input].filter(Boolean).join(" · "));
-      const review=add(frame,"div","review");
-      approach(review,turn.formulation||turn.design);
-      if (answer.question) add(review,"h2","",answer.question);
-      if (answer.choices.length) add(review,"p","",answer.choices.join(" · "));
-      if (past) button(review,"Return to latest",()=>show(null),"link").append(icon("arrow"));
-    }
-    if (lead && sections.length>1) {
-      const links=add(copy,"div","story-links");
-      button(links,"Next section",()=>reader.jump(1),"link").append(icon("down"));
-      if (suggested>1) button(links,applied?"View setup":"Review proposal",()=>reader.jump(suggested),"link");
-    }
-  });
-  reader=story({surface:$("surface"),page:parent,nav,sections,icon,button,add,bottom:atEnd,away:leaveEnd,anchor});
+  const built=readAnswer(parent,{turn,answer,sections,add,button,details,runLabel,parts:{
+    // A figure's notes and controls go above it.
+    figure:(holder,i)=>{
+      const copy=add(holder,"div","r-figure-copy");
+      add(copy,"span");
+      illustration(copy,add(holder,"div","r-figure"),i);
+    },
+    record:node=>{ evidence(node,turn,index); executionLog(node,index); },
+    setup,
+    files:frame=>files(frame,answer,index),
+    review:frame=>{ if (past && $("composer").hidden) button(frame,"Return to latest",()=>show(null),"link").append(icon("arrow")); },
+    choose:$("composer").hidden?null:k=>$("decision").querySelector(`[data-choice="${k}"]`)?.click(),
+    picked:thread.turns[index+1]?.selected || null,
+    replaces:past && !$("composer").hidden ? "Turn "+(index+2)+" was cut off before its answer. What you send from here takes its place." : "",
+  }});
+  reader=story({surface:$("surface"),page:parent,slides:built.slides,nav,sections:built.sections,icon,button,add,
+    bottom:atEnd,away:leaveEnd,anchor,onIndex:built.onIndex});
+  built.bind(reader);
+  const leave=reader.dispose;
+  reader.dispose=()=>{ leave(); built.dispose(); };
 }
 
 function formedPage(parent,turn,index) {
@@ -1339,9 +1277,7 @@ function render(next) {
   // The board stays where the reader left it and redraws its lanes only when the library changes.
   const stay=onBoard && boardView && old.layout.page==="board";
   if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
-  // Picking another answer layout changes no state, only what the answer is drawn as.
-  const relaid=current && !forming && !starting && canvasMode()!==shownCanvas;
-  const redraw=!stay && !keep && (pageChanged || relaid || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
     || turn?.checks.length!==old.thread.turns[index]?.checks.length);
   if (keep) {
@@ -1353,7 +1289,7 @@ function render(next) {
   }
   if (redraw) {
     const top=surface.scrollTop;
-    const reset=pageChanged || relaid || forming!==shownForming || old?.thread.phase!==phase;
+    const reset=pageChanged || forming!==shownForming || old?.thread.phase!==phase;
     const anchor=!reset && reader ? reader.position() : null;
     reader?.dispose();
     reader=null;

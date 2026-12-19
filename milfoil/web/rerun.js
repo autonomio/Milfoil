@@ -38,7 +38,7 @@ function ghosted(latest, saved, drawing, changed = []) {
 const shelves = new Map();
 const KEPT = 8;
 
-export function rerun({key, stage, words, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
+export function rerun({key, stage, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
                        kept = [], keep = null, unkeep = null}) {
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
@@ -82,8 +82,6 @@ export function rerun({key, stage, words, givens, drawing, saved, purpose, title
   const later = delay => stage.later(delay);
 
   function drawn() {
-    // The words were written for the saved givens. They step back while the figure shows others.
-    words?.closest(".story-copy")?.classList.toggle("rerun-active", !!active());
     state();
     ready = true;
   }

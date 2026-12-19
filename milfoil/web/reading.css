@@ -1,26 +1,10 @@
-/* The layout switch sits with the canvas actions. */
-.canvas-layout { display:flex; gap:2px; padding:2px; border:1px solid var(--edge); border-radius:8px }
-.canvas-layout button { min-height:0; padding:3px 10px; border-radius:6px; font-size:14px; color:var(--muted); white-space:nowrap }
-.canvas-layout button[aria-pressed=true] { background:var(--panel); color:var(--ink) }
-.story-origin .canvas-layout { margin-left:14px }
-/* On a phone the switch takes its own row under the turn and the actions. */
-@container (max-width:730px) {
-  #story-tools .story-origin:has(.canvas-layout) { display:contents }
-  #story-tools .canvas-layout { grid-column:1 / -1; grid-row:2; justify-self:start; margin:2px 0 0 }
-}
-@container (max-width:420px) {
-  .canvas-layout { gap:0 }
-  .canvas-layout button { padding:3px 7px; font-size:13px }
-}
-
-/* Reading layouts set the answer as one document. Nothing pages, drifts or fades while it is read. */
+/* The answer is one document. Nothing pages, drifts or fades while it is read. */
 #surface.reading:has(#page.doc) { scroll-snap-type:none }
 main:has(#page.doc) #story-tools .section-nav { visibility:hidden }
 #page.doc { --measure:66ch; --rule:var(--line); font-variant-numeric:proportional-nums }
 #page.doc .story-section {
   display:block; min-height:0; padding:0; overflow:visible; isolation:auto; box-shadow:none; scroll-snap-align:none
 }
-#page.doc .story-section::before, #page.doc .story-lines { display:none }
 #page.doc :is(h1,h2,h3,p,dl,dd,ol,ul,figure) { margin:0 }
 
 /* The answer */
@@ -107,8 +91,8 @@ main:not(.opening):has(#page.doc) #decision { display:none }
 main:not(.opening):has(#page.doc) #composer:not(.expanded) { border-top-color:transparent; padding-bottom:0 }
 main:not(.opening):has(#page.doc) #composer .entry { margin-top:14px }
 
-/* Guide: the answer's picture stays beside the reading and marks where the reader is. */
-#page.doc[data-canvas=guide] {
+/* The answer's picture stays beside the reading and marks where the reader is. */
+#page.doc {
   display:grid; grid-template-columns:minmax(270px,350px) minmax(0,680px);
   column-gap:clamp(48px,5cqw,104px); justify-content:center; align-items:start;
   padding:clamp(36px,7cqh,80px) var(--gutter) 200px
@@ -117,12 +101,12 @@ main:not(.opening):has(#page.doc) #composer .entry { margin-top:14px }
   grid-column:1; position:sticky; top:clamp(20px,4cqh,40px); max-height:calc(100cqh - 56px); overflow:auto;
   padding:2px 4px 16px 0
 }
-[data-canvas=guide] .r-read { grid-column:2; min-width:0 }
-[data-canvas=guide] .r-lead { margin-bottom:88px }
-[data-canvas=guide] .r-read > .story-section + .story-section { margin-top:52px }
-[data-canvas=guide] .r-read > .story-section:has(> .r-chapter):not(:nth-child(2)) { margin-top:120px }
-[data-canvas=guide] .r-chapter { margin-bottom:44px }
-[data-canvas=guide] .r-margin .r-notes { margin-top:16px !important; padding-top:12px; border-top:1px solid var(--rule) }
+.doc .r-read { grid-column:2; min-width:0 }
+.doc .r-lead { margin-bottom:88px }
+.doc .r-read > .story-section + .story-section { margin-top:52px }
+.doc .r-read > .story-section:has(> .r-chapter):not(:nth-child(2)) { margin-top:120px }
+.doc .r-chapter { margin-bottom:44px }
+.doc .r-margin .r-notes { margin-top:16px !important; padding-top:12px; border-top:1px solid var(--rule) }
 .r-goal { font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--blue) }
 .r-goal-detail { font-size:15px; line-height:1.45; color:var(--muted); margin-top:8px !important; text-wrap:pretty }
 .r-branches { list-style:none; margin-top:28px !important; padding:0 }
@@ -158,102 +142,27 @@ button.r-tick[aria-current] { background-color:var(--blue) }
 .r-panel-more .link:hover { color:var(--blue); background:none }
 /* Wide enough, each section's sources sit in the margin beside it. */
 @container (min-width:1500px) {
-  #page.doc[data-canvas=guide] { grid-template-columns:minmax(270px,350px) minmax(0,680px) minmax(0,250px) }
-  [data-canvas=guide] .r-read { grid-column:2 / 4; display:grid; grid-template-columns:subgrid }
-  #page.doc[data-canvas=guide] .r-read > .story-section { grid-column:1 / -1; display:grid; grid-template-columns:subgrid }
-  [data-canvas=guide] .r-read > .story-section > * { grid-column:1 }
-  [data-canvas=guide] .r-section { grid-column:1 / -1 !important; display:grid; grid-template-columns:subgrid }
-  [data-canvas=guide] .r-margin { grid-column:2; padding-top:40px }
-  [data-canvas=guide] .r-wide > .r-words { grid-column:1 / -1 }
-  [data-canvas=guide] .r-margin .r-notes { margin-top:0 !important; padding-top:0; border:0 }
+  #page.doc { grid-template-columns:minmax(270px,350px) minmax(0,680px) minmax(0,250px) }
+  .doc .r-read { grid-column:2 / 4; display:grid; grid-template-columns:subgrid }
+  #page.doc .r-read > .story-section { grid-column:1 / -1; display:grid; grid-template-columns:subgrid }
+  .doc .r-read > .story-section > * { grid-column:1 }
+  .doc .r-section { grid-column:1 / -1 !important; display:grid; grid-template-columns:subgrid }
+  .doc .r-margin { grid-column:2; padding-top:40px }
+  .doc .r-wide > .r-words { grid-column:1 / -1 }
+  .doc .r-margin .r-notes { margin-top:0 !important; padding-top:0; border:0 }
 }
 @container (max-width:979px) {
-  #page.doc[data-canvas=guide] { display:flex; flex-direction:column; align-items:stretch }
-  [data-canvas=guide] .r-read { display:contents }
-  [data-canvas=guide] .r-lead { order:0; margin-bottom:36px }
+  #page.doc { display:flex; flex-direction:column; align-items:stretch }
+  .doc .r-read { display:contents }
+  .doc .r-lead { order:0; margin-bottom:36px }
   .r-panel { order:1; position:static; max-height:none; overflow:visible; padding:22px 0 6px; border-block:1px solid var(--rule); margin-bottom:56px }
-  [data-canvas=guide] .r-read > .story-section:not(.r-lead) { order:2 }
-  [data-canvas=guide] .r-read > .story-section:has(> .r-chapter):not(:nth-child(2)) { margin-top:88px }
-}
-
-/* Side by side: each branch of the answer is a column, from what to do down to why. */
-#page.doc[data-canvas=columns] {
-  display:flex; flex-direction:column; align-items:center; padding:clamp(36px,7cqh,80px) var(--gutter) 200px
-}
-#page.doc[data-canvas=columns] > * { width:min(1300px,100%) }
-[data-canvas=columns] .r-lead { padding-bottom:8px }
-.r-columns {
-  display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); column-gap:clamp(40px,4.5cqw,96px);
-  margin-top:64px; align-items:start
-}
-.r-column { min-width:0; display:grid; grid-row:span 3; grid-template-rows:subgrid }
-.r-column-head { padding-top:26px; border-top:1px solid var(--edge) }
-.r-why { font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin:56px 0 22px !important }
-[data-canvas=columns] .r-column-body > .story-section + .story-section { margin-top:40px }
-[data-canvas=columns] .r-prose p { font-size:18px }
-[data-canvas=columns] .r-head { font-size:21px }
-[data-canvas=columns] .r-notes { list-style:none; padding:0; margin-top:12px !important }
-#page.doc[data-canvas=columns] > .story-section[data-kind=text] { margin-top:44px }
-@container (max-width:899px) {
-  .r-columns { grid-template-columns:minmax(0,1fr); row-gap:0; margin-top:44px }
-  .r-column + .r-column { margin-top:72px }
-}
-
-/* Essay: one column read in order. The picture is drawn once, at the top, and opens each part. */
-#page.doc[data-canvas=essay] { padding:clamp(40px,9cqh,104px) var(--gutter) 200px }
-[data-canvas=essay] .r-read { width:min(680px,100%); margin:0 auto }
-#page.doc[data-canvas=essay] .r-title { font-size:clamp(38px,3.4cqw,60px); max-width:18ch }
-[data-canvas=essay] .r-read > .story-section + .story-section { margin-top:48px }
-[data-canvas=essay] .r-read > .story-section:has(> .r-chapter) { margin-top:128px }
-[data-canvas=essay] .r-chapter { padding-top:30px; border-top:1px solid var(--edge); margin-bottom:48px }
-[data-canvas=essay] .r-read > .story-section > .r-notes { margin-top:32px !important }
-.r-diagram { margin-top:64px !important; padding:38px 0 0; border-top:1px solid var(--rule) }
-.r-diagram figcaption { font-size:15px; line-height:1.5; color:var(--muted); margin-top:26px; max-width:var(--measure); text-wrap:pretty }
-@container (min-width:1100px) {
-  .r-diagram { margin-inline:-110px !important; padding-inline:4px }
-  .r-diagram figcaption { margin-left:0 }
-}
-.r-tree { display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); align-items:center }
-.r-tree-goal { display:flex; align-items:center; font-size:20px; color:var(--ink); white-space:nowrap }
-.r-tree-goal::after { content:""; flex:1; min-width:26px; border-top:1px solid var(--edge); margin-left:14px }
-.r-tree-branches, .r-tree-options { list-style:none; padding:0 }
-.r-tree-branches > li, .r-tree-options > li { position:relative; padding:12px 0 12px 26px }
-.r-tree-options > li { padding-block:6px }
-:is(.r-tree-branches,.r-tree-options) > li::before {
-  content:""; position:absolute; left:0; top:50%; width:20px; border-top:1px solid var(--edge)
-}
-:is(.r-tree-branches,.r-tree-options) > li::after {
-  content:""; position:absolute; left:0; top:0; bottom:0; border-left:1px solid var(--edge)
-}
-:is(.r-tree-branches,.r-tree-options) > li:first-child::after { top:50% }
-:is(.r-tree-branches,.r-tree-options) > li:last-child::after { bottom:50% }
-:is(.r-tree-branches,.r-tree-options) > li:only-child::after { display:none }
-.r-tree-branches > li { display:grid; grid-template-columns:230px minmax(0,1fr); align-items:center }
-button.r-tree-branch {
-  display:flex; align-items:center; padding:0; min-height:0; background:none; font-size:20px; color:var(--ink);
-  text-align:left; white-space:normal
-}
-button.r-tree-branch::after { content:""; flex:1; min-width:20px; border-top:1px solid var(--edge); margin-left:14px }
-button.r-tree-branch:enabled:hover { background:none; color:var(--blue) }
-.r-tree-options > li { display:grid; grid-template-columns:112px minmax(0,1fr); gap:12px; align-items:baseline }
-.r-tree-options .r-name { font-size:18px }
-.r-tree-options .r-tag { font-size:12px }
-.r-tree-options .first .r-name { color:var(--ink) }
-.r-tree-options .first .r-tag { color:var(--blue) }
-@container (max-width:759px) {
-  .r-tree, .r-tree-branches > li { display:block }
-  .r-tree-goal::after, button.r-tree-branch::after,
-  :is(.r-tree-branches,.r-tree-options) > li::before, :is(.r-tree-branches,.r-tree-options) > li::after { display:none }
-  .r-tree-branches { margin-top:6px !important }
-  .r-tree-branches > li { padding:14px 0 0 }
-  .r-tree-options { margin-top:8px !important; border-left:1px solid var(--edge) }
-  .r-tree-options > li { grid-template-columns:96px minmax(0,1fr); padding:5px 0 5px 14px }
-  [data-canvas=essay] .r-read > .story-section:has(> .r-chapter) { margin-top:96px }
+  .doc .r-read > .story-section:not(.r-lead) { order:2 }
+  .doc .r-read > .story-section:has(> .r-chapter):not(:nth-child(2)) { margin-top:88px }
 }
 
 /* Phones: one column, the type a step smaller. */
 @container (max-width:599px) {
-  .r-prose p, [data-canvas=columns] .r-prose p { font-size:18px }
+  .r-prose p { font-size:18px }
   .r-move { grid-template-columns:minmax(0,1fr); gap:4px }
   .r-move dt { padding-top:0 }
   .r-option { grid-template-columns:92px minmax(0,1fr) }
