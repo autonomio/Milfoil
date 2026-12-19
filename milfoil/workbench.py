@@ -54,7 +54,8 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "visual-diagrams.js": "text/javascript", "visual-lab.js": "text/javascript",
           "figures.css": "text/css", "figures.js": "text/javascript",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
-          "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain"}
+          "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain",
+          "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
 
 
 def experiments():

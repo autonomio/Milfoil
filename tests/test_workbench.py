@@ -1,14 +1,17 @@
 """Public worksheet contract, from compiler to browser and agent."""
 
 from copy import deepcopy
+from fnmatch import fnmatch
 from http.client import HTTPConnection
 import json
+import re
 from threading import Thread
+import tomllib
 import unittest
 
 from milfoil import agent, fork, run_experiment
 from milfoil.manifest import template
-from milfoil.workbench import API, Conflict, FAMILIES, Workbench, experiments, serve
+from milfoil.workbench import API, ASSETS, Conflict, FAMILIES, WEB, Workbench, experiments, serve
 
 
 class SheetTests(unittest.TestCase):
@@ -123,6 +126,22 @@ class HttpTests(unittest.TestCase):
         answer = self.request(body=dict(revision=edited["revision"], fixed={"damping": .14}, request=""))
         self.assertNotEqual(answer["receipt"]["run_id"], initial["receipt"]["run_id"])
         self.assertEqual(self.request(API + "/export")["receipt"], answer["receipt"])
+
+    def test_every_page_has_an_icon_the_desk_serves_and_the_package_ships(self):
+        packaged = tomllib.loads((WEB.parents[1] / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]["milfoil"]
+        for page in ("/", "/experiment.html"):
+            links = dict(re.findall(r'<link rel="(icon|apple-touch-icon)" href="/([^"]+)"', self.request(page).decode()))
+            self.assertEqual(set(links), {"icon", "apple-touch-icon"}, page)
+            for name in links.values():
+                conn = HTTPConnection(*self.server.server_address, timeout=5)
+                try:
+                    conn.request("GET", "/" + name)
+                    response = conn.getresponse()
+                    self.assertEqual((response.status, response.headers.get_content_type()), (200, ASSETS[name]))
+                    self.assertTrue(response.read())
+                finally:
+                    conn.close()
+                self.assertTrue(any(fnmatch("web/" + name, pattern) for pattern in packaged), name)
 
     def test_local_only(self):
         self.request(Host="unrelated.example", status=403)
