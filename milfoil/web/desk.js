@@ -992,6 +992,9 @@ function formedPage(parent,turn,index) {
   const open=()=>{ formedFor=null; render(state); };
   button(actions,"Open the answer",open,"link nb-open").append(icon("arrow"));
   button(actions,"Cancel turn",()=>send("cancel"),"link nb-cancel").prepend(icon("close"));
+  // A turn without its answer, running or cut off, keeps the way back to the last answer there is.
+  const before=turn.answer?-1:book.turns.findLastIndex((t,i)=>i<index && t.answer);
+  if (before>=0) button(actions,"Back to turn "+(before+1),()=>show(before),"link nb-back");
   // The cut-off question goes back into the reply, its choice still linked, to edit and ask again.
   const edit=()=>{
     const previous=book.turns[index-1]?.answer;
