@@ -111,7 +111,7 @@ export function story({surface, page, slides=[...page.children], nav, sections, 
   restore(anchor);
   cancelAnimationFrame(request);
   update();
-  return {jump,position,dispose(){
+  return {jump,position,place:restore,dispose(){
     observer.disconnect();
     abort.abort();
     cancelAnimationFrame(request);
