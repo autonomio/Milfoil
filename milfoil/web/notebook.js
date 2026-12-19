@@ -235,7 +235,8 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
     for (const e of entries.values()) e.row.classList.toggle("nb-latest", e===latest);
     // A finished turn opens at its question; a running one at its newest step.
     if ([...entries.keys()].some(id => !had.has(id)) && (first ? pending : near))
-      requestAnimationFrame(() => surface.scrollTo({top:surface.scrollHeight, behavior:first || !motion() ? "auto" : "smooth"}));
+      // Only while this log is still the page: a frame that comes late must not move the page that replaced it.
+      requestAnimationFrame(() => list.isConnected && surface.scrollTo({top:surface.scrollHeight, behavior:first || !motion() ? "auto" : "smooth"}));
     first = false;
   }
   return {update};

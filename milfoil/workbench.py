@@ -2,6 +2,7 @@
 
 import argparse
 from fractions import Fraction
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -53,9 +54,14 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "visuals.js": "text/javascript", "visual-kit.js": "text/javascript", "visual-data.js": "text/javascript",
           "visual-diagrams.js": "text/javascript", "visual-lab.js": "text/javascript",
           "figures.css": "text/css", "figures.js": "text/javascript",
+          "boot.js": "text/javascript", "renew.js": "text/javascript", "renew.css": "text/css",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
           "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain",
           "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
+# A page left open compares this with every reply and, when it changes, reloads itself for the new version.
+# It covers the package and each file a page loads, so any change a reader could see changes it.
+BUILD = sha256(__version__.encode() + b"".join(
+    (WEB / name).read_bytes() for name in sorted(ASSETS) if (WEB / name).is_file())).hexdigest()[:16]
 
 
 def experiments():
@@ -625,6 +631,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             pass  # The tab closed while a refresh was in flight.
+
+    def end_headers(self):
+        self.send_header("X-Milfoil-Build", BUILD)
+        super().end_headers()
 
     def local(self):
         self.workspace = self.server

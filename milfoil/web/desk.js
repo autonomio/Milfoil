@@ -10,6 +10,7 @@ import {rerun} from "./rerun.js";
 import {futures} from "./futures.js";
 import {stage} from "./explore.js";
 import {board} from "./board.js";
+import {watch, seen, stale, returned, arrived} from "./renew.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -68,6 +69,7 @@ const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
 const draftKey=book=>book.turns.length ? book.id : "untitled";
+if (returned?.draft) drafts.set(returned.draft.key,{text:returned.draft.text,choice:returned.draft.choice});
 let state, catalog, design, choice=null, writing=false, reading=false, boardView=null, arrival=null;
 
 function notice(message) {
@@ -78,6 +80,7 @@ $("notice").onclick=()=>notice("");
 let settings, openSettings, user, sharing;
 async function request(path, options) {
   const response=await fetch(path,options);
+  seen(response.headers.get("X-Milfoil-Build"));
   const identity=response.headers.get("X-Milfoil-User");
   if (user && (response.status===401 || response.status===403 || identity && identity!==user)) {
     // A previous member's workspace must never survive a sign-in change.
@@ -138,7 +141,7 @@ async function read() {
       const progress=await request(api+"/progress");
       if (progress.ok) {
         const next=await progress.json();
-        if (writing || state.revision!==before) return;
+        if (writing || state.revision!==before || stale()) return;
         if (next.revision===before && next.progress) {
           showProgress(next.progress);
           updateFormed(next.progress);
@@ -150,10 +153,11 @@ async function read() {
     if (res.status===304) return;
     if (!res.ok) throw new Error("Cannot open the inquiry");
     const next=await res.json();
-    if (!writing && state?.revision===before) {
+    if (!writing && state?.revision===before && !stale()) {
       render(next);
       if (first && !next.library.length) canAnswer();
     }
+    else if (stale() && $("notice").textContent.endsWith("Retrying")) notice("");
   } catch (error) { notice(error.message+" · Retrying"); }
   finally { reading=false; }
 }
@@ -1204,7 +1208,7 @@ function render(next) {
   const forming=current && formedFor===key;
   const starting=current&&empty;
   const surface=$("surface"), page=$("page");
-  document.documentElement.dataset.theme=l.theme;
+  document.documentElement.dataset.theme=homing && returned.view?.theme || l.theme;
   document.title=empty?"Milfoil":book.title.slice(0,66)+" · Milfoil";
   const active=next.library.find(entry=>entry.id===book.id);
   $("title").textContent=empty?"New inquiry":(book.origin?originLabel(book.origin)+" · ":"")+threadName(active||book);
@@ -1340,6 +1344,38 @@ function render(next) {
   shownForming=forming;
   if (!old || $("notice").textContent.endsWith("Retrying")) notice("");
   document.body.inert=false;
+  if (homing) home(next);
+}
+const kept=["page","focus","left","right","theme"];
+// A desk reloads itself for a new version only while nothing is running or being sent, and comes back
+// to the same place with the reply as it was. A new server starts on the latest turn, so the view
+// the reader had is asked for again before the page is shown.
+watch({
+  quiet:()=>!writing && !state?.progress && !["thinking","checking"].includes(state?.thread.phase) && !document.querySelector("dialog[open]"),
+  save:()=>({place:reader ? reader.position() : {top:$("surface").scrollTop}, reply:replyMode,
+    view:state && {thread:state.thread.id,...Object.fromEntries(kept.map(k=>[k,state.layout[k]]))},
+    draft:state && $("input").value ? {key:draftKey(state.thread),text:$("input").value,choice} : null,
+    focus:document.activeElement===$("input")})
+});
+let homing=!!returned, asked=false;
+function home(next) {
+  const want=returned.view, l=next.layout;
+  if (!asked && want?.thread===next.thread.id && kept.some(k=>l[k]!==want[k])) {
+    asked=true;
+    const {thread,...layout}=want;
+    return view(layout);
+  }
+  homing=false;
+  comeBack();
+}
+async function comeBack() {
+  const {place,reply,focus}=returned;
+  await document.fonts?.ready;
+  if (place?.index!=null) reader?.place(place);
+  else if (place?.top!=null) $("surface").scrollTop=place.top;
+  if (reply && reply!=="dismissed" && !$("composer").hidden) revealReply(reply);
+  if (focus) $("input").focus({preventScroll:true});
+  arrived();
 }
 document.addEventListener("visibilitychange",read);
 document.addEventListener("visibilitychange",refreshRepository);
