@@ -99,7 +99,7 @@ main:not(.opening):has(#page.doc) #composer .entry { margin-top:14px }
 }
 .r-panel {
   grid-column:1; position:sticky; top:clamp(20px,4cqh,40px); max-height:calc(100cqh - 56px); overflow:auto;
-  padding:2px 4px 16px 0
+  padding:2px 4px 16px 0; scrollbar-width:thin; scrollbar-color:var(--edge) transparent
 }
 .doc .r-read { grid-column:2; min-width:0 }
 .doc .r-lead { margin-bottom:88px }
@@ -118,6 +118,13 @@ main:not(.opening):has(#page.doc) #composer .entry { margin-top:14px }
   border:1.5px solid var(--muted); background:var(--paper); box-sizing:border-box; transition:background .3s,border-color .3s
 }
 .r-branch.active::after { background:var(--blue); border-color:var(--blue) }
+/* The answer's own sections, when it has no chapters: a contents list, a row each. */
+.r-branch.r-plain { padding-bottom:16px }
+.r-branch.r-plain::before { top:14px; bottom:-2px }
+.r-branch.r-plain::after { top:5px }
+.r-plain .r-when { font-size:16.5px; line-height:1.35; color:var(--muted); transition:color .3s }
+.r-plain.active .r-when { color:var(--ink) }
+.r-panel.focused .r-branch.r-plain:not(.active) { opacity:1 }
 .r-panel.focused .r-branch:not(.active) { opacity:.42 }
 .r-panel.focused .r-branch:not(.active):hover { opacity:1 }
 button.r-branch-head { display:block; width:100%; padding:0; min-height:0; text-align:left; background:none; white-space:normal }

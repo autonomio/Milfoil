@@ -178,9 +178,12 @@ export function reading(page, {turn, answer, sections, add, button, details, run
     }) || null;
     if (chapter.branch) chapter.branch.chapter=chapter;
   }
-  // Without a drawn picture, the chapters themselves are the branches.
-  const branches=pic?.branches ?? (parts_.filter(c=>c.label).length>1 ?
-    parts_.filter(c=>c.label).map(c=>(c.branch={label:c.label,detail:"",options:[],chapter:c})) : []);
+  // Without a drawn picture, the chapters themselves are the branches. Without chapters either,
+  // the answer's own sections are its map, one row each.
+  const labelled=parts_.filter(c=>c.label);
+  const branches=pic?.branches ?? (labelled.length>1 ?
+    labelled.map(c=>(c.branch={label:c.label,detail:"",options:[],chapter:c})) :
+    parts_.flatMap(c=>c.sections).map(i=>({label:eyebrow(order[i].title)[1],detail:"",options:[],chapter:{sections:[i]},plain:true})));
   const at=kind=>order.findIndex(s=>s.kind===kind);
   const proof=at("evidence"), next=at("review");
   const slides=[];
@@ -265,10 +268,10 @@ export function reading(page, {turn, answer, sections, add, button, details, run
     if (pic) {
       add(box,"p","r-goal",pic.goal.label);
       if (pic.goal.detail) add(box,"p","r-goal-detail",pic.goal.detail);
-    }
+    } else if (branches[0]?.plain) add(box,"p","r-goal","In this answer");
     const list=add(box,"ol","r-branches");
     for (const branch of branches) {
-      const row=add(list,"li","r-branch");
+      const row=add(list,"li","r-branch"+(branch.plain?" r-plain":""));
       branch.row=row;
       const head=button(row,"",()=>branch.chapter && jump(branch.chapter.sections[0]),"r-branch-head");
       head.disabled=!branch.chapter;
@@ -282,7 +285,8 @@ export function reading(page, {turn, answer, sections, add, button, details, run
           add(item,"span","r-name",option.name);
         });
       }
-      if (branch.chapter) {
+      // A row that is one section marks it itself.
+      if (branch.chapter && !branch.plain) {
         const ticks=add(row,"div","r-ticks");
         branch.ticks=branch.chapter.sections.map(i=>{
           const tick=button(ticks,"",()=>jump(i),"r-tick");
@@ -381,7 +385,13 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       branch.row?.classList.toggle("active",active);
       for (const [j,tick] of branch.ticks ?? []) tick.ariaCurrent=j===i?"location":null;
     }
-    page.querySelector(".r-panel")?.classList.toggle("focused",branches.some(b=>b.chapter?.sections.includes(i)));
+    const box=page.querySelector(".r-panel"), row=branches.find(b=>b.chapter?.sections.includes(i))?.row;
+    box?.classList.toggle("focused",!!row);
+    // A panel taller than the screen scrolls itself, not the page, to keep the reader's place in view.
+    if (row && box.scrollHeight>box.clientHeight) {
+      const top=row.offsetTop, bottom=top+row.offsetHeight;
+      if (top<box.scrollTop || bottom>box.scrollTop+box.clientHeight) box.scrollTo({top:top-box.clientHeight/3,behavior:motion()?"smooth":"instant"});
+    }
   }
   const watch=enliven(page);
   return {slides:placed,sections:shown,onIndex,bind(r){ reader={jump:i=>r.jump(placed.indexOf(slides[i]))}; },
