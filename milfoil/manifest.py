@@ -163,6 +163,7 @@ class Study(Record):
     prior: dict[str, Number] | Literal["uniform"]
     probes: dict[str, Probe | BernoulliProbe]
     cost_unit: str
+    objective: Literal["information", "decision"] = "information"
     require_targets: bool = False
     observations: list[Measurement] = []
     holdout: list[Measurement] = []
@@ -174,6 +175,8 @@ class Study(Record):
     def _serialize(self, handler):
         # Retain the canonical bytes of v1 studies made before this option.
         data = handler(self)
+        if self.objective == "information":
+            data.pop("objective", None)
         if not self.require_targets:
             data.pop("require_targets", None)
         return data
@@ -220,6 +223,9 @@ class Manifest(Record):
             if not self.worlds:
                 raise ValueError("A uniform prior shorthand requires generated causal worlds")
             self.design.prior = dict.fromkeys(self.hypotheses, 1 / len(self.hypotheses))
+        if self.design and self.design.objective == "decision":
+            if not self.worlds or self.design.policy is not None or self.design.preference is not None:
+                raise ValueError("The decision objective requires causal worlds without policy or preference replay")
         return self
 
     @model_serializer(mode="wrap")

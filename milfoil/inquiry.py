@@ -577,7 +577,10 @@ def lens_spec(name):
             "exclusive names to {successes, total}}. Use action names as displays. Milfoil generates hypotheses "
             "by preserving the overall rate or transferring the action's rate to other occasions. An action's "
             "otherwise list specifies alternative probabilities there. Rank feasible Bernoulli probes with an "
-            "explicit prior (uniform allowed). Report information separately from benefit and label invented counts.")
+            "explicit prior (uniform allowed). Label invented counts. For choosing an action, display the feasible "
+            "actions and read result.worlds.decision for robust choices and regret. Set design.objective to "
+            "decision to select a test by expected improvement per cost in one future success probability. "
+            "A test can teach us about the world without improving the choice.")
     if studies:
         extra["behavior_studies"] = {k: behavior_catalog()[k] for k in studies}
         extra["behavior_methods"] = method_catalog(name)

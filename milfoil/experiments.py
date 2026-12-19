@@ -16,6 +16,7 @@ from formalgen import numerics, phenomena, world_sources
 from formalgen.milfoil import compile_claims, evaluate_plan
 
 from . import __version__
+from .causal_decision import decision
 from .crossing import compile_crossing
 from .experiment_design import Design
 from .manifest import Manifest, canonical, digest, require_json
@@ -239,7 +240,8 @@ class _Experiment:
                     raise ValueError("Choose one of the two preference tests")
             self.design = Design(units=displays, point_count=count,
                                  required_targets=m.targets if m.design.require_targets else {},
-                                 **m.design.model_dump(exclude={"preference", "basis", "choice", "require_targets"}))
+                                 **m.design.model_dump(exclude={"preference", "basis", "choice", "require_targets",
+                                                                "objective"}))
             profile["design_cells"] = count * self.design.cells_per_point
         self.plan = dict(version=PLAN, manifest=spec, manifest_id=digest(spec), nodes=nodes,
                          inputs=inputs, roles=roles, displays=displays, profile=profile,
@@ -307,7 +309,12 @@ class _Experiment:
 
                 result["design"] = apply_preference(result["design"], m.design.preference, m.design.choice)
         if m.worlds:
-            result["worlds"] = m.worlds.report(result.get("design", {}).get("next_test"))
+            study = result.get("design", {})
+            choice = decision(result["surfaces"], study)
+            if m.design and m.design.objective == "decision":
+                study.update(information_next_test=study["next_test"], decision_basis="value_per_cost",
+                             next_test=choice["next_test"] if choice else None)
+            result["worlds"] = dict(m.worlds.report(study.get("next_test")), decision=choice)
         if m.claims:
             result["evidence"] = evaluate_plan({"claims": m.claims}, base=self.trusted_base)
             if _bindings(m, self.trusted_base) != plan["files"]:

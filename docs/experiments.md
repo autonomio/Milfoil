@@ -154,7 +154,21 @@ An action's optional `otherwise: [0.2, 0.8]` replaces those defaults with specif
 
 Omit `design` for a comparison alone. To rank feasible interventions, give each a Bernoulli probe and cost. Use `prior: uniform` for equal weight per world or supply probabilities keyed by the generated names. With equal weights and costs, listening gives about 0.046 expected bits, planning together 0.021 and goal support 0.001. At triple the cost for listening, planning comes first. The ranking measures how much a reading could distinguish the worlds. It cannot establish which activity benefits this couple most.
 
-Read `result.worlds.next_intervention` and `result.design.ranking`. If no remaining probe distinguishes the worlds the selection is null. Use the usual `fork --observe` workflow once per probe, with the selected test ID such as `0:listen`. For real decisions use real counts, check alternative mechanisms and justify the prior. One conversation is weak evidence.
+Read `result.worlds.next_intervention` and `result.design.ranking`. Under the default information objective, if no remaining probe distinguishes the worlds the selection is null. Use the usual `fork --observe` workflow once per probe, with the selected test ID such as `0:listen`. For real decisions use real counts, check alternative mechanisms and justify the prior. One conversation is weak evidence.
+
+### Would learning change the choice?
+
+Milfoil compares the displayed actions for one future occasion, treating a higher probability of success as better. Only display actions you could adopt. The probes specify which ones you can test. The calculation assumes the same world, independent outcomes given that world, and equal stakes for the final actions. Probe costs affect test priority. They do not measure the benefit or harm of an action.
+
+In the couple example, listening wins outright in five worlds and ties for best in three. Its worst regret is zero. Even learning the exact world would add nothing to the chance of success from choosing optimally. This conclusion depends on the invented counts and alternatives. Changing the `otherwise` rates can change the choice.
+
+Read `result.worlds.decision` in the receipt or open Evidence in the workbench.
+
+- An action's regret in a world is the gap between its success probability and the best available one. A gap of 0.05 means five percentage points. `robust` lists actions with zero regret in every remaining world. `minimax_regret` lists actions with the smallest worst gap, including ties.
+- Without a prior these comparisons use every generated world. With a design they use worlds with positive posterior weight. `best_expected` maximizes weighted success. Its expected regret is `perfect_information_value`, the maximum gain from knowing the world. A contradictory observation leaves the decision null.
+- For each eligible test, `ranking` gives the best choices after a 1 or 0 (empty for an impossible reading). Its `value` is the current minimum expected regret minus the average minimum regret after seeing the outcome. Zero means this single reading cannot improve expected success. A different experiment or several readings together might still help.
+
+Set `objective: decision` inside `design` to freeze the test with the highest positive `value_per_cost` for `fork --observe`. If none qualifies, `design.next_test` and `worlds.next_intervention` are null. The original information ranking and `design.information_next_test` remain available. This objective uses causal worlds without policy or preference replay.
 
 ## Agent and Python
 
