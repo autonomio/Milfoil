@@ -76,7 +76,8 @@ def experiments():
             "Starting and continuing": read_document(folder / "practice.yaml"),
             "Repetition without reward": read_document(folder / "repetition.yaml"),
             "Return after a lapse": read_document(folder / "return.yaml"),
-            "Who gets a reminder": read_document(folder / "reminder.yaml")}
+            "Who gets a reminder": read_document(folder / "reminder.yaml"),
+            "What helps both partners": read_document(folder / "couple.yaml")}
 
 
 def opening():

@@ -1,0 +1,24 @@
+version: milfoil/experiment/v1
+question: >-
+  Six months into a committed relationship, what could we try to learn how
+  to help each other feel understood and free to pursue our own goals?
+model: causation
+fixed: {}
+controls: {}
+worlds:
+  basis: illustrative
+  outcome: Both partners privately report feeling understood and free to pursue a goal of their own.
+  # Invented counts for comparable evenings. Each evening belongs to one group.
+  actions:
+    listen: {successes: 7, total: 8}
+    support_goal: {successes: 5, total: 8}
+    plan_together: {successes: 4, total: 8}
+displays: [listen, support_goal, plan_together]
+design:
+  prior: uniform
+  cost_unit: conversation
+  # Only consider mutually welcome experiments of equal duration.
+  probes:
+    listen: {law: bernoulli, cost: 1}
+    support_goal: {law: bernoulli, cost: 1}
+    plan_together: {law: bernoulli, cost: 1}
