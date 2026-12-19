@@ -27,54 +27,10 @@
 #surface.reading { container-type:size; scroll-snap-type:y proximity; overflow-x:hidden; min-height:0 }
 #page.answer { margin:0; width:100%; position:relative; animation:none }
 .story-section {
-  --drift:0px; --clarity:1; position:relative; isolation:isolate; display:grid;
+  position:relative; isolation:isolate; display:grid;
   min-height:100cqh; align-items:center; scroll-snap-align:start;
   padding:clamp(24px,5cqh,84px) var(--gutter); overflow:clip;
 }
-.story-section + .story-section { box-shadow:inset 0 1px var(--line) }
-.story-section::before {
-  content:""; position:absolute; inset:-25% 0; pointer-events:none; z-index:-1;
-  background:radial-gradient(ellipse 42% 60% at 73% 48%,color-mix(in srgb,var(--blue) 6%,transparent),transparent);
-  transform:translateY(calc(-.19 * var(--drift)));
-}
-.story-section:nth-child(even)::before { transform:translateY(calc(-.19 * var(--drift))) scaleX(-1) }
-.story-lines {
-  position:absolute; left:0; bottom:0; width:53%; height:min(34cqh,16cqw); pointer-events:none; z-index:-1;
-  stroke:var(--blue); stroke-width:.68; opacity:.34;
-  mask-image:linear-gradient(100deg,#000 6%,#0007 60%,transparent);
-  transform:translateY(calc(-.29 * var(--drift)));
-}
-.story-section:nth-child(even) .story-lines { left:auto; right:0; transform:translateY(calc(-.29 * var(--drift))) scaleX(-1) }
-.story-section:has(.mf-controls) .story-lines { opacity:.1 }
-.story-body {
-  display:grid; grid-template-columns:minmax(0,40fr) minmax(0,54fr); align-items:center;
-  gap:6cqw; opacity:var(--clarity); min-width:0;
-}
-.story-copy,.story-frame { min-width:0 }
-.story-copy :is(h1,h2,.insight), .story-text, .choice-label { font-variant-numeric:proportional-nums }
-.story-copy { transform:translateY(calc(-.075 * var(--drift))) }
-.story-frame { transform:translateY(calc(.095 * var(--drift))) }
-.story-copy h1, .story-copy h2 {
-  font-size:clamp(38px,min(5.15cqw,12cqh),103px); line-height:1.02; letter-spacing:-.043em;
-  text-wrap:balance;
-}
-.story-copy h2 { font-size:clamp(35px,min(4.5cqw,11cqh),90px) }
-.story-copy .long { font-size:clamp(32px,min(4.1cqw,10cqh),78px) }
-.insight, .story-copy .mf-visual-note {
-  font-size:clamp(19px,1.66cqw,31px); line-height:1.36; letter-spacing:-.008em;
-  color:color-mix(in srgb,var(--ink) 77%,var(--muted)); margin-top:clamp(16px,3.8cqh,38px);
-  text-wrap:pretty; max-width:42ch;
-}
-.story-copy .mf-visual-note span:first-child { display:block; font-size:16px; margin-bottom:.4em }
-.story-text { font-size:clamp(24px,2.32cqw,48px); line-height:1.32; letter-spacing:-.017em; max-width:42ch }
-.story-section[data-kind=text] .story-copy h2 { color:var(--blue) }
-.story-body:has(.story-frame:empty) { grid-template-columns:1fr; gap:0 }
-.story-body:has(.story-frame:empty) h1 { max-width:24ch }
-.story-body:has(.story-frame:empty) .insight { max-width:60ch }
-.story-links { display:flex; align-items:center; gap:clamp(12px,2cqw,28px); flex-wrap:wrap; margin-top:clamp(18px,4cqh,44px) }
-.story-links button { gap:8px; padding:0; font-size:17px }
-.story-links button:hover { background:none }
-.story-links button + button { color:var(--muted) }
 .story-section :is(.mf-figure,.files,.evidence,.approach,.review) { border:0; padding:0; margin:0 }
 .story-section .mf-figure figcaption { font-size:clamp(21px,1.85cqw,32px) }
 .story-alt { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
@@ -93,14 +49,6 @@
 .story-section .result h3 { font-size:1.18em }
 .story-section .result:first-of-type { margin-top:16px }
 .story-section .primary { padding:10px 18px }
-@container (min-width:920px) {
-  .story-section:nth-child(even):is([data-kind=visual],[data-kind=drawing],[data-kind=map],[data-kind=plot]) .story-body {
-    grid-template-columns:minmax(0,54fr) minmax(0,40fr)
-  }
-  .story-section:nth-child(even):is([data-kind=visual],[data-kind=drawing],[data-kind=map],[data-kind=plot]) .story-frame {
-    grid-column:1; grid-row:1
-  }
-}
 
 /* The four decisions remain above the expandable reply, outside the scrollport. */
 main:not(.opening) #composer {
@@ -125,7 +73,7 @@ main:not(.opening) #composer {
   transition:background .16s,border-color .16s,color .16s;
 }
 .choice-key { color:var(--blue); font-size:.96em; font-weight:400; flex:none }
-.choice-label { min-width:0; overflow-wrap:anywhere }
+.choice-label { min-width:0; overflow-wrap:anywhere; font-variant-numeric:proportional-nums }
 .choices .icon { width:16px; margin-left:auto; color:var(--muted); transition:transform .2s,color .2s }
 .choices button:is(:hover,:focus-visible) {
   border-color:var(--blue); background:color-mix(in srgb,var(--blue) 10%,var(--paper)); color:var(--ink)
@@ -143,30 +91,17 @@ main:not(.opening) .reply-clip { min-height:0; overflow:hidden }
 main:not(.opening) .entry { margin-top:12px; border-radius:12px; opacity:0; transform:translateY(12px) }
 main:not(.opening) .expanded .entry { opacity:1; transform:none }
 @media(prefers-reduced-motion:no-preference) {
-  .arrive .story-copy > :first-child { animation:lift .55s cubic-bezier(.15,.69,.27,1) both }
-  .arrive .story-copy > :not(:first-child) { animation:lift .55s .08s cubic-bezier(.15,.69,.27,1) both }
-  .arrive .story-frame { animation:lift .62s .09s cubic-bezier(.15,.69,.27,1) both }
-  .arrive .story-lines { animation:trace 1.15s ease-out both }
-  @keyframes lift { from { opacity:0; translate:0 20px } }
-  @keyframes trace { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0) } }
   #reply { transition:grid-template-rows .42s cubic-bezier(.22,.72,.24,1) }
   main:not(.opening) .entry { transition:opacity .32s, transform .38s, border-color .16s }
   .write-reply .icon:last-child { transition:transform .25s }
 }
 @media(prefers-reduced-motion:reduce) {
-  .story-section *, .story-section::before, #story-tools *, #composer * { transition:none; animation:none }
+  .story-section *, #story-tools *, #composer * { transition:none; animation:none }
 }
 @container(max-width:919px) {
   #story-tools,#surface.reading,main:not(.opening) #composer { --gutter:clamp(16px,4cqw,36px) }
   #story-tools { grid-template-columns:auto minmax(120px,1fr) auto; gap:12px; padding-top:6px }
   .story-actions { gap:0 }
-  .story-lines { opacity:.14; width:85% }
-  .story-body { grid-template-columns:minmax(0,1fr); gap:clamp(22px,5cqh,42px) }
-  .story-copy h1,.story-copy h2 { font-size:clamp(34px,6.2cqw,56px); max-width:24ch }
-  .story-copy .long { font-size:clamp(30px,5cqw,46px) }
-  .insight, .story-copy .mf-visual-note { max-width:60ch; margin-top:12px }
-  .story-links { margin-top:10px; gap:22px }
-  .story-links button { font-size:16px }
   .choices .icon { display:none }
 }
 @container(max-width:730px) {
@@ -179,7 +114,6 @@ main:not(.opening) .expanded .entry { opacity:1; transform:none }
   .write-reply span { display:none }
   .decision-heading { padding:5px 0 }
   .story-section { padding-block:clamp(18px,4cqh,30px) }
-  .story-text { font-size:clamp(21px,4.2cqw,28px) }
   .story-actions button { padding:0 4px; gap:5px }
   .story-actions .link:first-child:has(.icon) { font-size:0; gap:0 }
   #story-tools { gap:4px 12px }

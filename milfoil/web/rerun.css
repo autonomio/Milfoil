@@ -50,8 +50,6 @@
 .kept-count svg { width:15px; height:15px; color:var(--pink) }
 .mf-figure:has(.givens) .mf-stamp { margin-top:8px }
 .story-section .mf-figure:has(.givens) .mf-chart { height:clamp(180px,45cqh,470px) }
-.story-copy :is(h1,h2,.insight) { transition:opacity .35s }
-.story-copy.rerun-active :is(h1,h2,.insight) { opacity:.5 }
 @media (prefers-reduced-motion:no-preference) {
   .rerun-bar.fresh > :not(.kept), .kept-chip.fresh { animation:rerun-in .3s ease-out }
 }
