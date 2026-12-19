@@ -421,18 +421,19 @@ def emit_lean(candidate, reference):
     parameter_terms = list(parameter_values.values())
     parameter_terms += ['(fun '+ ' '.join('_' for _ in range(f['arity'])) + ' => (0 : ℝ))' for f in functions.values()]
     parameter_point = '⟨'+(', '.join(parameter_terms) or '()')+'⟩'
+    text.append(f'theorem nonempty_parameters : ∃ p : O0, ValidParameters p := by\n  refine ⟨{parameter_point}, ?_⟩\n  norm_num [ValidParameters]')
     reached = set()
     pending = list(objects)
     while pending:
         k = next((k for k in pending if any(m['dst']==k and m['src'] in reached for m in maps.values())), pending[0])
         incoming = next((m for m in maps.values() if m['dst']==k and m['src'] in reached), None)
-        statement = f'theorem nonempty_{labels[k]} : ∃ p : O0, ∃ x : {labels[k]}, ValidParameters p ∧ Valid{labels[k]} p x := by'
+        statement = f'theorem nonempty_{labels[k]} : ∀ p : O0, ValidParameters p → ∃ x : {labels[k]}, Valid{labels[k]} p x := by'
         if incoming:
             index = list(maps).index(incoming['name'])
-            body = f"  obtain ⟨p, x, hp, hx⟩ := nonempty_{labels[incoming['src']]}\n  exact ⟨p, map_{index} p x, hp, preserves_map_{index} p x hp hx⟩"
+            body = f"  intro p hp\n  obtain ⟨x, hx⟩ := nonempty_{labels[incoming['src']]} p hp\n  exact ⟨map_{index} p x, preserves_map_{index} p x hp hx⟩"
         else:
-            point = '⟨'+(', '.join(term(v,parameter_values) for v in witness(objects[k]['fields'],rows[k],params)) or '()')+'⟩'
-            body = f'  refine ⟨{parameter_point}, {point}, ?_⟩\n  norm_num [{unfold}]'
+            point = '⟨'+(', '.join(term(v,pnames) for v in witness(objects[k]['fields'],rows[k],params)) or '()')+'⟩'
+            body = f"  intro p hp\n  refine ⟨{point}, ?_⟩\n  norm_num [ValidParameters, Valid{labels[k]}] at *\n  all_goals repeat' apply And.intro\n  all_goals first | assumption | positivity | linarith | nlinarith"
         text.append(statement+'\n'+body)
         reached.add(k); pending.remove(k)
     for i,claim in enumerate(dict.fromkeys(units)):
