@@ -279,7 +279,8 @@ products and quotients, for example Pa, N*m, kg/m**3 or 1. Use no spaces as mult
 
 Bounds are CLOSED, with -inf and inf allowed. Strict positivity uses conditions such as E > 0.
 Conditions use ==, !=, >, >=, <, <= and algebraic expressions, without division, pi or transcendental
-functions. Domain bounds are algebraic constants. Domains must be nonempty and every original denominator nonzero throughout them.
+functions. Domain bounds are algebraic constants. The parameter space must be nonempty.
+Every object must admit a state at every valid parameter value and every original denominator must be nonzero throughout its domain.
 Do not assume away a required behavior to simplify a denominator. Explain any restricted regime.
 Sin, cos and exp have their actual meanings. Trigonometric geometry cannot be replaced by unrelated
 free constants. A conditional relation such as s**2+c**2 == 1 needs physical and mathematical

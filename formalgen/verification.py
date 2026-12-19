@@ -19,7 +19,8 @@ SCHEMA = 'formalgen.composition_verification.v2'
 def categorical_contract(contract, representation):
     """Derive the required categorical declaration names from the candidate model."""
     names = [prefix+f'O{i+1}' for i in range(len(contract['objects']))
-             for prefix in ('identity_', 'family_')]
+             for prefix in ('identity_', 'family_', 'nonempty_')]
+    names.append('nonempty_parameters')
     names += [prefix+str(i) for i in range(len(contract['maps']))
               for prefix in ('admissible_map_', 'left_identity_map_', 'right_identity_map_', 'family_map_')]
     names += [f'family_map_{i}_value' for i in range(len(contract['maps']))]
@@ -279,7 +280,7 @@ def check(candidate, reference, source, representation, output, previous=None, p
         claim_hash=digest(dict(candidate=candidate,reference=reference,source=source)),
         engine='Lean 4 plus mathlib only', reference=reference,
         input_genome_hash=genome_hash, diagram_claims=diagram_claims,
-        verification_scope='Nonempty declared domains, original expression definedness, dimensions, admissible arrows, identities, associativity and composition'+
+        verification_scope='Nonempty parameter space, every declared domain inhabited at every valid parameter, original expression definedness, dimensions, admissible arrows, identities, associativity and composition'+
             ('; finite ODE derivatives, pointwise vector-field compatibility and trajectory preservation' if representation=='continuous_chain' else ''))
     if previous is not None:
         result['reused_certificate_sha256'] = previous['certificate']['source_sha256']
