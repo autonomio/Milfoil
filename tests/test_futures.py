@@ -5,7 +5,7 @@ import unittest
 from milfoil.inquiry import fits
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
-from milfoil.workbench import experiments
+from milfoil.workbench import experiments, inquiry_view
 from test_inquiry import Inquiry, answer, send
 
 DESIGN = dict(lenses=["oscillation"], solvers=[], rubric="Keep the swing small")
@@ -114,6 +114,20 @@ class NextTurn(unittest.TestCase):
                        lambda ref: ref.update(reading=list(reading.values()))):
             with self.assertRaises(ValueError):
                 unpack(forged(change))
+
+
+
+class Notes(unittest.TestCase):
+    def test_the_canvas_sends_every_futures_note_so_the_figure_keeps_one_size(self):
+        """A figure keeps room for its longest note, so stepping to another future never resizes it."""
+        desk, state = answered()
+        for case in (SOFT, STIFF):
+            state = send(desk, "view", layout=dict(inspect=dict(element=0, index=0, case=case)))
+            drawing = inquiry_view(state)["drawings"]["0"]
+            self.assertIn(drawing["figure"]["note"], drawing["notes"])
+            notes = drawing["notes"]
+        self.assertEqual(len(notes), len(state["thread"]["turns"][0]["checks"][0]["response"]["result"]["result"]["surfaces"]))
+        self.assertEqual(inquiry_view(state)["drawings"]["0"]["notes"], notes)
 
 
 if __name__ == "__main__":

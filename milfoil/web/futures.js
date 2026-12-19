@@ -48,7 +48,7 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
   // A future the reader steps to draws itself in. One they have seen before is simply there.
   let inking = view.seen.has(current) ? [] : [current], shownReceipt = saved, assumed = null;
   view.seen.add(current);
-  view.open ||= !!reading;
+  // A kept reading is counted on the futures line, and its verdict opens from there.
   const label = k => names[k] ?? k;
   const say = v => shown(v, display.y);
   const predicted = (k, i) => shownReceipt.result.rows[i]?.predictions[k]?.[y];
@@ -99,8 +99,14 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
   opener.prepend(icon("plus"));
   opener.title = "A reading rules out the futures that disagree with it";
   opener.dataset.figureControl = "know-open";
+  // The reading opens over the figure, so writing one never moves the chart it rules futures out of.
   const know = document.createElement("div");
   know.className = "know";
+  know.onkeydown = e => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeForm();
+  };
   const verdict = document.createElement("p");
   verdict.className = "verdict";
   verdict.role = "status";
@@ -170,6 +176,8 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
     for (const b of steps) b.disabled = !some.length || some.length === 1 && some[0] === current;
     every.textContent = view.all ? "Show one" : "Show all " + cases.length;
     opener.hidden = view.open || !points.length;
+    // A kept reading reopens with its verdict.
+    opener.replaceChildren(icon(reading ? "check" : "plus"), reading ? "Your reading" : "Add what you know");
     know.hidden = !view.open;
     if (!reading) { verdict.textContent = ""; return; }
     const out = cases.filter(k => !some.includes(k));
@@ -223,6 +231,8 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
     width.dataset.figureControl = "reading-margin";
     const clear = button(row, "Clear", clearReading, "know-clear");
     clear.dataset.figureControl = "reading-clear";
+    const done = button(row, "Done", closeForm, "know-done");
+    done.dataset.figureControl = "reading-done";
     know.append(verdict);
 
     // A reading is kept in engine units, as the receipt is. The reader types it in their own.
@@ -237,6 +247,15 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
       input.onkeydown = e => { if (e.key === "Enter" && reading) stage.commit(); };
     }
     when.onchange = () => { reading = read(); stage.paint(); stage.later(0); };
+  }
+
+  // The reading stays and the futures line still counts what fits.
+  function closeForm() {
+    view.open = false;
+    know.replaceChildren();
+    stage.paint();
+    opener.focus();
+    stage.later(0);
   }
 
   function clearReading() {

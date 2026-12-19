@@ -4,7 +4,7 @@ import {mountSharing} from "./sharing.js";
 import {mountSettings} from "./settings.js";
 import {caption, number, svg, varied} from "./plot.js";
 import {field} from "./field.js";
-import {figure, disposeFigures} from "./figures.js";
+import {figure, disposeFigures, enterFull, leaveFull, steady} from "./figures.js";
 import {notebook, history} from "./notebook.js";
 import {rerun} from "./rerun.js";
 import {futures} from "./futures.js";
@@ -888,13 +888,9 @@ function canvas(parent,turn,index,anchor) {
       // Keeping a rerun also keeps the view, so the figure still shows it once the shelf redraws.
       const shelve=action=>fixed=>send(action,{kept:{turn:index,element:i,fixed},layout:settle(scene.explored())},{wait:true});
       scene=stage(frame,make,{saved:{...(selected.fixed && {fixed:selected.fixed}),...(selected.reading && {reading:selected.reading})},
-        keep:explored=>view(settle(explored))});
+        keep:explored=>view(settle(explored)),notes:[drawings[i].figure?.note,...drawings[i].notes??[]]});
       if (givens) {
-        const note=document.createElement("p");
-        note.className="written-note";
-        note.hidden=true;
-        (copy.querySelector(".insight")??copy.firstElementChild).after(note);
-        rerun({key:thread.id+":"+index+":"+i,stage:scene,note,givens,drawing:drawings[i],saved,purpose:check.purpose,title:item.title,
+        rerun({key:thread.id+":"+index+":"+i,stage:scene,words:copy,givens,drawing:drawings[i],saved,purpose:check.purpose,title:item.title,
           kept:(thread.kept??[]).filter(k=>k.turn===index && k.element===i).map(k=>k.fixed),
           keep:shelve("keep"),unkeep:shelve("unkeep"),
           add,button,icon,ask:$("composer").hidden?null:draftAbout,
@@ -908,14 +904,19 @@ function canvas(parent,turn,index,anchor) {
       if (several) futures({key:thread.id+":"+index+":"+i,stage:scene,drawing:drawings[i],saved,reading:selected.reading??null,
         ask:$("composer").hidden?null:draftAbout,add,button,icon});
       scene.paint();
+      steady(scene.node());
       return;
     }
     const drawing=make();
     if (!lead) {
       const note=drawing.querySelector(".mf-visual-note");
-      if (note) copy.append(note);
+      if (note) {
+        note.dataset.element=i;
+        copy.append(note);
+      }
     }
     frame.append(drawing);
+    steady(drawing);
     const controls=drawing.querySelector(".mf-controls");
     if (controls) {
       controls.dataset.element=i;
@@ -1367,6 +1368,8 @@ function render(next) {
     surface.classList.toggle("boarding",onBoard);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
+    // A figure on the full canvas stays there through the redraw.
+    const whole=leaveFull();
     disposeFigures();
     page.replaceChildren();
     page.className=forming?"notebook":current?"answer":path?"timeline":onBoard?"board-page":"journal";
@@ -1390,8 +1393,10 @@ function render(next) {
         target.focus({preventScroll:true});
       });
     }
+    const again=whole!==undefined && current ? page.querySelector('.mf-figure[data-element="'+whole+'"]') : null;
+    if (again) enterFull(again,{instant:true});
     if (control && selected!==undefined) {
-      const restore=()=>page.querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
+      const restore=()=>(document.querySelector(".mf-full")??page).querySelector('[data-element="'+selected+'"] [data-figure-control="'+control+'"]')?.focus({preventScroll:true});
       restore();
       requestAnimationFrame(()=>{if(document.activeElement===document.body) restore();});
     }

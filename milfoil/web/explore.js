@@ -8,7 +8,7 @@ const sorted = v => v && typeof v === "object" && !Array.isArray(v) ?
   Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
 const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
-export function stage(frame, make, {saved = {}, keep}) {
+export function stage(frame, make, {saved = {}, keep, notes = []}) {
   const parts = [];
   let node = null, settle = 0, pressed = false;
   const kept = () => parts.reduce((so, part) => ({...so, ...part.kept()}), {});
@@ -43,6 +43,49 @@ export function stage(frame, make, {saved = {}, keep}) {
       controls.at(-1).after(...drawn.slice(head+1));
     }
     for (const part of parts) part.after(node);
+    hold();
+  }
+
+  // The note under the chart is the engine's, and a rerun or another future says it at another length.
+  // It keeps the room the longest saved note takes at this width, with a line to spare, so the figure
+  // keeps its size whichever future is on show and however often the page redraws. A longer note is cut
+  // there and says the rest when pointed at.
+  let held = null, watch = null;
+  function hold() {
+    const note = node.querySelector(":scope > .mf-note");
+    if (!note) return;
+    const chart = node.querySelector(":scope > .mf-chart");
+    // On a slide the chart takes what the rest of the figure leaves of the screen, once, and keeps it.
+    const surface = node.closest("#surface.reading"), slide = surface && !node.closest("#page.doc") && node.closest(".story-section");
+    const room = slide ? surface.clientHeight : 0;
+    if (!held || held.width !== node.clientWidth || held.room !== room) {
+      note.classList.remove("mf-held");
+      note.style.height = "";
+      if (chart) chart.style.height = "";
+      const shown = note.textContent, line = parseFloat(getComputedStyle(note).lineHeight) || 23;
+      let lines = 0;
+      for (const text of [shown, ...notes.filter(Boolean)]) {
+        note.textContent = text;
+        lines = Math.max(lines, Math.round(note.offsetHeight/line));
+      }
+      note.textContent = shown;
+      held = {width:node.clientWidth, room, line, lines:lines+1, chart:0};
+      note.style.height = held.lines*held.line+"px";
+      if (slide && chart) {
+        const pad = getComputedStyle(slide), inner = room-parseFloat(pad.paddingTop)-parseFloat(pad.paddingBottom);
+        held.chart = Math.round(Math.min(470, Math.max(150, inner-(node.offsetHeight-chart.getBoundingClientRect().height))));
+      }
+    }
+    if (chart && held.chart) chart.style.height = held.chart+"px";
+    note.classList.add("mf-held");
+    note.style.setProperty("--lines", held.lines);
+    note.style.height = held.lines*held.line+"px";
+    note.title = note.scrollHeight > note.clientHeight+1 ? note.textContent : "";
+    watch ??= new ResizeObserver(() => {
+      const surface = node.closest("#surface.reading"), room = surface && !node.closest("#page.doc") ? surface.clientHeight : 0;
+      if (node.isConnected && (node.clientWidth !== held?.width || room !== held?.room)) hold();
+    });
+    watch.observe(node);
   }
 
   // Keep what the reader explored now, with any change to the view itself.

@@ -1,4 +1,7 @@
-.mf-figure { margin:0; min-width:0; container-type:inline-size; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; --mark:var(--ink) }
+/* A figure is a world of its own: every line it can show has its place from the start and keeps it,
+   so reading, stepping or rerunning it never changes its size or moves its chart. Text that can
+   change length stays on one line, and what opens to be written in opens over the figure. */
+.mf-figure { position:relative; margin:0; min-width:0; container-type:inline-size; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; --mark:var(--ink) }
 /* One certainty convention. Computed is solid ink, reported is the blue pen,
    an illustration is dashed and a concept is dotted. The stamp names it.
    The pen draws only the marks that carry what a figure says (.mf-mark).
@@ -50,9 +53,12 @@
 .mf-detail strong, .mf-single { color:var(--ink); font-weight:400 }
 .mf-single { display:block; margin-top:18px }
 .mf-figure p { margin:3px 0 0; color:var(--muted); line-height:1.45; text-wrap:pretty }
-.mf-readout { display:flex; align-items:center; flex-wrap:wrap; gap:4px 18px; margin:14px 0; color:var(--blue) }
-.mf-readout output { margin-left:auto; font-size:24px; color:var(--ink) }
-.mf-readout select { max-width:100%; background:var(--paper); color:var(--ink); font:inherit; cursor:pointer }
+.mf-readout { display:flex; align-items:center; gap:18px; margin:14px 0; color:var(--blue); white-space:nowrap }
+.mf-readout :is(span,output) { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.mf-readout span { flex:none; max-width:45% }
+.mf-readout output { flex:0 1 auto; margin-left:auto; font-size:24px; line-height:1.45; color:var(--ink) }
+.mf-readout { min-height:calc(24px * 1.45) }
+.mf-readout select { flex:none; max-width:40%; background:var(--paper); color:var(--ink); font:inherit; cursor:pointer }
 .mf-chart { width:100%; height:clamp(248px,40cqw,344px); --danger:#24324a }
 :root[data-theme=light] .mf-chart { --danger:#d6e0f5 }
 .mf-chart:has(+ input) { cursor:crosshair }
@@ -84,8 +90,47 @@
 :is(.mf-figure,.mf-controls) input[type=range]::-webkit-slider-thumb {
   appearance:none; width:14px; height:14px; background:var(--paper); border:2px solid var(--pink); border-radius:50%
 }
-.mf-figure .mf-scope { font-size:14px }
+.mf-figure .mf-scope { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.mf-warn { color:var(--pink) }
+.mf-warn::after { content:" · "; color:var(--muted) }
+/* Text that changes among known alternatives: all of them in one place, the one on show visible. */
+.mf-slot { display:grid }
+.mf-slot > * { grid-area:1 / 1 }
+.mf-slot > :not(.on) { visibility:hidden }
+.mf-full-open {
+  display:inline-grid; place-items:center; width:26px; height:26px; min-height:0; margin:0 0 0 2px; padding:0;
+  border:0; border-radius:6px; background:none; color:var(--muted); cursor:pointer
+}
+.mf-full-open svg { width:14px; height:14px; stroke-width:1.4 }
+.mf-full-open:hover, .mf-full-open:focus-visible { color:var(--ink); background:color-mix(in srgb,var(--ink) 8%,transparent) }
+/* The full canvas: the figure over the whole window, its page controls beside it. */
+.mf-full {
+  position:fixed; inset:0; z-index:70; display:flex; flex-direction:column; overflow:auto;
+  padding:26px clamp(16px,4vw,56px) 22px; background:var(--paper); color:var(--ink)
+}
+.mf-full-close {
+  position:fixed; top:16px; right:clamp(16px,2vw,28px); z-index:1; min-height:34px; margin:0; padding:0 16px;
+  border:1px solid var(--edge); border-radius:17px; background:var(--paper); color:var(--ink); font:inherit; font-size:15px; cursor:pointer
+}
+.mf-full-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr); gap:28px 40px; width:100%; max-width:1560px; margin:0 auto }
+.mf-full-body:has(> .mf-full-side) { grid-template-columns:minmax(0,1fr) minmax(260px,340px) }
+.mf-full-body > .mf-figure { display:flex; flex-direction:column; min-height:0 }
+.mf-full-body > .mf-figure > figcaption { position:static; width:auto; height:auto; clip-path:none; overflow:visible; margin-right:96px }
+.mf-full-body > .mf-figure > .mf-chart { flex:1 1 0; height:auto; min-height:240px }
+.mf-full-body > .mf-figure > .mf-drawing { flex:1 1 0; height:auto; min-height:220px }
+/* A figure with a height of its own sits in the middle of the canvas, with its controls level with it. */
+.mf-full-body:not(.fill) > * { align-self:center; padding-top:0 }
+.mf-full .mf-full-open { display:none }
+.mf-full-side { align-self:start; padding-top:56px }
+.mf-full-side .mf-controls { margin-top:0 }
+@media (max-width:900px) {
+  .mf-full-body:has(> .mf-full-side) { grid-template-columns:minmax(0,1fr) }
+  .mf-full-body > .mf-figure { align-self:start }
+  .mf-full-body > .mf-figure > :is(.mf-chart,.mf-drawing) { flex:none; height:min(58vh,460px) }
+  .mf-full-side { padding-top:0 }
+}
 .mf-figure .mf-note { color:var(--ink) }
+.mf-figure .mf-note.mf-held { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:var(--lines); overflow:hidden; box-sizing:content-box }
 @container (max-width:520px) {
   .mf-network { grid-template-columns:34% 1fr }
   .mf-field { grid-column:1; grid-row:1 / 3 }
@@ -105,21 +150,21 @@
 :root[data-theme=light] .mf-visual { --danger:#d6e0f5 }
 .mf-visual-note { font-size:15px; color:var(--muted); line-height:1.4 }
 .mf-visual-note span:first-child { color:var(--blue); margin-right:12px }
-.mf-values { display:flex; gap:4px 12px; align-items:center; flex-wrap:wrap; margin-top:12px }
-.mf-values :is(select,span) { min-width:0; max-width:100%; font:inherit; border:0; color:var(--blue); background:var(--paper) }
+.mf-values { display:flex; gap:12px; align-items:center; margin-top:12px; white-space:nowrap }
+.mf-values :is(select,span) { flex:0 1 auto; min-width:0; max-width:60%; font:inherit; border:0; color:var(--blue); background:var(--paper); overflow:hidden; text-overflow:ellipsis }
 .mf-values select { cursor:pointer; padding:4px 0 }
-.mf-values output { margin-left:auto; overflow-wrap:anywhere; color:var(--ink) }
+.mf-values output { flex:0 1 auto; min-width:0; margin-left:auto; overflow:hidden; text-overflow:ellipsis; color:var(--ink) }
 .mf-figure .mf-detail-text { font-size:16px }
 .mf-controls { margin-top:12px; border-top:1px solid var(--line); padding-top:8px; font-size:16px }
-.mf-controls label { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(75px,2fr) minmax(5ch,auto); gap:14px; align-items:center; min-height:36px }
+.mf-controls label { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(75px,2fr) 8ch; gap:14px; align-items:center; min-height:36px }
 .mf-controls label span { color:var(--muted); line-height:1.2 }
 .mf-controls input { min-width:0 }
-.mf-controls output { text-align:end; color:var(--ink); min-width:5ch }
+.mf-controls output { text-align:end; color:var(--ink); min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .mf-controls .link { padding-left:0; font-size:15px }
 /* Items in a figure are buttons: the pointer and keyboard select the same way. */
 .mf-visual .mf-item { cursor:pointer; outline:none }
 .mf-visual .mf-item:focus-visible .mf-hit { stroke:var(--blue); stroke-width:1 }
 @container (max-width:400px) {
-  .mf-controls label { grid-template-columns:minmax(0,1.1fr) minmax(75px,1fr) minmax(5ch,auto); gap:8px; font-size:14px; min-height:40px }
+  .mf-controls label { grid-template-columns:minmax(0,1.1fr) minmax(75px,1fr) 7ch; gap:8px; font-size:14px; min-height:40px }
   .mf-visual-note { font-size:14px }
 }
