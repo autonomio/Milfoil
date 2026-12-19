@@ -229,6 +229,22 @@ function evidence(plan,result,view) {
     add(parent,"p",result.targets.scope);
     for(const [key,v] of Object.entries(result.targets.cases)) detail(key+" · "+v.status,v);
   }
+  const choice=result.worlds?.decision;
+  if(choice) {
+    add(parent,"h3","Choosing an action · "+result.worlds.basis);
+    add(parent,"p",result.worlds.outcome);
+    const labels=actions=>actions.map(id=>id.replaceAll("_"," ")).join(", ");
+    add(parent,"p",choice.robust.length ?
+      "Best or tied in every remaining world · "+labels(choice.robust) :
+      "Smallest worst-case regret · "+labels(choice.minimax_regret));
+    if(choice.best_expected) {
+      add(parent,"p","Highest expected chance of success · "+labels(choice.best_expected));
+      add(parent,"p",choice.next_test ?
+        "Most decision value per cost · "+labels([result.design.tests[choice.next_test].readout]) :
+        "No remaining single test improves the expected choice.");
+    }
+    detail("Regret and value of information",choice);
+  }
   if(result.design) detail("Measurement design · "+(result.design.next_test||"No test selected"),result.design);
   add(parent,"h3","Independent checks");
   add(parent,"p",result.evidence ?
