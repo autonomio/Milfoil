@@ -50,6 +50,14 @@ class CausalWorldTests(unittest.TestCase):
         self.assertEqual(rows["none=0.65|reminder=0.45"], dict(reminder=.45, none=.65))
         self.assertIsNone(result["worlds"]["next_intervention"])
 
+    def test_counterfactual_rates_in_scientific_notation(self):
+        doc = couple()
+        doc["worlds"]["actions"]["listen"]["otherwise"] = [1e-5, 5e-324]
+        receipt = run_experiment(doc)
+        rows = receipt["result"]["rows"][0]["predictions"]
+        self.assertEqual({row["listen"] for row in rows.values()}, {(7 + 16 * 1e-5) / 24, 7 / 24})
+        self.assertEqual(replay(receipt), receipt)
+
     def test_prior_cost_and_indistinguishable_worlds(self):
         doc = couple()
         doc["sweep"] = dict(retain=0)
