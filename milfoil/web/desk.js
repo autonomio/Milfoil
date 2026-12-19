@@ -539,7 +539,7 @@ $("clear").onclick=()=>{
 };
 $("save").onclick=()=>send("configure",{design,layout:{right:false}});
 
-let reader, replyMode="", decisionKey;
+let reader, replyMode="", decisionKey, shownCanvas=null;
 // The notebook of how a turn formed: shown while a turn runs, kept until its answer is
 // opened, and reopened for any turn from How this formed.
 let formedFor=null, formed=null, formedKey="", formedAt=null, formedSteps=[], shownForming=false;
@@ -831,7 +831,7 @@ function canvas(parent,turn,index,anchor) {
   nav.ariaLabel="Answer sections";
   const actions=add(tools,"div","story-actions");
   const mode=canvasMode();
-  parent.dataset.canvas=mode;
+  parent.dataset.canvas=shownCanvas=mode;
   const pick=add(origin,"div","canvas-layout");
   pick.role="group";
   pick.ariaLabel="Answer layout";
@@ -1327,7 +1327,9 @@ function render(next) {
   // The board stays where the reader left it and redraws its lanes only when the library changes.
   const stay=onBoard && boardView && old.layout.page==="board";
   if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
-  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+  // Picking another answer layout changes no state, only what the answer is drawn as.
+  const relaid=current && !forming && !starting && canvasMode()!==shownCanvas;
+  const redraw=!stay && !keep && (pageChanged || relaid || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
     || turn?.checks.length!==old.thread.turns[index]?.checks.length);
   if (keep) {
@@ -1339,7 +1341,7 @@ function render(next) {
   }
   if (redraw) {
     const top=surface.scrollTop;
-    const reset=pageChanged || forming!==shownForming || old?.thread.phase!==phase;
+    const reset=pageChanged || relaid || forming!==shownForming || old?.thread.phase!==phase;
     const anchor=!reset && reader ? reader.position() : null;
     reader?.dispose();
     reader=null;
