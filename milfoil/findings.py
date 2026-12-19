@@ -9,7 +9,7 @@ from formalgen.solver_evidence import STATUSES
 from .manifest import canonical
 
 LIMIT = 12_000
-_SERIES = {"ranking", "history", "target_excluded_points", "regions", "boundaries",
+_SERIES = {"ranking", "history", "target_excluded_points", "regions", "boundaries", "robustness", "expected",
            "interactions", "matches", "ranges", "levels"}
 
 
@@ -126,6 +126,9 @@ def excerpt(response) -> str:
             if len(canonical(candidate)) <= budget:
                 break
         out = candidate
+        if "worlds" in out and len(canonical(out["worlds"])) > budget:
+            out["worlds"] = _sample(out["worlds"], 1)
+            out["abridged"].append("worlds")
         if len(canonical(out)) > budget:
             for name in ("surfaces", "patterns", "cutoffs"):
                 if len(out.get(name, {})) > 2:

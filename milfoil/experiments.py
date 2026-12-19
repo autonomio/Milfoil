@@ -310,7 +310,7 @@ class _Experiment:
                 result["design"] = apply_preference(result["design"], m.design.preference, m.design.choice)
         if m.worlds:
             study = result.get("design", {})
-            choice = decision(result["surfaces"], study)
+            choice = decision(self.world_outcomes, study, m.worlds)
             if m.design and m.design.objective == "decision":
                 study.update(information_next_test=study["next_test"], decision_basis="value_per_cost",
                              next_test=choice["next_test"] if choice else None)
@@ -346,12 +346,13 @@ class _Experiment:
         inputs = {n["model"]: tuple(phenomena.model(n["model"]).SPEC["inputs"]) for n in plan["nodes"]}
         if m.worlds:
             inputs[m.model] = tuple(plan["inputs"])
+            self.world_outcomes = {}
         # Cache only identical typed model inputs, within this execution. Projections
         # can merge distinct controls only when every effective input agrees.
         @lru_cache(maxsize=256, typed=True)
         def compute(name, negative_zeros, *values):
             args = dict(zip(inputs[name], values))
-            return m.worlds.predict(args) if m.worlds else phenomena.predict(name, args)
+            return m.worlds.predict(args, exact=True) if m.worlds else phenomena.predict(name, args)
 
         total = covered = 0
         for index, (controls, projected, weight) in enumerate(self.grid.points()):
@@ -372,6 +373,10 @@ class _Experiment:
                         raise ValueError(f"Point {index}, case {case}, model {name}: {error}") from error
                     outputs.update({node["prefix"] + k: v for k, v in result.items()})
                 prediction = {d: outputs[d] for d in m.displays}
+                if m.worlds:
+                    # Preserve exact ties for the single causal setting, even with zero row retention.
+                    self.world_outcomes[case] = prediction
+                    prediction = {d: float(p) for d, p in prediction.items()}
                 surfaces[case].add(index, controls, prediction, weight)
                 if self.crossing:
                     self.crossing.observe(prediction[next(iter(m.targets))])

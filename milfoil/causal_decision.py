@@ -4,22 +4,21 @@ from fractions import Fraction
 
 from formalgen.inference import information_rate
 
+from .causal_sensitivity import sensitivity
+
 
 def _lowest(values):
     best = min(values.values())
     return [name for name, value in values.items() if value == best]
 
 
-def decision(surfaces, study):
+def decision(outcomes, study, worlds):
     """Compare regret across possible worlds and the value of one more reading."""
     if study and study["conflict"]:
         return None
 
-    # A worlds experiment has one setting. Its ranges survive zero row retention.
-    # Use exact arithmetic on the reported numbers so ties and zero gains stay exact.
-    posterior = study["posterior"] if study else None
-    outcomes = {world: {a: Fraction(str(span["min"]["value"])) for a, span in surface["ranges"].items()}
-                for world, surface in surfaces.items() if posterior is None or posterior[world] > 0}
+    if study:
+        outcomes = {w: row for w, row in outcomes.items() if study["posterior"][w] > 0}
     actions = sorted(next(iter(outcomes.values())))
     best = {w: max(row.values()) for w, row in outcomes.items()}
     regret = {a: {w: best[w] - row[a] for w, row in outcomes.items()} for a in actions}
@@ -30,21 +29,34 @@ def decision(surfaces, study):
     report = dict(world_count=len(outcomes), actions=scores, robust=[a for a in actions if not worst[a]],
                   minimax_regret=_lowest(worst))
     if not study:
+        report["sensitivity"] = sensitivity(worlds, outcomes, report["minimax_regret"])
         return report
 
-    weights = {w: Fraction(str(posterior[w])) for w in outcomes}
+    weights = {w: Fraction(str(study["posterior"][w])) for w in outcomes}
     total = sum(weights.values())
     weights = {w: p / total for w, p in weights.items()}
 
     def losses(mass):
-        return {a: sum(mass[w] * loss for w, loss in regret[a].items()) for a in actions}
+        return {a: sum(p * regret[a][w] for w, p in mass.items()) for a in actions}
 
     expected = losses(weights)
+    means = {a: sum(weights[w] * row[a] for w, row in outcomes.items()) for a in actions}
     for a in actions:
-        scores[a].update(expected_success=float(sum(weights[w] * row[a] for w, row in outcomes.items())),
-                         expected_regret=float(expected[a]))
+        scores[a].update(expected_success=float(means[a]), expected_regret=float(expected[a]))
     # Perfect information eliminates the entire regret of the best current choice.
     perfect = min(expected.values())
+    # Learning one missing rate reveals its group of worlds, including any
+    # correlations with the other actions under the current posterior.
+    values = {}
+    for a in actions:
+        groups = {}
+        for w, row in outcomes.items():
+            groups.setdefault(row[a], {})[w] = weights[w]
+        remaining = sum(min(losses(group).values()) for group in groups.values())
+        values[a] = perfect - remaining
+    report["assumption_values"] = [dict(assumption=a, value=float(values[a]))
+                                   for a in sorted(actions, key=lambda a: -values[a])]
+    report["sensitivity"] = sensitivity(worlds, outcomes, _lowest(expected), means)
     ranking = []
     for probe in study["ranking"]:
         test = probe["test"]

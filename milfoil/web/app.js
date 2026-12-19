@@ -243,6 +243,23 @@ function evidence(plan,result,view) {
         "Most decision value per cost · "+labels([result.design.tests[choice.next_test].readout]) :
         "No remaining single test improves the expected choice.");
     }
+    if(choice.sensitivity) {
+      add(parent,"h3","What could change the choice?");
+      const rate=t=>"success rate for "+labels([t.assumption])+" on other occasions "+
+        (t.direction==="below"?"falls below ":"rises above ")+number(100*t.boundary)+"%";
+      for(const [action,check] of Object.entries(choice.sensitivity)) {
+        const first=check.robustness[0], average=check.expected?.[0];
+        if(first) add(parent,"p",labels([action])+" loses to "+labels([first.rival])+
+          (first.assumption ? " in one scenario if the "+rate(first)+"." : " in an existing world."));
+        if(average) add(parent,"p",labels([average.rival])+" beats "+labels([action])+
+          " on average if the mean "+rate(average)+", holding world weights fixed.");
+      }
+      const top=choice.assumption_values?.[0];
+      if(top?.value>0) add(parent,"p","Most valuable rates to learn · "+
+        labels(choice.assumption_values.filter(v=>v.value===top.value).map(v=>v.assumption))+
+        " · "+number(100*top.value)+" percentage points each");
+      else if(top) add(parent,"p","Learning any one rate exactly has zero decision value within these worlds.");
+    }
     detail("Regret and value of information",choice);
   }
   if(result.design) detail("Measurement design · "+(result.design.next_test||"No test selected"),result.design);

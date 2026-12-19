@@ -170,6 +170,19 @@ Read `result.worlds.decision` in the receipt or open Evidence in the workbench.
 
 Set `objective: decision` inside `design` to freeze the test with the highest positive `value_per_cost` for `fork --observe`. If none qualifies, `design.next_test` and `worlds.next_intervention` are null. The original information ranking and `design.information_next_test` remain available. This objective uses causal worlds without policy or preference replay.
 
+### What could overturn the recommendation?
+
+`result.worlds.decision.sensitivity` checks each best expected action, including ties. Without a prior it checks the minimax regret choices for losses in individual worlds. Only one action's missing success rate q changes at a time. Observed counts stay fixed.
+
+- `robustness` gives a counterexample from an existing world if the choice already loses somewhere. Otherwise it searches the remaining worlds for each rate's nearest reversal. The named `world` fixes the starting assumptions. Replace just the indicated rate with `counterexample_rate` to obtain the displayed pair of success probabilities.
+- `expected` varies the mean of one missing rate while keeping the other means and current world weights fixed. This asks when a rival would win on average. It does not update the posterior.
+
+Milfoil solves for the `boundary` where the two actions tie. The choice loses strictly above or below that point, as indicated by `direction`. The `distance` is the change from the current rate to equality. The counterexample steps across it. Rates are ordered by shortest distance, breaking ties by the larger possible regret at the endpoint in that scenario. If even the endpoint can only tie, that change is omitted. An empty list rules out a strict reversal by a single rate. Several rates could still change together.
+
+For the illustrative couple, consider evenings when they would normally do something else. At a listening success rate of **56.25%** on those evenings, listening ties planning in the all-selection world. At 56%, listening gives 66.5% overall versus 66.67% for planning. To lose **on average** to goal support, the mean missing rate for listening would have to fall below **53.125%**, down from 71.875%.
+
+These challenges explore the full interval from zero to one, even beyond a supplied `otherwise` list. Judge whether each scenario is plausible before drawing conclusions. It adds no probability mass. To prioritize investigation **within** the model, `assumption_values` ranks the expected gain in success probability from learning one rate exactly. It accounts for correlations between actions and may exceed the value of a single noisy observation. In the couple example all values are zero because listening is already optimal in every declared world.
+
 ## Agent and Python
 
 ```python
