@@ -1,5 +1,5 @@
 import {story} from "./story.js";
-import {reading as readAnswer, readings} from "./reading.js";
+import {reading as readAnswer, readings, hint, clearHints} from "./reading.js";
 import {mountSharing} from "./sharing.js";
 import {mountSettings} from "./settings.js";
 import {caption, number, svg, varied} from "./plot.js";
@@ -562,7 +562,9 @@ function atEnd() {
   if (!$("composer").hidden && !replyMode) revealReply("end");
 }
 function leaveEnd() {
-  if (replyMode==="dismissed" || replyMode==="end" && !$("input").value &&
+  // A document has no toggle for the reply, so one opened by a choice folds away too once emptied.
+  const folds=replyMode==="end" || replyMode==="manual" && !!document.querySelector("#page.doc");
+  if (replyMode==="dismissed" || folds && !$("input").value &&
       !$("reply").contains(document.activeElement)) revealReply("");
 }
 function decision(answer) {
@@ -601,7 +603,8 @@ function decision(answer) {
           });
           b.dataset.choice=i;
           b.ariaPressed="false";
-          b.title=value;
+          if (answer.reasons?.[i]) hint(b,answer.reasons[i]);
+          else b.title=value;
           add(b,"span","choice-key",i<26?String.fromCharCode(65+i):String(i+1));
           add(b,"span","choice-label",value);
           b.append(icon("arrow"));
@@ -930,13 +933,16 @@ function canvas(parent,turn,index,anchor) {
       record:node=>{ evidence(node,turn,index); executionLog(node,index); },
       setup,
       files:frame=>files(frame,answer,index),
-      review:frame=>{ if (past) button(frame,"Return to latest",()=>show(null),"link").append(icon("arrow")); },
-      choose:past || $("composer").hidden?null:k=>$("decision").querySelector(`[data-choice="${k}"]`)?.click(),
+      review:frame=>{ if (past && $("composer").hidden) button(frame,"Return to latest",()=>show(null),"link").append(icon("arrow")); },
+      choose:$("composer").hidden?null:k=>$("decision").querySelector(`[data-choice="${k}"]`)?.click(),
       picked:thread.turns[index+1]?.selected || null,
+      replaces:past && !$("composer").hidden ? "Turn "+(index+2)+" was cut off before its answer. What you send from here takes its place." : "",
     }});
     reader=story({surface:$("surface"),page:parent,slides:built.slides,nav,sections:built.sections,icon,button,add,
       bottom:atEnd,away:leaveEnd,anchor,paged:false,onIndex:built.onIndex});
     built.bind(reader);
+    const leave=reader.dispose;
+    reader.dispose=()=>{ leave(); built.dispose(); };
     return;
   }
   sections.forEach(({kind,title,element},i)=>{
@@ -1317,7 +1323,9 @@ function render(next) {
   document.querySelector("main").classList.toggle("opening",starting);
   page.hidden=starting;
   const rewording=phase==="interrupted" && pendingTurn && latest && current && rewordFor===key;
-  $("composer").hidden=!current||!latest||!(editable||rewording)||forming&&!rewording;
+  // The last answer before a question cut off reads as the current one: a reply from it takes the cut-off question's place.
+  const resumable=phase==="interrupted" && current && !latest && !!turn?.answer && index===turns.length-2 && !turns.at(-1).answer;
+  $("composer").hidden=!current||!(latest||resumable)||!(editable||rewording||resumable)||forming&&!rewording;
   if (!$("composer").hidden) decision(rewording?turns[index-1]?.answer:turn?.answer);
   if (starting) {
     $("prompt").textContent="What do you want to find out?";
@@ -1348,6 +1356,7 @@ function render(next) {
     const anchor=!reset && reader ? reader.position() : null;
     reader?.dispose();
     reader=null;
+    clearHints();
     boardView?.dispose();
     boardView=null;
     formed=null;

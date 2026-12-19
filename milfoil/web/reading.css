@@ -72,6 +72,10 @@ main:has(#page.doc) #story-tools .section-nav { visibility:hidden }
 #page.doc [data-kind=evidence] > details { margin-top:28px }
 .r-calc[open] { margin-bottom:8px }
 .r-figure { margin-top:14px; max-width:960px }
+/* A figure in a chapter is a step of the story, so it gets the room of the text and its margin. */
+.r-wide .r-figure { margin-top:18px }
+.r-wide .r-figure .mf-drawing, .r-wide .r-figure .mf-chart { width:100% }
+.r-wide .mf-figure > .mf-note { max-width:var(--measure) }
 .r-figure-copy > span:only-child { display:none }
 .r-figure .mf-chart { height:clamp(220px,38cqh,400px) }
 .r-ask { font-size:clamp(24px,1.7cqw,30px); line-height:1.2; letter-spacing:-.018em; color:var(--ink); max-width:34ch; text-wrap:balance }
@@ -87,6 +91,21 @@ p.r-choice.picked { color:var(--ink); border:1px solid var(--blue) }
 #page.doc .approach p { font-size:17px; line-height:1.55; color:color-mix(in srgb,var(--ink) 86%,var(--muted)); text-wrap:pretty }
 button.r-choice:enabled:hover { border-color:var(--blue); background:none; color:var(--ink) }
 #page.doc [data-kind=review] > .link { margin-top:20px; padding:0 }
+
+/* Why an option is offered, shown after a pause over it. */
+.r-hint {
+  position:fixed; z-index:60; padding:11px 14px; border:1px solid var(--edge); border-radius:8px;
+  background:var(--paper); color:var(--ink); font-size:15px; line-height:1.45; text-wrap:pretty;
+  box-shadow:0 10px 28px rgb(0 0 0 / .28); pointer-events:none
+}
+@media(prefers-reduced-motion:no-preference) { .r-hint { animation:r-hint .16s ease-out } }
+@keyframes r-hint { from { opacity:0; transform:translateY(-3px) } }
+
+/* A document carries its own question and options. The reply opens only once the reader reaches the end,
+   or picks an option, and folds away again when the reader goes back up with nothing written. */
+main:not(.opening):has(#page.doc) #decision { display:none }
+main:not(.opening):has(#page.doc) #composer:not(.expanded) { border-top-color:transparent; padding-bottom:0 }
+main:not(.opening):has(#page.doc) #composer .entry { margin-top:14px }
 
 /* Guide: the answer's picture stays beside the reading and marks where the reader is. */
 #page.doc[data-canvas=guide] {
@@ -145,6 +164,7 @@ button.r-tick[aria-current] { background-color:var(--blue) }
   [data-canvas=guide] .r-read > .story-section > * { grid-column:1 }
   [data-canvas=guide] .r-section { grid-column:1 / -1 !important; display:grid; grid-template-columns:subgrid }
   [data-canvas=guide] .r-margin { grid-column:2; padding-top:40px }
+  [data-canvas=guide] .r-wide > .r-words { grid-column:1 / -1 }
   [data-canvas=guide] .r-margin .r-notes { margin-top:0 !important; padding-top:0; border:0 }
 }
 @container (max-width:979px) {

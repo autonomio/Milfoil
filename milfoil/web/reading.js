@@ -1,5 +1,7 @@
 // The answer as a document to read. Each layout opens with the answer's own picture,
-// sets the reasons in order and keeps the calculations under "How we know".
+// reads every figure with the passages it belongs to and keeps the rest of the
+// calculations under "How we know".
+import {RATE} from "./visual-kit.js";
 
 export const readings=[["guide","Guide"],["columns","Side by side"],["essay","Essay"]];
 
@@ -9,6 +11,81 @@ export function eyebrow(title) {
   return at>0 && at<32 ? [title.slice(0,at),title.slice(at+3)] : ["",title];
 }
 const fold=text=>text.toLowerCase().replace(/[–—]/g,"-").replace(/\s+/g," ").trim();
+// "Next 1–4 weeks" and "1–4 weeks" name the same group.
+const near=(a,b)=>!!a && !!b && (a.includes(b) || b.includes(a));
+const group=title=>fold(eyebrow(title??"")[0]);
+const motion=()=>!matchMedia("(prefers-reduced-motion: reduce)").matches && document.documentElement.dataset.motion!=="reduced";
+
+// A pause over an option shows why it is offered. Half a second keeps a passing pointer quiet.
+export function hint(target, text) {
+  if (!text) return;
+  target.setAttribute("aria-description",text);
+  let timer=0;
+  const show=()=>{
+    clearHints();
+    if (!target.isConnected) return;
+    const tip=document.createElement("div");
+    tip.className="r-hint";
+    tip.role="tooltip";
+    tip.textContent=text;
+    document.body.append(tip);
+    const box=target.getBoundingClientRect(), width=Math.min(360,innerWidth-24);
+    tip.style.width=width+"px";
+    tip.style.left=Math.max(12,Math.min(box.left,innerWidth-width-12))+"px";
+    const high=tip.offsetHeight, below=box.bottom+10+high<=innerHeight-8;
+    tip.style.top=(below?box.bottom+10:Math.max(8,box.top-10-high))+"px";
+  };
+  const wait=()=>{ clearTimeout(timer); timer=setTimeout(show,500); };
+  const hide=()=>{ clearTimeout(timer); clearHints(); };
+  target.addEventListener("pointerenter",e=>{ if (e.pointerType==="mouse") wait(); });
+  target.addEventListener("pointerleave",hide);
+  target.addEventListener("focus",()=>{ if (target.matches(":focus-visible")) wait(); });
+  target.addEventListener("blur",hide);
+  target.addEventListener("click",hide);
+}
+export function clearHints() {
+  for (const tip of document.querySelectorAll(".r-hint")) tip.remove();
+}
+addEventListener("scroll",clearHints,{capture:true,passive:true});
+
+// A figure plays its entrance as the reader reaches it, and one that moves plays once.
+function enliven(page) {
+  if (!motion()) return null;
+  const watch=new IntersectionObserver(entries=>{
+    for (const entry of entries) if (entry.isIntersecting) {
+      watch.unobserve(entry.target);
+      play(entry.target);
+    }
+  },{threshold:.55});
+  for (const figure of page.querySelectorAll(".r-figure .mf-figure")) watch.observe(figure);
+  return watch;
+}
+function play(figure) {
+  const ink=figure.querySelector("g.mf-enter");
+  if (ink) {
+    ink.classList.remove("mf-enter");
+    ink.getBoundingClientRect();
+    ink.classList.add("mf-enter");
+  }
+  const slider=figure.querySelector(".mf-timeline input[type=range]");
+  if (!slider || slider.valueAsNumber!==0) return;
+  // The reader's own hand on the timeline ends the playing.
+  let held=false;
+  const hold=()=>{ held=true; };
+  slider.parentElement.addEventListener("pointerdown",hold,{once:true});
+  slider.parentElement.addEventListener("keydown",hold,{once:true});
+  const start=performance.now()+(ink?420:0);
+  const step=now=>{
+    if (held || !slider.isConnected) return;
+    const at=Math.max(0,Math.min(100,Math.floor((now-start)/1000*RATE)));
+    if (at!==slider.valueAsNumber) {
+      slider.value=at;
+      slider.dispatchEvent(new Event("input"));
+    }
+    if (at<100) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 
 // The picture the agent drew of its answer: a goal, the branches under it and the options under each.
 function picture(answer) {
@@ -27,26 +104,35 @@ function picture(answer) {
 }
 
 // Text sections keep their order. A label starts a chapter, and the sections after it belong to it.
-// A figure that is not a calculation stays where the agent put it, among the text.
-function chapters(order) {
-  const list=[];
+// A figure titled with a chapter's label is read in that chapter wherever the agent put it: before
+// its passages it opens the chapter, after them it closes it. Any other figure stays among the text.
+function chapters(order, labels) {
+  const list=[], later=[];
   let current=null;
   order.forEach((section,i)=>{
     if (i===0 || section.kind!=="text" && section.element==null) return;
-    const [tag]=section.kind==="text"?eyebrow(section.title):[""];
-    if (!current || tag && fold(tag)!==fold(current.label)) list.push(current={label:tag,sections:[]});
+    const told=section.kind==="text", key=group(section.title);
+    if (!told && labels.some(label=>near(label,key))) { later.push([i,key]); return; }
+    if (!current || told && key && key!==fold(current.label)) list.push(current={label:told?eyebrow(section.title)[0]:"",sections:[]});
     current.sections.push(i);
   });
+  for (const [i,key] of later) {
+    const home=list.find(chapter=>near(fold(chapter.label),key));
+    if (!home) continue;
+    const at=home.sections.findIndex(j=>j>i);
+    home.sections.splice(at<0?home.sections.length:at,0,i);
+  }
   return list;
 }
 
-// The lead carries the answer's picture. Calculations move to the evidence, where they support a finding.
-function arrange(sections, answer, hero) {
+// The lead carries the answer's picture. A calculation titled with a chapter's label is part of that
+// chapter's story. The others move to the evidence, where they support a finding.
+function arrange(sections, answer, hero, labels) {
   const order=[], plots=[];
   const place=i=>{
     const item=answer.elements[i];
     if (i===hero) return;
-    if (item.kind==="plot") plots.push(i);
+    if (item.kind==="plot" && !labels.some(label=>near(label,group(item.title)))) plots.push(i);
     else order.push({kind:item.kind,title:item.title,element:i});
   };
   for (const section of sections) {
@@ -72,8 +158,9 @@ const shortUrl=url=>url.replace(/^https?:\/\/(www\.)?/,"").replace(/^(.{44}).+$/
 export function reading(page, {mode, turn, answer, sections, add, button, details, runLabel, parts}) {
   page.classList.add("doc");
   const pic=picture(answer);
-  const order=arrange(sections, answer, pic?.element);
-  const parts_=chapters(order);
+  const labels=[...new Set(answer.elements.filter(e=>e.kind==="text").map(e=>group(e.title)).filter(Boolean))];
+  const order=arrange(sections, answer, pic?.element, labels);
+  const parts_=chapters(order, labels);
   for (const chapter of parts_) {
     const key=fold(chapter.label);
     chapter.branch=key && pic?.branches.find(b=>{
@@ -250,10 +337,12 @@ export function reading(page, {mode, turn, answer, sections, add, button, detail
         const choices=add(slide,"div","r-choices");
         // A later turn already took one of them. The others stay as what was offered.
         answer.choices.forEach((choice,k)=>{
-          if (parts.choose) button(choices,choice,()=>parts.choose(k),"r-choice");
-          else add(choices,"p","r-choice"+(choice===parts.picked?" picked":""),choice);
+          const option=parts.choose ? button(choices,choice,()=>parts.choose(k),"r-choice")
+            : add(choices,"p","r-choice"+(choice===parts.picked?" picked":""),choice);
+          hint(option,answer.reasons?.[k]);
         });
-        if (parts.picked) add(slide,"p","r-picked","The next turn took “"+parts.picked+"”.");
+        if (parts.replaces) add(slide,"p","r-picked",parts.replaces);
+        else if (parts.picked) add(slide,"p","r-picked","The next turn took “"+parts.picked+"”.");
       }
       parts.review(slide);
     } else if (kind==="files") {
@@ -296,9 +385,11 @@ export function reading(page, {mode, turn, answer, sections, add, button, detail
     parts_.forEach(chapter=>chapter.sections.forEach((i,k)=>{
       const slide=section(column,i);
       if (k===0 && chapter.label) opener(slide,chapter);
-      const body=add(slide,"div","r-section");
+      // A figure takes the margin's width too. Its sources are in its stamp.
+      const told=order[i].kind==="text";
+      const body=add(slide,"div","r-section"+(told?"":" r-wide"));
       const words=add(body,"div","r-words");
-      text(words,i,notesList(add(body,"div","r-margin")));
+      text(words,i,told?notesList(add(body,"div","r-margin")):document.createElement("ol"));
     }));
     for (const i of after) rest(column,i);
   } else if (mode==="columns") {
@@ -354,5 +445,7 @@ export function reading(page, {mode, turn, answer, sections, add, button, detail
     }
     page.querySelector(".r-panel")?.classList.toggle("focused",branches.some(b=>b.chapter?.sections.includes(i)));
   }
-  return {slides:placed,sections:shown,onIndex,bind(r){ reader={jump:i=>r.jump(placed.indexOf(slides[i]))}; }};
+  const watch=enliven(page);
+  return {slides:placed,sections:shown,onIndex,bind(r){ reader={jump:i=>r.jump(placed.indexOf(slides[i]))}; },
+    dispose(){ watch?.disconnect(); clearHints(); }};
 }

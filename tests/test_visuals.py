@@ -47,7 +47,8 @@ def send(desk, action, **args):
 
 def answer(desk, elements):
     return dict(title="Observation", insight="Inspect the options.", elements=elements,
-                proposal=desk.book["design"], question="Which direction?", choices=["A", "B"], context="Example")
+                proposal=desk.book["design"], question="Which direction?", choices=["A", "B"],
+                reasons=["A keeps the setting.", "B changes it."], context="Example")
 
 
 class VisualTests(unittest.TestCase):
@@ -60,7 +61,8 @@ class VisualTests(unittest.TestCase):
                 lead = example(form)
                 choices = ["Change inflow", "Vary duration", "Compare limits", "Check assumptions"]
                 note = dict(principle="Comparison", remark="Hold the other inputs fixed.")
-                raw = answer(desk, []) | dict(visual=lead, choices=choices, journal=note, derivations=[])
+                reasons = [f"It shows what {choice.lower()} settles." for choice in choices]
+                raw = answer(desk, []) | dict(visual=lead, choices=choices, reasons=reasons, journal=note, derivations=[])
                 reply = parse_reply(dict(checks=[], no_run=DISCUSSION, answer=raw), {})
                 # A retired form stands in an answer saved before it retired.
                 with patch.dict(RETIRED, clear=True) if form in RETIRED else nullcontext():
