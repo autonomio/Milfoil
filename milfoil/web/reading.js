@@ -29,10 +29,17 @@ export function hint(target, text) {
     tip.role="tooltip";
     tip.textContent=text;
     document.body.append(tip);
+    // Beside the option where there is room, so it covers no other option, otherwise under or over it.
     const box=target.getBoundingClientRect(), width=Math.min(360,innerWidth-24);
     tip.style.width=width+"px";
+    const high=tip.offsetHeight;
+    if (box.right+16+width<=innerWidth-12) {
+      tip.style.left=box.right+16+"px";
+      tip.style.top=Math.max(8,Math.min(innerHeight-high-8,box.top+box.height/2-high/2))+"px";
+      return;
+    }
     tip.style.left=Math.max(12,Math.min(box.left,innerWidth-width-12))+"px";
-    const high=tip.offsetHeight, below=box.bottom+10+high<=innerHeight-8;
+    const below=box.bottom+10+high<=innerHeight-8;
     tip.style.top=(below?box.bottom+10:Math.max(8,box.top-10-high))+"px";
   };
   const wait=()=>{ clearTimeout(timer); timer=setTimeout(show,500); };
@@ -160,6 +167,10 @@ export function reading(page, {mode, turn, answer, sections, add, button, detail
   const pic=picture(answer);
   const labels=[...new Set(answer.elements.filter(e=>e.kind==="text").map(e=>group(e.title)).filter(Boolean))];
   const order=arrange(sections, answer, pic?.element, labels);
+  // On slides the latest answer's decision is in the composer. A document always carries it at its end.
+  if (!order.some(s=>s.kind==="review") && (answer.question || answer.choices.length)) {
+    order.push({kind:"review",title:"Your next step"});
+  }
   const parts_=chapters(order, labels);
   for (const chapter of parts_) {
     const key=fold(chapter.label);
