@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The header's nomogram mark on the desk's paper. Its ticks are left out: at tab size they only blur. -->
+  <rect width="32" height="32" rx="7" fill="#191d22"/>
+  <g transform="translate(16 16) scale(1.3) translate(-12 -12)" fill="#8da6e3">
+    <path d="M4 3v18M12 3v18M20 3v18M4 7l16 10" fill="none" stroke="#8da6e3" stroke-width="1.9" stroke-linecap="round"/>
+    <circle cx="12" cy="12" r="2.2"/>
+  </g>
+</svg>
