@@ -1,11 +1,14 @@
 """One declarative input contract for the CLI, Python and the stateless agent."""
 
+from fractions import Fraction
 from hashlib import sha256
+from itertools import product
 import json
+from math import prod
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from formalgen.phenomena.interventions import intervention
 
@@ -89,9 +92,75 @@ class Measurement(Record):
     value: Number | None
 
 
+class Action(Record):
+    """Observed counts and possible success rates if assigned to the other occasions."""
+
+    successes: int = Field(ge=0)
+    total: int = Field(gt=0)
+    otherwise: list[Annotated[float, Field(ge=0, le=1)]] | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.successes > self.total:
+            raise ValueError("Successes cannot exceed total")
+        if self.otherwise and len(set(self.otherwise)) != len(self.otherwise):
+            raise ValueError("Use distinct counterfactual rates")
+        return self
+
+
+class CausalWorlds(Record):
+    """Keep the joint action/outcome table fixed. Vary only the missing potential outcomes."""
+
+    basis: Literal["illustrative", "observed"]
+    outcome: str = Field(pattern=r"\S")
+    actions: dict[Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$")], Action] = Field(
+        min_length=2, max_length=6)
+
+    def generate(self):
+        if not 2 <= prod(len(a.otherwise) if a.otherwise else 2 for a in self.actions.values()) <= 64:
+            raise ValueError("Generate between 2 and 64 causal worlds")
+        choices = {}
+        for name, a in sorted(self.actions.items()):
+            # Selection preserves the other occasions' usual outcomes. Transfer
+            # gives them the rate among those who already chose this action.
+            choices[name] = {str(q): q for q in a.otherwise} if a.otherwise else {"selection": 0, "transfer": 1}
+        worlds = {}
+        for labels in product(*choices.values()):
+            world = dict(zip(choices, labels))
+            key = "|".join(f"{name}={label}" for name, label in world.items())
+            worlds[key] = {name: choices[name][label] for name, label in world.items()}
+        return worlds
+
+    def inputs(self):
+        return {name: "success probability on other occasions" if a.otherwise else "0 selection, 1 transfer"
+                for name, a in sorted(self.actions.items())}
+
+    def counts(self):
+        return sum(a.successes for a in self.actions.values()), sum(a.total for a in self.actions.values())
+
+    def predict(self, assumptions):
+        successes, total = self.counts()
+        result = {}
+        for name, a in self.actions.items():
+            value = assumptions[name]
+            if a.otherwise:
+                result[name] = float((a.successes + (total - a.total) * Fraction(str(value))) / total)
+            else:
+                result[name] = a.successes / a.total if value else successes / total
+        return result
+
+    def report(self, next_test):
+        successes, total = self.counts()
+        return dict(basis=self.basis, outcome=self.outcome, baseline=successes / total,
+                    next_intervention=next_test.split(":", 1)[1] if next_test else None,
+                    effect_bounds={k: [(a.successes - successes) / total,
+                                       (a.successes + total - a.total - successes) / total]
+                                   for k, a in self.actions.items()})
+
+
 class Study(Record):
     basis: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
-    prior: dict[str, Number]
+    prior: dict[str, Number] | Literal["uniform"]
     probes: dict[str, Probe | BernoulliProbe]
     cost_unit: str
     require_targets: bool = False
@@ -124,6 +193,7 @@ class Manifest(Record):
     steps: list[Step] = []
     projections: dict[str, Projection] = {}
     hypotheses: dict[str, dict[str, Number]] = {}
+    worlds: CausalWorlds | None = None
     sweep: Search = Search()
     targets: dict[str, Bounds] = {}
     crossing: CrossingRequest | None = None
@@ -133,11 +203,32 @@ class Manifest(Record):
     claims: list[dict] = []
     parent: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
+    @model_validator(mode="after")
+    def _generate(self):
+        if self.worlds:
+            if (self.model != "causation" or self.kind != "simulation" or self.fixed or self.controls
+                    or self.projections or self.steps or self.crossing):
+                raise ValueError("Causal worlds require a standalone causation simulation with empty fixed and controls")
+            if self.design and any(not isinstance(p, BernoulliProbe) for p in self.design.probes.values()):
+                raise ValueError("Causal worlds require Bernoulli probes")
+            generated = self.worlds.generate()
+            if self.hypotheses and self.hypotheses != generated:
+                raise ValueError("Causal worlds generate their own hypotheses")
+            self.hypotheses = generated
+            self.stated = True
+        if self.design and self.design.prior == "uniform":
+            if not self.worlds:
+                raise ValueError("A uniform prior shorthand requires generated causal worlds")
+            self.design.prior = dict.fromkeys(self.hypotheses, 1 / len(self.hypotheses))
+        return self
+
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         data = handler(self)
         if self.crossing is None:
             data.pop("crossing", None)
+        if self.worlds is None:
+            data.pop("worlds", None)
         # Experiments made before this option keep their canonical bytes.
         if not self.stated:
             data.pop("stated", None)

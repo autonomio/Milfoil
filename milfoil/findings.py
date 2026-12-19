@@ -106,7 +106,7 @@ def excerpt(response) -> str:
     plan, values = result["plan"], result["result"]
     rows = values["rows"]
     fields = ("covered_points", "evaluations", "model_calls", "omitted_rows", "surfaces", "targets",
-              "cutoffs", "patterns", "design", "comparison", "evidence", "crossing")
+              "cutoffs", "patterns", "design", "comparison", "evidence", "crossing", "worlds")
     out = dict(run_id=result["run_id"], displays=plan["displays"], coverage=plan["profile"],
                roles=plan.get("roles"), **{k: values[k] for k in fields if k in values})
     # Reserve room for row counts and a representative setting.
@@ -132,7 +132,7 @@ def excerpt(response) -> str:
                     out[name + "_omitted"] = len(out[name]) - 2
                     out[name] = dict(islice(out[name].items(), 2))
         out["omitted"] = []
-        for name in ("cutoffs", "patterns", "surfaces", "targets", "roles", "displays", "comparison", "design", "coverage"):
+        for name in ("cutoffs", "patterns", "surfaces", "targets", "roles", "displays", "comparison", "design", "coverage", "worlds"):
             if len(canonical(out)) <= budget:
                 break
             if name in out:

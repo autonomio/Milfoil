@@ -107,6 +107,10 @@ def _graph(manifest):
         names.add(prefix)
         model = phenomena._resolve(ref)
         spec = phenomena.model(model).SPEC
+        if manifest.worlds:
+            spec = dict(inputs=manifest.worlds.inputs(),
+                        outputs=dict.fromkeys(manifest.worlds.actions, "probability of success under assignment"),
+                        domain="One action per occasion, consistent outcomes, stable mix and no carryover.")
         if not links.keys() <= spec["inputs"].keys():
             raise ValueError(f"Unknown link destination in {prefix}")
         external = {}
@@ -216,7 +220,7 @@ class _Experiment:
         self.design = None
         if m.design:
             basis = digest({k: spec[k] for k in ("model", "steps", "controls", "projections", "hypotheses",
-                                                 "fixed", "kind", "displays")} |
+                                                 "fixed", "kind", "displays", "worlds") if k in spec} |
                            {"sweep": m.sweep.model_dump(exclude={"retain"}), "units": displays,
                             "probes": spec["design"]["probes"], "prior": m.design.prior,
                             "cost_unit": m.design.cost_unit, "code": engine["code"],
@@ -302,6 +306,8 @@ class _Experiment:
                 from .experiment_preferences import apply_preference
 
                 result["design"] = apply_preference(result["design"], m.design.preference, m.design.choice)
+        if m.worlds:
+            result["worlds"] = m.worlds.report(result.get("design", {}).get("next_test"))
         if m.claims:
             result["evidence"] = evaluate_plan({"claims": m.claims}, base=self.trusted_base)
             if _bindings(m, self.trusted_base) != plan["files"]:
@@ -331,11 +337,14 @@ class _Experiment:
         m, plan = self.manifest, self.plan
         rows = []
         inputs = {n["model"]: tuple(phenomena.model(n["model"]).SPEC["inputs"]) for n in plan["nodes"]}
+        if m.worlds:
+            inputs[m.model] = tuple(plan["inputs"])
         # Cache only identical typed model inputs, within this execution. Projections
         # can merge distinct controls only when every effective input agrees.
         @lru_cache(maxsize=256, typed=True)
         def compute(name, negative_zeros, *values):
-            return phenomena.predict(name, dict(zip(inputs[name], values)))
+            args = dict(zip(inputs[name], values))
+            return m.worlds.predict(args) if m.worlds else phenomena.predict(name, args)
 
         total = covered = 0
         for index, (controls, projected, weight) in enumerate(self.grid.points()):

@@ -39,6 +39,7 @@ Edit the child before running it to test a change. Source files can be JSON or s
 | `controls` | Named axes. Each is a list of distinct numbers or a grid with `start`, nonzero `step` and positive integer `count`. An empty mapping gives one setting. |
 | `projections` | Optional affine input mappings with an offset and control coefficients. Each term consumes its control. Remaining controls bind by name. Coefficients and offsets must produce the destination units. |
 | `hypotheses` | Named alternatives binding the same uncertain inputs to different values. Only explicit probabilities in `design.prior` carry probability mass. |
+| `worlds` | Generate [causal alternatives](#generate-causal-worlds) from a common table of action and outcome counts |
 | `displays` | Distinct outputs to retain, in their declared units |
 | `steps` | Optional ordered downstream models. A link connects an earlier output to an input of the same unit. Other downstream inputs and outputs use `step.field` names. |
 | `sweep` | `mode` defaults to `exact`, `budget` to 10,000 representative evaluations, `seed` to 0 and `retain` to 64 records per collection. Use zero retention for aggregates alone. |
@@ -129,6 +130,31 @@ If a display predicts the probability of observing a one, use `{"law":"bernoulli
 When targets are hard conditions for a proposed measurement, set `design.require_targets` to `true`. Only settings meeting every target under every declared hypothesis are eligible, including when a target is outside the probes. The report lists excluded points and leaves `next_test` empty if no eligible informative measurement remains. Past observations and held-out scores remain available. By default targets describe the sweep and do not restrict measurement selection.
 
 Supply independent `design.holdout` measurements as a list of `{test, value}` objects. Reserved settings stay outside the next decision and their measurements score the frozen posterior against the prior. Alternatively, `design.policy` can replay [matched trials](investigation.md) to select a first measurement using realized validation bits saved per cost. This requires complete independent comparisons with separate validation. The design matrix is limited to 100,000 point–probe–hypothesis combinations. Profile a broad search first, then design the measurement on a smaller declared set.
+
+## Generate causal worlds
+
+Run `milfoil run examples/experiments/couple.yaml` or open **What helps both partners** in the workbench. A couple wants a relationship in which both feel understood and free to pursue their own goals. Which conversation would help them learn the most?
+
+The [example](../examples/experiments/couple.yaml) invents 24 evenings. On eight listening evenings both answered yes seven times, compared with five when supporting individual goals and four when planning together. No personal facts supplied those counts. The same 16 successes appear in all eight worlds.
+
+On a comparable evening chosen in advance, try one mutually welcome activity for the same amount of time. For listening, take turns asking “What matters to you this week?” and reflect back what you heard before offering advice. For goal support, each asks for one practical form of help. For shared planning, agree on one thing to look forward to together. Afterwards, each privately answers “Did I feel understood and free to pursue a goal of my own?” Record 1 for two yeses, 0 otherwise, and leave the reading missing if either person skips it.
+
+### What varies
+
+Use a standalone `causation` simulation with empty `fixed` and `controls`. Set `worlds.basis` to `observed` or `illustrative`, define the binary `outcome`, and supply `successes` and `total` for 2–6 mutually exclusive, exhaustive `actions`. Each occasion contributes once. Use action names as displays. Milfoil generates the hypotheses.
+
+For an action with s successes in n of N occasions, assigning it on every occasion gives success probability **(s + (N − n)q) / N**. Only q is unknown, the success rate on the other occasions under this assignment. Milfoil combines the following alternatives independently for each action.
+
+- **Selection** preserves the other occasions' usual outcomes on average. Assignment yields the overall rate, here 16/24. Perhaps people already choose listening when the evening is going well.
+- **Transfer** gives the other occasions the same rate as those where the action was chosen. For listening this gives 7/8.
+
+An action's optional `otherwise: [0.2, 0.8]` replaces those defaults with specific values of q, allowing either direction of effect. A single value fixes that action. The combined grid must have 2–64 worlds. Inspect `result.rows[0].predictions` and `result.worlds.effect_bounds`. The latter compares assignment with the usual mix over **all** q from 0 to 1, even outside the grid. These are identification bounds conditional on the input table. Sampling error, carryover and changes in the mix of occasions are outside this model.
+
+### Which intervention to try
+
+Omit `design` for a comparison alone. To rank feasible interventions, give each a Bernoulli probe and cost. Use `prior: uniform` for equal weight per world or supply probabilities keyed by the generated names. With equal weights and costs, listening gives about 0.046 expected bits, planning together 0.021 and goal support 0.001. At triple the cost for listening, planning comes first. The ranking measures how much a reading could distinguish the worlds. It cannot establish which activity benefits this couple most.
+
+Read `result.worlds.next_intervention` and `result.design.ranking`. If no remaining probe distinguishes the worlds the selection is null. Use the usual `fork --observe` workflow once per probe, with the selected test ID such as `0:listen`. For real decisions use real counts, check alternative mechanisms and justify the prior. One conversation is weak evidence.
 
 ## Agent and Python
 

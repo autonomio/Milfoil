@@ -570,6 +570,14 @@ def lens_spec(name):
     spec = model(name).SPEC
     studies = BEHAVIOR_STUDIES.get(name, ())
     extra = {}
+    if name == "causation":
+        extra["worlds"] = (
+            "For rival explanations of one binary outcome, a standalone simulation may instead use empty fixed "
+            "and controls, with worlds={basis: observed or illustrative, outcome: text, actions: mapping of 2–6 "
+            "exclusive names to {successes, total}}. Use action names as displays. Milfoil generates hypotheses "
+            "by preserving the overall rate or transferring the action's rate to other occasions. An action's "
+            "otherwise list specifies alternative probabilities there. Rank feasible Bernoulli probes with an "
+            "explicit prior (uniform allowed). Report information separately from benefit and label invented counts.")
     if studies:
         extra["behavior_studies"] = {k: behavior_catalog()[k] for k in studies}
         extra["behavior_methods"] = method_catalog(name)
