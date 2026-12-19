@@ -38,23 +38,23 @@ function ghosted(latest, saved, drawing, changed = []) {
 const shelves = new Map();
 const KEPT = 8;
 
-export function rerun({key, stage, note, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
+export function rerun({key, stage, words, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
                        kept = [], keep = null, unkeep = null}) {
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
   let busy = false, queued = false, ready = false;
   const sentence = document.createElement("div");
   sentence.className = "givens";
+  // One line under the givens says what the engine is showing. It is always there, empty or not,
+  // so a rerun that starts or ends never moves the chart.
   const bar = document.createElement("div");
   bar.className = "rerun-bar";
-  bar.hidden = true;
   bar.onanimationend = () => bar.classList.remove("fresh");
   const status = add(bar, "span", "rerun-status");
   status.role = "status";
   const tools = add(bar, "span", "rerun-tools");
-  // Reruns kept on this turn. Each brings its givens back, and the figure reruns at once.
-  const shelf = document.createElement("div");
-  shelf.className = "kept";
+  // Reruns kept on this turn, on the same line. Each brings its givens back, and the figure reruns at once.
+  const shelf = add(bar, "span", "kept");
   shelf.hidden = !kept.length;
   let sending = false;
   const moved = () => givens.filter(g => !close(values[g.key], start[g.key]));
@@ -69,7 +69,7 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, title,
     const now = moved();
     return now.length === Object.keys(entry).length && now.every(g => g.key in entry && close(values[g.key], entry[g.key]));
   };
-  stage.add([sentence, shelf, bar], {
+  stage.add([sentence, bar], {
     look: extra => active() ?
       {...extra, ...ghosted(latest, saved, drawing, moved().map(g => g.key)), case:latest.case, rerun:true,
         assumed:list(moved(), values)} : extra,
@@ -82,10 +82,8 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, title,
   const later = delay => stage.later(delay);
 
   function drawn() {
-    note.textContent = active() ? "Written for "+list(moved(), start)+". The figure shows your rerun." : "";
-    note.hidden = !active();
     // The words were written for the saved givens. They step back while the figure shows others.
-    note.closest(".story-copy")?.classList.toggle("rerun-active", !!active());
+    words?.closest(".story-copy")?.classList.toggle("rerun-active", !!active());
     state();
     ready = true;
   }
@@ -97,6 +95,8 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, title,
       const part = add(sentence, "span", "given-part");
       add(part, "span", "given-name", g.label);
       const b = button(part, say(g, values[g.key]), null, "given");
+      // Each value keeps a width of its own, so a longer one never pushes the givens onto another line.
+      b.style.minWidth = Math.max(4, say(g, start[g.key]).length+1)+"ch";
       b.dataset.figureControl = "given-"+g.key;
       b.title = (g.unit ? g.unit+". " : "")+"Drag or use the arrow keys to rerun. Select to type a value.";
       mark(b, g);
@@ -178,7 +178,9 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, title,
     input.className = "given-input";
     input.value = String(Number(toShown(values[g.key], g.shown).toPrecision(6)));
     input.inputMode = "decimal";
-    input.size = Math.max(3, input.value.length+1);
+    // Typing happens in the value's own place, at its width.
+    input.style.width = b.offsetWidth+"px";
+    input.style.height = b.offsetHeight+"px";
     input.ariaLabel = g.label+(g.shown.unit ? " in "+g.shown.unit : "");
     input.dataset.figureControl = "given-"+g.key;
     b.replaceWith(input);
@@ -195,7 +197,6 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, title,
       b.focus();
       if (keep) later(0);
     };
-    input.oninput = () => { input.size = Math.max(3, input.value.length+1); };
     input.onkeydown = e => {
       if (e.key === "Enter") done(true);
       if (e.key === "Escape") done(false);
@@ -235,13 +236,17 @@ export function rerun({key, stage, note, givens, drawing, saved, purpose, title,
       chip.title = n === current ? "Showing this rerun. Select to return to the saved figure." : "Rerun with these givens";
     }
     // The bar eases in when a change starts a rerun, not when a settled rerun is redrawn.
-    if (ready && bar.hidden && changed.length) bar.classList.add("fresh");
-    bar.hidden = !changed.length;
+    if (ready && !bar.classList.contains("active") && changed.length) bar.classList.add("fresh");
+    bar.classList.toggle("active", !!changed.length);
     status.replaceChildren();
     tools.replaceChildren();
-    if (!changed.length) return;
+    if (!changed.length) {
+      if (!kept.length) add(status, "span", "rerun-hint", "Drag a value, or select it to type one, and the engine reruns");
+      return;
+    }
     add(status, "span", "rerun-label").append(icon("rerun"), "Rerun");
     add(status, "span", "rerun-what", list(changed, values));
+    if (active()) add(status, "span", "rerun-was", "written for "+list(changed, start));
     if (latest?.error) add(status, "span", "rerun-error", latest.error);
     else if (latest?.ms != null) add(status, "span", "rerun-time", "engine "+Math.max(1, Math.round(latest.ms))+" ms");
     // A rerun can be kept once the engine has answered for exactly these givens.

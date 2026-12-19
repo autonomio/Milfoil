@@ -516,8 +516,10 @@ export function player(parent, {selection, rest, show, commit}) {
     commit(from);
   };
   slider.oninput = () => {
+    // Stopping puts the slider back where the clock was, so read where the reader moved it first.
+    const moved = slider.valueAsNumber;
     stop();
-    set(slider.valueAsNumber);
+    set(moved);
     show(at);
   };
   slider.onchange = () => commit({progress: at, started: null});

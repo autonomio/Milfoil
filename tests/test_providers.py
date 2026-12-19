@@ -124,6 +124,8 @@ else:
     reply = dict(checks=[], answer=dict(title="A", insight="B", elements=[], drawings=[], files=[], derivations=[],
                 question="What should change?", choices=["Raise inflow", "Lower outflow", "Extend the run",
                                                          "Change starting volume"], context="C", visual=visual,
+                reasons=["More inflow tests the upper limit.", "Less outflow tests the lower limit.",
+                         "A longer run shows the trend.", "Another start shows the sensitivity."],
                 journal=dict(principle="Volume balance", remark="A net inflow adds to storage."),
                 proposal=dict(lenses=[], solvers=[], rubric="")))
     if "malformed" in prompt.splitlines()[-1]:

@@ -234,9 +234,13 @@ function experiment(root, element, turn, inspect) {
     const {x:sx, y:sy} = figure.display || {};
     position.textContent = x === null ? setting(row, keys, plan) : sx ? name(x) + " " + shown(axis(row,x), sx) :
       name(x) + " " + number(axis(row,x)) + " " + (plan.inputs[x] || "");
-    const say = v => sy ? shown(v, sy) : number(v) + " " + plan.displays[y];
-    const was = row.predictions[SAVED + key]?.[y];
-    value.textContent = say(row.predictions[key][y]) + (was === undefined ? "" : " · was " + say(was));
+    // One line: the unit once, after the saved value a rerun is read against.
+    const whole = v => sy ? shown(v, sy) : number(v) + " " + plan.displays[y];
+    const bare = v => !sy ? number(v) : shown(v, sy, !!sy.duration);
+    const now = row.predictions[key][y], was = row.predictions[SAVED + key]?.[y];
+    value.textContent = was === undefined ? whole(now) : bare(now) + " · was " + whole(was);
+    position.title = position.textContent;
+    value.title = value.textContent;
     if (cursor) {
       cursor.value = i;
       cursor.setAttribute("aria-valuetext", position.textContent + ", " + value.textContent);
@@ -254,14 +258,18 @@ function experiment(root, element, turn, inspect) {
     chart.onpointerleave = () => show(index);
     chart.onclick = e => { if (ruler) inspect({index:nearest(e), case:key}); };
   }
+  // The readout is written before the chart is drawn, so a redraw never empties its line.
+  show(index);
   const coverage = plan.profile.coverage === "exact" ? "Exact sweep" : "Sampled sweep";
-  add(root, "p", "mf-scope", coverage + " · " + result.covered_points + " of " + plan.profile.logical_points
-    + " settings covered · " + rows.length + (rows.length === 1 ? " row shown" : " rows shown"));
+  const scope = add(root, "p", "mf-scope");
+  // A warning that comes and goes with the case shares the scope's one line, so the figure keeps its size.
   const near = surfaces[key].near_target?.[figure.y];
   const limit = v => figure.display ? shown(v, figure.display.y) : v;
-  const warning = near ? " Rounding may affect the target count. The model returned " +
-    limit(near.value) + " at a limit of " + limit(near.bound) + "." : "";
-  add(root, "p", "mf-note", figure.note + warning);
+  if (near) add(scope, "span", "mf-warn", "Rounding may affect the target count").title = "The model returned " +
+    limit(near.value) + " at a limit of " + limit(near.bound) + ".";
+  scope.append(coverage + " · " + result.covered_points + " of " + plan.profile.logical_points
+    + " settings covered · " + rows.length + (rows.length === 1 ? " row shown" : " rows shown"));
+  add(root, "p", "mf-note", figure.note);
   observe(chart, () => {
     // The live readout carries the cursor value. Keep the target labels clear.
     const marks = figure.marks.filter(m => m.kind !== "label" || !m.text.includes("{y}"));
@@ -319,6 +327,93 @@ export function stamp(root, basis, replayed = false, rerun = false, read, sketch
   const text = word + (basis !== "computed" ? "" : rerun ? " · Rerun" : replayed ? " · Replayed" : "");
   lettering(mark, text.toUpperCase(), "mf-word");
   add(mark, "span", "mf-alt", text + ". " + help);
+  const open = add(mark, "button", "mf-full-open");
+  open.type = "button";
+  open.title = "Full canvas";
+  open.ariaLabel = "Open the figure on the full canvas";
+  open.dataset.figureControl = "full";
+  const glyph = svg("svg", {viewBox:"0 0 16 16", "aria-hidden":true}, open);
+  svg("path", {d:"M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"}, glyph);
+}
+
+// Full canvas: one figure over the whole window, with the controls it keeps beside it in the page.
+// The figure itself moves, so whatever the reader set stays set, and it goes back to where it was.
+let full = null;
+export function enterFull(node, {instant = false} = {}) {
+  leaveFull();
+  const element = node.dataset.element, scope = node.closest(".story-section") ?? node.parentElement;
+  const companions = element === undefined ? [] : [...scope.querySelectorAll('[data-element="' + element + '"]')]
+    .filter(n => n !== node && !n.contains(node) && !node.contains(n) && !n.closest(".mf-figure"));
+  // Each part leaves a place of its own height, so the page behind does not move.
+  const spots = [node, ...companions].map(n => {
+    const spot = document.createElement("div");
+    spot.className = "mf-spot";
+    spot.style.height = n.offsetHeight + "px";
+    n.replaceWith(spot);
+    return [spot, n];
+  });
+  const shell = add(document.body, "div", "mf-full");
+  shell.role = "dialog";
+  shell.ariaModal = "true";
+  shell.ariaLabel = node.querySelector("figcaption")?.textContent || "Figure";
+  const close = add(shell, "button", "mf-full-close", "Close");
+  close.type = "button";
+  close.title = "Back to the page (Esc)";
+  close.onclick = () => leaveFull(true);
+  // A chart or a drawing fills the canvas. Other figures keep their own height.
+  const body = add(shell, "div", "mf-full-body" + (node.querySelector(":scope > :is(.mf-chart,.mf-drawing)") ? " fill" : ""));
+  body.append(node);
+  if (companions.length) add(body, "div", "mf-full-side").append(...companions);
+  shell.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.defaultPrevented || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    e.preventDefault();
+    leaveFull(true);
+  });
+  // The page behind takes no focus or clicks while the figure is on the full canvas.
+  const behind = [...document.body.children].filter(n => n !== shell && !n.inert);
+  for (const n of behind) n.inert = true;
+  full = {shell, spots, node, element, behind};
+  if (!instant) close.focus({preventScroll:true});
+}
+// Put the figure back, and say which one it was, so a page that redraws can open it again.
+export function leaveFull(focus = false) {
+  if (!full) return undefined;
+  const {shell, spots, node, element, behind} = full;
+  full = null;
+  for (const n of behind) n.inert = false;
+  for (const [spot, n] of spots) {
+    if (spot.isConnected) spot.replaceWith(n);
+    else n.remove();
+  }
+  shell.remove();
+  if (focus && node.isConnected) node.querySelector(".mf-full-open")?.focus({preventScroll:true});
+  return element;
+}
+document.addEventListener("click", e => {
+  const open = e.target.closest?.(".mf-full-open");
+  if (open) enterFull(open.closest(".mf-figure"));
+});
+
+// A figure keeps its size while it is used. Content may settle as it first draws, so only a change
+// that follows the reader's own input, at the same width, is a jump. It is named in the console.
+export function steady(node) {
+  if (!node || node.dataset.steady) return;
+  node.dataset.steady = "watching";
+  let width = 0, height = 0, used = false;
+  const use = () => { used = true; };
+  for (const type of ["pointerdown", "keydown", "input"]) node.addEventListener(type, use, true);
+  const observer = new ResizeObserver(() => {
+    if (!node.isConnected) return;
+    const w = Math.round(node.offsetWidth), h = Math.round(node.offsetHeight);
+    if (used && w === width && Math.abs(h - height) > 1) {
+      node.dataset.steady = "jumped";
+      console.warn("Milfoil: a figure changed its height from " + height + " to " + h + " px as it was used", node);
+    }
+    width = w;
+    height = h;
+  });
+  observer.observe(node);
+  observers.set(observer, node);
 }
 
 export function figure(element, turn, selection = {}, onInspect = () => {}, catalog = {}) {

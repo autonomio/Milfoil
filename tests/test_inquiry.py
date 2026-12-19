@@ -141,6 +141,7 @@ def answer(*elements, choices=("Inflow", "Duration"), discussion=True):
         title="Tank capacity", insight="Check the upper inflow.", elements=list(elements),
         **({} if discussion else {"derivations": []}),
         proposal=DESIGN, question="What should we vary?", choices=list(choices),
+        reasons=[f"It shows what {choice.strip().lower() or 'this'} changes." for choice in choices],
         context="Keep outflow fixed.", journal=dict(
             principle="Conservation of volume", remark="With constant flows, V(t) = V₀ + (inflow − outflow)t.")))
 

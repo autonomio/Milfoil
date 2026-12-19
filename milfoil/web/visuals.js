@@ -49,10 +49,10 @@ export function visual(root,element,selection,inspect,info) {
       chart.setAttribute("viewBox","0 0 "+width+" "+h);
       chart.setAttribute("height",String(h));
     }
-    const surface=root.closest("#surface.reading");
-    // Reserve room for the legend, playback and caption before sizing the axes.
-    const available=surface && surface.clientWidth>=920
-      ? Math.floor(surface.clientHeight*.89)-root.offsetHeight+chart.clientHeight : undefined;
+    const surface=root.closest("#surface.reading"), full=root.closest(".mf-full-body");
+    // Reserve room for the legend, playback and caption before sizing the axes. On the full canvas the chart takes what they leave.
+    const available=full ? full.clientHeight-(root.offsetHeight-chart.clientHeight)-8
+      : surface && surface.clientWidth>=920 ? Math.floor(surface.clientHeight*.89)-root.offsetHeight+chart.clientHeight : undefined;
     const drawn=renderer(form,info.group)({chart,width,height,available,element,selected,select,progress,parameters});
     // A figure with items to inspect is a group of buttons, not one image.
     chart.setAttribute("role",chart.querySelector(".mf-item")?"group":"img");
@@ -65,7 +65,8 @@ export function visual(root,element,selection,inspect,info) {
       const row=items[selected];
       const column=form==="line"?Math.round(progress*(row.values.length-1)/100):undefined;
       data.textContent=drawn?.readout??reading(element,selected,column);
-      detail.textContent=row.detail;
+      data.title=data.textContent;
+      [...detail.children].forEach((p,i)=>{p.className=i===selected?"on":"";});
     }
     // A model reads out what it computes where other figures read an item.
     if (result) {
@@ -120,7 +121,9 @@ export function visual(root,element,selection,inspect,info) {
       add(row,"span","",items[0].label);
     }
     data=add(row,"output");
-    detail=add(root,"p","mf-detail-text");
+    // Every item's detail is laid in the same place, so the tallest sets the room and choosing another moves nothing.
+    detail=add(root,"div","mf-slot mf-detail-text");
+    for (const item of items) add(detail,"p","",item.detail);
   } else if (info.group==="model") {
     const row=add(root,"div","mf-values");
     result={name:add(row,"span"),value:add(row,"output")};

@@ -27,7 +27,8 @@ def send(desk, action, **data):
 def answer(desk, code=None, elements=None, *, legacy=False):
     files = [dict(path="src/main.py", content=code)] if code else []
     reply = dict(title="Finding", insight="Summary", elements=elements or [], files=files,
-                 question="What next?", choices=["Test", "Revise"], proposal=desk.book["design"],
+                 question="What next?", choices=["Test", "Revise"], reasons=["It tests the finding.", "It revises the model."],
+                 proposal=desk.book["design"],
                  context="Test data")
     if legacy:
         del reply["files"]

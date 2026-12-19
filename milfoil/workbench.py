@@ -43,6 +43,7 @@ SHEET = "milfoil/sheet/v1"
 WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
           "story.js": "text/javascript", "story.css": "text/css",
+          "reading.js": "text/javascript", "reading.css": "text/css",
           "notebook.js": "text/javascript", "notebook.css": "text/css",
           "rerun.js": "text/javascript", "rerun.css": "text/css", "explore.js": "text/javascript",
           "futures.js": "text/javascript", "futures.css": "text/css",
@@ -584,6 +585,16 @@ def inquiry_view(state, *, events=None):
             except ValueError as error:
                 drawings[str(i)] = dict(error=str(error))
                 continue
+            # Every future's note, so the figure keeps room for the longest whichever future is on show.
+            if len(values["surfaces"]) > 1:
+                notes = []
+                for other in values["surfaces"]:
+                    try:
+                        notes.append(_figure(receipt, View(case=other, display=element["display"], index=index), Scene(), prefer,
+                                             present=True)["note"])
+                    except ValueError:
+                        pass
+                drawings[str(i)]["notes"] = notes
             if found := reruns.givens(turn["checks"][element["check"]]["request"], receipt, prefer):
                 givens[str(i)] = found
             # A rerun the reader left on this figure. The engine answers again; nothing is saved.

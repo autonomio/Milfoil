@@ -28,7 +28,7 @@ class RepositoryTests(unittest.TestCase):
         self.key = desk.book["id"]
         self.prefix = f"threads/{self.key}/"
         self.waiting = build_folder(pack(desk.book, desk.layout))
-        answer = dict(title="Example", insight="Inspect the file", question="Next?", choices=["Go"],
+        answer = dict(title="Example", insight="Inspect the file", question="Next?", choices=["Go"], reasons=["It runs the program."],
                       proposal=desk.book["design"], context="Context",
                       elements=[dict(kind="text", title="Program", text="~~~python\nprint('ä')\n~~~")])
         desk.update(dict(revision=desk.revision, action="respond", reply=dict(checks=[], no_run=DISCUSSION, answer=answer)))
