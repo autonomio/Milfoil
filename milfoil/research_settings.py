@@ -48,7 +48,8 @@ class Research:
             old = prefs.model.lower().removeprefix("claude-")
             fable = old == "fable" or old.startswith(("fable-", "fable["))
             prefs.model = FABLE if FABLE in choices and fable else next(iter(choices))
-        if "effort" not in prefs.model_fields_set:
+        # An effort the model no longer offers falls back to its default, as a retired model does.
+        if "effort" not in prefs.model_fields_set or prefs.effort not in choices[prefs.model]["efforts"]:
             prefs.effort = choices[prefs.model]["effort"]
         model_args(prefs.provider, prefs.model, prefs.effort)
         return prefs

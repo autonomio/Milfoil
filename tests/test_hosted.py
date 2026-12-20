@@ -155,6 +155,18 @@ class HostedTests(unittest.TestCase):
             self.assertEqual((result["language"], result["theme"]), ("French", "light"))
             self.assertEqual(settings.read_text(), original)
 
+    def test_an_effort_the_model_no_longer_offers_falls_back_to_its_default(self):
+        for i, (model, effort, selected) in enumerate((("claude-opus-5-5", "ultra", "claude-opus-5-5"),
+                                                       ("sonnet", "ultra", "claude-opus-5-5")), start=200):
+            folder = self.home / str(i)
+            folder.mkdir()
+            settings = folder / "settings.json"
+            original = json.dumps(dict(provider="claude", model=model, effort=effort, theme="light"))
+            settings.write_text(original)
+            result = self.call(user=str(i))
+            self.assertEqual((result["model"], result["effort"], result["theme"]), (selected, "max", "light"))
+            self.assertEqual(settings.read_text(), original)
+
     def test_cancel_discards_a_late_answer_and_keeps_private_events_across_restart(self):
         started = Event()
         def delayed(*args, activity, **kwargs):
