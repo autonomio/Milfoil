@@ -175,6 +175,41 @@ class CausalInquiryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Already reported"):
             send(desk, "respond", reply=report(text, turn=2, test="0:split"))
 
+    def failed_update(self, desk, text="Early was late."):
+        """A binary follow-up saved with its updated study turned into a failed receipt."""
+        send(desk, "turn", text=text)
+        send(desk, "respond", reply=report(text))
+        check = desk.book["turns"][-1]["checks"][0]
+        check["response"] = dict(version="milfoil/v1", ok=False, error="execution_error", message="Stopped.")
+        check["receipt_id"] = digest([check["request"], check["response"]])
+        return desk
+
+    def test_an_archive_with_a_failed_update_is_rejected_as_incomplete(self):
+        book = json.loads(json.dumps(self.failed_update(self.completed()).book))
+        with self.assertRaisesRegex(ValueError, "updated causal study did not complete"):
+            unpack(book)
+
+    def test_a_failed_update_never_asks_for_a_finding_it_cannot_have(self):
+        desk = self.completed()
+        text = "Early was late."
+        send(desk, "turn", text=text)
+        failure = dict(version="milfoil/v1", ok=False, error="execution_error", message="Stopped.")
+        with patch("milfoil.inquiry.agent.run", return_value=failure):
+            with self.assertRaisesRegex(ValueError, "Stopped"):
+                send(desk, "respond", reply=report(text))
+        turn = desk.book["turns"][-1]
+        self.assertFalse(turn["checks"])
+        self.assertNotIn("follow_up", turn)
+        send(desk, "respond", reply=automatic())
+        self.assertEqual(inquiry_view(desk.state())["open_tests"][0]["test"], "0:early")
+        desk = self.failed_update(self.completed())
+        without = conclusion()
+        without["answer"]["findings"] = []
+        for reply in (conclusion(), without):
+            with self.assertRaisesRegex(ValueError, "updated causal study did not complete"):
+                send(desk, "respond", reply=reply)
+        self.assertIsNone(desk.book["turns"][-1]["answer"])
+
     def test_information_trial_across_upgrade_requires_identical_prior_results(self):
         with patch("milfoil.experiments._code_id", return_value=digest("previous release")):
             desk = self.completed(proposal("information"))
