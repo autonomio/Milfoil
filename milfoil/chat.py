@@ -13,7 +13,8 @@ from .manifest import digest
 from .resolvent import contribution
 from .sync import chat_database, publish_chat
 from .workbench import Conflict
-from .world import continuation, research_state
+from .follow_up import pending
+from .world import completed, continuation, research_state
 
 
 def _progress(database, thread):
@@ -69,6 +70,8 @@ def main(argv=None):
                 result = continuation(desk.book)
                 if args.contribution:
                     result = contribution(desk.book, result["research_state"])
+                else:
+                    result.update(pending(completed(desk.book)))
                 print(json.dumps(result, ensure_ascii=False))
                 return
             if args.retry:
@@ -84,6 +87,8 @@ def main(argv=None):
             # Report only this turn's work. Inherited claims belong to --state.
             current = research_state(thread, [turn], delta=True)
             records = {key: current[key] for key in ("claims", "evidence", "sources", "coverage")}
+            if turn.get("follow_up"):
+                records["follow_up"] = turn["follow_up"]
             print(json.dumps(turn["answer"] | records, ensure_ascii=False))
             try:
                 publish_chat(desk)

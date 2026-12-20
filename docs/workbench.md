@@ -14,6 +14,8 @@ Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask
 
 ## What actually ran
 
+Report what happened in the same conversation, for example “We tried the early shift on one comparable delivery. It arrived late.” Milfoil looks for the earlier test, even after other questions. For a matching binary trial it updates and replays the saved study. For a qualitative observation it revisits the explanations and suggests what to look for next. **Evidence** links the report to the earlier turn and shows how Milfoil interpreted it. If the match is unclear, expect a clarification.
+
 Ask what would help or what could explain an outcome in ordinary language. Milfoil considers competing explanations before choosing lenses. With comparable success counts for two to six mutually exclusive actions, it can [compare causal worlds](experiments.md) and check what would overturn the choice. A test may distinguish explanations without improving the decision. **Evidence** shows the assumptions and results. Without suitable data, look there for hypotheses and a way to tell them apart. No counts are required to ask the question. Your explicit setup stays fixed.
 
 The link beneath a finding opens its evidence. Each research run needs at least one [compiled experiment](experiments.md). The same rules apply to the hosted, local and attached desks. The agent can propose the inputs, but only the engine can fill the result. Milfoil repeats the requests before accepting a new batch and compares the full receipts. A match establishes repeatability under this runtime. Inspect the assumptions, units, solver bindings and limitations before relying on the interpretation.
