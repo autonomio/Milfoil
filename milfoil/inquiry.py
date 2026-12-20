@@ -1348,6 +1348,12 @@ class Inquiry:
         self.activity = Activity(self.events, self.book, selection, action,
                                  **execution.setup(self.book["turns"][-1]))
 
+    def _reply_activity(self):
+        # A waiting turn survives reopening the desk. Its live reporter does not.
+        if self.activity is None:
+            self._start_attempt("resume")
+        return self.activity
+
     def update(self, payload):
         from .workbench import Conflict
 
@@ -1357,9 +1363,7 @@ class Inquiry:
             except ValidationError:
                 if (isinstance(payload, dict) and payload.get("action") == "respond"
                         and payload.get("revision") == self.revision and self.book["phase"] == "waiting"):
-                    if not self.activity:
-                        self._start_attempt("resume")
-                    self.activity.report("reply_rejected", error="ValidationError")
+                    self._reply_activity().report("reply_rejected", error="ValidationError")
                 raise
             if event.revision != self.revision:
                 raise Conflict("The inquiry changed. Read the latest turn and retry.")
@@ -1392,14 +1396,12 @@ class Inquiry:
             elif book["phase"] in ("thinking", "checking", "waiting"):
                 if action != "respond" or self.responder:
                     raise ValueError("Wait for the current turn to finish")
-                if not self.activity:
-                    self._start_attempt("resume")
                 try:
                     if not event.reply:
                         raise ValueError("Include the agent reply")
                     return self._respond(event.reply)
                 except ValueError as error:
-                    self.activity.report("reply_rejected", error=type(error).__name__)
+                    self._reply_activity().report("reply_rejected", error=type(error).__name__)
                     raise
             elif action == "delete":
                 self._delete(event.thread)
@@ -1491,9 +1493,8 @@ class Inquiry:
             return self.state()
 
     def _respond(self, reply):
-        activity = self.activity
-        if activity:
-            activity.check()
+        activity = self._reply_activity()
+        activity.check()
         turns = self.book["turns"]
         turn = turns[-1].copy()
         if reply.no_run and (not reply.answer or turn["checks"] or not reply.no_run.reason.strip()):
@@ -1523,11 +1524,9 @@ class Inquiry:
             if (reply.answer or reply.checks or turn["checks"]
                     or len(sources) + len(reply.fetch) > MAX_SOURCES):
                 raise ValueError("Request up to four public URLs in total before checks or an answer")
-            if activity:
-                activity.report("fetching", count=len(reply.fetch))
+            activity.report("fetching", count=len(reply.fetch))
             fetched = fetch(reply.fetch)
-            if activity:
-                activity.report("fetched", failed=sum(bool(s["error"]) for s in fetched))
+            activity.report("fetched", failed=sum(bool(s["error"]) for s in fetched))
             turn["sources"] = sources + fetched
             phase = "thinking"
         elif reply.checks:
@@ -1599,8 +1598,7 @@ class Inquiry:
                 raise
             turn["replayed"] = complete
         elif reply.answer:
-            if activity:
-                activity.report("validating")
+            activity.report("validating")
             if turn.pop("partial", False):
                 _coverage(_design(turn), [c["request"] for c in turn["checks"]], [])
             if not turn["checks"]:
@@ -1624,8 +1622,7 @@ class Inquiry:
         else:
             raise ValueError("Supply checks or an answer")
         with self.lock:
-            if activity:
-                activity.check()
+            activity.check()
             self._commit(self.book | dict(turns=[*turns[:-1], turn], phase=phase), self.layout)
             if reply.justify:
                 for item in reply.justify:
@@ -1637,7 +1634,7 @@ class Inquiry:
                 activity.plan(None)
                 activity.report("checks_saved", receipt_ids=[c["receipt_id"] for c in turn["checks"][len(saved):]],
                                 omitted=[limit.item for limit in reply.limits])
-            elif activity and phase == "ready":
+            elif phase == "ready":
                 activity.report("ready", **execution.conclusion(turn))
                 self.activity = None
             return self.state()

@@ -1,10 +1,12 @@
 """Causal questions through ordinary automatic and attached inquiries."""
 
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from milfoil.inquiry import Inquiry, codex_turn, context_for
+from milfoil.inquiry import Inquiry, Reply, codex_turn, context_for
 from milfoil.portable import pack, replay, unpack
 from milfoil.workbench import inquiry_view
 
@@ -87,6 +89,19 @@ class CausalInquiryTests(unittest.TestCase):
             else:
                 self.assertNotIn("design", result)
                 self.assertNotIn("best_expected", result["worlds"]["decision"])
+
+    def test_intervention_resumes_a_reopened_turn_without_a_live_reporter(self):
+        database = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
+        desk = Inquiry(database)
+        send(desk, "turn", text=QUESTION)
+        desk.db.close()
+        resumed = Inquiry(database)
+        self.addCleanup(resumed.db.close)
+        self.assertIsNone(resumed.activity)
+        resumed._respond(Reply.model_validate(proposal()))
+        self.assertTrue(resumed.book["turns"][0]["replayed"])
+        self.assertEqual([e["status"] for e in resumed.events.read()][-7:],
+                         ["resume", "prepared", "checking", "executed", "replaying", "replayed", "checks_saved"])
 
     def test_cannot_bypass_other_selected_lenses(self):
         desk = self.desk()
