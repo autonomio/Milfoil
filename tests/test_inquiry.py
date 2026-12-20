@@ -86,6 +86,8 @@ if step.get("orphan"):
 for _ in range(step.get("events", 0)):
     event("item/started", item=dict(type="reasoning"))
     time.sleep(step.get("pause", 0))
+for delta in step.get("writing", []):
+    event("item/agentMessage/delta", itemId="answer", delta=delta)
 time.sleep(step.get("silent", 0))
 if "exit" in step:
     print(step.get("stderr", "Codex failed"), file=sys.stderr)
@@ -409,6 +411,78 @@ class InquiryTests(unittest.TestCase):
         self.assertNotEqual(attempts[0]["attempt"], attempts[1]["attempt"])
         failure, = [e for e in desk.events.read() if e["status"] == "provider_error"]
         self.assertEqual((failure["reason"], failure["exit_code"]), ("authentication", 1))
+
+    def test_unfinished_writing_recovers_from_saved_checks_without_repeating_work(self):
+        writing = dict(writing=["Private fragment"] * 400, orphan=True, silent=1, exit=1)
+        home = fake_codex(self, dict(reply=checks()), writing, dict(reply=automatic(discussion=False)))
+        desk = Inquiry(responder=codex_turn, monitored=True)
+        self.addCleanup(desk.db.close)
+        with patch("milfoil.codex_session.monotonic", side_effect=range(1000)):
+            send(desk, "turn", text="Which inflow?", design=DESIGN)
+            book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        assert_session_stopped(self, home)
+        check, = book["turns"][0]["checks"]
+        first, stalled, recovery = [json.loads(c["prompt"].splitlines()[-1]) for c in codex_calls(home)]
+        self.assertFalse(first["checks"])
+        self.assertEqual(stalled["checks"], recovery["checks"])
+        self.assertEqual(recovery["checks"][0]["receipt_id"], check["receipt_id"])
+        self.assertIn("concise", recovery["correction"])
+        self.assertIsNone(recovery["rejected_reply"])
+        events = desk.events.read()
+        warning, = [e for e in events if e["status"] == "provider_warning"]
+        self.assertEqual(warning["reason"], "unfinished_answer")
+        self.assertEqual(warning["writing_seconds"], 180)
+        self.assertEqual(sum(e["status"] == "executed" for e in events), 1)
+        self.assertEqual(sum(e["status"] == "replayed" for e in events), 1)
+        self.assertNotIn("Private fragment", json.dumps([events, recovery, book]))
+
+    def test_writing_recovery_is_bounded_even_when_the_connection_stays_active(self):
+        writing = dict(writing=[" "] * 200, reply=automatic(discussion=False))
+        home = fake_codex(self, dict(reply=checks()), writing, writing, writing)
+        desk = Inquiry(responder=codex_turn)
+        self.addCleanup(desk.db.close)
+        with patch("milfoil.codex_session.monotonic", side_effect=range(1000)):
+            send(desk, "turn", text="Which inflow?", design=DESIGN)
+            book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "interrupted")
+        self.assertIn("without finishing", book["error"])
+        self.assertEqual(len(codex_calls(home)), 4)
+        self.assertTrue(book["turns"][0]["replayed"])
+        self.assertIsNone(book["turns"][0]["answer"])
+
+    def test_only_active_answer_writing_counts_toward_recovery(self):
+        from milfoil.codex_session import CodexSession
+        from milfoil.turn_stream import TurnStream
+
+        stream = TurnStream("model", "high", None, interpreting=True)
+        session = CodexSession(stream, "", {})
+        session.thread, session.turn = "thread", "turn"
+
+        def emit(method, **params):
+            session.event(dict(method=method, params=dict(threadId="thread", turnId="turn", **params)))
+
+        def write(n, text="word"):
+            for _ in range(n):
+                emit("item/agentMessage/delta", itemId="answer", delta=text)
+
+        with patch("milfoil.codex_session.monotonic", side_effect=[*range(90), *range(1500, 1700)]):
+            write(90)
+            write(90)  # A long quiet interval between active stretches costs nothing.
+            emit("item/reasoning/textDelta")
+            write(2)
+            with self.assertRaisesRegex(ValueError, "without finishing"):
+                write(1)
+        with patch("milfoil.codex_session.monotonic", side_effect=range(1000)):
+            emit("item/started", item=dict(type="agentMessage", phase="commentary"))
+            write(220)
+            emit("item/started", item=dict(type="agentMessage", phase="final_answer"))
+            write(1, '{"answer":{"fi')
+            write(1, 'les": [ {')
+            write(220)
+            stream.interpreting = False
+            emit("item/started", item=dict(type="agentMessage", phase="final_answer"))
+            write(220)
 
     def test_local_codex_reports_progress_and_cancel_stops_its_whole_session(self):
         home = fake_codex(self, dict(events=2, silent=30, orphan=True), dict(reply=automatic()))

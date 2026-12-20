@@ -352,7 +352,8 @@ class Providers:
             with TemporaryDirectory(dir=self._root(provider)) as tmp:
                 if activity:
                     activity.check()
-                stream = TurnStream(model, effort or MODELS[provider][model]["effort"], activity)
+                stream = TurnStream(model, effort or MODELS[provider][model]["effort"], activity,
+                                    interpreting=bool(context.get("checks")))
                 return self._answer(provider, options, context, Path(tmp), stream)
         finally:
             with self._lock:

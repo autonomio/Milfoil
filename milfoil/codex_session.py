@@ -1,8 +1,15 @@
 """One private Codex app-server thread per structured provider call."""
 
 import json
+import re
+from time import monotonic
 
 from .manifest import canonical
+
+
+_WRITING_SECONDS = 180
+_PAUSE_SECONDS = 10  # Allow jitter between five-second worker observations.
+_FILES = re.compile(r'"files"\s*:\s*\[\s*\{')
 
 
 class CodexSession:
@@ -18,6 +25,7 @@ class CodexSession:
         self.pending = False
         self.idle = False
         self.state = "starting"
+        self._start_message()
         self.outbox = bytearray()
         self.send("initialize", dict(clientInfo=dict(name="milfoil", version="1")), 1)
 
@@ -36,6 +44,37 @@ class CodexSession:
             self.send("thread/read", dict(threadId=self.thread, includeTurns=False), self.probe)
             self.pending = True
         return self.state
+
+    def _start_message(self, phase=None):
+        self.watch_answer = self.stream.interpreting and phase != "commentary"
+        self.last_delta = None
+        self.writing_seconds = self.characters = 0
+        self.tail = ""
+
+    def _writing(self, delta):
+        """Only charge time between closely spaced fragments of one interpretation."""
+        if not self.watch_answer:
+            return
+        # A requested file can legitimately take much longer than an explanation.
+        # Match across fragments without accumulating the unfinished answer.
+        window = self.tail + delta
+        if _FILES.search(window):
+            self.watch_answer = False
+            self.tail = ""
+            return
+        self.tail = window[-64:]
+        self.characters += len(delta)
+        now = monotonic()
+        if self.last_delta is not None and now - self.last_delta <= _PAUSE_SECONDS:
+            self.writing_seconds += now - self.last_delta
+        self.last_delta = now
+        if self.writing_seconds >= _WRITING_SECONDS:
+            self.stream.report("provider_warning", reason="unfinished_answer",
+                               writing_seconds=int(self.writing_seconds), characters=self.characters)
+            # The inquiry's bounded correction loop starts a fresh worker with
+            # the saved receipts. Never accept or forward partial provider text.
+            raise ValueError("Codex kept writing without finishing. Retry with a concise answer from the "
+                             "saved checks. Keep the required findings and use one relevant plot if available.")
 
     def _status(self, status, *, probe=False):
         kind = status["type"]
@@ -137,15 +176,21 @@ class CodexSession:
         elif self.turn and params.get("turnId") == self.turn:
             self.idle = False
             if method == "error":
+                self._start_message()
                 self.stream.error(params["error"], retry=params["willRetry"])
             elif method in ("item/started", "item/completed"):
                 item = params["item"]
                 kind = item["type"]
+                self.last_delta = None
+                if kind == "agentMessage" and method == "item/started":
+                    self._start_message(item.get("phase"))
                 if kind == "agentMessage" and method == "item/completed" and item.get("phase") != "commentary":
                     self.answer = item["text"]
                 self.stream.report({"webSearch": "searching", "reasoning": "reasoning",
                                     "agentMessage": "writing"}.get(kind, "working"))
             elif method == "item/agentMessage/delta":
+                self._writing(params["delta"])
                 self.stream.report("writing")
             elif method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
+                self.last_delta = None
                 self.stream.report("reasoning")
