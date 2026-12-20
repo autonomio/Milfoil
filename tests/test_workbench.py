@@ -8,6 +8,7 @@ import re
 from threading import Thread
 import tomllib
 import unittest
+from unittest.mock import patch
 
 from milfoil import agent, fork, run_experiment
 from milfoil.manifest import template
@@ -126,6 +127,14 @@ class HttpTests(unittest.TestCase):
         answer = self.request(body=dict(revision=edited["revision"], fixed={"damping": .14}, request=""))
         self.assertNotEqual(answer["receipt"]["run_id"], initial["receipt"]["run_id"])
         self.assertEqual(self.request(API + "/export")["receipt"], answer["receipt"])
+
+    def test_a_missing_solver_or_module_answers_with_an_error(self):
+        revision = self.request()["revision"]
+        for error in (FileNotFoundError("solver binary not found"), ImportError("No module named solver")):
+            with self.subTest(error=type(error).__name__), patch("milfoil.workbench.dispatch", side_effect=error):
+                self.assertEqual(self.request(body=dict(revision=revision, lens="heat"), status=400),
+                                 {"error": str(error)})
+        self.assertEqual(self.request()["revision"], revision)
 
     def test_every_reply_names_the_build_an_open_desk_compares_with(self):
         def build(path, **headers):

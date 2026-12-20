@@ -813,7 +813,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error": str(error)}, 409)
         except sqlite3.Error:
             return self.send({"error": "Could not save this inquiry. Check local storage."}, 500)
-        except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError, RuntimeError) as error:
+        # A missing solver binary or module is an execution error like any other, never a dropped connection.
+        except (ValueError, KeyError, TypeError, ArithmeticError, RecursionError, RuntimeError, OSError, ImportError) as error:
             message = "Check your settings and connection, then try again." if settings else str(error)[:800]
             return self.send({"error": message}, 400)
         self.send(state, revision=state["revision"])
