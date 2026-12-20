@@ -113,15 +113,22 @@ def request(previous, turn, report, *, saved=None):
     return dict(version="milfoil/v1", operation="experiment", action="run", document=child)
 
 
+def study(turn):
+    """The updated study a measured follow-up stands on. A failed one is an incomplete update."""
+    if not turn["checks"] or turn["checks"][0]["request"]["operation"] != "experiment":
+        raise ValueError("Missing updated causal study")
+    if not turn["checks"][0]["response"]["ok"]:
+        raise ValueError("The updated causal study did not complete")
+    return turn["checks"][0]
+
+
 def validate_saved(previous, turn, report):
     match(previous, turn, report, remove=(turn["answer"] or {}).get("supersedes", []))
     if report.check is None:
         if not (turn.get("no_run") and turn["answer"] and turn["answer"].get("contrast")):
             raise ValueError("A qualitative follow-up needs a revised contrast")
         return
-    if not turn["checks"] or turn["checks"][0]["request"]["operation"] != "experiment":
-        raise ValueError("Missing updated causal study")
-    check = turn["checks"][0]
+    check = study(turn)
     saved = check["response"]["result"]["plan"]
     if canonical(check["request"]) != canonical(request(previous, turn, report, saved=saved)):
         raise ValueError("The study does not match the reported observation")

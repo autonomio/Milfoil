@@ -1707,6 +1707,8 @@ class Inquiry:
                     reply.answer.elements.insert(0, Plot.model_validate(source))
             if turn.get("follow_up") and turn["follow_up"]["check"] is not None:
                 report = FollowUp.model_validate(turn["follow_up"])
+                # Only a completed study has a finding of its own, as world._entries requires.
+                follow_up.study(turn)
                 prior = record_ids(follow_up.source(turns, report))[0]
                 finding = next((f for f in reply.answer.findings if f.check == 0), None)
                 if finding is None:
