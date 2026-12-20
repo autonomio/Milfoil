@@ -251,7 +251,7 @@ def _check_thread(thread):
             if turn.id != digest({k: v for k, v in raw.items() if k != "id"}):
                 raise ValueError(f"Turn {n} integrity check failed")
             validate_answer(turn.answer, raw["checks"], sources=raw.get("sources", []))
-            if turn.answer.supersedes or "findings" in raw["answer"]:
+            if turn.answer.supersedes or "findings" in raw["answer"] or turn.answer.contrast:
                 check_update(raw, thread["turns"][:n - 1])
             if turn.checks and "justifications" in raw:
                 match_work(turn.answer.derivations, raw["justifications"])

@@ -2,6 +2,7 @@
 
 from typing import Literal
 
+from .causal_memory import CausalHistory
 from .experiments import fork, run_experiment, _code_id
 from .manifest import Record, canonical
 from .resolvent import record_ids
@@ -16,15 +17,18 @@ class FollowUp(Record):
     outcome: Literal["success", "failure", "explanation", "alternative", "inconclusive"]
 
 
-def _pending(turns):
+def _pending(turns, models):
     used = set()
     active = None
     for n in range(len(turns), 0, -1):
         turn = turns[n - 1]
         if report := turn.get("follow_up"):
             used.add((report["turn"], report["check"]))
-        if (contrast := turn["answer"].get("contrast")) and (n, None) not in used:
-            yield dict(turn=n, check=None, test=None, contrast=contrast)
+        if n in models and "report" not in models[n]:
+            contrast = turn["answer"]["contrast"]
+            # Explicit null means no feasible test. Earlier answers omit the field.
+            if "predictions" not in contrast or contrast["predictions"] is not None:
+                yield dict(turn=n, check=None, test=None, contrast=contrast)
         for i, check in enumerate(turn["checks"]):
             if check["request"]["operation"] != "experiment" or not check["response"]["ok"]:
                 continue
@@ -49,22 +53,31 @@ def _pending(turns):
                        objective=design.get("objective", "information"), best_expected=decision["best_expected"])
 
 
-def pending(turns):
-    """Bound the extra context. Expose the test, never a prior transcript."""
+def pending(turns, *, remove=()):
+    """Keep proposals and observations together without sending the transcript."""
+    models = CausalHistory(turns, remove=remove).active()
+    view = {}
+    remaining = 24 * 1024
+    for model in reversed(models.values()):
+        remaining -= size(model) + 2
+        if remaining < 0:
+            view["causal_models_omitted"] = True
+            break
+        view.setdefault("causal_models", []).append(model)
     items = []
     remaining = 16 * 1024
-    for item in _pending(turns):
+    for item in _pending(turns, models):
         remaining -= size(item) + 2
         if remaining < 0:
-            return dict(open_tests=items, open_tests_omitted=True)
+            return dict(view, open_tests=items, open_tests_omitted=True)
         items.append(item)
-    return dict(open_tests=items) if items else {}
+    return dict(view, open_tests=items) if items else view
 
 
-def match(previous, turn, report):
+def match(previous, turn, report, *, remove=()):
     if not report.quote.strip() or report.quote not in turn["input"]:
         raise ValueError("Quote the actual observation verbatim from the current input")
-    item = next((p for p in pending(previous).get("open_tests", [])
+    item = next((p for p in pending(previous, remove=remove).get("open_tests", [])
                  if (p["turn"], p["check"], p["test"]) == (report.turn, report.check, report.test)), None)
     if item is None:
         raise ValueError("Use an open test on this branch or clarify which intervention was tried")
@@ -101,7 +114,7 @@ def request(previous, turn, report, *, saved=None):
 
 
 def validate_saved(previous, turn, report):
-    match(previous, turn, report)
+    match(previous, turn, report, remove=(turn["answer"] or {}).get("supersedes", []))
     if report.check is None:
         if not (turn.get("no_run") and turn["answer"] and turn["answer"].get("contrast")):
             raise ValueError("A qualitative follow-up needs a revised contrast")

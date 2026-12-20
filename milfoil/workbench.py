@@ -676,6 +676,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = continuation(book)
                 if self.path.endswith("/contribution"):
                     result = contribution(book, result["research_state"])
+                else:
+                    result.update(pending(completed(book)))
                 return self.send(result, revision=revision)
             except ValueError as error:
                 return self.send({"error": str(error)}, 400)

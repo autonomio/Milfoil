@@ -6,6 +6,7 @@ import sqlite3
 import zlib
 
 from ._claim_reader import ClaimReader, index_terms
+from .causal_memory import CausalHistory
 from .manifest import canonical
 from .resolvent import record_ids
 from .world import _entries, _history, claim_data, claim_detail, claim_reader, completed
@@ -40,6 +41,15 @@ def _setup(db):
            DELETE FROM claim_views WHERE thread=OLD.id; END""",
     ):
         db.execute(sql)
+    # Older projections indexed only calculations. Invalidate once, including
+    # threads whose last completed turn predates the new reader.
+    if not _has_models(db):
+        db.execute("ALTER TABLE claim_views ADD COLUMN models INTEGER")
+        db.execute("UPDATE claim_views SET valid=0,revision=NULL")
+
+
+def _has_models(db):
+    return any(row[1] == "models" for row in db.execute("PRAGMA table_info(claim_views)"))
 
 
 def _head(db, thread):
@@ -80,9 +90,7 @@ def update_index(db, book):
         for table in ("claim_docs", "claim_terms", "claim_edges"):
             db.execute(f"DELETE FROM {table} WHERE scope=?", (scope,))
 
-    for key, entry in entries.items():
-        statement, edges, detail = claim_data(*entry)
-        current = key in active
+    def store(key, current, statement, edges, detail):
         payload = zlib.compress(canonical(detail).encode(), 1)
         doc = db.execute("INSERT INTO claim_docs VALUES (NULL,?,?,?,?,?)",
                          (scope, key, current, statement, payload)).lastrowid
@@ -90,6 +98,13 @@ def update_index(db, book):
                        ((scope, term, doc) for term in index_terms(statement)))
         db.executemany("INSERT INTO claim_edges VALUES (?,?,?,?,?)",
                        ((scope, key, prior, kind, via) for kind, prior, via in edges))
+    for key, entry in entries.items():
+        store(key, key in active, *claim_data(*entry))
+    if not append or turns[-1]["answer"].get("contrast"):
+        for row in CausalHistory(turns).rows():
+            if not append or row[-1]["source"]["locator"].startswith(revision + "#"):
+                store(*row)
+                amount += 1
     db.execute("UPDATE claim_views SET revision=?,amount=?,valid=1 WHERE scope=?", (revision, amount, scope))
 
 
@@ -143,7 +158,8 @@ class _View:
     def load(self, key):
         row = self.db.execute("SELECT detail FROM claim_docs WHERE scope=? AND id=?",
                               (self.scope, key)).fetchone()
-        return claim_detail(*json.loads(zlib.decompress(row[0])))
+        detail = json.loads(zlib.decompress(row[0]))
+        return detail if isinstance(detail, dict) else claim_detail(*detail)
 
 
 def read(db, thread, operation, query, *, book=None, **options):
@@ -151,7 +167,7 @@ def read(db, thread, operation, query, *, book=None, **options):
     with db:
         db.execute("BEGIN")
         indexed = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claim_views'").fetchone()
-        head = _head(db, thread) if indexed else None
+        head = _head(db, thread) if indexed and _has_models(db) else None
         if not head:
             # Release the read snapshot before competing for the writer lock.
             db.rollback()

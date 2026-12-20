@@ -750,6 +750,11 @@ function evidence(parent, turn, index) {
     add(block,"p","",contrast.alternative);
     add(block,"h3","","How to tell them apart");
     add(block,"p","",contrast.test);
+    if (contrast.predictions) {
+      add(block,"h3","","Predictions before the test");
+      for (const [i,side] of ["explanation","alternative"].entries())
+        add(block,"p","","Hypothesis "+(i+1)+" · "+contrast.predictions[side]);
+    }
   }
   for (const {item,reason} of limits||[]) {
     add(block,"p","",(catalog.lenses[item]?.name||solverNames[item]||item)+" omitted · "+reason);

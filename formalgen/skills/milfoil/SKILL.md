@@ -13,6 +13,8 @@ For questions about causes, choices and what might work, Milfoil considers compe
 
 When the researcher reports what happened, pass their message unchanged to the same chat. Milfoil looks for the earlier test automatically. Relay what the observation changes, what remains uncertain and what to do next. A `follow_up` cites the researcher's own words. Never turn a plan, hypothetical or repeated report into a new observation.
 
+Milfoil keeps competing hypotheses and their predictions in the thread’s Resolvent world model. Use relevant experience across topic changes, explaining when a different situation could change the result. A reported experience, an interpretation and a calculation carry different evidence. Treat mixed outcomes as unresolved. Keep private conversation records out of simulation contributions.
+
 Automatic workers can retrieve earlier findings from the same thread when the starting view omits them. For explicit inspection use `milfoil chat --find "keywords"`, `--expand CLAIM_ID` or `--inspect CLAIM_ID`. Try several relevant words. Follow `--offset` with the returned `next_offset` at the same revision. Use `--include-retired` only for history. A correction turn groups changes and does not prove a one-to-one replacement.
 
 When working directly on a workbench, use its thread instead. Standalone commands record private metadata. Read it with `milfoil agent --events`. The separate codex-world preference workflow remains opt-in.
@@ -22,6 +24,8 @@ For public facts or datasets, search when requested or when outside evidence wou
 ## Live workbench
 
 On an attached desk check `open_tests` before selecting lenses. Match only a clear new outcome in the current input. If ambiguous, clarify without updating. Copy the matched `turn`, `check`, `test` into `reply.follow_up` with a verbatim `quote` and `outcome`. For one comparable binary trial of that action send `success` or `failure` with empty checks and null answer. Read the updated check and include a finding for it, leaving follow_up null from then on. For a qualitative test use `explanation`, `alternative` or `inconclusive` for the hypothesis favored, with a `no_run` discussion and updated `answer.contrast` in the same reply.
+
+Consult `causal_models` for earlier predictions and reports. Compare the observation with the predictions made before the test. Use inconclusive when both or neither fit. Keep unchanged hypotheses verbatim. Give distinct observable expectations for the next test in `contrast.predictions.explanation` and `contrast.predictions.alternative`, or null predictions if no test is feasible. Put relevant earlier `report.id` values in `contrast.based_on_reports` when transferring a lesson to a different question. For an explicit correction put the original `report.id` in `answer.supersedes`. A replacement can include a corrected follow_up for the original test. Cite only computed claims as calculation premises.
 
 When answering an attached turn, consider rival explanations of the same observations before selecting lenses for questions about causes or interventions. Without a suitable quantitative model, give `answer.contrast` with `explanation`, `alternative` and `test`. Describe a safe observation and what different outcomes would favor, or why no feasible test exists. Use `no_run` when no calculation applies. Never manufacture counts.
 
