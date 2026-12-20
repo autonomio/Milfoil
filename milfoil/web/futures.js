@@ -241,12 +241,13 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
       return isFinite(n) && m > 0 ?
         {index:+when.value, value:(n - display.y.offset) / display.y.scale, tolerance:m / Math.abs(display.y.scale)} : null;
     };
-    // The figure answers as the reader types. The canvas keeps the reading once they move on.
+    // The figure answers as the reader types. A half-typed number leaves the last reading, so only
+    // Clear removes one. The canvas keeps the reading once they move on.
     for (const input of [value, width]) {
-      input.oninput = () => { reading = read(); stage.paint(); };
+      input.oninput = () => { reading = read() ?? reading; stage.paint(); };
       input.onkeydown = e => { if (e.key === "Enter" && reading) stage.commit(); };
     }
-    when.onchange = () => { reading = read(); stage.paint(); stage.later(0); };
+    when.onchange = () => { reading = read() ?? reading; stage.paint(); stage.later(0); };
   }
 
   // The reading stays and the futures line still counts what fits.

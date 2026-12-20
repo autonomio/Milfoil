@@ -221,6 +221,8 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
   function reset(focus = true) {
     values = {...start};
     for (const g of givens) if (token(g)) mark(token(g), g);
+    // A rerun still in flight answers for givens the reader has left. Its answer is followed by the saved ones.
+    if (busy) queued = true;
     latest = null;
     stage.paint();
     if (focus) sentence.querySelector(".given")?.focus();

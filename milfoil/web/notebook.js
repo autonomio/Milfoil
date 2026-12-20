@@ -210,7 +210,8 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
       const {body} = entry("experiments", "No experiment");
       if (body.childElementCount===1) add(body, "p", "nb-text", turn.no_run.reason);
     }
-    if (turn.checks.length && turn.checks.every(c => c.response.ok)) {
+    // Verified only by a replay. A turn saved before replays were recorded stays Calculated.
+    if (turn.checks.length && turn.replayed != null && turn.checks.every(c => c.response.ok)) {
       verified(turn);
       stamp("verified", steps.findLast(s => s.status==="checks_saved")?.elapsed);
     }
