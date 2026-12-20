@@ -5,6 +5,8 @@ import json
 
 from ._claim_reader import ClaimReader
 from .artifacts import files_for
+from .causal_memory import CausalHistory
+from .manifest import canonical
 from .resolvent import record_for, record_ids, validate
 
 WORLD_BYTES = 512 * 1024
@@ -79,7 +81,7 @@ def claim_data(turn, check, finding):
              for prior in (finding or {}).get("premise_claim_ids", [])]
     # Corrections apply to the turn, without assuming one-to-one replacements.
     links.extend(("correction_turn", prior, turn["id"])
-                 for prior in turn["answer"].get("supersedes", []))
+                 for prior in turn["answer"].get("supersedes", []) if not prior.startswith("C-"))
     return statement, links, (check, replayed, finding)
 
 
@@ -92,15 +94,21 @@ def claim_reader(book):
     """Pin reads to completed checks on this branch. Never expose the transcript."""
     turns = completed(book)
     entries, active = _history(turns)
+    history = CausalHistory(turns)
     claims, links = {}, []
 
     def detail(key):
+        if key in history.records:
+            return json.loads(canonical(history.records[key]))  # Same inspection page offsets as SQLite.
         turn, check, finding = entries[key]
         return claim_detail(check, turn.get("replayed"), finding)
 
     for key, entry in entries.items():
         statement, edges, _ = claim_data(*entry)
         claims[key] = dict(statement=statement, state="active" if key in active else "retired")
+        links.extend((key, *edge) for edge in edges)
+    for key, current, statement, edges, _ in history.rows():
+        claims[key] = dict(statement=statement, state="active" if current else "retired")
         links.extend((key, *edge) for edge in edges)
     revision = turns[-1]["id"] if turns else book["id"]
     return ClaimReader(revision, claims, links, detail)
@@ -109,6 +117,15 @@ def claim_reader(book):
 def check_update(turn, previous):
     """Validate before committing an answer, including any explicit correction."""
     removed = turn["answer"].get("supersedes", [])
+    reports = [key for key in removed if key.startswith("C-")]
+    if reports:
+        if len(set(reports)) != len(reports) or not CausalHistory(previous).reports.issuperset(reports):
+            raise ValueError("Only correct distinct active reports in this thread")
+        removed = [key for key in removed if key not in reports]
+    prior = (turn["answer"].get("contrast") or {}).get("based_on_reports", [])
+    if prior and (len(set(prior)) != len(prior)
+                  or not CausalHistory(previous, remove=reports).reports.issuperset(prior)):
+        raise ValueError("Base a comparison only on distinct active earlier reports in this thread")
     records = [record_for(check, turn.get("replayed"), finding=finding)
                for check, finding in _entries(turn)]
     support = {}

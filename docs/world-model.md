@@ -19,6 +19,18 @@ The linked, completed turns are the durable ledger. The active state is derived 
 
 The worker and `milfoil chat --state` include up to 16 KiB of `open_tests` derived from this branch, newest first. These describe qualitative contrasts and pending binary trials from active observed causal studies. The worker counts them against its memory budget. A model matches the current observation and interprets its meaning. Milfoil verifies the quoted text and test identity, keeps the original study intact and links a new computed finding to its premise. A later correction to that premise also retires the dependent finding. Qualitative updates remain hypotheses. After an engine upgrade, a quantitative update requires reproducing the earlier results under the new engine first.
 
+### Competing explanations in Resolvent
+
+For a qualitative question, Milfoil records two hypotheses and the observable result each predicts for the same test. A later report preserves the researcher's words and records Milfoil's interpretation separately. The original prediction stays fixed. Earlier inquiries without forecasts retain their stated comparisons.
+
+The worker, attached desk and `milfoil chat --state` receive up to 24 KiB of `causal_models` from the same branch. Each comparison links to its original turn through `root`. Repeated hypotheses with identical wording within that chain retain their standing even if their order changes. A different scope or mechanism gets a fresh assessment. Opposing reports leave the explanation mixed. An inconclusive result adds no preference. A correction removes the mistaken report and dependent interpretations from active use. The original turn remains inspectable.
+
+When a different decision relies on that experience, `contrast.based_on_reports` links the new hypotheses to the earlier assessments. The new comparison starts unresolved. A correction propagates along those links.
+
+These are private, provisional [Resolvent records](https://github.com/autonomio/resolvent/blob/d7b5c1fa4a5678737fc4f4b1d130396cf84244eb/docs/Ontology.md#questions-and-answers-schema-13) derived from completed turns. Milfoil uses Resolvent's [answer validation](https://github.com/autonomio/resolvent/blob/d7b5c1fa4a5678737fc4f4b1d130396cf84244eb/scripts/answers.py) unchanged under the bundled MIT license. It checks categorical answers against the declared question and evidence. The language model judges whether the report fits a prediction. No probability or independent confirmation follows from that judgment.
+
+Use the same `--find`, `--expand` and `--inspect` reader for these records. A report has a conversation source. The assessment depends jointly on that report and the competing forecasts. The simulation contribution excludes these conversation records. No knowledge is submitted to a Resolvent repository.
+
 ## Finding earlier claims
 
 SQLite retains the completed thread independently of the size of any one
