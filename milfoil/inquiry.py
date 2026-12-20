@@ -18,7 +18,7 @@ from . import agent, execution
 from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog, forecast_catalog, method_catalog
 from .activity import Activity, Cancelled, EventLog
 from .artifacts import Artifact, validate_files
-from .manifest import Manifest, Number, Record, canonical, digest, template, unique
+from .manifest import VERSION, Manifest, Number, Record, canonical, digest, template, unique
 from .findings import evidence_rows, excerpt, ranges
 from .public_data import MAX_SOURCES, fetch
 from .rerun import adjustable, held as rerun_held, request as rerun_request
@@ -78,6 +78,43 @@ class Formulation(Design):
             if requested[key] and requested[key] != chosen[key]:
                 raise ValueError(f"Keep the researcher's {key} unchanged")
         return chosen
+
+
+class ActionCounts(Record):
+    name: str
+    successes: int
+    total: int
+
+
+class Intervention(Record):
+    """The provider identifies the choice and extracts counts. The engine builds the experiment."""
+
+    outcome: str
+    basis: Literal["observed", "illustrative"]
+    actions: list[ActionCounts]
+    objective: Literal["decision", "information", "comparison"]
+
+    def request(self, question):
+        actions = {a.name: dict(successes=a.successes, total=a.total) for a in self.actions}
+        if len(actions) != len(self.actions):
+            raise ValueError("Give each action a distinct name")
+        worlds = dict(outcome=self.outcome, basis=self.basis, actions=actions)
+        document = dict(version=VERSION, model="causation", question=question, fixed={}, controls={},
+                        worlds=worlds, displays=list(actions))
+        if self.objective != "comparison":
+            document["design"] = dict(objective=self.objective, prior="uniform", cost_unit="trial",
+                                      probes={a: dict(law="bernoulli", cost=1) for a in actions})
+        return dict(version="milfoil/v1", operation="experiment", action="run", document=document)
+
+
+class Preparation(Formulation):
+    intervention: Intervention | None = None
+
+
+class _Preparation(Preparation):
+    intervention: Intervention | None = Field(description=(
+        "For a causal choice with supplied binary counts, compare explanations automatically. "
+        "Use null when the counts are missing, the model does not fit or custom assumptions are needed."))
 
 
 class Limit(Record):
@@ -169,6 +206,13 @@ class _Finding(Finding):
     premise_claim_ids: list[str]
 
 
+class Contrast(Record):
+    """Qualitative hypotheses and an observation that could distinguish them."""
+    explanation: str
+    alternative: str
+    test: str
+
+
 class Answer(Record):
     title: str
     insight: str
@@ -182,6 +226,7 @@ class Answer(Record):
     findings: list[Finding] = []
     supersedes: list[str] = []
     journal: JournalEntry | None = None
+    contrast: Contrast | None = None
     files: list[Artifact] = []
     derivations: list[execution.Derivation] | None = None
 
@@ -194,7 +239,7 @@ class Calculation(Record):
 class Reply(Record):
     partial: bool = False
     justify: list[execution.Justification] = []
-    prepare: Formulation | None = None
+    prepare: Preparation | None = None
     limits: list[Limit] = []
     no_run: NoRun | None = None
     checks: list[Calculation]
@@ -222,6 +267,9 @@ class _Canvas(Answer):
     visual: _Visual | Plot
     drawings: list[Drawing]
     journal: JournalEntry
+    contrast: Contrast | None = Field(description=(
+        "For a qualitative causal question, give competing explanations and how to tell them apart. "
+        "Use null for other questions and for a computed comparison of causal worlds."))
     findings: list[_Finding]
     supersedes: list[str]
     files: list[Artifact]
@@ -247,7 +295,7 @@ class _Completion(_Read):
     recall: Recall | None
     partial: bool
     justify: list[execution.Justification]
-    prepare: Formulation | None
+    prepare: _Preparation | None
     limits: list[Limit]
     no_run: NoRun | None
     answer: _Canvas | None
@@ -317,13 +365,42 @@ are unknown, especially if coverage.omitted is true.
 For a correction, put only the active claim IDs it invalidates in answer.supersedes.
 Use [] for additional scenarios, comparisons and all other answers. Preserve both
 sides of a real disagreement. Never infer authorization from a saved world.
+Before choosing lenses, consider whether the question concerns cause, what works,
+what to change, or how to distinguish explanations. Do this even without a request for
+causal analysis. Compare plausible mechanisms consistent with the same observations,
+including selection or background conditions. Challenge the leading choice. What
+could reverse it? Would another observation actually improve the decision?
+For qualitative causal questions put two competing hypotheses in answer.contrast.explanation
+and alternative. In test give a safe, reversible comparison or observation and what
+different outcomes would favor. Respect consent and constraints. If no such test is
+feasible, explain why. Use contrast=null elsewhere. Never infer rates from personal
+details or make up counts. With insufficient data, offer a useful conditional answer
+and use no_run if no calculation fits. Do not demand measurements to give guidance.
 For research, review the evidence and the brief first. When no lenses are set or you need
 to fill an empty selection, send only prepare={"lenses":[IDs],"solvers":[IDs],"rubric":
 "conditions and decision criterion","basis":"what maps to what, rivals, assumptions and
-how to distinguish them"}. This loads executable specifications once for this turn.
+how to distinguish them","intervention":null}. This loads specifications once per turn.
 Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
 brief. Choose compatible solvers now. Simulation is inherent in an experiment, use []
-for solvers if no independent check applies. Never claim preparation is execution.
+for solvers if no independent check applies. Claim execution only from saved checks.
+For causal questions with one binary outcome and counts covering comparable occasions
+split among 2–6 mutually exclusive feasible actions, send prepare.intervention even if
+causation is already selected. Give outcome, basis (observed or explicitly supplied illustrative),
+actions (each with name, successes, total) and objective. Use short distinct action IDs
+starting with a letter, then letters, digits or underscores. Cite the counts' source in
+prepare.basis. With lenses unset you may send lenses=[] here. Milfoil adds causation,
+runs and replays the check on prepare. Read checks before proceeding. Never repeat it.
+Use objective decision to choose for one future success, information to tell worlds
+apart. Both use a hypothetical equal weight per world and one equally costly binary
+trial per action. State these assumptions. Use comparison for a prior-free comparison
+if this benchmark or testing is inappropriate. Use intervention=null for all other
+cases, including incompatible explicit lenses. For custom weights, rates, observations
+or costs, use the full causation manifest instead.
+Read worlds.decision for agreement across worlds, regret, sensitivity and the value
+of learning more. A test can distinguish explanations yet leave the choice unchanged.
+Lead with the practical conclusion or uncertainty. Surface a reversal condition or next
+test only if it matters to the answer. Keep technical detail in the evidence and journal.
+Label hypothetical results and avoid claiming that observed differences identify effects.
 lenses names every lens with its grade on measurements it had not seen. A great lens gave a
 tighter range than every simpler guess. A level one was no better than the best of them, and
 one that is behind was worse. Among lenses that fit, prefer the better grade. standing in
@@ -533,6 +610,8 @@ def parse_reply(raw, context):
         return _Read.model_validate(raw)
     raw.pop("fetch", None)
     if answer := raw.get("answer"):
+        if answer.get("contrast") is None:
+            answer.pop("contrast", None)
         lead = [answer.pop("visual")] if "visual" in answer else []
         answer["elements"] = [*lead, *answer.pop("drawings", []), *answer["elements"]]
     reply = Reply.model_validate(raw)
@@ -566,6 +645,26 @@ def _design(turn):
     return turn["design"]
 
 
+def _prepare(turn, reply):
+    if (turn["checks"] or "formulation" in turn or reply.checks or reply.answer
+            or reply.justify or isinstance(reply, _Read)):
+        raise ValueError("Send prepare alone once, before running checks")
+    setup = Formulation.model_validate(reply.prepare.model_dump(exclude={"intervention"}))
+    intervention = reply.prepare.intervention
+    if intervention and not turn["design"]["lenses"] and "causation" not in setup.lenses:
+        setup.lenses.append("causation")
+    setup.resolve(turn["design"])
+    turn["formulation"] = setup.model_dump()
+    if not intervention:
+        return reply
+    if "causation" not in setup.lenses:
+        raise ValueError("The selected lenses exclude causation. Leave intervention null.")
+    question = " ".join(filter(None, (turn["selected"], turn["input"])))
+    request = intervention.request(question)
+    check = Calculation(purpose=setup.basis, request_json=canonical(request))
+    return Reply(checks=[check], answer=None, partial=bool(setup.solvers or len(setup.lenses) > 1))
+
+
 def lens_spec(name):
     spec = model(name).SPEC
     studies = BEHAVIOR_STUDIES.get(name, ())
@@ -577,7 +676,7 @@ def lens_spec(name):
             "exclusive names to {successes, total}}. Use action names as displays. Milfoil generates hypotheses "
             "by preserving the overall rate or transferring the action's rate to other occasions. An action's "
             "otherwise list specifies alternative probabilities there. Rank feasible Bernoulli probes with an "
-            "explicit prior (uniform allowed). Label invented counts. For choosing an action, display the feasible "
+            "explicit prior (uniform allowed). Never invent counts. For choosing an action, display the feasible "
             "actions and read result.worlds.decision for robust choices and regret. Set design.objective to "
             "decision to select a test by expected improvement per cost in one future success probability. "
             "Read decision.sensitivity for one-rate counterexamples. Separate losing in one world from losing "
@@ -618,7 +717,8 @@ def context_for(book, recalled=()):
         memory["kept"].pop(0)
         state["coverage"]["omitted"] = True
     return dict(**memory,
-                manifest_schema=Manifest.model_json_schema() if design["lenses"] and not checks else None,
+                manifest_schema=Manifest.model_json_schema() if design["lenses"] and
+                    (not checks or current.get("partial")) else None,
                 justifications=current.get("justifications", []),
                 sources=current.get("sources", []), inspected=current.get("inspected"),
                 input=current["input"], selected=current["selected"], design=design,
@@ -857,6 +957,11 @@ def validate_answer(answer, checks, *, new=False, sources=()):
         raise ValueError(_REASONS)
     if answer.journal and not (answer.journal.principle.strip() and answer.journal.remark.strip()):
         raise ValueError("A journal entry needs a principle and a technical remark")
+    if answer.contrast:
+        contrast = answer.contrast
+        if (not all(value.strip() for value in contrast.model_dump().values())
+                or contrast.explanation.strip().casefold() == contrast.alternative.strip().casefold()):
+            raise ValueError("Give two distinct explanations and a way to distinguish them")
     if sum(len(e.marks) for e in answer.elements if isinstance(e, Drawing)) > 192:
         raise ValueError("Use at most 192 drawing marks per turn")
     for element in answer.elements:
@@ -1397,8 +1502,10 @@ class Inquiry:
             raise ValueError("Only intermediate checks can be partial. Give limits on the final batch.")
         if reply.limits and not reply.checks:
             raise ValueError("Supply limits with checks only")
+        if reply.prepare:
+            reply = _prepare(turn, reply)
         if reply.justify:
-            if reply.prepare or reply.checks or reply.answer or isinstance(reply, _Read):
+            if reply.checks or reply.answer or isinstance(reply, _Read):
                 raise ValueError("Submit justifications alone before calculating")
             planned = list(turn.get("justifications", []))
             for item in reply.justify:
@@ -1410,11 +1517,6 @@ class Inquiry:
             turn["justifications"] = planned
             phase = "thinking" if self.responder else "waiting"
         elif reply.prepare:
-            if (turn["checks"] or "formulation" in turn or reply.checks or reply.answer
-                    or isinstance(reply, _Read)):
-                raise ValueError("Send prepare alone once, before running checks")
-            reply.prepare.resolve(turn["design"])
-            turn["formulation"] = reply.prepare.model_dump()
             phase = "thinking" if self.responder else "waiting"
         elif isinstance(reply, _Read):
             sources = turn.get("sources", [])
@@ -1462,6 +1564,8 @@ class Inquiry:
             else:
                 turn.pop("partial", None)
             turn["limits"] = [limit.model_dump() for limit in reply.limits]
+            if "formulation" in turn and "formulation" not in turns[-1]:
+                activity.report("prepared", **execution.setup(turn))
             phase = "checking" if self.responder else "waiting"
             if self.responder:
                 # Only layout changes are accepted during an automatic turn. Keep

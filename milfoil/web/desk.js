@@ -1,3 +1,4 @@
+import {causalEvidence} from "./causation.js";
 import {story} from "./story.js";
 import {reading as readAnswer, hint, clearHints} from "./reading.js";
 import {mountSharing} from "./sharing.js";
@@ -724,7 +725,15 @@ function evidence(parent, turn, index) {
   const record=state.execution[index];
   const block=add(parent,"section","evidence");
   label(block,runLabel(turn));
-  if (formulation) add(block,"p","",formulation.basis);
+  if (formulation && formulation.basis!==checks[0]?.purpose) add(block,"p","",formulation.basis);
+  const contrast=turn.answer.contrast;
+  if (contrast) {
+    add(block,"h3","","Competing explanations · Hypotheses");
+    add(block,"p","",contrast.explanation);
+    add(block,"p","",contrast.alternative);
+    add(block,"h3","","How to tell them apart");
+    add(block,"p","",contrast.test);
+  }
   for (const {item,reason} of limits||[]) {
     add(block,"p","",(catalog.lenses[item]?.name||solverNames[item]||item)+" omitted · "+reason);
   }
@@ -767,8 +776,10 @@ function evidence(parent, turn, index) {
       }
       if (values.comparison?.common_hits!=null)
         add(row,"p","",values.comparison.common_hits+" settings met all targets under every hypothesis");
+      causalEvidence(values,(type,text)=>add(row,type,"",text),
+        (title,value)=>add(details(row,title),"pre","",JSON.stringify(value,null,2)));
       const study=values.design;
-      if (study) {
+      if (study && study.decision_basis!=="value_per_cost" && !(values.worlds && study.conflict)) {
         const test=study.next_test, rank=study.ranking.find(r=>r.test===test);
         if (rank) {
           const probe=study.tests[test];
@@ -1058,7 +1069,7 @@ function thread(parent) {
       add(step,"p","",answer.insight);
       files(step,answer,i);
       const spec=turn.formulation||turn.design;
-      if(spec.rubric||spec.lenses.length||spec.solvers.length||turn.checks.length) {
+      if(spec.rubric||spec.lenses.length||spec.solvers.length||turn.checks.length||answer.contrast) {
         const d=details(step,[plural(spec.lenses.length,"lens"),plural(spec.solvers.length,"solver"),
           runLabel(turn)].join(" · "));
         approach(d,spec);
