@@ -317,7 +317,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       add(slide,"p","r-lede",runLabel(turn));
       const list=add(slide,"ol","r-findings");
       const shown=new Set();
-      for (const finding of answer.findings) {
+      for (const finding of answer.findings||[]) {
         const item=add(list,"li");
         add(item,"p","",finding.statement);
         const plot=order[i].plots.find(p=>answer.elements[p].check===finding.check);
@@ -326,7 +326,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
         calculation(item,plot);
       }
       for (const plot of order[i].plots.filter(p=>!shown.has(p))) calculation(add(list,"li"),plot);
-      parts.record(details(slide,"The full record"));
+      parts.record(details(slide,answer.contrast?"Competing explanations and how to test them":"The full record"));
     } else if (kind==="setup") {
       add(slide,"h2","r-part","Research setup");
       parts.setup(slide);

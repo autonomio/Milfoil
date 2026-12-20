@@ -1,3 +1,4 @@
+import {causalEvidence} from "./causation.js";
 import {svg, caption, axis, name, number, draw, setting, varied} from "./plot.js";
 
 const $ = id => document.getElementById(id);
@@ -229,39 +230,7 @@ function evidence(plan,result,view) {
     add(parent,"p",result.targets.scope);
     for(const [key,v] of Object.entries(result.targets.cases)) detail(key+" · "+v.status,v);
   }
-  const choice=result.worlds?.decision;
-  if(choice) {
-    add(parent,"h3","Choosing an action · "+result.worlds.basis);
-    add(parent,"p",result.worlds.outcome);
-    const labels=actions=>actions.map(id=>id.replaceAll("_"," ")).join(", ");
-    add(parent,"p",choice.robust.length ?
-      "Best or tied in every remaining world · "+labels(choice.robust) :
-      "Smallest worst-case regret · "+labels(choice.minimax_regret));
-    if(choice.best_expected) {
-      add(parent,"p","Highest expected chance of success · "+labels(choice.best_expected));
-      add(parent,"p",choice.next_test ?
-        "Most decision value per cost · "+labels([result.design.tests[choice.next_test].readout]) :
-        "No remaining single test improves the expected choice.");
-    }
-    if(choice.sensitivity) {
-      add(parent,"h3","What could change the choice?");
-      const rate=t=>"success rate for "+labels([t.assumption])+" on other occasions "+
-        (t.direction==="below"?"falls below ":"rises above ")+number(100*t.boundary)+"%";
-      for(const [action,check] of Object.entries(choice.sensitivity)) {
-        const first=check.robustness[0], average=check.expected?.[0];
-        if(first) add(parent,"p",labels([action])+" loses to "+labels([first.rival])+
-          (first.assumption ? " in one scenario if the "+rate(first)+"." : " in an existing world."));
-        if(average) add(parent,"p",labels([average.rival])+" beats "+labels([action])+
-          " on average if the mean "+rate(average)+", holding world weights fixed.");
-      }
-      const top=choice.assumption_values?.[0];
-      if(top?.value>0) add(parent,"p","Most valuable rates to learn · "+
-        labels(choice.assumption_values.filter(v=>v.value===top.value).map(v=>v.assumption))+
-        " · "+number(100*top.value)+" percentage points each");
-      else if(top) add(parent,"p","Learning any one rate exactly has zero decision value within these worlds.");
-    }
-    detail("Regret and value of information",choice);
-  }
+  causalEvidence(result,(type,text)=>add(parent,type,text),detail);
   if(result.design) detail("Measurement design · "+(result.design.next_test||"No test selected"),result.design);
   add(parent,"h3","Independent checks");
   add(parent,"p",result.evidence ?

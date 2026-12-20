@@ -56,6 +56,7 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "figures.css": "text/css", "figures.js": "text/javascript",
           "boot.js": "text/javascript", "renew.js": "text/javascript", "renew.css": "text/css",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
+          "causation.js": "text/javascript",
           "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain",
           "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
 # A page left open compares this with every reply and, when it changes, reloads itself for the new version.
@@ -460,7 +461,7 @@ def _sections(turn, review, has_files):
             yield dict(kind=item["kind"], title=item["title"], element=i)
     if has_files:
         yield dict(kind="files", title="Files")
-    if turn["checks"]:
+    if turn["checks"] or answer.get("contrast"):
         yield dict(kind="evidence", title="Evidence")
     if any(answer["proposal"].values()):
         yield dict(kind="setup", title="Research setup")

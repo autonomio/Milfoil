@@ -156,6 +156,12 @@ def _analyses(plan, values, outcomes):
         measurement_ranking="ran" if "design" in values else "no_measurement_design",
         solver_checks="incomplete" if incomplete else "ran" if outcomes else "no_claims",
     )
+    if "worlds" in values:
+        scans["causal_worlds"] = "ran"
+        if choice := values["worlds"].get("decision"):
+            scans["causal_decision"] = "ran"
+            if choice.get("sensitivity"):
+                scans["assumption_sensitivity"] = "ran"
     if "design" in values:
         study = values["design"]
         if study.get("conflict"):
