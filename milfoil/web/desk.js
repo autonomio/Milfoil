@@ -726,6 +726,23 @@ function evidence(parent, turn, index) {
   const block=add(parent,"section","evidence");
   label(block,runLabel(turn));
   if (formulation && formulation.basis!==checks[0]?.purpose) add(block,"p","",formulation.basis);
+  if (turn.follow_up) {
+    const report=turn.follow_up, prior=state.thread.turns[report.turn-1];
+    add(block,"h3","","Reported outcome · Test from turn "+report.turn);
+    add(block,"p","",report.quote);
+    if (report.check===null) {
+      const hypotheses=prior.answer.contrast;
+      add(block,"p","",hypotheses.test);
+      add(block,"p","",report.outcome==="inconclusive" ? "Neither explanation clearly favored." :
+        "Favors the earlier hypothesis · "+hypotheses[report.outcome]);
+    } else {
+      const before=prior.checks[report.check].response.result.result.worlds;
+      const after=checks[0].response.result.result.worlds;
+      add(block,"p","",before.next_intervention+" · "+before.outcome+" · "+report.outcome);
+      add(block,"p","","Highest expected success · "+before.decision.best_expected.join(", ")+" → "+
+        (after.decision?.best_expected?.join(", ") || "unresolved"));
+    }
+  }
   const contrast=turn.answer.contrast;
   if (contrast) {
     add(block,"h3","","Competing explanations · Hypotheses");

@@ -15,6 +15,10 @@ The desktop chat uses the [local workbench settings](workbench.md#local-storage-
 
 The linked, completed turns are the durable ledger. The active state is derived from that prefix, newest first, with a 512 KiB UTF-8 budget. A claim and its evidence and source travel together. Repeated receipts count once. When whole records or files do not fit, `coverage.omitted` is true. Earlier file versions never substitute for a newer omitted version. A correction can name any active claim ID from this thread in `answer.supersedes`, including an ID supplied by the user for a claim outside the current view. This removes them from future active state and retains the original receipts. A comparison keeps both scenarios. `--retry` resumes an interrupted calculation without admitting it prematurely. Forks start with only the selected prefix.
 
+## Learning from reported outcomes
+
+The worker and `milfoil chat --state` include up to 16 KiB of `open_tests` derived from this branch, newest first. These describe qualitative contrasts and pending binary trials from active observed causal studies. The worker counts them against its memory budget. A model matches the current observation and interprets its meaning. Milfoil verifies the quoted text and test identity, keeps the original study intact and links a new computed finding to its premise. A later correction to that premise also retires the dependent finding. Qualitative updates remain hypotheses. After an engine upgrade, a quantitative update requires reproducing the earlier results under the new engine first.
+
 ## Finding earlier claims
 
 SQLite retains the completed thread independently of the size of any one

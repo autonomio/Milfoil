@@ -28,6 +28,8 @@ from .experiment_cli import dispatch
 from .experiments import RECEIPT
 from .execution import turn_record
 from .findings import give_or_take
+from .follow_up import pending
+from .world import completed
 from .inquiry import Action, Inquiry, Layout, Recall, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
@@ -613,8 +615,9 @@ def inquiry_view(state, *, events=None):
                         drawings[str(i)]["rerun"] = _rerun(turn, i, fixed, case, index, prefer)
                 except ValueError as error:
                     drawings[str(i)]["rerun"] = dict(fixed=fixed, error=str(error)[:800])
-    return state | dict(drawings=drawings, artifacts=artifacts, sections=sections, previews=previews,
-                        givens=givens, execution=[turn_record(t) for t in turns])
+    return state | pending(completed(book)) | dict(
+        drawings=drawings, artifacts=artifacts, sections=sections, previews=previews,
+        givens=givens, execution=[turn_record(t) for t in turns])
 
 
 class Handler(BaseHTTPRequestHandler):

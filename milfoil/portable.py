@@ -6,7 +6,8 @@ from pydantic import Field, ValidationError
 
 from formalgen.inference import distribution
 
-from . import __version__, agent
+from . import __version__, agent, follow_up
+from .follow_up import FollowUp
 from .execution import Justification, match_work, resolve, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
@@ -38,6 +39,7 @@ class _Check(Record):
 
 
 class _Turn(Record):
+    follow_up: FollowUp | None = None
     input: str = Field(max_length=16000)
     selected: str
     design: Design
@@ -231,6 +233,8 @@ def _check_thread(thread):
             raise ValueError("Only unfinished turns can have partial checks")
         for i, check in enumerate(raw["checks"]):
             _check_receipt(check, design, raw["checks"][:i])
+        if turn.follow_up:
+            follow_up.validate_saved(thread["turns"][:n - 1], raw, turn.follow_up)
         if ("limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks)
                 or any(c.template or c.request["operation"] in ("investigate", "phenomenon", "behavior") for c in turn.checks)):
             _coverage(design, [c.request for c in turn.checks], turn.limits, partial=turn.partial)
