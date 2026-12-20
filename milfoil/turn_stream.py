@@ -55,9 +55,10 @@ def _diagnosis(error):
 
 
 class TurnStream:
-    def __init__(self, model, effort, activity, *, messages=_MESSAGES):
+    def __init__(self, model, effort, activity, *, messages=_MESSAGES, interpreting=False):
         self.model, self.effort = model, effort
         self.activity = activity
+        self.interpreting = interpreting
         self.messages = messages
         self.result = None
         self.failure = None

@@ -36,6 +36,8 @@ On an automatic local or hosted desk, read `GET /api/v1/settings` for the resear
 
 On hosted and automatic local desks, the notebook shows the latest activity and connection status separately. Every five seconds Milfoil checks the worker process and asks Codex for its ephemeral thread status or Claude for its current settings. A quiet model can keep working indefinitely. A missed probe leaves the connection unconfirmed. Milfoil interrupts a turn if the worker exits without a result, the connection breaks, the provider reports failure or two consecutive Codex status reads confirm that the active turn has disappeared.
 
+If Codex spends three minutes actively writing one interpretation of saved checks without finishing, Milfoil asks a fresh worker for a concise answer using the same results. This uses the normal allowance of two corrections. Reasoning and gaps longer than ten seconds between text fragments do not count. The guard stops when the answer begins generating files.
+
 **Cancel turn** stops the provider and leaves the question available for **Retry turn**. A public read or local calculation already in progress may finish before cancellation completes. Milfoil discards late answers.
 
 Poll `GET /api/v1/inquiry/progress` for the inquiry revision and the active attempt’s status, elapsed seconds, idle seconds and cancellation flag. `steps` lists the attempt’s statuses so far with their elapsed seconds and any check index, count and flags. While a batch runs, `batch` lists the purposes of its experiments. This list stays in memory and never enters the event log. Progress updates leave the revision unchanged. To cancel, post `{"action":"cancel","revision":"…"}` to `/api/v1/inquiry`. Wait for `interrupted` before retrying.
