@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from milfoil import agent, fork, run_experiment
 from milfoil.manifest import template
-from milfoil.workbench import API, ASSETS, BUILD, Conflict, FAMILIES, WEB, Workbench, experiments, serve
+from milfoil.workbench import API, ASSETS, BUILD, Conflict, FAMILIES, WEB, Scene, View, Workbench, _figure, experiments, serve
 
 
 class SheetTests(unittest.TestCase):
@@ -60,6 +60,16 @@ class SheetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "measurement basis"):
             bench.update(dict(revision=updated["revision"], controls={"time_s": [3, 10, 20]}))
         self.assertIs(bench.state, updated)
+
+    def test_a_flat_case_still_tells_how_far_the_cases_end_apart(self):
+        tank = dict(version="milfoil/experiment/v1", model="balance", question="How full does the tank get?",
+                    displays=["volume"], fixed=dict(initial=10, outflow=0.2, capacity=100, turnover=0),
+                    controls=dict(duration=dict(start=0, step=10, count=13)),
+                    hypotheses=dict(still=dict(inflow=0.2), filling=dict(inflow=0.5)))
+        receipt = run_experiment(tank)
+        for case in ("still", "filling"):
+            note = _figure(receipt, View(case=case, display="volume"), Scene(), present=True)["note"]
+            self.assertIn("the two cases range from 10.0 L (Still) to 46.0 L (Filling)", note, case)
 
     def test_bad_changes_do_not_replace_the_current_run(self):
         bench = Workbench()

@@ -226,14 +226,15 @@ def _figure(receipt, view, scene, prefer=None, present=False):
                 summary = (f"As {_label(key)} rises from {say(levels[0], key, levels)} to "
                            f"{say(levels[-1], key, levels)}, the {_label(y)} peak "
                            f"moves from {say(a, 'x')} to {say(b, 'x')}.")
-        if present and len(cases) > 1:
-            final = rows[-1]
-            spread = sorted(cases, key=lambda k: final["predictions"][k][y])
-            lo, hi = (say(final["predictions"][k][y], "y") for k in (spread[0], spread[-1]))
-            count = presentation.count(len(cases))
-            when = f" At {say(at(final), 'x')}"
-            summary += (f"{when}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
-                        f"{when}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
+    # Where the cases end apart, even when the case on show is flat.
+    if present and x and len(cases) > 1:
+        final = rows[-1]
+        spread = sorted(cases, key=lambda k: final["predictions"][k][y])
+        lo, hi = (say(final["predictions"][k][y], "y") for k in (spread[0], spread[-1]))
+        count = presentation.count(len(cases))
+        when = f" At {say(at(final), 'x')}"
+        summary += (f"{when}, {'both' if len(cases) == 2 else 'all ' + count} cases read {lo}." if lo == hi else
+                    f"{when}, the {count} cases range from {lo} ({names[spread[0]]}) to {hi} ({names[spread[-1]]}).")
     prefix = f"{'For' if present else 'At'} {names[view.case]}, " if len(cases) > 1 else ""
     connected = (x and plan["profile"]["coverage"] == "exact"
                  and result["evaluations"] == result["covered_points"] and len(rows) > 1)
