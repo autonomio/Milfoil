@@ -1,4 +1,4 @@
-import {causalEvidence} from "./causation.js";
+import {causalEvidence,repeated} from "./causation.js";
 import {story} from "./story.js";
 import {reading as readAnswer, hint, clearHints} from "./reading.js";
 import {mountSharing} from "./sharing.js";
@@ -738,7 +738,8 @@ function evidence(parent, turn, index) {
     } else {
       const before=prior.checks[report.check].response.result.result.worlds;
       const after=checks[0].response.result.result.worlds;
-      add(block,"p","",before.next_intervention+" · "+before.outcome+" · "+report.outcome);
+      const {trials}=report, result=trials ? trials.successes+" of "+trials.total+" succeeded" : report.outcome;
+      add(block,"p","",report.test.split(":")[1].replaceAll("_"," ")+" · "+before.outcome+" · "+result);
       add(block,"p","","Highest expected success · "+before.decision.best_expected.join(", ")+" → "+
         (after.decision?.best_expected?.join(", ") || "unresolved"));
     }
@@ -798,7 +799,7 @@ function evidence(parent, turn, index) {
       }
       if (values.comparison?.common_hits!=null)
         add(row,"p","",values.comparison.common_hits+" settings met all targets under every hypothesis");
-      causalEvidence(values,(type,text)=>add(row,type,"",text),
+      causalEvidence(result.plan,values,(type,text)=>add(row,type,"",text),
         (title,value)=>add(details(row,title),"pre","",JSON.stringify(value,null,2)));
       const study=values.design;
       if (study && study.decision_basis!=="value_per_cost" && !(values.worlds && study.conflict)) {
@@ -809,6 +810,8 @@ function evidence(parent, turn, index) {
             probe.thresholds?"Thresholds "+probe.thresholds.join(", "):"Threshold "+probe.threshold;
           add(row,"p","","Next measurement · "+test+" · "+rule+" · "+rank.expected_bits.toPrecision(4)+
             " expected bits for "+rank.cost+" "+study.cost_unit);
+          const again=repeated(study,id=>id);
+          if (again) add(row,"p","",again);
           const tied=study.ranking.filter(r=>r.test!==test && r.bits_per_cost===rank.bits_per_cost);
           if (tied.length) add(row,"p","","Equal information per cost · "+
             tied.slice(0,5).map(r=>r.test).join(", ")+(tied.length>5?" …":""));

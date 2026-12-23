@@ -131,6 +131,20 @@ When targets are hard conditions for a proposed measurement, set `design.require
 
 Supply independent `design.holdout` measurements as a list of `{test, value}` objects. Reserved settings stay outside the next decision and their measurements score the frozen posterior against the prior. Alternatively, `design.policy` can replay [matched trials](investigation.md) to select a first measurement using realized validation bits saved per cost. This requires complete independent comparisons with separate validation. The design matrix is limited to 100,000 point–probe–hypothesis combinations. Profile a broad search first, then design the measurement on a smaller declared set.
 
+### Repeat a measurement
+
+Run any test Milfoil proposed, or one you already ran, as often as you like. Each result counts as further evidence. Give one `--observe` per trial:
+
+```sh
+milfoil fork updated.json --observe 0:outflow_W 24 --observe 0:outflow_W 26 > repeated.json
+```
+
+In a manifest or an agent request, an entry can carry a `count` of trials with the same result, for example `{"test":"0:listen","value":1,"count":7}`. Agent forks accept one `observation` or an ordered list. In `design.history`, the forecast and expected bits describe a single trial. The probability and surprise cover the whole count.
+
+A tried test stays in the ranking, so `design.next_test` can recommend a repeat. `design.untried_test` then names the best test without a result, or null if none would help. A later result can change that advice. `design.proposed` in the forked manifest keeps an earlier proposal open until you report it. A `null` reading leaves the beliefs unchanged and takes its test out of the ranking until a later reading succeeds.
+
+Only independent trials count separately. Reading the same sample twice with the same instrument error is one observation. Report the trials that failed as well as those that worked.
+
 ## Generate causal worlds
 
 Run `milfoil run examples/experiments/couple.yaml` or open **What helps both partners** in the workbench. A couple wants a relationship in which both feel understood and free to pursue their own goals. Which conversation would help them learn the most?
@@ -154,7 +168,7 @@ An action's optional `otherwise: [0.2, 0.8]` replaces those defaults with specif
 
 Omit `design` for a comparison alone. To rank feasible interventions, give each a Bernoulli probe and cost. Use `prior: uniform` for equal weight per world or supply probabilities keyed by the generated names. With equal weights and costs, listening gives about 0.046 expected bits, planning together 0.021 and goal support 0.001. At triple the cost for listening, planning comes first. The ranking measures how much a reading could distinguish the worlds. It cannot establish which activity benefits this couple most.
 
-Read `result.worlds.next_intervention` and `result.design.ranking`. Under the default information objective, if no remaining probe distinguishes the worlds the selection is null. Use the usual `fork --observe` workflow once per probe, with the selected test ID such as `0:listen`. For real decisions use real counts, check alternative mechanisms and justify the prior. One conversation is weak evidence.
+Read `result.worlds.next_intervention` and `result.design.ranking`. Under the default information objective, if no remaining probe distinguishes the worlds the selection is null. Use the usual `fork --observe` workflow with the selected test ID such as `0:listen`, once per trial. You can [repeat](#repeat-a-measurement) the same activity. For real decisions use real counts, check alternative mechanisms and justify the prior. One conversation is weak evidence.
 
 ### Would learning change the choice?
 
@@ -168,7 +182,7 @@ Read `result.worlds.decision` in the receipt or open Evidence in the workbench.
 - Without a prior these comparisons use every generated world. With a design they use worlds with positive posterior weight. `best_expected` maximizes weighted success. Its expected regret is `perfect_information_value`, the maximum gain from knowing the world. A contradictory observation leaves the decision null.
 - For each eligible test, `ranking` gives the best choices after a 1 or 0 (empty for an impossible reading). Its `value` is the current minimum expected regret minus the average minimum regret after seeing the outcome. Zero means this single reading cannot improve expected success. A different experiment or several readings together might still help.
 
-Set `objective: decision` inside `design` to freeze the test with the highest positive `value_per_cost` for `fork --observe`. If none qualifies, `design.next_test` and `worlds.next_intervention` are null. The original information ranking and `design.information_next_test` remain available. This objective uses causal worlds without policy or preference replay.
+Set `objective: decision` inside `design` to freeze the test with the highest positive `value_per_cost` for `fork --observe`. `design.untried_test` follows the same ranking. If none qualifies, `design.next_test` and `worlds.next_intervention` are null. One trial can be too weak to change the choice where several would. `design.batch_test` then names the activity whose [repeated trials](#repeat-a-measurement) could add the most, up to its value in `worlds.decision.assumption_values`. It accepts results like the selected test. If absent, repeating any one activity cannot improve the choice. The original information ranking and `design.information_next_test` remain available. This objective uses causal worlds without policy or preference replay.
 
 ### What could overturn the recommendation?
 

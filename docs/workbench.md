@@ -14,7 +14,7 @@ Run `milfoil workbench` and open [the local canvas](http://127.0.0.1:8766/). Ask
 
 ## What actually ran
 
-Report what happened in the same conversation, for example “We tried the early shift on one comparable delivery. It arrived late.” Milfoil looks for the earlier test, even after other questions. For a matching binary trial it updates and replays the saved study. For a qualitative observation it revisits the explanations and suggests what to look for next. **Evidence** links the report to the earlier turn and shows how Milfoil interpreted it. If the match is unclear, expect a clarification.
+Report what happened in the same conversation, for example “We tried the early shift on one comparable delivery. It arrived late.” Milfoil looks for the earlier test, even after other questions. For a matching binary trial it updates and replays the saved study. Try the same action as often as you like and report each new trial, or several at once, for example “Ten more early shifts, seven on time.” Milfoil adds them to the trials it already has and shows the running total in **Evidence**. Report each action in its own message. For a qualitative observation it revisits the explanations and suggests what to look for next. **Evidence** links the report to the earlier turn and shows how Milfoil interpreted it. If the match is unclear, expect a clarification.
 
 For qualitative questions, **Evidence** shows what each explanation predicts before you try anything. If you return to the subject after other questions, Milfoil can draw on the earlier results. Tell it directly if a report was mistaken. Contradictory experiences remain visible in the [world model](world-model.md#competing-explanations-in-resolvent).
 

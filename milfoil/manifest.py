@@ -14,6 +14,7 @@ from formalgen.phenomena.interventions import intervention
 
 
 VERSION = "milfoil/experiment/v1"
+MAX_COUNT = 1_000_000_000
 Number = int | float
 Tick = Number | str
 
@@ -92,6 +93,20 @@ class Measurement(Record):
     value: Number | None
 
 
+class Observation(Measurement):
+    """A result of one more independent trial, or a count of trials that gave the same result."""
+
+    count: int = Field(default=1, ge=1, le=MAX_COUNT)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Retain the canonical bytes of studies made before tests could repeat.
+        data = handler(self)
+        if self.count == 1:
+            data.pop("count", None)
+        return data
+
+
 class Action(Record):
     """Observed counts and possible success rates if assigned to the other occasions."""
 
@@ -166,7 +181,9 @@ class Study(Record):
     cost_unit: str
     objective: Literal["information", "decision"] = "information"
     require_targets: bool = False
-    observations: list[Measurement] = []
+    observations: list[Observation] = []
+    proposed: list[str] = Field(default=[], description="Written by fork. Tests an earlier study proposed that still "
+                                                        "await a first result")
     holdout: list[Measurement] = []
     policy: dict | None = None
     preference: dict | None = None
@@ -180,6 +197,8 @@ class Study(Record):
             data.pop("objective", None)
         if not self.require_targets:
             data.pop("require_targets", None)
+        if not self.proposed:
+            data.pop("proposed", None)
         return data
 
 

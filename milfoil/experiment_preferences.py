@@ -119,4 +119,9 @@ def apply_preference(report, data, current=None):
         scope = context if when == "default" else f"{context}@{when}"
         decision["explanation"] = explanation(context, dict(decision, model=model, match=options, evidence=scope))
     result["next_test"] = choice
+    if choice is None:
+        result.pop("untried_test", None)
+    elif choice in {event["test"] for event in report["history"]}:
+        # The scientific pick is untried whenever just one of the tied tests is.
+        result.setdefault("untried_test", scientific)
     return result

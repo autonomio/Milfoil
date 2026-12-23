@@ -1,6 +1,7 @@
 import json
 import math
 import unittest
+from unittest.mock import patch
 
 from formalgen.phenomena import heat, oscillation
 from milfoil.experiment_design import Design, MAX_DESIGN_CELLS
@@ -90,8 +91,8 @@ class ExperimentDesignTests(unittest.TestCase):
         self.assertEqual(after["history"][0]["outcome"], "at_or_above")
         self.assertEqual(after["history"][0]["forecast"], quick["forecast"])
         self.assertAlmostEqual(after["posterior"]["slow"], .84734671125)
-        self.assertEqual(after["next_test"], precise["test"])
-        self.assertLess(after["ranking"][0]["expected_bits"], precise["expected_bits"])
+        self.assertEqual((after["next_test"], after["untried_test"]), (quick["test"], precise["test"]))
+        self.assertLess(after["ranking"][1]["expected_bits"], precise["expected_bits"])
         missing = thermal(observations=[dict(test=row["test"], value=None) for row in before["ranking"]])
         self.assertIsNone(missing["next_test"])
         self.assertEqual(missing["posterior"], PRIOR)
@@ -104,7 +105,7 @@ class ExperimentDesignTests(unittest.TestCase):
         self.assertEqual(good["holdout"]["scored"], 2)
         self.assertAlmostEqual(good["holdout"]["saved_bits"], 1.366908645)
         self.assertAlmostEqual(good["holdout"]["history"][1]["forecast"]["at_or_above"], .81552821960)
-        self.assertEqual([r["test"] for r in good["ranking"]], ["0:outflow_W"])
+        self.assertEqual({r["test"] for r in good["ranking"]}, {"0:outflow_W", "0:temperature_K"})
         holdout[0]["value"] = 300
         bad = thermal((2, 3, 4), observations=observations, holdout=holdout)
         self.assertLess(bad["holdout"]["saved_bits"], 0)
@@ -117,6 +118,35 @@ class ExperimentDesignTests(unittest.TestCase):
         self.assertIsNone(missing["holdout"]["saved_bits"])
         with self.assertRaisesRegex(ValueError, "disjoint"):
             thermal((2, 2, 4), observations=observations, holdout=holdout)
+
+    def test_a_test_repeats_until_a_reading_fails(self):
+        name, other = "0:temperature_K", "0:outflow_W"
+        readings = [dict(test=name, value=v) for v in (319, 300, 319)]
+        repeated = thermal(observations=readings)
+        counted = thermal(observations=[readings[1], readings[0] | dict(count=2)])
+        for h in PRIOR:
+            self.assertAlmostEqual(counted["posterior"][h], repeated["posterior"][h])
+        self.assertEqual([e.get("count") for e in counted["history"]], [None, 2])
+        self.assertGreater(repeated["posterior"]["slow"], thermal(observations=readings[:1])["posterior"]["fast"])
+        failed = thermal(observations=[*readings, dict(test=name, value=None)])
+        self.assertEqual(failed["posterior"], repeated["posterior"])
+        self.assertEqual([r["test"] for r in failed["ranking"]], [other])
+        self.assertNotIn("untried_test", failed)
+        retried = thermal(observations=[dict(test=name, value=None), readings[0]])
+        self.assertEqual(retried["posterior"], thermal(observations=readings[:1])["posterior"])
+        self.assertIn(name, [r["test"] for r in retried["ranking"]])
+        with patch("milfoil.experiment_design.MAX_DESIGN_CELLS", 8):
+            with self.assertRaisesRegex(ValueError, "Count identical results"):
+                thermal(observations=readings * 2)
+
+    def test_an_equal_untried_test_comes_first(self):
+        probes = {"a": dict(sigma=1, cost=1), "b": dict(sigma=1, cost=1)}
+        design = Design(PRIOR, probes, dict.fromkeys(probes, "m"), observations=[dict(test="0:a", value=1.5)])
+        design.add(0, {}, dict(slow=dict(a=1, b=1), fast=dict(a=2, b=2)))
+        report = design.report()
+        self.assertEqual([r["test"] for r in report["ranking"]], ["0:b", "0:a"])
+        self.assertEqual(report["ranking"][0]["bits_per_cost"], report["ranking"][1]["bits_per_cost"])
+        self.assertNotIn("untried_test", report)
 
     def test_projected_repeats_are_not_unseen_inputs(self):
         held = [dict(test="1:temperature_K", value=316)]
@@ -181,7 +211,9 @@ class ExperimentDesignTests(unittest.TestCase):
             dict(probes={"outflow_W": dict(sigma=1, cost=1, threshold=True)}),
             dict(probes={"outflow_W": dict(sigma=1, cost=1, threshold=math.inf)}),
             dict(probes={"outflow_W": dict(law="bernoulli", cost=1, threshold=0)}),
-            dict(observations=[sample, sample]), dict(observations=[sample], holdout=[sample]),
+            dict(holdout=[sample, sample]), dict(observations=[sample], holdout=[sample]),
+            dict(observations=[sample | dict(count=0)]), dict(observations=[sample | dict(count=True)]),
+            dict(holdout=[sample | dict(count=2)]), dict(proposed=["1:temperature_K"]),
             dict(observations=[sample | dict(value=math.nan)]), dict(holdout=[sample | dict(value=False)]),
             dict(observations=[sample | dict(test="1:temperature_K")]), dict(observations=[{}]),
             dict(observations=[sample], policy=matched()), dict(policy=matched() | dict(window=1)),

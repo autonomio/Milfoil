@@ -5,6 +5,7 @@ from fractions import Fraction
 from formalgen.inference import information_rate
 
 from .causal_sensitivity import sensitivity
+from .experiment_design import recommend
 
 
 def _lowest(values):
@@ -70,7 +71,15 @@ def decision(outcomes, study, worlds):
         ranking.append(dict(test=test, value=value, value_per_cost=information_rate(value, probe["cost"]),
                             best_if_1=_lowest(yes) if any(success.values()) else [],
                             best_if_0=_lowest(no) if any(failure.values()) else []))
-    ranking.sort(key=lambda row: (-row["value_per_cost"], row["test"]))
-    next_test = ranking[0]["test"] if ranking and ranking[0]["value_per_cost"] > 0 else None
+    tried = {event["test"] for event in study["history"]}
+    ranking.sort(key=lambda row: (-row["value_per_cost"], row["test"] in tried, row["test"]))
+    advice = recommend(ranking, "value_per_cost", tried)
+    if advice["next_test"] is None:
+        # One trial can be too weak to change the choice when many would. Enough of them reveal the rate.
+        probes = {study["tests"][row["test"]]["readout"]: row["test"] for row in ranking}
+        batches = [probes[row["assumption"]] for row in report["assumption_values"]
+                   if row["value"] > 0 and row["assumption"] in probes]
+        if batches:
+            advice["batch_test"] = batches[0]
     return dict(report, best_expected=_lowest(expected), perfect_information_value=float(perfect),
-                ranking=ranking, next_test=next_test)
+                ranking=ranking, **advice)

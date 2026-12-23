@@ -159,8 +159,10 @@ class ExperimentPreferenceTests(unittest.TestCase):
         unequal["fixed"]["G"] = 1
         value = [dict(test="1:temperature_K", value=301)]
         validation = dict(cold=dict(yes=.1, no=.9), hot=dict(yes=.9, no=.1))
-        for manifest in (unequal, study(observations=value), study(holdout=value),
-                         study(policy=dict(episodes=[], validation=validation))):
+        # A trial leaves the tie intact, so the rule still decides whether to repeat it.
+        repeat = apply_preference(run_experiment(study(observations=value))["result"]["design"], data)
+        self.assertEqual((repeat["next_test"], repeat["untried_test"]), ("1:temperature_K", "0:temperature_K"))
+        for manifest in (unequal, study(holdout=value), study(policy=dict(episodes=[], validation=validation))):
             report = run_experiment(manifest)["result"]["design"]
             original = deepcopy(report)
             result = apply_preference(report, data)

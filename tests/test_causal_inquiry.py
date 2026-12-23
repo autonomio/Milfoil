@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from formalgen.inference import Investigation
 from milfoil.inquiry import Inquiry, Reply, codex_turn, context_for
 from milfoil.manifest import digest
 from milfoil.portable import pack, replay, unpack
@@ -34,9 +35,11 @@ def conclusion():
     return reply
 
 
-def report(quote, outcome="failure", turn=1, check=0, test="0:early"):
-    return dict(checks=[], answer=None, follow_up=dict(turn=turn, check=check, test=test,
-                                                      quote=quote, outcome=outcome))
+def report(quote, outcome="failure", turn=1, check=0, test="0:early", trials=None):
+    item = dict(turn=turn, check=check, test=test, quote=quote, outcome=outcome)
+    if trials:
+        item.update(outcome=None, trials=dict(zip(("successes", "total"), trials)))
+    return dict(checks=[], answer=None, follow_up=item)
 
 
 class CausalInquiryTests(unittest.TestCase):
@@ -112,13 +115,17 @@ class CausalInquiryTests(unittest.TestCase):
             self.assertEqual(book["phase"], "ready", book["error"])
         calls = codex_calls(home)
         self.assertIn("follow_up", calls[0]["schema"]["required"])
+        self.assertLessEqual({"outcome", "trials"}, set(calls[0]["schema"]["$defs"]["_FollowUp"]["required"]))
         prompts = [json.loads(c["prompt"].splitlines()[-1]) for c in calls]
         item, = prompts[2]["open_tests"]
         self.assertEqual(item["test"], "0:early")
         self.assertNotIn(QUESTION, json.dumps(item))
         self.assertEqual(prompts[3]["follow_up"]["previous"], item)
-        self.assertEqual(prompts[4]["open_tests"][0]["test"], "0:split")
-        self.assertEqual(len(prompts[4]["open_tests"]), 1)
+        again, split = prompts[4]["open_tests"]
+        self.assertEqual((again["test"], again["recommended"]), ("0:early", True))
+        self.assertEqual(again["tried"], dict(successes=0, total=1, reported=[quote]))
+        self.assertEqual((split["test"], split["recommended"]), ("0:split", False))
+        self.assertNotIn("tried", split)
         runs = [t["checks"][0]["response"]["result"] for t in book["turns"]]
         self.assertEqual([r["result"]["worlds"]["decision"]["best_expected"] for r in runs],
                          [["early"], ["split"], ["early"]])
@@ -148,13 +155,114 @@ class CausalInquiryTests(unittest.TestCase):
         self.assertEqual(len(turn["checks"]), 1)
         self.assertIsNone(turn["checks"][0]["response"]["result"]["result"]["design"]["next_test"])
         send(desk, "respond", reply=conclusion())
-        self.assertNotIn("open_tests", inquiry_view(desk.state()))
-        send(desk, "turn", text=text)
-        with self.assertRaisesRegex(ValueError, "open test"):
-            send(desk, "respond", reply=reply)
+        item, = inquiry_view(desk.state())["open_tests"]
+        self.assertEqual(item["tried"], dict(successes=1, total=1, reported=[text]))
+        # The study from the first turn is closed. The same words are not a second trial of the updated one.
+        for turn, error in ((1, "open test"), (2, "Already reported")):
+            send(desk, "turn", text=text)
+            with self.assertRaisesRegex(ValueError, error):
+                send(desk, "respond", reply=report(text, "success", turn))
+            send(desk, "respond", reply=automatic())
+        send(desk, "turn", text=f"Remember? {text}")
+        with self.assertRaisesRegex(ValueError, "Already reported"):
+            send(desk, "respond", reply=report(text, "success", 2))
         send(desk, "respond", reply=automatic())
         send(desk, "fork", layout=dict(focus=0))
         self.assertEqual(inquiry_view(desk.state())["open_tests"][0]["test"], "0:early")
+
+    def tell(self, desk, text, turn=None, **result):
+        send(desk, "turn", text=text)
+        send(desk, "respond", reply=report(text, turn=turn or len(desk.book["turns"]) - 1, **result))
+        send(desk, "respond", reply=conclusion())
+        return desk.book["turns"][-1]["checks"][0]["response"]["result"]
+
+    def test_more_trials_of_one_action_add_up_one_by_one_or_together(self):
+        desk = self.completed()
+        self.tell(desk, "Early was late.")
+        self.tell(desk, "Early again, on time.", outcome="success")
+        # Split was the best untried test after the first failure. It can report although the advice has moved on.
+        self.assertEqual([(i["test"], i["recommended"]) for i in inquiry_view(desk.state())["open_tests"]],
+                         [("0:early", True), ("0:split", False)])
+        batch = "Ten more early shifts, seven on time."
+        grouped = self.tell(desk, batch, trials=(7, 10))
+        self.assertEqual(desk.book["turns"][-1]["formulation"]["basis"],
+                         "Update On time after 0:early (7 of 10 succeeded).")
+        early = inquiry_view(desk.state())["open_tests"][0]
+        self.assertEqual(early["tried"], dict(successes=8, total=12, reported=[
+            batch, "Early again, on time.", "Early was late."]))
+        single = self.completed()
+        for i, value in enumerate([0, 1] + [1] * 7 + [0] * 3):
+            alone = self.tell(single, f"Early shift {i}.", outcome="success" if value else "failure")
+        for world, p in alone["result"]["design"]["posterior"].items():
+            self.assertAlmostEqual(grouped["result"]["design"]["posterior"][world], p)
+        self.assertEqual(len(inquiry_view(single.state())["open_tests"][0]["tried"]["reported"]), 3)
+        final = self.tell(desk, "Split was late.", test="0:split")
+        self.assertEqual(len(final["plan"]["manifest"]["design"]["observations"]), 5)
+        self.assertNotIn("proposed", final["plan"]["manifest"]["design"])
+        self.assertTrue(all(r["matched"] for r in replay(unpack(pack(desk.book, desk.layout))[0])))
+        book = json.loads(json.dumps(desk.book))
+        book["turns"][3]["follow_up"]["trials"]["successes"] = 9
+        with self.assertRaisesRegex(ValueError, "reported observation"):
+            unpack(book)
+
+    def test_a_batch_reports_a_study_no_single_trial_could_change(self):
+        setup = proposal()
+        for action, count in zip(setup["prepare"]["intervention"]["actions"], (5, 1, 6)):
+            action.update(successes=count, total=8)
+        desk = self.completed(setup)
+        item, = inquiry_view(desk.state())["open_tests"]
+        self.assertEqual((item["test"], item["recommended"], item["best_expected"]), ("0:late", True, ["late"]))
+        result = self.tell(desk, "Late shifts were on time once in eight.", test="0:late", trials=(1, 8))
+        self.assertEqual(result["result"]["worlds"]["decision"]["best_expected"], ["early"])
+
+    def test_counts_must_be_possible_and_belong_to_a_measured_test(self):
+        desk = self.completed()
+        text = "Early was on time twice."
+        send(desk, "turn", text=text)
+        both = report(text, trials=(2, 2))
+        both["follow_up"]["outcome"] = "success"
+        for bad in (report(text, trials=(3, 2)), report(text, trials=(0, 0)), report(text, trials=(-1, 2)),
+                    report(text, trials=(2, 10**9 + 1)), report(text, None), both,
+                    report(text, trials=(2, 2), check=None, test=None)):
+            with self.subTest(bad=bad["follow_up"]), self.assertRaises(ValueError):
+                send(desk, "respond", reply=bad)
+            self.assertNotIn("follow_up", desk.book["turns"][-1])
+        send(desk, "respond", reply=report(text, trials=(2, 2)))
+
+    def test_a_second_study_in_the_same_turn_keeps_its_own_trials(self):
+        desk = self.completed()
+        text = "Early was late."
+        send(desk, "turn", text=text + " Which carrier?")
+        send(desk, "respond", reply=report(text))
+        request = json.loads(json.dumps(desk.book["turns"][0]["checks"][0]["request"])
+                             .replace("early", "air").replace("split", "rail").replace("late", "sea"))
+        send(desk, "respond", reply=dict(checks=[dict(purpose="Compare carriers", request_json=json.dumps(request))],
+                                         answer=None))
+        both = conclusion()
+        both["answer"]["findings"].append(dict(check=1, statement="Air leads.", reading=None))
+        send(desk, "respond", reply=both)
+        self.tell(desk, "Air was on time.", check=1, test="0:air", outcome="success")
+        tried = {(i["turn"], i["check"], i["test"]): i.get("tried") for i in inquiry_view(desk.state())["open_tests"]}
+        self.assertEqual(tried[3, 0, "0:air"], dict(successes=1, total=1, reported=["Air was on time."]))
+        self.assertEqual(tried[2, 0, "0:early"], dict(successes=0, total=1, reported=[text]))
+
+    def test_withdrawing_an_update_reopens_the_study_it_came_from(self):
+        desk = self.completed()
+        self.tell(desk, "Early was late.")
+        self.tell(desk, "Ten early, seven on time.", trials=(7, 10))
+        wrong = continuation(desk.book)["research_state"]["claims"][0]["id"]
+        send(desk, "turn", text="Those ten were split shifts.")
+        correction = automatic()
+        correction["answer"]["supersedes"] = [wrong]
+        send(desk, "respond", reply=correction)
+        early, split = inquiry_view(desk.state())["open_tests"]
+        self.assertEqual((early["turn"], early["tried"]), (2, dict(successes=0, total=1, reported=["Early was late."])))
+        self.assertEqual((split["turn"], split["test"]), (2, "0:split"))
+        corrected = self.tell(desk, "Ten split, seven on time.", turn=2, test="0:split", trials=(7, 10))
+        self.assertEqual([(o["test"], o["value"], o.get("count", 1))
+                          for o in corrected["plan"]["manifest"]["design"]["observations"]],
+                         [("0:early", 0, 1), ("0:split", 1, 7), ("0:split", 0, 3)])
+        self.assertTrue(all(r["matched"] for r in replay(unpack(pack(desk.book, desk.layout))[0])))
 
     def test_report_must_match_text_and_frozen_test(self):
         desk = self.completed()
@@ -231,6 +339,25 @@ class CausalInquiryTests(unittest.TestCase):
         updated = book["turns"][-1]["checks"][0]["response"]["result"]
         self.assertEqual(updated["plan"]["manifest"]["parent"], previous["run_id"])
         self.assertNotEqual(updated["plan"]["measurement_basis"], previous["plan"]["measurement_basis"])
+
+    def test_an_upgrade_may_improve_the_advice_but_not_the_findings(self):
+        class Once(Investigation):
+            """The previous release closed a test after one result."""
+
+            def __init__(self, *args, repeatable):
+                super().__init__(*args)
+
+        with (patch("milfoil.experiments._code_id", return_value=digest("previous release")),
+              patch("milfoil.experiment_design.Investigation", Once)):
+            desk = self.completed()
+            before = self.tell(desk, "Early was late.")
+        self.assertEqual({row["test"] for row in before["result"]["design"]["ranking"]}, {"0:split", "0:late"})
+        self.assertEqual(before["result"]["design"]["next_test"], "0:split")
+        after = self.tell(desk, "Early again, on time.", outcome="success")
+        self.assertEqual(after["plan"]["manifest"]["parent"], before["run_id"])
+        self.assertEqual(len(after["plan"]["manifest"]["design"]["observations"]), 2)
+        self.assertIn("0:early", {row["test"] for row in after["result"]["design"]["ranking"]})
+        self.assertTrue(replay(unpack(pack(desk.book, desk.layout))[0])[-1]["matched"])
 
     def test_selection_alone_cannot_report_an_outcome(self):
         desk = self.completed()
