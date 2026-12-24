@@ -33,6 +33,9 @@ function ofWays(k, n) {
   return `${big(k)} of the ${big(n)} ways`;
 }
 const held = (label, on) => `${label} ${on ? "on" : "off"}`;
+const listed = (items, joint) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${joint} ${items.at(-1)}`;
+// A value the thread may carry for a thing that is only on or off.
+const truth = value => value === true || value === "on" ? true : value === false || value === "off" ? false : null;
 
 export function shows(check) {
   const found = check?.details?.shows ?? check?.shows ?? null;
@@ -40,7 +43,7 @@ export function shows(check) {
 }
 
 // About ten pixels high: one loop, a bead for each thing on the main loop, the trouble's things in pink.
-export function glyph(parent, check) {
+export function glyph(sentence, check) {
   const s = shows(check);
   const loop = s && s.main !== null && s.main !== undefined ? s.loops[s.main] : null;
   const beads = loop ? loop.things : [];
@@ -51,9 +54,9 @@ export function glyph(parent, check) {
   beads.forEach((name, i) => {
     const angle = -Math.PI / 2 + 2 * Math.PI * i / beads.length;
     mark.append(svg("circle", {cx: (5 + 4 * Math.cos(angle)).toFixed(2), cy: (5 + 4 * Math.sin(angle)).toFixed(2), r: 1.15,
-                               class: trouble.has(name) ? "aeon-glyph-bead aeon-trouble" : "aeon-glyph-bead"}));
+                               class: trouble.has(name) ? "aeon-glyph-bead aeon-glyph-trouble" : "aeon-glyph-bead"}));
   });
-  parent.append(mark);
+  sentence.append(mark);
   return mark;
 }
 
@@ -86,7 +89,9 @@ export function show(parent, check, context = {}) {
   const main = s.main === null || s.main === undefined ? null : loops[s.main];
   const holds = new Map(s.holds.map(h => [`${h.thing}=${h.on}`, h]));
   const drops = new Map((s.drops ?? []).map(d => [d.arrow, d]));
-  let hold = new Map(), pair = null, way = 0, picture = null, lit = false;
+  // What is held: things one by one, or one of the pairs AEON returned. away: what the form says for a world of the
+  // claim's thread that AEON did not work out, in place of any counts.
+  let hold = new Map(), pair = null, away = null, way = 0, picture = null, lit = false;
 
   const figure = html("div", {class: "aeon-figure"});
   const line = html("p", {class: "aeon-line", "aria-live": "polite"});
@@ -211,12 +216,13 @@ export function show(parent, check, context = {}) {
 
   // Holding: one thing at a time, or one of the pairs AEON found. Each press goes free, held off, held on, free.
   function cycle(name) {
-    const now = !pair && hold.size === 1 && hold.has(name) ? hold.get(name) : null;
+    const now = !pair && !away && hold.size === 1 && hold.has(name) ? hold.get(name) : null;
     set(new Map(now === null ? [[name, false]] : now === false ? [[name, true]] : []), null);
   }
-  function set(things, chosen) {
+  function set(things, chosen, words = null) {
     hold = things;
     pair = chosen;
+    away = words;
     update();
   }
   const holding = () => pair ? pair.things : [...hold.keys()];
@@ -233,6 +239,7 @@ export function show(parent, check, context = {}) {
                    `and ${count(left, "loop")} ${left === 1 ? "is" : "are"} left.`);
   }
   function sentence() {
+    if (away) return away;
     if (pair) {
       const words = pair.things.map((t, i) => held(things.get(t).label, pair.on[i])).join(" and ");
       return `Holding ${words} together ends ${trouble} from anywhere${inWays(pair.ends, n)}. ${fall()}`;
@@ -261,7 +268,7 @@ export function show(parent, check, context = {}) {
     return `Way ${index + 1} of ${n}: ${parts.length ? parts.join("; ") : "every rule as told"}.`;
   }
   function shown() {
-    if (pair) return {marks: null, legend: ""};
+    if (pair || away) return {marks: null, legend: ""};
     if (!hold.size) return {marks: s.now.marks?.keeps ?? null, legend: `Filled squares: the ways in which ${trouble} can keep going.`};
     const [[name, on]] = [...hold];
     return {marks: holds.get(`${name}=${on}`).marks,
@@ -287,7 +294,7 @@ export function show(parent, check, context = {}) {
       }
     }
     line.textContent = sentence();
-    release.hidden = !on.size;
+    release.hidden = !on.size && !away;
     for (const {p, button} of pairButtons) button.setAttribute("aria-pressed", pair === p ? "true" : "false");
     const {marks, legend} = shown();
     if (grid) {
@@ -301,7 +308,7 @@ export function show(parent, check, context = {}) {
       });
     }
     note.textContent = marks === null ? "" : `${legend} ${wayWords(way)}`;
-    const [name, value] = hold.size === 1 && !pair ? [...hold][0] : [null, null];
+    const [name, value] = hold.size === 1 && !pair && !away ? [...hold][0] : [null, null];
     list.replaceChildren(...s.arrows.map((a, i) => {
       const drop = drops.get(i), key = name === null ? null : `${name}=${value ? "on" : "off"}`;
       const without = !drop ? "" : ` Without it, ${trouble} can keep going in ${ofWays(drop.keeps, drop.ways)}` +
@@ -315,6 +322,11 @@ export function show(parent, check, context = {}) {
                                           `${things.get(a.target).label}`),
                   ` · ${BASIS[a.basis] ?? a.basis} · “${a.said}”.${decides}${without}`);
     }));
+  }
+
+  function elsewhere(known, words) {
+    set(known, null, words);
+    return false;
   }
 
   picture = draw();
@@ -350,11 +362,36 @@ export function show(parent, check, context = {}) {
       }
       return true;
     },
-    // A pull that holds a thing: {thing, on}, with on true or false, or null to let it go.
-    pull(state) {
-      if (!state || typeof state.thing !== "string" || !things.has(state.thing)) return false;
-      set(state.on === null || state.on === undefined ? new Map() : new Map([[state.thing, !!state.on]]), null);
-      return true;
+    // A pull of the claim's thread: {thing: true or false, ...}, what the reader moved, each thing held so for good.
+    // AEON worked out each thing held alone, and the pairs it returned. For any other world the form says it has
+    // nothing, and shows no counts from another world. null, or nothing moved, goes back to what AEON returned.
+    pull(world) {
+      const moved = world && typeof world === "object" && !Array.isArray(world) ? Object.entries(world) : null;
+      if (world === null || world === undefined || moved?.length === 0) {
+        set(new Map(), null);
+        return true;
+      }
+      if (!moved) return elsewhere(new Map(), "AEON has nothing for this world.");
+      const known = new Map(moved.filter(([t, v]) => things.has(t) && truth(v) !== null).map(([t, v]) => [t, truth(v)]));
+      const missing = moved.filter(([t]) => !things.has(t)).map(([t]) => String(t).slice(0, 40));
+      const odd = moved.filter(([t, v]) => things.has(t) && truth(v) === null).map(([t]) => things.get(t).label);
+      if (missing.length) return elsewhere(known, `These arrows have no ${listed(missing, "or")}, so AEON has nothing for this world.`);
+      if (odd.length) {
+        return elsewhere(known, `${capital(listed(odd, "and"))} ${odd.length === 1 ? "is" : "are"} only on or off here, so AEON ` +
+                                "has nothing for this world.");
+      }
+      if (known.size === 1) {
+        set(known, null);
+        return true;
+      }
+      const found = known.size === 2 && (s.pairs ?? []).find(p => p.things.every((t, i) => known.get(t) === p.on[i]));
+      if (found) {
+        set(new Map(), found);
+        return true;
+      }
+      const pairs = s.pairs?.length ? `, and the ${count(s.pairs.length, "pair")} below` : "";
+      const words = listed([...known].map(([t, on]) => held(things.get(t).label, on)), "and");
+      return elsewhere(known, `AEON did not work out holding ${words} together. It worked out each thing held alone${pairs}.`);
     },
   };
 }

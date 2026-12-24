@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from formalgen.solver_evidence import Claim
-from formalgen.solvers import aeon, aeon_run
+from formalgen.solvers import _aeon_run, aeon, cards
 
 import aeon_by_hand
 
@@ -40,6 +40,31 @@ def small(*arrows, outside=None, rules=None, trouble=None, calm=None):
 
 
 QUARREL = WORKED["quarrel"]["binding"]
+
+
+class CardTests(unittest.TestCase):
+    """Milfoil finds AEON by its card, and still loads where AEON is not installed."""
+
+    def test_the_card_names_what_aeon_answers(self):
+        card = cards()["aeon"]
+        self.assertEqual((card.kind, card.order, card.library, card.hosted, card.offered, card.packages),
+                         ("dynamics", 90, "AEON", False, True, ("biodivine_aeon",)))
+        self.assertIs(card.run, aeon.run)
+        self.assertIsNone(card.model)
+        self.assertEqual((card.asks, card.cannot), ("Why does it keep happening?", "Can't give a chance."))
+        self.assertNotIn("_aeon_run", cards())
+
+    def test_without_aeon_milfoil_still_loads_and_says_so(self):
+        code = ("import json, sys\nsys.modules['biodivine_aeon'] = None\n"
+                "from formalgen.solver_evidence import Claim\nfrom formalgen.solvers import cards\n"
+                "found = cards()['aeon'].run(Claim(id='c', statement='the fight keeps going', parameters=json.load(sys.stdin)))\n"
+                "print(json.dumps([list(cards()), found.status, found.details]))")
+        run = subprocess.run([sys.executable, "-c", code], input=json.dumps(QUARREL), capture_output=True, text=True, timeout=120,
+                             cwd=HERE.parent)
+        names, status, details = json.loads(run.stdout)
+        self.assertIn("aeon", names)
+        self.assertEqual(status, "unavailable")
+        self.assertEqual(details, {"reason": "AEON (biodivine_aeon) is not installed. Install Milfoil with its solvers extra"})
 
 
 class BindingTests(unittest.TestCase):
@@ -277,8 +302,8 @@ class GuardTests(unittest.TestCase):
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
         job = self.job()
-        whole = aeon_run.run(job)
-        part = aeon_run.run(job | dict(work=whole["work"] * 2))
+        whole = _aeon_run.run(job)
+        part = _aeon_run.run(job | dict(work=whole["work"] * 2))
         self.assertFalse(whole["variants_stopped"])
         self.assertTrue(part["variants_stopped"])
         self.assertLess(len(part["variants"]), len(whole["variants"]))

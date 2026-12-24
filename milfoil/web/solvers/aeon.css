@@ -1,47 +1,56 @@
-/* AEON's living form. Colours come from the desk, light or dark; the fallbacks are the desk's dark ones. */
-.aeon { color:var(--ink,#f7f7f2); max-width:680px }
-.aeon-drawing { display:block; width:100%; height:auto; max-height:70vh; overflow:visible }
-.aeon-drawing text { font-family:inherit; paint-order:stroke; stroke:var(--paper,#191d22); stroke-width:4px; stroke-linejoin:round }
-.aeon-label { font-size:14px; fill:var(--ink,#f7f7f2) }
-.aeon-stroke { fill:none; stroke:var(--muted,#a3acb2); stroke-width:1.5 }
-.aeon-head { fill:none; stroke:var(--muted,#a3acb2); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round }
-.aeon-down .aeon-head { stroke-width:2.4 }
-.aeon-usual .aeon-stroke { stroke-dasharray:1.5 3.5 }
-.aeon-doubted .aeon-stroke { stroke-dasharray:6 4 }
-.aeon-query { font-size:12px; fill:var(--muted,#a3acb2) }
-.aeon-arrow.aeon-lit .aeon-stroke, .aeon-arrow.aeon-lit .aeon-head { stroke:var(--pink,#cf4a93); stroke-width:2.6 }
-.aeon-arrow.aeon-cut { opacity:.2 }
-.aeon-thing { cursor:pointer; outline:none }
-.aeon-dot { fill:var(--paper,#191d22); stroke:var(--ink,#f7f7f2); stroke-width:1.5 }
-.aeon-trouble .aeon-dot { stroke:var(--pink,#cf4a93); stroke-width:2.2 }
-.aeon-trouble-on .aeon-dot { fill:color-mix(in srgb, var(--pink,#cf4a93) 35%, var(--paper,#191d22)) }
-.aeon-ring { fill:none; stroke:none; stroke-width:2 }
-.aeon-thing.aeon-lit .aeon-ring { stroke:var(--pink,#cf4a93); stroke-width:1.2 }
-.aeon-thing:focus-visible .aeon-ring { stroke:var(--blue,#8da6e3); stroke-width:2.4 }
-.aeon-thing:hover .aeon-dot { stroke-width:2.8 }
-.aeon-thing[data-held=off] .aeon-dot { fill:var(--muted,#a3acb2) }
-.aeon-thing[data-held=on] .aeon-dot { fill:var(--ink,#f7f7f2) }
-.aeon-state { font-size:9px; font-weight:600; fill:var(--paper,#191d22); stroke:none !important; pointer-events:none }
-.aeon-pulse { fill:var(--pink,#cf4a93); pointer-events:none }
-.aeon-line { margin:.5em 0; line-height:1.4 }
-.aeon-controls { display:flex; flex-wrap:wrap; gap:6px; margin:.4em 0 }
-.aeon-controls button { font:inherit; color:var(--ink,#f7f7f2); background:transparent; border:1px solid var(--edge,#414a55);
-  border-radius:6px; padding:3px 9px; min-height:28px; cursor:pointer }
-.aeon-controls button[aria-pressed=true] { border-color:var(--pink,#cf4a93) }
-.aeon-controls button:focus-visible, .aeon-way:focus-visible, .aeon-told summary:focus-visible {
-  outline:2px solid var(--blue,#8da6e3); outline-offset:2px }
-.aeon-ways { display:flex; flex-wrap:wrap; gap:3px; margin:.6em 0 .2em }
-.aeon-ways[hidden] { display:none }
-.aeon-way { width:14px; height:14px; border:1px solid var(--edge,#414a55); border-radius:2px; cursor:pointer; box-sizing:border-box }
-.aeon-way.aeon-filled { background:var(--blue,#8da6e3); border-color:var(--blue,#8da6e3) }
-.aeon-way[aria-current=true] { box-shadow:0 0 0 2px var(--paper,#191d22), 0 0 0 3px var(--ink,#f7f7f2) }
-.aeon-note, .aeon-risk { color:var(--muted,#a3acb2); font-size:.92em; line-height:1.4; margin:.4em 0 }
-.aeon-told { margin:.5em 0; font-size:.95em }
-.aeon-told summary { cursor:pointer; color:var(--ink,#f7f7f2) }
-.aeon-arrow-list { margin:.4em 0; padding-left:1.2em; line-height:1.45; color:var(--muted,#a3acb2) }
-.aeon-arrow-list b { color:var(--ink,#f7f7f2); font-weight:600 }
-.aeon-glyph { display:inline-block; vertical-align:middle; overflow:visible }
+/* AEON's living form, kept under its own place on the page. Colours come from the desk, light or dark; the fallbacks are
+   the desk's dark ones. The glyph in the sentence keeps to classes of its own. */
+.solver-form[data-solver="aeon"] .aeon { color:var(--ink,#f7f7f2); max-width:680px }
+.solver-form[data-solver="aeon"] .aeon-drawing { display:block; width:100%; height:auto; max-height:70vh; overflow:visible }
+.solver-form[data-solver="aeon"] .aeon-drawing text { font-family:inherit; paint-order:stroke; stroke:var(--paper,#191d22);
+  stroke-width:4px; stroke-linejoin:round }
+.solver-form[data-solver="aeon"] .aeon-label { font-size:14px; fill:var(--ink,#f7f7f2) }
+.solver-form[data-solver="aeon"] .aeon-stroke { fill:none; stroke:var(--muted,#a3acb2); stroke-width:1.5 }
+.solver-form[data-solver="aeon"] .aeon-head { fill:none; stroke:var(--muted,#a3acb2); stroke-width:1.5; stroke-linecap:round;
+  stroke-linejoin:round }
+.solver-form[data-solver="aeon"] .aeon-down .aeon-head { stroke-width:2.4 }
+.solver-form[data-solver="aeon"] .aeon-usual .aeon-stroke { stroke-dasharray:1.5 3.5 }
+.solver-form[data-solver="aeon"] .aeon-doubted .aeon-stroke { stroke-dasharray:6 4 }
+.solver-form[data-solver="aeon"] .aeon-query { font-size:12px; fill:var(--muted,#a3acb2) }
+.solver-form[data-solver="aeon"] .aeon-arrow.aeon-lit .aeon-stroke,
+.solver-form[data-solver="aeon"] .aeon-arrow.aeon-lit .aeon-head { stroke:var(--pink,#cf4a93); stroke-width:2.6 }
+.solver-form[data-solver="aeon"] .aeon-arrow.aeon-cut { opacity:.2 }
+.solver-form[data-solver="aeon"] .aeon-thing { cursor:pointer; outline:none }
+.solver-form[data-solver="aeon"] .aeon-dot { fill:var(--paper,#191d22); stroke:var(--ink,#f7f7f2); stroke-width:1.5 }
+.solver-form[data-solver="aeon"] .aeon-trouble .aeon-dot { stroke:var(--pink,#cf4a93); stroke-width:2.2 }
+.solver-form[data-solver="aeon"] .aeon-trouble-on .aeon-dot { fill:color-mix(in srgb, var(--pink,#cf4a93) 35%, var(--paper,#191d22)) }
+.solver-form[data-solver="aeon"] .aeon-ring { fill:none; stroke:none; stroke-width:2 }
+.solver-form[data-solver="aeon"] .aeon-thing.aeon-lit .aeon-ring { stroke:var(--pink,#cf4a93); stroke-width:1.2 }
+.solver-form[data-solver="aeon"] .aeon-thing:focus-visible .aeon-ring { stroke:var(--blue,#8da6e3); stroke-width:2.4 }
+.solver-form[data-solver="aeon"] .aeon-thing:hover .aeon-dot { stroke-width:2.8 }
+.solver-form[data-solver="aeon"] .aeon-thing[data-held=off] .aeon-dot { fill:var(--muted,#a3acb2) }
+.solver-form[data-solver="aeon"] .aeon-thing[data-held=on] .aeon-dot { fill:var(--ink,#f7f7f2) }
+.solver-form[data-solver="aeon"] .aeon-state { font-size:9px; font-weight:600; fill:var(--paper,#191d22); stroke:none !important;
+  pointer-events:none }
+.solver-form[data-solver="aeon"] .aeon-pulse { fill:var(--pink,#cf4a93); pointer-events:none }
+.solver-form[data-solver="aeon"] .aeon-line { margin:.5em 0; line-height:1.4 }
+.solver-form[data-solver="aeon"] .aeon-controls { display:flex; flex-wrap:wrap; gap:6px; margin:.4em 0 }
+.solver-form[data-solver="aeon"] .aeon-controls button { font:inherit; color:var(--ink,#f7f7f2); background:transparent;
+  border:1px solid var(--edge,#414a55); border-radius:6px; padding:3px 9px; min-height:28px; cursor:pointer }
+.solver-form[data-solver="aeon"] .aeon-controls button[hidden] { display:none }
+.solver-form[data-solver="aeon"] .aeon-controls button[aria-pressed=true] { border-color:var(--pink,#cf4a93) }
+.solver-form[data-solver="aeon"] .aeon-controls button:focus-visible,
+.solver-form[data-solver="aeon"] .aeon-way:focus-visible,
+.solver-form[data-solver="aeon"] .aeon-told summary:focus-visible { outline:2px solid var(--blue,#8da6e3); outline-offset:2px }
+.solver-form[data-solver="aeon"] .aeon-ways { display:flex; flex-wrap:wrap; gap:3px; margin:.6em 0 .2em }
+.solver-form[data-solver="aeon"] .aeon-ways[hidden] { display:none }
+.solver-form[data-solver="aeon"] .aeon-way { width:14px; height:14px; border:1px solid var(--edge,#414a55); border-radius:2px;
+  cursor:pointer; box-sizing:border-box }
+.solver-form[data-solver="aeon"] .aeon-way.aeon-filled { background:var(--blue,#8da6e3); border-color:var(--blue,#8da6e3) }
+.solver-form[data-solver="aeon"] .aeon-way[aria-current=true] { box-shadow:0 0 0 2px var(--paper,#191d22), 0 0 0 3px var(--ink,#f7f7f2) }
+.solver-form[data-solver="aeon"] .aeon-note,
+.solver-form[data-solver="aeon"] .aeon-risk { color:var(--muted,#a3acb2); font-size:.92em; line-height:1.4; margin:.4em 0 }
+.solver-form[data-solver="aeon"] .aeon-told { margin:.5em 0; font-size:.95em }
+.solver-form[data-solver="aeon"] .aeon-told summary { cursor:pointer; color:var(--ink,#f7f7f2) }
+.solver-form[data-solver="aeon"] .aeon-arrow-list { margin:.4em 0; padding-left:1.2em; line-height:1.45; color:var(--muted,#a3acb2) }
+.solver-form[data-solver="aeon"] .aeon-arrow-list b { color:var(--ink,#f7f7f2); font-weight:600 }
+@media (max-width:520px) { .solver-form[data-solver="aeon"] .aeon-label { font-size:13px } }
+.aeon-glyph { display:inline-block; vertical-align:middle; margin-left:.3em; overflow:visible }
 .aeon-glyph-ring, .aeon-glyph-head { fill:none; stroke:currentColor; stroke-width:1 }
 .aeon-glyph-bead { fill:currentColor }
-.aeon-glyph-bead.aeon-trouble { fill:var(--pink,#cf4a93) }
-@media (max-width:520px) { .aeon-label { font-size:13px } }
+.aeon-glyph-trouble { fill:var(--pink,#cf4a93) }

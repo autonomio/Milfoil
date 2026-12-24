@@ -81,9 +81,43 @@ for (const file of process.argv.slice(2)) {
     expect(JSON.stringify(lit) === JSON.stringify([...s.loops[s.main].arrows].sort()), `${name}: the move lights the main loop`);
     expect(root.querySelector("circle.aeon-pulse") !== null, `${name}: a mark goes round`);
   }
-  expect(form.pull({thing: s.things[0].name, on: true}) && things(root)[0].getAttribute("data-held") === "on", `${name}: a pull holds`);
-  expect(form.pull({thing: "nothing_like_it", on: true}) === false, `${name}: a pull of something not drawn is refused`);
-  form.pull({thing: s.things[0].name, on: null});
+
+  // A pull of the claim's thread is a world: what the reader moved, each thing held so. AEON has counts for one thing held
+  // alone and for the pairs it returned. For any other world the form says it has nothing and shows no other world's counts.
+  const [one, two, three] = s.things.map(t => t.name);
+  const at = thing => things(root)[s.things.findIndex(t => t.name === thing)];
+  const grid = root.querySelector("div.aeon-ways"), note = root.querySelector("p.aeon-note");
+  const blank = () => !/ in (\d|all|both|none|neither)/.test(line.textContent) && (!grid || grid.hidden) && note.textContent === "" &&
+    !root.querySelector("ul.aeon-arrow-list").textContent.includes("ends it from anywhere");
+  const row = s.holds.find(h => h.thing === one && h.on === true);
+  const reads = row.by_definition ? "by definition" : row.ends ? (s.ways === 1 ? "ends" : ` in ${ways(row.ends, s.ways)}`) : "does not end";
+  expect(form.pull({[one]: true}) === true && at(one).getAttribute("data-held") === "on" && line.textContent.includes(reads),
+         `${name}: a pull of one thing reads its hold: ${line.textContent}`);
+  expect(form.pull({[one]: "off"}) === true && at(one).getAttribute("data-held") === "off", `${name}: on and off are read as words too`);
+  expect(form.pull({nothing_like_it: true}) === false && line.textContent.includes("no nothing_like_it") && blank() &&
+         things(root).every(t => t.getAttribute("data-held") === null), `${name}: a world with a thing not drawn shows no counts`);
+  form.pull({[one]: true});
+  expect(form.pull({[one]: 3}) === false && line.textContent.includes("only on or off") && blank(),
+         `${name}: a value that is not on or off shows no counts: ${line.textContent}`);
+  const pairs = root.querySelectorAll("button").filter(b => b.classList.contains("aeon-pair"));
+  for (const [i, p] of (s.pairs ?? []).entries()) {
+    expect(form.pull({[p.things[1]]: p.on[1], [p.things[0]]: p.on[0]}) === true && pairs[i].getAttribute("aria-pressed") === "true" &&
+           line.textContent.includes(` in ${ways(p.ends, s.ways)}`), `${name}: a pull of a pair AEON returned reads its count`);
+  }
+  const other = two && [[false, false], [false, true], [true, false], [true, true]].find(([a, b]) =>
+    !(s.pairs ?? []).some(p => p.things.every((t, i) => ({[one]: a, [two]: b})[t] === p.on[i])));
+  if (other) {
+    expect(form.pull({[one]: other[0], [two]: other[1]}) === false && line.textContent.startsWith("AEON did not work out") && blank() &&
+           at(one).getAttribute("data-held") === (other[0] ? "on" : "off") && at(two).getAttribute("data-held") === (other[1] ? "on" : "off"),
+           `${name}: two held together that AEON did not work out show no counts: ${line.textContent}`);
+  }
+  if (three) {
+    expect(form.pull({[one]: false, [two]: false, [three]: false}) === false && blank() && line.textContent.includes(", "),
+           `${name}: three held together show no counts: ${line.textContent}`);
+  }
+  expect(form.pull(null) === true && things(root).every(t => t.getAttribute("data-held") === null) &&
+         line.textContent.startsWith(s.ways === 1 ? "These" : "Nothing held"), `${name}: null goes back to what AEON returned`);
+  expect(form.pull({}) === true && line.textContent.startsWith(s.ways === 1 ? "These" : "Nothing held"), `${name}: so does an empty world`);
 
   // Never a chance: counts of ways only, and the main risk is always there.
   const said = words(root);
@@ -100,7 +134,8 @@ for (const file of process.argv.slice(2)) {
 
 const empty = new Element("div");
 const none = show(empty, {details: {shows: null}});
-expect(none.move() === false && empty.textContent.includes("too big"), "a run without shows says so and does not move");
+expect(none.move() === false && none.pull({x: true}) === false && empty.textContent.includes("too big"),
+       "a run without shows says so, and neither moves nor answers a pull");
 
 console.log(failures.length ? failures.join("\n") : "");
 console.log(`${failures.length} problems`);

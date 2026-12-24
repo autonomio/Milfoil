@@ -5,7 +5,7 @@ person knows how the arrows into one thing combine, a rule says so. The rest is 
 arrows could combine that fits their signs. It finds where things can come to rest, and what holding one thing on or off
 for good does to that. Every number it returns counts ways the arrows could combine. None of them is a chance.
 
-Milfoil checks the binding and writes the AEON text itself, then runs AEON in a process of its own (aeon_run.py).
+Milfoil checks the binding and writes the AEON text itself, then runs AEON in a process of its own (_aeon_run.py).
 """
 
 from dataclasses import dataclass
@@ -24,6 +24,7 @@ import sys
 import tempfile
 
 from ..solver_evidence import Claim, Evidence
+from . import Card
 
 
 ENGINE = "biodivine_aeon"
@@ -538,7 +539,7 @@ def _isolated(job):
     with tempfile.TemporaryDirectory(prefix="milfoil-aeon-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    RAYON_NUM_THREADS="1", OMP_NUM_THREADS="1")
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("aeon_run.py"))], cwd=box, env=env,
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_aeon_run.py"))], cwd=box, env=env,
                                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True)
         given, heavy = json.dumps(job | dict(seconds=SECONDS)), False
@@ -894,3 +895,8 @@ def run(claim: Claim) -> Evidence:
         details["shows"] = None
     tested = () if _installed() == VERSION else (f"AEON {_installed()} is installed, but this solver was tested with {VERSION}.",)
     return Evidence("aeon", claim.id, KIND, status, details, limitations(drawing) + tested, witness)
+
+
+CARD = Card(
+    name="aeon", kind=KIND, order=90, library="AEON", asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=BINDING,
+    guide=GUIDE, hosted=False, packages=(ENGINE,))
