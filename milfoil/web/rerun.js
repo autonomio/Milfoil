@@ -42,9 +42,10 @@ const KEPT = 8;
 const WORDS = {label:"Rerun", hint:"Drag a value, or select it to type one, and the engine reruns", was:"written for"};
 
 // post answers for the givens moved. Its answer may carry values, worked out for other givens, which then show too.
-// question, if given, writes what Ask drafts: question(changed, values, start, latest).
+// question, if given, writes what Ask drafts: question(changed, values, start, latest). quiet lists givens the bar leaves
+// out of what it lists, as a figure's own result, which its Assuming line already shows.
 export function rerun({key, stage, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
-                       kept = [], keep = null, unkeep = null, words = {}, question = null}) {
+                       kept = [], keep = null, unkeep = null, words = {}, question = null, quiet = []}) {
   words = {...WORDS, ...words};
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
@@ -258,8 +259,9 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
       return;
     }
     add(status, "span", "rerun-label").append(icon("rerun"), words.label);
-    add(status, "span", "rerun-what", list(changed, values));
-    if (active()) add(status, "span", "rerun-was", words.was+" "+list(changed, start));
+    const listed = changed.some(g => !quiet.includes(g.key)) ? changed.filter(g => !quiet.includes(g.key)) : changed;
+    add(status, "span", "rerun-what", list(listed, values));
+    if (active()) add(status, "span", "rerun-was", words.was+" "+list(listed, start));
     if (latest?.error) add(status, "span", "rerun-error", latest.error);
     else if (latest?.ms != null) add(status, "span", "rerun-time", "engine "+Math.max(1, Math.round(latest.ms))+" ms");
     // A rerun can be kept once the engine has answered for exactly these givens.

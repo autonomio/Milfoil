@@ -1,6 +1,7 @@
 // Drives the claim's thread in a small DOM stand-in, with rules a solver really returned, and fails on anything that
 // would tell the reader something untrue: a line that is not a true case, a pull that does not reach the forms, a mark
-// inked while another solver's sentence is read. Run by tests/test_thread.py with tests/fixtures/thread_rules.json.
+// inked while another solver's sentence is read. Run by tests/test_thread.py: node tests/thread.mjs [rules.json], by
+// default with tests/fixtures/thread_rules.json.
 import {readFileSync} from "node:fs";
 import {Element} from "./dom.mjs";
 
@@ -18,7 +19,26 @@ Element.prototype.hasPointerCapture = function (id) { return this.captured === i
 
 const {drawThread, ruleOf, cuts, shown} = await import("../milfoil/web/thread.js");
 const {work, isTree, compare} = await import("../milfoil/web/rule.js");
-const cases = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const cases = JSON.parse(readFileSync(process.argv[2] ?? new URL("./fixtures/thread_rules.json", import.meta.url), "utf8"));
+
+// Worlds inside each claim's ranges, the same on every computer, with the result the claim's rule gives where it applies:
+// the true cases the thread must draw. That the rule gives the small model's result is checked in
+// tests/test_solver_sympy.py.
+function points({claim, checks}, count = 40) {
+  const rule = checks[0].details.shows?.rule ?? null, domain = claim.domain;
+  const names = rule ? rule.names : Object.keys(domain).filter(k => domain[k].high > domain[k].low);
+  let seed = 7;
+  const next = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const worlds = [Object.fromEntries(names.map(n => [n, domain[n].best]))];
+  for (let i = 0; i < count; i++) worlds.push(Object.fromEntries(names.map(n => [n, domain[n].low + (domain[n].high - domain[n].low) * next()])));
+  if (!rule) return worlds;
+  return worlds.flatMap(w => {
+    const all = {...(rule.fixed ?? {}), ...w};
+    const applies = (rule.while ?? []).every(([left, op, right]) => compare(work(left, all), op, work(right, all)));
+    const r = applies ? work(rule.gives[rule.result][0], all) : NaN;
+    return Number.isFinite(r) ? [{...w, [rule.result]:r}] : [];
+  });
+}
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -37,6 +57,7 @@ function button(parent, text, run, cls = "") {
   return b;
 }
 const icon = () => document.createElement("span");
+const label_ = name => name.replaceAll("_", " ");
 const find = (root, text) => root.querySelectorAll("button").find(b => b.textContent.trim() === text);
 const given = (root, name) => root.querySelector(`[data-figure-control="given-${name}"]`);
 const press = (b, key, times = 1) => { for (let i = 0; i < times; i++) b.onkeydown({key, shiftKey:false, preventDefault() {}}); };
@@ -126,11 +147,11 @@ for (const name of Object.keys(cases)) {
   const quantities = rule ? rule.names : Object.keys(claim.domain).filter(k => claim.domain[k].high > claim.domain[k].low);
   expect(loader.seen.every(s => s.before === 0), `${label} a mark was handed a layer that was not empty`);
 
-  // Every true case is one straight line, and the page's result is the small model's.
+  // Every true case is one straight line, and the thread's result is the rule's, its held values and conditions with it.
   if (rule) {
-    for (const point of cases[name].points) {
+    for (const point of points(cases[name])) {
       expect(near(chart.work(point), point[result], rule.reach[1] - rule.reach[0]),
-        `${label} the page works out ${chart.work(point)} where the small model gives ${point[result]}`);
+        `${label} the page works out ${chart.work(point)} where the rule gives ${point[result]}`);
       for (const q of quantities) {
         const back = chart.turn(q, point);
         if (rule.gives[q] && back !== null) expect(Math.abs(back - point[q]) <= 1e-9 * (claim.domain[q].high - claim.domain[q].low),
@@ -170,6 +191,21 @@ for (const name of Object.keys(cases)) {
   }
   if (world && !rule) expect(Object.keys(world).every(k => quantities.includes(k)), `${label} a world without a rule names a result`);
   expect(loader.seen.at(-1).before === 0 && loader.seen.length > 2, `${label} the marks were not drawn again for the pull`);
+  // The bar under the thread lists what was pulled, not the result, which the Assuming line shows. So it stays short
+  // enough for Keep, Reset and Ask.
+  if (rule) {
+    const listed = ["rerun-what", "rerun-was"].map(cls => (holder.querySelector("." + cls)?.textContent ?? "").replace(/^was /, ""));
+    const names = (text, name) => text.split(" · ").some(entry => entry.startsWith(label_(name) + " "));
+    expect(names(listed[0], first) && listed.every(text => !names(text, result)), `${label} the bar lists ${JSON.stringify(listed)}`);
+  }
+  // A finger on a knob drags it without scrolling the page: each knob that can be pulled stops the touch's scrolling
+  // itself, as the frame no longer does.
+  for (const knob of holder.querySelectorAll(".thread-knob").filter(k => !k.classes().includes("still"))) {
+    const at = (knob.listeners.touchstart ?? []).findIndex((_, i) => knob.listenerOptions.touchstart[i]?.passive === false);
+    let stopped = false;
+    if (at >= 0) knob.listeners.touchstart[at]({preventDefault() { stopped = true; }});
+    expect(stopped, `${label} a finger on the ${knob.dataset.name} knob would scroll the page`);
+  }
 
   // Pulling the result holds the far end and moves the one next to it.
   if (rule && given(holder, result)) {
@@ -221,6 +257,22 @@ for (const name of Object.keys(cases)) {
 }
 
 // ---------------------------------------------------------------- Dragging an end, a kept pull and a saved one
+
+{
+  // Pulled to where the quantity next to the result cannot take it inside its range, the next one that can moves instead.
+  const {handle, holder, loader, rule, claim} = draw("till");
+  const chart = loader.seen.at(-1).chart, result = rule.result, at = chart.order.indexOf(result);
+  const [near_, far] = chart.order.filter(n => n !== result).sort((a, b) => Math.abs(chart.order.indexOf(a) - at) - Math.abs(chart.order.indexOf(b) - at));
+  const knob = holder.querySelector(`.thread-knob[data-name="${result}"]`), p = chart.at(result, 5.1);
+  knob.listeners.pointerdown[0]({button:0, pointerId:3, preventDefault() {}});
+  knob.listeners.pointermove[0]({pointerId:3, clientX:p.x, clientY:p.y});
+  await flush();
+  knob.listeners.pointerup[0]({pointerId:3});
+  const world = loader.pulls.at(-1)?.world ?? {};
+  expect(far in world && !(near_ in world) && chart.world[near_] === claim.domain[near_].best && Math.abs(world[result] - 5.1) < 0.1,
+    `pulling the result past what ${near_} can give moved ${JSON.stringify(world)}`);
+  handle.dispose();
+}
 
 {
   const {handle, holder, loader, told, rule, claim} = draw("till");

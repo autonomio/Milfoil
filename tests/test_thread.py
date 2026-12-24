@@ -3,6 +3,7 @@ into the canvas view, Keep keeps it on the turn, and the agent is told both."""
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -21,11 +22,27 @@ class Drawn(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed")
-        for script, args in (("thread.mjs", [str(HERE / "fixtures" / "thread_rules.json")]), ("solver_forms.mjs", [])):
+        # thread.mjs reads tests/fixtures/thread_rules.json unless it is given another file.
+        for script in ("thread.mjs", "solver_forms.mjs"):
             with self.subTest(script):
-                run = subprocess.run([node, str(HERE / script), *args], capture_output=True, text=True, timeout=180)
+                run = subprocess.run([node, str(HERE / script)], capture_output=True, text=True, timeout=180)
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 self.assertIn("0 problems", run.stdout)
+
+    def test_the_page_scrolls_over_the_chart_and_the_bar_wraps(self):
+        sheet = (HERE.parent / "milfoil" / "web" / "thread.css").read_text()
+        rules = {selector.strip(): body for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", sheet, flags=re.S))}
+        # Only a pressed knob keeps a finger for itself: the frame lets the page scroll.
+        self.assertNotIn("touch-action", rules[".thread-frame"])
+        # Keep, Reset and Ask wrap onto a line of their own rather than slide out of sight.
+        self.assertIn("flex-wrap:wrap", rules[".thread .rerun-bar"].replace(" ", ""))
+
+    def test_the_readme_says_which_quantity_a_pull_of_the_result_moves_as_the_page_does(self):
+        # Solvers that add their marks to the thread build against this text; tests/thread.mjs holds the page to it.
+        readme = " ".join((HERE.parent / "milfoil" / "web" / "solvers" / "README.md").read_text().split())
+        self.assertIn("Pulling the result moves the quantity next to it. Where that one cannot give the result inside its range, "
+                      "the next one that can moves instead, the others held.", readme)
+        self.assertNotIn("holds the far one", readme)
 
 
 def asked():

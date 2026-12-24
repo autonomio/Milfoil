@@ -266,7 +266,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   };
   const handle = rerun({
     key:"thread:" + key, stage:scene, givens, drawing:{rerun:saved ? {fixed:saved} : null}, saved:{}, purpose:claim.statement, title:"",
-    add, button, icon, ask, kept, keep, unkeep,
+    add, button, icon, ask, kept, keep, unkeep, quiet:result ? [result] : [],
     words:{label:"Pulled", was:"was", hint:result ? "Drag a value or an end of the thread, or select a value to type one" :
       "Drag a value, or select it to type one"},
     question:(changed, now, from) => "I pulled the thread of “" + claim.statement.replace(/[\s.]+$/, "") + "” to " +
@@ -480,6 +480,8 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   }
   let pressed = false;
   function pull(g, name) {
+    // A finger on a knob drags it and never scrolls the page. Everywhere else on the chart, the page scrolls as usual.
+    g.addEventListener("touchstart", e => e.preventDefault(), {passive:false});
     g.addEventListener("pointerdown", e => {
       if (e.button) return;
       e.preventDefault();

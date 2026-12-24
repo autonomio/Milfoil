@@ -6,7 +6,8 @@
   .r-findings .thread { position:sticky; top:0; z-index:2; padding:10px 0 6px; margin-top:4px; box-shadow:0 10px 12px -12px color-mix(in srgb,var(--ink) 30%,transparent) }
 }
 .thread-head .givens { margin-top:0 }
-.thread-frame { position:relative; margin:4px 0 0; touch-action:none }
+/* The page scrolls over the chart. Only a knob, once pressed, keeps the finger for itself. */
+.thread-frame { position:relative; margin:4px 0 0 }
 .thread-chart { stroke:none; display:block; width:100%; height:auto; overflow:visible; font-variant-numeric:tabular-nums; user-select:none; -webkit-user-select:none }
 .thread-scale { fill:none; stroke:var(--ink); stroke-width:1.2; stroke-linecap:round; opacity:.78 }
 .thread-minor { fill:none; stroke:var(--muted); stroke-width:1; opacity:.55 }
@@ -40,6 +41,9 @@
   :root:not([data-motion=reduced]) .thread-line, :root:not([data-motion=reduced]) .thread-knob { transition:stroke .2s }
 }
 @keyframes thread-ink { from { opacity:0 } }
+/* The thread's bar wraps, so that Keep, Reset and Ask stay in reach on any width. */
+.thread .rerun-bar { flex-wrap:wrap; white-space:normal; row-gap:2px; padding-top:4px; padding-bottom:4px }
+.thread .rerun-status { flex:1 1 auto; flex-wrap:wrap; row-gap:2px; min-width:0 }
 @container (max-width:520px) {
   .thread-tick { font-size:11px }
   .thread-name { font-size:12px }

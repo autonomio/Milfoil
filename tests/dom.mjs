@@ -13,6 +13,7 @@ export class Element {
     this.style = {};
     this.options = [];
     this.listeners = {};
+    this.listenerOptions = {};
     const own = this;
     this.dataset = new Proxy({}, {
       get: (_, k) => own.getAttribute("data-" + String(k).replace(/[A-Z]/g, c => "-" + c.toLowerCase())) ?? undefined,
@@ -71,7 +72,10 @@ export class Element {
   set textContent(v) { this.replaceChildren(...(v === "" || v == null ? [] : [String(v)])); }
   get isConnected() { return this.connected || !!this.parentNode?.isConnected; }
   add(option) { this.options.push(option); }
-  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+  addEventListener(type, fn, options) {
+    (this.listeners[type] ??= []).push(fn);
+    (this.listenerOptions[type] ??= []).push(options);
+  }
   focus() { document.activeElement = this; }
   contains(node) {
     for (let n = node; n; n = n.parentNode) if (n === this) return true;

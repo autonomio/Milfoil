@@ -57,7 +57,8 @@ The thread has one scale for each quantity that can move and one for the result.
 
 - Where a check returned the claim's rule with the scales of an alignment chart, every true case is one straight line.
   Pull any end, the result included, and the line turns about the far end. Pulling the result moves the quantity next
-  to it and holds the far one.
+  to it. Where that one cannot give the result inside its range, the next one that can moves instead, the others held.
+  Where none can, the one next to it goes as far as its range lets it, toward the result asked for.
 - With three or more quantities, or where the rule came without scales, the thread bends from scale to scale, and says
   so. Each end still answers, because the page still works the rule out.
 - Where no check returned a rule, as when the solver that writes rules was not picked or could not write this one, the
@@ -74,7 +75,10 @@ names no solver to find it.
 - `result`: the result's name. `names`: the quantities that can move, each a name in the claim's `domain`.
 - `gives`: for the result, `[tree]`, the result from the quantities. For a quantity, a list of trees, each one way to
   get it back from the result and the other quantities. A quantity that cannot be turned is left out.
-- `reach`: `[low, high]`, the lowest and highest result anywhere in the ranges. The result's scale spans it.
+- `reach`: `[low, high]`, the lowest and highest result anywhere in the ranges. The result's scale spans it, so the
+  claim's limit is drawn wherever a world inside the ranges can meet it. Find it with a fixed number of steps, never by
+  the clock: SymPy works out a fine grid for up to three quantities and, for more, moves the most extreme draws along one
+  quantity's range at a time, three times over.
 - `fixed`: `{name: value}` for quantities held at one value, if any. `occasions`: the number of occasions, if more than one.
 - `while`: `[[tree, op, tree], ...]`, where the formula applies, with `op` one of `<`, `<=`, `>`, `>=`. Outside, the
   result has no value, and the thread says the formula does not apply there.
