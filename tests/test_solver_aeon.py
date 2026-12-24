@@ -1,6 +1,7 @@
 """AEON as a solver: arrows in, loops and lasting changes out, each count checked by hand a second way."""
 
 import copy
+import itertools
 import json
 import os
 from pathlib import Path
@@ -278,6 +279,56 @@ class RunTests(unittest.TestCase):
         self.assertEqual(aeon.run(claim(keeps)).details["open"],
                          [dict(thing="x", forms=["x needs no restart; then x stays as it is", "x whenever there is no restart"])])
 
+    def test_without_a_loop_through_it_the_trouble_is_driven_by_what_leads_into_it(self):
+        found = aeon.run(claim(small("a ->? x", "b ->? x", outside={"a": "open", "b": "open"}))).details
+        self.assertIn("These arrows have no loop, so the trouble cannot keep itself going: where it keeps going, what leads into "
+                      "it drives it.", found["says"])
+        # A loop that only leads into the trouble is what holds it there, so it is never said to be outside the loops.
+        upstream = aeon.run(claim(small("a -> b", "b -> a", "a -> x"))).details
+        self.assertEqual((upstream["ways"], upstream["keeps"], upstream["loops_found"]), (1, 1, 1))
+        self.assertIn("No loop runs through the trouble, so it cannot keep itself going: where it keeps going, what leads into "
+                      "it drives it.", upstream["says"])
+
+    def test_pairs_that_tie_are_all_counted_and_the_one_named_is_not_the_only_one(self):
+        found = aeon.run(claim(small("a ->? x", "b ->? x", "c ->? x", outside={name: "open" for name in "abc"}))).details
+        # The second way, by hand: every table for x in which turning a fact on never turns x off, with each fact on or off.
+        # Nothing feeds back, so a way ends the trouble from anywhere exactly where its table leaves x off.
+        points = list(itertools.product((0, 1), repeat=3))
+        tables = [dict(zip(points, bits)) for bits in itertools.product((0, 1), repeat=8)
+                  if all(bits[i] <= bits[j] for i, p in enumerate(points) for j, q in enumerate(points)
+                         if all(u <= v for u, v in zip(p, q)))]
+
+        def ends(held):
+            return sum(not table[tuple(held.get(name, given[k]) for k, name in enumerate("abc"))]
+                       for table in tables for given in points)
+        self.assertEqual((len(tables), found["ways"], found["calm_anywhere"]), (20, 160, ends({})))
+        self.assertEqual(found["best"], [dict(hold=name, to="off", ends=ends({name: 0})) for name in "abc"])
+        self.assertEqual([(row["things"], row["on"], row["ends"]) for row in found["pairs"]],
+                         [([p, q], [False, False], ends({p: 0, q: 0})) for p, q in itertools.combinations("abc", 2)])
+        self.assertEqual((ends({"a": 0}), ends({"a": 0, "b": 0})), (106, 132))
+        self.assertIn("Holding a, b or c off for good ends it from anywhere in 106 of 160, but no one change does in all 160, and "
+                      "no two together do; holding a off and b off together comes closest, in 132 of 160, as do two other pairs.",
+                      found["says"])
+
+    def test_a_long_list_of_loops_keeps_the_main_one_and_those_through_the_trouble(self):
+        # Five things that each push every other make 84 loops; x and a push each other, one loop more and the only one
+        # through x. The search finds it 65th, so a list cut at the first 40 found would leave it out.
+        five = [f"{p} -> {q}" for p in "abcde" for q in "abcde" if p != q]
+        binding = small(*five, "a -> x", "x -> a", rules={name: dict(rule="any", basis="told", source="said so") for name in "abcde"})
+        found = aeon.run(claim(binding)).details
+        self.assertEqual((found["loops_found"], found["loops_complete"], len(found["loops"])), (85, True, aeon.LOOPS))
+        self.assertEqual((found["main_loop"], found["loops"][0]["runs"]), ("x → a → x", "x → a → x"))
+        self.assertEqual([row["through_trouble"] for row in found["loops"]], [1] + [0] * (aeon.LOOPS - 1))
+        self.assertEqual((found["shows"]["main"], found["shows"]["all_loops"], found["shows"]["complete"]), (0, 85, True))
+        self.assertIn("One loop feeds the trouble, x → a → x.", found["says"])
+        # Through a run 65 loops, more than are listed, so the page is told that not every one of them is there.
+        binding.update(trouble=dict(called="the trouble", when={"a": True}), calm=dict(called="calm", when={"a": False}))
+        found = aeon.run(claim(binding)).details
+        self.assertTrue(found["loops_complete"])
+        self.assertEqual((found["shows"]["main"], found["shows"]["complete"]), (0, False))
+        self.assertTrue(all(row["through_trouble"] for row in found["loops"]))
+        self.assertIn("65 loops feed the trouble, the main one a → b → a.", found["says"])
+
     def test_what_the_page_needs_is_dropped_rather_than_sent_too_big(self):
         with patch.object(aeon, "_shows", return_value={"too": "x" * 300_000}):
             self.assertIsNone(aeon.run(claim(QUARREL)).details["shows"])
@@ -316,6 +367,27 @@ class GuardTests(unittest.TestCase):
                         aeon._isolated(self.job(**more))
                     messages.add(str(caught.exception))
                 self.assertEqual(len(messages), 1)
+
+    def test_a_loop_search_stopped_at_its_limit_keeps_what_it_found_and_says_so(self):
+        three = small("x -> y", "y -> x", "y -> z", "z -> y", "z -> x")
+        whole = aeon.run(claim(three))
+        self.assertEqual((whole.details["loops_found"], whole.details["loops_complete"]), (3, True))
+        self.assertIn("Two loops feed the trouble, the main one x → y → x.", whole.details["says"])
+        with patch.object(aeon, "SEARCH", 5):
+            part = aeon.run(claim(three))
+        self.assertNotEqual(part.status, "error", part.details)
+        self.assertEqual((part.details["loops_found"], part.details["loops_complete"], part.details["shows"]["complete"]),
+                         (2, False, False))
+        self.assertEqual({key: part.details[key] for key in COUNTS}, {key: whole.details[key] for key in COUNTS})
+        self.assertIn("At least two loops feed the trouble, the main one x → y → x; the search for loops stopped before it had "
+                      "them all.", part.details["says"])
+        self.assertIn("The search for loops stopped after 5 steps, so the loops named may not be all of them.", part.limitations)
+        self.assertNotIn("search for loops", " ".join(whole.limitations))
+        with patch.object(aeon, "SEARCH", 1):
+            none = aeon.run(claim(three))
+        self.assertEqual((none.status, none.details["loops_found"], none.details["main_loop"]), (whole.status, 0, None))
+        self.assertIn("The search for loops stopped before it found one through the trouble.", none.details["says"])
+        self.assertNotIn("No loop", none.details["says"])
 
     def test_aeon_s_own_control_runs_only_where_the_work_stayed_small(self):
         made = aeon._job

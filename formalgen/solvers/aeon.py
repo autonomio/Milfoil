@@ -480,12 +480,13 @@ def _variant(drawing, i):
 
 
 def loops(drawing):
-    """Every loop in the drawing, each once, from its earliest thing. Returns the loops and whether the search finished."""
+    """Every loop in the drawing, each once, from its earliest thing, those through the trouble first. Returns the loops
+    and whether the search finished; a search stopped at its limit returns the loops it had found."""
     order = {name: i for i, name in enumerate(drawing.things)}
     out = {name: [] for name in drawing.things}
     for i, arrow in enumerate(drawing.arrows):
         out[arrow.source].append((arrow.target, i))
-    found, steps = [], 0
+    found, steps, complete = [], 0, True
     for start in drawing.things:
         stack = [(start, [start], [], iter(out[start]))]
         while stack:
@@ -496,12 +497,15 @@ def loops(drawing):
                 continue
             steps += 1
             if steps > SEARCH:
-                return found, False
+                complete = False
+                break
             target, arrow = step
             if target == start:
                 found.append((tuple(path), tuple(used + [arrow])))
             elif order[target] > order[start] and target not in path:
                 stack.append((target, path + [target], used + [arrow], iter(out[target])))
+        if not complete:
+            break
     rows, first = [], list(drawing.trouble)
     for path, used in found:
         # Each loop reads from the first thing of the trouble it runs through, so it starts where the reader looks.
@@ -515,7 +519,9 @@ def loops(drawing):
                          doubted=any(drawing.arrows[arrow].doubted for arrow in used),
                          guessed=sum(drawing.arrows[arrow].doubted or drawing.arrows[arrow].basis == "usual" for arrow in used),
                          trouble=sum(name in drawing.trouble for name in path)))
-    return rows, True
+    # The loops through the trouble first, so that a list cut short still holds them.
+    rows.sort(key=lambda row: not row["trouble"])
+    return rows, complete
 
 
 def _main(rows):
@@ -700,8 +706,9 @@ def _room(got, change, key=None):
     return [round(min(shares, default=whole), 6), round(max(shares, default=whole), 6)]
 
 
-def _says(drawing, got, rows, main, best, hang):
-    """What the run shows, in a few plain sentences, the last one always the main risk."""
+def _says(drawing, got, rows, main, best, hang, complete=True):
+    """What the run shows, in a few plain sentences, the last one always the main risk. complete says whether the search
+    for loops finished; where it did not, the loops are counted as at least those it found."""
     n, called = got["ways"], drawing.called
     trouble, calm = called["trouble"], called["calm"]
     if n == 1:
@@ -717,22 +724,30 @@ def _says(drawing, got, rows, main, best, hang):
                  f"and {calm} can last in {_of(got['calm_lasts'], n, True)}."]
     feeding = [row for row in rows if row["trouble"] and row["sign"] > 0]
     returning = [row for row in rows if row["trouble"] and row["sign"] < 0]
+    least, stopped = ("", "") if complete else ("at least ", "; the search for loops stopped before it had them all")
     if main is not None and rows[main]["sign"] > 0:
-        lines.append(f"{_count(len(feeding), 'loop').capitalize()} feed{'s' if len(feeding) == 1 else ''} {trouble}, "
-                     f"{'the main one ' if len(feeding) > 1 else ''}{_loop_words(drawing, rows[main])}.")
+        lines.append(f"{(least + _count(len(feeding), 'loop')).capitalize()} feed{'s' if len(feeding) == 1 else ''} {trouble}, "
+                     f"{'the main one ' if len(feeding) > 1 else ''}{_loop_words(drawing, rows[main])}{stopped}.")
     elif main is not None:
-        lines.append(f"No loop feeds {trouble}, but {_count(len(returning), 'loop')} bring{'s' if len(returning) == 1 else ''} it back, "
-                     f"{'the main one ' if len(returning) > 1 else ''}{_loop_words(drawing, rows[main])}.")
+        lines.append(f"No loop{'' if complete else ' found'} feeds {trouble}, but {least}{_count(len(returning), 'loop')} "
+                     f"bring{'s' if len(returning) == 1 else ''} it back, "
+                     f"{'the main one ' if len(returning) > 1 else ''}{_loop_words(drawing, rows[main])}{stopped}.")
+    elif not complete:
+        lines.append(f"The search for loops stopped before it found one through {trouble}.")
     elif got["keeps"]:
-        lines.append(f"No loop runs through {trouble}, so where it lasts, something outside the loops holds it there.")
+        # Without a loop through it, the trouble is set by what leads into it, which may be outside facts or other loops.
+        lines.append(f"{'No loop runs through ' + trouble + ', so it' if rows else 'These arrows have no loop, so ' + trouble} "
+                     "cannot keep itself going: where it keeps going, what leads into it drives it.")
     top = best[0]["ends"] if best else 0
     pairs = got.get("pairs") or []
     pair = pairs[0] if pairs else None
     both_held = pair and f"holding {_held(pair['things'][0], pair['on'][0])} and {_held(pair['things'][1], pair['on'][1])} together"
+    # Pairs that tie are all counted, so that the one named is never taken for the only one.
+    also = f", as {'does' if len(pairs) == 2 else 'do'} {_count(len(pairs) - 1, 'other pair')}" if len(pairs) > 1 else ""
     if pair and pair["ends"] == n:
-        tail = f"; {both_held} does"
+        tail = f"; {both_held} does{also}"
     elif pair:
-        tail = f", and no two together do; {both_held} comes closest, in {_of(pair['ends'], n)}"
+        tail = f", and no two together do; {both_held} comes closest, in {_of(pair['ends'], n)}{also}"
     elif "pairs" in got:
         tail = ", and no two together do either" if n == 1 else ", and no two together end it in any of them"
     elif not got.get("checked", True):
@@ -746,8 +761,8 @@ def _says(drawing, got, rows, main, best, hang):
             lines.append(f"{now}{f', in {_all(n)} ways' if n > 1 else ''}.")
         else:
             if pair and pair["ends"] > base:
-                more = f"; {both_held} does, in {_all(n)} ways" if pair["ends"] == n else \
-                    f"; {both_held} does in {_of(pair['ends'], n)}"
+                more = f"; {both_held} does, in {_all(n)} ways{also}" if pair["ends"] == n else \
+                    f"; {both_held} does in {_of(pair['ends'], n)}{also}"
             elif "pairs" in got:
                 more = ", and no two held together do either"
             elif not got.get("checked", True):
@@ -832,7 +847,9 @@ def _shows(drawing, got, rows, main, complete, places, variants):
                      said=a.said) for a in drawing.arrows],
         loops=[dict(things=row["things"], arrows=row["arrows"], sign=row["sign"], feeds=bool(row["trouble"]) and row["sign"] > 0,
                     returns=bool(row["trouble"]) and row["sign"] < 0, doubted=row["doubted"]) for row in listed],
-        all_loops=len(rows), complete=complete, main=main if main is None or main < LOOPS else None,
+        # complete: every loop through the trouble is in loops, as the search finished and none was cut from the list.
+        all_loops=len(rows), complete=complete and sum(1 for row in rows if row["trouble"]) <= LOOPS,
+        main=main if main is None or main < LOOPS else None,
         now={key: got[key] for key in ("keeps", "lasts", "comes_back", "calm_lasts", "calm_anywhere", "both", "sure", "starts")}
         | dict(marks=got["marks"]),
         holds=[dict(thing=row["thing"], on=row["on"], by_definition=row["by_definition"], as_given=row["as_given"], ends=row["ends"],
@@ -872,6 +889,9 @@ def run(claim: Claim) -> Evidence:
         return failed("AEON (biodivine_aeon) is not installed. Install Milfoil with its solvers extra", "unavailable")
     rows, complete = loops(drawing)
     main = _main(rows)
+    if main is not None:
+        rows.insert(0, rows.pop(main))  # The main loop first, so that a list cut short never leaves it out.
+        main = 0
     job, texts = _job(drawing)
     try:
         got = _isolated(job)
@@ -904,7 +924,7 @@ def run(claim: Claim) -> Evidence:
         witness = dict(rules={form["thing"]: describe_form(drawing, form, form["tables"][0]) for form in got["forms"]},
                        note="One of the ways, each open rule at its strictest. In every way it dies down by itself.")
     details = dict(
-        says=_says(drawing, got, rows, main, best, hang),
+        says=_says(drawing, got, rows, main, best, hang, complete),
         ways=n, keeps=got["keeps"], lasts=got["lasts"], comes_back=got["comes_back"], calm_lasts=got["calm_lasts"],
         calm_anywhere=got["calm_anywhere"], both=got["both"],
         loops=[dict(runs=_loop_words(drawing, row), sign="pushing" if row["sign"] > 0 else "holding back",
@@ -931,7 +951,8 @@ def run(claim: Claim) -> Evidence:
     if len(json.dumps(details["shows"])) > 256_000:
         details["shows"] = None
     tested = () if _installed() == VERSION else (f"AEON {_installed()} is installed, but this solver was tested with {VERSION}.",)
-    return Evidence("aeon", claim.id, KIND, status, details, limitations(drawing) + tested, witness)
+    cut = () if complete else (f"The search for loops stopped after {SEARCH:,} steps, so the loops named may not be all of them.",)
+    return Evidence("aeon", claim.id, KIND, status, details, limitations(drawing) + tested + cut, witness)
 
 
 CARD = Card(

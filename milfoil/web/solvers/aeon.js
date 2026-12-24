@@ -231,11 +231,15 @@ export function show(parent, check, context = {}) {
   const holding = () => pair ? pair.things : [...hold.keys()];
   function valueOf(name) { return pair ? pair.on[pair.things.indexOf(name)] : hold.get(name); }
 
+  // s.complete: every loop through the trouble is listed. The solver lists those loops first, so where none is listed
+  // and the list is not whole, the search for loops stopped before it found one.
   function fall() {
-    if (!through.length) return `No loop runs through ${trouble}.`;
+    if (!through.length) {
+      return s.complete ? `No loop runs through ${trouble}.` : `The search for loops stopped before it found one through ${trouble}.`;
+    }
     const fallen = through.filter(l => l.things.some(t => holding().includes(t))), left = through.length - fallen.length;
-    const some = s.complete ? "" : `Of the ${count(through.length, "loop")} shown, `;
-    const all = through.length === 1 ? "the one loop" : `all ${count(through.length, "loop")}`;
+    const some = s.complete ? "" : "Of the loops listed, ";
+    const all = through.length === 1 ? "the one loop" : through.length === 2 ? "both loops" : `all ${count(through.length, "loop")}`;
     if (!fallen.length) return capital(`${some}${all} through ${trouble} ${through.length === 1 ? "stays" : "stay"}.`);
     if (!left) return capital(`${some}${all} through ${trouble} ${through.length === 1 ? "falls" : "fall"}.`);
     return capital(`${some}${count(fallen.length, "loop")} through ${trouble} ${fallen.length === 1 ? "falls" : "fall"}, ` +

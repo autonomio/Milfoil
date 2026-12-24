@@ -152,7 +152,7 @@ On the desk, a small square for each combination sits under the count of cases i
 
 ## Ask why it keeps happening
 
-`aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so and names the best two held together. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
+`aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so, names the best two held together and says how many other pairs do as well. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
 
 ```json
 "parameters": {
@@ -179,7 +179,7 @@ On the desk, a small square for each combination sits under the count of cases i
 | `outside` | Every thing no arrow points into: `"open"`, which tries on and off, or `{"is": true or false, "basis", "source"}`. |
 | `trouble`, `calm` | `{"called": "a few of the reader's words", "when": {thing: true or false}}`. Calm differs from the trouble on at least one thing. The statement is "the fight keeps going", with the trouble's own words. |
 
-It is `supported` when the trouble can keep going in every way, `counterexample` in none, and `inconclusive` in some. Each thing is on or off, and one thing changes at a time, in any order. Milfoil writes the AEON text itself from the checked arrows, so nothing in the binding reaches AEON as text. Up to 14 things, 4 arrows into a thing whose rule is left open, and 1,048,576 ways are taken. AEON runs in a process of its own that may work through 120 million symbolic nodes, with no set above 250,000. After 120 seconds of computing or 2 GB of memory it is stopped, and the check returns an error that says what to draw differently. Only a local desk and the command line run it.
+It is `supported` when the trouble can keep going in every way, `counterexample` in none, and `inconclusive` in some. Each thing is on or off, and one thing changes at a time, in any order. Milfoil writes the AEON text itself from the checked arrows, so nothing in the binding reaches AEON as text. Up to 14 things, 4 arrows into a thing whose rule is left open, and 1,048,576 ways are taken. Up to 40 loops are listed, the main one first and then those through the trouble. The search for loops stops after 200,000 steps, and the answer then says so. AEON runs in a process of its own that may work through 120 million symbolic nodes, with no set above 250,000. After 120 seconds of computing or 2 GB of memory it is stopped, and the check returns an error that says what to draw differently. Only a local desk and the command line run it.
 
 ## Choose a backend
 

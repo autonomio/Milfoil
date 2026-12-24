@@ -44,6 +44,18 @@ for (const file of process.argv.slice(2)) {
       else if (row.ends) expect(line.textContent.includes(` in ${ways(row.ends, s.ways)}`) || s.ways === 1,
                                 `${name}: holding ${thing} ${on} says ${row.ends} of ${s.ways}: ${line.textContent}`);
       else expect(line.textContent.includes("does not end"), `${name}: holding ${thing} ${on} says it does not end it`);
+      // The loops line never claims more than the list holds: s.complete says every loop through the trouble is listed.
+      if (!row.by_definition && !row.as_given) {
+        const text = line.textContent, through = s.loops.filter(l => l.feeds || l.returns);
+        if (!through.length) {
+          expect(text.includes(s.complete ? `No loop runs through ${s.called.trouble}.`
+                                          : `The search for loops stopped before it found one through ${s.called.trouble}.`),
+                 `${name}: with no loop through it listed, the line says why: ${text}`);
+        } else {
+          expect(text.includes(` through ${s.called.trouble} `) && text.includes("Of the loops listed") === !s.complete,
+                 `${name}: the loops line says whether every loop through it is listed: ${text}`);
+        }
+      }
       const cut = arrows(root).filter(a => a.classList.contains("aeon-cut")).map(a => +a.getAttribute("data-arrow"));
       const into = s.arrows.map((a, i) => a.target === thing ? i : -1).filter(i => i >= 0);
       expect(JSON.stringify(cut) === JSON.stringify(into), `${name}: holding ${thing} greys exactly the arrows into it`);
