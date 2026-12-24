@@ -253,6 +253,17 @@ class RunTests(unittest.TestCase):
                 self.assertIn(aeon.RISK, json.dumps(found.details["shows"]))
                 self.assertLess(len(json.dumps(found.details["shows"])), 256_000)
 
+    def test_names_and_open_facts_read_well_inside_a_sentence(self):
+        binding = dict(arrows=[arrow("rain -> flooding"), arrow("flooding -> flooding")], outside={"rain": "open"},
+                       trouble=dict(called="The flooding", when={"flooding": True}),
+                       calm=dict(called="A dry cellar", when={"flooding": False}))
+        found = aeon.run(claim(binding))
+        self.assertTrue(found.details["says"].startswith("Of the 4 ways these arrows could combine, the flooding can keep going in 3, "
+                                                         "and a dry cellar can last in 3."), found.details["says"])
+        self.assertEqual(found.details["open"][0], dict(thing="rain", forms=["rain is off", "rain is on"]))
+        binding["trouble"]["called"] = "NHS waiting lists"
+        self.assertEqual(aeon.binding(binding).called["trouble"], "NHS waiting lists")
+
     def test_what_the_page_needs_is_dropped_rather_than_sent_too_big(self):
         with patch.object(aeon, "_shows", return_value={"too": "x" * 300_000}):
             self.assertIsNone(aeon.run(claim(QUARREL)).details["shows"])

@@ -60,8 +60,8 @@ BINDING = (
     'rules (optional) maps a thing to {"rule":"all" (it needs every arrow in), "any" (one is enough) or a rule over its own '
     'arrows such as "criticised | long_hours" with !, &, | and brackets,"basis":...,"source":...}. outside maps every thing '
     'no arrow points into to "open" (tries on and off) or {"is":true or false,"basis":...,"source":...}. trouble and calm '
-    'are {"called":a few of the reader\'s words, such as "the fight","when":{thing:true or false}}; calm differs from the '
-    'trouble on at least one thing. '
+    'are {"called":a few of the reader\'s words that name it inside a sentence, in lower case and without commas, such as '
+    '"the fight","when":{thing:true or false}}; calm differs from the trouble on at least one thing. '
     'The statement is "<what is called trouble> keeps going".')
 GUIDE = """AEON: why does it keep happening?
 - Asks: what keeps itself going, and which one lasting change would end it?
@@ -304,9 +304,21 @@ def _rule(thing, row, into):
     return tree, *_basis(row, what), words
 
 
+# Words that start a name but read in lower case inside a sentence, where every name the reader gave is placed.
+_LEADING = {"the", "a", "an", "my", "our", "your", "his", "her", "their", "its", "this", "that", "these", "those"}
+
+
+def _inside(words):
+    """A name as it reads inside a sentence: a leading article or possessive in lower case, the rest as given."""
+    first, space, rest = words.partition(" ")
+    if first.lower() in _LEADING and first[:1].isupper() and first[1:] in ("", first[1:].lower()):
+        return first.lower() + space + rest
+    return words
+
+
 def _state(value, what, things):
     _object(value, what, ("called", "when"))
-    called = _text(value["called"], f"{what} called", 60)
+    called = _inside(_text(value["called"], f"{what} called", 60))
     when = value["when"]
     if not isinstance(when, dict) or not when:
         raise ValueError(f"{what} when maps one or more things to true (on) or false (off)")
@@ -619,7 +631,7 @@ def describe_form(drawing, form, table):
     """A rule form in plain words: when the thing is on, from its smallest sets of pushes. Signs come from the arrows."""
     thing, inputs = form["thing"], form["inputs"]
     if not inputs:
-        return f"{label(thing)} {'on' if table[0] else 'off'}"
+        return f"{label(thing)} is {'on' if table[0] else 'off'}"
     into = [arrow for arrow in drawing.arrows if arrow.target == thing]
     sign = {arrow.source: arrow.sign for arrow in into}
     rows = list(product((False, True), repeat=len(inputs)))
