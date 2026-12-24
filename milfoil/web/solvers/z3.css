@@ -19,6 +19,7 @@
 .solver-form[data-solver="z3"] .z3-range { top:12px; height:2px; background:var(--muted); border-radius:1px }
 .solver-form[data-solver="z3"] .z3-proved { top:5px; bottom:5px; border:1px solid var(--ink); border-radius:2px;
   background:repeating-linear-gradient(-45deg, var(--ink) 0 1.3px, transparent 1.3px 5px); transition:left .12s, width .12s }
+.solver-form[data-solver="z3"] .z3-proved.z3-elsewhere { opacity:.35; transition:none }
 .solver-form[data-solver="z3"] .z3-asked { top:1px; bottom:1px; border:1.4px dashed var(--z3-pink); border-radius:3px; transition:left .12s, width .12s }
 .solver-form[data-solver="z3"] .z3-best { top:3px; bottom:3px; width:0; border-left:1.4px solid var(--ink); transform:translateX(-.7px) }
 .solver-form[data-solver="z3"] .z3-here { top:8px; width:10px; height:10px; border:1.6px solid var(--ink); border-radius:50%;
