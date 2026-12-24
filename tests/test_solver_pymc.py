@@ -172,12 +172,16 @@ class HandedOverTests(unittest.TestCase):
 class DiagnosticsTests(unittest.TestCase):
     def test_it_never_loads_matplotlib(self):
         # The whole of ArviZ loads matplotlib, whose font cache can fail on a busy Mac. Code beside the model is learned
-        # here in this process, so that what it loads can be seen too.
+        # here in this process, so that what it loads can be seen too. The check against a published posterior loads the
+        # same statistics, without its 30-second fit.
         script = f"""
 import json, sys
+from importlib import import_module
 from unittest.mock import patch
-from formalgen import fuller_model, milfoil as solving
+from formalgen import fuller_model, milfoil as solving, solver_posterior
 from formalgen.solvers import card
+for name in ("pymc", "numpy", solver_posterior._STATISTICS):
+    import_module(name)
 sys.path.insert(0, {str(ROOT / "tests")!r})
 from test_solver_pymc import SALES, SALES_CODE, SHIFT, ask
 
