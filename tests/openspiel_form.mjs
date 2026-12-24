@@ -114,6 +114,14 @@ for (const [name, check] of Object.entries(evidence)) {
   for (let k = 0; k <= most; k++) allowed.add(String(k));
   const looked = () => {
     for (const n of texts(root).flatMap(numbers)) expect(allowed.has(n), name + ": the form shows " + n + ", which the solver did not return");
+    // Always only where the shares drawn leave nothing else, and almost always where a share too small to show is left.
+    for (const words of root.querySelectorAll(".os-words")) {
+      const shown = words.parentNode.querySelectorAll(".os-part").map(part => Number(part.style.flexGrow) || 0);
+      if (/^always /.test(words.textContent)) expect(shown.filter(x => x > 0).length === 1, name + ": the form says " + words.textContent +
+                                                     " where another move has a share");
+      if (shown.some(x => x > 0 && x < .005)) expect(/^almost always /.test(words.textContent) || shown.filter(x => x >= .005).length > 1,
+                                                    name + ": the form says " + words.textContent + " where a move has a share too small to show");
+    }
   };
   // Where it settles: the bars are the first way the sentence names, the one in which you get most.
   const groups = new Map();

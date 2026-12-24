@@ -6,9 +6,11 @@ from itertools import product
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +45,13 @@ def rows(sides, table):
 
 def efg(sides, lines):
     return f'EFG 2 R "game" {{ {" ".join(f"{chr(34)}{side}{chr(34)}" for side in sides)} }} ""\n' + "\n".join(lines) + "\n"
+
+
+def table(sides, pays):
+    """A table for two sides, from {(move, move): (what the first gets, what the second gets)}."""
+    (one, first), (two, second) = sides.items()
+    return dict(moves={one: first, two: second},
+                pays=[dict(moves={one: a, two: b}, pays={one: pays[a, b][0], two: pays[a, b][1]}) for a in first for b in second])
 
 
 def mine(evidence):
@@ -149,6 +158,13 @@ KICKS = dict(me="kicker", unit="goals per kick", times="kicks",
                                   lambda k, g: (float(SCORES[k, g]), -float(SCORES[k, g])))))
 
 
+ROUNDED = table(dict(me=["a", "b"], rival=["x", "y"]), {("a", "x"): ("350.0004", 1), ("a", "y"): (2, 0), ("b", "x"): (1, 1), ("b", "y"): (1, 0)})
+COL_ZERO = table(dict(me=["T", "B"], col=["L", "R"]), {("T", "L"): (1, 0), ("T", "R"): (0, 0), ("B", "L"): (0, 0), ("B", "R"): (1, 0)})
+# You want to match and col to differ, and a match on T pays you 25,000,000.1: col plays L one time in 250,000,001.1.
+RARE = dict(me="me", table=table(dict(me=["T", "B"], col=["L", "R"]),
+                                 {("T", "L"): ("25000000.1", 0), ("T", "R"): (0, 1), ("B", "L"): (0, 1), ("B", "R"): (1, 0)}))
+
+
 @unittest.skipUnless(HAS, "OpenSpiel is not installed")
 class WorkedQuestions(unittest.TestCase):
     """Each question from a different field, each answer held against a second method that does not use the engine."""
@@ -160,11 +176,15 @@ class WorkedQuestions(unittest.TestCase):
     def test_the_cafes_as_the_desk_agent_wrote_them_settle_in_the_same_place(self):
         evidence = once(DESK_CAFES)
         says = evidence.details["says"]
-        self.assertEqual(evidence.status, "counterexample")
+        # Three sides: counting goes through every way in which at most two mix, not every way, so the claim stays undecided.
+        self.assertEqual(evidence.status, "inconclusive")
         for part in ("Moving to 2.8 earns 58 money per day more while the others stay where they are",
                      "to 2.8 they answer far 3.6 and near 2.4, and you get 153 money per day",
                      "You get 225 money per day, against 350 money per day now",
-                     "With owner regulars at 60 you get 175.5 money per day; at 120 it can settle in 2 ways, each paying you 300 money per day."):
+                     "In every way found, you do not end up above what you get now. As counting did not go through every way to settle, "
+                     "this counts as undecided.",
+                     "With owner regulars at 60 you get 175.5 money per day; at 120 it can settle in 2 ways, each paying you 300 money per day. "
+                     "At both 60 and 120, where moves pay the same, counting could not check every mix, so there may be more ways to settle."):
             self.assertIn(part, says)
         # The same place as the cafés written here: the sides come in another order, the shares are the same.
         same = {side: shares(self.cafes)[(side, side)] for side in ("me", "near", "far")}
@@ -210,7 +230,11 @@ class WorkedQuestions(unittest.TestCase):
         self.assertEqual(best_answers(pay, mixes, "me")["2.40"], 225)
         self.assertIn("you: 2.40 on 77% of days, otherwise 3.60", says)
         self.assertIn("You get 225 euros a day, against 350 euros a day now", says)
-        self.assertEqual(evidence.status, "counterexample")
+        # Counting went through every way in which at most two of the three mix, and learning looked for the rest: in every way
+        # found you get less than now, but a way in which all three mix could still pay more, so it stays undecided.
+        self.assertIn("In every way found, you do not end up above what you get now. As counting did not go through every way to "
+                      "settle, this counts as undecided.", says)
+        self.assertEqual(evidence.status, "inconclusive")
         # No combination of prices is one that every café keeps.
         self.assertFalse([cell for cell in product(prices, repeat=3) if all(
             pay(dict(zip(order, cell)))[side] >= max(pay(dict(zip(order, cell)) | {side: p})[side] for p in prices) for side in order)])
@@ -402,6 +426,45 @@ class RepeatsAndShows(unittest.TestCase):
         fresh = subprocess.run([sys.executable, "-c", code], input=json.dumps(BLUFF), capture_output=True, text=True, cwd=ROOT, env=env)
         self.assertEqual(fresh.stdout.strip(), first, fresh.stderr[-500:])
 
+    def test_the_same_claim_reads_the_same_on_every_computer(self):
+        # These sentences were written on an arm64 Mac, and CI writes them again on Linux x86_64. Every number in them is
+        # counted exactly; learning, whose last digits may differ from one computer to another, only says whether it agrees.
+        self.assertEqual(once(BLUFF).details["says"], (
+            "If agent sees your move before answering: to raise it answers (has no rival) claims, and you get 18 thousand euros; to hold "
+            "it answers (has no rival) accepts, and you get 24 thousand euros. No set of moves is one that every side would keep, so it "
+            "settles only if they mix. Where it settles: you: (hears the claim) raise 20% of those times, otherwise hold; agent: (has no "
+            "rival) claims 30% of those times, otherwise accepts. You get 24.72 thousand euros. Nobody can gain by changing alone; "
+            "counting checked it exactly and learning agrees. Counting went through every mix of moves the two could make, so there is no "
+            "other way to settle. With rival chance at 0.1 you get 27.36 thousand euros; at 0.4 you get 19.44 thousand euros. Your own "
+            "way to play stays the same. " + openspiel.RISK))
+        self.assertEqual(once(KICKS).details["says"], (
+            "If keeper sees your move before answering: to natural side it answers natural side, and you get 0.704 goals per kick; to "
+            "other side it answers other side, and you get 0.64 goals per kick. No set of moves is one that every side would keep, so it "
+            "settles only if they mix. Where it settles: you: natural side on 56% of kicks, otherwise other side; keeper: natural side on "
+            "58% of kicks, otherwise other side. You get 0.7884 goals per kick. Nobody can gain by changing alone; counting checked it "
+            "exactly and learning agrees. Counting went through every mix of moves the two could make, so there is no other way to "
+            "settle. What one side gains the other loses, so every way to settle gives each side the same. " + openspiel.RISK))
+
+    def test_every_number_in_the_evidence_is_counted_or_rounded_before_it_enters(self):
+        def floats(value):
+            if isinstance(value, float):
+                yield value
+            elif isinstance(value, dict):
+                for item in value.values():
+                    yield from floats(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from floats(item)
+        for binding in (CAFES, BLUFF, FLU, KICKS, AUCTION, ENTRY, RARE):
+            evidence = once(binding)
+            with self.subTest(says=evidence.details["says"][:60]):
+                long = [x for x in floats(evidence.details) if float(f"{x:.6g}") != x]
+                self.assertEqual(long, [])
+                # Where counting answered, learning's own numbers stay out: what is left to gain is counted too.
+                self.assertNotIn("learned", evidence.details["shows"])
+                self.assertEqual(evidence.details["gains"], [max(row["gains"][k] for row in evidence.details["settles"])
+                                                             for k in range(len(evidence.details["sides"]))])
+
     def test_what_the_page_needs_is_worked_out_and_small(self):
         evidence = once(CAFES)
         shows = evidence.details["shows"]
@@ -424,11 +487,11 @@ class LivingForm(unittest.TestCase):
     def test_the_form_only_looks_up_and_replays_what_the_solver_returned(self):
         checks = {name: dict(solver=e.solver, claim_id=e.claim_id, kind=e.kind, status=e.status, details=e.details)
                   for name, e in (("cafes", once(CAFES)), ("bluff", once(BLUFF)), ("entry", once(ENTRY)), ("flu", once(FLU)),
-                                  ("kicks", once(KICKS)), ("auction", once(AUCTION)))}
+                                  ("kicks", once(KICKS)), ("auction", once(AUCTION)), ("rare", once(RARE)))}
         done = subprocess.run([shutil.which("node"), str(ROOT / "tests/openspiel_form.mjs")], input=json.dumps(checks),
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(done.stdout.strip(), "ok 6")
+        self.assertEqual(done.stdout.strip(), "ok 7")
 
 
 class Binding(unittest.TestCase):
@@ -575,8 +638,9 @@ class Guards(unittest.TestCase):
 
     @unittest.skipUnless(HAS, "OpenSpiel is not installed")
     def test_a_process_that_takes_too_much_memory_is_stopped(self):
+        # Memory is looked at every half second, so the game is one that takes the process several seconds.
         with patch.object(openspiel, "MEMORY", 40 << 20):
-            evidence = run(BLUFF)
+            evidence = run(CAFES)
         self.assertEqual(evidence.status, "error")
         self.assertIn("more than 40 MB of memory", evidence.details["error"])
 
@@ -613,6 +677,261 @@ class Guards(unittest.TestCase):
         self.assertEqual(evidence.status, "inconclusive")
         self.assertIn("There is no answer to show", evidence.details["says"])
         self.assertIn("could still gain 0.2 goals per kick", evidence.details["says"])
+
+
+def hidden():
+    """Twelve moves each. Moves 1 to 6 are matching over six: you want to match, the rival to differ. 7 against 7 pays both
+    10. Moves 8 to 12 cost whoever makes them 100."""
+    def pay(i, j):
+        if i >= 8 or j >= 8:
+            return (-100 if i >= 8 else 0, -100 if j >= 8 else 0)
+        if i == 7 or j == 7:
+            return (10, 10) if i == j else (0, 0)
+        return (1, 0) if i == j else (0, 1)
+    moves = [f"m{k}" for k in range(1, 13)]
+    return table(dict(me=moves, rival=moves), {(f"m{i}", f"m{j}"): pay(i, j) for i in range(1, 13) for j in range(1, 13)}), pay
+
+
+class TheGuardReview(unittest.TestCase):
+    """What a second agent found when it tried to get past the guards, each held by a test that fails without its fix."""
+
+    def refused(self, binding, words):
+        with patch.object(openspiel, "_isolated", side_effect=AssertionError("ran")):
+            evidence = run(binding)
+        self.assertEqual(evidence.status, "error", evidence.details)
+        self.assertRegex(evidence.details["error"], words)
+
+    def test_every_number_written_as_text_is_read_by_one_strict_pattern(self):
+        # Python's own reader takes each of these, and from 1e-10000000 builds a number of ten million digits: 11 seconds of
+        # this process. Only the digits 0 to 9 pass, at most 30 in a row, with an exponent of at most two digits.
+        for text in ("1e-10000000", "1e-100", "1e+100", "١٢", "1_000", "0x10", "1/3e5", "inf", "nan", ".5", "1.", "--1", "1 / 3", "1" * 31):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "written with the digits 0 to 9"):
+                    openspiel._exact(text, "x")
+                self.assertIsNone(openspiel._numeric(text))
+        for text, value in (("2.4", F(12, 5)), ("-3", -3), ("+1.5", F(3, 2)), ("1/3", F(1, 3)), ("2.5e3", 2500), ("12.50", F(25, 2)),
+                            (" 7 ", 7), ("1E-2", F(1, 100)), ("0.000000000000000000000000000001", F(1, 10**30))):
+            with self.subTest(text=text):
+                self.assertEqual(openspiel._exact(text, "x"), value)
+        self.assertEqual((openspiel._exact(2.4, "x"), openspiel._exact(10**11, "x"), openspiel._numeric("2.80")), (F(12, 5), 10**11, F(14, 5)))
+        # The same pattern wherever the agent writes a number: in numbers, the claim, a move's name and the game text.
+        moves, pays = dict(me=[1, 2], you=[1, 2]), dict(me="me", you="you")
+        self.refused(dict(me="me", table=dict(moves=moves, pays=pays), numbers=dict(k={"value": "1e-100", "from": "person"})),
+                     "numbers.k.value must be a number written with the digits 0 to 9")
+        self.refused(dict(me="me", table=dict(moves=moves, pays=pays), claim=[">", "1e-100"]), "claimed number must be a number written")
+        self.refused(dict(me="me", table=dict(moves=dict(me=["1e-100", "2"], you=[1, 2]), pays=pays)), "me's moves are names")
+        game = ['p "" 1 1 "a" { "x" "y" } 0', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 1 "" { 1e-100 0 }', 't "" 2 "" { 0 1 }',
+                'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }']
+        self.refused(dict(me="me", game=efg(["me", "you"], game)), "Line 4: what the ending is worth must be a number")
+        # A count in the game text, past Python's own limit of 4,300 digits, is a plain mistake too.
+        self.refused(dict(me="me", game=efg(["me", "you"], [*game[:2], f't "" {"9" * 5000} "" {{ 1 0 }}', *game[3:]])),
+                     "Line 4: number each ending 1, 2, 3 and so on")
+
+    def test_working_out_every_ending_is_counted_before_any_of_it_is_done(self):
+        sides = list("abcdef")
+
+        def binding(ranged):
+            numbers = {name: {"value": 1, "from": "person"} | ({"low": 0, "high": 2} if k < ranged else {}) for k, name in enumerate("uvwxyz")}
+            return dict(me="a", numbers=numbers, table=dict(moves={side: [1, 2, 3, 4] for side in sides}, let=dict(g="+".join(sides + list("uvwxyz"))),
+                                                            pays={side: f"{side} * u + g" for side in sides}))
+        # 4,096 combinations, each worked out in 53 steps: 23 for g and 5 for each side's formula.
+        self.assertEqual(len(openspiel.binding(binding(2))["variants"]), 5)  # 1,085,440 steps in all: under the budget.
+        self.refused(binding(6), r"^Working out every ending would take 2,822,144 steps of arithmetic, more than 2,000,000, 217,088 for each "
+                                 r"of the 13 sets of numbers: as given, and with each range at its low and its high\. Give a range to fewer")
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_claim_is_judged_on_exact_numbers_never_on_rounded_ones(self):
+        # You get 350.0004 exactly, which six digits round to 350.
+        above, at_most = (run(dict(me="me", table=ROUNDED, claim=claim)) for claim in ([">", 350], ["<=", 350]))
+        self.assertEqual(F(above.details["settles"][0]["gets_exact"][0]), F("350.0004"))
+        self.assertEqual((above.status, at_most.status), ("supported", "counterexample"))
+        self.assertIn("You get 350. Nobody can gain by changing alone", above.details["says"])
+        self.assertIn("So you end up above 350, if only just: you get 350.0004.", above.details["says"])
+        self.assertIn("So you do not end up at most 350, if only just: you get 350.0004.", at_most.details["says"])
+        # What you get now is exact too: moving from a to b earns 0.0003, and it settles at b.
+        today = table(dict(me=["a", "b"], rival=["x", "y"]),
+                      {("a", "x"): ("350.0001", 1), ("a", "y"): (2, 0), ("b", "x"): ("350.0004", 1), ("b", "y"): (1, 0)})
+        evidence = run(dict(me="me", table=today, now=dict(me="a", rival="x"), move="b", claim=[">", "now"]))
+        self.assertIn("Moving to b earns 0.0003 more while the others stay where they are", evidence.details["says"])
+        self.assertIn("So you end up above what you get now, if only just: you get 350.0004 against 350.0001 now.", evidence.details["says"])
+        self.assertEqual(evidence.status, "supported")
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_claim_is_undecided_when_counting_stopped_before_the_way_that_breaks_it(self):
+        binding, pay = hidden()
+        evidence = run(dict(me="me", table=binding, claim=[">", 5]))
+        self.assertTrue(evidence.details["looked"]["cut"])
+        self.assertEqual(evidence.status, "inconclusive")
+        self.assertIn("In every way found, you end up above 5. As counting did not go through every way to settle, this counts as "
+                      "undecided.", evidence.details["says"])
+        # The way counting never reached, checked here: both mix evenly over m1 to m6, every one of those is a best answer, and you
+        # get 1/6, far below 5.
+        moves, even = [f"m{k}" for k in range(1, 13)], {f"m{k}": F(1, 6) for k in range(1, 7)}
+
+        def pays(cell):
+            return dict(zip(("me", "rival"), pay(int(cell["me"][1:]), int(cell["rival"][1:]))))
+        for side in ("me", "rival"):
+            earned = best_answers(pays, dict(me=even, rival=even) | {side: dict.fromkeys(moves, F(1))}, side)
+            self.assertEqual({earned[move] for move in even}, {max(earned.values())})
+        self.assertEqual(best_answers(pays, dict(me=even, rival=even) | dict(me=dict(m1=F(1))), "me")["m1"], F(1, 6))
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_range_end_counted_short_leaves_the_claim_undecided_and_says_so(self):
+        binding = dict(me="me", claim=[">", 350], numbers=dict(top={"value": 360, "low": 355, "high": 365, "from": "person"}),
+                       table=table(dict(me=["a", "b"], rival=["x", "y"]), {("a", "x"): ("top", 1), ("a", "y"): (2, 0), ("b", "x"): (1, 0), ("b", "y"): (1, 1)}))
+        self.assertEqual(run(binding).status, "supported")  # The rival's best move hangs on yours, so it rests on counting every mix.
+        found = openspiel._isolated(openspiel.job(openspiel.binding(binding)))
+        next(row for row in found["variants"] if row["end"] == "high")["looked"] |= dict(cut=True, every=False)
+        with patch.object(openspiel, "_isolated", return_value=found):
+            evidence = run(binding)
+        self.assertEqual(evidence.status, "inconclusive")
+        self.assertIn("So you end up above 350. At the ends of the ranges counting did not go through every way to settle, so this counts "
+                      "as undecided.", evidence.details["says"])
+        self.assertIn("With top at 355 you get 355; at 365 you get 365. At 365, counting stopped early, so there may be more ways to "
+                      "settle.", evidence.details["says"])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_where_moves_pay_the_same_it_never_says_there_is_no_further_way(self):
+        evidence = run(dict(me="me", table=COL_ZERO))
+        says = evidence.details["says"]
+        self.assertFalse(evidence.details["looked"]["every"])
+        self.assertNotIn("no further way to settle", says)
+        self.assertIn("Where moves pay the same, counting could not check every mix, so there may be more ways to settle.", says)
+        # One of the ways a single corner leaves out, checked here: you always T and col L half the time. Col gets nothing
+        # whatever happens, so any mix is a best answer for it, and against L half the time T and B both pay you 1/2.
+        earned = best_answers(lambda cell: dict(me=int(cell["me"] + cell["col"] in ("TL", "BR")), col=0),
+                              dict(me=dict(T=F(1), B=F(1)), col=dict(L=F(1, 2), R=F(1, 2))), "me")
+        self.assertEqual(earned, dict(T=F(1, 2), B=F(1, 2)))
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_what_the_others_do_back_to_a_move_never_hangs_on_the_moves_listed_before_it(self):
+        from formalgen.solvers import _openspiel_run as child
+        rng = random.Random(0)
+        cells = {cell: dict(me=rng.randint(0, 9), b=rng.randint(0, 9), c=rng.randint(0, 9)) for cell in product("pqr", "wxyz", "wxyz")}
+
+        def answers(order):
+            spec = openspiel.binding(dict(me="me", table=dict(moves=dict(me=list(order), b=list("wxyz"), c=list("wxyz")), pays=[
+                dict(moves=dict(me=m, b=x, c=y), pays=cells[m, x, y]) for m, x, y in product(order, "wxyz", "wxyz")])))
+            work = openspiel.job(spec)
+            # A budget small enough that counting stops early for every one of your moves.
+            with patch.object(child, "PAIRS", (300_000, 120, 30_000)), patch.object(child, "TIES", (2_000, 60, 200)):
+                found = child.solve(work, work["variants"][0])
+            return {work["sets"][0]["moves"][row["plan"]]: row for row in found["answers"]}, openspiel._story(spec, work, found)[1]
+        (first, says), (second, _) = answers("pqr"), answers("rqp")
+        for move in "pqr":
+            with self.subTest(move=move):
+                self.assertTrue(first[move]["cut"])
+                self.assertEqual(sorted(json.dumps(row["mix"][1:]) for row in first[move]["places"]),
+                                 sorted(json.dumps(row["mix"][1:]) for row in second[move]["places"]))
+        self.assertIn("(counting stopped early), and you get", says)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_numbers_that_move_what_you_get_as_far_as_each_other_are_named_together(self):
+        binding = dict(me="me", numbers={name: {"value": 1, "low": 0, "high": 2, "from": "person"} for name in ("p", "q")},
+                       table=table(dict(me=["a", "b"], rival=["x", "y"]), {("a", "x"): ("10 + p + q", 1), ("a", "y"): (10, 0), ("b", "x"): (0, 1),
+                                                                         ("b", "y"): (0, 0)}))
+        says = run(binding).details["says"]
+        self.assertIn("Of the numbers with a range, p and q move what you get most, and as far as each other. With p at 0 you get 11; "
+                      "at 2 you get 13.", says)
+        self.assertIn("As each side has a move that is best whatever the others do, there is no other way to settle.", says)
+
+    def test_numbers_too_long_to_count_exactly_are_refused_in_plain_words(self):
+        primes = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079]  # Together 33 digits.
+
+        def luck(primes):
+            lines = ['p "" 1 1 "first" { "a" "b" } 0']
+            for k, q in enumerate(primes, 1):
+                lines += [f'c "" {k} "" {{ "stops" 1/{q} "goes on" {q - 1}/{q} }} 0', f't "" {k} "" {{ 1 0 }}']
+            lines += ['p "" 2 1 "guess" { "x" "y" } 0', 't "" 90 "" { 0 1 }', 't "" 91 "" { 2 0 }', 't "" 92 "" { 0 1 }']
+            return dict(me="me", game=efg(["me", "rival"], lines))
+        self.assertEqual(len(openspiel.binding(luck(primes[:7]))["worked"]), 1)  # Seven of them need 28 digits.
+        self.refused(luck(primes), "^Together these chances and payoffs need more than 30 digits after the point to count exactly. Round them")
+
+    def test_the_process_says_in_plain_words_when_its_exact_numbers_grow_too_long(self):
+        from formalgen.solvers import _openspiel_run as child
+        self.assertEqual(child.text(F(1, 3)), "1/3")
+        with self.assertRaisesRegex(child.Plain, "more than 3,600 digits"):
+            child.text(F(1, 3**8000))
+        # A number past Python's own limit, sent straight to the process: the same plain words, not Python's.
+        work = openspiel.job(openspiel.binding(dict(me="me", table=COL_ZERO)))
+        work["variants"][0]["pays"]["2"] = ["1/" + "3" * 5000, "0"]
+        with self.assertRaisesRegex(ValueError, "^Counting this game exactly needs numbers of more than 3,600 digits"):
+            openspiel._isolated(work)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_number_openspiel_cannot_read_is_written_so_it_can(self):
+        # OpenSpiel reads each side of a / as a 32-bit whole number, so 2500000001/10 goes into its text as 250000000.1.
+        self.assertEqual([openspiel._written(F(x)) for x in ("2500000001/10", "1/3", "999999999999", "-7/2", "1/10000000000")],
+                         ["250000000.1", "1/3", "999999999999", "-7/2", "1e-10"])
+        evidence = run(dict(me="me", table=table(dict(me=["T", "B"], col=["L", "R"]),
+                                                 {("T", "L"): ("250000000.1", 1), ("T", "R"): (0, 0), ("B", "L"): (0, 0), ("B", "R"): (1, 1)})))
+        self.assertEqual(evidence.status, "supported", evidence.details.get("error"))
+        self.assertIn('t "" 1 "" { 250000000.1 1 }', evidence.details["game"])
+        self.assertEqual(F(evidence.details["settles"][0]["gets_exact"][0]), F("250000000.1"))
+        rare = efg(["me", "you"], ['c "" 1 "luck" { "rare" 0.0000000001 "usual" 0.9999999999 } 0', 'p "" 1 1 "a" { "x" "y" } 0',
+                                   't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }'])
+        self.assertEqual(run(dict(me="me", game=rare)).status, "supported")
+        # Whatever else its reader might refuse comes back in plain words, never as OpenSpiel's own error.
+        work = openspiel.job(openspiel.binding(dict(me="me", table=COL_ZERO)))
+        work["variants"][0]["efg"] = work["variants"][0]["efg"].replace("{ 1 0 }", "{ 2147483648/2 0 }", 1)
+        with self.assertRaisesRegex(ValueError, "^OpenSpiel could not read the game as Milfoil wrote it, at line 4. Round its numbers"):
+            openspiel._isolated(work)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_always_is_said_only_of_a_move_made_every_time(self):
+        evidence = run(dict(me="me", table=table(dict(me=["T", "B"], col=["L", "R"]),
+                                                 {("T", "L"): ("25000000.1", 1), ("T", "R"): (0, 0), ("B", "L"): (0, 0), ("B", "R"): (1, 1)})))
+        self.assertIn("(3) you: T 50% of the time, otherwise B; col: almost always R, and you get 1", evidence.details["says"])
+        # Checked here: col plays L one time in 25,000,001.1, which is what keeps you between T and B; were it always R, B alone would pay.
+        mixed = next(row for row in evidence.details["settles"] if row["exact"] and F(row["fractions"][0][0]) == F(1, 2))
+        self.assertEqual(F(mixed["fractions"][1][0]), 1 / F("25000001.1"))
+        # The form says it the same way. Its test reads every lane it draws (tests/openspiel_form.mjs).
+        says = once(RARE).details["says"]
+        self.assertIn("Where it settles: you: T 50% of the time, otherwise B; col: almost always R. You get 1.", says)
+        self.assertEqual(F(once(RARE).details["settles"][0]["fractions"][1][0]), 1 / F("25000001.1"))
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_where_counting_went_through_every_way_a_play_learning_ends_at_is_no_other_way(self):
+        # Learning ends where you could still gain about 0.75 by changing, small against the 25,000,000.1 your endings span.
+        # Counting went through every mix and found one way to settle, so that play is not a second one.
+        evidence = once(RARE)
+        self.assertTrue(evidence.details["looked"]["every"])
+        self.assertEqual(len(evidence.details["settles"]), 1)
+        self.assertIn("Nobody can gain by changing alone; counting checked it exactly. Learning alone had not settled after 10,000 rounds; "
+                      "counting found it. Counting went through every mix of moves the two could make, so there is no other way to settle.",
+                      evidence.details["says"])
+
+    def test_what_the_process_prints_is_read_within_bounds(self):
+        stand_ins = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        scripts = dict(
+            garbage="import json, os, sys\njson.load(sys.stdin)\nos.write(1, b'HiGHS v1 banner\\n')\nprint(json.dumps({'error': 'never read'}))\n",
+            noisy="import json, sys\njson.load(sys.stdin)\nfor _ in range(64):\n    sys.stderr.write('x' * (1 << 20))\nsys.exit(1)\n",
+            large="import json, sys\njson.load(sys.stdin)\nprint(json.dumps({'places': ['x' * 1000] * 3000}))\n")
+        for name, code in scripts.items():
+            (stand_ins / f"{name}.py").write_text(code)
+        real = subprocess.Popen
+
+        def through(name):
+            def popen(command, **options):
+                return real([*command[:-1], str(stand_ins / f"{name}.py")], **options)
+            with patch.object(openspiel.subprocess, "Popen", popen), patch.object(openspiel, "ANSWER", 1 << 20):
+                with self.assertRaises(ValueError) as caught:
+                    openspiel._isolated(dict(variants=[]))
+            return str(caught.exception)
+        self.assertRegex(through("garbage"), "^The process that solves the game gave back no answer that could be read")
+        self.assertEqual(through("noisy"), "The game could not be solved: the process that solves it stopped with code 1 before it answered.")
+        self.assertRegex(through("large"), "^The answer of the process that solves the game was larger than 1 MB, so it was not read")
+        # 200 MB on its error stream leaves this process's memory as it was. Read whole, it took 1.7 GB.
+        flood = stand_ins / "flood.py"
+        flood.write_text("import json, sys\njson.load(sys.stdin)\nfor _ in range(200):\n    sys.stderr.write('x' * (1 << 20))\nsys.exit(1)\n")
+        code = ("import resource, subprocess, sys\nfrom unittest.mock import patch\nfrom formalgen.solvers import openspiel\n"
+                "real, before = subprocess.Popen, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+                f"def popen(command, **options):\n    return real([*command[:-1], {str(flood)!r}], **options)\n"
+                "with patch.object(openspiel.subprocess, 'Popen', popen):\n    try:\n        openspiel._isolated(dict(variants=[]))\n"
+                "    except ValueError:\n        pass\n"
+                "print((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) * (1 if sys.platform == 'darwin' else 1024))\n")
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=300)
+        self.assertLess(int(done.stdout.strip() or 1 << 40), 64 << 20, done.stderr[-600:])
 
 
 if __name__ == "__main__":

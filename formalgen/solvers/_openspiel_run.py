@@ -11,6 +11,8 @@ from fractions import Fraction as F
 from itertools import combinations, product
 import json
 import math
+import os
+import re
 import sys
 
 
@@ -26,7 +28,14 @@ PLACES = 48             # Ways to settle that counting keeps before it stops loo
 TURNS = 30              # Rounds in which the moves answer each other.
 NOTHING = 1e-3          # Gain left, as a share of what a side's endings span, that counts as nothing.
 SAME = 0.01             # Shares this close are the same way to play.
-CHECKPOINTS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000)
+LONGEST = 12_000        # Bits in the top or bottom of an exact number written out, about 3,600 digits.
+LOOSE = 1e-6            # How far a floating point mix may miss before counting no longer checks it exactly.
+LONG = ("Counting this game exactly needs numbers of more than 3,600 digits. Round its chances and payoffs, say to 4 decimal places, "
+        "and ask again")
+
+
+class Plain(Exception):
+    """A reason the reader can act on, sent back word for word."""
 
 
 def tidy(value):
@@ -35,6 +44,9 @@ def tidy(value):
 
 
 def text(value):
+    """An exact number written out. Past LONGEST bits it is a plain reason, never Python's own limit on long numbers."""
+    if abs(value.numerator).bit_length() > LONGEST or value.denominator.bit_length() > LONGEST:
+        raise Plain(LONG)
     return f"{value.numerator}/{value.denominator}" if value.denominator != 1 else str(value.numerator)
 
 
@@ -302,7 +314,9 @@ def _side(P, I, J):
 
 
 def _feasible(equal, below):
-    """A point that meets the rows, found by HiGHS's simplex, which lands on a corner. None if there is none."""
+    """A point that meets the rows, found by HiGHS's simplex, which lands on a corner. None if there is none. It looks for the
+    corner where a fixed, uneven weighing of the shares is least, which is one corner only, so another computer whose
+    arithmetic rounds otherwise lands on the same one."""
     from scipy.optimize import linprog
     import numpy as np
 
@@ -311,9 +325,22 @@ def _feasible(equal, below):
     b_eq = np.array([float(row[-1]) for row in equal])
     a_ub = np.array([[float(x) for x in row[:-1]] for row in below]) if below else None
     b_ub = np.array([float(row[-1]) for row in below]) if below else None
-    found = linprog(np.zeros(width), A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=[(0, None)] * (width - 1) + [(None, None)],
+    weigh = np.array([1 / math.sqrt(2 + i) for i in range(width - 1)] + [0.0])
+    found = linprog(weigh, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=[(0, None)] * (width - 1) + [(None, None)],
                     method="highs-ds")
     return list(found.x) if found.status == 0 else None
+
+
+def _one_side(equal, below):
+    """One side's mix for a pair of supports, exactly. (mix, False) where the rows pin it down and it holds; (None, False) where
+    no mix meets them; (corner, True) where they leave a whole range and one corner of it is taken; (None, True) where they
+    leave a range whose corner could not be pinned down."""
+    point = _solve(equal)
+    if point is not None:
+        holds = min(point[:-1]) >= 0 and all(sum(c * z for c, z in zip(row[:-1], point)) <= row[-1] for row in below)
+        return (point if holds else None), False
+    z = _feasible(equal, below)
+    return (None, False) if z is None else (_corner(equal, below, z), True)
 
 
 class Budget:
@@ -329,13 +356,14 @@ def _mixes(A, B, smallest, budget, most=PLACES):
     A and B hold what the row side and the column side get. Mixes over k moves each are tried for every k: cheaply in
     floats, then again in exact fractions. Where moves tie, the equations have no single answer, and a corner of what they
     allow is looked for instead. Returns the mixes, each with whether it came from tied moves, the pairs tried, how many
-    ties hid nothing, how many hid a way to settle that could not be pinned down exactly, and the largest k tried."""
+    pairs worked out with care hid nothing, how many were left open (a whole range of mixes of which one corner is kept, a
+    corner that could not be pinned down, or no budget left for them), and the largest k tried."""
     import numpy as np
 
     m, n = len(A), len(A[0])
     a, b = np.array(A, float), np.array(B, float)
-    a, b = a / max(1.0, abs(a).max()), b / max(1.0, abs(b).max())  # So a nearly singular system looks it, whatever the unit.
-    slack, found, tried, empty, open_ = 1e-9, [], 0, 0, 0
+    a, b = a / (abs(a).max() or 1.0), b / (abs(b).max() or 1.0)  # So a nearly singular system looks it, whatever the unit.
+    found, tried, empty, open_ = [], 0, 0, 0
     BT = [list(col) for col in zip(*B)]
     for k in range(smallest, min(m, n) + 1):
         rows, cols = list(combinations(range(m), k)), list(combinations(range(n), k))
@@ -350,52 +378,48 @@ def _mixes(A, B, smallest, budget, most=PLACES):
         edge = np.concatenate([np.ones((count, 1, k)), np.zeros((count, 1, 1))], 2)
         top_y = np.concatenate([np.concatenate([sub_a, -np.ones((count, k, 1))], 2), edge], 1)
         top_x = np.concatenate([np.concatenate([sub_b, -np.ones((count, k, 1))], 2), edge], 1)
-        alive = (abs(np.linalg.det(top_y)) > 1e-10) & (abs(np.linalg.det(top_x)) > 1e-10)
+        # Floating point only sets aside pairs that are plainly no way to settle; whether a pair settles is decided exactly.
+        # A pair whose equations are nearly or wholly singular is decided exactly too, within the budget for such pairs.
+        clear = (abs(np.linalg.det(top_y)) > 1e-8) & (abs(np.linalg.det(top_x)) > 1e-8)
         rhs = np.zeros(k + 1)
         rhs[-1] = 1
         for idx in range(count):
             if len(found) >= most:
                 return found, tried, empty, open_, k - 1
             Ii, Ji = [int(x) for x in I[idx]], [int(x) for x in J[idx]]
-            if alive[idx]:
+            careful = not clear[idx]
+            if not careful:
                 try:
                     yv, xv = np.linalg.solve(top_y[idx], rhs), np.linalg.solve(top_x[idx], rhs)
                 except np.linalg.LinAlgError:
-                    alive[idx] = False
-            if alive[idx]:
-                y, v, x, u = yv[:-1], yv[-1], xv[:-1], xv[-1]
-                if y.min() < -slack or x.min() < -slack:
-                    continue
-                if (a[:, Ji] @ y).max() > v + 1e-7 or (x @ b[Ii, :]).max() > u + 1e-7:
-                    continue
-                eq_y, ub_y = _side(A, Ii, Ji)
-                eq_x, ub_x = _side(BT, Ji, Ii)
-                ys, xs = _solve(eq_y), _solve(eq_x)
-                if ys is None or xs is None or min(ys[:-1]) < 0 or min(xs[:-1]) < 0:
-                    continue
-                if any(sum(c * z for c, z in zip(row[:-1], ys)) > row[-1] for row in ub_y):
-                    continue
-                if any(sum(c * z for c, z in zip(row[:-1], xs)) > row[-1] for row in ub_x):
-                    continue
-                found.append(({i: p for i, p in zip(Ii, xs) if p}, {j: q for j, q in zip(Ji, ys) if q}, False))
-                continue
-            # Tied moves: look for a corner of what the equations allow, for each side on its own.
-            if budget.ties <= 0:
+                    yv = xv = None
+                if yv is not None:
+                    y, v, x, u = yv[:-1], yv[-1], xv[:-1], xv[-1]
+                    if y.min() < -LOOSE or x.min() < -LOOSE:
+                        continue
+                    if (a[:, Ji] @ y).max() > v + LOOSE or (x @ b[Ii, :]).max() > u + LOOSE:
+                        continue
+            elif budget.ties <= 0:
                 open_ += 1
                 continue
-            budget.ties -= 1
+            else:
+                budget.ties -= 1
             eq_y, ub_y = _side(A, Ii, Ji)
-            eq_x, ub_x = _side(BT, Ji, Ii)
-            zy = _feasible(eq_y, ub_y)
-            zx = _feasible(eq_x, ub_x) if zy is not None else None
-            if zy is None or zx is None:
-                empty += 1
+            ys, wide_y = _one_side(eq_y, ub_y)
+            if ys is None and not wide_y:
+                empty += careful
                 continue
-            ys, xs = _corner(eq_y, ub_y, zy), _corner(eq_x, ub_x, zx)
+            eq_x, ub_x = _side(BT, Ji, Ii)
+            xs, wide_x = _one_side(eq_x, ub_x)
+            if xs is None and not wide_x:
+                empty += careful
+                continue
             if ys is None or xs is None:
                 open_ += 1
                 continue
-            found.append(({i: p for i, p in zip(Ii, xs) if p}, {j: q for j, q in zip(Ji, ys) if q}, True))
+            # Where tied moves leave a whole range of mixes, one corner of it is kept: the rest of the range is not checked.
+            found.append(({i: p for i, p in zip(Ii, xs) if p}, {j: q for j, q in zip(Ji, ys) if q}, wide_y or wide_x))
+            open_ += wide_y or wide_x
     return found, tried, empty, open_, min(m, n)
 
 
@@ -433,9 +457,10 @@ class Counted:
     def search(self, budget, fixed=None):
         """Every place to settle that counting finds. Every one in which no side mixes. For two choosing sides, every mix;
         for more, every way in which at most two of them mix. fixed holds the plans of sides that do not choose."""
-        n, fixed = self.tree.n, fixed or {}
+        n, sizes = self.tree.n, [len(p) for p in self.plans]
+        # A side with one plan, such as one whose play is taken as given, has nothing to choose.
+        fixed = dict(fixed or {}) | {k: 0 for k in range(n) if sizes[k] == 1 and k not in (fixed or {})}
         free = [k for k in range(n) if k not in fixed]
-        sizes = [len(p) for p in self.plans]
         found, tied = [], []
 
         def add(mix, tie):
@@ -511,15 +536,20 @@ class Counted:
 
 
 def learn(efg, tree, rounds):
-    """OpenSpiel's CFR+: the average of how each side played over all rounds, its own measure of what anyone could still
-    gain, and the average after some rounds along the way."""
+    """OpenSpiel's CFR+: the average of how each side played over all rounds, and its own measure of what anyone could still
+    gain."""
     import pyspiel
     from open_spiel.python.algorithms import exploitability
 
-    game = pyspiel.load_efg_game(efg)
+    try:
+        game = pyspiel.load_efg_game(efg)
+    except pyspiel.SpielError as error:
+        line = re.search(r"while parsing line #(\d+)", str(error))
+        raise Plain("OpenSpiel could not read the game as Milfoil wrote it" + (f", at line {line.group(1)}" if line else "")
+                    + ". Round its numbers and ask again") from None
     if game.num_players() != tree.n:
         raise ValueError("OpenSpiel read another number of sides")
-    solver, kept = pyspiel.CFRPlusSolver(game), []
+    solver = pyspiel.CFRPlusSolver(game)
     key = {(spec["side"], spec["number"]): s for s, spec in enumerate(tree.sets)}
 
     def read(policy):
@@ -539,14 +569,12 @@ def learn(efg, tree, rounds):
                 play[s] = [float(shares.get(move, 0.0)) for move in tree.sets[s]["moves"]]
             todo.extend(state.child(a) for a in state.legal_actions())
         return play
-    for done in range(1, rounds + 1):
+    for _ in range(rounds):
         solver.evaluate_and_update_policy()
-        if done in CHECKPOINTS:
-            # OpenSpiel's average policy reads the solver as it goes on learning, so it is read at once.
-            kept.append((done, read(solver.average_policy())))
+    # OpenSpiel's average policy reads the solver as it goes on learning, so it is read at once.
     average = solver.average_policy()
     gains = [float(x) for x in exploitability.nash_conv(game, average, return_only_nash_conv=False).player_improvements]
-    return read(average), gains, kept
+    return read(average), gains
 
 
 def _apart(play, other):
@@ -621,17 +649,21 @@ def solve(job, variant, full=True):
     tree = Tree(job, variant)
     size = len(tree.kind)
     rounds = max(ROUNDS[0], min(ROUNDS[1], WORK // size)) if full else max(ROUNDS[0] // 2, min(ROUNDS[1] // 4, WORK // (4 * size)))
-    learned, theirs, history = learn(variant["efg"], tree, rounds)
+    learned, theirs = learn(variant["efg"], tree, rounds)
     ours, got = tree.gains(learned)
     if any(abs(a - b) > 1e-6 * (1 + float(span)) for a, b, span in zip(ours, theirs, tree.span)):
         raise ValueError(f"Two measures of what is left to gain disagree: OpenSpiel {theirs}, counting {ours}")
     calm = all(g <= NOTHING * float(span) for g, span in zip(ours, tree.span))
     counted = Counted(tree)
     places, looked = [], dict(counted=counted.ok, plans=[len(p) if p is not None else None for p in counted.plans], rounds=rounds)
-    ranges = []
+    ranges, dominant = [], None
     if counted.ok:
         mixes, tied, ranges, how = counted.search(Budget(*(PAIRS[0], TIES[0]) if full else (PAIRS[2], TIES[2])))
         looked |= how
+        # Where every side with a choice has a plan that pays it more than any other whatever the rest do, it settles there and
+        # nowhere else, however many sides there are.
+        dominant = counted.dominant()
+        looked["unique"] = all(best is not None for k, best in enumerate(dominant) if len(counted.plans[k]) > 1)
         for mix, tie in zip(mixes, tied):
             places.append(_place(tree, counted, counted.behaviour(mix), mix, True, "tie" if tie else "counted"))
     if tree.perfect:
@@ -647,37 +679,44 @@ def solve(job, variant, full=True):
         near = [i for i, p in enumerate(places) if _apart(p["play"], seen) <= SAME]
         if near:
             learned_at = near[0]
-        else:
+        elif not (counted.ok and (looked.get("every") or looked.get("unique"))):
             places.append(_place(tree, counted, learned, None, False, "learned"))
             learned_at = len(places) - 1
+        # Where counting went through every way to settle, a play learning ends at that is none of them is no way to settle:
+        # a side could still gain by changing, if only a little against what its endings span.
     _groups(places)
     answer = dict(rounds=rounds, sides=tree.n, perfect=tree.perfect, opposed=tree.opposed, span=[tidy(x) for x in tree.span],
                   learned=dict(play=[[tidy(x) for x in r] for r in learned], gains=[tidy(max(0.0, g)) for g in ours],
                                openspiel=[tidy(max(0.0, g)) for g in theirs], gets=[tidy(x) for x in got], calm=calm, place=learned_at),
                   looked=looked, places=places, ranges=ranges)
-    if not full:
-        return answer
-    answer["history"] = [dict(round=done, play=[[tidy(x) for x in r] for r in play]) for done, play in history]
     me = tree.me
     if job["now"] is not None:
-        answer["now"] = [tidy(x) for x in tree.outcome(_moves_once(tree, job["now"]))]
+        # What each side gets today, exactly, so a claim against it is judged on fractions and not on rounded numbers.
+        start = tree.outcome(_moves_once(tree, job["now"]))
+        answer["now_exact"] = [text(x) for x in start]
+    if not full:
+        return answer
+    if job["now"] is not None:
+        answer["now"] = [tidy(x) for x in start]
         if job["move"] is not None:
-            answer["moved"] = [tidy(x) for x in tree.outcome(_moves_once(tree, [job["move"] if k == me else c for k, c in enumerate(job["now"])]))]
+            moved = tree.outcome(_moves_once(tree, [job["move"] if k == me else c for k, c in enumerate(job["now"])]))
+            answer["moved"], answer["moved_exact"] = [tidy(x) for x in moved], [text(x) for x in moved]
     if counted.ok:
         answer["plans"] = [[{str(s): a for s, a in plan.items()} for plan in plans] for plans in counted.plans]
-        answer["dominant"] = counted.dominant()
+        answer["dominant"] = dominant
         if len(counted.plans[me]) <= ANSWERS:
-            replies, starts, budget = [], [], Budget(PAIRS[1], TIES[1])
-            for plan in range(len(counted.plans[me])):
+            replies, starts, count = [], [], len(counted.plans[me])
+            for plan in range(count):
                 if tree.n == 2:
                     other = 1 - me
                     column = [counted.grid[tuple(plan if k == me else q for k in range(2))] for q in range(len(counted.plans[other]))]
                     top = max(row[other] for row in column)
                     mixes = [[{plan: F(1)} if k == me else {q: F(1)} for k in range(2)] for q, row in enumerate(column) if row[other] == top]
-                    every = True
+                    every, cut, loose = True, False, 0
                 else:
-                    mixes, _, _, how = counted.search(budget, fixed={me: plan})
-                    every = how["every"] or how["at_most_two"]
+                    # Each plan has a budget of its own, so what is found for one never hangs on the plans listed before it.
+                    mixes, _, _, how = counted.search(Budget(PAIRS[1] // count, TIES[1] // count), fixed={me: plan})
+                    every, cut, loose = how["every"] or how["at_most_two"], how["cut"], how["open_ties"]
                 found, seen = [], set()
                 for mix in mixes:
                     behaviour = counted.behaviour(mix)
@@ -690,7 +729,7 @@ def solve(job, variant, full=True):
                     found.append(dict(play=[[tidy(x) for x in r] if r is not None else None for r in behaviour],
                                       reach=[tidy(x) for x in reach], gets=[tidy(x) for x in counted.get(mix)],
                                       mix=[{str(k): text(v) for k, v in part.items()} for part in mix]))
-                replies.append(dict(plan=plan, every=every, places=found))
+                replies.append(dict(plan=plan, every=every, cut=cut, open_ties=loose, places=found))
                 if job["now"] is not None:
                     cell, first = [plan if k == me else job["now"][k] for k in range(tree.n)], (me + 1) % tree.n
                 else:
@@ -706,7 +745,10 @@ def solve(job, variant, full=True):
 def main():
     import resource
 
-    out, sys.stdout = sys.stdout, sys.stderr  # Libraries may print. Only the answer leaves here.
+    # Whatever a library prints, from Python or from C, goes to the error stream. Only the answer leaves on the first.
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
     job = json.load(sys.stdin)
     resource.setrlimit(resource.RLIMIT_CPU, (job["seconds"], job["seconds"] + 5))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -714,9 +756,13 @@ def main():
         answer = solve(job, job["variants"][0])
         answer["variants"] = [dict(name=v["name"], end=v["end"], **solve(job, v, full=False)) for v in job["variants"][1:]]
         answer["efg"] = job["variants"][0]["efg"]
+    except Plain as error:
+        answer = dict(error=str(error))
     except Exception as error:
-        answer = dict(error=f"{type(error).__name__}: {str(error)[:300]}")
+        long = isinstance(error, ValueError) and "integer string conversion" in str(error)
+        answer = dict(error=LONG if long else f"{type(error).__name__}: {str(error)[:300]}")
     json.dump(answer, out)
+    out.close()
 
 
 if __name__ == "__main__":

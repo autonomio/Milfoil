@@ -20,6 +20,10 @@ function number(x) {
 function percent(share) {
   return share>0 && share<.005 ? "under 1%" : share>.995 && share<1 ? "over 99%" : Math.round(100*share)+"%";
 }
+// Always only when it is always: against a move made one time in a thousand, the others may answer otherwise.
+function rare(shares) {
+  return shares.some(x=>x>0 && x<.005);
+}
 // Whether a world's value is the number the solver worked with.
 function same(x, v) {
   return typeof x==="number" && Math.abs(x-v)<=1e-9*(1+Math.abs(v));
@@ -65,7 +69,7 @@ function reader(shows) {
     for (const set of lanes) {
       if (set.side!==side || !play[set.s] || reach && reach[set.s]<1e-4) continue;
       const used=set.moves.map((move,m)=>[move,play[set.s][m]]).filter(([,x])=>x>=.005);
-      const said=used.length===1 ? used[0][0] :
+      const said=used.length===1 ? (rare(play[set.s])?"almost always ":"")+used[0][0] :
         used.slice(0,-1).map(([move,x])=>move+" "+percent(x)).join(", ")+", otherwise "+used.at(-1)[0];
       parts.push(where(set) ? "("+where(set)+") "+said : said);
     }
@@ -75,7 +79,7 @@ function reader(shows) {
   // A place not always reached says how often of the times it comes to it.
   function share(set, shares, sometimes=false) {
     const used=set.moves.map((move,m)=>[move,shares[m]]).filter(([,x])=>x>=.005);
-    if (used.length===1) return (sometimes?"":"always ")+used[0][0];
+    if (used.length===1) return (rare(shares)?"almost always ":sometimes?"":"always ")+used[0][0];
     const often=x=>sometimes?percent(x)+" of those times":times?"on "+percent(x)+" of "+times:percent(x)+" of the time";
     return used.slice(0,-1).map(([move,x])=>move+" "+often(x)).join(", ")+", otherwise "+used.at(-1)[0];
   }

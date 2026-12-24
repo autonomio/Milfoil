@@ -15,11 +15,13 @@ import math
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
 import site
 import subprocess
 import sys
 import tempfile
+import time
 
 from ..solver_evidence import Claim, Evidence
 from . import Card
@@ -43,6 +45,9 @@ SECONDS, MEMORY = 240, 2 << 30
 SIDES, MOVES, CELLS, NODES, SETS, TEXT, LABEL, DEPTH = 6, 12, 4096, 20_000, 2_000, 200_000, 60, 200
 NOTE = 300  # Characters in a remark on a number.
 NUMBERS, RANGED, SHOWS = 40, 6, 256_000
+STEPS = 2_000_000  # Steps of arithmetic this process may take to work out every ending, for every set of numbers.
+DIGITS = 30  # Digits after the point that all chances and endings' numbers may need together, so they count exactly.
+ANSWER, TAIL = 64 << 20, 4096  # Bytes of the process's answer read at most, and of what it says on its error stream kept.
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[\w ,.;:'()\[\]/&+=*#@!?%€£$-]*")
 _RESERVED = {"min", "max", "abs", "now", "and", "or", "not", "if", "else"}
@@ -71,8 +76,9 @@ FORMAT = (
     'once it settles, as [">", number] or [">", "now"]; unit, of what the endings are worth, such as "euros a day"; times, what a '
     'share counts, such as "days"; assume, how another side is known to play, from data or the person, taken as given and not worked '
     'out: {"keeper":{"natural side":0.57,"other side":0.43}}, or for a side with several information sets {"agent":{"has no rival":'
-    '{"claims":0.1,"accepts":0.9}}}, with shares that add up to 1 and may be names from numbers. At most 6 sides, 12 moves at a '
-    'place, 4,096 combinations in a table and 20,000 places in a game.')
+    '{"claims":0.1,"accepts":0.9}}}, with shares that add up to 1 and may be names from numbers. Write numbers with the digits 0 '
+    'to 9, as 2.4, -3, 1/3 or 2.5e3. At most 6 sides, 12 moves at a place, 4,096 combinations in a table and 20,000 places in a '
+    'game.')
 
 GUIDE = (
     "Asks: where does it end once the others have answered your move? Must find out first: who can change the outcome, what each "
@@ -102,14 +108,40 @@ def _label(value, what, empty=False):
     return value.strip()
 
 
+# Every number written as text is read by this one pattern before any fraction is made: the digits 0 to 9, at most 30 in a
+# row, then .digits or /digits, and an exponent of at most two digits. Python's own reader takes 1e-10000000 and builds a
+# number of ten million digits from it, and digits of other scripts besides.
+_DECIMAL = re.compile(r"[+-]?[0-9]{1,30}(?:\.[0-9]{1,30})?(?:[eE][+-]?[0-9]{1,2})?|[+-]?[0-9]{1,30}/[0-9]{1,30}", re.ASCII)
+
+
+def _decimal(text):
+    """Numeric text as an exact fraction, or None if it is not a number written as _DECIMAL allows."""
+    text = text.strip()
+    if not _DECIMAL.fullmatch(text):
+        return None
+    try:
+        return Fraction(text)
+    except ZeroDivisionError:
+        return None
+
+
+def _count(word):
+    """A whole number that counts places in the game text, such as an ending or an information set, or None."""
+    return int(word) if len(word) <= 9 and word.isdecimal() else None
+
+
 def _exact(value, what):
     """A JSON number or numeric text as an exact fraction. 2.4 is twelve fifths."""
     if type(value) is bool or not isinstance(value, (int, float, str)):
         _fail(f"{what} must be a number")
-    try:
-        number = Fraction(repr(value) if isinstance(value, float) else str(value).strip())
-    except (ValueError, ZeroDivisionError, OverflowError):
-        _fail(f"{what} must be a number, not {str(value)[:40]!r}")
+    if isinstance(value, int):
+        number = Fraction(value)
+    elif isinstance(value, float):
+        number = Fraction(repr(value)) if math.isfinite(value) else None  # repr has at most 17 digits and a three-digit exponent.
+    else:
+        number = _decimal(value)
+    if number is None:
+        _fail(f"{what} must be a number written with the digits 0 to 9, such as 2.4, -3, 1/3 or 2.5e3, not {str(value)[:40]!r}")
     if not abs(number) < 10**12:
         _fail(f"{what} must lie between -1e12 and 1e12")
     return number
@@ -165,6 +197,38 @@ def _formula(text, known, what, choices=True):
         _fail(f"{what}: {ast.unparse(node)[:60]!r} is not available. Use numbers, names, + - * / ** ( ), min, max and abs"
               + (", comparisons and x if c else y" if choices else ""))
     return walk(root)
+
+
+def _size(tree):
+    """How many steps working out a formula takes: one for each number, name and operation in it."""
+    kind, *rest = tree
+    if kind in ("num", "name"):
+        return 1
+    return 1 + sum(_size(part) for part in (rest[1:] if kind == "cmp" else rest))
+
+
+def _steps(game):
+    """Steps of arithmetic that working out every ending, chance and given share takes once."""
+    total = sum(sum(map(_size, slots)) for slots in game["assumed"].values())
+    if game["table"] is None:
+        return total + sum(sum(map(_size, node.get("pays", ()))) + sum(map(_size, node.get("chances", ()))) for node in game["nodes"])
+    grid, how = game["formulas"]
+    if how is None:
+        return total + sum(sum(map(_size, slots)) for slots in grid.values())
+    _, steps, formulas = grid
+    return total + math.prod(map(len, game["table"])) * (sum(map(_size, steps.values())) + sum(map(_size, formulas.values())))
+
+
+def _common(pays, chances):
+    """Refuse chances and endings' numbers that together need more than DIGITS digits after the point. Counting multiplies
+    them along every path, so their common denominator decides how long its exact numbers grow."""
+    common = 1
+    for row in (*pays.values(), *chances.values()):
+        for value in row:
+            common = math.lcm(common, value.denominator)
+            if common >= 10**DIGITS:
+                _fail(f"Together these chances and payoffs need more than {DIGITS} digits after the point to count exactly. Round them, "
+                      "say to 4 decimal places, or give them a common denominator such as 1/12, 5/12 and 7/12")
 
 
 def _work(tree, values, what):
@@ -329,9 +393,10 @@ def _efg(text, known):
         _label(tokens.take("text", 'its name in quotes, often ""'), f"Line {line}: the name of a place", empty=True)
         node = dict(kind=kind, line=line, depth=depth, parent=parent)
         if kind == "t":
-            number = tokens.take("word", "the number of the ending")
-            if not number.isdigit() or int(number) < 1:
-                _fail(f"Line {line}: number each ending 1, 2, 3 and so on, not {number[:20]!r}")
+            word = tokens.take("word", "the number of the ending")
+            number = _count(word)
+            if not number:
+                _fail(f"Line {line}: number each ending 1, 2, 3 and so on, not {word[:20]!r}")
             _label(tokens.take("text", 'the name of the ending in quotes, often ""'), f"Line {line}: the name of an ending", empty=True)
             tokens.take("{", "{ and what the ending is worth to each side")
             pays = []
@@ -346,13 +411,14 @@ def _efg(text, known):
             node["pays"] = pays
         else:
             if kind == "p":
-                side = tokens.take("word", "the number of the side that moves")
-                if not side.isdigit() or not 1 <= int(side) <= len(sides):
-                    _fail(f"Line {line}: the side that moves must be a number from 1 to {len(sides)}, not {side[:20]!r}")
-                node["side"] = int(side) - 1
-            number = tokens.take("word", "the number of the information set")
-            if not number.isdigit() or int(number) < 1:
-                _fail(f"Line {line}: number each information set 1, 2, 3 and so on, not {number[:20]!r}")
+                word = tokens.take("word", "the number of the side that moves")
+                if not 1 <= (_count(word) or 0) <= len(sides):
+                    _fail(f"Line {line}: the side that moves must be a number from 1 to {len(sides)}, not {word[:20]!r}")
+                node["side"] = _count(word) - 1
+            word = tokens.take("word", "the number of the information set")
+            number = _count(word)
+            if not number:
+                _fail(f"Line {line}: number each information set 1, 2, 3 and so on, not {word[:20]!r}")
             name = _label(tokens.take("text", "the name of the information set in quotes"), f"Line {line}: the name of an information set", empty=True)
             tokens.take("{", "{ and the moves")
             moves, chances = [], []
@@ -374,7 +440,7 @@ def _efg(text, known):
                 chance.setdefault(key, ((moves, chances), line))
                 node["chances"] = chances
             else:
-                key = (node["side"], int(number))
+                key = (node["side"], number)
                 if key in sets:
                     first = sets[key]
                     if first["moves"] != moves:
@@ -387,7 +453,7 @@ def _efg(text, known):
                 else:
                     if len(sets) >= SETS:
                         _fail(f"The game has more than {SETS:,} information sets")
-                    sets[key] = dict(side=node["side"], number=int(number), label=name, moves=moves, line=line, nodes=[])
+                    sets[key] = dict(side=node["side"], number=number, label=name, moves=moves, line=line, nodes=[])
                 sets[key]["nodes"].append(len(nodes))
                 node["set"] = key
         if parent is not None:
@@ -428,10 +494,7 @@ def _table(spec, known):
                 numbers.append(number)
             else:
                 names.append(_label(move, f"A move of {side}"))
-                try:
-                    numbers.append(Fraction(move.strip()))
-                except (ValueError, ZeroDivisionError):
-                    numbers.append(None)
+                numbers.append(_decimal(move))
         if len(set(names)) != len(names) or None not in numbers and len(set(numbers)) != len(numbers):
             _fail(f"table.moves.{side} names a move twice")
         listed.append(names)
@@ -649,10 +712,8 @@ def _move(game, side, value, what):
 
 
 def _numeric(text):
-    try:
-        return Fraction(text)
-    except (ValueError, ZeroDivisionError):
-        return None
+    """A move's name read as a number, such as the price 2.80, or None."""
+    return _decimal(text)
 
 
 def binding(parameters):
@@ -695,10 +756,18 @@ def binding(parameters):
     for name, row in numbers.items():
         if row["low"] < row["high"]:
             variants += [(name, end, base | {name: row[end]}) for end in ("low", "high")]
+    steps = _steps(game)
+    if steps * len(variants) > STEPS:
+        each = (f", {steps:,} for each of the {len(variants)} sets of numbers: as given, and with each range at its low and its high"
+                if len(variants) > 1 else "")
+        _fail(f"Working out every ending would take {steps * len(variants):,} steps of arithmetic, more than {STEPS:,}{each}. Give a "
+              "range to fewer numbers, keep fewer moves, or name a step the formulas share in let")
     worked = []
     for name, end, values in variants:
         try:
-            worked.append(_values(game, values))
+            pays, chances = _values(game, values)
+            _common(pays, chances)
+            worked.append((pays, chances))
         except ValueError as error:
             if not name:
                 raise
@@ -710,6 +779,14 @@ def binding(parameters):
 def _text(value):
     """An exact number as Gambit writes it."""
     return str(value.numerator) if value.denominator == 1 else f"{value.numerator}/{value.denominator}"
+
+
+def _written(value):
+    """A number as OpenSpiel's reader takes it. It reads each side of a / as a 32-bit whole number, so a fraction with a larger
+    side is written as the nearest double instead. OpenSpiel learns in doubles anyway; counting gets the exact numbers apart."""
+    if value.denominator == 1 or abs(value.numerator) < 2**31 and value.denominator < 2**31:
+        return _text(value)
+    return repr(float(value))
 
 
 def efg_text(game, pays, chances, title="game"):
@@ -724,10 +801,10 @@ def efg_text(game, pays, chances, title="game"):
     for index, node in enumerate(game["nodes"]):
         if node["kind"] == "t":
             endings += 1
-            lines.append(f't "" {endings} "" {{ {" ".join(_text(x) for x in pays[index])} }}')
+            lines.append(f't "" {endings} "" {{ {" ".join(_written(x) for x in pays[index])} }}')
         elif node["kind"] == "c" or node["set"] in game["assumed"]:
             luck += 1
-            moves = " ".join(f'"{move}" {_text(p)}' for move, p in zip(node["moves"], chances[index]))
+            moves = " ".join(f'"{move}" {_written(p)}' for move, p in zip(node["moves"], chances[index]))
             lines.append(f'c "" {luck} "" {{ {moves} }} 0')
         else:
             spec = game["sets"][node["set"]]
@@ -773,37 +850,94 @@ def _memory(pid):
         return int(shown or 0) * 1024
 
 
+def _stop(process):
+    """Stop the process and all it started. macOS refuses the signal for a group already on its way out, which is no matter."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _talk(process, given):
+    """Send the job and read the answer while the process's memory is watched. Keeps at most ANSWER bytes of the answer and
+    the last TAIL bytes of the error stream, so nothing the process prints can fill this one. Says whether it was stopped
+    for its memory or for the size of its answer."""
+    out, tail, watched = bytearray(), bytearray(), time.monotonic()
+    with selectors.DefaultSelector() as selector:
+        os.set_blocking(process.stdin.fileno(), False)
+        selector.register(process.stdin, selectors.EVENT_WRITE)
+        selector.register(process.stdout, selectors.EVENT_READ)
+        selector.register(process.stderr, selectors.EVENT_READ)
+        while selector.get_map():
+            for key, _ in selector.select(timeout=0.5):
+                if key.fileobj is process.stdin:
+                    try:
+                        given = given[os.write(key.fd, given[:1 << 16]):]
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        given = given[:0]
+                    if not given:
+                        selector.unregister(process.stdin)
+                        process.stdin.close()
+                    continue
+                chunk = os.read(key.fd, 1 << 16)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                elif key.fileobj is process.stderr:
+                    tail = (tail + chunk)[-TAIL:]
+                else:
+                    out += chunk
+                    if len(out) > ANSWER:
+                        _stop(process)
+                        return out, tail, "large"
+            if time.monotonic() - watched >= 0.5:  # Only how often memory is looked at; no answer depends on it.
+                watched = time.monotonic()
+                if _memory(process.pid) > MEMORY:
+                    _stop(process)
+                    return out, tail, "heavy"
+    return out, tail, None
+
+
 def _isolated(work):
     """Solve in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PYTHONHASHSEED="0")
         process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_openspiel_run.py"))], cwd=box, env=env,
-                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        given, heavy = json.dumps(work | dict(seconds=SECONDS)), False
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        stopped = None
         try:
-            while True:
-                try:
-                    out, problem = process.communicate(given, timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    given, heavy = None, heavy or _memory(process.pid) > MEMORY
-                    if heavy:
-                        os.killpg(process.pid, signal.SIGKILL)
+            out, tail, stopped = _talk(process, memoryview(json.dumps(work | dict(seconds=SECONDS)).encode()))
+            if stopped is None:
+                process.wait()  # It has closed what it writes to and is on its way out; stopping it now would mistake how it ended.
         finally:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-    if heavy:
+                _stop(process)
+            process.wait()
+            for stream in (process.stdin, process.stdout, process.stderr):
+                stream.close()
+    if stopped == "heavy":
         _fail(f"Solving the game needed more than {MEMORY >> 30} GB of memory. Keep fewer moves or fewer places" if MEMORY >= 1 << 30 else
               f"Solving the game needed more than {MEMORY >> 20} MB of memory. Keep fewer moves or fewer places")
+    if stopped == "large":
+        _fail(f"The answer of the process that solves the game was larger than {ANSWER >> 20} MB, so it was not read. Keep fewer moves "
+              "or fewer places")
     if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         _fail(f"Solving the game was stopped after {SECONDS} seconds of computing. Keep fewer moves or fewer places")
     if process.returncode:
-        _fail(f"The game could not be solved. {problem.strip()[-300:]}")
-    got = json.loads(out)
+        last = (tail.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
+        _fail(f"The game could not be solved: the process that solves it stopped with code {process.returncode} before it answered"
+              + (f" ({last})." if last and len(last) <= 200 else "."))
+    try:
+        got = json.loads(out)
+    except (ValueError, RecursionError):
+        got = None
+    if not isinstance(got, dict):
+        _fail("The process that solves the game gave back no answer that could be read, so there is none to show. Ask again; if it "
+              "happens again, keep fewer moves or fewer places")
     if "error" in got:
-        _fail(got["error"])
+        _fail(str(got["error"])[:600])
     return got
 
 
@@ -820,6 +954,14 @@ def _percent(share):
 
 def _amount(value, unit):
     return _show(value) + (f" {unit}" if unit else "")
+
+
+def _fine(value, against):
+    """A number written with just enough digits to tell it from another, where four are not enough."""
+    for digits in range(4, 13):
+        if _show(value, digits) != _show(against, digits):
+            return _show(value, digits)
+    return _show(value, 12)
 
 
 def _span(values, unit):
@@ -854,7 +996,9 @@ class _Reader:
                 continue
             sometimes = reach is not None and reach[s] < 0.999
             used = [(move, share) for move, share in zip(spec["moves"], play[s]) if share >= 0.005]
-            if len(used) == 1:
+            if len(used) == 1 and any(0 < share < 0.005 for share in play[s]):
+                said = f"almost always {used[0][0]}"  # Against a move made always, the others might answer otherwise.
+            elif len(used) == 1:
                 said = f"always {used[0][0]}" if always and not self.several[side] and not sometimes else used[0][0]
             else:
                 said = ", ".join(f"{move} {_percent(share) + ' of those times' if sometimes else self.often(share)}"
@@ -889,30 +1033,53 @@ class _Reader:
         return ", ".join(f"{self.who(k)} {moves[k][cell[k]]}" for k in order if moves[k] is not None)
 
 
-def _claimed(claim, value, now):
-    """Whether what you get meets the claim."""
-    limit = now if claim[1] == "now" else float(claim[1])
-    return _COMPARE[claim[0]](value, limit)
+def _complete(looked):
+    """Whether counting went through every way the game could settle: every mix of two sides, with no tie left open and
+    nothing cut short, or a move for every side that is best whatever the others do, which leaves only one way."""
+    return bool(looked.get("counted") and (looked.get("every") or looked.get("unique")))
 
 
-def _looked(found):
-    """How hard counting looked for other places to settle, in a few words."""
-    n, looked = found["sides"], found["looked"]
+def _gets(place, side):
+    """What a side gets in one way to settle: exactly where counting found it, else as learning did."""
+    return Fraction(place["gets_exact"][side]) if place.get("exact") and "gets_exact" in place else place["gets"][side]
+
+
+def _meets(claim, place, me, now):
+    """Whether what you get in one way to settle meets the claim. A way counted exactly is judged on exact fractions. A way
+    only learned is judged on its numbers, and is too close to tell (None) when the claim lies within what anyone could still
+    gain there."""
+    limit = now if claim[1] == "now" else claim[1]
+    if limit is None:
+        return None
+    got = _gets(place, me)
+    if isinstance(got, Fraction):
+        return _COMPARE[claim[0]](got, limit)
+    if abs(got - float(limit)) <= max(place["gains"], default=0) + 1e-6 * (1 + abs(got)):
+        return None
+    return _COMPARE[claim[0]](got, float(limit))
+
+
+def _looked(found, choosing):
+    """How hard counting looked for other places to settle, in a few words. It says there is no other way only where it
+    went through every one."""
+    looked = found["looked"]
     if not looked["counted"]:
         return ("The game has too many plans to go through them all, so there may be other places to settle besides the ones found "
                 "by learning" + (" and by working back from the endings" if found["perfect"] else "") + ".")
+    others = "no other" if len(found["places"]) == 1 else "no further"
+    if looked.get("unique"):
+        return f"As each side has a move that is best whatever the others do, there is {others} way to settle."
     if looked.get("cut") and len(found["places"]) >= 48:
         return f"Counting stopped after it had found {len(found['places'])} ways to play, so there may be more."
     if looked.get("cut"):
         return "Counting stopped before it had tried every mix, so there may be other places to settle."
     if looked.get("open_ties"):
         return "Where moves pay the same, counting could not check every mix, so there may be more ways to settle."
-    others = "no other" if len(found["places"]) == 1 else "no further"
-    if n == 2:
+    if looked.get("every"):
         return f"Counting went through every mix of moves the two could make, so there is {others} way to settle."
-    word = {3: "three", 4: "four", 5: "five", 6: "six"}[n]
+    word = {3: "three", 4: "four", 5: "five", 6: "six"}[len(choosing)]
     return (f"Counting went through every way in which at most two of the {word} mix, and found {others} way to settle there; ways in "
-            f"which {'all three' if n == 3 else 'more'} mix were looked for by learning alone.")
+            f"which {'all three' if len(choosing) == 3 else 'more'} mix were looked for by learning alone.")
 
 
 def _turns_said(reader, found, start, moved):
@@ -934,8 +1101,9 @@ def _answers_said(reader, replies):
     parts = []
     for reply in replies:
         plan = reader.plan(reader.plans[reply["plan"]])
+        early = " (counting stopped early)" if reply.get("cut") else ""
         if not reply["places"]:
-            parts.append(f"to {plan} no answer was found in which they settle")
+            parts.append(f"to {plan} no answer was found in which they settle{early}")
             continue
         ways = []
         for row in reply["places"]:
@@ -947,9 +1115,11 @@ def _answers_said(reader, replies):
         count = len(ways)
         joined = ways[0] if count == 1 else f"{ways[0]}, or equally {ways[1]}" if count == 2 else f"in any of {count} ways"
         got = _span([row["gets"][reader.me] for row in reply["places"]], reader.unit)
-        parts.append(f"to {plan} {'they answer' if len(others) > 1 else 'it answers'} {joined}, and you get {got}")
+        parts.append(f"to {plan} {'they answer' if len(others) > 1 else 'it answers'} {joined}{early}, and you get {got}")
     names = _listed([reader.sides[k] for k in others])
-    return f"If {names} {'see' if len(others) > 1 else 'sees'} your move before answering: " + "; ".join(parts) + "."
+    loose = any(reply.get("open_ties") and not reply.get("cut") for reply in replies)
+    return (f"If {names} {'see' if len(others) > 1 else 'sees'} your move before answering: " + "; ".join(parts) + "."
+            + (" Where their moves pay them the same, there may be more answers." if loose else ""))
 
 
 def _story(spec, work, found):
@@ -966,7 +1136,7 @@ def _story(spec, work, found):
     if given:
         words.append("Taken as given, not worked out: " + "; ".join(given) + ".")
     if now is not None and "moved" in found:
-        gain = found["moved"][me] - now[me]
+        gain = Fraction(found["moved_exact"][me]) - Fraction(found["now_exact"][me])
         mover = next(s for s in work["sets"] if s["side"] == me)["moves"][spec["move"]]
         words.append(f"Moving to {mover} " + (f"earns {_amount(gain, unit)} more" if gain > 0 else f"loses {_amount(-gain, unit)}" if gain < 0
                                                 else "changes nothing for you") + " while the others stay where they are.")
@@ -1036,10 +1206,10 @@ def _story(spec, work, found):
         else:
             words.append(f"In {len(ways) - len(loose)} of them nobody can gain by changing alone, counted exactly; in "
                          f"{'the other one' if len(loose) == 1 else f'the other {len(loose)}'}, nobody can gain by more than {after}.")
-    if not learned["calm"]:
+    if learned.get("place") is None:
         words.append(f"Learning alone had not settled after {found['rounds']:,} rounds; counting found {'it' if len(ways) == 1 else 'them'}.")
     if len(choosing) > 1:
-        words.append(_looked(found))
+        words.append(_looked(found, choosing))
     if found["opposed"] and len(choosing) > 1:
         words.append("What one side gains the other loses, so every way to settle gives each side the same.")
     if found["perfect"]:
@@ -1061,16 +1231,7 @@ def _story(spec, work, found):
             words.append(f"Only {_listed([f'way ({k})' for k in sound])} {'holds' if len(sound) == 1 else 'hold'} without such a threat.")
     status, claim = "supported", spec["claim"]
     if claim is not None:
-        held = [_claimed(claim, places[members[0]]["gets"][me], now[me] if now else None) for members in ways]
-        across = list(held)
-        for row in found.get("variants", []):
-            across += [_claimed(claim, place["gets"][me], now[me] if now else None) for place in row["places"]] or [None]
-        limit = "what you get now" if claim[1] == "now" else _amount(claim[1], unit)
-        relation = dict(zip(_COMPARE, ("below", "at most", "above", "at least")))[claim[0]]
-        words.append(f"So you {'end up' if all(held) else 'do not end up' if not any(held) else 'may or may not end up'} {relation} {limit}.")
-        status = "supported" if all(x is True for x in across) else "counterexample" if all(x is False for x in across) else "inconclusive"
-        if status == "inconclusive" and (all(held) or not any(held)):
-            words.append("But over the ranges of the numbers it rests on, that changes, so this counts as undecided.")
+        status = _verdict(claim, spec, found, ways, words)
     room = _room(spec, work, found)
     if room:
         words.append(room["says"])
@@ -1078,25 +1239,82 @@ def _story(spec, work, found):
     return status, " ".join(words)
 
 
+def _verdict(claim, spec, found, ways, words):
+    """The claim's status, and the sentence that says it. Supported or counterexample only where counting went through every
+    way to settle, as given and at both ends of every range. Otherwise it is said of every way found, and stays undecided."""
+    me, places = spec["me"], found["places"]
+
+    def now(row):
+        return Fraction(row["now_exact"][me]) if row.get("now_exact") else None
+    held = [_meets(claim, places[members[0]], me, now(found)) for members in ways]
+    complete = _complete(found["looked"])
+    ends = [([_meets(claim, place, me, now(row)) for place in row["places"]] or [None], _complete(row["looked"]))
+            for row in found.get("variants", [])]
+    across = held + [x for values, _ in ends for x in values]
+    whole = complete and all(done for _, done in ends)
+    limit = "what you get now" if claim[1] == "now" else _amount(claim[1], spec["unit"])
+    relation = dict(zip(_COMPARE, ("below", "at most", "above", "at least")))[claim[0]]
+    lead = "So you" if complete else "In every way found, you"
+    # Where four digits show what you get as the limit itself, say it with as many as it takes to see which side it is on.
+    bound = now(found) if claim[1] == "now" else claim[1]
+    close = [got for got in (_gets(places[members[0]], me) for members in ways)
+             if bound is not None and got != bound and _show(got) == _show(bound)]
+    just = (f", if only just: you get {_fine(close[0], bound)}" + (f" against {_fine(bound, close[0])} now" if claim[1] == "now" else "")
+            if close and len(ways) == 1 else ", if only just" if close else "")
+    if None in held:
+        words.append(f"Whether you end up {relation} {limit} is too close to tell: in a way found by learning alone, what you get is "
+                     "nearer to it than what a side could still gain there.")
+    elif all(held):
+        words.append(f"{lead} end up {relation} {limit}{just}.")
+    elif not any(held):
+        words.append(f"{lead} do not end up {relation} {limit}{just}.")
+    else:
+        words.append(f"So you may or may not end up {relation} {limit}, depending on where it settles.")
+    status = ("supported" if whole and all(x is True for x in across) else
+              "counterexample" if whole and all(x is False for x in across) else "inconclusive")
+    if status == "inconclusive" and None not in held and (all(held) or not any(held)):
+        if any(x is not held[0] for x in across):
+            words.append("But over the ranges of the numbers it rests on, that changes, so this counts as undecided.")
+        elif not complete:
+            words.append("As counting did not go through every way to settle, this counts as undecided.")
+        else:
+            words.append("At the ends of the ranges counting did not go through every way to settle, so this counts as undecided.")
+    return status
+
+
+def _alike(a, b):
+    """Two amounts that are the same: exactly where both were counted, else as near as learning's numbers can tell."""
+    if isinstance(a, Fraction) and isinstance(b, Fraction):
+        return a == b
+    return abs(float(a) - float(b)) <= 1e-9 * (1 + abs(float(b)))
+
+
 def _room(spec, work, found):
-    """How far what you get moves when each number with a range goes to its low or its high."""
+    """How far what you get moves when each number with a range goes to its low or its high. Numbers that move it equally far
+    are named together, never one of them as the one that moves it most."""
     me, rows, numbers = spec["me"], found.get("variants", []), spec["numbers"]
     if not rows:
         return None
-    base = [row["gets"][me] for row in found["places"]]
+    base = [_gets(place, me) for place in found["places"]]
     ends = {}
     for row in rows:
         ends.setdefault(row["name"], {})[row["end"]] = row
-    every = base + [place["gets"][me] for row in rows for place in row["places"]]
+    every = [place["gets"][me] for place in found["places"]] + [place["gets"][me] for row in rows for place in row["places"]]
 
     def reach(name):
-        values = [place["gets"][me] for row in ends[name].values() for place in row["places"]] + base
+        values = [_gets(place, me) for row in ends[name].values() for place in row["places"]] + base
         return max(values) - min(values) if values else 0
-    widest = max(ends, key=reach)
-    parts = []
+    reaches = {name: reach(name) for name in ends}
+    top = max(reaches.values())
+    widest = [name for name, far in reaches.items() if _alike(far, top)]
+    parts, short = [], []
     for end in ("low", "high"):
-        row, value = ends[widest][end], _show(numbers[widest][end])
-        got = [place["gets"][me] for place in row["places"]]
+        row, value = ends[widest[0]][end], _show(numbers[widest[0]][end])
+        got, looked = [place["gets"][me] for place in row["places"]], row["looked"]
+        # Each end is counted with a budget of its own, and says where that budget did not go through every way.
+        if looked.get("counted") and (looked.get("cut") or looked.get("open_ties")):
+            short.append((value, "counting stopped early" if looked.get("cut") else
+                          "where moves pay the same, counting could not check every mix"))
         if not got:
             parts.append(f"at {value} no way to settle was found")
         else:
@@ -1107,9 +1325,19 @@ def _room(spec, work, found):
                 parts.append(f"at {value} it can settle in {ways} ways, each paying you {span}")
             else:
                 parts.append(f"at {value} you get {span}, as it can settle in {ways} ways")
-    name = widest.replace("_", " ")
-    lead = f"With {name}" if len(ends) == 1 else f"Of the numbers with a range, {name} moves what you get most. With it"
+    name = widest[0].replace("_", " ")
+    if len(ends) == 1:
+        lead = f"With {name}"
+    elif len(widest) == 1:
+        lead = f"Of the numbers with a range, {name} moves what you get most. With it"
+    else:
+        lead = (f"Of the numbers with a range, {_listed([tied.replace('_', ' ') for tied in widest])} move what you get most, and as far "
+                f"as each other. With {name}")
     says = f"{lead} {parts[0]}; {parts[1]}."
+    if len(short) == 2 and short[0][1] == short[1][1]:
+        says += f" At both {short[0][0]} and {short[1][0]}, {short[0][1]}, so there may be more ways to settle."
+    else:
+        says += "".join(f" At {value}, {why}, so there may be more ways to settle." for value, why in short)
     single = [row for name_ in ends for row in ends[name_].values() if len(row["places"]) == 1]
     if len(found["places"]) == 1 and single:
         mine = [s for s, spec_ in enumerate(work["sets"]) if spec_["side"] == me]
@@ -1122,9 +1350,13 @@ def _room(spec, work, found):
 
 def _shows(spec, work, found):
     """Everything the living form needs, already worked out. The page only turns, looks up and replays it."""
-    keep = ("places", "learned", "ranges", "answers", "turns", "plans", "now", "moved", "history", "rounds", "perfect", "opposed", "looked")
+    # How learning played is shown only where it found no way to settle: elsewhere what counting found is shown, and learning's
+    # own numbers, the only ones not counted exactly, stay out of the evidence.
+    keep = ("places", "ranges", "answers", "turns", "plans", "now", "moved", "rounds", "perfect", "opposed", "looked")
     shows = dict(sides=work["sides"], me=spec["me"], unit=spec["unit"], times=spec["times"], sets=work["sets"], once=work["once"],
                  move=spec["move"], start=spec["now"], risk=RISK, **{key: found[key] for key in keep if key in found})
+    if not found["places"]:
+        shows["learned"] = found["learned"]
     shows["numbers"] = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]))
                         for name, row in spec["numbers"].items()]
     shows["room"] = [dict(name=row["name"], end=row["end"], value=float(spec["numbers"][row["name"]][row["end"]]),
@@ -1132,7 +1364,7 @@ def _shows(spec, work, found):
                           ways=[dict(play=place["play"], reach=place["reach"], gets=place["gets"], gains=place["gains"])
                                 for place in row["places"][:4]])
                      for row in found.get("variants", [])]
-    for drop in ((), ("history",), ("turns",), ("answers", "plans"), ("sets", "places")):
+    for drop in ((), ("turns",), ("answers", "plans"), ("sets", "places")):
         for key in drop:
             shows.pop(key, None)
         if len(json.dumps(shows, allow_nan=False)) <= SHOWS:
@@ -1163,7 +1395,11 @@ def run(claim: Claim) -> Evidence:
              for name, row in spec["numbers"].items()]
     settles = [dict(play=row["play"], gets=row["gets"], gains=row["gains"], exact=row["exact"]) | (
         dict(fractions=row["fractions"], gets_exact=row["gets_exact"]) if row["exact"] else {}) for row in found["places"]]
-    return evidence(status, says=says, sides=work["sides"], me=work["sides"][me], settles=settles, gains=found["learned"]["gains"],
+    # How much each side could still gain by changing alone: the most in any way it settles, which is nothing where counting
+    # found them. Where no way was found, what learning left.
+    gains = ([max(row["gains"][k] for row in found["places"]) for k in range(len(work["sides"]))] if found["places"] else
+             found["learned"]["gains"])
+    return evidence(status, says=says, sides=work["sides"], me=work["sides"][me], settles=settles, gains=gains,
                     rounds=found["rounds"], looked=found["looked"], settling=SETTLING, rests_on=rests, room=_room(spec, work, found),
                     game=found["efg"], binding=claim.parameters, shows=_shows(spec, work, found))
 
