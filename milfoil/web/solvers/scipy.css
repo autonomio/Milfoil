@@ -83,4 +83,9 @@ button.scipy-glyph:enabled:hover { background: none }
 .scipy-glyph .inside { fill: var(--blue, #2f51a8) }
 .scipy-glyph .beyond { fill: var(--pink, var(--decision, #cf4a93)) }
 .scipy-glyph .broken { fill: var(--muted, #626b72) }
+
+/* Its mark on the claim's thread: the stretch of a quantity's scale where even the worst found is within the limit. */
+.thread-mark[data-solver="scipy"] .holds-run { fill: none; stroke: var(--blue, #2f51a8); stroke-width: 7; stroke-linecap: round;
+  stroke-linejoin: round; opacity: .35; pointer-events: none }
+.thread-mark[data-solver="scipy"] .holds-dot { fill: var(--blue, #2f51a8); stroke: none; opacity: .5; pointer-events: none }
 .scipy-glyph .limit { stroke: var(--ink, #252d33); stroke-width: .8; stroke-dasharray: 2 1.5 }

@@ -15,6 +15,8 @@
 // as a table are its own controls, inside it. pull(world) follows the claim's thread: world is {name: value}, only what
 // the reader moved. One moved quantity that SciPy held walks the cursor to the nearest setting it searched, and says what
 // it found there. For any other world it says it has nothing, and shows no other world's answer. null goes back.
+// mark(layer, chart) puts SciPy's mark on that thread: along each quantity's own scale, the stretch where even the worst
+// found will do, as SciPy returned it.
 
 const NS = "http://www.w3.org/2000/svg";
 const forms = new WeakMap();
@@ -733,7 +735,28 @@ export function show(place, check, context = {}) {
     });
   }
 
-  const made = {move, pull, replay: move};
+  // Its mark on the claim's thread: along each quantity's own scale, the stretch where even the worst found is within the
+  // limit, as SciPy returned it. A pull does not move it, since the worst found already ranges over every other quantity.
+  function mark(layer, chart) {
+    if (!layer || typeof chart?.at !== "function") return;
+    const scales = new Set((chart.order || chart.names || []).filter(name => name !== chart.result));
+    for (const r of form.rows) {
+      if (r.options || !scales.has(r.name)) continue;
+      const [lo, hi] = chart.ranges?.[r.name] || [r.low, r.high];
+      for (const [low, high] of r.holds) {
+        const a = Math.max(low, Math.min(lo, hi)), b = Math.min(high, Math.max(lo, hi));
+        if (!(b >= a)) continue;
+        // Traced along the scale, so a scale that bends keeps the stretch on it.
+        const points = Array.from({length: 25}, (_, i) => chart.at(r.name, a + (b - a) * i / 24)).filter(p => p && finite(p.x) && finite(p.y));
+        if (!points.length) continue;
+        const first = points[0], last = points[points.length - 1];
+        if (Math.hypot(last.x - first.x, last.y - first.y) < 1) draw("circle", {cx: first.x, cy: first.y, r: 3.5, class: "holds-dot"}, layer);
+        else draw("path", {d: "M" + points.map(p => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join("L"), class: "holds-run"}, layer);
+      }
+    }
+  }
+
+  const made = {move, pull, replay: move, mark};
   forms.set(check, made);
   choose(0);
   point(Math.max(0, target(row()).from), true);

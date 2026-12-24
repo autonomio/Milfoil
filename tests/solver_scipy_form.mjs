@@ -127,6 +127,34 @@ for (const file of process.argv.slice(2)) {
   click(mark);
   expect(marked(host)[0] === to, `${name}: pressing the glyph replays the move`);
 
+  // Its mark on the claim's thread: along each quantity's own scale, each stretch SciPy returned, and nothing else.
+  expect(typeof made.mark === "function", `${name}: the form gives a mark for the thread`);
+  const given = row => shows.decide?.[row] || shows.quantities?.[row];
+  const scales = rows.filter(row => !given(row).options).slice(0, 2), ends = Object.fromEntries(scales.map(row => [row, [given(row).low, given(row).high]]));
+  const chartOf = ranges => ({names: scales, result: "the_result", order: [...scales, "the_result"], ranges,
+    at: (n, v) => ranges[n] && Number.isFinite(v) ? {x: 100 + 200 * scales.indexOf(n), y: 300 - 250 * (v - ends[n][0]) / (ends[n][1] - ends[n][0] || 1)} : null,
+    along: () => ({x: 0, y: -1})});
+  const pointsOf = node => node.tagName === "circle" ? [[Number(node.getAttribute("cx")), Number(node.getAttribute("cy"))]]
+    : node.getAttribute("d").slice(1).split("L").map(pair => pair.split(" ").map(Number));
+  const layer = new Element("g"), whole = chartOf(ends);
+  made.mark(layer, whole);
+  const runs = layer.children, wantedRuns = scales.flatMap(row => (shows.holds[row] || []).map(stretch => [row, stretch]));
+  expect(runs.length === wantedRuns.length, `${name}: one mark on the thread for each stretch where even the worst found will do: ${runs.length} of ${wantedRuns.length}`);
+  wantedRuns.forEach(([row, [low, high]], k) => {
+    const pts = runs[k] ? pointsOf(runs[k]) : [], a = whole.at(row, low), b = whole.at(row, high), near = (p, q) => p && q && Math.abs(p[0] - q.x) <= .06 && Math.abs(p[1] - q.y) <= .06;
+    expect(near(pts[0], a) && near(pts[pts.length - 1], b), `${name}: the mark on ${row} runs from ${low} to ${high} on its own scale`);
+  });
+  // A scale shorter than SciPy's range keeps the mark on the scale, and a thread without SciPy's quantities gets none.
+  if (scales.length) {
+    const row = scales[0], [lo, hi] = ends[row], half = {...ends, [row]: [(lo + hi) / 2, hi]}, cut = chartOf(half), floor = cut.at(row, (lo + hi) / 2).y;
+    const short = new Element("g");
+    made.mark(short, cut);
+    expect(short.children.flatMap(pointsOf).filter(p => p[0] === 100).every(p => p[1] <= floor + .06), `${name}: the mark stays on a shorter scale of ${row}`);
+  }
+  const none = new Element("g");
+  made.mark(none, {names: ["something_else"], result: "r", order: ["something_else", "r"], ranges: {something_else: [0, 1]}, at: () => ({x: 1, y: 1}), along: () => ({x: 0, y: -1})});
+  expect(none.children.length === 0, `${name}: no mark where the thread has none of SciPy's quantities`);
+
   const text = words(host) + " " + words(sentence);
   for (const bad of ["NaN", "undefined", "Infinity", "[object"]) expect(!text.includes(bad), `${name}: nothing reads ${bad}`);
 }
