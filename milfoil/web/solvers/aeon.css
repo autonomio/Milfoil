@@ -30,6 +30,8 @@
 .solver-form[data-solver="aeon"] .aeon-pulse { fill:var(--pink,#cf4a93); pointer-events:none }
 .solver-form[data-solver="aeon"] .aeon-line { margin:.5em 0; line-height:1.4 }
 .solver-form[data-solver="aeon"] .aeon-controls { display:flex; flex-wrap:wrap; gap:6px; margin:.4em 0 }
+.solver-form[data-solver="aeon"] .aeon-pairs { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+.solver-form[data-solver="aeon"] .aeon-pairs-label { color:var(--muted,#a3acb2); font-size:.92em }
 .solver-form[data-solver="aeon"] .aeon-controls button { font:inherit; color:var(--ink,#f7f7f2); background:transparent;
   border:1px solid var(--edge,#414a55); border-radius:6px; padding:3px 9px; min-height:28px; cursor:pointer }
 .solver-form[data-solver="aeon"] .aeon-controls button[hidden] { display:none }

@@ -100,11 +100,14 @@ export function show(parent, check, context = {}) {
   release.addEventListener("click", () => set(new Map(), null));
   const pairButtons = (s.pairs ?? []).map(p => {
     const button = html("button", {type: "button", class: "aeon-pair"},
-      `Hold ${p.things.map((t, i) => held(things.get(t).label, p.on[i])).join(" and ")} together`);
+      p.things.map((t, i) => held(things.get(t).label, p.on[i])).join(" and "));
     button.addEventListener("click", () => set(new Map(), pair === p ? null : p));
     return {p, button};
   });
-  controls.append(...pairButtons.map(b => b.button), release);
+  // The pairs AEON returned, under one label, so that each button can stay short.
+  const pairGroup = pairButtons.length ? html("div", {class: "aeon-pairs", role: "group", "aria-label": "Two things held together"},
+    html("span", {class: "aeon-pairs-label"}, "Two held together:"), ...pairButtons.map(b => b.button)) : null;
+  controls.append(...(pairGroup ? [pairGroup] : []), release);
   const cells = s.now.marks ? [...s.now.marks.keeps].map((_, i) => {
     const cell = html("span", {class: "aeon-way", role: "button"});
     cell.addEventListener("click", () => { way = i; update(); });
@@ -254,6 +257,7 @@ export function show(parent, check, context = {}) {
     }
     const [[name, on]] = [...hold], words = held(things.get(name).label, on), row = holds.get(`${name}=${on}`);
     if (row.by_definition) return `Holding ${words} is what ${calm} means, so it ends ${trouble} by definition, not as a change.`;
+    if (row.as_given) return `${capital(things.get(name).label)} is ${on ? "on" : "off"} as the story has it, so holding it so changes nothing.`;
     const ends = row.ends ? `Holding ${words} for good ends ${trouble} from anywhere${inWays(row.ends, n)}.`
       : `Holding ${words} for good does not end ${trouble} from anywhere${n > 1 ? `, in any of the ${big(n)} ways` : ""}.`;
     return `${ends} ${fall()}`;

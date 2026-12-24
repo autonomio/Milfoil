@@ -647,9 +647,13 @@ def describe_form(drawing, form, table):
             active = {name for name, take in zip(inputs, picked) if take}
             if len(active) == size and value[row_for(active)] and not any(group <= active for group in smallest):
                 smallest.append(active)
-    part = {name: label(name) if sign[name] > 0 else f"no {label(name)}" for name in inputs}
+    # A thing's arrow into itself is what it already is.
+    part = {name: label(name) if sign[name] > 0 else f"no {label(name)}" for name in inputs} | (
+        {thing: f"{label(thing)} already {'on' if sign[thing] > 0 else 'off'}"} if thing in inputs else {})
     told = [arrow.source for arrow in into if arrow.source in inputs]  # The story's own order.
-    if not smallest:
+    if smallest == [{thing}]:
+        body = f"{label(thing)} stays as it is" if sign[thing] > 0 else f"{label(thing)} switches off when on and on when off"
+    elif not smallest:
         body = f"{label(thing)} never"
     elif smallest == [set()]:
         body = f"{label(thing)} always"
@@ -735,7 +739,23 @@ def _says(drawing, got, rows, main, best, hang):
         tail = "; two held together were not tried, as the drawing is too big for that"
     else:
         tail = ""
-    if top == 0:
+    base = got["calm_anywhere"]
+    if base and top <= base:
+        now = f"With nothing held, every start can already come to rest in {calm}"
+        if base == n:
+            lines.append(f"{now}{f', in {_all(n)} ways' if n > 1 else ''}.")
+        else:
+            if pair and pair["ends"] > base:
+                more = f"; {both_held} does, in {_all(n)} ways" if pair["ends"] == n else \
+                    f"; {both_held} does in {_of(pair['ends'], n)}"
+            elif "pairs" in got:
+                more = ", and no two held together do either"
+            elif not got.get("checked", True):
+                more = "; two held together were not tried, as the drawing is too big for that"
+            else:
+                more = ""
+            lines.append(f"{now} in {_of(base, n)}, and no one thing held on or off for good does in more{more}.")
+    elif top == 0:
         lines.append(f"No one thing held on or off for good ends it from anywhere{f', in any of the {n:,} ways' if n > 1 else ''}"
                      f"{tail}.")
     else:
@@ -815,7 +835,8 @@ def _shows(drawing, got, rows, main, complete, places, variants):
         all_loops=len(rows), complete=complete, main=main if main is None or main < LOOPS else None,
         now={key: got[key] for key in ("keeps", "lasts", "comes_back", "calm_lasts", "calm_anywhere", "both", "sure", "starts")}
         | dict(marks=got["marks"]),
-        holds=[dict(thing=row["thing"], on=row["on"], by_definition=row["by_definition"], ends=row["ends"], lasts=row["lasts"],
+        holds=[dict(thing=row["thing"], on=row["on"], by_definition=row["by_definition"], as_given=row["as_given"], ends=row["ends"],
+                    lasts=row["lasts"],
                     keeps=row["keeps"],
                     calm_lasts=row["calm_lasts"], sure=row["sure"], starts=row["starts"], marks=row["marks"], lasting=row["lasting"],
                     cuts=[i for i, loop in enumerate(listed) if row["thing"] in loop["things"]])
@@ -858,11 +879,14 @@ def run(claim: Claim) -> Evidence:
         return failed(str(error))
     n = got["ways"]
     for row in got["changes"]:
-        # Holding on or off exactly what calm means ends it by definition, so it is never offered as the change.
+        # Holding on or off exactly what calm means ends it by definition, and holding an outside fact as the story gives it
+        # changes nothing, so neither is ever offered as the change.
         row["by_definition"] = {row["thing"]: row["on"]} == drawing.calm
-    fair = [row for row in got["changes"] if not row["by_definition"]]
+        row["as_given"] = drawing.outside.get(row["thing"], (None,))[0] is row["on"]
+    fair = [row for row in got["changes"] if not row["by_definition"] and not row["as_given"]]
     top = max((row["ends"] for row in fair), default=0)
-    best = [row for row in fair if row["ends"] == top] if top else []
+    # A change is offered only where it ends the trouble in more ways than holding nothing does.
+    best = [row for row in fair if row["ends"] == top] if top > got["calm_anywhere"] else []
     hang = _hang(drawing, got, best[0]) if best and top < n else None
     status = "supported" if got["keeps"] == n else "counterexample" if got["keeps"] == 0 else "inconclusive"
     variants = [dict(arrow=i, ways=part["ways"], keeps=part["keeps"], lasts=part["lasts"], calm_lasts=part["calm_lasts"],
@@ -887,7 +911,8 @@ def run(claim: Claim) -> Evidence:
                     through_trouble=row["trouble"], doubted=row["doubted"]) for row in rows[:LOOPS]],
         loops_found=len(rows), loops_complete=complete,
         main_loop=None if main is None else _loop_words(drawing, rows[main]),
-        changes=[dict(hold=row["thing"], to="on" if row["on"] else "off", by_definition=row["by_definition"], ends=row["ends"],
+        changes=[dict(hold=row["thing"], to="on" if row["on"] else "off", by_definition=row["by_definition"],
+                      as_given=row["as_given"], ends=row["ends"],
                       keeps=row["keeps"], lasts=row["lasts"],
                       calm_lasts=row["calm_lasts"], sure_starts=row["sure"], starts=row["starts"],
                       by_rule={form["thing"]: dict(zip((describe_form(drawing, form, t) for t in form["tables"]),

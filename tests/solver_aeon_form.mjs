@@ -40,6 +40,7 @@ for (const file of process.argv.slice(2)) {
       const row = s.holds.find(h => h.thing === thing && h.on === on);
       expect(node.getAttribute("data-held") === (on ? "on" : "off"), `${name}: pressing ${thing} holds it ${on ? "on" : "off"}`);
       if (row.by_definition) expect(line.textContent.includes("by definition"), `${name}: ${thing} ${on} is said to end it by definition`);
+      else if (row.as_given) expect(line.textContent.includes("changes nothing"), `${name}: ${thing} ${on} as told is said to change nothing`);
       else if (row.ends) expect(line.textContent.includes(` in ${ways(row.ends, s.ways)}`) || s.ways === 1,
                                 `${name}: holding ${thing} ${on} says ${row.ends} of ${s.ways}: ${line.textContent}`);
       else expect(line.textContent.includes("does not end"), `${name}: holding ${thing} ${on} says it does not end it`);
@@ -90,7 +91,8 @@ for (const file of process.argv.slice(2)) {
   const blank = () => !/ in (\d|all|both|none|neither)/.test(line.textContent) && (!grid || grid.hidden) && note.textContent === "" &&
     !root.querySelector("ul.aeon-arrow-list").textContent.includes("ends it from anywhere");
   const row = s.holds.find(h => h.thing === one && h.on === true);
-  const reads = row.by_definition ? "by definition" : row.ends ? (s.ways === 1 ? "ends" : ` in ${ways(row.ends, s.ways)}`) : "does not end";
+  const reads = row.by_definition ? "by definition" : row.as_given ? "changes nothing"
+    : row.ends ? (s.ways === 1 ? "ends" : ` in ${ways(row.ends, s.ways)}`) : "does not end";
   expect(form.pull({[one]: true}) === true && at(one).getAttribute("data-held") === "on" && line.textContent.includes(reads),
          `${name}: a pull of one thing reads its hold: ${line.textContent}`);
   expect(form.pull({[one]: "off"}) === true && at(one).getAttribute("data-held") === "off", `${name}: on and off are read as words too`);

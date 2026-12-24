@@ -264,6 +264,20 @@ class RunTests(unittest.TestCase):
         binding["trouble"]["called"] = "NHS waiting lists"
         self.assertEqual(aeon.binding(binding).called["trouble"], "NHS waiting lists")
 
+    def test_nothing_is_offered_as_a_change_that_changes_nothing(self):
+        dry = small("rain -> x", outside={"rain": {"is": False, "basis": "told", "source": "a dry week"}})
+        found = aeon.run(claim(dry))
+        self.assertIn("With nothing held, every start can already come to rest in calm.", found.details["says"])
+        self.assertEqual(found.details["best"], [])
+        self.assertEqual([(row["hold"], row["to"]) for row in found.details["changes"] if row["as_given"]], [("rain", "off")])
+        worry = small("x -> x", "stress -> x", outside={"stress": {"is": True, "basis": "told", "source": "a hard month"}})
+        found = aeon.run(claim(worry))
+        self.assertEqual(found.details["best"], [dict(hold="stress", to="off", ends=1)])
+        self.assertIn("works where x needs both x already on and stress", found.details["says"])
+        keeps = small(arrow("restart -| x", alone=True), "x ->? x", "x -> y", "y -> restart", trouble={"x": False}, calm={"x": True})
+        self.assertEqual(aeon.run(claim(keeps)).details["open"],
+                         [dict(thing="x", forms=["x needs no restart; then x stays as it is", "x whenever there is no restart"])])
+
     def test_what_the_page_needs_is_dropped_rather_than_sent_too_big(self):
         with patch.object(aeon, "_shows", return_value={"too": "x" * 300_000}):
             self.assertIsNone(aeon.run(claim(QUARREL)).details["shows"])
