@@ -40,6 +40,7 @@ SETTLING = ("Where it settles is a way to play in which no side can gain by chan
 # Reaching a limit is an error, so it never changes an answer. Rounds and sizes decide the work, never seconds.
 SECONDS, MEMORY = 240, 2 << 30
 SIDES, MOVES, CELLS, NODES, SETS, TEXT, LABEL, DEPTH = 6, 12, 4096, 20_000, 2_000, 200_000, 60, 200
+NOTE = 300  # Characters in a remark on a number.
 NUMBERS, RANGED, SHOWS = 40, 6, 256_000
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[\w ,.;:'()\[\]/&+=*#@!?%€£$-]*")
@@ -60,8 +61,9 @@ FORMAT = (
     '{"jab":1,"skip":0}, and "pays" as one formula for each side, in which each side\'s name stands for the number of its move: '
     '{"me":"(me - cost) * (90 + walkers * (me < rival))","rival":"..."}. Formulas use + - * / ** ( ), min, max, abs, comparisons '
     'that count 1 or 0, and x if c else y; "let":{"low":"min(me, rival)"} names steps the formulas share. numbers names every number '
-    'the answer rests on, as {"cost":{"value":1.1,"low":0.9,"high":1.3,"from":"person"}}: from the person, a source read this turn '
-    "or what is usual; low and high, optional, say how far it could plausibly be. Use the names in formulas, in pays and in the game "
+    'the answer rests on, as {"cost":{"value":1.1,"low":0.9,"high":1.3,"from":"person"}}: from is one word, person, source (one '
+    'read this turn) or usual, and a remark, optional, goes in "note"; low and high, optional, say how far it could plausibly be. '
+    "Use the names in formulas, in pays and in the game "
     "text, where a formula in brackets such as (1 - rival_chance) also works. Optional where every side moves once: now, what each "
     'side does today, as {"me":3.6,"rival":3.6}, and move, the move of yours the question is about. Optional: claim, what you get '
     'once it settles, as [">", number] or [">", "now"]; unit, of what the endings are worth, such as "euros a day"; times, what a '
@@ -196,17 +198,20 @@ def _numbers(spec):
     for name, row in spec.items():
         if not isinstance(name, str) or not _NAME.fullmatch(name) or name in _RESERVED:
             _fail(f"{str(name)[:40]!r} cannot name a number. Use up to 40 letters, digits and underscores, starting with a letter")
-        if not isinstance(row, dict) or "value" not in row or "from" not in row or set(row) - {"value", "low", "high", "from"}:
-            _fail(f'numbers.{name} needs value and from, and may have low and high, as {{"value":0.2,"low":0.1,"high":0.4,"from":"usual"}}')
+        if not isinstance(row, dict) or "value" not in row or "from" not in row or set(row) - {"value", "low", "high", "from", "note"}:
+            _fail(f'numbers.{name} needs value and from, and may have low, high and note, as '
+                  f'{{"value":0.2,"low":0.1,"high":0.4,"from":"usual"}}')
         if row["from"] not in ("person", "source", "usual"):
-            _fail(f"numbers.{name}.from must be person, source or usual: who said it")
+            _fail(f"numbers.{name}.from is one word, person, source or usual, saying who gave it; put a remark in note")
+        if not isinstance(row.get("note", ""), str) or len(row.get("note", "")) > NOTE:
+            _fail(f"numbers.{name}.note is a remark of up to {NOTE} characters")
         value = _exact(row["value"], f"numbers.{name}.value")
         if ("low" in row) != ("high" in row):
             _fail(f"numbers.{name} needs both low and high, or neither")
         low, high = (_exact(row[end], f"numbers.{name}.{end}") for end in ("low", "high")) if "low" in row else (value, value)
         if not low <= value <= high:
             _fail(f"numbers.{name} needs low, value and high in that order")
-        rows[name] = dict(value=value, low=low, high=high, source=row["from"])
+        rows[name] = dict(value=value, low=low, high=high, source=row["from"], **({"note": row["note"]} if row.get("note") else {}))
     if sum(row["low"] < row["high"] for row in rows.values()) > RANGED:
         _fail(f"Give low and high to at most {RANGED} numbers, the ones the answer may hang on")
     return rows
@@ -837,9 +842,9 @@ class _Reader:
     def often(self, share):
         return f"on {_percent(share)} of {self.times}" if self.times else f"{_percent(share)} of the time"
 
-    def moves(self, play, side, always=True, reach=None):
+    def moves(self, play, side, always=True, reach=None, most=6):
         """How one side plays, set by set, without its name. With reach, only where play gets, and a set that is not always
-        reached says how often of the times it comes to that."""
+        reached says how often of the times it comes to that. Past the most sets play comes to most often, it only counts them."""
         parts = []
         for s, spec in enumerate(self.sets):
             if spec["side"] != side or len(spec["moves"]) < 2 or play[s] is None or reach is not None and reach[s] < 1e-4:
@@ -852,8 +857,12 @@ class _Reader:
                 said = ", ".join(f"{move} {_percent(share) + ' of those times' if sometimes else self.often(share)}"
                                  for move, share in used[:-1]) + f", otherwise {used[-1][0]}"
             named = (self.several[side] or sometimes) and spec["label"] and spec["label"] != self.sides[side]
-            parts.append(f"({spec['label']}) {said}" if named else said)
-        return "; ".join(parts) if parts else None
+            parts.append((-(reach[s] if reach is not None else 1), s, f"({spec['label']}) {said}" if named else said))
+        if not parts:
+            return None
+        kept = sorted(sorted(parts)[:most], key=lambda part: part[1])
+        rest = len(parts) - len(kept)
+        return "; ".join(part[2] for part in kept) + (f"; and at {rest} more {'place' if rest == 1 else 'places'}" if rest else "")
 
     def way(self, play, side, reach=None):
         said = self.moves(play, side, reach=reach)
@@ -933,8 +942,7 @@ def _answers_said(reader, replies):
             if way not in ways:
                 ways.append(way)
         count = len(ways)
-        joined = ways[0] if count == 1 else f"{ways[0]}, or equally {ways[1]}" if count == 2 else (
-            f"in any of {count} ways, such as {ways[0]}, or {ways[1]}")
+        joined = ways[0] if count == 1 else f"{ways[0]}, or equally {ways[1]}" if count == 2 else f"in any of {count} ways"
         got = _span([row["gets"][reader.me] for row in reply["places"]], reader.unit)
         parts.append(f"to {plan} {'they answer' if len(others) > 1 else 'it answers'} {joined}, and you get {got}")
     names = _listed([reader.sides[k] for k in others])
@@ -1017,8 +1025,14 @@ def _story(spec, work, found):
                      "Nobody can gain by changing alone; counting checked it exactly")
         words[-1] += " and learning agrees." if learned["calm"] and learned["place"] is not None and places[learned["place"]]["exact"] else "."
     else:
-        worst = max(max(places[members[0]]["gains"]) for members in ways)
-        words.append(f"Nobody can gain by changing alone by more than {_amount(worst, unit)}, after {found['rounds']:,} rounds of learning.")
+        loose = [members for members in ways if not places[members[0]]["exact"]]
+        worst = max(max(places[members[0]]["gains"]) for members in loose)
+        after = f"{_amount(worst, unit)}, after {found['rounds']:,} rounds of learning"
+        if len(loose) == len(ways):
+            words.append(f"Nobody can gain by changing alone by more than {after}.")
+        else:
+            words.append(f"In {len(ways) - len(loose)} of them nobody can gain by changing alone, counted exactly; in "
+                         f"{'the other one' if len(loose) == 1 else f'the other {len(loose)}'}, nobody can gain by more than {after}.")
     if not learned["calm"]:
         words.append(f"Learning alone had not settled after {found['rounds']:,} rounds; counting found {'it' if len(ways) == 1 else 'them'}.")
     if len(choosing) > 1:
@@ -1136,7 +1150,8 @@ def run(claim: Claim) -> Evidence:
     except ValueError as error:
         return evidence("error", error=str(error))
     me = spec["me"]
-    rests = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]), source=row["source"])
+    rests = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]), source=row["source"],
+                  **({"note": row["note"]} if "note" in row else {}))
              for name, row in spec["numbers"].items()]
     settles = [dict(play=row["play"], gets=row["gets"], gains=row["gains"], exact=row["exact"]) | (
         dict(fractions=row["fractions"], gets_exact=row["gets_exact"]) if row["exact"] else {}) for row in found["places"]]

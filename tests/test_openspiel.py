@@ -460,6 +460,12 @@ class Binding(unittest.TestCase):
         table = dict(moves=moves, pays=dict(me="me * k", you="you"))
         self.refused(dict(me="me", table=table, numbers=dict(k=dict(value=1))), "needs value and from")
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "guess"})), "person, source or usual")
+        # A blind writer once put its remark in from; it is told where a remark goes, and a remark there is kept.
+        self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person; low and high my guess"})),
+                     "put a remark in note")
+        self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person", "note": 5})), "a remark of up to 300")
+        spec = openspiel.binding(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person", "note": "her guess"})))
+        self.assertEqual(spec["numbers"]["k"]["note"], "her guess")
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "low": 2, "high": 3, "from": "person"})), "low, value and high")
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person"}), weights=1), "not weights")
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person"}), claim=[">", "now"]), "needs now")
