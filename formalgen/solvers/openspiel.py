@@ -22,6 +22,7 @@ import sys
 import tempfile
 
 from ..solver_evidence import Claim, Evidence
+from . import Card
 
 
 NAME, KIND = "openspiel", "strategy"
@@ -775,7 +776,7 @@ def _isolated(work):
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PYTHONHASHSEED="0")
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("openspiel_run.py"))], cwd=box, env=env,
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_openspiel_run.py"))], cwd=box, env=env,
                                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         given, heavy = json.dumps(work | dict(seconds=SECONDS)), False
         try:
@@ -1117,8 +1118,8 @@ def _shows(spec, work, found):
     keep = ("places", "learned", "ranges", "answers", "turns", "plans", "now", "moved", "history", "rounds", "perfect", "opposed", "looked")
     shows = dict(sides=work["sides"], me=spec["me"], unit=spec["unit"], times=spec["times"], sets=work["sets"], once=work["once"],
                  move=spec["move"], start=spec["now"], risk=RISK, **{key: found[key] for key in keep if key in found})
-    shows["ranged"] = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]))
-                       for name, row in spec["numbers"].items() if row["low"] != row["high"]]
+    shows["numbers"] = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]))
+                        for name, row in spec["numbers"].items()]
     shows["room"] = [dict(name=row["name"], end=row["end"], value=float(spec["numbers"][row["name"]][row["end"]]),
                           gets=[place["gets"][spec["me"]] for place in row["places"]],
                           ways=[dict(play=place["play"], reach=place["reach"], gets=place["gets"], gains=place["gains"])
@@ -1158,3 +1159,8 @@ def run(claim: Claim) -> Evidence:
     return evidence(status, says=says, sides=work["sides"], me=work["sides"][me], settles=settles, gains=found["learned"]["gains"],
                     rounds=found["rounds"], looked=found["looked"], settling=SETTLING, rests_on=rests, room=_room(spec, work, found),
                     game=found["efg"], binding=claim.parameters, shows=_shows(spec, work, found))
+
+
+CARD = Card(
+    name=NAME, kind=KIND, order=80, library="OpenSpiel", asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=FORMAT,
+    guide=GUIDE, hosted=False, packages=("open_spiel",))

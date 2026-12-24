@@ -12,8 +12,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from formalgen import milfoil as solving
 from formalgen.solver_evidence import Claim
-from formalgen.solvers import openspiel
+from formalgen.solvers import cards, openspiel
 
 ROOT = Path(__file__).resolve().parents[1]
 HAS = importlib.util.find_spec("pyspiel") is not None
@@ -478,6 +479,44 @@ class Binding(unittest.TestCase):
         self.refused(dict(game="x", table={}), "either as Gambit's text")
 
 
+class TheCard(unittest.TestCase):
+    def test_the_card_is_what_the_desk_and_the_agent_learn_it_by(self):
+        one = cards()["openspiel"]
+        self.assertEqual((one.kind, one.order, one.library, one.hosted, one.packages), ("strategy", 80, "OpenSpiel", False, ("open_spiel",)))
+        self.assertIs(one.run, openspiel.run)
+        self.assertEqual((one.asks, one.binding, one.guide), ("What will the others do?", openspiel.FORMAT, openspiel.GUIDE))
+
+    def test_without_the_library_the_cards_load_and_it_says_so(self):
+        code = ("import json, sys\n"
+                "sys.modules['pyspiel'] = None\n"
+                "from formalgen.solvers import cards\n"
+                "from formalgen.solver_evidence import Claim\n"
+                "one = cards()['openspiel']\n"
+                "evidence = one.run(Claim(id='q', statement='s', parameters=json.loads(sys.stdin.read())))\n"
+                "print(evidence.status, evidence.details['error'])")
+        done = subprocess.run([sys.executable, "-c", code], input=json.dumps(BLUFF), capture_output=True, text=True, cwd=ROOT,
+                              timeout=300)
+        self.assertEqual(done.stdout.strip(), "unavailable OpenSpiel is not installed. Install Milfoil with the solvers extra",
+                         done.stderr[-600:])
+        # Its module, loaded on every desk, loads no engine: OpenSpiel, NumPy and SciPy wait for the process of its own.
+        code = "import sys, formalgen.solvers.openspiel\nprint([name for name in ('pyspiel', 'numpy', 'scipy') if name in sys.modules])"
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, timeout=300)
+        self.assertEqual(done.stdout.strip(), "[]", done.stderr[-600:])
+
+    def test_milfoil_runs_it_only_where_local_solvers_may_run(self):
+        claim = Claim("game", "What will the others do?", parameters={"openspiel": BLUFF})
+        with patch.object(solving, "LOCAL", False):
+            with self.assertRaisesRegex(ValueError, "^openspiel runs only on a local desk or the command line"):
+                solving.evaluate(claim, (solving.Stage(("openspiel",)),))
+        if not HAS:
+            self.skipTest("OpenSpiel is not installed")
+        with patch.object(solving, "LOCAL", True):
+            found = solving.evaluate(claim, (solving.Stage(("openspiel",)),))["evidence"][0]
+        self.assertEqual((found["solver"], found["kind"], found["status"]), ("openspiel", "strategy", "supported"))
+        self.assertIn("raise 20% of those times", found["details"]["says"])
+        self.assertEqual(found["details"]["shows"]["numbers"], [dict(name="rival_chance", value=0.2, low=0.1, high=0.4)])
+
+
 class Guards(unittest.TestCase):
     """It runs in a process of its own, with its memory watched from outside and its work counted in rounds."""
 
@@ -518,7 +557,7 @@ class Guards(unittest.TestCase):
         self.assertIn("stopped after 1 seconds of computing", evidence.details["error"])
 
     def test_work_is_counted_in_rounds_and_sizes_never_in_seconds(self):
-        child = (ROOT / "formalgen/solvers/openspiel_run.py").read_text()
+        child = (ROOT / "formalgen/solvers/_openspiel_run.py").read_text()
         self.assertNotIn("time.", child)
         self.assertNotIn("import time", child)
         self.assertIn("WORK = 4_000_000", child)

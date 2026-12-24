@@ -20,6 +20,10 @@ function number(x) {
 function percent(share) {
   return share>0 && share<.005 ? "under 1%" : share>.995 && share<1 ? "over 99%" : Math.round(100*share)+"%";
 }
+// Whether a world's value is the number the solver worked with.
+function same(x, v) {
+  return typeof x==="number" && Math.abs(x-v)<=1e-9*(1+Math.abs(v));
+}
 function listed(parts) {
   return parts.length<2 ? parts.join("") : parts.slice(0,-1).join(", ")+" and "+parts.at(-1);
 }
@@ -110,15 +114,17 @@ export function glyph(sentence, check) {
   });
   // Under the number the sentence gives for you, if it says one; else at the end. The words stay as they are.
   const said=number(place.gets[shows.me]);
-  const walker=document.createTreeWalker(sentence,NodeFilter.SHOW_TEXT);
-  for (let node=walker.nextNode(); node; node=walker.nextNode()) {
-    const at=node.data.search(new RegExp("(?<=get )"+said.replace(/[.,]/g,"\\$&")+"(?![\\d,.]*\\d)"));
-    if (at<0) continue;
-    const rest=node.splitText(at), after=rest.splitText(said.length);
-    const holder=make("span","openspiel-number");
-    holder.append(rest,mark);
-    after.before(holder);
-    return;
+  for (const lead of ["You get ","get "]) {
+    const walker=document.createTreeWalker(sentence,NodeFilter.SHOW_TEXT);
+    for (let node=walker.nextNode(); node; node=walker.nextNode()) {
+      const at=node.data.search(new RegExp("(?<="+lead+")"+said.replace(/[.,]/g,"\\$&")+"(?![\\d,.]*\\d)"));
+      if (at<0) continue;
+      const rest=node.splitText(at), after=rest.splitText(said.length);
+      const holder=make("span","openspiel-number");
+      holder.append(rest,mark);
+      after.before(holder);
+      return;
+    }
   }
   sentence.append(" ",mark);
 }
@@ -127,7 +133,7 @@ export function show(place, check, context) {
   const shows=check?.details?.shows;
   if (!shows?.sets || !Array.isArray(shows.places) || shows.large) return null;
   const read=reader(shows), {me,sides}=shows, settled=ways(shows.places,shows.me);
-  const answers=shows.answers||[], turns=shows.turns||[], ranged=shows.ranged||[], room=shows.room||[];
+  const answers=shows.answers||[], turns=shows.turns||[], numbers=shows.numbers||[], room=shows.room||[];
   const mine=answers.map(row=>row.plan);
   const root=make("div","os");
   root.setAttribute("role","group");
@@ -354,8 +360,17 @@ export function show(place, check, context) {
       strip(null);
       replay.hidden=true;
     }
-    if (stale) say.textContent="Worked out only at "+stale.name.replaceAll("_"," ")+" "+[stale.low,stale.value,stale.high].map(number).join(", ")+
-      ", not at "+number(stale.at)+": what is drawn is at "+number(stale.value)+". Ask again to see it there.";
+    if (stale) say.textContent=unworked(stale);
+  }
+  // What the form says over a world it has nothing for: where it was worked out, and that what it draws is not that world.
+  function unworked(moved) {
+    const known=moved.length===1 && numbers.find(n=>n.name===moved[0][0]);
+    const value=x=>typeof x==="number" ? number(x) : String(x);
+    if (known) return "Worked out only at "+known.name.replaceAll("_"," ")+" "+
+      listed((known.low<known.high ? [known.low,known.value,known.high] : [known.value]).map(number))+", not at "+value(moved[0][1])+
+      ": what is drawn is at "+number(known.value)+". Ask again to see it there.";
+    return "Not worked out with "+listed(moved.map(([name,x])=>name.replaceAll("_"," ")+" at "+value(x)))+
+      ": what is drawn is as it was asked. Ask again to see it there.";
   }
   function pick(i) {
     stop();
@@ -399,22 +414,23 @@ export function show(place, check, context) {
   render();
   return {
     move,
-    // A pull of the shared thread: a number at one of the ends it was solved at is looked up; any other value is not drawn.
-    pull(state) {
+    // The claim's thread: world is {name: value}, only what the reader moved, and null goes back to what was returned.
+    // One number moved alone to an end of its range is looked up. Any other world was not worked out: the form says so,
+    // and what it draws is marked as the world that was asked.
+    pull(world) {
       stop();
       stale=null;
-      for (const r of ranged) {
-        const x=Number(state?.[r.name]);
-        if (state?.[r.name]==null || !Number.isFinite(x)) continue;
-        const near=v=>Math.abs(x-v)<=1e-9*(1+Math.abs(v));
-        if (near(r.value)) { view={mode:"settled",way:0}; render(); return; }
-        const end=room.find(row=>row.name===r.name && near(row.value) && row.ways?.length);
-        if (end) { view={mode:"end",row:end,way:0}; render(); return; }
-        stale={...r,at:x};
-        view={mode:"settled",way:0};
-        render();
-        return;
+      view={mode:"settled",way:0};
+      if (world && typeof world==="object") {
+        const moved=Object.entries(world).filter(([name,value])=>{
+          const known=numbers.find(n=>n.name===name);
+          return !(known && same(value,known.value));
+        });
+        const end=moved.length===1 && room.find(row=>row.name===moved[0][0] && same(moved[0][1],row.value) && row.ways?.length);
+        if (end) view={mode:"end",row:end,way:0};
+        else if (moved.length) stale=moved;
       }
+      render();
     },
   };
 }

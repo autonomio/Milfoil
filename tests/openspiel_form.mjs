@@ -172,22 +172,47 @@ for (const [name, check] of Object.entries(evidence)) {
          name + ": the replay does not end as the turns do");
   expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
          name + ": after its move the form is not back where it settles");
-  // A pull to an end it was solved at looks the answer up; a pull anywhere else draws nothing new and says so.
-  for (const r of shows.ranged ?? []) {
+  // The thread: a number moved alone to an end it was solved at is looked up; any other world draws nothing new and says
+  // so; null and a world with nothing moved go back to what was returned.
+  const saying = () => root.querySelector(".os-say").textContent;
+  const back = what => {
+    expect(!root.classList.contains("os-stale"), name + ": " + what + " is still marked as another world");
+    expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))), name + ": " + what + " is not where it settles");
+  };
+  const unworked = (what, words) => {
+    expect(words.test(saying()), name + ": " + what + " does not say it was not worked out: " + saying());
+    expect(root.classList.contains("os-stale"), name + ": " + what + " is not marked");
+    expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))), name + ": " + what + " drew something new");
+  };
+  for (const r of (shows.numbers ?? []).filter(r => r.low < r.high)) {
     const end = shows.room.find(row => row.name === r.name && row.end === "low");
     made.pull({[r.name]: r.low});
     expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(end.ways[0]))),
            name + ": a pull to " + r.name + " " + r.low + " does not draw what was solved there");
     looked();
-    const between = (r.low + r.value) / 2;
-    made.pull({[r.name]: between});
-    expect(/Worked out only at/.test(root.querySelector(".os-say").textContent), name + ": a pull between ends does not say it was not solved there");
-    expect(root.classList.contains("os-stale"), name + ": a pull between ends is not marked");
-    expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
-           name + ": a pull between ends drew something new");
+    made.pull({[r.name]: (r.low + r.value) / 2});
+    unworked("a pull between ends", /^Worked out only at /);
     made.pull({[r.name]: r.value});
-    expect(!root.classList.contains("os-stale"), name + ": a pull back to the value is still marked");
+    back("a pull back to the value");
+    made.pull({[r.name]: r.low});
+    made.pull(null);
+    back("a pull to null");
   }
+  for (const r of (shows.numbers ?? []).filter(r => r.low === r.high)) {
+    made.pull({[r.name]: r.value + 1});
+    unworked("a number without a range moved", /^Worked out only at /);
+    made.pull({[r.name]: r.value});
+    back("a number moved back");
+  }
+  made.pull({nobody: "x"});
+  unworked("a world the binding does not name", /^Not worked out with nobody at x/);
+  if ((shows.numbers ?? []).length > 1) {
+    const [a, b] = shows.numbers;
+    made.pull({[a.name]: a.low - 1, [b.name]: b.low - 1});
+    unworked("two numbers moved at once", /^Not worked out with /);
+  }
+  made.pull({});
+  back("a world with nothing moved");
   flush();
 }
 // A check without what the form needs draws no form, so the sentence stands alone.
