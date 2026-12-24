@@ -515,6 +515,9 @@ def _read(model, m, job, got):
             if ours is not None and theirs is not None and abs(ours - theirs) > 1e-9 * (1 + abs(value)):
                 says.append(f"The two tie if things go as you expect; the best plan does better at the worst a search found, "
                             f"{m.reading(ours)} against {m.reading(theirs)}.")
+    if job["unknown"] and not broken:
+        # What "as you expect" takes for granted: the best guesses, which the person may never have said.
+        says.append(f"As you expect means {_and(_unknown(job, name, guess) for name, (_, _, guess) in job['unknown'].items())}.")
     if not broken and not got["meets"]["expected"]:
         says.append(f"No plan reaches {claim}, even then.")
     elif not broken and (forgiven := _forgiven(job, got, best, claim)):
@@ -566,7 +569,8 @@ def _read(model, m, job, got):
         needs=[dict(text=text, gap=found["gap"], cost=found["cost"]) for text, found in zip(needs, got["needs"])],
         worst=got["worst"], best=got["best"], room=got["room"], meets=got["meets_rows"], token=m.reading(value),
         order=[*order, *job["unknown"]])
-    details = dict(best=dict(zip(order, best)), anyway=dict(zip(order, anyway)), value=value, mine=mine,
+    leans = dict(expected={name: guess for name, (_, _, guess) in job["unknown"].items()}, worst=got["worst"]["plan"][2])
+    details = dict(best=dict(zip(order, best)), anyway=dict(zip(order, anyway)), value=value, mine=mine, leans=leans,
                    worst=got["worst"]["anyway"][0], shows=shows) | ({"compared": compared} if compared else {})
     return status, " ".join(says), details, None, False
 

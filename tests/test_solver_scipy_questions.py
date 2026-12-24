@@ -118,5 +118,45 @@ class WorkedQuestionTests(unittest.TestCase):
         self.assertNotIn("Any plan in your ranges", says)
 
 
+PUSH = json.loads((HERE / "fixtures/scipy_push.json").read_text())
+
+
+def nearest(rows, value):
+    return min(rows, key=lambda row: abs(row[0] - value))
+
+
+class PushTests(unittest.TestCase):
+    """The push. A doubter, told which numbers the person said, named one silent thing in each worked question: each time
+    a best guess. A stranger said what is usual for it. Both are kept in tests/fixtures/scipy_push.json. The stranger's
+    value becomes the guess, kept inside the person's own range. From SciPy's first answer alone this works out the room it
+    left itself: the best plan's value as expected with one unknown at a time a sixth, half and five sixths into its range,
+    read from the flips. SciPy runs again, and the answer holds if the value lands inside that room and the best plan
+    stays or becomes the one the flips named. Five of the eight held."""
+
+    def test_the_push_reruns_from_what_scipy_returned(self):
+        for name in ("parental_months", "insulation", "holidays"):
+            push, q = PUSH[name], QUESTIONS[name]
+            thing, row = push["quantity"], q["model"]["quantities"][push["quantity"]]
+            with self.subTest(name):
+                shows = answer(name)["details"]["shows"]
+                known = shows["quantities"]
+                room = [shows["plan"]["value"], *(nearest(flip["rows"], known[other]["low"] + share * (known[other]["high"] - known[other]["low"]))[2][0]
+                                                  for other, flip in shows["flips"].items() for share in (1 / 6, 1 / 2, 5 / 6))]
+                guess = min(max(push["stranger"]["usual"], row["low"]), row["high"])  # The person's own range stands.
+                foreseen = nearest(shows["flips"][thing]["rows"], guess)
+                pushed = json.loads(json.dumps(q))
+                pushed["model"]["quantities"][thing]["best"] = guess
+                QUESTIONS[name + " pushed"] = pushed
+                try:
+                    again = answer(name + " pushed")["details"]["shows"]["plan"]
+                finally:
+                    del QUESTIONS[name + " pushed"]
+                plan_ok = all(a == b if isinstance(a, str) else abs(a - b) <= 0.05 * (1 + abs(b)) for a, b in zip(foreseen[1], again["best"]))
+                self.assertTrue(plan_ok, (foreseen, again))  # What SciPy returned already said which plan is best there.
+                self.assertEqual(plan_ok and min(room) <= again["value"] <= max(room), push["held"])
+                if foreseen[0] == guess:
+                    self.assertAlmostEqual(again["value"], foreseen[2][0], delta=1e-6 * max(1, abs(foreseen[2][0])))
+
+
 if __name__ == "__main__":
     unittest.main()
