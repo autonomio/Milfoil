@@ -2,9 +2,9 @@
 
 The agent draws what can influence what, gives counts or chances, and asks one of three things: what one thing does to
 another, what is most likely wrong and which check to do first, or whether to act now or wait. Everything is checked
-here, in plain Python, before anything runs. pyAgrum then works it out in a process of its own (`formalgen/pyagrum_run.py`),
-with its memory watched from outside and every limit counted in steps, never seconds. The drawing is a belief, and
-every answer says so.
+here, in plain Python, before anything runs. pyAgrum then works it out in a process of its own (`_pyagrum_run.py`, beside
+this file), with its memory watched from outside and every limit counted in steps, never seconds. The drawing is a
+belief, and every answer says so.
 """
 
 from importlib.util import find_spec
@@ -20,6 +20,7 @@ import sys
 import tempfile
 
 from ..solver_evidence import Claim, Evidence
+from . import Card
 
 
 NAME, KIND, LIBRARY = "pyagrum", "causal", "pyAgrum"
@@ -506,7 +507,7 @@ def _isolated(job):
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MPLBACKEND="Agg", MPLCONFIGDIR=box)
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).parents[1] / "pyagrum_run.py")], cwd=box, env=env,
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_pyagrum_run.py"))], cwd=box, env=env,
                                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True)
         given, heavy = json.dumps(job), False
@@ -852,7 +853,7 @@ def _drawing(job):
 
 
 def _effect_evidence(job, got):
-    from ..pyagrum_run import bounded, tipping
+    from ._pyagrum_run import bounded, tipping
 
     ask, found, margins = job["question"], got["found"], got.get("margins")
     d, i = ask["doing"], ask["instead"]
@@ -941,3 +942,7 @@ def run(claim: Claim) -> Evidence:
     if len(shown.encode()) > SHOWN:
         shown = json.dumps(tidy(dict(kind=shows["kind"], drawing=shows.get("drawing"), dropped=True), 4), allow_nan=False)
     return Evidence(NAME, claim.id, KIND, _status(value, room, claimed), tidy(details) | dict(shows=json.loads(shown)), _limits(job))
+
+
+CARD = Card(name=NAME, kind=KIND, order=70, library=LIBRARY, asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=FORMAT,
+            guide=GUIDE, hosted=False, packages=("pyagrum",))

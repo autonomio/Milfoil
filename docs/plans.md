@@ -164,7 +164,8 @@ of each thing given its causes. Then ask one question:
 
 [Smoking](../examples/milfoil/smoking.json) asks about 1,314 women in Whickham. Plainly, smokers died less often. At
 equal age they died more often, and without their ages the counts cannot say. The binding takes no files and no code.
-pyAgrum runs in a process of its own with its memory watched, and every table goes through pyAgrum's own check.
+pyAgrum runs in a process of its own with its memory watched, and every table goes through pyAgrum's own check. Only a
+local desk and the command line run it.
 
 The arrows are a belief. One forgotten common cause can make a wrong answer look solid, so the desk shows the drawing
 for the reader to correct. `details.leans_on` names what the answer takes for granted and where in the binding to change it.

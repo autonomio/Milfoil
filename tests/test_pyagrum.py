@@ -15,7 +15,7 @@ import numpy as np
 
 from formalgen.solver_evidence import Claim
 from formalgen.solvers import pyagrum as engine
-from formalgen import pyagrum_run as work
+from formalgen.solvers import _pyagrum_run as work
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_pyagrum_questions import WHICKHAM, boiler, car, whickham, wifi  # noqa: E402
@@ -217,7 +217,7 @@ class Guards(unittest.TestCase):
         with patch.object(engine.subprocess, "Popen", popen), self.assertRaises(Started):
             engine._isolated(engine.check(simple()))
         self.assertEqual(seen["args"][1:3], ["-B", "-P"])
-        self.assertTrue(seen["args"][3].endswith("pyagrum_run.py"))
+        self.assertTrue(seen["args"][3].endswith("formalgen/solvers/_pyagrum_run.py"))
         self.assertEqual(set(seen["env"]), {"PATH", "HOME", "TMPDIR", "LANG", "PYTHONUSERBASE", "OPENBLAS_NUM_THREADS",
                                             "OMP_NUM_THREADS", "MPLBACKEND", "MPLCONFIGDIR"})
         self.assertEqual(seen["env"]["HOME"], seen["cwd"])
@@ -228,8 +228,23 @@ class Guards(unittest.TestCase):
             found = ask(simple())
         self.assertEqual((found.status, found.details["reason"]), ("unavailable", "pyAgrum is not installed. It comes with milfoil[solvers]"))
 
+    def test_where_pyagrum_cannot_be_imported_the_cards_still_load_and_it_says_so(self):
+        script = ("import json, sys; sys.modules['pyagrum'] = None; from formalgen.solvers import cards; "
+                  "from formalgen.solver_evidence import Claim; found = cards()['pyagrum'].run(Claim('q', 'A question', "
+                  "parameters=json.loads(sys.stdin.read()))); print(len(cards()) > 1, found.status, found.details['reason'])")
+        shown = subprocess.run([sys.executable, "-c", script], cwd=ROOT, input=json.dumps(simple()), capture_output=True, text=True,
+                               check=True).stdout
+        self.assertEqual(shown.strip(), "True unavailable pyAgrum is not installed. It comes with milfoil[solvers]")
+
+    def test_the_card_finds_its_run_again_by_name_and_runs_only_locally(self):
+        from formalgen.solvers import card
+        found = card("pyagrum")
+        self.assertIs(getattr(engine, found.run.__name__), found.run)
+        self.assertEqual((found.kind, found.order, found.library, found.hosted, found.packages), ("causal", 70, "pyAgrum", False, ("pyagrum",)))
+        self.assertEqual((found.binding, found.guide), (engine.FORMAT, engine.GUIDE))
+
     def test_importing_the_process_s_module_loads_no_engine(self):
-        script = "import sys; import formalgen.pyagrum_run, formalgen.solvers.pyagrum; print('pyagrum' in sys.modules, 'numpy' in sys.modules)"
+        script = "import sys; import formalgen.solvers._pyagrum_run, formalgen.solvers.pyagrum; print('pyagrum' in sys.modules, 'numpy' in sys.modules)"
         shown = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         self.assertEqual(shown.split(), ["False", "False"])
 
