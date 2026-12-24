@@ -2,12 +2,14 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from importlib import import_module
 import json
 from pathlib import Path
 import sys
+from threading import Lock
 
 from .solver_evidence import Claim, Evidence, QUESTIONS, STATUSES
 from .inference import Investigation, investigate
@@ -27,6 +29,9 @@ BACKENDS = {
 }
 # These read one small model in place of a binding each, so all of them answer the same question.
 GENERAL = ("sympy", "z3", "scipy", "pymc", "simpy")
+# PyMC switches settings of the whole process while it compiles. Two checks at once can leave them switched,
+# and later checks are then much slower and can give slightly different odds.
+_ALONE = {"pymc": Lock()}
 
 
 @dataclass(frozen=True)
@@ -109,7 +114,8 @@ def _evaluate_backend(name, claim):
     try:
         backend = getattr(import_module(".solver_minimums" if source == "model" else f".{module}", __package__), name)
         binding = replace(deepcopy(claim), parameters=deepcopy(claim.parameters[source]))
-        evidence = backend(binding)
+        with _ALONE.get(name, nullcontext()):
+            evidence = backend(binding)
         if (
             not isinstance(evidence, Evidence)
             or (evidence.solver, evidence.claim_id, evidence.kind) != (name, claim.id, kind)

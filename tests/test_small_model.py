@@ -1,9 +1,11 @@
 """One small model read by five solvers. Compare their answers with ones worked out another way."""
 
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 import json
 from math import comb, exp, log, pi, sqrt
 from pathlib import Path
+from time import sleep
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ import numpy as np
 
 from formalgen.milfoil import GENERAL
 from formalgen.small_model import Model
+from formalgen.solver_evidence import Evidence
 from formalgen.solver_minimums import _enclosure
 from milfoil import agent
 from milfoil.findings import LIMIT, excerpt
@@ -268,6 +271,20 @@ class SolverTests(unittest.TestCase):
     def test_a_condition_is_said_with_the_claim_and_not_with_the_odds(self):
         for name, row in found(QUEUE, "pymc", "simpy").items():
             self.assertRegex(row["details"]["says"], "wait is below 6 min( at|[.])")
+
+    def test_pymc_works_on_one_check_at_a_time(self):
+        busy, most = [], []
+
+        def check(claim):
+            busy.append(claim.id)
+            most.append(len(busy))
+            sleep(0.02)
+            busy.pop()
+            return Evidence("pymc", claim.id, "uncertainty", "inconclusive", {})
+
+        with patch("formalgen.solver_minimums.pymc", check), ThreadPoolExecutor(6) as pool:
+            rows = list(pool.map(lambda _: found(TANK, "pymc")["pymc"]["status"], range(6)))
+        self.assertEqual((rows, most), (["inconclusive"] * 6, [1] * 6))
 
     def test_unsettled_odds_and_missing_engines_are_reported_as_such(self):
         model = json.loads(EXAMPLE.read_text())["claims"][0]["parameters"]["model"]
