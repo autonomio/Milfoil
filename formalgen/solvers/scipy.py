@@ -601,15 +601,18 @@ CARD = Card(
     always="Always brings back the best choice next to what you would do anyway, how forgiving it is and where it flips.",
     cannot="Can't say what you should want, only what each wish costs, and can't prove that nothing worse exists.",
     model=scipy, run=_binding,
-    guide='Find out first what the person can really change, what binds them and what they want, and write it as code beside the '
-          'model: the choices as the arguments of a plan, each limit as a need, and what they want as the number it returns. Go '
-          'as deep as the best plan staying best when the shakiest unknown goes to either end of its range, or the point where it '
-          'flips. Bring back the best plan next to what they would do anyway, how forgiving it is, where it flips and what each '
-          'need costs. Calling the corners of invented ranges best and worst is going through the motions: give each unknown the '
-          'range the person can defend, and each choice only the room it really has. Send it in the same claim as '
-          '"fuller":{"scipy":{"code":"...","decide":{...}}}.',
+    guide='Find out first what the person can really change, what binds them and what they want. Mark what they can change as '
+          'a choice with the room they really have, and give each unknown the range they can defend: SciPy holds each quantity at '
+          '15 settings and searches the rest for the best and the worst, so invented ranges give invented corners. Go as deep as '
+          'the best choice staying best when the shakiest unknown goes to either end of its range, or the point where it flips. '
+          'Bring back the best choice next to what they would do anyway, how forgiving it is and where it flips. Calling the '
+          'corners of invented ranges best and worst is going through the motions. It cannot say what to want, only what each '
+          'wish costs.',
     code=Code(
         format=FORMAT, also="Can also search a plan written out as code: what you can change, what binds you and what you want.",
+        guide='Write code beside the model when the person has several things to decide, limits that bind them or options to pick '
+              'between: the choices as the arguments of a plan, each limit as a need, what they want as the number it returns, and '
+              'what they would do anyway on the last line. Send it in the same claim as "fuller":{"scipy":{"code":"...","decide":{...}}}.',
         words=frozenset(_PYTHON | _MATHS | {"binom", "need", "norm", "poisson"}),
         parts=frozenset(_LISTS | {"cdf", "pdf", "pmf", "ppf", "sf"}),
         keys=frozenset({"loc", "mu", "n", "p", "reverse", "scale"}),
