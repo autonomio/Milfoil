@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 
 from formalgen import fuller_model, fuller_run, milfoil as solving
+from formalgen.solvers import Plain
 from milfoil import agent
 from milfoil.__main__ import main
 from milfoil.inquiry import SOLVER_GUIDE, solver_bindings, solver_guide
@@ -274,6 +275,23 @@ class WhereItRunsTests(unittest.TestCase):
             self.assertTrue(also.startswith("Can also "))
             self.assertEqual([always, *cannot], SOLVER_GUIDE[name])
         self.assertEqual(guide["z3"], SOLVER_GUIDE["z3"])
+
+    def test_input_in_a_plain_shape_of_its_own_is_taken_on_every_desk_and_code_only_where_code_runs(self):
+        name = next(name for name in solving.CODE if not solving.CARDS[name].code.plain)
+        one = solving.CARDS[name]
+        plain = Plain(field="table", format='{"table":[...]}. A table of steps.', reads=lambda value, quantities: [])
+        with patch.dict(solving.CARDS, {name: replace(one, code=replace(one.code, plain=plain))}):
+            # Never evaluated, so a desk that refuses code still tells the agent about it, and takes it.
+            self.assertEqual(solver_bindings([name])["fuller"], {name: plain.format})
+            solving._check_fuller({name: {"table": []}}, {name})
+            with self.assertRaisesRegex(ValueError, "^Code beside a model runs only on a local desk or the command line. Send table in its place"):
+                solving._check_fuller({name: {"code": "x = 1"}}, {name})
+            with self.assertRaisesRegex(ValueError, f"^fuller takes (.* or )?table for {name}( or .*)?, each scheduled on the same claim$"):
+                solving._check_fuller({name: {"table": []}}, set())
+            with patch.object(solving, "FULLER", (name,)):
+                self.assertEqual(solver_bindings([name])["fuller"], {name: f"{plain.format} In place of table: {one.code.format}"})
+                solving._check_fuller({name: {"code": "x = 1"}}, {name})
+        self.assertNotIn("fuller", solver_bindings([name]))
 
 
 if __name__ == "__main__":

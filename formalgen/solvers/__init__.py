@@ -13,6 +13,16 @@ from typing import Callable
 
 
 @dataclass(frozen=True)
+class Plain:
+    """Input beside the small model in a strict shape of the solver's own. It is parsed and never evaluated, so unlike
+    code it runs wherever its solver runs. Its job is worked out and read as code's is, in a process of its own."""
+
+    field: str  # Its key beside the model, in place of code: "fuller":{SOLVER:{FIELD:...}}.
+    format: str  # How to write it, sent to the agent in bindings.fuller wherever the solver runs.
+    reads: Callable  # (value, quantities) -> the names of the quantities it uses. Refuses anything outside its shape.
+
+
+@dataclass(frozen=True)
 class Code:
     """Code an agent writes beside the small model, for what one formula cannot hold. It runs in a process of its own.
 
@@ -36,6 +46,7 @@ class Code:
     compares: bool = True  # Compare numbers as people do. False where a comparison is part of the model.
     odds: tuple = ()  # Where the small model's details keep its chance, first found first.
     remark: Callable | None = None  # (m, details) -> text said after the two answers are compared.
+    plain: Plain | None = None  # Input that is parsed and never evaluated, taken in place of code on every desk.
 
 
 @dataclass(frozen=True)

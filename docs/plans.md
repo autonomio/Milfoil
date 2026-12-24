@@ -119,7 +119,7 @@ The answer from the code comes first in `details.says`, then what the formula al
 
 Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
 
-Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way.
+Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way. Input in a solver's own plain shape, which is parsed and never evaluated, is taken on every desk in place of code. So `bindings.fuller` gives that plain format on every desk, and the format for code only where code runs. Its being there is no leave to write code: the agent sends code only where `bindings.fuller` gives a format for it.
 
 ## Ask what follows from rules
 
@@ -237,6 +237,8 @@ The CLI resolves relative certificate, project and deck paths against the plan's
 ## Add a solver
 
 Each solver is one module in `formalgen/solvers` that defines `CARD`. Milfoil finds it there, and nothing else lists solvers. Helpers of its own, such as the code that runs in its engine's own process, go beside it in a module whose name starts with `_`. The card holds its name, its kind of evidence, its place in every list, the question people pick it by, what it always does and cannot do, and the function that reads the shared model or its own binding. It also holds what the agent is told: the binding and a guide to using it well, wherever it runs, and any code it takes beside the model, with its format and when to write it, only where that code runs. A solver may draw a [living form](../milfoil/web/solvers/README.md) beside its sentence on the desk.
+
+Beside its code a solver may take input in a plain shape of its own, with `Code.plain`: the field it sits in, its format, and a function that parses it and names the quantities it uses. That input is parsed against its shape and never evaluated, so every desk takes it, a hosted one too, and `bindings.fuller` gives its format wherever the solver runs. The format for code comes after it only where code runs. It is worked out like code: in a process of its own, with memory watched from outside, and read back in the same way.
 
 ## Read the result
 

@@ -104,7 +104,8 @@ class CardTests(unittest.TestCase):
         with patch.object(solving, "FULLER", CODE), patch.object(solving, "LOCAL", True):
             bindings = inquiry.solver_bindings(list(inquiry.SOLVERS))
             guide = inquiry.solver_guide()
-        self.assertEqual(bindings["fuller"], {name: cards()[name].code.format for name in CODE if name in inquiry.SOLVERS})
+        plain = {name: f"{one.code.plain.format} In place of {one.code.plain.field}: " for name, one in cards().items() if one.code and one.code.plain}
+        self.assertEqual(bindings["fuller"], {name: plain.get(name, "") + cards()[name].code.format for name in CODE if name in inquiry.SOLVERS})
         told = {name: " ".join(part for part in (one.guide, one.code.guide if one.code else "") if part) for name, one in cards().items()}
         self.assertEqual(bindings["guides"], {name: text for name, text in told.items() if text and name in inquiry.SOLVERS})
         self.assertEqual({name: one.binding for name, one in cards().items() if one.binding and name in inquiry.SOLVERS},

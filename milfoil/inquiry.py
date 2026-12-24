@@ -56,10 +56,19 @@ def solver_guide():
 
 def solver_bindings(solvers):
     """What the selected solvers need from the agent. The general ones share one model. A solver brings its guide wherever
-    it runs. Code beside the model brings its format and when to write it, only where that code runs."""
+    it runs, and so does input in its own plain shape beside the model, which is never evaluated. Code beside the model
+    brings its format and when to write it, only where that code runs."""
     here = [name for name in solvers if _here(name)]
-    fuller = {name: CARDS[name].code.format for name in here if name in solving.FULLER and CARDS[name].code}
-    told = {name: (CARDS[name].guide, CARDS[name].code.guide if name in fuller else "") for name in here}
+    code = [name for name in here if name in solving.FULLER and CARDS[name].code]
+    plain = {name: CARDS[name].code.plain for name in here if CARDS[name].code and CARDS[name].code.plain}
+    fuller = {}
+    for name in here:
+        parts = [plain[name].format] if name in plain else []
+        if name in code:
+            parts.append((f"In place of {plain[name].field}: " if name in plain else "") + CARDS[name].code.format)
+        if parts:
+            fuller[name] = " ".join(parts)
+    told = {name: (CARDS[name].guide, CARDS[name].code.guide if name in code else "") for name in here}
     guides = {name: " ".join(part for part in parts if part) for name, parts in told.items() if any(parts)}
     return (({"model": FORMAT} if set(GENERAL) & set(here) else {}) | ({"fuller": fuller} if fuller else {})
             | ({"guides": guides} if guides else {}) | {k: _BINDINGS[k] for k in here if k in _BINDINGS})
@@ -612,14 +621,15 @@ from its details.says, including one that could not decide. Work out what the mo
 ask it as a question of its own and put it in the model. What stays outside must not be able
 to change the answer. Never claim for a solver what solvers says it cannot do. If two of them
 seem to disagree, explain what each one asked. bindings.guides says how to use a selected solver well.
-If bindings has fuller, the solvers it names also take code beside the model. Write it only where one formula
-would have to leave out what decides the answer, as bindings.guides says for each of them. Send it in the same claim,
-beside "model" in parameters, as "fuller":{"SOLVER":{"code":"..."}}, in the format bindings.fuller gives. Let the
-result then be the value itself, such as next month's sales or the days sold out, even where luck decides, because the
-code plays out the luck and the solvers give the chance. The formula works out the same result and can be short, as
-long as it gets the size of the answer right. The code's answer comes first and the formula stands beside it. If the
+If bindings has fuller, the solvers it names also take more beside the model, but only what bindings.fuller gives for
+each on this desk. Input in a solver's own plain shape is parsed and never run, so it goes on every desk. Code goes only
+where bindings.fuller gives a format for code; where it gives none, send no code. Write either only where one formula
+would have to leave out what decides the answer, as bindings.guides says for each of them. Send it in the same claim, beside "model" in parameters, as "fuller":{"SOLVER":{...}}. Let the
+result then be the value itself, such as next month's sales or the days sold out, even where luck decides, because what
+you send plays out the luck and the solvers give the chance. The formula works out the same result and can be short, as
+long as it gets the size of the answer right. What you sent answers first and the formula stands beside it. If the
 two disagree, that counts as undecided. Find out which is wrong, correct it and send the claim again, or tell the
-reader why they differ. If the code fails twice, send the model without it and say what that leaves out.
+reader why they differ. If it fails twice, send the model without it and say what that leaves out.
 <<own>> take their own binding in a manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
