@@ -12,6 +12,7 @@ import numpy as np
 
 from formalgen import fuller_model, fuller_run, milfoil as solving
 from milfoil import agent
+from milfoil.__main__ import main
 from milfoil.inquiry import SOLVER_GUIDE, solver_bindings, solver_guide
 
 EXAMPLE = json.loads((Path(__file__).resolve().parents[1] / "examples/milfoil/fuller.json").read_text())
@@ -238,10 +239,12 @@ class WhereItRunsTests(unittest.TestCase):
         self.assertEqual((response["ok"], response["error"]), (False, "invalid_request"))
         self.assertIn("only on a local desk or the command line", response["message"])
         self.assertEqual((solver_guide(), list(solver_bindings(["simpy", "pymc"]))), (SOLVER_GUIDE, ["model"]))
-        state = "from formalgen import milfoil; print(milfoil.FULLER)"
-        for start, turned_on in (("import milfoil.hosted", "()"), ("from milfoil.__main__ import main\ntry: main(['--version'])\nexcept SystemExit: pass", "('simpy', 'pymc')")):
-            run = subprocess.run([sys.executable, "-c", f"{start}\n{state}"], capture_output=True, text=True, check=True)
-            self.assertEqual(run.stdout.splitlines()[-1], turned_on if os.name == "posix" or turned_on == "()" else "()")
+        with patch.object(solving, "main", lambda argv: solving.FULLER):
+            self.assertEqual(main([]), ("simpy", "pymc") if os.name == "posix" else ())
+        self.assertEqual(solving.FULLER, ())  # On only while a command runs.
+        hosted = "import milfoil.hosted\nfrom formalgen import milfoil\nprint(milfoil.FULLER)"
+        run = subprocess.run([sys.executable, "-c", hosted], capture_output=True, text=True, check=True)
+        self.assertEqual(run.stdout.splitlines()[-1], "()")
 
     def test_a_desk_that_takes_code_tells_the_agent_and_the_picker(self):
         with patch.object(solving, "FULLER", ("simpy", "pymc")):
