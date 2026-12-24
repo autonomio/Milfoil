@@ -479,7 +479,9 @@ def work(job):
     # How forgiving: where each choice may go, the others at the best plan, and the claim still holds if things go as expected.
     forgiving, why = {}, {}
     for name in search.order:
-        row = [(value, {"worst": (code.run(plan | {name: value}, guess), {})}) for value in search.settings(name)]
+        # The best plan's own setting is among those tried, so the stretch around it is found from it.
+        values = search.settings(name) if name not in search.numeric else sorted({*search.settings(name), plan[name]})
+        row = [(value, {"worst": (code.run(plan | {name: value}, guess), {})}) for value in values]
         if name in search.numeric:
             forgiving[name], why[name] = _forgiving(search, name, row, plan, guess)
         else:
@@ -593,7 +595,7 @@ def _forgiving(search, name, row, plan, guess):
             if middle in (inside, outside):
                 break
             inside, outside = (middle, outside) if ok(middle) else (inside, middle)
-        why.append([inside, sorted(code.run(plan | {name: int(outside) if whole else float(outside)}, guess)[1])])
+        why.append([inside, sorted(code.run(plan | {name: int(outside) if whole else float(outside)}, guess)[1]), outside])
         return inside
 
     found, start = [], None

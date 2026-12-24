@@ -15,7 +15,8 @@ from ..solver_numeric import scipy as _binding
 from . import Card, Code
 
 
-REACH = 15  # Settings of each quantity held, as a bar each on the page.
+REACH = 15
+_FAILS = {"<": "reaches", "<=": "goes above", ">": "goes no higher than", ">=": "falls below"}  # Settings of each quantity held, as a bar each on the page.
 _WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
 
 
@@ -469,6 +470,8 @@ def _choice(job, name, value):
     row = job["decide"][name]
     if "options" in row:
         return f"{label(name)} {value}"
+    if row.get("whole"):
+        return f"{label(name)} {int(round(value)):,}{_after(row['unit'])}"
     return f"{label(name)} {snap(value, row['high'] - row['low']):,.12g}{_after(row['unit'])}"
 
 
@@ -493,7 +496,7 @@ def _read(model, m, job, got):
     best, anyway = got["plan"], [job["anyway"][name] for name in order]
     (value, broken), (mine, mine_broken) = got["value"], got["anyway"]
     claim, subject = f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}", label(m.result)
-    searched = " a search found" if got["how"] == "search" else ""
+    searched = "" if got["how"] in ("every", "proved") else " a search found"  # Only trying every plan, or milp's proof, makes it the best.
     if value is None:
         raise ValueError(f"The plan gives no number for {m.result} anywhere in the ranges of its choices")
     same = _same(job, best, anyway)
@@ -514,8 +517,8 @@ def _read(model, m, job, got):
                             f"{m.reading(ours)} against {m.reading(theirs)}.")
     if not broken and not got["meets"]["expected"]:
         says.append(f"No plan reaches {claim}, even then.")
-    elif not broken:
-        says.append(_forgiven(job, got, best, claim))
+    elif not broken and (forgiven := _forgiven(job, got, best, claim)):
+        says.append(forgiven)
     if job["unknown"] and not broken:
         says.append(_worst_said(m, job, got, same, claim))
     turns = sorted(((abs(turn["at"] - job["unknown"][name][2]) / (job["unknown"][name][1] - job["unknown"][name][0]), name, turn)
@@ -528,8 +531,9 @@ def _read(model, m, job, got):
             says.append(f"With {label(name)} {side} about {_unknown(job, name, turn['at']).split(' ', len(label(name).split()))[-1]}, "
                         f"{label(order[changed[0]])} {turn['after'][changed[0]] if side == 'above' else turn['before'][changed[0]]} becomes the best choice.")
         else:
+            fails = turn["meets"][0] == (side == "above")
             says.append(f"With {label(name)} {side} about {_unknown(job, name, turn['at']).split(' ', len(label(name).split()))[-1]}, "
-                        f"even the best plan {'misses' if turn['meets'][0] == (side == 'above') else 'reaches'} {claim}.")
+                        f"{'even the best plan ' + _FAILS[m.op] if fails else 'the best plan is ' + _WORDS[m.op]} {m.limit:,.12g}{m.suffix}.")
     elif job["unknown"] and not broken:
         says.append("The best plan stays the same across the range of every unknown.")
     costs = sorted(((need["cost"], need["text"]) for need in got["needs"] if need["cost"] and need["cost"] > 1e-9 * (1 + abs(value))), reverse=True)
@@ -578,13 +582,26 @@ def _forgiven(job, got, best, claim):
                 narrow.append((len(stretches) / len(row["options"]), f"{_and(f'{label(name)} {option}' for option in others)} would also give {claim}"
                                if others else f"only {label(name)} {best[i]} gives {claim}"))
             continue
+        held = False
         for low, high in stretches:
-            if low <= best[i] <= high and high - low < row["high"] - row["low"]:
+            tol = 1e-9 * (1 + abs(row["high"] - row["low"]))
+            if low - tol <= best[i] <= high + tol:
+                held = True
+            if low - tol <= best[i] <= high + tol and high - low < row["high"] - row["low"]:
                 shown = [_choice(job, name, end).split(" ", len(label(name).split()))[-1] for end in (low, high)]
-                past = [(shown[1] if end == high else shown[0], broken) for end, broken in got["why"].get(name, []) if broken and end in (low, high)]
-                reason = f"; past {past[0][0]} it breaks {_and(job['needs'][k] for k in past[0][1])}" if past else ""
-                narrow.append(((high - low) / (row["high"] - row["low"]), f"{label(name)} can go anywhere from {shown[0]} to {shown[1]} "
-                               f"and still give {claim}{reason}"))
+                one = shown[0] == shown[1]
+                reasons = [f"{'below' if outside < end else 'above'} {'it' if one else shown[0] if outside < end else shown[1]} it breaks "
+                           f"{_and(job['needs'][k] for k in broken)}" for end, broken, outside in got["why"].get(name, [])
+                           if broken and end in (low, high)]
+                reasons = [reason.replace(" it it breaks", " it breaks") for reason in reasons]
+                said = (f"only {label(name)} {shown[0]} gives {claim}" if one else
+                        f"{label(name)} can go anywhere from {shown[0]} to {shown[1]} and still give {claim}")
+                narrow.append(((high - low) / (row["high"] - row["low"]), said + (": " + ", and ".join(reasons) if reasons else "")))
+        if not held:
+            narrow.append((math.inf, ""))
+    if narrow and all(not said for _, said in narrow):
+        return ""
+    narrow = [item for item in narrow if item[1]]
     if not narrow:
         return f"Any plan in your ranges gives {claim} if things go as you expect."
     return f"If things go as you expect{' and the rest stays as in the best plan' if len(job['decide']) > 1 else ''}, {min(narrow)[1]}."
