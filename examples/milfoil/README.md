@@ -34,7 +34,7 @@ milfoil examples/milfoil/fuller.json
 
 ## Ask what caused it
 
-The [smoking plan](smoking.json) counts 1,314 women in Whickham, England, by age, by whether they smoked and by whether they died within 20 years. Just comparing, 24% of smokers against 31% of non-smokers died. pyAgrum holds age equal and finds 30% against 26%: 4.4 points higher for smokers, from 0.8 to 7.8 in 95% of 1,000 redraws of the counts. To explain that away, a cause the drawing leaves out would have to be 1.6 times as common among smokers and make dying 1.6 times as likely. The drawing is a belief, so the answer returns it for a reader to correct.
+The [smoking plan](smoking.json) counts 1,314 women in Whickham, England, by age, by whether they smoked and by whether they died within 20 years. Just comparing, 24% of smokers against 31% of non-smokers died. pyAgrum holds age equal and finds 30% against 26%: 4.4 points higher for smokers, from 0.7 to 8 in 95% of 1,000 redraws of the counts. To explain that away, a cause the drawing leaves out would have to be 1.6 times as common among smokers and make dying 1.6 times as likely. The drawing is a belief, so the answer returns it for a reader to correct.
 
 ```sh
 milfoil examples/milfoil/smoking.json

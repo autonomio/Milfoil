@@ -26,7 +26,7 @@ from . import Card
 NAME, KIND, LIBRARY = "pyagrum", "causal", "pyAgrum"
 SECONDS, MEMORY = 300, 2 << 30  # Reaching either is an error, so neither can change an answer.
 LIMITS = dict(things=12, states=12, arrows=30, hidden=4, affects=6, cells=100_000, table=4_096, rows=4_096, chances=2_000,
-              checks=8, fixes=8, periods=12, ranges=6, size=256_000)
+              checks=8, fixes=8, periods=12, ranges=6, size=256_000, people=1_000_000)
 SHOWN = 256_000  # Most a living form may be sent.
 
 ASKS = "What caused it, or what is it?"
@@ -44,7 +44,8 @@ FORMAT = (
     '2 to 6 things it could influence, as "hidden":{"fitness":["exercises","died"]}. A hidden cause of just the two things '
     'compared may instead say how strong it could be, as "fitness":{"affects":["exercises","died"],"strength":2}: at most '
     'how many times as likely it makes each of them, from 1.01 to 100, and the answer is then bounded. counts gives how many '
-    'were seen in each combination of the things counted, every combination once, 0 included, as '
+    'were seen in each combination of the things counted, every combination once, 0 included, adding up to at most '
+    '1,000,000, as '
     '[{"age":"under 45","smokes":"yes","died":"no","n":53},...]. A counted thing needs its causes counted too. chances '
     'gives each thing that is not counted its chances, one row per combination of its causes, as {"of":"died","given":'
     '{"smokes":"yes"},"chances":{"no":0.7,"yes":0.3}}, each row adding up to 1, and no given for a thing without causes. '
@@ -299,8 +300,11 @@ def _counts(value, things, parents):
     for key in product(*(things[name] for name in columns)):
         if key not in seen:
             raise _Wrong(f"No count for {_given(dict(zip(columns, key)))}. Give every combination once, 0 where nobody was seen")
-    if not sum(seen.values()):
+    if not (total := sum(seen.values())):
         raise _Wrong("The counts add up to nothing")
+    if total > LIMITS["people"]:  # The margins draw each of them again, one by one, 1,000 times.
+        raise _Wrong(f"The counts add up to {total:,}. The margins draw everybody counted again, 1,000 times over, so the counts "
+                     f"may add up to at most {LIMITS['people']:,}. Give chances worked out from them instead, without margins")
     for name in columns:
         if missing := [cause for cause in parents[name] if cause not in columns]:
             raise _Wrong(f"{name} is counted but its cause {missing[0]} is not. Count {missing[0]} too, or give {name} as chances")

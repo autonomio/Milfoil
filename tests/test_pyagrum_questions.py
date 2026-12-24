@@ -149,7 +149,14 @@ class Stones(unittest.TestCase):
         self.assertAlmostEqual(low, gap - 1.96 * variance ** 0.5, delta=0.01)
         self.assertAlmostEqual(high, gap + 1.96 * variance ** 0.5, delta=0.01)
         self.assertEqual(self.found.status, "inconclusive")
-        self.assertIn("from 0.9 points lower to 12 points higher", self.found.details["says"])
+        self.assertIn("from 1.2 points lower to 13 points higher", self.found.details["says"])
+
+    def test_its_margins_are_the_same_on_every_computer(self):
+        # Redrawn with whole numbers only. NumPy's multinomial gave -0.00918 to 0.123 on a Mac, and from 1 point lower on
+        # Linux, as its binomials go through each platform's logarithms.
+        self.assertEqual(self.found.details["margins"], {
+            "used": 1000, "tried": 1000, "plain": [-0.110137, 0.0150412], "plain_above": 0.062, "fair": [-0.0123391, 0.125602],
+            "fair_above": 0.928, "ratio": [0.98507, 1.17287], "ratio_above": 0.928})
 
 
 # ---------------------------------------------------------------- 3 rules and law: Berkeley admissions

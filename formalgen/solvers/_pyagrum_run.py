@@ -19,6 +19,7 @@ import sys
 
 SEED = 2027
 REDRAWS = 1000  # pyAgrum's calculation is exact. Redrawing the counts this many times gives it margins.
+DRAWS = 4_000_000_000  # Words drawn for all the redraws, at most. A million people, the most counted, need about a quarter.
 HALVINGS = 40  # To find where advice flips.
 PATHS = 400  # Paths followed between a cause and its effect, at most.
 STEPS = 200_000  # Steps taken while following paths through the drawing, at most.
@@ -455,19 +456,36 @@ def effect_main(found, ask):
     return [None if fair is None else fair[ask["doing"]] - fair[ask["instead"]], None]
 
 
-def _redraw(drawing, counts, rng):
-    """The counts drawn again, as the study itself might have come out. The cells are drawn in an order set by the names
-    of the states, so the same counts with their states written in another order are drawn the same."""
+def _redraws(drawing, counts):
+    """The counts drawn again, REDRAWS times, as the study itself might have come out: each time as many people as were
+    counted, each drawn at random from all of them.
+
+    Only whole numbers are used, so the draws are the same on every computer. Each draw is one word of the bit generator's
+    own stream, which NumPy keeps the same everywhere and in every version: its top bits, as few as can name every person,
+    and the next word where they name nobody. NumPy's multinomial would be quicker, but it draws through the platform's
+    logarithms, so the same seed drew other counts on Linux than on a Mac. Every word is counted against DRAWS. People are
+    lined up by the names of their states, so the same counts with their states written in another order are drawn the same.
+    """
     import numpy as np
 
     shape = [drawing.size(name) for name in drawing.counted]
     sorts = [np.argsort(np.asarray(drawing.things[name]), kind="stable") for name in drawing.counted]
-    cells = np.asarray(counts, float).reshape(shape)[np.ix_(*sorts)]
-    total = int(cells.sum())
-    drawn = rng.multinomial(total, cells.ravel() / total).reshape(shape)
-    back = np.empty_like(drawn)
-    back[np.ix_(*sorts)] = drawn
-    return back.ravel()
+    cells = np.asarray(counts, np.int64).reshape(shape)[np.ix_(*sorts)].ravel()
+    people = np.repeat(np.arange(cells.size), cells)  # Each person counted, as the cell they were counted in.
+    total, words, used = people.size, np.random.PCG64(SEED), 0
+    shift = np.uint64(64 - max(1, (total - 1).bit_length()))
+    for _ in range(REDRAWS):
+        drawn, need = [], total
+        while need:
+            if used + need > DRAWS:
+                raise Problem(f"Drawing {total:,} people again {REDRAWS:,} times took more than {DRAWS:,} draws")
+            top = words.random_raw(need) >> shift
+            used += need
+            drawn.append(top[top < total])
+            need -= drawn[-1].size
+        again = np.empty(shape, np.int64)
+        again[np.ix_(*sorts)] = np.bincount(people[np.concatenate(drawn)], minlength=cells.size).reshape(shape)
+        yield again.ravel()
 
 
 def effect_redraws(job, found):
@@ -476,10 +494,9 @@ def effect_redraws(job, found):
 
     drawing, ask = Drawing(job), job["question"]
     x, y, outcome, states = ask["of"], ask["on"], ask["outcome"], [ask["doing"], ask["instead"]]
-    counts, rng = np.asarray(job["counts"], float), np.random.default_rng(SEED)
     rows = dict(plain=[], fair=[], ratio=[])
-    for _ in range(REDRAWS):
-        joint = _joint(drawing, _redraw(drawing, counts, rng))
+    for counts in _redraws(drawing, job["counts"]):
+        joint = _joint(drawing, counts)
         plain = _plain(joint, drawing, x, y, outcome, states)
         fair = _formula(found["tree"], joint, drawing, x, y, outcome, states) if found["fair"] else {}
         if None in plain.values() or None in fair.values():  # A group came out empty. As in the study, the draw is left out.
@@ -737,11 +754,10 @@ def diagnose_redraws(job, found):
     import numpy as np
 
     drawing, ask = Drawing(job), job["question"]
-    counts, rng = np.asarray(job["counts"], float), np.random.default_rng(SEED)
-    known = set(_tables(drawing, _joint(drawing, counts))[1])
+    known = set(_tables(drawing, _joint(drawing, job["counts"]))[1])
     beliefs, firsts = [], []
-    for _ in range(REDRAWS):
-        tables, gaps = _tables(drawing, _joint(drawing, _redraw(drawing, counts, rng)))
+    for counts in _redraws(drawing, job["counts"]):
+        tables, gaps = _tables(drawing, _joint(drawing, counts))
         if set(gaps) - known:  # A group the records did hold came out empty. That draw is left out.
             continue
         bn = _network(drawing, tables)

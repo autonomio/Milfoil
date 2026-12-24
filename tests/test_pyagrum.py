@@ -2,7 +2,8 @@
 pyAgrum's own and against hand counting."""
 
 from copy import deepcopy
-from itertools import product
+import hashlib
+from itertools import islice, product
 import json
 from pathlib import Path
 import subprocess
@@ -22,6 +23,9 @@ from test_pyagrum_questions import WHICKHAM, boiler, car, whickham, wifi  # noqa
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# The first redraw of the Whickham counts begins so, and the first three hash so, on a Mac and on Linux alike.
+FIRST = [74, 43, 1, 0]
+DIGEST = "00f0e097b1ca5718dbdcccd83dd7e6ddd5f0e1f3b96faae21d3ce4d17fac8e2b"
 
 
 def ask(binding, claim_id="question"):
@@ -161,6 +165,11 @@ class Binding(unittest.TestCase):
                               wrong_cost={"low": 3000, "high": 4000}, gain={"low": 100, "high": 150})
         refused(self, ranged, "at most 6 ranges")
         refused(self, {**simple(), "padding": "x" * 300_000}, "256,000")
+        crowd = simple()
+        crowd["counts"][0]["n"] = 999_931  # With the other 70, one more than the margins may draw again.
+        refused(self, crowd, "add up to 1,000,001", "at most 1,000,000", "chances")
+        crowd["counts"][0]["n"] -= 1
+        self.assertEqual(len(engine.check(crowd)["counts"]), 4)
 
 
 class Guards(unittest.TestCase):
@@ -258,7 +267,37 @@ class Guards(unittest.TestCase):
 
 
 class Repeat(unittest.TestCase):
-    """The same question gives the same evidence, byte for byte, in this process and in a fresh one."""
+    """The same question gives the same evidence, byte for byte, in this process and in a fresh one, and on every computer:
+    these tests run on a Mac here and on Linux in CI."""
+
+    def test_the_redraws_are_pinned_the_same_on_every_computer(self):
+        job = engine.check(whickham())
+        first = np.stack(list(islice(work._redraws(work.Drawing(job), job["counts"]), 3)))
+        self.assertTrue((first.sum(axis=1) == 1314).all())
+        self.assertEqual(first[0, :4].tolist(), FIRST)
+        self.assertEqual(hashlib.sha256(first.astype("<i8").tobytes()).hexdigest(), DIGEST)
+
+    def test_a_redraw_is_each_person_named_by_the_top_bits_of_one_word_as_in_plain_python(self):
+        job = engine.check(whickham())
+        names = job["counted"]
+        counted = dict(zip(product(*(job["things"][name] for name in names)), job["counts"]))
+        lined = sorted(counted)  # People lined up by the names of their states, whatever order the binding gives.
+        people = [cell for cell in lined for _ in range(counted[cell])]
+        bits, words, drawn = (len(people) - 1).bit_length(), iter(np.random.PCG64(work.SEED).random_raw(10_000).tolist()), []
+        while len(drawn) < len(people):
+            top = next(words) >> (64 - bits)
+            if top < len(people):
+                drawn.append(people[top])
+        mine = {cell: drawn.count(cell) for cell in counted}
+        engine_s = next(work._redraws(work.Drawing(job), job["counts"]))
+        self.assertEqual(dict(zip(counted, engine_s.tolist())), mine)
+
+    def test_the_draws_are_counted_against_a_limit(self):
+        job = engine.check(whickham())
+        with patch.object(work, "DRAWS", 50 * 1314):
+            with self.assertRaisesRegex(work.Problem, "^Drawing 1,314 people again 1,000 times took more than 65,700 draws$"):
+                list(work._redraws(work.Drawing(job), job["counts"]))
+
 
     def test_same_answer_here_and_in_fresh_processes(self):
         here = [json.dumps(ask(whickham()).__dict__, sort_keys=True) for _ in range(2)]
