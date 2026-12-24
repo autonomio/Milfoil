@@ -123,10 +123,29 @@ class _Reach:
 
 def _careful(m, name, value, up):
     """A value rounded as a quantity is shown, towards the side where the claim still holds."""
-    row = m.quantities[name]
+    return _inward(m.quantities[name], value, up)
+
+
+def _inward(row, value, up):
+    """An edge as its range is shown, rounded up or down towards the side where the claim still holds. An edge that sits
+    on a step a tenth as fine, as 6,250 does in a range of 10,000, is shown as it is."""
+    if row.get("whole"):
+        return float(math.ceil(value - 1e-9) if up else math.floor(value + 1e-9))
+    if (exact := _exact(row, value)) is not None:
+        return exact
     digits = 2 - math.floor(math.log10(row["high"] - row["low"]))
     scale = 10.0 ** digits
     return (math.ceil(value * scale - 1e-6) if up else math.floor(value * scale + 1e-6)) / scale
+
+
+def _exact(row, value):
+    """The value itself, where it sits on the step its range is shown at or one a tenth as fine; else None."""
+    digits = 2 - math.floor(math.log10(row["high"] - row["low"]))
+    for extra in (0, 1):
+        scale = 10.0 ** (digits + extra)
+        if abs(value * scale - round(value * scale)) < 1e-3:
+            return round(value * scale) / scale + 0.0
+    return None
 
 
 def _stretch(m, name, low, high):
@@ -322,7 +341,8 @@ FORMAT = (
     '{"loaves":{"low":0,"high":120,"whole":true,"unit":"loaves"}}, or its options, as {"stall":{"options":["market","street"]}}. '
     'The quantities of the model are ready by name, and they are the unknowns: SciPy searches their ranges for the best and the '
     'worst, so never make one an argument. A choice of the model may be an argument, called on the last line with its best value. '
-    'quantities adds unknowns the formula left out, in the same format. Functions, loops, if, lists, dicts, min, max, sum, round, '
+    'quantities adds unknowns the formula left out, in the same format. The code takes one value of each quantity, so leave '
+    'each_time out of those it reads: the search of a range already holds its heaviest occasion. Functions, loops, if, lists, dicts, min, max, sum, round, '
     'sqrt, exp and log work as in Python, and norm, binom and poisson have cdf, sf, pmf, pdf and ppf as in scipy.stats. Leave out '
     'imports, classes, lambda, f-strings, print and global, and never change anything outside the plan. One plan may take 20,000 '
     'steps. For example:\n'
@@ -472,7 +492,8 @@ def _choice(job, name, value):
         return f"{label(name)} {value}"
     if row.get("whole"):
         return f"{label(name)} {int(round(value)):,}{_after(row['unit'])}"
-    return f"{label(name)} {snap(value, row['high'] - row['low']):,.12g}{_after(row['unit'])}"
+    exact = _exact(row, value)
+    return f"{label(name)} {snap(value, row['high'] - row['low']) if exact is None else exact:,.12g}{_after(row['unit'])}"
 
 
 def _unknown(job, name, value):
@@ -524,6 +545,8 @@ def _read(model, m, job, got):
         says.append(forgiven)
     if job["unknown"] and not broken:
         says.append(_worst_said(m, job, got, same, claim))
+        if held := _held_said(job, got, best, claim):
+            says.append(held)
     turns = sorted(((abs(turn["at"] - job["unknown"][name][2]) / (job["unknown"][name][1] - job["unknown"][name][0]), name, turn)
                     for name, flip in got["flips"].items() for turn in flip["turns"]), key=lambda item: item[:2])
     if turns and not broken:
@@ -592,7 +615,9 @@ def _forgiven(job, got, best, claim):
             if low - tol <= best[i] <= high + tol:
                 held = True
             if low - tol <= best[i] <= high + tol and high - low < row["high"] - row["low"]:
-                shown = [_choice(job, name, end).split(" ", len(label(name).split()))[-1] for end in (low, high)]
+                ends = [_inward(row, low, True), _inward(row, high, False)]
+                shown = ([f"{end:,.12g}{_after(row['unit'])}" for end in ends] if ends[0] <= ends[1] else
+                         [_choice(job, name, best[i]).split(" ", len(label(name).split()))[-1]] * 2)
                 one = shown[0] == shown[1]
                 reasons = [f"{'below' if outside < end else 'above'} {'it' if one else shown[0] if outside < end else shown[1]} it breaks "
                            f"{_and(job['needs'][k] for k in broken)}" for end, broken, outside in got["why"].get(name, [])
@@ -609,6 +634,37 @@ def _forgiven(job, got, best, claim):
     if not narrow:
         return f"Any plan in your ranges gives {claim} if things go as you expect."
     return f"If things go as you expect{' and the rest stays as in the best plan' if len(job['decide']) > 1 else ''}, {min(narrow)[1]}."
+
+
+def _held_said(job, got, best, claim):
+    """Where even the best plan misses the claim at the worst found: how far one choice must go, the rest as in the best
+    plan, for even the worst a search found to meet it."""
+    if got["meets"]["plan"]:
+        return ""
+    found = []
+    for i, (name, row) in enumerate(job["decide"].items()):
+        stretches = [] if "options" in row else got["holds"].get(name) or []
+        if not stretches:
+            continue
+        low, high = min(stretches, key=lambda s: 0 if s[0] <= best[i] <= s[1] else min(abs(s[0] - best[i]), abs(s[1] - best[i])))
+        # Each end rounded inwards, so that the words never reach a setting the search did not find holds.
+        ends = [_inward(row, low, True), _inward(row, high, False)]
+        if ends[0] > ends[1]:
+            continue  # Narrower than the step it is shown at: no setting to name that would not overreach.
+        shown = [f"{end:,.12g}{_after(row['unit'])}" for end in ends]
+        tol = 1e-9 * (1 + abs(row["high"] - row["low"]))
+        if shown[0] == shown[1]:
+            found.append(f"{label(name)} {shown[0]}")
+        elif low <= row["low"] + tol:
+            found.append(f"{label(name)} at most {shown[1]}")
+        elif high >= row["high"] - tol:
+            found.append(f"{label(name)} at least {shown[0]}")
+        else:
+            found.append(f"{label(name)} from {shown[0]} to {shown[1]}")
+    if not found:
+        return ""
+    rest = "With the rest as in the best plan, even" if len(job["decide"]) > 1 else "Even"
+    return f"{rest} the worst found is {claim} with {', or with '.join(found)}."
 
 
 def _worst_said(m, job, got, same, claim):

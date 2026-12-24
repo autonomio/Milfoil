@@ -58,6 +58,8 @@ class CardTests(unittest.TestCase):
         self.assertIn("need", found.code.guide)
         self.assertIn('"fuller":{"scipy"', found.code.guide)
         self.assertEqual(found.code.fields, ("quantities", "decide"))
+        # A quantity that differs each time keeps one value in the code, and the search of its range holds its heaviest occasion.
+        self.assertIn("leave each_time out", found.code.format)
         self.assertTrue(any("cannot prove" in limit.lower() or "It cannot prove" in limit for limit in found.code.limits))
 
     def test_the_code_s_guide_goes_only_where_code_runs(self):
@@ -144,6 +146,27 @@ class CodeTests(unittest.TestCase):
         self.assertIn("Nothing in the code holds cakes back but the end of its range, cakes 30: find out what really limits it.", says)
         self.assertIn("loaves can go anywhere from 0 to 12 and still give at least 150 EUR: above 12 it breaks the hours the oven is free", says)
         self.assertLessEqual(len(json.dumps(row["details"]["shows"])), 256 * 1024)
+
+    def test_how_far_a_choice_may_go_is_said_exactly_or_never_past_what_holds(self):
+        # By hand: a year later 10,000 EUR is 1.03 (10,000 - fund) + (1 + r) fund, at worst 10,300 - 0.08 fund, at least
+        # 9,800 EUR for a fund of at most 6,250 EUR, and at least 9,813 EUR for at most 6,087.5 EUR.
+        model = dict(quantities=dict(fund=dict(low=0, high=10000, best=5000, unit="EUR", choice=True), fund_return=dict(low=-0.05, high=0.15, best=0.06)),
+                     result="money_after_a_year", unit="EUR", formula="(10000 - fund) * 1.03 + fund * (1 + fund_return)", claim=[">=", 9800])
+        code = "def plan(fund):\n    return (10000 - fund) * 1.03 + fund * (1 + fund_return)\nmoney_after_a_year = plan(fund=5000)"
+        decide = dict(fund=dict(low=0, high=10000, unit="EUR"))
+        says = evidence(model, scipy=dict(code=code, decide=decide))["details"]["says"]
+        self.assertIn("The worst a search of your ranges found for the best plan is 9,500 EUR, with fund return -0.05.", says)
+        self.assertIn("Even the worst found is at least 9,800 EUR with fund at most 6,250 EUR.", says)
+        # The bad year written as a need: the best plan sits on it, and the words stop where it holds.
+        floor = code.replace("):\n", '):\n    need((10000 - fund) * 1.03 + fund * 0.95 >= 9800, "the floor in a bad year")\n', 1)
+        says = evidence(model, scipy=dict(code=floor, decide=decide))["details"]["says"]
+        self.assertIn("the best plan is fund 6,250 EUR, for money after a year 10,490 EUR", says)
+        self.assertIn("fund can go anywhere from 0 EUR to 6,250 EUR and still give at least 9,800 EUR: above 6,250 EUR it breaks the floor in a bad year", says)
+        with patch.object(solving, "FULLER", ()):
+            self.assertIn("Fund at most 6,250 EUR keeps even the worst found at least 9,800 EUR", evidence(model)["details"]["says"])
+        # An edge between the steps the range is shown at is rounded to the side that holds: 6,087.5 is said as 6,000.
+        says = evidence(dict(model, claim=[">=", 9813]), scipy=dict(code=code, decide=decide))["details"]["says"]
+        self.assertIn("Even the worst found is at least 9,813 EUR with fund at most 6,000 EUR.", says)
 
     def test_straight_lines_go_through_milp_limited_by_branches_never_seconds(self):
         model, fuller = question("workshop")

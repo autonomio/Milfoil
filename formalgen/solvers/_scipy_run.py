@@ -590,7 +590,8 @@ def _forgiving(search, name, row, plan, guess):
         return search.meets(code.run(plan | {name: int(value) if whole else float(value)}, guess))
 
     def edge(inside, outside):
-        for _ in range(40 if whole else 12):
+        # Fine enough that an edge the sentence names is the edge itself, to a billionth of the range.
+        for _ in range(40 if whole else 30):
             middle = (inside + outside) // 2 if whole else (inside + outside) / 2
             if middle in (inside, outside):
                 break
