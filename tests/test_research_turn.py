@@ -120,6 +120,9 @@ class ResearchTests(unittest.TestCase):
     def test_a_selected_general_solver_runs_whenever_a_turn_calculates(self):
         desk = self.desk(dict(lenses=["balance"], solvers=["z3", "simpy"], rubric="At most 19 L"))
         context = context_for(desk.book)
+        # Code does not run here, but input in a selected card's own plain shape is parsed and never evaluated, so its format comes.
+        plain = {name: CARDS[name].code.plain.format for name in desk.book["design"]["solvers"] if CARDS[name].code and CARDS[name].code.plain}
+        self.assertEqual(context["bindings"].pop("fuller", {}), plain)
         # A selected solver with a guide of its own adds guides before its binding.
         guided = sorted(name for name in desk.book["design"]["solvers"] if CARDS[name].guide)
         self.assertEqual(list(context["bindings"]), ["model", *(["guides"] if guided else []), "z3"])

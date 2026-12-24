@@ -199,7 +199,7 @@ sales_next_month = Normal("next_month", level, spread)
         self.refused("Put the reported numbers beside the code in 1 to 20 named lists", WAIT, pymc=good)
         self.refused("minutes_between is already in the model", WAIT, simpy=dict(good, quantities=dict(minutes_between=dict(low=1, high=9))))
         self.refused("monthly_swing differs each time.*Draw it where it is used", SALES, simpy=dict(code="sales_next_month = level_now + monthly_rise + monthly_swing"))
-        self.refused("takes code for simpy or pymc", WAIT, scipy=good)
+        self.refused("takes steps for simpy or code for simpy or pymc", WAIT, scipy=good)
         self.refused("Line 1: data has no y, only x", WAIT, pymc=dict(code="Normal('x', 0, 1, observed=data['y'])\naverage_wait = 1", data=dict(x=[1, 2])))
         lone = request(WAIT, simpy=good)
         lone["claims"][0]["stages"] = [dict(solvers=["pymc"])]
@@ -257,6 +257,9 @@ class WhereItRunsTests(unittest.TestCase):
         anywhere = {name: says for name, says in SOLVER_GUIDE.items() if solving.CARDS[name].hosted}
         guides = {name: solving.CARDS[name].guide for name in ("simpy", "pymc") if solving.CARDS[name].guide}
         bindings = solver_bindings(["simpy", "pymc"])
+        # Input in a card's own plain shape is parsed and never evaluated, so its format comes here too, and only that.
+        plain = {name: solving.CARDS[name].code.plain.format for name in ("simpy", "pymc") if solving.CARDS[name].code.plain}
+        self.assertEqual(bindings.pop("fuller", {}), plain)
         self.assertEqual((solver_guide(), list(bindings), bindings.get("guides", {})), (anywhere, ["model"] + ["guides"] * bool(guides), guides))
         with patch.object(solving, "main", lambda argv: solving.FULLER):
             self.assertEqual(sorted(main([])), ["pymc", "simpy"] if os.name == "posix" else [])
