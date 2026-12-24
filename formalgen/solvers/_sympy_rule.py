@@ -16,10 +16,20 @@ import math
 
 import numpy as np
 
-from ..small_model import evaluate, tidy
+from ..small_model import evaluate, size as _parts, tidy
 
 SAFE = 2**53 - 1  # The largest whole number the page reads exactly.
 NODES = 600  # The most parts one tree may have.
+# SymPy's work on a rule is bounded by counts alone, so the same claim always gives the same rule, byte for byte, however
+# fast the computer. A claim past a bound gets no rule, or a quantity no way back, and the thread bends.
+PARTS = 300  # The most parts a formula may have.
+POWER = 12  # The highest power of a sum: turning a higher one would mean multiplying it out.
+LAYERS = 3  # The most abs, sin, cos and even powers around one quantity. Each can double its ways back.
+ROOTS = 4  # The most ways back one quantity may have.
+TERMS = 1000  # The most terms SymPy may multiply out to turn the rule for one quantity.
+OPERATIONS = 120  # The most operations SymPy cancels or simplifies at once.
+CHECKS = 64  # The worlds each way back is checked at.
+TREES, RULE_PARTS = 24, 4000  # The most trees one rule may have, and the most parts in them together.
 _MANY = {"min", "max"}
 # Ways to stretch a scale, plainest first. Of the charts that work, the plainest wins.
 _STRETCH = ("plain", "inverse", "log", "square", "root")
@@ -183,35 +193,89 @@ def _peel(sp, e, q, target):
     return [found for one in inverse(target) for found in _peel(sp, e.args[0], q, one)] if inverse else []
 
 
+def _degree(e, q):
+    """Bounds on the degree in q of e's top and bottom once e is one fraction, read from the tree without multiplying
+    anything out. None where q is inside a function, a root or an exponent, so that e is no ratio of polynomials in q."""
+    if not e.has(q):
+        return 0, 0
+    if e == q:
+        return 1, 0
+    if e.is_Add or e.is_Mul:
+        parts = [_degree(part, q) for part in e.args]
+        if None in parts:
+            return None
+        bottom = sum(b for _, b in parts)
+        return (max(t + bottom - b for t, b in parts) if e.is_Add else sum(t for t, _ in parts)), bottom
+    if e.is_Pow and e.exp.is_Integer:
+        inner = _degree(e.base, q)
+        if inner is None:
+            return None
+        n = int(e.exp)
+        return (abs(n) * inner[0], abs(n) * inner[1]) if n > 0 else (abs(n) * inner[1], abs(n) * inner[0])
+    return None
+
+
+def _terms(e):
+    """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree."""
+    if e.is_Add or e.is_Mul:
+        parts = [_terms(part) for part in e.args]
+        bottom = min(math.prod(b for _, b in parts), SAFE)
+        top = math.prod(t for t, _ in parts) if e.is_Mul else sum(t * (bottom // b) for t, b in parts)
+        return min(top, SAFE), bottom
+    if e.is_Pow and e.exp.is_Integer:
+        n, (t, b) = abs(int(e.exp)), _terms(e.base)
+        # A sum of k terms to the n has at most as many terms as there are ways to pick n of them, repeats allowed.
+        t, b = (1 if k == 1 else SAFE if n > 64 else min(math.comb(k + n - 1, n), SAFE) for k in (t, b))
+        return (t, b) if e.exp > 0 else (b, t)
+    return 1, 1
+
+
 def solved(sp, formula, q, w):
-    """Every way SymPy writes q from the result and the other quantities. Exact steps only, never a search."""
+    """Every way SymPy writes q from the result and the other quantities, at most ROOTS of them. Exact steps only, never a
+    search, and nothing multiplied out past the bounds."""
     if _count(formula, q) == 1:
-        return _peel(sp, formula, q, w)
+        found = _peel(sp, formula, q, w)
+        return found if len(found) <= ROOTS else []
+    # Read from the tree first: up to squares the roots are plain. Beyond, a real root can pass through complex numbers the
+    # page cannot follow.
+    degree = _degree(formula - w, q)
+    if degree is None or degree[0] > 2 or _terms(formula - w)[0] > TERMS:
+        return []
     top, _ = sp.fraction(sp.together(formula - w))
     try:
         poly = sp.Poly(sp.expand(top), q)
     except sp.PolynomialError:
         return []
-    # Up to squares the roots are plain. Beyond, a real root can pass through complex numbers the page cannot follow.
-    if not 1 <= poly.degree() <= 2:
-        return []
-    return list(sp.solve(top, q))
+    # The roots written out as they are, without SymPy's search for a simpler form.
+    if poly.degree() == 1:
+        b, c = poly.all_coeffs()
+        return [-c / b]
+    if poly.degree() == 2:
+        a, b, c = poly.all_coeffs()
+        root = sp.sqrt(b**2 - 4 * a * c)
+        return [(-b - root) / (2 * a), (-b + root) / (2 * a)]
+    return []
 
 
 def _close(a, b, width):
     return math.isfinite(a) and abs(a - b) <= 1e-9 * (width + abs(b))
 
 
-def turned(sp, formula, name, q, w, width, points):
-    """The rule written to give one quantity, each way that holds somewhere inside the ranges, checked at every point."""
+def turned(sp, formula, name, q, w, width, points, budget):
+    """The rule written to give one quantity, each way that holds at one of the points at least, within what is left of
+    the rule's budget of trees and parts."""
     kept = []
     for root in solved(sp, formula, q, w):
         try:
             written = tree(sp, root)
         except Unwritable:
             continue
-        if written not in kept and any(_close(work(written, point), point[name], width) for point in points):
+        if written in kept or len(kept) == budget["trees"] or size(written) > budget["parts"] - sum(map(size, kept)):
+            continue
+        if any(_close(work(written, point), point[name], width) for point in points):
             kept.append(written)
+    budget["trees"] -= len(kept)
+    budget["parts"] -= sum(map(size, kept))
     return kept
 
 
@@ -229,6 +293,17 @@ def _stretches(sp, x, low, high):
     if low >= 0 or high <= 0:
         found["square"] = x ** 2
     return found
+
+
+def _cancelled(sp, e):
+    """e as one cancelled fraction, or None where it has more operations than SymPy cancels at once."""
+    return None if sp.count_ops(e) > OPERATIONS else sp.cancel(e)
+
+
+def _strict(values):
+    """Whether values rise all the way or fall all the way."""
+    steps = np.diff(values)
+    return bool(np.all(steps > 0) or np.all(steps < 0))
 
 
 def _values(sp, expr, x, grid):
@@ -254,11 +329,11 @@ def _charts(sp, left, right, middle, rule):
     for lway, lstretch in _stretches(sp, lx, llow, lhigh).items():
         for rway, rstretch in _stretches(sp, rx, rlow, rhigh).items():
             target = rstretch.subs(rx, rule)
-            slope = sp.cancel(sp.diff(target, lx) / sp.diff(lstretch, lx))
-            if slope.has(lx) or slope == 0:
+            slope = _cancelled(sp, sp.diff(target, lx) / sp.diff(lstretch, lx))
+            if slope is None or slope.has(lx) or slope == 0:
                 continue
-            offset = sp.cancel(target - slope * lstretch)
-            if offset.has(lx):
+            offset = _cancelled(sp, target - slope * lstretch)
+            if offset is None or offset.has(lx):
                 continue
             slopes = _values(sp, slope, mx, grid)
             if slopes is None or not (np.all(slopes > 0) or np.all(slopes < 0)):
@@ -278,25 +353,31 @@ def _charts(sp, left, right, middle, rule):
             a2 = (-1 if float(slopes[0]) * float(a1) > 0 else 1) / abs(r1 - r0)
             b2 = -a2 * (r0 if a2 * (r1 - r0) > 0 else r1)
             k = a2 * slope / a1
-            x, y = sp.cancel(1 / (1 - k)), sp.cancel((a2 * offset - k * b1 + b2) / (1 - k))
+            x, y = _cancelled(sp, 1 / (1 - k)), _cancelled(sp, (a2 * offset - k * b1 + b2) / (1 - k))
+            if x is None or y is None:
+                continue
             xs, ys = _values(sp, x, mx, grid), _values(sp, y, mx, grid)
             if xs is None or ys is None or xs.min() <= 0 or xs.max() >= 1:
                 continue
-            steps = np.diff(ys)
+            # A middle scale that comes back on itself puts two of its values in one place: a reader could not tell them
+            # apart, nor drag to one of them.
+            if not (_strict(xs) or _strict(ys)):
+                continue
             rises = bool(a2 * (r1 - r0) > 0)
             charts.append(dict(
-                # Rising scales read best, then plain stretches, a middle scale clear of the ends, and one that never folds.
-                cost=(0 if rises else 2, _STRETCH.index(lway) + _STRETCH.index(rway),
-                      0 if min(xs.min(), 1 - xs.max()) > 0.08 else 1, 0 if np.all(steps > 0) or np.all(steps < 0) else 1),
+                # Rising scales read best, then plain stretches, then a middle scale clear of the ends.
+                cost=(0 if rises else 2, _STRETCH.index(lway) + _STRETCH.index(rway), 0 if min(xs.min(), 1 - xs.max()) > 0.08 else 1),
                 order=[lname, mname, rname],
                 scales={lname: (sp.Integer(0), a1 * lstretch + b1), mname: (x, y), rname: (sp.Integer(1), a2 * rstretch + b2)}))
     return charts
 
 
 def in_line(sp, scales, order, rule, result):
-    """Whether the three points of every true case are in line: the determinant, written out and simplified to zero."""
-    rows = sp.Matrix([[*scales[name], 1] for name in order])
-    return sp.simplify(sp.together(rows.det().subs(result, rule))) == 0
+    """Whether the three points of every true case are in line: the determinant, written out and simplified to zero. One
+    with more operations than SymPy simplifies at once is not shown to be zero."""
+    (x0, y0), (x1, y1), (x2, y2) = (scales[name] for name in order)
+    determinant = (x0 * (y1 - y2) - y0 * (x1 - x2) + x1 * y2 - x2 * y1).subs(result, rule)
+    return sp.count_ops(determinant) <= OPERATIONS and sp.simplify(sp.together(determinant)) == 0
 
 
 def _level(sp, name, x, low, high, result, w, back, reach):
@@ -304,6 +385,10 @@ def _level(sp, name, x, low, high, result, w, back, reach):
     true case is one level line. The result rises. None where the rule turned back does not cover the range in one way."""
     ends = [work(back, {result: end}) for end in reach]
     if not all(math.isfinite(end) for end in ends) or ends[0] == ends[1]:
+        return None
+    # It must give back the whole range, so that every value has a level. A rule for one branch covers only part of it.
+    width = float(high - low)
+    if abs(min(ends) - float(low)) > 1e-3 * width or abs(max(ends) - float(high)) > 1e-3 * width:
         return None
     grid = np.linspace(*reach, 201)
     values = np.array([work(back, {result: v}) for v in grid])
@@ -354,17 +439,15 @@ def _expression(sp, node, names):
 
 
 def placed(sp, names, syms, ranges, result, w, formula, reach, gives):
-    """The scales of an alignment chart for one or two quantities, or None where SymPy finds none."""
-    exact_reach = [sp.Rational(repr(end)) for end in reach]
+    """The scales of an alignment chart for one or two quantities, or None where SymPy finds none. With one quantity the
+    chart puts each result level with the value that gives it. Without one, the page's own upright scales show the same."""
     if len(names) == 1:
         (name,) = names
         low, high = (sp.Rational(repr(end)) for end in ranges[name])
         for back in gives.get(name, []):
             if level := _level(sp, name, syms[name], low, high, result, w, back, reach):
                 return level
-        return dict(order=[name, result], scales={
-            name: (sp.Integer(0), (syms[name] - low) / (high - low)),
-            result: (sp.Integer(1), (w - exact_reach[0]) / (exact_reach[1] - exact_reach[0]))})
+        return None
     if len(names) != 2:
         return None
     charts, (u, v) = [], names
@@ -387,11 +470,12 @@ def placed(sp, names, syms, ranges, result, w, formula, reach, gives):
 
 
 def _points(m, names, count):
-    """Points inside the ranges where the formula applies: the best guess, the corners and even draws."""
+    """Points inside the ranges where the formula applies: the best guess, even draws, and the corners where there are at
+    most 64 of them."""
     rows = [m.quantities[name] for name in names]
     corners = np.array(np.meshgrid(*[(row["low"], row["high"]) for row in rows])).reshape(len(rows), -1).T
     inside = np.random.default_rng(2027).uniform([row["low"] for row in rows], [row["high"] for row in rows], (count, len(rows)))
-    grid = np.concatenate([[[row["best"] for row in rows]], corners, inside])
+    grid = np.concatenate([[[row["best"] for row in rows]], inside, corners[:64 if len(rows) <= 6 else 0]])
     values = {name: grid[:, i] for i, name in enumerate(names)} | {name: row["low"] for name, row in m.quantities.items() if name not in names}
     result = np.broadcast_to(m.at(values), len(grid))
     return [{name: float(grid[j, i]) for i, name in enumerate(names)} | {m.result: float(result[j])}
@@ -399,16 +483,47 @@ def _points(m, names, count):
 
 
 def _outward(value, width, up):
-    """Round to six significant digits, away from the middle, so the rounded reach still holds the value."""
-    scale = abs(value) or width
+    """Round away from the middle, to six significant digits of the value or of the width, whichever is larger, so the
+    rounded reach still holds the value. So a result next to zero, which one computer may give as zero and another as a
+    speck, rounds with the width. The last bits, in which computers may differ, are rounded away first, so every computer
+    rounds the same way."""
+    scale = max(abs(value), tidy(width))
     unit = 10.0 ** (math.floor(math.log10(scale)) - 5)
-    steps = value / unit
+    steps = round(value / unit, 6)
     return tidy((math.ceil(steps) if up else math.floor(steps)) * unit)
 
 
+def _results(m, values, count):
+    """The result at each of count worlds, NaN where the formula does not apply."""
+    return np.asarray(np.broadcast_to(m.at(values), count), dtype=float)
+
+
+def _extreme(found, sign):
+    """Where the lowest (sign 1) or highest (sign -1) finite result is, or None."""
+    known = np.flatnonzero(np.isfinite(found))
+    return int(known[np.argmin(sign * found[known])]) if known.size else None
+
+
+def _along(m, names, held, point, value, sign, passes=3, count=61):
+    """Move a world one quantity at a time to the lowest (sign 1) or highest (sign -1) result along that quantity's range,
+    a fixed number of times over."""
+    for _ in range(passes):
+        for name in names:
+            row = m.quantities[name]
+            grid = np.linspace(row["low"], row["high"], count)
+            found = _results(m, point | held | {name: grid}, count)
+            j = _extreme(found, sign)
+            if j is not None and sign * found[j] < sign * value:
+                point, value = point | {name: float(grid[j])}, float(found[j])
+    return value
+
+
 def reach(m, names):
-    """The lowest and highest result anywhere in the ranges, from a fine grid, rounded outwards to six digits."""
+    """The lowest and highest result in the ranges, rounded outwards to six digits. For up to three quantities, from a fine
+    grid. For more, from the draws and the corners, each end then moved along one quantity's range at a time, a fixed
+    number of times over, so that a top or bottom between the corners is reached."""
     rows = [m.quantities[name] for name in names]
+    held = {name: row["low"] for name, row in m.quantities.items() if name not in names}
     count = {1: 4001, 2: 401, 3: 61}.get(len(rows))
     if count:
         axes = np.meshgrid(*[np.linspace(row["low"], row["high"], count) for row in rows], indexing="ij")
@@ -416,26 +531,62 @@ def reach(m, names):
     else:
         corners = np.array(np.meshgrid(*[(row["low"], row["high"]) for row in rows])).reshape(len(rows), -1)
         values = {name: np.concatenate([np.asarray(m.draws[name]), corners[i]]) for i, name in enumerate(names)}
-    values |= {name: row["low"] for name, row in m.quantities.items() if name not in names}
-    found = np.asarray(np.broadcast_to(m.at(values), len(next(iter(values.values())))), dtype=float)
-    found = found[np.isfinite(found)]
-    if not found.size or found.min() == found.max():
+    found = _results(m, values | held, len(values[names[0]]))
+    ends = []
+    for sign in (1, -1):
+        j = _extreme(found, sign)
+        if j is None:
+            return None
+        value = float(found[j])
+        if not count:
+            value = _along(m, names, held, {name: float(values[name][j]) for name in names}, value, sign)
+        ends.append(value)
+    low, high = ends
+    if low == high:
         return None
-    low, high = float(found.min()), float(found.max())
     return [_outward(low, high - low, False), _outward(high, high - low, True)]
+
+
+def _bounded(m):
+    """Whether SymPy may work on the formula at all: at most PARTS parts, the conditions included, and at most LAYERS abs,
+    sin, cos and even powers around any one quantity. Read from the small model's own tree, before any symbolic step."""
+    free = set(m.free)
+    if _parts(m.formula) + sum(_parts(left) + _parts(right) for left, _, right in m.conditions) > PARTS:
+        return False
+    stack = [(m.formula, 0)]
+    while stack:
+        (kind, *rest), layers = stack.pop()
+        if kind == "name":
+            if rest[0] in free and layers > LAYERS:
+                return False
+        elif kind == "**":
+            base, power = rest
+            even = power[0] == "num" and float(power[1]).is_integer() and int(power[1]) % 2 == 0
+            stack += [(base, layers + even), (power, layers)]
+        else:
+            stack += [(part, layers + (kind in ("abs", "sin", "cos"))) for part in rest if isinstance(part, tuple)]
+    return True
+
+
+def _high_power(sp, formula):
+    """Whether the formula raises a sum with a quantity in it to a power above POWER."""
+    return any(part.is_Pow and part.exp.is_Number and abs(part.exp) > POWER and part.base.free_symbols
+               and any(inner.is_Add for inner in sp.preorder_traversal(part.base)) for part in sp.preorder_traversal(formula))
 
 
 def rule(sp, m):
     """The claim's rule turned every way, where it applies, the reach of the result and the chart's scales. None if
-    SymPy cannot write it."""
+    SymPy cannot write it, or if the formula is past a bound."""
     names = list(m.free)
-    if not names:
+    if not names or not _bounded(m):
         return None
     ranges = {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in names}
     syms = {name: symbol(sp, name, *ranges[name]) for name in names}
     values = {name: syms.get(name, sp.Rational(repr(row["low"]))) for name, row in m.quantities.items()}
     try:
         formula = exact(sp, m.formula, values)
+        if _high_power(sp, formula):
+            return None
         forward = tree(sp, formula)
         held = [[tree(sp, exact(sp, left, values)), op, tree(sp, exact(sp, right, values))] for left, op, right in m.conditions]
     except (Unwritable, ValueError, TypeError, ZeroDivisionError):
@@ -448,8 +599,9 @@ def rule(sp, m):
         return None
     w = symbol(sp, m.result, *span)
     gives = {m.result: [forward]}
+    budget = dict(trees=TREES - 1, parts=RULE_PARTS - size(forward))
     for name in names:
-        if ways := turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points):
+        if ways := turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points[:CHECKS], budget):
             gives[name] = ways
     found = dict(result=m.result, names=names, gives=gives, reach=span)
     if fixed := {name: row["low"] for name, row in m.quantities.items() if name not in names}:
