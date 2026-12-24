@@ -149,7 +149,7 @@ class Stones(unittest.TestCase):
         self.assertAlmostEqual(low, gap - 1.96 * variance ** 0.5, delta=0.01)
         self.assertAlmostEqual(high, gap + 1.96 * variance ** 0.5, delta=0.01)
         self.assertEqual(self.found.status, "inconclusive")
-        self.assertIn("from 1.1 points lower to 12 points higher", self.found.details["says"])
+        self.assertIn("from 0.9 points lower to 12 points higher", self.found.details["says"])
 
 
 # ---------------------------------------------------------------- 3 rules and law: Berkeley admissions
@@ -277,19 +277,27 @@ def wifi():
                          "if_it_fails": 180, "unit": "minutes", "claim": ["neighbours crowd the channel", "<", 0.5]}}
 
 
-def by_hand_wifi(belief):
+def by_hand_wifi(belief, fails=180):
     """The cheapest fix and what it costs on average: what it takes, and 180 minutes more when it does not work."""
-    return min((sum(p * (takes + (1 - w) * 180) for p, w in zip(belief, works)), fix) for fix, (works, takes) in FIXES.items())
+    return min((sum(p * (takes + (1 - w) * fails) for p, w in zip(belief, works)), fix) for fix, (works, takes) in FIXES.items())
 
 
-def by_hand_check(check):
+def by_hand_check(check, fails=180):
     yes, price = SIGNS[check]
     total, after = price, {}
     for answer in ("no", "yes"):
         joint = [p * (y if answer == "yes" else 1 - y) for p, y in zip(PRIOR, yes)]
-        cost, fix = by_hand_wifi([j / sum(joint) for j in joint])
+        cost, fix = by_hand_wifi([j / sum(joint) for j in joint], fails)
         total, after[answer] = total + sum(joint) * cost, fix
     return total, after
+
+
+def first_by_hand(fails):
+    """The check to do first when a fix that fails costs this much more, or None to act at once."""
+    now = by_hand_wifi(PRIOR, fails)[0]
+    costs = {check: by_hand_check(check, fails)[0] for check in SIGNS}
+    best = min(costs, key=lambda check: (costs[check], check))
+    return best if costs[best] < now - 1e-9 * max(1.0, now) else None
 
 
 class Wifi(unittest.TestCase):
@@ -314,6 +322,19 @@ class Wifi(unittest.TestCase):
         self.assertEqual([name for name, row in details["checks"].items() if row["changes_nothing"]], ["router_hot"])
         self.assertIn("Checking whether the router is hot to the touch is worth nothing", details["says"])
         self.assertEqual(self.found.status, "supported")
+
+    def test_where_another_check_comes_first_matches_plain_enumeration(self):
+        # By hand on a grid of tenths of a minute: below 42.4 act at once, then the 5 GHz band first, from 98.6 the cable.
+        flips = self.found.details["flips"]
+        self.assertEqual([(f["side"], f["first"]) for f in flips], [("under", "better_5ghz")])
+        at = 180 * flips[0]["scale"]
+        self.assertAlmostEqual(at, 98.6, delta=0.1)
+        self.assertEqual(first_by_hand(at * 1.0001), "cable_slow")
+        self.assertEqual(first_by_hand(at * 0.9999), "better_5ghz")
+        self.assertEqual(first_by_hand(180 * 10), "cable_slow")  # Ten times as much changes nothing.
+        self.assertIn("Checking whether the cable is slow in the evening too first stays best while a fix that does not work "
+                      "costs over 98.6 minutes on top; with less, check whether it is better on the 5 GHz band first.",
+                      self.found.details["says"])
 
     def test_what_the_cable_answer_tells_matches_bayes_by_hand(self):
         pull = next(p for p in self.found.details["shows"]["pulls"] if p.get("check") == "cable_slow" and p["answer"] == "yes")
@@ -493,18 +514,20 @@ class Oak(unittest.TestCase):
 # ---------------------------------------------------------------- 9 everyday fault from records: a car that will not start
 
 CAUSES = ["battery is flat", "starter motor failed", "immobiliser blocks it"]
-CARS = {"battery is flat": (240, {"lights_dim": .85, "clicks": .70, "spare_key": .05}),
-        "starter motor failed": (110, {"lights_dim": .10, "clicks": .60, "spare_key": .05}),
-        "immobiliser blocks it": (50, {"lights_dim": .10, "clicks": .10, "spare_key": .90})}
-CHECKS = ("lights_dim", "clicks", "spare_key")
-CAR_FIXES = {"jump start it": ([.9, 0, 0], 20), "call the breakdown service": ([1, .8, .7], 90)}
+CARS = {"battery is flat": (240, {"lights_dim": .85, "clicks": .70}),
+        "starter motor failed": (110, {"lights_dim": .10, "clicks": .60}),
+        "immobiliser blocks it": (50, {"lights_dim": .10, "clicks": .10})}
+CHECKS = ("lights_dim", "clicks")
+# Trying the spare key is a fix, not a check: when it starts the car, nothing more is needed.
+CAR_FIXES = {"jump start it": ([.9, 0, 0], 20), "try the spare key": ([.05, .05, .9], 20),
+             "call the breakdown service": ([1, .8, .7], 90)}
 
 
 def car_counts():
-    """Made up: a garage's records of 400 cars whose engine would not turn."""
+    """Made up: a garage's records of 401 cars whose engine would not turn (400 shared out, then rounded)."""
     rows = []
     for cause, (count, shares) in CARS.items():
-        for answers in product(("no", "yes"), repeat=3):
+        for answers in product(("no", "yes"), repeat=len(CHECKS)):
             p = 1.0
             for name, answer in zip(CHECKS, answers):
                 p *= shares[name] if answer == "yes" else 1 - shares[name]
@@ -515,9 +538,9 @@ def car_counts():
 def car():
     return {"things": {"cause": CAUSES, **{name: ["no", "yes"] for name in CHECKS}},
             "labels": {"cause": "the cause", "lights_dim": "whether the dashboard lights dim as you turn the key",
-                       "clicks": "whether it clicks as you turn the key", "spare_key": "whether the spare key starts it"},
+                       "clicks": "whether it clicks as you turn the key"},
             "arrows": [f"cause -> {name}" for name in CHECKS], "counts": car_counts(),
-            "diagnose": {"cause": "cause", "checks": {"lights_dim": 1, "clicks": 1, "spare_key": 20},
+            "diagnose": {"cause": "cause", "checks": {"lights_dim": 1, "clicks": 1},
                          "fixes": {fix: {"takes": takes, "works": dict(zip(CAUSES, works))} for fix, (works, takes) in CAR_FIXES.items()},
                          "if_it_fails": 120, "unit": "minutes", "claim": ["battery is flat", ">", 0.5]}}
 
@@ -525,32 +548,60 @@ def car():
 class Car(unittest.TestCase):
     """Everyday fault from records. Look at the dashboard lights first; listening for the click is worth nothing."""
 
-    def test_the_plan_matches_counting_the_records_by_hand(self):
-        found = ask(car())
+    @classmethod
+    def setUpClass(cls):
+        cls.found = ask(car())
         rows = car_counts()
         n = {c: sum(r["n"] for r in rows if r["cause"] == c) for c in CAUSES}
-        yes = {(c, k): sum(r["n"] for r in rows if r["cause"] == c and r[k] == "yes") / n[c] for c in CAUSES for k in CHECKS}
-        prior = [n[c] / sum(n.values()) for c in CAUSES]
+        cls.yes = {(c, k): sum(r["n"] for r in rows if r["cause"] == c and r[k] == "yes") / n[c] for c in CAUSES for k in CHECKS}
+        cls.prior = [n[c] / sum(n.values()) for c in CAUSES]
 
-        def best(belief):
-            return min((sum(p * (takes + (1 - w) * 120) for p, w in zip(belief, works)), fix) for fix, (works, takes) in CAR_FIXES.items())
+    @staticmethod
+    def best(belief, fails=120):
+        return min((sum(p * (takes + (1 - w) * fails) for p, w in zip(belief, works)), fix) for fix, (works, takes) in CAR_FIXES.items())
 
-        self.assertAlmostEqual(found.details["now"]["cost"], best(prior)[0], places=3)
-        for check, price in (("lights_dim", 1), ("clicks", 1), ("spare_key", 20)):
-            total, after = price, {}
-            for answer in ("no", "yes"):
-                joint = [p * (yes[c, check] if answer == "yes" else 1 - yes[c, check]) for p, c in zip(prior, CAUSES)]
-                cost, fix = best([j / sum(joint) for j in joint])
-                total, after[answer] = total + sum(joint) * cost, fix
-            self.assertAlmostEqual(found.details["checks"][check]["cost"], total, delta=0.001)
+    def by_hand(self, check, fails=120):
+        """Looking first, then the best fix after each answer, counted from the records."""
+        total, after = 1, {}
+        for answer in ("no", "yes"):
+            joint = [p * (self.yes[c, check] if answer == "yes" else 1 - self.yes[c, check]) for p, c in zip(self.prior, CAUSES)]
+            cost, fix = self.best([j / sum(joint) for j in joint], fails)
+            total, after[answer] = total + sum(joint) * cost, fix
+        return total, after
+
+    def first_by_hand(self, fails):
+        now = self.best(self.prior, fails)[0]
+        costs = {check: self.by_hand(check, fails)[0] for check in CHECKS}
+        best = min(costs, key=lambda check: (costs[check], check))
+        return best if costs[best] < now - 1e-9 * max(1.0, now) else None
+
+    def test_the_plan_matches_counting_the_records_by_hand(self):
+        found = self.found
+        self.assertAlmostEqual(found.details["now"]["cost"], self.best(self.prior)[0], places=3)
+        for check in CHECKS:
+            cost, after = self.by_hand(check)
+            self.assertAlmostEqual(found.details["checks"][check]["cost"], cost, delta=0.001)
             self.assertEqual(found.details["checks"][check]["after"], after)
         self.assertEqual(found.details["first"], "lights_dim")
+        self.assertIn("If no, try the spare key; if yes, jump start it.", found.details["says"])
         self.assertEqual([k for k, row in found.details["checks"].items() if row["changes_nothing"]], ["clicks"])
-        self.assertAlmostEqual(found.details["belief"]["battery is flat"], prior[0], places=4)
+        self.assertAlmostEqual(found.details["belief"]["battery is flat"], self.prior[0], places=4)
         low, high = found.details["margins"]["belief"]
-        self.assertLess(low, prior[0])
-        self.assertGreater(high, prior[0])
+        self.assertLess(low, self.prior[0])
+        self.assertGreater(high, self.prior[0])
         self.assertEqual(found.status, "supported")
+
+    def test_where_acting_at_once_comes_first_matches_counting_by_hand(self):
+        # By hand on a grid of tenths of a minute: the lights first from 27.1 minutes to 451.1, acting at once outside.
+        under, over = self.found.details["flips"]
+        self.assertEqual((under["side"], under["first"], under["fix"]), ("under", None, "jump start it"))
+        self.assertEqual((over["side"], over["first"], over["fix"]), ("over", None, "call the breakdown service"))
+        for flip, inside in ((under, 1.0001), (over, 0.9999)):
+            at = 120 * flip["scale"]
+            self.assertEqual(self.first_by_hand(at * inside), "lights_dim")
+            self.assertIsNone(self.first_by_hand(at / inside))
+        self.assertIn("between 27 minutes and 451 minutes on top: with less, jump start it at once; with more, call the "
+                      "breakdown service at once.", self.found.details["says"])
 
 
 # ---------------------------------------------------------------- 10 money: a ticket now or later

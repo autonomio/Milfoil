@@ -159,7 +159,7 @@ of each thing given its causes. Then ask one question:
 | Question | What it works out |
 | --- | --- |
 | `effect` | The plain comparison, and the fair one with the right things held equal. It says what to hold equal and what never to, or that these numbers cannot say, and what would let them. Margins come from redrawing the counts 1,000 times. |
-| `diagnose` | How likely each cause is, which check to do first for what it costs, and which check is worth nothing because no answer would change what you do. |
+| `diagnose` | How likely each cause is, which check to do first for what it costs, which check is worth nothing because no answer would change what you do, and how much a fix that fails would have to cost for another check to come first. |
 | `wait` | Whether to act now or wait, period by period, and how far each number would have to move to change that. |
 
 [Smoking](../examples/milfoil/smoking.json) asks about 1,314 women in Whickham. Plainly, smokers died less often. At

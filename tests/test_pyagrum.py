@@ -15,7 +15,7 @@ import numpy as np
 
 from formalgen.solver_evidence import Claim
 from formalgen.solvers import pyagrum as engine
-from formalgen.solvers import pyagrum_run as work
+from formalgen import pyagrum_run as work
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_pyagrum_questions import WHICKHAM, boiler, car, whickham, wifi  # noqa: E402
@@ -229,7 +229,7 @@ class Guards(unittest.TestCase):
         self.assertEqual((found.status, found.details["reason"]), ("unavailable", "pyAgrum is not installed. It comes with milfoil[solvers]"))
 
     def test_importing_the_process_s_module_loads_no_engine(self):
-        script = "import sys; import formalgen.solvers.pyagrum_run, formalgen.solvers.pyagrum; print('pyagrum' in sys.modules, 'numpy' in sys.modules)"
+        script = "import sys; import formalgen.pyagrum_run, formalgen.solvers.pyagrum; print('pyagrum' in sys.modules, 'numpy' in sys.modules)"
         shown = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         self.assertEqual(shown.split(), ["False", "False"])
 
@@ -263,6 +263,16 @@ class Repeat(unittest.TestCase):
         shuffled["counts"] = list(reversed(binding["counts"]))
         shuffled["arrows"] = list(reversed(binding["arrows"]))
         self.assertEqual(json.dumps(ask(binding).__dict__), json.dumps(ask(shuffled).__dict__))
+
+    def test_the_order_of_states_never_changes_the_margins(self):
+        binding = whickham()
+        turned = deepcopy(binding)
+        turned["things"] = {name: list(reversed(states)) for name, states in binding["things"].items()}
+        self.assertEqual(ask(binding).details["margins"], ask(turned).details["margins"])
+        records = car()
+        turned = deepcopy(records)
+        turned["things"] = {name: list(reversed(states)) for name, states in records["things"].items()}
+        self.assertEqual(ask(records).details["margins"], ask(turned).details["margins"])
 
 
 def _joint_of(bn, names):
@@ -428,6 +438,12 @@ class Answers(unittest.TestCase):
         self.assertAlmostEqual(found.details["belief"]["provider's line is overloaded"], joint[2] / sum(joint), places=4)
         self.assertNotIn("cable_slow", found.details["checks"])
 
+    def test_what_people_and_agents_read_is_in_sentences(self):
+        for text in (engine.ASKS, engine.ALWAYS, engine.CANNOT, engine.GUIDE, engine.FORMAT):
+            self.assertTrue(text[:1].isupper() and text.endswith((".", "?")) and text == text.strip(), text[:60])
+        self.assertTrue(engine.ASKS.endswith("?"))
+        self.assertLess(len(engine.GUIDE) + len(engine.FORMAT), 6000)
+
     def test_every_answer_tells_what_it_leans_on_and_where_a_push_goes(self):
         found = ask(whickham())
         first = found.details["leans_on"][0]
@@ -436,6 +452,15 @@ class Answers(unittest.TestCase):
         pushed = whickham()
         pushed["hidden"] = {"something_else": {"affects": ["died", "smokes"], "strength": 1.5}}
         self.assertIsNotNone(ask(pushed).details["bounded"])
+        fixing = ask(wifi()).details["leans_on"]
+        self.assertEqual([row["path"] for row in fixing], [["things", "fault"], ["chances", 0, "chances", "neighbours crowd the channel"],
+                                                           ["arrows"], ["diagnose", "if_it_fails"], ["diagnose", "fixes"]])
+        self.assertEqual(fixing[-1]["now"]["change the channel"],
+                         {"takes": 10, "works": {"neighbours crowd the channel": 1, "router overheats": 0,
+                                                 "provider's line is overloaded": 0, "one device hogs the line": 0}})
+        pushed = wifi()
+        pushed["diagnose"]["fixes"] = fixing[-1]["now"]
+        self.assertEqual(ask(pushed).details["first"], ask(wifi()).details["first"])
         waiting = ask(boiler()).details["leans_on"][0]
         self.assertEqual((waiting["path"], waiting["now"]), (["wait", "after"], "nothing"))
         self.assertIn("The arrows are a belief", ask(whickham()).limitations[0])

@@ -455,17 +455,31 @@ def effect_main(found, ask):
     return [None if fair is None else fair[ask["doing"]] - fair[ask["instead"]], None]
 
 
+def _redraw(drawing, counts, rng):
+    """The counts drawn again, as the study itself might have come out. The cells are drawn in an order set by the names
+    of the states, so the same counts with their states written in another order are drawn the same."""
+    import numpy as np
+
+    shape = [drawing.size(name) for name in drawing.counted]
+    sorts = [np.argsort(np.asarray(drawing.things[name]), kind="stable") for name in drawing.counted]
+    cells = np.asarray(counts, float).reshape(shape)[np.ix_(*sorts)]
+    total = int(cells.sum())
+    drawn = rng.multinomial(total, cells.ravel() / total).reshape(shape)
+    back = np.empty_like(drawn)
+    back[np.ix_(*sorts)] = drawn
+    return back.ravel()
+
+
 def effect_redraws(job, found):
     """Margins: the same calculation on the counts drawn again and again, as the study itself might have come out."""
     import numpy as np
 
     drawing, ask = Drawing(job), job["question"]
     x, y, outcome, states = ask["of"], ask["on"], ask["outcome"], [ask["doing"], ask["instead"]]
-    counts = np.asarray(job["counts"], float)
-    total, rng = int(counts.sum()), np.random.default_rng(SEED)
+    counts, rng = np.asarray(job["counts"], float), np.random.default_rng(SEED)
     rows = dict(plain=[], fair=[], ratio=[])
     for _ in range(REDRAWS):
-        joint = _joint(drawing, rng.multinomial(total, counts / total))
+        joint = _joint(drawing, _redraw(drawing, counts, rng))
         plain = _plain(joint, drawing, x, y, outcome, states)
         fair = _formula(found["tree"], joint, drawing, x, y, outcome, states) if found["fair"] else {}
         if None in plain.values() or None in fair.values():  # A group came out empty. As in the study, the draw is left out.
@@ -657,11 +671,35 @@ def _checks(bn, drawing, ask, seen):
     return now, found, first
 
 
+def _diagnose_flips(bn, drawing, ask, first):
+    """How far what a failed fix costs may move before another check, or acting at once, comes first: the nearest multiple
+    of it below and above, from nothing to ten times as much. Each is found in a counted number of halvings."""
+
+    def at(scale):
+        now, _, found = _checks(bn, drawing, dict(ask, if_it_fails=ask["if_it_fails"] * scale), ask["seen"])
+        return found, now["fix"]
+
+    flips = []
+    for end in (0.0, 10.0):
+        if at(end)[0] == first:
+            continue
+        near, far = 1.0, end
+        for _ in range(HALVINGS):
+            middle = (near + far) / 2
+            near, far = (middle, far) if at(middle)[0] == first else (near, middle)
+        then, fix = at(far)
+        flips.append(dict(of="if_it_fails", scale=(near + far) / 2, side="under" if end == 0 else "over", first=then, fix=fix))
+    return flips
+
+
 def diagnose(job, main=False):
     drawing, ask = Drawing(job), job["question"]
     bn = _network(drawing, _tables(drawing, _joint(drawing, job["counts"]))[0])
     now, checks, first = _checks(bn, drawing, ask, ask["seen"])
-    return dict(belief=_belief(bn, drawing, ask["cause"], ask["seen"]), now=now, first=first, **({} if main else dict(checks=checks)))
+    found = dict(belief=_belief(bn, drawing, ask["cause"], ask["seen"]), now=now, first=first)
+    if main:
+        return found
+    return found | dict(checks=checks, flips=_diagnose_flips(bn, drawing, ask, first) if ask["fixes"] else [])
 
 
 def diagnose_main(found, ask):
@@ -695,12 +733,11 @@ def diagnose_redraws(job, found):
     import numpy as np
 
     drawing, ask = Drawing(job), job["question"]
-    counts = np.asarray(job["counts"], float)
-    total, rng = int(counts.sum()), np.random.default_rng(SEED)
+    counts, rng = np.asarray(job["counts"], float), np.random.default_rng(SEED)
     known = set(_tables(drawing, _joint(drawing, counts))[1])
     beliefs, firsts = [], []
     for _ in range(REDRAWS):
-        tables, gaps = _tables(drawing, _joint(drawing, rng.multinomial(total, counts / total)))
+        tables, gaps = _tables(drawing, _joint(drawing, _redraw(drawing, counts, rng)))
         if set(gaps) - known:  # A group the records did hold came out empty. That draw is left out.
             continue
         bn = _network(drawing, tables)

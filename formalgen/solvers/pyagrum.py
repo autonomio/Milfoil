@@ -2,7 +2,7 @@
 
 The agent draws what can influence what, gives counts or chances, and asks one of three things: what one thing does to
 another, what is most likely wrong and which check to do first, or whether to act now or wait. Everything is checked
-here, in plain Python, before anything runs. pyAgrum then works it out in a process of its own (`pyagrum_run.py`),
+here, in plain Python, before anything runs. pyAgrum then works it out in a process of its own (`formalgen/pyagrum_run.py`),
 with its memory watched from outside and every limit counted in steps, never seconds. The drawing is a belief, and
 every answer says so.
 """
@@ -36,10 +36,13 @@ FORMAT = (
     'One object. For what one thing does to another, or what is most likely wrong: {"things":{...},"arrows":[...],'
     '"counts":[...] or "chances":[...] or both, and "effect":{...} or "diagnose":{...}}. For whether to act now or wait: '
     '{"wait":{...}} alone. things maps 2 to 12 names (letters, digits and underscores) to their 2 to 12 states in plain '
-    'words, as "age":["under 45","45 to 64","65 or more"]. Optional labels gives a thing the words a reader would use, as '
-    '"cable_slow":"whether the cable is slow too". arrows lists what can influence what, each as "age -> died", with no '
-    'circle. Draw every arrow you believe in: a missing arrow says there is none. Optional hidden names a cause nobody '
-    'measured and the 2 to 6 things it could influence, as "hidden":{"fitness":["exercises","died"]}. counts gives how many '
+    'words, as "age":["under 45","45 to 64","65 or more"]. Optional labels gives a thing the words a reader would use: a '
+    'noun, as "smokes":"smoking" or "died":"dying within 20 years", or for a check a whether-phrase, as "cable_slow":'
+    '"whether the cable is slow too". arrows lists what can influence what, each as "age -> died", with no circle. Draw '
+    'every arrow you believe in: a missing arrow says there is none. Optional hidden names a cause nobody measured and the '
+    '2 to 6 things it could influence, as "hidden":{"fitness":["exercises","died"]}. A hidden cause of just the two things '
+    'compared may instead say how strong it could be, as "fitness":{"affects":["exercises","died"],"strength":2}: at most '
+    'how many times as likely it makes each of them, from 1.01 to 100, and the answer is then bounded. counts gives how many '
     'were seen in each combination of the things counted, every combination once, 0 included, as '
     '[{"age":"under 45","smokes":"yes","died":"no","n":53},...]. A counted thing needs its causes counted too. chances '
     'gives each thing that is not counted its chances, one row per combination of its causes, as {"of":"died","given":'
@@ -49,7 +52,7 @@ FORMAT = (
     'effect: {"of":"smokes","doing":"yes","instead":"no","on":"died","outcome":"yes","claim":[">",0]} asks what doing '
     'instead of instead does to the chance of outcome; claim compares that difference, as a share (0.05 is 5 points), with '
     'a number, using <, <=, > or >=. Optional "words":{"doing":"smokers","instead":"non-smokers","outcome":"died within 20 '
-    'years"} makes the answer read well. '
+    'years"} names the two groups as nouns that read after "of", and what happened to them, so the answer reads well. '
     'diagnose: {"cause":"fault","seen":{"light":"off"},"checks":{"fuse_burnt":2},"fixes":{"replace the fuse":{"takes":5,'
     '"works":{"fuse":1,"wiring":0}}},"if_it_fails":60,"unit":"minutes","claim":["fuse",">",0.5]}. cause is the thing whose '
     'state you want to know; seen what is already known; checks the things you could still look at, with what each '
@@ -67,7 +70,6 @@ FORMAT = (
     'number. Nothing else: no files, no code.')
 
 GUIDE = (
-    "pyAgrum: what caused it, or what is it? "
     "Asks: can these numbers say what one thing does to another; what is most likely wrong, and which check to do first; "
     "or whether to act now or wait. "
     "Must find out first: what could influence what, above all a common cause of the two things being compared, such as "
@@ -503,7 +505,7 @@ def _isolated(job):
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MPLBACKEND="Agg", MPLCONFIGDIR=box)
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("pyagrum_run.py"))], cwd=box, env=env,
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).parents[1] / "pyagrum_run.py")], cwd=box, env=env,
                                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True)
         given, heavy = json.dumps(job), False
@@ -712,11 +714,32 @@ def _diagnose_says(job, found):
         says.append(f"No check pays for itself: {now['fix']} at once, {_num(now['cost'], unit)} on average.")
     elif first:
         says.append(f"First check {say(first)}: it tells the most about {say(cause)} for what it costs.")
+    if now and found.get("flips"):
+        says.append(_turns(ask, first, found["flips"], say))
     if now and (idle := [say(name) for name, row in checks.items() if row["changes_nothing"]]):
         says.append(f"Checking {_listed(idle, 'or')} is worth nothing: no answer would change what you do.")
     elif not now and (idle := [say(name) for name, row in checks.items() if row["bits"] < 1e-9]):
         says.append(f"Checking {_listed(idle, 'or')} tells nothing about {say(cause)}.")
     return " ".join(says)
+
+
+def _turns(ask, first, flips, say):
+    """Where what a failed fix costs would put another check, or acting at once, first."""
+    keep = f"Checking {say(first)} first stays best" if first else "Acting at once stays best"
+    side = {flip["side"]: flip for flip in flips}
+
+    def cost(flip):
+        return _num(ask["if_it_fails"] * flip["scale"], ask["unit"])
+
+    def instead(flip):
+        return f"check {say(flip['first'])} first" if flip["first"] else f"{flip['fix']} at once"
+
+    if len(side) == 2:
+        return (f"{keep} while a fix that does not work costs between {cost(side['under'])} and {cost(side['over'])} on top: "
+                f"with less, {instead(side['under'])}; with more, {instead(side['over'])}.")
+    if "under" in side:
+        return f"{keep} while a fix that does not work costs over {cost(side['under'])} on top; with less, {instead(side['under'])}."
+    return f"{keep} while a fix that does not work costs under {cost(side['over'])} on top; with more, {instead(side['over'])}."
 
 
 def _wait_says(job, found):
@@ -775,6 +798,9 @@ def _leans(job, found):
         if ask["fixes"]:
             notes.append(dict(asks="What does a fix that does not work cost, on top, before it is put right?",
                               path=["diagnose", "if_it_fails"], now=ask["if_it_fails"]))
+            fixes = {fix["name"]: dict(takes=fix["takes"], works=dict(zip(states, fix["works"]))) for fix in ask["fixes"]}
+            notes.append(dict(asks=f"What does each fix take, and how often does it work when it is {_listed(states, 'or')}?",
+                              path=["diagnose", "fixes"], now=fixes))
     if job["counts"] is not None:
         notes.append(dict(asks="Were the people or cases counted like the ones the question is about?", path=["counts"], now=None))
     return notes
@@ -823,7 +849,7 @@ def _drawing(job):
 
 
 def _effect_evidence(job, got):
-    from .pyagrum_run import bounded, tipping
+    from ..pyagrum_run import bounded, tipping
 
     ask, found, margins = job["question"], got["found"], got.get("margins")
     d, i = ask["doing"], ask["instead"]
@@ -856,7 +882,7 @@ def _diagnose_evidence(job, got):
     grid = got.get("grid", [])
     room = _room(value, margins and margins.get("belief"), grid and [min(r[0] for r in grid), max(r[0] for r in grid)])
     details = dict(says=_diagnose_says(job, found), question="diagnose", belief=found["belief"], now=found["now"], first=found["first"],
-                   checks=found["checks"], margins=margins, room=room,
+                   checks=found["checks"], flips=found["flips"], margins=margins, room=room,
                    first_in_ranges=sorted({r[1] or "none" for r in grid}) if grid else None)
     shows = dict(kind="diagnose", drawing=_drawing(job), cause=ask["cause"], seen=ask["seen"], unit=ask["unit"], belief=found["belief"],
                  now=found["now"], first=found["first"], checks=found["checks"], pulls=got["pulls"])
