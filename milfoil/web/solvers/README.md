@@ -12,7 +12,8 @@ new or invent.**
 
 Whatever a form needs beyond its sentence, the solver has already returned in its evidence as `details.shows`: a JSON
 object of at most 256 KB. The server turns evidence with a larger one, or one that is not an object, into an error, and
-the page draws no form for it.
+the page draws no form for it. It is for the page alone: the agent never reads it. Where code ran beside the small
+model, it is what the code found, and `details.small` keeps the small model's numbers without a drawing of its own.
 
 ## What the module exports
 

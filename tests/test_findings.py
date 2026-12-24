@@ -51,6 +51,23 @@ class FindingsTests(unittest.TestCase):
             self.assertEqual(report["evidence"]["checks"], [witness])
             self.assertEqual(report["evidence"]["status_counts"], {"counterexample": 1})
 
+    def test_what_only_the_page_draws_never_reaches_the_agent(self):
+        drawn = dict(draws=[[i / 7, i % 5] for i in range(4000)])
+        claim = dict(id="answer", question="mathematical_possibility", statement="The tank holds a week of rain.",
+                     assumptions=["rain = 40 mm a day."], domain={"rain": ["30", "50"]})
+        check = dict(solver="pymc", claim_id="answer", kind="uncertainty", status="supported", limitations=[],
+                     details=dict(says="It holds in 9 of 10 cases.", average=0.9, shows=drawn))
+        response = dict(ok=True, result=dict(profiles={"mathematical_possibility": [dict(claim=claim, evidence=[check])]}))
+        seen, = self.read(response)["result"]["profiles"]["mathematical_possibility"]
+        self.assertEqual(seen["claim"], claim, "The claim was dropped to make room for the drawing")
+        self.assertEqual(seen["evidence"][0]["details"], dict(says="It holds in 9 of 10 cases.", average=0.9))
+        receipt = run_experiment(experiments()["Tank capacity"])
+        witness = receipt["result"]["evidence"]["profiles"]["mathematical_possibility"][0]["evidence"][0]
+        witness["details"]["shows"] = drawn
+        report = self.read(dict(ok=True, result=receipt))
+        kept, = (row for group in report["evidence"]["profiles"].values() for claim in group for row in claim["evidence"])
+        self.assertEqual(kept["details"], {key: value for key, value in witness["details"].items() if key != "shows"})
+
     def test_wide_sweep_and_failure_messages_are_bounded(self):
         receipt = run_experiment(experiments()["Resonance sweep"])
         data = self.read(dict(ok=True, result=receipt))
