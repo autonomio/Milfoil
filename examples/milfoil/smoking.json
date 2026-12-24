@@ -3,6 +3,7 @@
     {
       "id": "smoking-deaths",
       "statement": "At equal age, smokers in Whickham were more likely to die within 20 years.",
+      "question": "empirical_validity",
       "assumptions": ["Age drives both smoking and dying. Nothing else drives both.", "Counts from Appleton, French and Vanderpump, The American Statistician 1996."],
       "parameters": {
         "pyagrum": {

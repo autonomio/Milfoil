@@ -36,7 +36,7 @@ FORMAT = (
     'One object. For what one thing does to another, or what is most likely wrong: {"things":{...},"arrows":[...],'
     '"counts":[...] or "chances":[...] or both, and "effect":{...} or "diagnose":{...}}. For whether to act now or wait: '
     '{"wait":{...}} alone. things maps 2 to 12 names (letters, digits and underscores) to their 2 to 12 states in plain '
-    'words, as "age":["under 45","45 to 64","65 or more"]. Optional labels gives a thing the words a reader would use: a '
+    'words, as "age":["under 45","45 to 64","65 or more"]. Optional labels gives a thing, or a hidden cause, the words a reader would use: a '
     'noun, as "smokes":"smoking" or "died":"dying within 20 years", or for a check a whether-phrase, as "cable_slow":'
     '"whether the cable is slow too". arrows lists what can influence what, each as "age -> died", with no circle. Draw '
     'every arrow you believe in: a missing arrow says there is none. Optional hidden names a cause nobody measured and the '
@@ -572,6 +572,8 @@ def _points(share):
 
 def _num(value, unit=""):
     shown = f"{value:,.0f}" if abs(value) >= 100 else f"{value:,.3g}"
+    if shown == "1" and unit.endswith("s") and not unit.endswith("ss"):
+        unit = unit[:-1]  # 1 minute, 1 pound.
     return shown + (f" {unit}" if unit else "")
 
 

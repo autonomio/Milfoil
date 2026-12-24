@@ -54,7 +54,8 @@ export function pct(share) {
 
 export function num(value, unit) {
   const shown = Math.abs(value) >= 100 ? Math.round(value).toLocaleString("en-US") : String(Number(value.toPrecision(3)));
-  return unit ? shown + " " + unit : shown;
+  if (!unit) return shown;
+  return shown + " " + (shown === "1" && /[^s]s$/.test(unit) ? unit.slice(0, -1) : unit);  // 1 minute, 1 pound.
 }
 
 function points(gap) {
