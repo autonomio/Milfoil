@@ -1,0 +1,881 @@
+{
+ "inheritance": {
+  "field": "rules or law",
+  "question": "Who inherits from my aunt? She died without a will in England, leaving about £410,000, a husband she never divorced, a son, and two grandchildren from a daughter who died before her. An example, not advice.",
+  "binding": {
+   "facts": [
+    {
+     "text": "estate(410000).",
+     "source": "the question: about 410,000 pounds"
+    },
+    {
+     "text": "married(husband).",
+     "source": "the question: never divorced"
+    },
+    {
+     "text": "child(aunt,son). child(aunt,daughter).",
+     "source": "the question"
+    },
+    {
+     "text": "child(daughter,granddaughter). child(daughter,grandson).",
+     "source": "the question"
+    },
+    {
+     "text": "died_before(daughter).",
+     "source": "the question"
+    },
+    {
+     "text": "fixed_sum(322000).",
+     "source": "GOV.UK intestacy: statutory legacy for deaths from 26 July 2023"
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ court_separation }.",
+     "means": "a court made a judicial separation order"
+    },
+    {
+     "text": "{ husband_died_within_28_days }.",
+     "means": "the husband died within 28 days of her"
+    },
+    {
+     "text": "{ step(aunt,son) }.",
+     "means": "the son is her husband's son from before the marriage"
+    },
+    {
+     "text": "{ adopted(aunt,son) } :- step(aunt,son).",
+     "means": "she adopted him"
+    },
+    {
+     "text": "{ new_partner }.",
+     "means": "she lived with someone new when she died"
+    }
+   ],
+   "rules": [
+    {
+     "text": "spouse(H) :- married(H), not no_longer_counts(H).",
+     "means": "a husband she was married to inherits as her spouse",
+     "source": "Administration of Estates Act 1925 s.46"
+    },
+    {
+     "text": "no_longer_counts(H) :- married(H), court_separation.",
+     "means": "a judicial separation ends his share",
+     "source": "Matrimonial Causes Act 1973 s.18(2)"
+    },
+    {
+     "text": "no_longer_counts(H) :- married(H), husband_died_within_28_days.",
+     "means": "a spouse must outlive her by 28 days",
+     "source": "Administration of Estates Act 1925 s.46(2A)"
+    },
+    {
+     "text": "in_law(P,C) :- child(P,C), not step(P,C).",
+     "means": "children inherit, stepchildren do not",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "in_law(P,C) :- step(P,C), adopted(P,C).",
+     "means": "unless they were adopted",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "person(P) :- child(P,_).",
+     "means": "everyone named is a person",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "person(C) :- child(_,C).",
+     "means": "everyone named is a person",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "alive(P) :- person(P), not died_before(P).",
+     "means": "anyone not said to have died before her is alive",
+     "source": "the question"
+    },
+    {
+     "text": "line(P) :- alive(P).",
+     "means": "a living descendant takes a share",
+     "source": "Administration of Estates Act 1925 s.47"
+    },
+    {
+     "text": "line(P) :- died_before(P), in_law(P,C), line(C).",
+     "means": "a dead child's share goes down to their own children",
+     "source": "Administration of Estates Act 1925 s.47"
+    },
+    {
+     "text": "lines(P,N) :- person(P), N = #count { C : in_law(P,C), line(C) }, N > 0.",
+     "means": "the estate is split between the lines",
+     "source": "Administration of Estates Act 1925 s.47"
+    },
+    {
+     "text": "descendants :- lines(aunt,_).",
+     "means": "she left descendants",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "pot(spouse,E) :- estate(E), spouse(_), not descendants.",
+     "means": "with no descendants the spouse takes all",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "pot(spouse,E) :- estate(E), spouse(_), descendants, fixed_sum(F), E <= F.",
+     "means": "a small estate goes to the spouse",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "pot(spouse,F+(E-F)/2) :- estate(E), spouse(_), descendants, fixed_sum(F), E > F.",
+     "means": "the spouse takes the fixed sum and half the rest",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "pot(children,(E-F)/2) :- estate(E), spouse(_), descendants, fixed_sum(F), E > F.",
+     "means": "the children share the other half",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "pot(children,E) :- estate(E), descendants, not spouse(_).",
+     "means": "with no spouse the children take all",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "pot(other_relatives,E) :- estate(E), not descendants, not spouse(_).",
+     "means": "with neither, other relatives inherit",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "part(C,N) :- in_law(aunt,C), line(C), lines(aunt,N).",
+     "means": "each line of her children takes an equal part",
+     "source": "Administration of Estates Act 1925 s.47"
+    },
+    {
+     "text": "part(C,N*M) :- part(P,N), died_before(P), in_law(P,C), line(C), lines(P,M).",
+     "means": "a dead child's part is split again",
+     "source": "Administration of Estates Act 1925 s.47"
+    },
+    {
+     "text": "gets(H,E) :- spouse(H), pot(spouse,E).",
+     "means": "the spouse's share",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "gets(P,E/N) :- part(P,N), alive(P), pot(children,E).",
+     "means": "each living descendant's share",
+     "source": "GOV.UK intestacy"
+    },
+    {
+     "text": "gets(other_relatives,E) :- pot(other_relatives,E).",
+     "means": "what other relatives get",
+     "source": "GOV.UK intestacy"
+    }
+   ],
+   "ask": [
+    "gets/2"
+   ],
+   "words": {
+    "gets/2": "{0} gets £{1}",
+    "died_before/1": "the {0} died before her",
+    "step/2": "the {1} is her husband's child, not hers"
+   }
+  }
+ },
+ "house": {
+  "field": "relationships",
+  "question": "My brother wants to sell Mum's house and says he will go to court. I want to keep it and could offer to buy him out. My sister just wants peace. Where does this end?",
+  "binding": {
+   "facts": [
+    {
+     "text": "ending((0..1,0..1,0..1)).",
+     "source": "the three choices in turn: she backs him or not, I offer or not, he goes to court or not",
+     "fixed": true
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ would_rather_go_to_court }.",
+     "means": "my brother would rather go to court than be left with nothing",
+     "source": "what the brother said"
+    },
+    {
+     "text": "{ needs_her_support }.",
+     "means": "he would only go to court with our sister behind him"
+    },
+    {
+     "text": "{ i_would_rather_pay }.",
+     "means": "I would rather buy him out than stand in court"
+    },
+    {
+     "text": "{ she_feels_for_him }.",
+     "means": "our sister would rather back him than see him left with nothing"
+    }
+   ],
+   "rules": [
+    {
+     "text": "goes(B) :- B = 0..1, would_rather_go_to_court, not needs_her_support.",
+     "means": "he goes to court either way if he would rather and needs nobody",
+     "source": "what the brother said"
+    },
+    {
+     "text": "goes(1) :- would_rather_go_to_court, needs_her_support.",
+     "means": "he goes to court only with her behind him if he needs her",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(brother,(B,1,0),3) :- ending((B,1,0)).",
+     "means": "he likes being bought out best",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(brother,(B,1,1),2) :- ending((B,1,1)).",
+     "means": "next best for him is court after an offer",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(brother,(B,0,1),1) :- goes(B).",
+     "means": "without an offer he would rather go to court, when he means it",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(brother,(B,0,0),0) :- goes(B).",
+     "means": "and then nothing is worst for him",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(brother,(B,0,0),1) :- ending((B,0,0)), not goes(B).",
+     "means": "when he does not mean it, he would rather do nothing",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(brother,(B,0,1),0) :- ending((B,0,1)), not goes(B).",
+     "means": "than go to court",
+     "source": "what the brother said"
+    },
+    {
+     "text": "rank(me,(B,0,0),3) :- ending((B,0,0)).",
+     "means": "I like keeping the house without a fight best",
+     "source": "what I said"
+    },
+    {
+     "text": "rank(me,(B,1,1),0) :- ending((B,1,1)).",
+     "means": "paying and still going to court is worst for me",
+     "source": "what I said"
+    },
+    {
+     "text": "rank(me,(B,1,0),2) :- ending((B,1,0)), i_would_rather_pay.",
+     "means": "if I would rather pay, a buy-out comes next",
+     "source": "what I said"
+    },
+    {
+     "text": "rank(me,(B,0,1),1) :- ending((B,0,1)), i_would_rather_pay.",
+     "means": "and court after that",
+     "source": "what I said"
+    },
+    {
+     "text": "rank(me,(B,1,0),1) :- ending((B,1,0)), not i_would_rather_pay.",
+     "means": "otherwise a buy-out comes after court",
+     "source": "what I said"
+    },
+    {
+     "text": "rank(me,(B,0,1),2) :- ending((B,0,1)), not i_would_rather_pay.",
+     "means": "and court before it",
+     "source": "what I said"
+    },
+    {
+     "text": "rank(sister,(B,O,C),4*(1-C)+2*O+(1-B)) :- ending((B,O,C)), 1 { O == 1 ; not she_feels_for_him }.",
+     "means": "she wants no court above all, then an offer, then not to take sides",
+     "source": "what our sister said"
+    },
+    {
+     "text": "rank(sister,(B,0,C),4*(1-C)+B) :- ending((B,0,C)), she_feels_for_him.",
+     "means": "if she feels for him and no offer comes, she would rather have backed him",
+     "source": "what our sister said"
+    },
+    {
+     "text": "worse(P,X,Y) :- rank(P,X,R), rank(P,Y,S), R < S.",
+     "means": "one ending is worse for someone than another",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "he_ends(B,O,C) :- ending((B,O,C)), not worse(brother,(B,O,C),(B,O,1-C)).",
+     "means": "he moves last and picks what he likes better",
+     "source": "everybody looks ahead",
+     "fixed": true
+    },
+    {
+     "text": "i_end(B,O,C) :- he_ends(B,O,C), he_ends(B,1-O,D), not worse(me,(B,O,C),(B,1-O,D)).",
+     "means": "I choose knowing what he will do",
+     "source": "everybody looks ahead",
+     "fixed": true
+    },
+    {
+     "text": "it_ends(B,O,C) :- i_end(B,O,C), i_end(1-B,P,D), not worse(sister,(B,O,C),(1-B,P,D)).",
+     "means": "she chooses first, knowing what we both will do",
+     "source": "everybody looks ahead",
+     "fixed": true
+    },
+    {
+     "text": "ends_in(court) :- it_ends(_,_,1).",
+     "means": "it ends in court",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "ends_in(a_buy_out) :- it_ends(_,1,0).",
+     "means": "it ends in a buy-out",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "ends_in(nothing_changing) :- it_ends(_,0,0).",
+     "means": "nothing changes",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "sister_backs_him :- it_ends(1,_,_).",
+     "means": "our sister backs him",
+     "source": "definition",
+     "fixed": true
+    }
+   ],
+   "ask": [
+    "ends_in/1",
+    "sister_backs_him/0"
+   ],
+   "words": {
+    "ends_in/1": "it ends in {0}",
+    "sister_backs_him/0": "our sister backs him"
+   }
+  }
+ },
+ "cafe": {
+  "field": "money or business",
+  "question": "Six people, one week, two shifts a day. Why does my café's rota never work out, and what is the smallest thing to change?",
+  "binding": {
+   "facts": [
+    {
+     "text": "person(anna;ben;carla;dina;emil;farid).",
+     "source": "the café's staff",
+     "fixed": true
+    },
+    {
+     "text": "day(1..7).",
+     "means": "seven days, 6 is Saturday and 7 is Sunday",
+     "source": "the café's week",
+     "fixed": true
+    },
+    {
+     "text": "shift(morning;evening).",
+     "source": "the café's week",
+     "fixed": true
+    },
+    {
+     "text": "need(6,evening,3).",
+     "means": "Saturday evening needs three people",
+     "source": "the owner",
+     "fixed": true
+    },
+    {
+     "text": "trained(anna;ben;carla).",
+     "means": "Anna, Ben and Carla know the coffee machine",
+     "source": "the owner",
+     "fixed": true
+    }
+   ],
+   "unknowns": [],
+   "rules": [
+    {
+     "text": "need(D,S,2) :- day(D), shift(S), (D,S) != (6,evening).",
+     "means": "every other shift needs two people",
+     "source": "the owner",
+     "fixed": true
+    },
+    {
+     "text": "{ works(P,D,S) : person(P) } = N :- need(D,S,N).",
+     "means": "each shift gets exactly the people it needs",
+     "source": "the owner",
+     "fixed": true
+    },
+    {
+     "text": ":- need(D,S,_), not works(P,D,S) : trained(P).",
+     "means": "someone trained on the coffee machine in every shift",
+     "source": "the owner"
+    },
+    {
+     "text": ":- works(P,D,morning), works(P,D,evening).",
+     "means": "one shift a day",
+     "source": "the owner"
+    },
+    {
+     "text": ":- works(P,D,evening), works(P,D+1,morning).",
+     "means": "no morning after an evening",
+     "source": "the owner"
+    },
+    {
+     "text": ":- person(P), 6 { works(P,D,S) }.",
+     "means": "five shifts a week at most",
+     "source": "the contracts"
+    },
+    {
+     "text": ":- works(anna,7,_).",
+     "means": "Anna has Sundays off",
+     "source": "Anna"
+    },
+    {
+     "text": ":- works(ben,(6;7),_).",
+     "means": "Ben never works weekends",
+     "source": "Ben"
+    },
+    {
+     "text": ":- works(carla,_,evening).",
+     "means": "Carla never works evenings",
+     "source": "Carla"
+    },
+    {
+     "text": ":- works((dina;emil),1..5,morning).",
+     "means": "Dina and Emil have lectures on weekday mornings",
+     "source": "Dina and Emil"
+    },
+    {
+     "text": ":- works(farid,3,_).",
+     "means": "Farid is away on Wednesdays",
+     "source": "Farid"
+    }
+   ],
+   "ask": []
+  }
+ },
+ "returns": {
+  "field": "everyday life",
+  "question": "I bought a jacket 20 days ago and it came 10 days ago if it was posted. Can I take it back, and what do I get? UK law and the shop's policy. An example, not advice.",
+  "binding": {
+   "facts": [
+    {
+     "text": "days_since_purchase(20).",
+     "means": "bought 20 days ago",
+     "source": "the question"
+    },
+    {
+     "text": "days_since_delivery(10).",
+     "means": "delivered 10 days ago, if it came by post",
+     "source": "the question"
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ faulty }.",
+     "means": "the jacket is faulty"
+    },
+    {
+     "text": "{ bought_online }.",
+     "means": "it was bought online"
+    },
+    {
+     "text": "{ has_receipt }.",
+     "means": "there is a receipt"
+    },
+    {
+     "text": "{ worn }.",
+     "means": "it has been worn"
+    },
+    {
+     "text": "{ sale_item }.",
+     "means": "it was bought in a sale"
+    }
+   ],
+   "rules": [
+    {
+     "text": "gets(a_full_refund) :- faulty, days_since_purchase(D), D <= 30.",
+     "means": "faulty goods can be rejected for a full refund within 30 days",
+     "source": "Consumer Rights Act 2015 s.22"
+    },
+    {
+     "text": "gets(a_repair_or_replacement) :- faulty, days_since_purchase(D), D > 30.",
+     "means": "after 30 days the shop may repair or replace first",
+     "source": "Consumer Rights Act 2015 s.23"
+    },
+    {
+     "text": "gets(a_full_refund) :- bought_online, not faulty, days_since_delivery(D), D <= 14.",
+     "means": "an online order can be cancelled within 14 days of delivery",
+     "source": "Consumer Contracts Regulations 2013 reg. 29 to 34"
+    },
+    {
+     "text": "gets(a_full_refund) :- not faulty, not bought_online, has_receipt, not worn, not sale_item, days_since_purchase(D), D <= 28.",
+     "means": "the shop refunds unworn full-price items within 28 days with a receipt",
+     "source": "the shop's returns policy"
+    },
+    {
+     "text": "gets(an_exchange_or_credit_note) :- not faulty, not bought_online, has_receipt, not worn, sale_item, days_since_purchase(D), D <= 28.",
+     "means": "sale items are exchanged or credited, not refunded",
+     "source": "the shop's returns policy"
+    },
+    {
+     "text": "owed :- gets(X), X != nothing_by_right.",
+     "means": "something is owed",
+     "source": "definition",
+     "fixed": true
+    },
+    {
+     "text": "gets(nothing_by_right) :- not owed.",
+     "means": "otherwise nothing is owed, though a shop may still help",
+     "source": "Consumer Rights Act 2015: no right to return goods that are not faulty"
+    }
+   ],
+   "ask": [
+    "gets/1"
+   ],
+   "words": {
+    "gets/1": "you can get {0}"
+   }
+  }
+ },
+ "migraine": {
+  "field": "health, where the topic resists",
+  "question": "My headaches: about eight so far, each about six hours, one-sided and throbbing, and light hurts. Do they meet the criteria for migraine without aura? An example, not advice.",
+  "binding": {
+   "facts": [
+    {
+     "text": "attacks(8).",
+     "means": "about eight such headaches so far",
+     "source": "what she said"
+    },
+    {
+     "text": "lasts_hours(6).",
+     "means": "each lasts about six hours",
+     "source": "what she said"
+    },
+    {
+     "text": "feature(one_side;throbbing).",
+     "means": "the pain is on one side and throbbing",
+     "source": "what she said"
+    },
+    {
+     "text": "symptom(light_hurts).",
+     "means": "light hurts during an attack",
+     "source": "what she said"
+    },
+    {
+     "text": "pain_feature(one_side;throbbing;moderate_or_severe;worse_with_activity).",
+     "source": "ICHD-3 1.1 C",
+     "fixed": true
+    },
+    {
+     "text": "criterion(a;b;c;d;e).",
+     "source": "ICHD-3 1.1",
+     "fixed": true
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ symptom(feels_sick) }.",
+     "means": "she feels sick or vomits during an attack"
+    },
+    {
+     "text": "{ symptom(noise_hurts) }.",
+     "means": "noise bothers her during an attack"
+    },
+    {
+     "text": "{ better_explained }.",
+     "means": "another headache disorder accounts for it better",
+     "source": "ICHD-3 1.1 E, a doctor's judgment"
+    }
+   ],
+   "rules": [
+    {
+     "text": "met(a) :- attacks(N), N >= 5.",
+     "means": "at least five attacks",
+     "source": "ICHD-3 1.1 A"
+    },
+    {
+     "text": "met(b) :- lasts_hours(H), H >= 4, H <= 72.",
+     "means": "each lasting 4 to 72 hours",
+     "source": "ICHD-3 1.1 B"
+    },
+    {
+     "text": "met(c) :- #count { F : feature(F), pain_feature(F) } >= 2.",
+     "means": "at least two of one side, throbbing, moderate or severe, worse with activity",
+     "source": "ICHD-3 1.1 C"
+    },
+    {
+     "text": "met(d) :- symptom(feels_sick).",
+     "means": "nausea or vomiting",
+     "source": "ICHD-3 1.1 D1"
+    },
+    {
+     "text": "met(d) :- symptom(light_hurts), symptom(noise_hurts).",
+     "means": "or both light and noise hurt",
+     "source": "ICHD-3 1.1 D2"
+    },
+    {
+     "text": "met(e) :- not better_explained.",
+     "means": "not better accounted for by another diagnosis",
+     "source": "ICHD-3 1.1 E"
+    },
+    {
+     "text": "migraine :- met(a), met(b), met(c), met(d), met(e).",
+     "means": "all five together",
+     "source": "ICHD-3 1.1"
+    },
+    {
+     "text": "missing(C) :- criterion(C), not met(C).",
+     "means": "a criterion not met",
+     "source": "definition",
+     "fixed": true
+    }
+   ],
+   "ask": [
+    "migraine/0",
+    "missing/1"
+   ],
+   "words": {
+    "migraine/0": "the criteria for migraine without aura are met",
+    "missing/1": "criterion {0} is not met"
+   },
+   "claim": "migraine"
+  }
+ },
+ "blood": {
+  "field": "engineering or science",
+  "question": "I am group A and my partner is group B. Which blood groups could our child have?",
+  "binding": {
+   "facts": [
+    {
+     "text": "parent(mother;father).",
+     "source": "the question",
+     "fixed": true
+    },
+    {
+     "text": "carries(mother,a).",
+     "means": "the mother is group A",
+     "source": "her blood test"
+    },
+    {
+     "text": "carries(father,b).",
+     "means": "the father is group B",
+     "source": "his blood test"
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ carries(mother,o) }.",
+     "means": "the mother also carries the O gene"
+    },
+    {
+     "text": "{ carries(father,o) }.",
+     "means": "the father also carries the O gene"
+    }
+   ],
+   "rules": [
+    {
+     "text": "1 { from(P,G) : carries(P,G) } 1 :- parent(P).",
+     "means": "a child gets one of each parent's two genes",
+     "source": "Mendel's law of segregation"
+    },
+    {
+     "text": "child_group(\"AB\") :- from(_,a), from(_,b).",
+     "means": "A and B together give AB",
+     "source": "ABO genetics: A and B are codominant"
+    },
+    {
+     "text": "child_group(\"A\") :- from(_,a), not from(_,b).",
+     "means": "A with O gives A",
+     "source": "ABO genetics: O is recessive"
+    },
+    {
+     "text": "child_group(\"B\") :- from(_,b), not from(_,a).",
+     "means": "B with O gives B",
+     "source": "ABO genetics: O is recessive"
+    },
+    {
+     "text": "child_group(\"O\") :- not from(_,a), not from(_,b).",
+     "means": "two O genes give O",
+     "source": "ABO genetics: O is recessive"
+    }
+   ],
+   "ask": [
+    "child_group/1"
+   ],
+   "words": {
+    "child_group/1": "the child is group {0}"
+   }
+  }
+ },
+ "wedding": {
+  "field": "taste or culture, where the topic resists",
+  "question": "Can I wear my cream dress to my friend's wedding?",
+  "binding": {
+   "facts": [
+    {
+     "text": "wearing(cream).",
+     "means": "I would wear my cream dress",
+     "source": "the question"
+    },
+    {
+     "text": "near_white(white;ivory;cream;champagne).",
+     "means": "white, ivory, cream and champagne all read as white",
+     "source": "usual"
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ dress_code_white }.",
+     "means": "the couple asked guests to wear white"
+    },
+    {
+     "text": "{ bride_not_in_white }.",
+     "means": "the bride is not wearing white"
+    },
+    {
+     "text": "{ hindu_wedding }.",
+     "means": "it is a Hindu wedding"
+    },
+    {
+     "text": "{ chinese_wedding }.",
+     "means": "it is a traditional Chinese wedding"
+    }
+   ],
+   "rules": [
+    {
+     "text": "bride_in_white :- not bride_not_in_white.",
+     "means": "brides usually wear white",
+     "source": "usual"
+    },
+    {
+     "text": "reason(upstaging_the_bride) :- wearing(C), near_white(C), bride_in_white, not dress_code_white.",
+     "means": "a guest in white seems to compete with a bride in white",
+     "source": "usual, Western wedding etiquette"
+    },
+    {
+     "text": "reason(a_mourning_colour) :- wearing(C), near_white(C), hindu_wedding, not dress_code_white.",
+     "means": "white is worn for mourning",
+     "source": "usual, Hindu tradition"
+    },
+    {
+     "text": "reason(a_mourning_colour) :- wearing(C), near_white(C), chinese_wedding, not dress_code_white.",
+     "means": "white is a funeral colour",
+     "source": "usual, Chinese tradition"
+    },
+    {
+     "text": "avoid :- reason(_).",
+     "means": "then you had better wear something else",
+     "source": "usual"
+    },
+    {
+     "text": ":- hindu_wedding, chinese_wedding.",
+     "means": "a wedding is not both a Hindu and a traditional Chinese one",
+     "source": "usual"
+    }
+   ],
+   "ask": [
+    "avoid/0",
+    "reason/1"
+   ],
+   "words": {
+    "avoid/0": "you had better wear something else",
+    "reason/1": "it could read as {0}",
+    "wearing/1": "I wear {0}"
+   }
+  }
+ },
+ "castle": {
+  "field": "of my choice: games",
+  "question": "My king is on e1 and my rooks on a1 and h1. My e-pawn has moved, and his bishop on c4 covers f1. Can I castle, and which way?",
+  "binding": {
+   "facts": [
+    {
+     "text": "side(kingside;queenside).",
+     "source": "the rules of chess",
+     "fixed": true
+    },
+    {
+     "text": "rook_for(kingside,h1). rook_for(queenside,a1).",
+     "source": "the starting position",
+     "fixed": true
+    },
+    {
+     "text": "between(kingside,(f1;g1)). between(queenside,(b1;c1;d1)).",
+     "means": "the squares between king and rook",
+     "source": "the board",
+     "fixed": true
+    },
+    {
+     "text": "crosses(kingside,(f1;g1)). crosses(queenside,(d1;c1)).",
+     "means": "the squares the king crosses or lands on",
+     "source": "FIDE Laws of Chess 3.8.2",
+     "fixed": true
+    },
+    {
+     "text": "king_on(e1).",
+     "source": "the position"
+    },
+    {
+     "text": "occupied(f2;g2;h2).",
+     "means": "my pawns on f2, g2 and h2 are still at home",
+     "source": "the position"
+    },
+    {
+     "text": "attacked(f1).",
+     "means": "his bishop on c4 attacks f1, now my e-pawn has moved",
+     "source": "the position"
+    }
+   ],
+   "unknowns": [
+    {
+     "text": "{ king_moved }.",
+     "means": "my king has moved earlier in the game"
+    },
+    {
+     "text": "{ moved(h1) }.",
+     "means": "the rook on h1 has moved earlier"
+    },
+    {
+     "text": "{ moved(a1) }.",
+     "means": "the rook on a1 has moved earlier"
+    }
+   ],
+   "rules": [
+    {
+     "text": "lost(S) :- side(S), king_moved.",
+     "means": "the right to castle is lost once the king has moved",
+     "source": "FIDE Laws of Chess 3.8.2.1"
+    },
+    {
+     "text": "lost(S) :- rook_for(S,R), moved(R).",
+     "means": "or once that rook has moved",
+     "source": "FIDE Laws of Chess 3.8.2.1"
+    },
+    {
+     "text": "prevented(S) :- between(S,Q), occupied(Q).",
+     "means": "a piece stands between king and rook",
+     "source": "FIDE Laws of Chess 3.8.2.2"
+    },
+    {
+     "text": "prevented(S) :- side(S), king_on(K), attacked(K).",
+     "means": "the king is in check",
+     "source": "FIDE Laws of Chess 3.8.2.2"
+    },
+    {
+     "text": "prevented(S) :- crosses(S,Q), attacked(Q).",
+     "means": "the king would cross or land on an attacked square",
+     "source": "FIDE Laws of Chess 3.8.2.2"
+    },
+    {
+     "text": "can_castle(S) :- side(S), not lost(S), not prevented(S).",
+     "means": "castling is allowed unless its right is lost or it is prevented now",
+     "source": "FIDE Laws of Chess 3.8.2"
+    }
+   ],
+   "ask": [
+    "can_castle/1"
+   ],
+   "words": {
+    "can_castle/1": "you can castle {0}",
+    "occupied/1": "a piece stands on {0}",
+    "attacked/1": "an enemy piece attacks {0}"
+   }
+  }
+ }
+}

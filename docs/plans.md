@@ -119,6 +119,37 @@ Milfoil checks every word of the code against a short list before it runs. Impor
 
 Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way.
 
+## Ask what follows from rules
+
+`clingo` says what follows from rules in every case that is still possible, and which unknown fact turns the answer over. Write the facts, the rules and their exceptions in clingo's own language, each with its source. Declare every fact nobody has stated that could matter as an unknown. Milfoil works out every combination of the unknowns in advance, up to 10 unknowns and so 1,024 combinations. Where no case fits, it names the fewest rules or facts to give up.
+
+```json
+{
+  "facts": [{"text": "bird(tweety;pingu).", "source": "the question"}, {"text": "penguin(pingu).", "source": "the question"}],
+  "unknowns": [{"text": "{ injured(tweety) }.", "means": "Tweety is injured"}],
+  "rules": [{"text": "flies(X) :- bird(X), not penguin(X), not injured(X).", "means": "birds fly unless they are penguins or injured", "source": "usual"}],
+  "ask": ["flies/1"],
+  "words": {"flies/1": "{0} flies"}
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `facts` | Up to 80 entries of atoms someone stated as so, each with its `source`. Add `"fixed": true` to one nobody could change, so it is never offered to give up. |
+| `unknowns` | Up to 10 choices of one atom without variables each, such as `{ court_separation }.`, with a condition after `:-` if it can only be so sometimes. `means` reads after "whether". Add `"usual": true` to one that is usually so. No fact or rule may make an unknown true. |
+| `rules` | 1 to 80 rules, each with `means` and `source`. An exception is a `not` in the rule it overrides. A rule without a head forbids something. |
+| `ask` | The predicates that answer the question, as `name/arity`, or `[]` to ask only whether the rules can all hold. |
+| `words` | Optional. Plain words for a predicate, with `{0}` and `{1}` for its arguments. |
+| `claim` | Optional. One atom the person expects to follow. The status is `supported` only if it follows in every case, and otherwise `counterexample` with the nearest case where it does not. |
+
+Without a claim the status is `supported`, or `counterexample` if no case fits the rules. A limit reached makes it `inconclusive`. Read the finding in `details.says`. `details.follows` holds what follows in every case and in some, `details.hinge` the unknowns that turn the answer over, and `details.either_way` the answer with and without each.
+
+Anything neither stated nor declared counts as not so. That is the main risk, so `details.silent` names each such fact a rule read, and whether it would change the answer. State it as a fact or declare it, and run again. Numbers are whole and stay below 100,000,000. A rule whose arithmetic could pass 2,147,483,647 is refused, because clingo's numbers wrap round without a word. Write money in whole units and name the unit in the words. A count of cases is never a chance.
+
+clingo's own parser reads the rules in a process of its own that can open no file, and nothing is grounded until every statement has passed. `#include`, `#script`, `@` functions, `#show`, `#const`, `#external`, `#program`, `#minimize`, `#heuristic`, `#project`, `#edge`, theory atoms and names that start with `_` are refused. Limits count 200,000 ground statements and 400,000 conflicts, so a repeat gives the same answer. Past 1 GB of memory or 120 seconds of computing the process is stopped, and the check returns an error instead of a partial answer. Only a local desk and the command line run it.
+
+On the desk, a small square for each combination sits under the count of cases in clingo's sentence, and its [living form](../milfoil/web/solvers/README.md) gives each unknown a switch. The page looks up each combination's answer in `details.shows` and never works one out. A pull of the claim's thread names unknowns by their atoms, each `true` or `false`, or a fact nobody stated as `true`. For a world that was never worked out, the form says so and shows no other answer.
+
 ## Choose a backend
 
 | Name | What it checks | Binding or example |
@@ -132,6 +163,7 @@ Only a local desk and the command line take code. They need macOS or Linux for i
 | `calculix` | Simulation readouts and mesh convergence | [Pressure](../examples/calculix/pressure.json). Supply a model, protocol and at least two meshes using trusted decks or deck files. |
 | `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
+| `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
 
 For rational inputs use JSON integers or exact strings such as `"0.1"` and `"1/3"`. For a point use equal endpoints. Reusing the same variable in an interval expression can widen an enclosure. An enclosure that extends past the target needs a verified witness before it can disprove the claim.
 
