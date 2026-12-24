@@ -714,14 +714,15 @@ function verdict(check) {
     (check.counterexample?.value!=null?" gives "+check.counterexample.value:"")+".";
 }
 const claimed=({result})=>Object.values(result?.result?.evidence?.profiles || result?.profiles || {}).flat();
-// Solvers that read one small model share a claim. Say once what they were asked, with the formula,
-// results and ranges it rests on, then what each one found.
+// A claim whose solvers each say what they found. Say once what they were asked, with what it rests on and its ranges,
+// if it has any, then what each one found. A claim with neither leaves its second line empty.
 function told({claim,evidence}) {
   if (!evidence.some(check=>check.details?.says)) return null;
   const {statement,assumptions,domain,units}=claim;
   const spans=Object.entries(domain).map(([key,{low,high,choice}])=>key.replaceAll("_"," ")+" "+number(low)+
     (high>low?" to "+number(high):"")+(units[key]?" "+units[key]:"")+(choice?" (a choice)":""));
-  return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),"Ranges: "+spans.join(", ")+"."].join(" "),
+  return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),
+    ...(spans.length?["Ranges: "+spans.join(", ")+"."]:[])].join(" "),
     ...evidence.map(verdict)];
 }
 // The same lines, each beside the code that a solver ran for it, if an agent wrote any, and the check a line says.
@@ -858,6 +859,7 @@ function evidence(parent, turn, index) {
       const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence};
       const lines=shared||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
       lines.forEach((line,i)=>{
+        if (!line) return;
         const sentence=add(row,"p","",line);
         if (i>=first) forms.attach(sentence,claim.evidence[i-first],context);
       });

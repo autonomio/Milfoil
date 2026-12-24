@@ -329,6 +329,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       for (const lines of parts.solvers) {
         const item=add(list,"li");
         for (const {line,code,check,context} of lines) {
+          if (!line) continue;
           const sentence=add(item,"p","",line);
           // A solver with a living form draws it beside its own sentence.
           if (check) parts.forms?.attach(sentence,check,context);

@@ -12,9 +12,12 @@
 //   glyph(sentence, check)       A drawing about ten pixels high, under the number in the sentence that came from the solver.
 //                                The words of the sentence stay as they are.
 //   show(place, check, context)  The living form, drawn into place, an element right after the sentence. It may return
-//                                {move(), pull(state)}: the one move it makes by itself when its sentence is read, and
-//                                its answer to a pull of the shared thread.
+//                                {move(), pull(world)}: the one move it makes by itself when its sentence is read, and
+//                                its answer when the reader pulls its claim's thread to another possible world.
 // check is the solver's evidence. context is {claim, checks}: the claim it answered and every check on that claim.
+// world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
+// quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
+// from details.shows alone, and says so where it has nothing for that world. Its own controls stay inside it.
 
 export const SHOWS=256*1024;
 
@@ -77,7 +80,7 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
         place.remove();
         return null;
       }
-      shown.add({sentence,place,made,born:Date.now()});
+      shown.add({sentence,place,made,born:Date.now(),claim:context.claim?.id});
       if (typeof made.move==="function" && watch) {
         moves.set(sentence,()=>made.move());
         watch.observe(sentence);
@@ -85,12 +88,12 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
       return made;
     });
   }
-  // Pass a pull of the shared thread to every form still on the page.
-  function pull(state) {
+  // Pass a pull of one claim's thread to every form still on the page for that claim.
+  function pull(claim, world) {
     forget(true);
-    for (const {made} of shown) {
-      if (typeof made.pull!=="function") continue;
-      try { made.pull(state); } catch { /* One form failing leaves the others to answer. */ }
+    for (const {made,claim:own} of shown) {
+      if (own!==claim || typeof made.pull!=="function") continue;
+      try { made.pull(world ?? null); } catch { /* One form failing leaves the others to answer. */ }
     }
   }
   return {attach, pull, has};

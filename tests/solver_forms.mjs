@@ -66,16 +66,20 @@ expect(form.seen.shows.length === 1 && form.seen.shows[0].place === place && for
 expect(place.querySelectorAll("li").length === 3, "the form drew what the solver returned");
 expect(document.head.children.filter(link => link.href === "/solvers/sympy.css").length === 1, "the form's style is not linked once");
 
-// It moves once, when its sentence is read, and answers every pull while it is on the page.
+// It moves once, when its sentence is read, and answers every pull of its claim's thread while it is on the page.
 expect(form.seen.moves === 0, "the form moved before its sentence was read");
 for (const watcher of watchers) watcher.read(sentence);
 for (const watcher of watchers) watcher.read(sentence);
 expect(form.seen.moves === 1, "the form did not move exactly once when its sentence was read");
-forms.pull({wait: 2.5});
+forms.pull("answer", {wait: 2.5});
 expect(form.seen.pulls.length === 1 && form.seen.pulls[0].wait === 2.5, "a pull did not reach the form");
+forms.pull("another", {wait: 9});
+expect(form.seen.pulls.length === 1, "a pull of another claim's thread reached the form");
+forms.pull("answer", undefined);
+expect(form.seen.pulls.length === 2 && form.seen.pulls[1] === null, "going back does not reach the form as null");
 first.connected = false;
-forms.pull({wait: 3});
-expect(form.seen.pulls.length === 1, "a form no longer on the page was pulled");
+forms.pull("answer", {wait: 3});
+expect(form.seen.pulls.length === 2, "a form no longer on the page was pulled");
 expect(typeof made?.pull === "function", "attach does not give back what the form returned");
 
 // The same solver again loads nothing new.
@@ -127,14 +131,14 @@ now = 1500;
 const steady = page();
 await counting.attach(add(steady, "p", "", "SymPy · Steady."), check, context);
 early.connected = true;
-counting.pull({});
+counting.pull("answer", {});
 expect(pulled.length === 2, "a form not placed yet was let go of");
 early.connected = false;
 now = 3000;
 await counting.attach(add(steady, "p", "", "SymPy · Later."), check, context);
 early.connected = true;
 pulled.length = 0;
-counting.pull({});
+counting.pull("answer", {});
 expect(pulled.length === 2 && !pulled.includes(early.children[1]), "a form that left the page was kept");
 Date.now = realNow;
 

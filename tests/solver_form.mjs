@@ -18,5 +18,5 @@ export function show(place, check, context) {
     runs.append(item);
   }
   place.append(runs);
-  return {move() { seen.moves += 1; }, pull(state) { seen.pulls.push(state); }};
+  return {move() { seen.moves += 1; }, pull(world) { seen.pulls.push(world); }};
 }
