@@ -251,9 +251,12 @@ class WhereItRunsTests(unittest.TestCase):
         response = agent.run(request(POND, **POND_CODE))
         self.assertEqual((response["ok"], response["error"]), (False, "invalid_request"))
         self.assertIn("only on a local desk or the command line", response["message"])
-        # Off here, a solver that runs only on this computer is left out as well, like the code beside the model.
+        # Off here, a solver that runs only on this computer is left out as well, like the code beside the model. A card's
+        # own guide still comes wherever its solver runs, but not when and how to write code beside the model.
         anywhere = {name: says for name, says in SOLVER_GUIDE.items() if solving.CARDS[name].hosted}
-        self.assertEqual((solver_guide(), list(solver_bindings(["simpy", "pymc"]))), (anywhere, ["model"]))
+        guides = {name: solving.CARDS[name].guide for name in ("simpy", "pymc") if solving.CARDS[name].guide}
+        bindings = solver_bindings(["simpy", "pymc"])
+        self.assertEqual((solver_guide(), list(bindings), bindings.get("guides", {})), (anywhere, ["model"] + ["guides"] * bool(guides), guides))
         with patch.object(solving, "main", lambda argv: solving.FULLER):
             self.assertEqual(sorted(main([])), ["pymc", "simpy"] if os.name == "posix" else [])
         self.assertEqual(solving.FULLER, ())  # On only while a command runs.
