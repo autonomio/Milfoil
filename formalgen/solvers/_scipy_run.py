@@ -477,10 +477,13 @@ def work(job):
     mine = code.run(anyway, guess)
     feasible = not result[1]
     # How forgiving: where each choice may go, the others at the best plan, and the claim still holds if things go as expected.
-    forgiving = {}
+    forgiving, why = {}, {}
     for name in search.order:
         row = [(value, {"worst": (code.run(plan | {name: value}, guess), {})}) for value in search.settings(name)]
-        forgiving[name] = search.stretches(name, row, plan) if name not in search.numeric else _forgiving(search, name, row, plan, guess)
+        if name in search.numeric:
+            forgiving[name], why[name] = _forgiving(search, name, row, plan, guess)
+        else:
+            forgiving[name] = search.stretches(name, row, plan)
     # What each need costs: the best plan without it.
     needs = []
     for place, text in enumerate(job["needs"]):
@@ -544,6 +547,13 @@ def work(job):
         meets[name] = [search.meets(found["worst"][0]) for _, found in row]
         where[name] = [found["worst"][1] for _, found in row]
         holds[name] = search.stretches(name, row, plan)
+    # The plan they would follow anyway, held the same way across each unknown, where it is not the best plan.
+    anyway_reach, anyway_meets = {}, {}
+    if any(anyway[name] != plan[name] for name in search.order):
+        for name in code.names:
+            row = [(value, search.held(name, value, anyway)) for value in search.settings(name)]
+            anyway_reach[name] = [[value, *_said(found["best"][0]), *_said(found["worst"][0])] for value, found in row]
+            anyway_meets[name] = [search.meets(found["worst"][0]) for _, found in row]
     overall = search.extremes(plan, {})
     theirs = search.extremes(anyway, {})
     # The plan they would follow anyway, at the small model's own draws, for the common check.
@@ -552,7 +562,8 @@ def work(job):
                for i in range(len(next(iter(draws.values()), [])))] if draws else [mine[0]]
     return dict(
         plan=[plan[name] for name in search.order], value=_said(result), how=how, anyway=_said(mine),
-        forgiving=forgiving, needs=needs, edges=edges, flips=flips, reach=reach, holds=holds, where=where,
+        forgiving=forgiving, why=why, needs=needs, edges=edges, flips=flips, reach=reach, holds=holds, where=where,
+        anyway_reach=anyway_reach, anyway_meets=anyway_meets,
         worst=dict(plan=[*_said(overall["worst"][0]), overall["worst"][1]], anyway=[*_said(theirs["worst"][0]), theirs["worst"][1]]),
         best=dict(plan=[*_said(overall["best"][0]), overall["best"][1]], anyway=[*_said(theirs["best"][0]), theirs["best"][1]]),
         meets=dict(plan=search.meets(overall["worst"][0]), anyway=search.meets(theirs["worst"][0]),
@@ -567,9 +578,11 @@ def _turned(search, one, other):
 
 
 def _forgiving(search, name, row, plan, guess):
-    """Where one numeric choice may go, the others at the best plan, and the claim still holds if things go as expected."""
+    """Where one numeric choice may go, the others at the best plan, and the claim still holds if things go as expected. With
+    each edge inside the range, the needs it breaks just past it."""
     code, whole = search.code, search.decide[name].get("whole")
     meets = [search.meets(found["worst"][0]) for _, found in row]
+    why = []
 
     def ok(value):
         return search.meets(code.run(plan | {name: int(value) if whole else float(value)}, guess))
@@ -580,6 +593,7 @@ def _forgiving(search, name, row, plan, guess):
             if middle in (inside, outside):
                 break
             inside, outside = (middle, outside) if ok(middle) else (inside, middle)
+        why.append([inside, sorted(code.run(plan | {name: int(outside) if whole else float(outside)}, guess)[1])])
         return inside
 
     found, start = [], None
@@ -590,4 +604,4 @@ def _forgiving(search, name, row, plan, guess):
             found.append([row[start][0] if start == 0 else edge(row[start][0], row[start - 1][0]),
                           row[i - 1][0] if i == len(row) else edge(row[i - 1][0], row[i][0])])
             start = None
-    return found
+    return found, why

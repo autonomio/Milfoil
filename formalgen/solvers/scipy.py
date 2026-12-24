@@ -507,6 +507,11 @@ def _read(model, m, job, got):
         says.append(f"If things go as you expect, the best plan{searched} is {_plan_said(job, best)}, for {subject} {m.reading(value)}, "
                     f"against {m.reading(mine) if mine is not None else 'no number'} for what you would do anyway, {_plan_said(job, anyway)}"
                     f"{', which breaks ' + _and(needs[i] for i in mine_broken) if mine_broken else ''}.")
+        if mine is not None and not mine_broken and abs(value - mine) <= 1e-9 * (1 + abs(value)):
+            ours, theirs = got["worst"]["plan"][0], got["worst"]["anyway"][0]
+            if ours is not None and theirs is not None and abs(ours - theirs) > 1e-9 * (1 + abs(value)):
+                says.append(f"The two tie if things go as you expect; the best plan does better at the worst a search found, "
+                            f"{m.reading(ours)} against {m.reading(theirs)}.")
     if not broken and not got["meets"]["expected"]:
         says.append(f"No plan reaches {claim}, even then.")
     elif not broken:
@@ -539,16 +544,21 @@ def _read(model, m, job, got):
     if results.size:
         compared, _ = _allowed(m, results, _chance(m, results))
         low, high = compared["allowed"]
-        says.append(f"The formula alone gives {between(low, high, 'to') if low < high else show(low)}{m.suffix}.")
+        alone = f"{between(low, high, 'to')}{m.suffix} in 95 of 100 draws" if low < high else f"{show(low)}{m.suffix}"
+        typical = f"{show(compared['typical'], 3)}{m.suffix}"
         if compared["outside"]:
-            says.append("The two disagree, so this counts as undecided.")
+            says.append(f"For what you would do anyway, the formula alone gives {alone}, but the code's typical result is {typical}. "
+                        "The two disagree, so this counts as undecided: find out whether the formula or the code is wrong.")
             status = "inconclusive"
+        else:
+            says.append(f"For what you would do anyway, the formula alone gives {alone}, and the code's typical result, {typical}, lies inside it.")
     shows = dict(
         result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
         decide={name: dict(row, best=best[i], anyway=anyway[i]) for i, (name, row) in enumerate(job["decide"].items())},
         quantities={name: dict(low=low, high=high, best=guess, unit=job["units"][name]) for name, (low, high, guess) in job["unknown"].items()},
         plan=dict(best=best, anyway=anyway, value=value, mine=mine, how=got["how"], broken=broken, edges=got["edges"]),
         reach=got["reach"], holds=got["holds"], where=got["where"], forgiving=got["forgiving"], flips=got["flips"],
+        anyway_reach=got["anyway_reach"], anyway_meets=got["anyway_meets"],
         needs=[dict(text=text, gap=found["gap"], cost=found["cost"]) for text, found in zip(needs, got["needs"])],
         worst=got["worst"], best=got["best"], room=got["room"], meets=got["meets_rows"], token=m.reading(value),
         order=[*order, *job["unknown"]])
@@ -565,35 +575,39 @@ def _forgiven(job, got, best, claim):
         if "options" in row:
             others = [option for option in stretches if option != best[i]]
             if len(stretches) < len(row["options"]):
-                narrow.append((len(stretches) / len(row["options"]), sentence(f"{_and(f'{label(name)} {option}' for option in others)} would also give {claim}")
-                               if others else f"Only {label(name)} {best[i]} gives {claim}"))
+                narrow.append((len(stretches) / len(row["options"]), f"{_and(f'{label(name)} {option}' for option in others)} would also give {claim}"
+                               if others else f"only {label(name)} {best[i]} gives {claim}"))
             continue
         for low, high in stretches:
             if low <= best[i] <= high and high - low < row["high"] - row["low"]:
                 shown = [_choice(job, name, end).split(" ", len(label(name).split()))[-1] for end in (low, high)]
-                narrow.append(((high - low) / (row["high"] - row["low"]), f"{sentence(label(name))} can go anywhere from {shown[0]} to {shown[1]} "
-                               f"and still give {claim}"))
+                past = [(shown[1] if end == high else shown[0], broken) for end, broken in got["why"].get(name, []) if broken and end in (low, high)]
+                reason = f"; past {past[0][0]} it breaks {_and(job['needs'][k] for k in past[0][1])}" if past else ""
+                narrow.append(((high - low) / (row["high"] - row["low"]), f"{label(name)} can go anywhere from {shown[0]} to {shown[1]} "
+                               f"and still give {claim}{reason}"))
     if not narrow:
         return f"Any plan in your ranges gives {claim} if things go as you expect."
-    return f"{min(narrow)[1]}, if things go as you expect{' and the rest stays as in the best plan' if len(job['decide']) > 1 else ''}."
+    return f"If things go as you expect{' and the rest stays as in the best plan' if len(job['decide']) > 1 else ''}, {min(narrow)[1]}."
 
 
 def _worst_said(m, job, got, same, claim):
     """The worst a search of the unknowns found, for the best plan and for what they would do anyway."""
-    def one(key):
+    def one(key, whose, first):
         value, breaks, at = got["worst"][key]
         top = got["best"][key][0]
         where = _and(_unknown(job, name, number) for name, number in at.items())
+        held = f", so even then it is {claim}" if got["meets"][key] else ""
         if value is not None and top is not None and abs(top - value) <= 1e-9 * (1 + abs(value)) and not breaks:
-            return f"a search of your ranges found nothing that moves {m.reading(value)}", value
-        return (f"the worst a search of your ranges found is {m.reading(value) if value is not None else 'no number'}"
-                f"{', with ' + where if where else ''}{', where it breaks ' + _and(job['needs'][i] for i in breaks) if breaks else ''}"), value
-    plan, anyway = one("plan"), one("anyway")
-    held = {key: got["meets"][key] for key in ("plan", "anyway")}
+            return (f"A search of your ranges found nothing that moves {whose}{m.reading(value)}{held}." if first else
+                    f"Nothing it found moves {whose}{m.reading(value)}{held}.")
+        said = m.reading(value) if value is not None else "no number"
+        lead = (f"The worst a search of your ranges found{' for ' + whose.rstrip(', ') if whose else ''} is {said}" if first else
+                f"For {whose.rstrip(', ')}, the worst it found is {said}")
+        return (f"{lead}{', with ' + where if where else ''}{', where it breaks ' + _and(job['needs'][i] for i in breaks) if breaks else ''}"
+                f"{held}.")
     if same:
-        return f"{sentence(plan[0])}{', so even then it is ' + claim if held['plan'] else ''}."
-    return (f"For the best plan {plan[0]}{', so even then it is ' + claim if held['plan'] else ''}; "
-            f"for what you would do anyway {anyway[0]}{', so even then it is ' + claim if held['anyway'] else ''}.")
+        return one("plan", "", True)
+    return f"{one('plan', 'the best plan, ', True)} {one('anyway', 'what you would do anyway, ', False)}"
 
 
 CARD = Card(
