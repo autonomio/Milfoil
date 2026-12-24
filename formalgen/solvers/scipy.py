@@ -336,7 +336,7 @@ FORMAT = (
     '{"code":"...","decide":{...},"quantities":{...}}. code defines one function, the plan. Its arguments are what the person '
     'can really change, and it returns the result of the model for that plan, the number the claim is about. The claim says which '
     'way is better: at least or above wants more, at most or below wants less. Inside the plan, need(...) says what binds them, as '
-    'need(hours <= 40) or need(flour_used <= flour_kg, "the flour in the cupboard"). The last line calls the plan with what they '
+    'need(hours <= 40) or need(flour_used <= flour_kg, "the flour in the cupboard"): its words name the limit itself, to follow "breaks" or "keeps". The last line calls the plan with what they '
     'would do anyway, as profit = plan(loaves=40, stall="market"). decide gives each argument its range, as '
     '{"loaves":{"low":0,"high":120,"whole":true,"unit":"loaves"}}, or its options, as {"stall":{"options":["market","street"]}}. '
     'The quantities of the model are ready by name, and they are the unknowns: SciPy searches their ranges for the best and the '
