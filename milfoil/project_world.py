@@ -52,6 +52,7 @@ class ProjectWorld:
             # A withdrawn claim leaves the thread that found it too, unless another claim keeps its calculation.
             lost = self._receipts(gone.values()) - self._receipts(self.claims.values())
             self.withdrawn = gone.keys() | {record_ids(dict(receipt_id=key))[0] for key in lost}
+            self.cards = {key: {k: claim[k] for k in CARD} for key, claim in self.claims.items()}
             self.questions = [q["question"] for q in state["questions"] if q["state"] == "open"]
             # An export can hold part of the project. Say so, or silence reads as absence.
             self.unexported = state.get("coverage", {}).get("omitted_record_counts", {}).get("claims", 0)
@@ -76,15 +77,30 @@ class ProjectWorld:
     def _receipts(self, claims):
         return {source["locator"] for claim in claims for source in self._support(claim)[1]}
 
+    def _own(self, turns):
+        """Project claims that keep a calculation of this thread, each with the finding it already holds."""
+        held = {}
+        for turn in turns:
+            # A finding the project withdrew is the thread's again once a later turn repeats it.
+            lost = turn.get("world", {}).get("withdrawn", [])
+            held = {receipt: key for receipt, key in held.items() if key not in lost}
+            held.update((check["receipt_id"], record_ids(check)[0]) for check in turn["checks"])
+        return {key: held[source["locator"]] for key, claim in self.claims.items()
+                for source in self._support(claim)[1] if source["locator"] in held}
+
+    def other(self, turns):
+        """The project these turns build on, if this is a different one."""
+        names = [turn["world"]["repository"] for turn in turns if "world" in turn]
+        cited = inherited(turns).keys()
+        # A project that moves, such as to GitHub, gets a new name and keeps its claims.
+        moved = cited and cited <= self.claims.keys() | self.withdrawn
+        return names[-1] if names and self.source["repository"] not in names and not moved else None
+
     def view(self, query, turns):
         """Claims this thread relies on, then in turns those nearest the request and those first in the file."""
         cited, (entries, held) = inherited(turns), _history(turns)
         lost = held - _history(turns, withdrawn=self.withdrawn)[1]
-        # The thread already holds its own admitted findings, with their calculations.
-        dropped = {key for turn in turns for key in turn.get("world", {}).get("withdrawn", [])}
-        receipts = {check["receipt_id"] for turn in turns for check in turn["checks"]
-                    if record_ids(check)[0] not in dropped}
-        words = index_terms(query)
+        own, words = self._own(turns), index_terms(query)
         spread = Counter(word for claim in self.claims.values() for word in index_terms(claim["statement"]))
 
         def distance(text):
@@ -99,9 +115,9 @@ class ProjectWorld:
         ranked = {c["id"]: c for c in order}.values()
         cards, room = [], VIEW_BYTES
         for claim in ranked:
-            if self._receipts([claim]) & receipts:
+            if claim["id"] in own:
                 continue
-            card = {key: claim[key] for key in CARD}
+            card = self.cards[claim["id"]]
             room -= size(card) + 2
             if room < 0:
                 break
@@ -117,11 +133,15 @@ class ProjectWorld:
         return self.source | dict(claims={key: self.claims[key]["statement"] for key in sorted(cited)},
                                   withdrawn=sorted(_history(earlier)[1] & self.withdrawn))
 
-    def rows(self):
-        """The statement, premises and full record of each claim, for the shared reader."""
+    def rows(self, turns, asked):
+        """The statement, premises and full record of each claim but the thread's own, for the shared reader."""
+        # A question can name the ID the project gave a finding of this thread.
+        own = {key: finding for key, finding in self._own(turns).items() if key != asked}
         for key, claim in self.claims.items():
+            if key in own:
+                continue
             evidence, sources = self._support(claim)
-            links = [("premise", prior, row["id"]) for row in evidence
+            links = [("premise", own.get(prior, prior), row["id"]) for row in evidence
                      for prior in row["premise_claim_ids"] if prior in self.claims]
             yield key, claim["statement"], links, dict(claim=claim, evidence=evidence, sources=sources)
 
@@ -134,6 +154,8 @@ def turn_runs(book):
     an earlier turn is named RUN-ID#claim until its admission gives it a project ID.
     """
     turns = completed(book)
+    # Citing a project claim again after its withdrawal puts it back, with the findings that rest on it.
+    back = inherited(turns).keys() & _history(turns)[1]
     runs, holder, parent = [], {}, None
     for n, turn in enumerate(turns):
         state = research_state(book["id"], [turn], delta=True)
@@ -141,7 +163,7 @@ def turn_runs(book):
             continue
         run = "RUN-" + turn["id"].removeprefix("sha256:")[:32]
         retired = {key for later in turns[n + 1:] for key in (
-            *later["answer"].get("supersedes", []), *later.get("world", {}).get("withdrawn", []))}
+            *later["answer"].get("supersedes", []), *later.get("world", {}).get("withdrawn", []))} - back
         standing = _history(turns[:n + 1], remove=retired)[1]
         rows = [row for row in zip(state["claims"], state["evidence"], state["sources"]) if row[0]["id"] in standing]
         state.update(zip(("claims", "evidence", "sources"), map(list, zip(*rows)) if rows else ([], [], [])))

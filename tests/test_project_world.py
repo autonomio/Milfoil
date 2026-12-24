@@ -11,12 +11,13 @@ import unittest
 from unittest.mock import patch
 
 from milfoil import chat
-from milfoil.inquiry import Recall, Reply
+from milfoil.inquiry import Recall, Reply, context_for
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.project_world import VIEW_BYTES, ProjectWorld
 from milfoil.sync import chat_database
 from milfoil.world import WORLD_BYTES, claim_reader, continuation, size
+from test_causal_inquiry import QUESTION, conclusion, proposal, report
 from test_inquiry import answer
 from test_research_turn import prepare
 from test_thread_world import DESIGN, tank
@@ -182,6 +183,26 @@ class ProjectWorldTests(unittest.TestCase):
         state = self.contexts[-1]["research_state"]
         self.assertEqual((state["claims"], state["world"]["withdrawn"]), ([], []))
         self.assertIn(key("C", 4), [c["id"] for c in state["world"]["claims"]])
+        # Repeating the calculation makes the finding the thread's own again.
+        self.start()
+        self.call(replies=[answer()], world=merged, text="Continue once more")
+        state = self.contexts[-1]["research_state"]
+        self.assertEqual([c["id"] for c in state["claims"]], [first["claims"][0]["id"]])
+        self.assertNotIn(key("C", 4), [c["id"] for c in state["world"]["claims"]])
+
+    def test_recall_names_an_admitted_finding_once(self):
+        first = self.start()
+        finding, copy, built = first["claims"][0]["id"], key("C", 3), key("C", 4)
+        world = exported(*STATEMENTS, "The tank stays below its limit.", "The tank needs no valve.",
+                         locators={copy: first["sources"][0]["locator"]}, premises={built: [copy]})
+        links = Recall(operation="expand", query=finding, offset=0, include_retired=False)
+        record = Recall(operation="inspect", query=copy, offset=0, include_retired=False)
+        self.call(replies=[find("tank"), links, record, answer()], world=world, text="Continue")
+        found, linked, asked = self.contexts[-1]["recalled"]
+        self.assertEqual({c["id"] for c in found["items"]}, {finding, OUTFLOW, built})
+        # What another chat built on the project's copy leads to the thread's own finding.
+        self.assertEqual([c["id"] for c in linked["items"]], [built])
+        self.assertEqual(json.loads(asked["text"])["claim"], world["claims"][2])
 
     def test_a_withdrawn_project_claim_retires_the_findings_that_rest_on_it(self):
         finding = self.start(OUTFLOW)["claims"][0]["id"]
@@ -209,6 +230,44 @@ class ProjectWorldTests(unittest.TestCase):
         found = self.call("--find", "tank")
         self.assertEqual({c["id"] for c in found["items"]}, {finding, again, OUTFLOW})
         self.assertEqual(claim_reader(self.book()).read("find", "tank"), found)
+
+    def test_a_finding_returns_to_its_run_with_the_project_claim_it_rests_on(self):
+        first = self.start(OUTFLOW)["claims"][0]["id"]
+        self.call(replies=[answer()], world=exported(*STATEMENTS, withdrawn=[OUTFLOW]), text="Continue")
+        self.assertEqual([len(run["claims"]) for run in self.call("--contribution", "--by-turn")], [0])
+        second = self.start(OUTFLOW, rate=4)["claims"][0]["id"]
+        third = self.start(first, rate=5)["claims"][0]["id"]
+        runs = self.call("--contribution", "--by-turn")
+        self.assertEqual([[c["id"] for c in run["claims"]] for run in runs], [[first], [second], [third]])
+        self.assertEqual(runs[2]["evidence"][0]["premise_claim_ids"], [f"{runs[0]['id']}#{first}"])
+
+    def test_a_desk_without_the_project_knows_what_an_unfinished_turn_lost(self):
+        self.start(OUTFLOW)
+        with self.assertRaises(SystemExit):
+            self.call(world=exported(*STATEMENTS, withdrawn=[OUTFLOW]), text="Continue")
+        self.assertEqual(context_for(self.book())["research_state"]["claims"], [])
+
+    def lose_study(self):
+        """Propose a trial. Return the project's state once it has withdrawn the study behind it."""
+        study = self.call(replies=[proposal(), conclusion()], world=exported(*STATEMENTS), text=QUESTION)
+        own = key("C", 3)
+        return exported(*STATEMENTS, "Early leads.", withdrawn=[own], locators={own: study["sources"][0]["locator"]})
+
+    def test_a_study_the_project_withdrew_has_no_open_test(self):
+        world, said = self.lose_study(), "Early was late. Now what?"
+        # An updated study would rest on the withdrawn finding, so no answer could follow.
+        self.call(replies=[report("Early was late."), answer()], world=world, text=said)
+        self.assertNotIn("open_tests", self.contexts[-2])
+        self.assertIn("open test", self.contexts[-1]["correction"])
+
+    def test_a_retry_drops_the_update_of_a_study_withdrawn_meanwhile(self):
+        world, said = self.lose_study(), "Early was late. Now what?"
+        with self.assertRaises(SystemExit):
+            self.call(replies=[report("Early was late.")], world=exported(*STATEMENTS), text=said)
+        self.assertTrue(self.book()["turns"][-1]["checks"])
+        self.call("--retry", replies=[answer()], world=world)
+        _, turn = self.book()["turns"]
+        self.assertEqual((turn["input"], turn["checks"], "follow_up" in turn), (said, [], False))
 
     def test_project_claims_left_without_support_are_not_offered(self):
         # The project still lists claims 3 and 4 as active. Claim 5 keeps a second line of evidence.
@@ -257,10 +316,40 @@ class ProjectWorldTests(unittest.TestCase):
         self.assertNotIn(valve, {c["id"] for c in world["claims"]})
         self.assertEqual(self.book()["turns"][0]["world"]["claims"], {valve: statements[-1]})
 
+    def test_a_thread_stays_with_its_project_even_under_a_new_name(self):
+        self.start(OUTFLOW)
+        moved = exported(*STATEMENTS, withdrawn=[OUTFLOW]) | dict(repository="example/tanks")
+        other = moved | dict(claims=moved["claims"][1:], repository="demo/pumps")
+        with self.assertRaises(SystemExit):
+            self.call(replies=[answer()], world=other)
+        for part in ("demo/tanks", "demo/pumps", "another --thread"):
+            self.assertIn(part, self.errors.getvalue())
+        self.assertEqual(len(self.book()["turns"]), 1)
+        # The claims this thread relies on show that it is the same project, whatever their state.
+        for world in (moved, exported(*STATEMENTS) | dict(repository="example/tanks")):
+            self.call(replies=[answer()], world=world, text="Continue")
+        self.assertEqual([t["world"]["repository"] for t in self.book()["turns"]],
+                         ["demo/tanks", "example/tanks", "example/tanks"])
+
+    def test_a_new_name_alone_does_not_show_the_same_project(self):
+        self.start()
+        with self.assertRaises(SystemExit):
+            self.call(replies=[answer()], world=exported(*STATEMENTS) | dict(repository="example/tanks"))
+        self.assertIn("another --thread", self.errors.getvalue())
+
+    def test_an_empty_world_is_refused(self):
+        # A shell passes one when the variable that names the file is unset.
+        for action in ((), ("--find", "tank")):
+            with self.subTest(action), self.assertRaises(SystemExit):
+                self.call("--world", "", *action, replies=[answer()])
+            self.assertIn("after --world", self.errors.getvalue())
+        self.assertEqual(self.contexts, [])
+
     def test_a_file_that_is_not_a_world_model_is_refused(self):
-        renamed = exported(*STATEMENTS)
+        renamed, unsure, untyped = (exported(*STATEMENTS) for _ in range(3))
         renamed["claims"][0]["id"] = "claim 1"
-        for state in ({}, [], dict(claims=[]), exported(*STATEMENTS) | dict(build={}), renamed,
+        del unsure["claims"][0]["uncertainty"], untyped["claims"][0]["class"]
+        for state in ({}, [], dict(claims=[]), exported(*STATEMENTS) | dict(build={}), renamed, unsure, untyped,
                       exported(*STATEMENTS) | dict(repository=None), exported(*STATEMENTS, revision="main")):
             with self.subTest(state=state), self.assertRaisesRegex(ValueError, "Resolvent world model"):
                 ProjectWorld(state)

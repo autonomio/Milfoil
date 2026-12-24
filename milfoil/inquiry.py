@@ -841,19 +841,21 @@ def context_for(book, recalled=(), project=None):
                    result_excerpt=excerpt(item["response"]), give_or_take=ranges(item["response"]))
               for item in current["checks"]]
     design = _design(current)
+    # A desk without the project still knows what this turn lost.
+    withdrawn = project.withdrawn if project else current.get("world", {}).get("withdrawn", ())
     reads = dict(recalled=list(recalled), reads_remaining=MAX_READS - len(recalled)) if recalled else {}
     if current.get("follow_up"):
         report = FollowUp.model_validate(current["follow_up"])
         reads["follow_up"] = dict(report=current["follow_up"], previous=follow_up.match(turns[:-1], current, report))
     else:
-        reads.update(follow_up.pending(turns[:-1]))
+        reads.update(follow_up.pending(turns[:-1], withdrawn=withdrawn))
     overhead = size(dict(continue_research=False, research_state=None, kept=[], **reads)) - size(None)
-    view, withdrawn = None, ()
+    view = None
     if project:
         earlier = turns[:-1]
         request = [current["input"], current["selected"], earlier[-1]["answer"]["context"] if earlier else ""]
         view = project.view(" ".join(request), earlier)
-        overhead, withdrawn = overhead + size(view), project.withdrawn
+        overhead += size(view)
     memory = continuation(book, worker=True, reserved=overhead, withdrawn=withdrawn)
     memory.update(reads)
     state = memory["research_state"]
@@ -1617,6 +1619,14 @@ class Inquiry:
                 book = book | dict(phase="ready")
                 layout.update(page="current", focus=None, inspect={})
             elif action == "retry" and book["phase"] == "interrupted":
+                if self.project and book["turns"][-1].get("follow_up"):
+                    *earlier, turn = book["turns"]
+                    try:
+                        follow_up.match(earlier, turn | dict(world=self.project.pin(earlier)),
+                                        FollowUp.model_validate(turn["follow_up"]))
+                    except ValueError:
+                        # The project withdrew the reported study since. Ask the question again without its update.
+                        return self.update(dict(revision=self.revision, action="turn", text=turn["input"]))
                 book = book | dict(phase="thinking" if self.responder else "waiting", error="")
                 launch = True
             elif (action in ("turn", "configure") and book["phase"] in ("empty", "ready")
@@ -1825,7 +1835,7 @@ class Inquiry:
     def recall(self, request):
         with self.lock:
             if self.project:
-                return claim_reader(self.book, self.project).read(**request.model_dump())
+                return claim_reader(self.book, self.project, request.query).read(**request.model_dump())
             return claim_store.read(self.db, self.book["id"], book=self.book, **request.model_dump())
 
     def _advance(self):
