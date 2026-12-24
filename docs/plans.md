@@ -86,12 +86,12 @@ Reported results narrow the ranges for all five solvers. Milfoil refuses a formu
 | `sympy` | Gives the formula, where the answer flips and what moves it most | Give odds |
 | `z3` | Looks for the nearest case where the answer fails, or proves there is none in the ranges | Say how likely a failure is |
 | `scipy` | Finds the best and worst result | Prove those are the extremes |
-| `pymc` | Updates the odds from the results, or says what to measure first | Learn without results |
+| `pymc` | Says what you believed before your results, what moved it and what to believe now, for this case, or what to measure first | Learn without results |
 | `simpy` | Plays it out 1,000 times with the uncertain quantities varying, and shows what the answer hinges on | Show that its rules match real life |
 
 Read the finding in `details.says`. The numbers behind it are beside it. No solver can tell whether the model fits the situation, so check the formula and the ranges first.
 
-Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle.
+Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle. Its sentence says how far each result would move the odds on its own, and what the answer takes for granted. Its `details.shows` holds the draws, so its form on the page can count them again for a measurement you ring in, without running PyMC. When fewer than 200 draws' worth fit, the form says that PyMC has to draw again.
 
 ## Add code to the model
 
