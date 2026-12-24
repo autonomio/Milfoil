@@ -1,0 +1,123 @@
+// SymPy's living form, driven in node with evidence SymPy really returned (tests/fixtures/sympy_checks.json, written by
+// tests/test_solver_sympy.py). Each case has one pulled world and what SymPy finds there, so the form's answers for that
+// world are checked against the solver's own, not against the form's arithmetic. Give another fixture as the argument, or
+// none for that one.
+import {Element} from "./dom.mjs";
+import {readFileSync} from "node:fs";
+import {work} from "../milfoil/web/rule.js";
+import * as form from "../milfoil/web/solvers/sympy.js";
+
+const cases = JSON.parse(readFileSync(process.argv[2] ?? new URL("./fixtures/sympy_checks.json", import.meta.url), "utf8"));
+const problems = [];
+const check = (ok, what) => { if (!ok) problems.push(what); };
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+let reduced = true;
+globalThis.matchMedia = query => ({matches: reduced && query.includes("reduce")});
+const numbers = text => [...String(text).replaceAll("−", "-").replaceAll(",", "").matchAll(/-?\d*\.?\d+(?:e-?\d+)?/g)].map(m => Number(m[0]));
+const near = (a, b, within = 6e-3) => Math.abs(a - b) <= within * Math.max(Math.abs(a), Math.abs(b), 1e-12);
+const link = (place, name) => place.querySelectorAll(".sympy-link").find(node => node.dataset.name === name);
+const value = (place, name) => link(place, name)?.children[0]?.textContent ?? null;
+
+for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
+  const shows = evidence.details.shows, rule = shows.rule;
+  const place = new Element("div");
+  const made = form.show(place, evidence, {});
+  check(made && ["move", "pull", "mark"].every(key => typeof made[key] === "function"), `${name}: show gives move, pull and mark`);
+  if (!made) continue;
+  check(place.querySelector(".sympy-law")?.textContent.includes(shows.law), `${name}: the law is drawn as SymPy wrote it`);
+  if (shows.comes_down_to) check(place.querySelector(".sympy-core")?.textContent.includes(shows.comes_down_to.text), `${name}: what it comes down to`);
+  // At the best guess every tip is what SymPy found there.
+  for (const quantity of shows.moves) {
+    const found = numbers(value(place, quantity)), flips = (shows.flips[quantity] ?? []).slice(0, 2);
+    check(flips.length ? found.length === flips.length && found.every((v, i) => near(v, flips[i])) : value(place, quantity) === "never",
+      `${name}: the tip on ${quantity} at the best guess is SymPy's (${value(place, quantity)} against ${flips})`);
+  }
+  const steps = place.querySelectorAll(".sympy-step");
+  check(steps.length === Math.min(4, Object.keys(shows.cost).length), `${name}: one step more for each quantity`);
+  const top = shows.moves[0];
+  if (steps.length && shows.cost[top].adds) check(near(numbers(steps[0].textContent).at(-1), Math.abs(shows.cost[top].adds)),
+    `${name}: the first step is SymPy's own (${steps[0].textContent})`);
+  check(place.querySelector(".sympy-here")?.textContent === "", `${name}: nothing more is said at the best guess`);
+
+  // Another world: each tip is what SymPy finds with that world as the best guess.
+  made.pull(pulled.world);
+  for (const [quantity, places] of Object.entries(pulled.tips)) {
+    const shown = value(place, quantity);
+    if (shown === null) continue;
+    if (!rule || !rule.gives[quantity]) {
+      check(shown === "–" && link(place, quantity).dataset.state === "none", `${name}: no tip on ${quantity} where SymPy did not turn the rule`);
+      continue;
+    }
+    const [low, , high] = shows.at[quantity], inside = places.filter(v => v > low && v < high).slice(0, 2);
+    const found = numbers(shown);
+    check(inside.length ? found.length === inside.length && found.every((v, i) => near(v, inside[i])) : shown === "never",
+      `${name}: in the pulled world the tip on ${quantity} is ${shown}, SymPy finds ${inside}`);
+  }
+  const here = place.querySelector(".sympy-here").textContent;
+  check(rule ? near(numbers(here.split(" is ")[1])[0], pulled.result, 2e-3) : /no rule/.test(here),
+    `${name}: the world on the thread gives ${here}, SymPy ${pulled.result}`);
+  if (rule) check(place.querySelectorAll(".sympy-step").every(item => /adds|takes off/.test(item.textContent)), `${name}: steps in the pulled world`);
+  // Back to the claim's own world, and a world the form does not know.
+  made.pull(null);
+  check(numbers(value(place, top)).every((v, i) => near(v, (shows.flips[top] ?? [])[i])), `${name}: a pull of null goes back to SymPy's`);
+  made.pull({not_a_quantity: 3});
+  check(place.querySelector(".sympy-here").textContent === "SymPy has nothing for this world." &&
+    shows.moves.every(quantity => value(place, quantity) === "–"), `${name}: a name it does not know has nothing`);
+  made.pull("words");
+  check(place.querySelector(".sympy-here").textContent === "SymPy has nothing for this world.", `${name}: a world that is not one`);
+  made.pull(null);
+
+  // The move, with reduced motion: every link lit at once.
+  made.move();
+  check(place.querySelectorAll(".sympy-link").every(node => node.classList.contains("lit")), `${name}: reduced motion lights every scale at once`);
+
+  // Its mark: a pink stroke across each scale where the thread's rule tips, placed only with the chart's own at and along.
+  if (rule) {
+    const saved = Object.fromEntries(Object.entries(shows.at).map(([key, row]) => [key, row[1]]));
+    const order = [...rule.names, rule.result];
+    const chart = {result: rule.result, names: rule.names, order, limit: {op: shows.claim[0], at: shows.claim[1]},
+      at: (key, v) => ({x: order.indexOf(key) * 100, y: v}), along: () => ({x: 0, y: 1}),
+      turn: (key, values) => rule.gives[key] ? work(rule.gives[key][0], {...(rule.fixed ?? {}), ...saved, ...values}) : null};
+    const layer = new Element("g", "http://www.w3.org/2000/svg");
+    made.mark(layer, chart);
+    const strokes = layer.children.filter(node => node.tagName === "line" && node.getAttribute("class") === "sympy-tip");
+    const turned = rule.names.filter(key => Number.isFinite(chart.turn(key, {[rule.result]: shows.claim[1]})));
+    check(strokes.length === turned.length, `${name}: one stroke for each scale the rule turns (${strokes.length} of ${turned.length})`);
+    for (const stroke of strokes) {
+      const key = order[Math.round((Number(stroke.getAttribute("x1")) + Number(stroke.getAttribute("x2"))) / 200)];
+      check(key && near((Number(stroke.getAttribute("y1")) + Number(stroke.getAttribute("y2"))) / 2, chart.turn(key, {[rule.result]: shows.claim[1]}), 1e-9),
+        `${name}: the stroke on ${key} sits where the chart says the rule tips`);
+    }
+  }
+
+  // The glyph, under the number the sentence gives. The stand-in has no text walker, so it follows the sentence.
+  const sentence = new Element("p");
+  sentence.textContent = evidence.details.says;
+  const svg = form.glyph(sentence, evidence);
+  check(svg && sentence.lastElementChild === svg && svg.getAttribute("class") === "sympy-glyph", `${name}: a glyph after the sentence`);
+  const tips = (shows.flips[top] ?? []).length;
+  if (svg && rule) check(svg.querySelectorAll("path").length === 1 && svg.querySelectorAll("circle").length === tips,
+    `${name}: the glyph draws the answer along ${top} and its ${tips} tips`);
+}
+
+// The button runs the question backwards again, and with motion one scale lights after another.
+reduced = false;
+const {check: till} = cases.till;
+const place = new Element("div");
+const made = form.show(place, till, {});
+made.move();
+const lit = () => place.querySelectorAll(".sympy-link").filter(node => node.classList.contains("lit")).length;
+check(lit() === 0, "with motion, nothing is lit before the move starts");
+await sleep(60 + 420 + 40);
+check(lit() >= 1 && lit() < place.querySelectorAll(".sympy-link").length, `with motion, the scales light one after another (${lit()})`);
+await sleep(420 * 3);
+check(lit() === place.querySelectorAll(".sympy-link").length, "every scale is lit at the end");
+place.querySelector(".sympy-again").click();
+check(lit() === 0, "the button starts it again");
+check(form.show(new Element("div"), {details: {}}, {}) === null, "no form without what SymPy returned");
+
+if (problems.length) {
+  console.error(problems.join("\n"));
+  process.exit(1);
+}
+console.log(`${Object.keys(cases).length} cases, 0 problems`);

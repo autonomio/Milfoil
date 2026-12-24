@@ -1,0 +1,2257 @@
+{
+ "caffeine": {
+  "check": {
+   "claim_id": "caffeine",
+   "details": {
+    "at_best": 39.5852,
+    "flips": {
+     "half_life": [
+      5.04744
+     ]
+    },
+    "formula": "120/2**(8/half_life)",
+    "law": "120/2**(8/half_life)",
+    "says": "caffeine_left_at_11pm = 120/2**(8/half_life). It comes down to half life below 5.05 hours. At your best guess, caffeine left at 11pm is 39.59 mg. The answer flips at half life 5.05 hours. One hour more of half life adds 8.04 mg. It takes 120 and 8 as given.",
+    "shows": {
+     "at": {
+      "half_life": [
+       3.0,
+       5.0,
+       7.0
+      ]
+     },
+     "claim": [
+      "<",
+      40.0
+     ],
+     "cost": {
+      "half_life": {
+       "adds": 8.03679,
+       "per": [
+        "*",
+        960,
+        [
+         "^",
+         2,
+         [
+          "*",
+          -8,
+          [
+           "/",
+           1,
+           "half_life"
+          ]
+         ]
+        ],
+        [
+         "^",
+         "half_life",
+         -2
+        ],
+        [
+         "log",
+         2
+        ]
+       ],
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "half_life": [
+       5.04744
+      ]
+     },
+     "law": "120/2**(8/half_life)",
+     "leans": {
+      "gives": [
+       "*",
+       "held_1",
+       [
+        "^",
+        2,
+        [
+         "*",
+         -1,
+         "held_2",
+         [
+          "/",
+          1,
+          "half_life"
+         ]
+        ]
+       ]
+      ],
+      "held": {
+       "held_1": 120.0,
+       "held_2": 8.0
+      }
+     },
+     "moves": [
+      "half_life"
+     ],
+     "result": "caffeine_left_at_11pm",
+     "rule": {
+      "gives": {
+       "caffeine_left_at_11pm": [
+        [
+         "*",
+         120,
+         [
+          "^",
+          2,
+          [
+           "*",
+           -8,
+           [
+            "/",
+            1,
+            "half_life"
+           ]
+          ]
+         ]
+        ]
+       ],
+       "half_life": [
+        [
+         "*",
+         -8,
+         [
+          "/",
+          1,
+          [
+           "log",
+           [
+            "*",
+            [
+             "/",
+             1,
+             120
+            ],
+            "caffeine_left_at_11pm"
+           ]
+          ]
+         ],
+         [
+          "log",
+          2
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "half_life"
+      ],
+      "order": [
+       "half_life",
+       "caffeine_left_at_11pm"
+      ],
+      "reach": [
+       18.8988,
+       54.3435
+      ],
+      "result": "caffeine_left_at_11pm",
+      "scales": {
+       "caffeine_left_at_11pm": [
+        1,
+        [
+         "+",
+         [
+          "/",
+          -3,
+          4
+         ],
+         [
+          "*",
+          -2,
+          [
+           "/",
+           1,
+           [
+            "log",
+            [
+             "*",
+             [
+              "/",
+              1,
+              120
+             ],
+             "caffeine_left_at_11pm"
+            ]
+           ]
+          ],
+          [
+           "log",
+           2
+          ]
+         ]
+        ]
+       ],
+       "half_life": [
+        0,
+        [
+         "+",
+         [
+          "/",
+          -3,
+          4
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           4
+          ],
+          "half_life"
+         ]
+        ]
+       ]
+      }
+     },
+     "unit": "mg",
+     "units": {
+      "half_life": "hours"
+     }
+    },
+    "swings": {
+     "half_life": 35.4446
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values.",
+    "Looks for flips at 401 points along each range, so a narrower gap can be missed."
+   ],
+   "solver": "sympy",
+   "status": "inconclusive"
+  },
+  "pulled": {
+   "result": 32.04725072443207,
+   "tips": {
+    "half_life": [
+     5.04744
+    ]
+   },
+   "world": {
+    "half_life": 4.2
+   }
+  }
+ },
+ "heat": {
+  "check": {
+   "claim_id": "heat",
+   "details": {
+    "at_best": -759.596,
+    "comes_down_to": {
+     "drops": [
+      "heat_needed"
+     ],
+     "text": "10*gas_price*heat_per_unit_of_electricity > 9*electricity_price"
+    },
+    "flips": {},
+    "formula": "1000*heat_needed*(electricity_price/heat_per_unit_of_electricity - 10*gas_price/9)",
+    "law": "1000*heat_needed*(electricity_price/heat_per_unit_of_electricity - 10*gas_price/9)",
+    "says": "extra_cost_of_heat_pump = 1000*heat_needed*(electricity_price/heat_per_unit_of_electricity - 10*gas_price/9). It comes down to 10*gas_price*heat_per_unit_of_electricity > 9*electricity_price. Heat needed drops out: it changes how big extra cost of heat pump is, never whether it is below 0 euros a year. At your best guess, extra cost of heat pump is -759.6 euros a year. No single quantity flips the answer within its range. Gas price moves it most, by 711 euros a year across its range: 0.01 euros per kWh more takes off 178 euros a year. It takes 0.9 as given.",
+    "shows": {
+     "at": {
+      "electricity_price": [
+       0.16,
+       0.21,
+       0.26
+      ],
+      "gas_price": [
+       0.08,
+       0.1,
+       0.12
+      ],
+      "heat_needed": [
+       14.0,
+       16.0,
+       18.0
+      ],
+      "heat_per_unit_of_electricity": [
+       2.8,
+       3.3,
+       3.8
+      ]
+     },
+     "claim": [
+      "<",
+      0.0
+     ],
+     "comes_down_to": {
+      "drops": [
+       "heat_needed"
+      ],
+      "text": "10*gas_price*heat_per_unit_of_electricity > 9*electricity_price"
+     },
+     "cost": {
+      "electricity_price": {
+       "adds": 48.4848,
+       "per": [
+        "*",
+        1000,
+        "heat_needed",
+        [
+         "/",
+         1,
+         "heat_per_unit_of_electricity"
+        ]
+       ],
+       "step": 0.01
+      },
+      "gas_price": {
+       "adds": -177.778,
+       "per": [
+        "*",
+        [
+         "/",
+         -10000,
+         9
+        ],
+        "heat_needed"
+       ],
+       "step": 0.01
+      },
+      "heat_needed": {
+       "adds": -47.4747,
+       "per": [
+        "+",
+        [
+         "*",
+         [
+          "/",
+          -10000,
+          9
+         ],
+         "gas_price"
+        ],
+        [
+         "*",
+         1000,
+         "electricity_price",
+         [
+          "/",
+          1,
+          "heat_per_unit_of_electricity"
+         ]
+        ]
+       ],
+       "step": 1.0
+      },
+      "heat_per_unit_of_electricity": {
+       "adds": -29.9465,
+       "per": [
+        "*",
+        -1000,
+        "electricity_price",
+        "heat_needed",
+        [
+         "^",
+         "heat_per_unit_of_electricity",
+         -2
+        ]
+       ],
+       "step": 0.1
+      }
+     },
+     "flips": {},
+     "law": "1000*heat_needed*(electricity_price/heat_per_unit_of_electricity - 10*gas_price/9)",
+     "leans": {
+      "gives": [
+       "*",
+       1000,
+       "heat_needed",
+       [
+        "+",
+        [
+         "*",
+         "electricity_price",
+         [
+          "/",
+          1,
+          "heat_per_unit_of_electricity"
+         ]
+        ],
+        [
+         "*",
+         -1,
+         "gas_price",
+         [
+          "/",
+          1,
+          "held_1"
+         ]
+        ]
+       ]
+      ],
+      "held": {
+       "held_1": 0.9
+      }
+     },
+     "moves": [
+      "gas_price",
+      "electricity_price",
+      "heat_per_unit_of_electricity",
+      "heat_needed"
+     ],
+     "result": "extra_cost_of_heat_pump",
+     "rule": {
+      "gives": {
+       "electricity_price": [
+        [
+         "*",
+         "heat_per_unit_of_electricity",
+         [
+          "+",
+          [
+           "*",
+           [
+            "/",
+            10,
+            9
+           ],
+           "gas_price"
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            1000
+           ],
+           "extra_cost_of_heat_pump",
+           [
+            "/",
+            1,
+            "heat_needed"
+           ]
+          ]
+         ]
+        ]
+       ],
+       "extra_cost_of_heat_pump": [
+        [
+         "*",
+         1000,
+         "heat_needed",
+         [
+          "+",
+          [
+           "*",
+           [
+            "/",
+            -10,
+            9
+           ],
+           "gas_price"
+          ],
+          [
+           "*",
+           "electricity_price",
+           [
+            "/",
+            1,
+            "heat_per_unit_of_electricity"
+           ]
+          ]
+         ]
+        ]
+       ],
+       "gas_price": [
+        [
+         "+",
+         [
+          "*",
+          [
+           "/",
+           -9,
+           10000
+          ],
+          "extra_cost_of_heat_pump",
+          [
+           "/",
+           1,
+           "heat_needed"
+          ]
+         ],
+         [
+          "*",
+          [
+           "/",
+           9,
+           10
+          ],
+          "electricity_price",
+          [
+           "/",
+           1,
+           "heat_per_unit_of_electricity"
+          ]
+         ]
+        ]
+       ],
+       "heat_needed": [
+        [
+         "*",
+         "extra_cost_of_heat_pump",
+         [
+          "/",
+          1,
+          [
+           "+",
+           [
+            "*",
+            [
+             "/",
+             -10000,
+             9
+            ],
+            "gas_price"
+           ],
+           [
+            "*",
+            1000,
+            "electricity_price",
+            [
+             "/",
+             1,
+             "heat_per_unit_of_electricity"
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       "heat_per_unit_of_electricity": [
+        [
+         "*",
+         "electricity_price",
+         [
+          "/",
+          1,
+          [
+           "+",
+           [
+            "*",
+            [
+             "/",
+             10,
+             9
+            ],
+            "gas_price"
+           ],
+           [
+            "*",
+            [
+             "/",
+             1,
+             1000
+            ],
+            "extra_cost_of_heat_pump",
+            [
+             "/",
+             1,
+             "heat_needed"
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "heat_needed",
+       "electricity_price",
+       "heat_per_unit_of_electricity",
+       "gas_price"
+      ],
+      "reach": [
+       -1642.11,
+       71.43
+      ],
+      "result": "extra_cost_of_heat_pump"
+     },
+     "unit": "euros a year",
+     "units": {
+      "electricity_price": "euros per kWh",
+      "gas_price": "euros per kWh",
+      "heat_needed": "MWh a year"
+     }
+    },
+    "swings": {
+     "electricity_price": 484.848,
+     "gas_price": 711.111,
+     "heat_needed": 189.899,
+     "heat_per_unit_of_electricity": 315.789
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values."
+   ],
+   "solver": "sympy",
+   "status": "supported"
+  },
+  "pulled": {
+   "result": -617.3737373737372,
+   "tips": {
+    "electricity_price": [],
+    "gas_price": [],
+    "heat_needed": [],
+    "heat_per_unit_of_electricity": []
+   },
+   "world": {
+    "gas_price": 0.092
+   }
+  }
+ },
+ "ice": {
+  "check": {
+   "claim_id": "ice",
+   "details": {
+    "at_best": 16.0001,
+    "comes_down_to": {
+     "drops": [],
+     "text": "days*degrees_below_freezing >= 8.057"
+    },
+    "flips": {
+     "days": [
+      1.46483
+     ],
+     "degrees_below_freezing": [
+      2.14841
+     ]
+    },
+    "formula": "0.0015672*sqrt(5053587)*sqrt(days*degrees_below_freezing)",
+    "law": "3.5231*sqrt(days)*sqrt(degrees_below_freezing)",
+    "says": "ice = 3.5231*sqrt(days)*sqrt(degrees_below_freezing). It comes down to days*degrees_below_freezing >= 8.057. At your best guess, ice is 16 cm. Moving one quantity at a time, the answer flips at days 1.46, at degrees below freezing 2.15 degrees C. Days moves it most, by 16 cm across its range: one day more adds 2.01 cm. It takes 2.2, 917 and 334,000 as given.",
+    "shows": {
+     "at": {
+      "days": [
+       0.5,
+       3.75,
+       7.0
+      ],
+      "degrees_below_freezing": [
+       1.0,
+       5.5,
+       10.0
+      ]
+     },
+     "claim": [
+      ">=",
+      10.0
+     ],
+     "comes_down_to": {
+      "drops": [],
+      "text": "days*degrees_below_freezing >= 8.057"
+     },
+     "cost": {
+      "days": {
+       "adds": 2.00742,
+       "per": [
+        "*",
+        [
+         "/",
+         120,
+         153139
+        ],
+        [
+         "sqrt",
+         5053587
+        ],
+        [
+         "^",
+         "days",
+         [
+          "/",
+          -1,
+          2
+         ]
+        ],
+        [
+         "sqrt",
+         "degrees_below_freezing"
+        ]
+       ],
+       "step": 1.0
+      },
+      "degrees_below_freezing": {
+       "adds": 1.39384,
+       "per": [
+        "*",
+        [
+         "/",
+         120,
+         153139
+        ],
+        [
+         "sqrt",
+         5053587
+        ],
+        [
+         "sqrt",
+         "days"
+        ],
+        [
+         "^",
+         "degrees_below_freezing",
+         [
+          "/",
+          -1,
+          2
+         ]
+        ]
+       ],
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "days": [
+       1.46483
+      ],
+      "degrees_below_freezing": [
+       2.14841
+      ]
+     },
+     "law": "3.5231*sqrt(days)*sqrt(degrees_below_freezing)",
+     "leans": {
+      "gives": [
+       "*",
+       24000,
+       [
+        "sqrt",
+        3
+       ],
+       [
+        "sqrt",
+        "days"
+       ],
+       [
+        "sqrt",
+        "degrees_below_freezing"
+       ],
+       [
+        "sqrt",
+        "held_1"
+       ],
+       [
+        "^",
+        "held_2",
+        [
+         "/",
+         -1,
+         2
+        ]
+       ],
+       [
+        "^",
+        "held_3",
+        [
+         "/",
+         -1,
+         2
+        ]
+       ]
+      ],
+      "held": {
+       "held_1": 2.2,
+       "held_2": 917.0,
+       "held_3": 334000.0
+      }
+     },
+     "moves": [
+      "days",
+      "degrees_below_freezing"
+     ],
+     "result": "ice",
+     "rule": {
+      "gives": {
+       "days": [
+        [
+         "*",
+         [
+          "/",
+          153139,
+          1900800
+         ],
+         [
+          "/",
+          1,
+          "degrees_below_freezing"
+         ],
+         [
+          "^",
+          "ice",
+          2
+         ]
+        ]
+       ],
+       "degrees_below_freezing": [
+        [
+         "*",
+         [
+          "/",
+          153139,
+          1900800
+         ],
+         [
+          "/",
+          1,
+          "days"
+         ],
+         [
+          "^",
+          "ice",
+          2
+         ]
+        ]
+       ],
+       "ice": [
+        [
+         "*",
+         [
+          "/",
+          240,
+          153139
+         ],
+         [
+          "sqrt",
+          5053587
+         ],
+         [
+          "sqrt",
+          "days"
+         ],
+         [
+          "sqrt",
+          "degrees_below_freezing"
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "degrees_below_freezing",
+       "days"
+      ],
+      "order": [
+       "degrees_below_freezing",
+       "ice",
+       "days"
+      ],
+      "reach": [
+       2.4912,
+       29.4764
+      ],
+      "result": "ice",
+      "scales": {
+       "days": [
+        1,
+        [
+         "+",
+         [
+          "/",
+          2000000,
+          1857143
+         ],
+         [
+          "*",
+          [
+           "/",
+           -1000000,
+           1857143
+          ],
+          [
+           "/",
+           1,
+           "days"
+          ]
+         ]
+        ]
+       ],
+       "degrees_below_freezing": [
+        0,
+        [
+         "+",
+         [
+          "/",
+          -1,
+          9
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           9
+          ],
+          "degrees_below_freezing"
+         ]
+        ]
+       ],
+       "ice": [
+        [
+         "*",
+         284401021877,
+         [
+          "^",
+          "ice",
+          2
+         ],
+         [
+          "/",
+          1,
+          [
+           "+",
+           17107200000000,
+           [
+            "*",
+            284401021877,
+            [
+             "^",
+             "ice",
+             2
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "*",
+         [
+          "/",
+          1,
+          [
+           "+",
+           17107200000000,
+           [
+            "*",
+            284401021877,
+            [
+             "^",
+             "ice",
+             2
+            ]
+           ]
+          ]
+         ],
+         [
+          "+",
+          -1900800000000,
+          [
+           "*",
+           306278000000,
+           [
+            "^",
+            "ice",
+            2
+           ]
+          ]
+         ]
+        ]
+       ]
+      }
+     },
+     "unit": "cm",
+     "units": {
+      "degrees_below_freezing": "degrees C"
+     }
+    },
+    "swings": {
+     "days": 16.0179,
+     "degrees_below_freezing": 14.7521
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values.",
+    "Looks for flips at 401 points along each range, so a narrower gap can be missed."
+   ],
+   "solver": "sympy",
+   "status": "inconclusive"
+  },
+  "pulled": {
+   "result": 12.932714645595562,
+   "tips": {
+    "days": [
+     1.46483
+    ],
+    "degrees_below_freezing": [
+     3.28839
+    ]
+   },
+   "world": {
+    "days": 2.45
+   }
+  }
+ },
+ "loan": {
+  "check": {
+   "claim_id": "loan",
+   "details": {
+    "at_best": 1211.96,
+    "flips": {
+     "rate": [
+      0.0388619
+     ],
+     "years": [
+      20.307
+     ]
+    },
+    "formula": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
+    "law": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
+    "says": "monthly = 50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years))). At your best guess, monthly is 1,212 euros. Moving one quantity at a time, the answer flips at years 20.3, at rate 0.0389. Years moves it most, by 1,070 euros across its range: a step of 1 in years takes off 37.6 euros. It takes 200,000 as given.",
+    "shows": {
+     "at": {
+      "rate": [
+       0.02,
+       0.04,
+       0.06
+      ],
+      "years": [
+       10.0,
+       20.0,
+       30.0
+      ]
+     },
+     "claim": [
+      "<",
+      1200.0
+     ],
+     "cost": {
+      "rate": {
+       "adds": 107.951,
+       "per": [
+        "+",
+        [
+         "*",
+         [
+          "/",
+          50000,
+          3
+         ],
+         [
+          "/",
+          1,
+          [
+           "+",
+           1,
+           [
+            "-",
+            [
+             "^",
+             [
+              "+",
+              1,
+              [
+               "*",
+               [
+                "/",
+                1,
+                12
+               ],
+               "rate"
+              ]
+             ],
+             [
+              "*",
+              -12,
+              "years"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "*",
+         [
+          "/",
+          -50000,
+          3
+         ],
+         "rate",
+         "years",
+         [
+          "^",
+          [
+           "+",
+           1,
+           [
+            "-",
+            [
+             "^",
+             [
+              "+",
+              1,
+              [
+               "*",
+               [
+                "/",
+                1,
+                12
+               ],
+               "rate"
+              ]
+             ],
+             [
+              "*",
+              -12,
+              "years"
+             ]
+            ]
+           ]
+          ],
+          -2
+         ],
+         [
+          "/",
+          1,
+          [
+           "+",
+           1,
+           [
+            "*",
+            [
+             "/",
+             1,
+             12
+            ],
+            "rate"
+           ]
+          ]
+         ],
+         [
+          "^",
+          [
+           "+",
+           1,
+           [
+            "*",
+            [
+             "/",
+             1,
+             12
+            ],
+            "rate"
+           ]
+          ],
+          [
+           "*",
+           -12,
+           "years"
+          ]
+         ]
+        ]
+       ],
+       "step": 0.01
+      },
+      "years": {
+       "adds": -37.6025,
+       "per": [
+        "*",
+        -200000,
+        "rate",
+        [
+         "^",
+         [
+          "+",
+          1,
+          [
+           "-",
+           [
+            "^",
+            [
+             "+",
+             1,
+             [
+              "*",
+              [
+               "/",
+               1,
+               12
+              ],
+              "rate"
+             ]
+            ],
+            [
+             "*",
+             -12,
+             "years"
+            ]
+           ]
+          ]
+         ],
+         -2
+        ],
+        [
+         "^",
+         [
+          "+",
+          1,
+          [
+           "*",
+           [
+            "/",
+            1,
+            12
+           ],
+           "rate"
+          ]
+         ],
+         [
+          "*",
+          -12,
+          "years"
+         ]
+        ],
+        [
+         "log",
+         [
+          "+",
+          1,
+          [
+           "*",
+           [
+            "/",
+            1,
+            12
+           ],
+           "rate"
+          ]
+         ]
+        ]
+       ],
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "rate": [
+       0.0388619
+      ],
+      "years": [
+       20.307
+      ]
+     },
+     "law": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
+     "leans": {
+      "gives": [
+       "*",
+       [
+        "/",
+        1,
+        12
+       ],
+       "held_1",
+       "rate",
+       [
+        "/",
+        1,
+        [
+         "+",
+         1,
+         [
+          "-",
+          [
+           "^",
+           [
+            "+",
+            1,
+            [
+             "*",
+             [
+              "/",
+              1,
+              12
+             ],
+             "rate"
+            ]
+           ],
+           [
+            "*",
+            -12,
+            "years"
+           ]
+          ]
+         ]
+        ]
+       ]
+      ],
+      "held": {
+       "held_1": 200000.0
+      }
+     },
+     "moves": [
+      "years",
+      "rate"
+     ],
+     "result": "monthly",
+     "rule": {
+      "gives": {
+       "monthly": [
+        [
+         "*",
+         [
+          "/",
+          50000,
+          3
+         ],
+         "rate",
+         [
+          "/",
+          1,
+          [
+           "+",
+           1,
+           [
+            "-",
+            [
+             "^",
+             [
+              "+",
+              1,
+              [
+               "*",
+               [
+                "/",
+                1,
+                12
+               ],
+               "rate"
+              ]
+             ],
+             [
+              "*",
+              -12,
+              "years"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ],
+       "years": [
+        [
+         "*",
+         [
+          "/",
+          -1,
+          12
+         ],
+         [
+          "/",
+          1,
+          [
+           "log",
+           [
+            "+",
+            1,
+            [
+             "*",
+             [
+              "/",
+              1,
+              12
+             ],
+             "rate"
+            ]
+           ]
+          ]
+         ],
+         [
+          "log",
+          [
+           "+",
+           1,
+           [
+            "*",
+            [
+             "/",
+             -50000,
+             3
+            ],
+            "rate",
+            [
+             "/",
+             1,
+             "monthly"
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "rate",
+       "years"
+      ],
+      "reach": [
+       739.23,
+       2220.42
+      ],
+      "result": "monthly"
+     },
+     "unit": "euros"
+    },
+    "swings": {
+     "rate": 421.095,
+     "years": 1070.07
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values.",
+    "Looks for flips at 401 points along each range, so a narrower gap can be missed."
+   ],
+   "solver": "sympy",
+   "status": "counterexample"
+  },
+  "pulled": {
+   "result": 1411.992382689107,
+   "tips": {
+    "rate": [],
+    "years": [
+     20.307
+    ]
+   },
+   "world": {
+    "years": 16.0
+   }
+  }
+ },
+ "norule": {
+  "check": {
+   "claim_id": "till",
+   "details": {
+    "at_best": 2.48007,
+    "comes_down_to": {
+     "drops": [],
+     "text": "seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers"
+    },
+    "flips": {
+     "minutes_between_customers": [
+      2.33391
+     ],
+     "seconds_to_serve": [
+      97.3499
+     ]
+    },
+    "formula": "0.000277778*seconds_to_serve**2/(minutes_between_customers - 0.0166667*seconds_to_serve)",
+    "law": "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))",
+    "says": "average_wait = seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve)). It comes down to seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers. At your best guess, average wait is 2.48 minutes. Moving one quantity at a time, the answer flips at seconds to serve 97.3, at minutes between customers 2.33. Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
+    "shows": {
+     "at": {
+      "minutes_between_customers": [
+       2.0,
+       2.5,
+       3.0
+      ],
+      "seconds_to_serve": [
+       75.0,
+       92.5,
+       110.0
+      ]
+     },
+     "claim": [
+      "<",
+      3.0
+     ],
+     "comes_down_to": {
+      "drops": [],
+      "text": "seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers"
+     },
+     "cost": {
+      "minutes_between_customers": {
+       "adds": -0.234338,
+       "per": [
+        "*",
+        [
+         "/",
+         -1,
+         3600
+        ],
+        [
+         "^",
+         "seconds_to_serve",
+         2
+        ],
+        [
+         "^",
+         [
+          "+",
+          "minutes_between_customers",
+          [
+           "*",
+           [
+            "/",
+            -1,
+            60
+           ],
+           "seconds_to_serve"
+          ]
+         ],
+         -2
+        ]
+       ],
+       "step": 0.1
+      },
+      "seconds_to_serve": {
+       "adds": 0.0987623,
+       "per": [
+        "+",
+        [
+         "*",
+         [
+          "/",
+          1,
+          1800
+         ],
+         "seconds_to_serve",
+         [
+          "/",
+          1,
+          [
+           "+",
+           "minutes_between_customers",
+           [
+            "*",
+            [
+             "/",
+             -1,
+             60
+            ],
+            "seconds_to_serve"
+           ]
+          ]
+         ]
+        ],
+        [
+         "*",
+         [
+          "/",
+          1,
+          216000
+         ],
+         [
+          "^",
+          "seconds_to_serve",
+          2
+         ],
+         [
+          "^",
+          [
+           "+",
+           "minutes_between_customers",
+           [
+            "*",
+            [
+             "/",
+             -1,
+             60
+            ],
+            "seconds_to_serve"
+           ]
+          ],
+          -2
+         ]
+        ]
+       ],
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "minutes_between_customers": [
+       2.33391
+      ],
+      "seconds_to_serve": [
+       97.3499
+      ]
+     },
+     "law": "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))",
+     "moves": [
+      "seconds_to_serve",
+      "minutes_between_customers"
+     ],
+     "result": "average_wait",
+     "unit": "minutes"
+    },
+    "swings": {
+     "minutes_between_customers": 3.55584,
+     "seconds_to_serve": 3.79167
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values."
+   ],
+   "solver": "sympy",
+   "status": "inconclusive"
+  },
+  "pulled": {
+   "result": 1.8889534883720933,
+   "tips": {
+    "minutes_between_customers": [
+     2.10188
+    ],
+    "seconds_to_serve": [
+     97.3499
+    ]
+   },
+   "world": {
+    "seconds_to_serve": 85.5
+   }
+  }
+ },
+ "till": {
+  "check": {
+   "claim_id": "till",
+   "details": {
+    "at_best": 2.48007,
+    "comes_down_to": {
+     "drops": [],
+     "text": "seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers"
+    },
+    "flips": {
+     "minutes_between_customers": [
+      2.33391
+     ],
+     "seconds_to_serve": [
+      97.3499
+     ]
+    },
+    "formula": "0.000277778*seconds_to_serve**2/(minutes_between_customers - 0.0166667*seconds_to_serve)",
+    "law": "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))",
+    "says": "average_wait = seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve)). It comes down to seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers. At your best guess, average wait is 2.48 minutes. Moving one quantity at a time, the answer flips at seconds to serve 97.3, at minutes between customers 2.33. Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
+    "shows": {
+     "at": {
+      "minutes_between_customers": [
+       2.0,
+       2.5,
+       3.0
+      ],
+      "seconds_to_serve": [
+       75.0,
+       92.5,
+       110.0
+      ]
+     },
+     "claim": [
+      "<",
+      3.0
+     ],
+     "comes_down_to": {
+      "drops": [],
+      "text": "seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers"
+     },
+     "cost": {
+      "minutes_between_customers": {
+       "adds": -0.234338,
+       "per": [
+        "*",
+        [
+         "/",
+         -1,
+         3600
+        ],
+        [
+         "^",
+         "seconds_to_serve",
+         2
+        ],
+        [
+         "^",
+         [
+          "+",
+          "minutes_between_customers",
+          [
+           "*",
+           [
+            "/",
+            -1,
+            60
+           ],
+           "seconds_to_serve"
+          ]
+         ],
+         -2
+        ]
+       ],
+       "step": 0.1
+      },
+      "seconds_to_serve": {
+       "adds": 0.0987623,
+       "per": [
+        "+",
+        [
+         "*",
+         [
+          "/",
+          1,
+          1800
+         ],
+         "seconds_to_serve",
+         [
+          "/",
+          1,
+          [
+           "+",
+           "minutes_between_customers",
+           [
+            "*",
+            [
+             "/",
+             -1,
+             60
+            ],
+            "seconds_to_serve"
+           ]
+          ]
+         ]
+        ],
+        [
+         "*",
+         [
+          "/",
+          1,
+          216000
+         ],
+         [
+          "^",
+          "seconds_to_serve",
+          2
+         ],
+         [
+          "^",
+          [
+           "+",
+           "minutes_between_customers",
+           [
+            "*",
+            [
+             "/",
+             -1,
+             60
+            ],
+            "seconds_to_serve"
+           ]
+          ],
+          -2
+         ]
+        ]
+       ],
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "minutes_between_customers": [
+       2.33391
+      ],
+      "seconds_to_serve": [
+       97.3499
+      ]
+     },
+     "law": "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))",
+     "moves": [
+      "seconds_to_serve",
+      "minutes_between_customers"
+     ],
+     "result": "average_wait",
+     "rule": {
+      "gives": {
+       "average_wait": [
+        [
+         "*",
+         [
+          "/",
+          1,
+          3600
+         ],
+         [
+          "^",
+          "seconds_to_serve",
+          2
+         ],
+         [
+          "/",
+          1,
+          [
+           "+",
+           "minutes_between_customers",
+           [
+            "*",
+            [
+             "/",
+             -1,
+             60
+            ],
+            "seconds_to_serve"
+           ]
+          ]
+         ]
+        ]
+       ],
+       "minutes_between_customers": [
+        [
+         "+",
+         [
+          "*",
+          [
+           "/",
+           1,
+           60
+          ],
+          "seconds_to_serve"
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           3600
+          ],
+          [
+           "/",
+           1,
+           "average_wait"
+          ],
+          [
+           "^",
+           "seconds_to_serve",
+           2
+          ]
+         ]
+        ]
+       ],
+       "seconds_to_serve": [
+        [
+         "+",
+         [
+          "*",
+          [
+           "/",
+           1,
+           2
+          ],
+          [
+           "sqrt",
+           [
+            "+",
+            [
+             "*",
+             3600,
+             [
+              "^",
+              "average_wait",
+              2
+             ]
+            ],
+            [
+             "*",
+             14400,
+             "average_wait",
+             "minutes_between_customers"
+            ]
+           ]
+          ]
+         ],
+         [
+          "*",
+          -30,
+          "average_wait"
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "seconds_to_serve",
+       "minutes_between_customers"
+      ],
+      "order": [
+       "minutes_between_customers",
+       "seconds_to_serve",
+       "average_wait"
+      ],
+      "reach": [
+       0.8928,
+       20.1667
+      ],
+      "result": "average_wait",
+      "scales": {
+       "average_wait": [
+        1,
+        [
+         "+",
+         [
+          "/",
+          11200700,
+          10704833
+         ],
+         [
+          "*",
+          [
+           "/",
+           -10000000,
+           10704833
+          ],
+          [
+           "/",
+           1,
+           "average_wait"
+          ]
+         ]
+        ]
+       ],
+       "minutes_between_customers": [
+        0,
+        [
+         "+",
+         -2,
+         "minutes_between_customers"
+        ]
+       ],
+       "seconds_to_serve": [
+        [
+         "*",
+         10704833,
+         [
+          "^",
+          "seconds_to_serve",
+          2
+         ],
+         [
+          "/",
+          1,
+          [
+           "+",
+           36000000000,
+           [
+            "*",
+            10704833,
+            [
+             "^",
+             "seconds_to_serve",
+             2
+            ]
+           ]
+          ]
+         ]
+        ],
+        [
+         "*",
+         [
+          "/",
+          1,
+          [
+           "+",
+           36000000000,
+           [
+            "*",
+            10704833,
+            [
+             "^",
+             "seconds_to_serve",
+             2
+            ]
+           ]
+          ]
+         ],
+         [
+          "+",
+          -72000000000,
+          [
+           "*",
+           11200700,
+           [
+            "^",
+            "seconds_to_serve",
+            2
+           ]
+          ],
+          [
+           "*",
+           600000000,
+           "seconds_to_serve"
+          ]
+         ]
+        ]
+       ]
+      },
+      "while": [
+       [
+        [
+         "*",
+         [
+          "/",
+          1,
+          60
+         ],
+         "seconds_to_serve"
+        ],
+        "<",
+        "minutes_between_customers"
+       ]
+      ]
+     },
+     "unit": "minutes"
+    },
+    "swings": {
+     "minutes_between_customers": 3.55584,
+     "seconds_to_serve": 3.79167
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values."
+   ],
+   "solver": "sympy",
+   "status": "inconclusive"
+  },
+  "pulled": {
+   "result": 1.8889534883720933,
+   "tips": {
+    "minutes_between_customers": [
+     2.10188
+    ],
+    "seconds_to_serve": [
+     97.3499
+    ]
+   },
+   "world": {
+    "seconds_to_serve": 85.5
+   }
+  }
+ },
+ "two_seconds": {
+  "check": {
+   "claim_id": "two_seconds",
+   "details": {
+    "absent": [
+     "grip"
+    ],
+    "at_best": 10.0,
+    "comes_down_to": {
+     "drops": [
+      "speed",
+      "grip"
+     ],
+     "text": "reaction_time < 2"
+    },
+    "flips": {
+     "reaction_time": [
+      2.0
+     ]
+    },
+    "formula": "0.277778*gap_seconds*speed - 0.277778*reaction_time*speed",
+    "law": "5*speed*(2 - reaction_time)/18",
+    "says": "room_left = 5*speed*(2 - reaction_time)/18. Grip drops out altogether: the law does not depend on it. It comes down to reaction_time < 2. Speed drops out: it changes how big room left is, never whether it is above 0 m. At your best guess, room left is 10 m. Moving one quantity at a time, the answer flips at reaction time 2 seconds. Reaction time moves it most, by 45 m across its range: 0.1 seconds more takes off 2.5 m.",
+    "shows": {
+     "absent": [
+      "grip"
+     ],
+     "at": {
+      "grip": [
+       0.3,
+       0.6,
+       0.9
+      ],
+      "reaction_time": [
+       0.7,
+       1.6,
+       2.5
+      ],
+      "speed": [
+       50.0,
+       90.0,
+       130.0
+      ]
+     },
+     "claim": [
+      ">",
+      0.0
+     ],
+     "comes_down_to": {
+      "drops": [
+       "speed",
+       "grip"
+      ],
+      "text": "reaction_time < 2"
+     },
+     "cost": {
+      "grip": {
+       "adds": 0.0,
+       "per": 0,
+       "step": 0.1
+      },
+      "reaction_time": {
+       "adds": -2.5,
+       "per": [
+        "*",
+        [
+         "/",
+         -5,
+         18
+        ],
+        "speed"
+       ],
+       "step": 0.1
+      },
+      "speed": {
+       "adds": 0.111111,
+       "per": [
+        "+",
+        [
+         "/",
+         5,
+         9
+        ],
+        [
+         "*",
+         [
+          "/",
+          -5,
+          18
+         ],
+         "reaction_time"
+        ]
+       ],
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "reaction_time": [
+       2.0
+      ]
+     },
+     "law": "5*speed*(2 - reaction_time)/18",
+     "moves": [
+      "reaction_time",
+      "speed",
+      "grip"
+     ],
+     "result": "room_left",
+     "rule": {
+      "fixed": {
+       "gap_seconds": 2.0
+      },
+      "gives": {
+       "reaction_time": [
+        [
+         "*",
+         [
+          "/",
+          -18,
+          5
+         ],
+         [
+          "/",
+          1,
+          "speed"
+         ],
+         [
+          "+",
+          "room_left",
+          [
+           "*",
+           [
+            "/",
+            -5,
+            9
+           ],
+           "speed"
+          ]
+         ]
+        ]
+       ],
+       "room_left": [
+        [
+         "+",
+         [
+          "*",
+          [
+           "/",
+           5,
+           9
+          ],
+          "speed"
+         ],
+         [
+          "*",
+          [
+           "/",
+           -5,
+           18
+          ],
+          "reaction_time",
+          "speed"
+         ]
+        ]
+       ],
+       "speed": [
+        [
+         "*",
+         18,
+         "room_left",
+         [
+          "/",
+          1,
+          [
+           "+",
+           10,
+           [
+            "*",
+            -5,
+            "reaction_time"
+           ]
+          ]
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "speed",
+       "grip",
+       "reaction_time"
+      ],
+      "reach": [
+       -18.0556,
+       46.9445
+      ],
+      "result": "room_left"
+     },
+     "unit": "m",
+     "units": {
+      "reaction_time": "seconds",
+      "speed": "km/h"
+     }
+    },
+    "swings": {
+     "grip": 2.84217e-14,
+     "reaction_time": 45.0,
+     "speed": 8.88889
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values."
+   ],
+   "solver": "sympy",
+   "status": "inconclusive"
+  },
+  "pulled": {
+   "result": 19.0,
+   "tips": {
+    "grip": [],
+    "reaction_time": [
+     2.0
+    ],
+    "speed": []
+   },
+   "world": {
+    "reaction_time": 1.24
+   }
+  }
+ }
+}

@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import unittest
@@ -103,6 +104,39 @@ def written(cases):
     """The fixture as a file: one claim to a line, so that a change shows as the claims it changes."""
     return "{\n" + ",\n".join(f"{json.dumps(name)}: {json.dumps(one, sort_keys=True, separators=(',', ':'))}"
                                for name, one in sorted(cases.items())) + "\n}\n"
+
+
+FORMS = ROOT / "tests" / "fixtures" / "sympy_checks.json"
+
+
+def form_checks():
+    """SymPy's evidence on a few models, for its form in node, with one pulled world each and what SymPy finds there: the
+    value on each other scale that gives the claim's limit, worked out again by the solver with that world as the best guess."""
+    import sympy as sp
+
+    from formalgen.solvers import sympy as solver
+
+    worked = json.loads((ROOT / "tests" / "fixtures" / "sympy_worked.json").read_text())
+    specs = {name: MODELS[name] for name in ("till", "caffeine", "heat", "loan")} | {
+        name: worked[name]["model"] for name in ("two_seconds", "ice")}
+    found = {}
+    for name, spec in specs.items():
+        check = _evidence(spec, id=name)
+        m = Model(spec).narrowed()
+        top = check["details"]["shows"]["moves"][0]
+        row = m.quantities[top]
+        moved = round(row["low"] + 0.3 * (row["high"] - row["low"]), 6)
+        there = json.loads(json.dumps(spec))
+        there["quantities"][top]["best"] = moved
+        m2 = Model(there).narrowed()
+        tips = {other: [float(v) for v in solver._flips(sp, m2, other)[0]] for other in m2.free}
+        found[name] = dict(check={key: check[key] for key in ("solver", "claim_id", "kind", "status", "details", "limitations")},
+                           pulled=dict(world={top: moved}, tips=_tidied(tips), result=float(m2.at(m2.best()))))
+    # Without a rule, the form still shows what SymPy found at the best guess, and has nothing for any other world.
+    norule = json.loads(json.dumps(found["till"]))
+    del norule["check"]["details"]["shows"]["rule"]
+    found["norule"] = norule
+    return json.loads(json.dumps(found))
 
 
 def _close(a, b, width):
@@ -844,6 +878,22 @@ class LawBounds(unittest.TestCase):
                 step.stop()
 
 
+class FormTests(unittest.TestCase):
+    """SymPy's living form (milfoil/web/solvers/sympy.js), driven in node with what SymPy returns now."""
+
+    def test_the_form_fixture_is_what_sympy_returns_now(self):
+        self.assertEqual(form_checks(), json.loads(FORMS.read_text()),
+                         "Write the fixtures again: PYTHONPATH=. python tests/test_solver_sympy.py --write")
+
+    def test_the_form_answers_each_world_as_sympy_does(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        run = subprocess.run([node, str(ROOT / "tests" / "solver_sympy_form.mjs"), str(FORMS)], capture_output=True, text=True,
+                             timeout=180)
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+
+
 def _numbers(tree):
     if isinstance(tree, int):
         yield tree
@@ -866,6 +916,7 @@ def _floats(value):
 if __name__ == "__main__":
     if "--write" in sys.argv:
         FIXTURE.write_text(written(fixture()))
-        print("wrote", FIXTURE.relative_to(ROOT))
+        FORMS.write_text(json.dumps(form_checks(), indent=1, sort_keys=True) + "\n")
+        print("wrote", FIXTURE.relative_to(ROOT), "and", FORMS.relative_to(ROOT))
     else:
         unittest.main()
