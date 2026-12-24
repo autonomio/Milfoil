@@ -11,7 +11,12 @@
   margin: .5rem 0 1.1rem; max-width: 46rem; color: var(--pa-ink); font-size: 14px; line-height: 1.35;
 }
 .solver-form[data-solver="pyagrum"] p { margin: 0 }
-.solver-form[data-solver="pyagrum"] button { font: inherit; color: inherit; background: none; border: none; padding: 0; text-align: inherit }
+/* The page may size, round and fade every button its own way. Here a button is only as big as what it holds. */
+.solver-form[data-solver="pyagrum"] button {
+  font: inherit; color: inherit; background: none; border: none; padding: 0; text-align: inherit; min-height: 0; min-width: 0;
+  border-radius: 0;
+}
+.solver-form[data-solver="pyagrum"] button:disabled { opacity: 1 }
 .solver-form[data-solver="pyagrum"] button:focus-visible { outline: 2px solid var(--pa-blue); outline-offset: 2px }
 .solver-form[data-solver="pyagrum"] .pyagrum-head { margin-bottom: 4px; font-weight: 600 }
 .solver-form[data-solver="pyagrum"] .pyagrum-note { margin: 2px 0; color: var(--pa-muted) }
@@ -144,8 +149,10 @@
 /* The glyph under the sentence's number: the same thing in ten pixels. Press it to see the move again. */
 .pyagrum-number { position: relative; display: inline-block; padding-bottom: 11px; line-height: 1.1 }
 .pyagrum-glyph {
-  display: inline-block; width: 36px; height: 10px; padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; vertical-align: middle;
+  display: inline-block; width: 36px; height: 10px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none;
+  cursor: pointer; line-height: 0; vertical-align: middle;
 }
+button.pyagrum-glyph:enabled:hover { background: none }
 .pyagrum-number > .pyagrum-glyph { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%) }
 .pyagrum-glyph:focus-visible { outline: 2px solid var(--blue, #2f51a8); outline-offset: 1px }
 .pyagrum-glyph svg { display: block; overflow: hidden }
