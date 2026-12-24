@@ -1,0 +1,50 @@
+/* The thread: a claim's shared small model as one possible world across a scale for each quantity and the result.
+   Its size, scales and place never change. Only the world on it and the one mark being read do. */
+.thread { position:relative; margin:14px 0 18px; padding:0; container-type:inline-size; color:var(--ink); background:var(--paper) }
+/* Where there is height for it, the thread stays in view while its claim's sentences are read under it. */
+@media (min-height:760px) and (min-width:700px) {
+  .r-findings .thread { position:sticky; top:0; z-index:2; padding:10px 0 6px; margin-top:4px; box-shadow:0 10px 12px -12px color-mix(in srgb,var(--ink) 30%,transparent) }
+}
+.thread-head .givens { margin-top:0 }
+/* The page scrolls over the chart. Only a knob, once pressed, keeps the finger for itself. */
+.thread-frame { position:relative; margin:4px 0 0 }
+.thread-chart { stroke:none; display:block; width:100%; height:auto; overflow:visible; font-variant-numeric:tabular-nums; user-select:none; -webkit-user-select:none }
+.thread-scale { fill:none; stroke:var(--ink); stroke-width:1.2; stroke-linecap:round; opacity:.78 }
+.thread-minor { fill:none; stroke:var(--muted); stroke-width:1; opacity:.55 }
+/* Words keep a rim of paper, so a line passing under them never cuts them. */
+.thread-chart text { stroke:var(--paper); stroke-width:4px; paint-order:stroke; stroke-linejoin:round }
+.thread-tick { fill:var(--muted); font-size:12px }
+.thread-name { fill:var(--ink); font-size:13px }
+.thread-name.thread-answer { font-weight:600 }
+/* The label the thread crosses steps back. The Assuming line says the value. */
+.thread-tick.crossed { opacity:.18 }
+/* The claim's own limit on the result's scale. No wash: a shaded side reads as a second answer. */
+.thread-limit { stroke:var(--pink); stroke-width:2; stroke-linecap:round }
+.thread-limit-text { fill:var(--pink); font-size:12px }
+.thread-was { fill:none; stroke:var(--muted); stroke-width:1.3; stroke-dasharray:.1 5; stroke-linecap:round }
+.thread-line { fill:none; stroke:var(--ink); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round }
+.thread-line.broken { stroke:var(--muted); stroke-dasharray:2 5 }
+.thread-knob .ring { fill:var(--paper); stroke:var(--ink); stroke-width:1.5 }
+.thread-knob.moved .ring { stroke:var(--pink); stroke-width:2 }
+.thread-knob .halo { fill:var(--blue); opacity:0; transition:opacity .15s }
+.thread-knob .hit { fill:transparent; cursor:grab; touch-action:none }
+.thread-knob.still .hit { cursor:default }
+.thread-knob.still .ring { stroke:var(--muted) }
+.thread-knob:hover .halo, .thread-knob.held .halo { opacity:.16 }
+.thread-knob.held .hit { cursor:grabbing }
+.thread .thread-note { margin:2px 0 0 !important; font-size:15px; line-height:1.4; color:var(--muted) }
+.thread .thread-note[hidden] { display:none }
+/* A mark is a form's own. It inks only while its solver's sentence is read, and eases in. */
+.thread-mark { color:var(--ink); pointer-events:none }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=reduced]) .thread-mark { animation:thread-ink .25s ease-out }
+  :root:not([data-motion=reduced]) .thread-line, :root:not([data-motion=reduced]) .thread-knob { transition:stroke .2s }
+}
+@keyframes thread-ink { from { opacity:0 } }
+/* The thread's bar wraps, so that Keep, Reset and Ask stay in reach on any width. */
+.thread .rerun-bar { flex-wrap:wrap; white-space:normal; row-gap:2px; padding-top:4px; padding-bottom:4px }
+.thread .rerun-status { flex:1 1 auto; flex-wrap:wrap; row-gap:2px; min-width:0 }
+@container (max-width:520px) {
+  .thread-tick { font-size:11px }
+  .thread-name { font-size:12px }
+}

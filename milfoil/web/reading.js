@@ -193,7 +193,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
     parts_.flatMap(c=>c.sections).map(i=>({label:eyebrow(order[i].title)[1],detail:"",gist:said(i),options:[],chapter:{sections:[i]},plain:true})));
   const at=kind=>order.findIndex(s=>s.kind===kind);
   const proof=at("evidence"), next=at("review");
-  const slides=[];
+  const slides=[], threads=[];
   let reader=null;
   const jump=i=>reader?.jump(i);
   let note=0;
@@ -328,15 +328,24 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       for (const plot of order[i].plots.filter(p=>!shown.has(p))) calculation(add(list,"li"),plot);
       for (const lines of parts.solvers) {
         const item=add(list,"li");
+        let figure=null;
+        const arriving=[];
         for (const {line,code,check,context} of lines) {
           if (!line) continue;
+          // The claim's thread stands over its solvers' sentences.
+          if (check && figure===null) figure=parts.thread?.(item,context) ?? false;
           const sentence=add(item,"p","",line);
           // A solver with a living form draws it beside its own sentence.
-          if (check) parts.forms?.attach(sentence,check,context);
+          if (check) arriving.push(parts.forms?.attach(sentence,check,context));
           if (!code) continue;
           const box=details(item,"Show the code");
           box.classList.add("r-calc");
           add(box,"pre","",code);
+        }
+        // Forms arrive one by one. Once they are in, the thread draws their marks and passes them the world on show.
+        if (figure) {
+          threads.push(figure);
+          Promise.all(arriving).then(()=>figure.refresh(),()=>figure.refresh());
         }
       }
       parts.record(details(slide,answer.contrast?"Competing explanations and how to test them":"The full record"));
@@ -416,5 +425,5 @@ export function reading(page, {turn, answer, sections, add, button, details, run
   }
   const watch=enliven(page);
   return {slides:placed,sections:shown,onIndex,bind(r){ reader={jump:i=>r.jump(placed.indexOf(slides[i]))}; },
-    dispose(){ watch?.disconnect(); clearHints(); }};
+    dispose(){ watch?.disconnect(); clearHints(); for (const figure of threads) figure.dispose(); }};
 }

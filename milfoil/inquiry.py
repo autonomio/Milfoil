@@ -1,6 +1,7 @@
 """Research turns. The researcher owns the design, Milfoil owns the evidence."""
 
 from fractions import Fraction
+from functools import lru_cache
 import json
 from math import isfinite
 import re
@@ -15,7 +16,7 @@ from pydantic import Field, ValidationError
 from formalgen import milfoil as solving
 from formalgen.milfoil import CARDS, GENERAL
 from formalgen.phenomena import FAMILIES, model, standing
-from formalgen.small_model import FORMAT
+from formalgen.small_model import FORMAT, Model as SmallModel, sentence as stated
 from . import agent, execution, follow_up
 from .follow_up import FollowUp
 from .resolvent import record_ids
@@ -351,7 +352,9 @@ A reading in inspected is the researcher's own observation at one sweep point, i
 unit. fits names the cases within its tolerance. Without fits, run the rerun to tell them apart.
 kept lists reruns the researcher kept on earlier figures: fixed replaced the givens in written_for
 of the run whose source in research_state has that receipt_id as its locator. Rerun them as checks
-before comparing them.
+before comparing them. A pull in inspected or kept is the researcher's own world on a claim's thread:
+pulled replaced written_for in that claim's model. The page worked it out from the rule a solver
+returned. Check it as a claim before citing it.
 End with one short question about the next decision and exactly four distinct choices.
 Each choice is a concrete action the researcher can take now, specific to this finding.
 Make the difference between actions clear in a few words (64 characters maximum).
@@ -906,9 +909,13 @@ def _kept_runs(turns, kept, sources):
         if entry["turn"] >= len(turns):
             continue
         turn = turns[entry["turn"]]
-        element = turn["answer"]["elements"][entry["element"]]
-        check = turn["checks"][element["check"]]
+        # A kept pull belongs to a claim's check. A kept rerun belongs to a figure's.
+        element = turn["answer"]["elements"][entry["element"]] if "element" in entry else None
+        check = turn["checks"][element["check"] if element else entry["check"]]
         if check["receipt_id"] not in known:
+            continue
+        if not element:
+            runs.append(dict(turn=entry["turn"] + 1, receipt_id=check["receipt_id"]) | _pull(turn, entry))
             continue
         written = rerun_held(check["request"])
         runs.append(dict(turn=entry["turn"] + 1, figure=element["title"], purpose=check["purpose"],
@@ -1195,6 +1202,43 @@ class VisualFocus(Record):
     started: float | None = Field(default=None, ge=0)
 
 
+class PullFocus(Record):
+    """A world the reader pulled a claim's thread to. The claim keeps its own model."""
+    check: int = Field(ge=0)
+    claim: str = Field(min_length=1, max_length=200)
+    fixed: dict[str, Number] = Field(min_length=1)
+
+
+def _pulled(turn, check, claim, fixed):
+    """The statement and best guess of the claim a pulled world belongs to, once the world names only the claim's
+    quantities and result. The names are read from the small model as written. The model itself is built once, the first
+    time one of its pulls is checked, and not again on every action while a pull is on show or kept."""
+    checks = turn.get("checks", [])
+    request = checks[check]["request"] if check < len(checks) and turn.get("answer") else {}
+    asked = [c for c in (request.get("document") or request).get("claims") or [] if isinstance(c, dict) and c.get("id") == claim]
+    spec = (asked[0].get("parameters") or {}).get("model") if asked else None
+    if not isinstance(spec, dict) or not isinstance(spec.get("quantities"), dict):
+        raise ValueError("Unknown claim")
+    if not set(fixed) <= {*spec["quantities"], spec.get("result")}:
+        raise ValueError("Pull only the claim's own quantities and result")
+    return _written(canonical(spec))
+
+
+@lru_cache(maxsize=64)
+def _written(spec):
+    """The statement and best guess of a small model given as canonical JSON."""
+    model = SmallModel(json.loads(spec))
+    return stated(model.statement), tuple(model.best().items())
+
+
+def _pull(turn, selection):
+    """What the reader saw on a claim's thread, against what the claim was written for."""
+    statement, best = _pulled(turn, selection["check"], selection["claim"], selection["fixed"])
+    best = dict(best)
+    return dict(claim=selection["claim"], check=selection["check"], statement=statement, pulled=selection["fixed"],
+                written_for={k: best[k] for k in selection["fixed"] if k in best})
+
+
 class Layout(Record):
     page: Literal["current", "path", "journal", "board"] = "current"
     focus: int | None = None
@@ -1203,12 +1247,17 @@ class Layout(Record):
     status: bool = True
     theme: Literal["dark", "light"] = "dark"
     setup: Literal["lenses", "solvers", "rubric"] = "lenses"
-    inspect: MapFocus | PlotFocus | DrawingFocus | VisualFocus | Record = Record()
+    inspect: MapFocus | PlotFocus | DrawingFocus | VisualFocus | PullFocus | Record = Record()
 
     def check(self, turns):
         if self.focus is not None and not 0 <= self.focus < len(turns):
             raise ValueError("Unknown turn")
         selected = self.inspect
+        if isinstance(selected, PullFocus):
+            turn = turns[self.focus if self.focus is not None else -1] if turns else {}
+            if self.page != "current":
+                raise ValueError("Unknown claim")
+            _pulled(turn, selected.check, selected.claim, selected.fixed)
         if isinstance(selected, (MapFocus, PlotFocus, DrawingFocus, VisualFocus)):
             turn = turns[self.focus if self.focus is not None else -1] if turns else {}
             elements = (turn.get("answer") or {}).get("elements", [])
@@ -1258,10 +1307,30 @@ class KeptRerun(Record):
     fixed: dict[str, Number] = Field(min_length=1)
 
 
+class KeptPull(Record):
+    """A world the reader kept on the thread of one claim of a completed turn."""
+    turn: int = Field(ge=0)
+    check: int = Field(ge=0)
+    claim: str = Field(min_length=1, max_length=200)
+    fixed: dict[str, Number] = Field(min_length=1)
+
+
 def check_kept(turns, kept):
-    """Each kept rerun belongs to a plotted experiment of a completed turn and changes only the givens it lists."""
+    """Each kept rerun belongs to a plotted experiment of a completed turn and changes only the givens it lists.
+    Each kept pull belongs to a claim of a completed turn and names only the claim's quantities and result."""
     shelves = {}
     for entry in kept:
+        if "claim" in entry:
+            if entry["turn"] >= len(turns):
+                raise ValueError("A kept pull names no claim")
+            _pulled(turns[entry["turn"]], entry["check"], entry["claim"], entry["fixed"])
+            shelf = shelves.setdefault((entry["turn"], entry["check"], entry["claim"]), [])
+            if entry["fixed"] in shelf:
+                raise ValueError("This pull is already kept")
+            if len(shelf) == KEPT:
+                raise ValueError(f"Keep at most {KEPT} pulls on one thread")
+            shelf.append(entry["fixed"])
+            continue
         n, i, fixed = entry["turn"], entry["element"], entry["fixed"]
         answer = turns[n]["answer"] if n < len(turns) else None
         if not answer or i >= len(answer["elements"]) or answer["elements"][i]["kind"] != "plot":
@@ -1295,7 +1364,7 @@ class Action(Record):
     layout: dict = {}
     thread: str = ""
     reply: Reply | None = None
-    kept: KeptRerun | None = None
+    kept: KeptRerun | KeptPull | None = None
 
 
 def blank():
@@ -1317,6 +1386,8 @@ def _played(selection):
 
 def _reference(turn, selection):
     """Resolve the live cursor before starting a new turn."""
+    if "claim" in selection:
+        return _pull(turn, selection)
     element = turn["answer"]["elements"][selection["element"]]
     reference = dict(title=element["title"], element=selection["element"])
     if "selected" in selection:

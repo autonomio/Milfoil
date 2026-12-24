@@ -13,6 +13,7 @@ import {stage} from "./explore.js";
 import {board} from "./board.js";
 import {watch, seen, stale, returned, arrived} from "./renew.js";
 import {solverForms} from "./solver-forms.js";
+import {drawThread} from "./thread.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -726,11 +727,13 @@ function told({claim,evidence}) {
     ...evidence.map(verdict)];
 }
 // The same lines, each beside the code that a solver ran for it, if an agent wrote any, and the check a line says.
-function findings({request,response}) {
+// Each claim's lines, with the context its forms and its thread draw from. source is the turn's check that asked it.
+function findings({request,response},source) {
   const asked=(request.document||request).claims||[];
   return claimed(response).map(item=>{
-    const code=asked.find(({id})=>id===item.claim.id)?.parameters.fuller||{};
-    const context={claim:item.claim,checks:item.evidence};
+    const spec=asked.find(({id})=>id===item.claim.id)?.parameters;
+    const code=spec?.fuller||{};
+    const context={claim:item.claim,checks:item.evidence,model:spec?.model??null,source};
     return told(item)?.map((line,i)=>({line,code:code[item.evidence[i-2]?.solver]?.code,check:item.evidence[i-2],context}));
   }).filter(Boolean);
 }
@@ -907,6 +910,20 @@ function canvas(parent,turn,index,anchor) {
   else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
   forkButton(actions).id="fork";
   const applied=same(answer.proposal,thread.design);
+  // A claim's thread is the what-if of its small model. It is pulled, kept, reset and asked about as a figure's rerun is,
+  // and a pull settles into the canvas view the same way.
+  function pulls(holder,context) {
+    const {claim,source}=context, id=claim.id;
+    const ours=k=>k.check===source && k.claim===id;
+    const at=fixed=>({inspect:{check:source,claim:id,fixed}});
+    const shelve=action=>fixed=>send(action,{kept:{turn:index,check:source,claim:id,fixed},layout:at(fixed)},{wait:true});
+    return drawThread({holder,context,forms,add,button,icon,key:"claim-"+index+"-"+source+"-"+String(id).replace(/[^\w-]/g,"_"),
+      saved:ours(layout.inspect)?layout.inspect.fixed:null,
+      settle:fixed=>fixed?view(at(fixed)):ours(state.layout.inspect)?view({inspect:{}}):null,
+      kept:(thread.kept??[]).filter(k=>k.turn===index && ours(k)).map(k=>k.fixed),
+      keep:shelve("keep"),unkeep:shelve("unkeep"),
+      ask:$("composer").hidden?null:draftAbout});
+  }
   function setup(frame) {
     const plan=answer.proposal;
     const section=add(frame,"div","approach");
@@ -988,6 +1005,7 @@ function canvas(parent,turn,index,anchor) {
     },
     solvers:turn.checks.flatMap(findings),
     forms,
+    thread:pulls,
     record:node=>{ evidence(node,turn,index); executionLog(node,index); },
     setup,
     files:frame=>files(frame,answer,index),

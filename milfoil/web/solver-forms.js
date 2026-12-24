@@ -12,9 +12,11 @@
 //   glyph(sentence, check)       A drawing about ten pixels high, under the number in the sentence that came from the solver.
 //                                The words of the sentence stay as they are.
 //   show(place, check, context)  The living form, drawn into place, an element right after the sentence. It may return
-//                                {move(), pull(world)}: the one move it makes by itself when its sentence is read, and
-//                                its answer when the reader pulls its claim's thread to another possible world.
-// check is the solver's evidence. context is {claim, checks}: the claim it answered and every check on that claim.
+//                                {move(), pull(world), mark(layer, chart)}: the one move it makes by itself when its
+//                                sentence is read, its answer when the reader pulls its claim's thread to another possible
+//                                world, and its own mark on that thread (milfoil/web/solvers/README.md, "The thread").
+// check is the solver's evidence. context is {claim, checks, model}: the claim it answered, every check on that claim, and
+// the claim's small model as it was asked, if it had one.
 // world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
 // quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
 // from details.shows alone, and says so where it has nothing for that world. Its own controls stay inside it.
@@ -80,7 +82,7 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
         place.remove();
         return null;
       }
-      shown.add({sentence,place,made,born:Date.now(),claim:context.claim?.id});
+      shown.add({sentence,place,made,born:Date.now(),claim:context.claim ?? null,solver:name});
       if (typeof made.move==="function" && watch) {
         moves.set(sentence,()=>made.move());
         watch.observe(sentence);
@@ -88,13 +90,21 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
       return made;
     });
   }
+  // A claim is named by its id, or by the claim itself where two checks of a turn ask claims with the same id.
+  const ours=(own, claim)=>own!==null && (own===claim || typeof claim==="string" && own.id===claim);
   // Pass a pull of one claim's thread to every form still on the page for that claim.
   function pull(claim, world) {
     forget(true);
     for (const {made,claim:own} of shown) {
-      if (own!==claim || typeof made.pull!=="function") continue;
+      if (!ours(own,claim) || typeof made.pull!=="function") continue;
       try { made.pull(world ?? null); } catch { /* One form failing leaves the others to answer. */ }
     }
   }
-  return {attach, pull, has};
+  // The marks the forms on the page for one claim put on its thread, each with the sentence and form it belongs to.
+  function marks(claim) {
+    forget(true);
+    return [...shown].filter(({made,claim:own})=>ours(own,claim) && typeof made.mark==="function")
+      .map(({made,solver,sentence,place})=>({solver,sentence,place,mark:(layer,chart)=>made.mark(layer,chart)}));
+  }
+  return {attach, pull, marks, has};
 }
