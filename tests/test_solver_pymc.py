@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ import numpy as np
 
 from formalgen import milfoil as solving
 from formalgen.solvers import _pymc_draws as draws
-from formalgen.solvers.pymc import ENOUGH, SHOWN, _diagnosed, _picked
+from formalgen.solvers.pymc import ENOUGH, SHOWN, _diagnosed, _moved, _picked
 from milfoil import agent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,20 @@ SHIFT = dict(quantities=dict(early=dict(low=0, high=1), split=dict(low=0, high=1
 TILL = dict(quantities=dict(seconds_to_serve=dict(low=75, high=110, unit="s"), minutes_between_customers=dict(low=2, high=3, unit="minutes")),
             result="average_wait", unit="minutes", claim=["<", 3], formula="(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
             **{"while": ["seconds_to_serve/60 < minutes_between_customers"]})
+# Results so tight that only about 300 of the draws from before them explain each one on its own.
+TIGHT = dict(quantities=dict(old_share=dict(low=0, high=1), new_share=dict(low=0, high=1)), result="gain", formula="new_share - old_share",
+             claim=[">", 0], data=[dict(of="old_share", yes=2950, total=10000), dict(of="new_share", yes=3000, total=10000)])
+# The result that moves the odds has 57 draws' worth on its own. The other one pulls the other way.
+DROPPED = dict(quantities=dict(faulty_share=dict(low=0, high=1), pass_share=dict(low=0, high=1)), result="margin",
+               formula="pass_share - faulty_share", claim=[">", 0.5], data=[dict(of="faulty_share", yes=2, total=2000), dict(of="pass_share", yes=5, total=10)])
+
+
+def twenty():
+    """Twelve parts and twenty results of 200 measurements each, whose own odds differ by less than the draws can tell."""
+    parts, rng = [f"part_{i}" for i in range(12)], np.random.default_rng(7)
+    return dict(quantities={name: dict(low=0, high=10, unit="kg") for name in parts}, result="total_weight", unit="kg", formula=" + ".join(parts),
+                claim=[">", 60], data=[dict(of=parts[i % 12], values=[round(float(v), 3) for v in rng.normal(5 + 0.1 * (i % 12), 2, 200)])
+                                       for i in range(20)])
 
 
 def ask(model, **fuller):
@@ -134,6 +149,51 @@ class SentenceTests(unittest.TestCase):
         low, high = draws.room(till)
         self.assertLess(low, weighed["odds"])
         self.assertLess(weighed["odds"], high)
+
+
+@unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
+class OnItsOwnTests(unittest.TestCase):
+    """A result's own odds are said only where about 2,000 draws' worth stand behind each, and only for results that pull
+    clearly more than the rest. Otherwise the sentence names every result, plainly."""
+
+    def plainly(self, model, said):
+        details = ask(model)["details"]
+        self.assertRegex(details["says"], f"^Before your results, your ranges put the chance that .* at [0-9]+%[.] Your results on this case, "
+                                          f"{said}, moved it to [a-z0-9 ]+%[.] ")
+        self.assertNotIn("On its own", details["says"])
+        return details["each_result_alone"]
+
+    def test_results_too_tight_for_the_draws_are_named_plainly(self):
+        # On its own, each would give 30.0% and 70.5% exactly. The draws had 302 and 322 draws' worth for them, and gave 28% and 65%.
+        self.assertEqual(self.plainly(TIGHT, "2,950 of 10,000 for old share and 3,000 of 10,000 for new share"), [None, None])
+
+    def test_the_result_that_moved_the_odds_is_never_left_out(self):
+        # 2 of 2,000 on its own gives 49.9%, and moved the odds from 13% to 51%. The other, named alone before, gives 5.6%.
+        alone = self.plainly(DROPPED, "2 of 2,000 for faulty share and 5 of 10 for pass share")
+        self.assertIsNone(alone[0])
+        self.assertAlmostEqual(alone[1], 0.0564, delta=0.02)
+
+    def test_results_whose_own_odds_differ_by_less_than_the_draws_can_tell_are_named_plainly(self):
+        alone = self.plainly(twenty(), "200 measurements of part 0 averaging 4.736, 200 measurements of part 1 averaging 4.941, "
+                                       "200 measurements of part 2 averaging 4.82 and 17 more")
+        self.assertEqual(alone, [None] * 20)
+
+    def test_results_are_named_first_only_where_they_pull_more_than_the_draws_can_be_off(self):
+        rows = [dict(of=name, yes=3, total=10) for name in ("first", "second", "third")]
+        said = SimpleNamespace(data=rows)
+        moved = lambda *alone: _moved(said, alone, 0.5, 0.7)  # noqa: E731
+        # Two set clearly apart from the third: both are named, in the order reported, since they pull alike.
+        self.assertEqual(moved((0.62, 0.011), (0.61, 0.011), (0.52, 0.011)), "Your results on this case moved it to 70%. On its own, "
+                         "3 of 10 for first would give 62%, and 3 of 10 for second would give 61%.")
+        self.assertEqual(moved((0.61, 0.011), (0.62, 0.011), (0.52, 0.011)), "Your results on this case moved it to 70%. On its own, "
+                         "3 of 10 for first would give 61%, and 3 of 10 for second would give 62%.")
+        # One set clearly apart: that one alone.
+        self.assertEqual(moved((0.55, 0.01), (0.8, 0.01), (0.54, 0.01)), "Your results on this case moved it to 70%. On its own, "
+                         "3 of 10 for second would give 80%.")
+        # None set apart, or one result's own odds unknown: every result, plainly.
+        plain = "Your results on this case, 3 of 10 for first, 3 of 10 for second and 3 of 10 for third, moved it to 70%."
+        self.assertEqual(moved((0.62, 0.011), (0.61, 0.011), (0.6, 0.011)), plain)
+        self.assertEqual(moved((0.9, 0.01), None, (0.52, 0.01)), plain)
 
 
 @unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
@@ -263,8 +323,11 @@ class WorkedQuestionTests(unittest.TestCase):
                      data=[dict(of="attacks_a_day_before", events=9, over=60), dict(of="attacks_a_day_now", events=2, over=45)])
         grid, weight = truncated(stats.gamma(10, scale=1 / 60), 0.01, 0.5)
         now = stats.gamma(3, scale=1 / 45)
-        self.agrees(model, weight @ ((now.cdf(np.clip(0.5 * grid, 0.01, 0.5)) - now.cdf(0.01)) / (now.cdf(0.5) - now.cdf(0.01))),
-                    "the events came at a steady rate[.]$")
+        row = self.agrees(model, weight @ ((now.cdf(np.clip(0.5 * grid, 0.01, 0.5)) - now.cdf(0.01)) / (now.cdf(0.5) - now.cdf(0.01))),
+                          "the events came at a steady rate[.]$")
+        # Each result's own odds, 74.6% and 15.0% exactly, stand on 2,352 draws' worth or more: they are said.
+        self.assertRegex(row["details"]["says"], "On its own, 2 in 45 for attacks a day now would give 7[45]%, and 9 in 60 for attacks a day "
+                                                 "before would give 1[45]%[.]")
 
     def test_money_does_the_new_shop_page_earn_back_what_it_costs(self):
         from scipy import stats
@@ -275,7 +338,9 @@ class WorkedQuestionTests(unittest.TestCase):
                      data=[dict(of="old_rate", yes=48, total=1000), dict(of="new_rate", yes=63, total=1000)])
         grid, weight = truncated(stats.beta(49, 953), 0, 0.2)
         new = stats.beta(64, 938)
-        self.agrees(model, weight @ ((new.cdf(0.2) - new.cdf(np.minimum(grid + 3000 / 700_000, 0.2))) / new.cdf(0.2)))
+        row = self.agrees(model, weight @ ((new.cdf(0.2) - new.cdf(np.minimum(grid + 3000 / 700_000, 0.2))) / new.cdf(0.2)))
+        self.assertRegex(row["details"]["says"], "On its own, 48 of 1,000 for old rate would give 7[23]%, and 63 of 1,000 for new rate would give "
+                                                 "3[01]%[.]")
 
     def test_engineering_does_the_cable_hold_with_a_safety_factor_of_one_and_a_half(self):
         from scipy import stats
@@ -314,7 +379,9 @@ class WorkedQuestionTests(unittest.TestCase):
         grid, weight = mean_of(old, 1, 10)
         later, chance = mean_of(new, 1, 10)
         above = np.cumsum(chance[::-1])[::-1]
-        self.agrees(model, weight @ np.append(above, 0)[np.searchsorted(later, grid + 0.5, side="right")])
+        row = self.agrees(model, weight @ np.append(above, 0)[np.searchsorted(later, grid + 0.5, side="right")])
+        self.assertRegex(row["details"]["says"], "On its own, 8 measurements of new rating averaging 7.5 would give 6[67]%, and 8 measurements of "
+                                                 "old rating averaging 6.125 would give 3[78]%[.]")
 
     def test_nature_are_there_fewer_than_400_fish_in_the_pond(self):
         from scipy import stats

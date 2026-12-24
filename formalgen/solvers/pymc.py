@@ -27,6 +27,7 @@ from . import Card, Code
 
 SHOWN = 100  # Draws on show: one at each hundredth of the result.
 ENOUGH = 200  # Below this many draws' worth the page gives no odds, and says that PyMC has to draw again.
+ALONE = 2_000  # Draws' worth behind a result's own odds, which leaves them within about 2 points, 95% of the time.
 _ROOM = 160_000  # Characters for the draws, which keeps details.shows well inside its 256 KB.
 _STEPS = 65535  # Each value goes as a whole step between the ends of its column, in two bytes.
 
@@ -157,7 +158,7 @@ def pymc(pm, model):
             f"with a 95% chance that it is between {between(low, high)}{m.suffix}.{_leans(m)}{more}")
     shows = _crowd(m, after, results, chance, steps, ess, before=dict(odds=start, **_beads(before, held)), seen=[_said(row) for row in m.data])
     return (_verdict(chance), says, ["Every value inside a range counts as equally likely before the results."],
-            details | odds | dict(each_result_alone=alone, shows=shows))
+            details | odds | dict(each_result_alone=[None if one is None else one[0] for one in alone], shows=shows))
 
 
 def _worth(model, m, prior, held, start):
@@ -194,8 +195,8 @@ def _joined(parts):
 
 
 def _alone(m, prior, held):
-    """The odds each reported result would leave on its own: the draws from before any result, each counted by how well
-    it explains that one result. None where fewer than 200 draws' worth explain it."""
+    """The odds each reported result would leave on its own, and how far off they may be: the draws from before any
+    result, each counted by how well it explains that one result. None where fewer than 2,000 draws' worth explain it."""
     cube = np.stack([(prior[name] - m.quantities[name]["low"]) / (m.quantities[name]["high"] - m.quantities[name]["low"]) for name in m.free], 1)
     found = []
     for row in m.data:
@@ -203,7 +204,12 @@ def _alone(m, prior, held):
         one.data = [row]
         like = one._explain(cube)
         weight = np.exp(like - like.max()) if np.isfinite(like).any() else np.zeros(len(like))
-        found.append(float(weight @ held / weight.sum()) if weight.sum() and weight.sum() ** 2 / np.sum(weight**2) >= ENOUGH else None)
+        if not weight.sum() or weight.sum() ** 2 / np.sum(weight**2) < ALONE:
+            found.append(None)
+            continue
+        share = weight / weight.sum()
+        odds = float(share @ held)
+        found.append((odds, float(np.sqrt(np.sum(share**2 * (held - odds) ** 2)))))
     return found
 
 
@@ -213,17 +219,25 @@ def _went(start, chance):
 
 
 def _moved(m, alone, start, chance):
-    """What moved the odds and where they stand now, and how far the results that pulled most would take them on their own."""
+    """What moved the odds and where they stand now, and how far the results that pulled most would take them on their own.
+    Those are named only where the draws give every result's own odds and set them clearly apart from the rest."""
     seen = [_said(row) for row in m.data]
     went = _went(start, chance)
     if len(seen) == 1:
         return f"Your result on this case, {seen[0]}, {went}."
-    pulls = sorted(((abs(odds - start), i) for i, odds in enumerate(alone) if odds is not None and abs(odds - start) >= 0.02), reverse=True)
-    if not pulls:
-        return f"Your results on this case, {_joined(seen)}, {went}."
-    first, *other = [i for _, i in pulls[:2]]
-    return (f"Your results on this case {went}. On its own, {seen[first]} would give {_odds(alone[first])}"
-            + "".join(f", and {seen[i]} would give {_odds(alone[i])}" for i in other) + ".")
+    plain = f"Your results on this case, {_joined(seen)}, {went}."
+    if None in alone:
+        return plain
+    pulls = sorted(((abs(odds - start), error, i) for i, (odds, error) in enumerate(alone)), reverse=True)
+
+    def apart(k):  # The k-th pulls more than the next by more than the draws can be off, 95% of the time.
+        return k + 1 == len(pulls) or pulls[k][0] - pulls[k + 1][0] > 1.96 * math.hypot(pulls[k][1], pulls[k + 1][1])
+    named = next((k for k in (2, 1) if all(pull >= 0.02 for pull, _, _ in pulls[:k]) and apart(k - 1)), 0)
+    if not named:
+        return plain
+    first, *other = [i for _, _, i in pulls[:named]] if apart(0) else sorted(i for _, _, i in pulls[:named])
+    return (f"Your results on this case {went}. On its own, {seen[first]} would give {_odds(alone[first][0])}"
+            + "".join(f", and {seen[i]} would give {_odds(alone[i][0])}" for i in other) + ".")
 
 
 def _leans(m):
