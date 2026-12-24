@@ -1,0 +1,378 @@
+{
+ "commute": {
+  "field": "everyday life",
+  "question": "Should I take the bus, bike or car to work, and how early must I leave, so I am never late? The bus takes 30 minutes plus a delay of 0 to 25, the bike 38 plus up to 12 more in rain, the car 25 plus twice the bus delay in traffic. I have 35 minutes and usually take the bus without leaving early.",
+  "model": {
+   "quantities": {
+    "bus_delay": {
+     "low": 0,
+     "high": 25,
+     "best": 5,
+     "unit": "minutes"
+    },
+    "rain_chance": {
+     "low": 0,
+     "high": 0.8,
+     "best": 0.2
+    }
+   },
+   "result": "minutes_late",
+   "unit": "minutes",
+   "formula": "max(0, 30 + bus_delay + 0 * rain_chance - 35)",
+   "claim": [
+    "<=",
+    0
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(way, leave_early):\n    if way == \"bus\":\n        trip = 30 + bus_delay\n    elif way == \"bike\":\n        trip = 38 + 15 * rain_chance\n    else:\n        trip = 25 + 2 * bus_delay\n    return max(0, trip - 35 - leave_early)\nminutes_late = plan(way=\"bus\", leave_early=0)",
+    "decide": {
+     "way": {
+      "options": [
+       "bus",
+       "bike",
+       "car"
+      ]
+     },
+     "leave_early": {
+      "low": 0,
+      "high": 15,
+      "unit": "minutes"
+     }
+    }
+   }
+  }
+ },
+ "parental_months": {
+  "field": "rules or law",
+  "question": "We want a parent at home for the baby's first 14 months. The rules pay 65% of net pay, between 300 and 1,800 EUR a month, for 12 months, or 14 if each of us takes at least 2, and at most 12 for one parent. I earn 1,900 EUR net; my partner earns 2,600 to 3,400 after a promotion. We planned 7 months each. How should we split the months to keep our income at 55,000 EUR or more?",
+  "model": {
+   "quantities": {
+    "partner_pay": {
+     "low": 2600,
+     "high": 3400,
+     "best": 3000,
+     "unit": "EUR a month"
+    }
+   },
+   "result": "household_income",
+   "unit": "EUR",
+   "formula": "7 * 1235 + 7 * 1900 + 7 * min(1800, 0.65 * partner_pay) + 7 * partner_pay",
+   "claim": [
+    ">=",
+    55000
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(my_months, partner_months):\n    need(my_months <= 12, \"at most 12 months for me\")\n    need(partner_months <= 12, \"at most 12 months for my partner\")\n    both = my_months >= 2 and partner_months >= 2\n    need(my_months + partner_months <= (14 if both else 12), \"the months the rules pay for\")\n    need(my_months + partner_months >= 14, \"14 months with a parent at home\")\n    mine = min(1800, max(300, 0.65 * 1900))\n    theirs = min(1800, max(300, 0.65 * partner_pay))\n    return my_months * mine + (14 - my_months) * 1900 + partner_months * theirs + (14 - partner_months) * partner_pay\nhousehold_income = plan(my_months=7, partner_months=7)",
+    "decide": {
+     "my_months": {
+      "low": 0,
+      "high": 14,
+      "whole": true,
+      "unit": "months"
+     },
+     "partner_months": {
+      "low": 0,
+      "high": 14,
+      "whole": true,
+      "unit": "months"
+     }
+    }
+   }
+  }
+ },
+ "caffeine": {
+  "field": "health",
+  "question": "I want less than 50 mg of caffeine in me at 11 at night. A coffee has 95 mg, I already had 40 mg of tea at 2 in the afternoon, and my half-life for caffeine is somewhere from 3 to 7 hours. I like a coffee at 3. What is the latest hour I can have it?",
+  "model": {
+   "quantities": {
+    "coffee_hour": {
+     "low": 7,
+     "high": 20,
+     "best": 15,
+     "choice": true,
+     "unit": "h"
+    },
+    "half_life": {
+     "low": 3,
+     "high": 7,
+     "best": 5,
+     "unit": "hours"
+    }
+   },
+   "result": "caffeine_at_bedtime",
+   "unit": "mg",
+   "formula": "95 * 0.5 ** ((23 - coffee_hour) / half_life) + 40 * 0.5 ** (9 / half_life)",
+   "claim": [
+    "<",
+    50
+   ]
+  }
+ },
+ "workshop": {
+  "field": "money or business",
+  "question": "My workshop makes tables (150 EUR, 4 boards, 3 hours, 1 hour finishing), chairs (45 EUR, 1 board, 1 hour, half an hour finishing) and shelves (60 EUR, 2 boards, 1 hour, a quarter hour finishing). This month I have 1,600 boards, 1,200 hours and 400 hours of finishing, and boards cost 8 to 12 EUR. I planned 100 tables, 300 chairs and 200 shelves. What should I make to clear 40,000 EUR?",
+  "model": {
+   "quantities": {
+    "board_price": {
+     "low": 8,
+     "high": 12,
+     "best": 10,
+     "unit": "EUR a board"
+    }
+   },
+   "result": "profit",
+   "unit": "EUR",
+   "formula": "150 * 100 + 45 * 300 + 60 * 200 - board_price * (4 * 100 + 300 + 2 * 200)",
+   "claim": [
+    ">=",
+    40000
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(tables, chairs, shelves):\n    need(4 * tables + chairs + 2 * shelves <= 1600, \"the boards there are\")\n    need(3 * tables + chairs + shelves <= 1200, \"the hours there are\")\n    need(tables + 0.5 * chairs + 0.25 * shelves <= 400, \"the finishing hours\")\n    return 150 * tables + 45 * chairs + 60 * shelves - board_price * (4 * tables + chairs + 2 * shelves)\nprofit = plan(tables=100, chairs=300, shelves=200)",
+    "decide": {
+     "tables": {
+      "low": 0,
+      "high": 300,
+      "whole": true,
+      "unit": "tables"
+     },
+     "chairs": {
+      "low": 0,
+      "high": 1200,
+      "whole": true,
+      "unit": "chairs"
+     },
+     "shelves": {
+      "low": 0,
+      "high": 600,
+      "whole": true,
+      "unit": "shelves"
+     }
+    }
+   }
+  }
+ },
+ "insulation": {
+  "field": "engineering or science",
+  "question": "How thick should the insulation on 100 m2 of wall be? It costs 4 EUR per cm per m2 over 25 years, the wall already has 0.5 m2K/W, a winter here is 80,000 kelvin hours, the insulation conducts 0.035 to 0.045 W/mK and energy costs 0.10 to 0.20 EUR per kWh. The builder suggests 10 cm. Can we keep the yearly cost at 600 EUR or less?",
+  "model": {
+   "quantities": {
+    "conductivity": {
+     "low": 0.035,
+     "high": 0.045,
+     "best": 0.04,
+     "unit": "W/mK"
+    },
+    "energy_price": {
+     "low": 0.1,
+     "high": 0.2,
+     "best": 0.15,
+     "unit": "EUR/kWh"
+    }
+   },
+   "result": "yearly_cost",
+   "unit": "EUR",
+   "formula": "100 * 4 * 10 / 25 + 100 * 80000 * energy_price / (1000 * (0.5 + 10 / (100 * conductivity)))",
+   "claim": [
+    "<=",
+    600
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(thickness):\n    insulation = 100 * 4 * thickness / 25\n    resistance = 0.5 + thickness / (100 * conductivity)\n    heating = 100 * 80000 * energy_price / (1000 * resistance)\n    return insulation + heating\nyearly_cost = plan(thickness=10)",
+    "decide": {
+     "thickness": {
+      "low": 0,
+      "high": 30,
+      "unit": "cm"
+     }
+    }
+   }
+  }
+ },
+ "holidays": {
+  "field": "relationships",
+  "numbers": "resists",
+  "question": "My partner and I can't agree whose family to visit at Christmas: mine, hers, split the days, or stay home. I rank mine, split, home, hers; she ranks hers, split, home, mine. The drive to my family takes 3 to 6 hours with snow, and she won't drive more than 4 hours in a day. We usually stay home. What keeps both of us at our second choice or better?",
+  "model": {
+   "quantities": {
+    "drive_hours": {
+     "low": 3,
+     "high": 6,
+     "best": 4,
+     "unit": "hours"
+    }
+   },
+   "result": "worse_rank",
+   "formula": "3 + 0 * drive_hours",
+   "claim": [
+    "<=",
+    2
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(visit):\n    mine = [\"mine\", \"split\", \"home\", \"hers\"]\n    hers = [\"hers\", \"split\", \"home\", \"mine\"]\n    if visit == \"mine\" or visit == \"split\":\n        need(drive_hours <= 4, \"no more than 4 hours of driving in a day\")\n    return max(mine.index(visit), hers.index(visit)) + 1\nworse_rank = plan(visit=\"home\")",
+    "decide": {
+     "visit": {
+      "options": [
+       "mine",
+       "split",
+       "home",
+       "hers"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "film_night": {
+  "field": "taste or culture",
+  "numbers": "resists",
+  "question": "Four friends ranked five films for Friday. Anna: Dune, Arrival, Parasite, Amelie, Paddington 2. Ben: Amelie, Dune, Paddington 2, Arrival, Parasite. Cleo: Arrival, Dune, Amelie, Paddington 2, Parasite. Dev: Dune, Parasite, Arrival, Paddington 2, Amelie. We start between 8 and half past 9 and must finish by midnight. We'd put on Paddington 2 anyway. Which film is in the top two of at least three of us?",
+  "model": {
+   "quantities": {
+    "start_hour": {
+     "low": 20,
+     "high": 21.5,
+     "best": 20.5,
+     "unit": "h"
+    }
+   },
+   "result": "friends_with_it_in_top_two",
+   "formula": "0 * start_hour",
+   "claim": [
+    ">=",
+    3
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(film):\n    anna = [\"Dune\", \"Arrival\", \"Parasite\", \"Amelie\", \"Paddington 2\"]\n    ben = [\"Amelie\", \"Dune\", \"Paddington 2\", \"Arrival\", \"Parasite\"]\n    cleo = [\"Arrival\", \"Dune\", \"Amelie\", \"Paddington 2\", \"Parasite\"]\n    dev = [\"Dune\", \"Parasite\", \"Arrival\", \"Paddington 2\", \"Amelie\"]\n    minutes = [166, 116, 132, 122, 103][anna.index(film)]\n    need(start_hour + minutes / 60 <= 24, \"the film ends by midnight\")\n    return sum([1 for ranking in [anna, ben, cleo, dev] if film in ranking[:2]])\nfriends_with_it_in_top_two = plan(film=\"Paddington 2\")",
+    "decide": {
+     "film": {
+      "options": [
+       "Dune",
+       "Arrival",
+       "Parasite",
+       "Amelie",
+       "Paddington 2"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "study_hours": {
+  "field": "learning (my choice)",
+  "question": "I have 10 hours before three exams. Maths can still give 30 points, history 20 and chemistry 25, and each hour gives less than the one before: I learn a subject's points at a pace of 2 to 4 hours for maths, 1 to 2 for history and 2 to 3 for chemistry. I planned 4, 3 and 3 hours. How should I split the 10 hours to get 55 points or more?",
+  "model": {
+   "quantities": {
+    "maths_pace": {
+     "low": 2,
+     "high": 4,
+     "best": 3,
+     "unit": "hours"
+    },
+    "history_pace": {
+     "low": 1,
+     "high": 2,
+     "best": 1.5,
+     "unit": "hours"
+    },
+    "chemistry_pace": {
+     "low": 2,
+     "high": 3,
+     "best": 2.5,
+     "unit": "hours"
+    }
+   },
+   "result": "points",
+   "unit": "points",
+   "formula": "30 * (1 - exp(-4 / maths_pace)) + 20 * (1 - exp(-3 / history_pace)) + 25 * (1 - exp(-3 / chemistry_pace))",
+   "claim": [
+    ">=",
+    55
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(maths, history, chemistry):\n    need(maths + history + chemistry <= 10, \"the 10 hours there are\")\n    return 30 * (1 - exp(-maths / maths_pace)) + 20 * (1 - exp(-history / history_pace)) + 25 * (1 - exp(-chemistry / chemistry_pace))\npoints = plan(maths=4, history=3, chemistry=3)",
+    "decide": {
+     "maths": {
+      "low": 0,
+      "high": 6,
+      "unit": "hours"
+     },
+     "history": {
+      "low": 0,
+      "high": 6,
+      "unit": "hours"
+     },
+     "chemistry": {
+      "low": 0,
+      "high": 6,
+      "unit": "hours"
+     }
+    }
+   }
+  }
+ },
+ "bakery": {
+  "field": "money or business",
+  "question": "I bake loaves and cakes. Flour (25 kg) and oven hours (6) are limited, and I don't know how many loaves people will buy, somewhere from 30 to 70. I usually bake 40 loaves and 10 cakes. What should I bake to make at least 150 EUR?",
+  "model": {
+   "quantities": {
+    "loaf_demand": {
+     "low": 30,
+     "high": 70,
+     "best": 50,
+     "unit": "loaves"
+    },
+    "flour_kg": {
+     "low": 25,
+     "high": 25,
+     "unit": "kg"
+    },
+    "oven_hours": {
+     "low": 6,
+     "high": 6,
+     "unit": "hours"
+    }
+   },
+   "result": "profit",
+   "unit": "EUR",
+   "formula": "3.5 * loaf_demand - 1.2 * loaf_demand + 0 * flour_kg + 0 * oven_hours + 65",
+   "claim": [
+    ">=",
+    150
+   ]
+  },
+  "fuller": {
+   "scipy": {
+    "code": "def plan(loaves, cakes):\n    need(0.5 * loaves + 0.3 * cakes <= flour_kg, \"the flour there is\")\n    need(loaves / 12 + cakes / 6 <= oven_hours, \"the hours the oven is free\")\n    sold = min(loaves, loaf_demand)\n    return 3.5 * sold + 9 * cakes - 1.2 * loaves - 2.5 * cakes\nprofit = plan(loaves=40, cakes=10)",
+    "decide": {
+     "loaves": {
+      "low": 0,
+      "high": 80,
+      "whole": true,
+      "unit": "loaves"
+     },
+     "cakes": {
+      "low": 0,
+      "high": 30,
+      "whole": true,
+      "unit": "cakes"
+     }
+    }
+   }
+  }
+ }
+}

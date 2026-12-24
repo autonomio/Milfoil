@@ -190,7 +190,7 @@ function shortVerdict(form, bar) {
 // ------------------------------------------------------------------ the glyph under the sentence's number
 
 function wrap(sentence, text, mark) {
-  if (!text) return false;
+  if (!text || typeof document.createTreeWalker !== "function") return false;
   const pattern = new RegExp("(^|[^\\d.,])(" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")(?![\\d])");
   const walk = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {

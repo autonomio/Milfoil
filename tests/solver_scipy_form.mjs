@@ -1,0 +1,122 @@
+// Drives SciPy's living form in a small DOM stand-in, on checks the solver has just returned, and fails on anything the
+// reader would be told that the run did not show. Run by tests/test_solver_scipy_form.py with the checks' JSON files.
+import {readFileSync} from "node:fs";
+import {Element} from "./dom.mjs";
+
+document.documentElement.dataset.motion = "reduced";  // The move then ends at once, so each step can be read.
+const {show, glyph, num, snap} = await import("../milfoil/web/solvers/scipy.js");
+
+const failures = [];
+const expect = (ok, message) => ok || failures.push(message);
+const label = name => String(name).replaceAll("_", " ");
+function words(node) {
+  const own = [node.getAttribute?.("aria-label"), node.textContent].filter(Boolean).join(" ");
+  return [own, ...(node.children ?? []).map(words)].join(" ");
+}
+const press = (node, key) => node.listeners.keydown.forEach(fn => fn({key, preventDefault() {}}));
+const click = node => node.listeners.click.forEach(fn => fn({}));
+const bars = root => root.querySelectorAll("g").filter(g => g.classes().includes("bar"));
+const marked = root => bars(root).filter(g => g.classes().includes("at")).map(g => Number(g.getAttribute("data-i")));
+
+for (const file of process.argv.slice(2)) {
+  const check = JSON.parse(readFileSync(file, "utf8")), shows = check.details.shows, name = check.claim;
+  const host = new Element("div");
+  const made = show(host, check);
+  expect(made && typeof made.move === "function" && typeof made.pull === "function", `${name}: the form gives a move and a pull`);
+  const rows = (shows.order || Object.keys(shows.reach)).filter(row => shows.reach[row] && (shows.decide?.[row] || shows.quantities?.[row]));
+  const tabs = host.querySelectorAll("button").filter(b => b.classes().includes("scipy-tab"));
+  expect(rows.length < 2 || tabs.length === rows.length, `${name}: one tab for each quantity held`);
+  const reading = host.querySelector("p.scipy-reading"), verdict = host.querySelector("p.scipy-verdict");
+  const chart = host.querySelector("div.scipy-chart");
+
+  rows.forEach((row, t) => {
+    if (tabs.length) click(tabs[t]);
+    const reach = shows.reach[row], code = !!shows.decide, meets = shows.meets[row];
+    expect(tabs.length === 0 || tabs[t].getAttribute("aria-pressed") === "true", `${name}: the tab for ${row} is pressed`);
+    expect(bars(host).length === reach.length, `${name}: one bar for each setting of ${row}: ${bars(host).length} of ${reach.length}`);
+    bars(host).forEach((g, i) => expect(g.classes().includes(meets[i] ? "meets" : "misses"), `${name}: bar ${i} of ${row} says whether its worst will do`));
+    // The verdict names each stretch's edge as the solver found it.
+    const decide = shows.decide?.[row], known = shows.quantities?.[row];
+    if (!decide?.options) {
+      const low = (decide || known).low, high = (decide || known).high, width = high - low;
+      for (const [from, to] of shows.holds[row] || []) {
+        if (from > low + 1e-9) expect(verdict.textContent.includes(snap(from, width, 1)), `${name}: the verdict names where ${row}'s stretch starts: ${verdict.textContent}`);
+        if (to < high - 1e-9) expect(verdict.textContent.includes(snap(to, width, -1)), `${name}: the verdict names where ${row}'s stretch ends: ${verdict.textContent}`);
+      }
+      if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("Nowhere in its range"), `${name}: with no stretch for ${row}, it says so`);
+    }
+    // Every bar reads its own numbers, and the table agrees.
+    press(chart, "Home");
+    reach.forEach((cells, i) => {
+      const best = cells[1], worst = code ? cells[3] : cells[2];
+      expect(marked(host).length === 1 && marked(host)[0] === i, `${name}: the keys reach bar ${i} of ${row}`);
+      if (worst !== null) expect(reading.textContent.includes(num(worst)), `${name}: bar ${i} of ${row} reads its worst ${num(worst)}: ${reading.textContent}`);
+      if (best !== null && worst !== null && Math.abs(best - worst) > 1e-9 * Math.max(1, Math.abs(worst)))
+        expect(reading.textContent.includes(num(best)), `${name}: bar ${i} of ${row} reads its best ${num(best)}: ${reading.textContent}`);
+      press(chart, "ArrowRight");
+    });
+    const table = host.querySelector("div.scipy-table");
+    const lines = table.querySelectorAll("tr").filter(tr => tr.classes().includes("meets") || tr.classes().includes("misses"));
+    expect(lines.length === reach.length && lines.every((tr, i) => tr.classes().includes(meets[i] ? "meets" : "misses")),
+           `${name}: the table of ${row} has a line for each bar, each saying whether its worst will do`);
+    // The key names only marks that are drawn.
+    const key = words(host.querySelector("ul.scipy-key"));
+    expect(key.includes("your limit") && key.includes("inside your limit"), `${name}: the key names the limit and the colours`);
+    expect(key.includes("where even the worst found is") === (shows.holds[row] || []).length > 0, `${name}: the key names the strip only where there is one`);
+  });
+
+  // The move: from the reader's own setting to the nearest bar where even the worst found will do.
+  if (tabs.length) click(tabs[0]);
+  const first = rows[0], meets = shows.meets[first], reach = shows.reach[first];
+  const own = shows.decide?.[first] ? shows.decide[first].anyway : shows.quantities[first].best;
+  const at = shows.decide?.[first]?.options ? reach.findIndex(cells => String(cells[0]) === String(own))
+    : reach.reduce((b, cells, i) => Math.abs(cells[0] - own) < Math.abs(reach[b][0] - own) ? i : b, 0);
+  made.move();
+  const good = meets.map((ok, i) => ok ? i : -1).filter(i => i >= 0);
+  const to = good.length ? good.reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a) : at;
+  expect(marked(host)[0] === to, `${name}: the move ends at bar ${to}, the nearest that holds, not ${marked(host)[0]}`);
+  if (!good.length) expect(reading.textContent.startsWith("Nowhere in its range"), `${name}: with no bar that holds, the move says so`);
+  else if (to !== at) expect(reading.textContent.startsWith("The nearest setting where even the worst found is"), `${name}: the move says why it stops there`);
+
+  // The thread: one quantity moved walks to its bar; between two bars both are marked; anything else has nothing.
+  const numeric = !shows.decide?.[first]?.options;
+  made.pull({[first]: reach[2][0]});
+  expect(marked(host)[0] === 2 && reading.textContent.startsWith(label(first)[0].toUpperCase()), `${name}: a pull to a bar's own setting reads that bar`);
+  if (numeric) {
+    const between = (reach[2][0] + reach[3][0]) / 2;
+    made.pull({[first]: between});
+    expect(JSON.stringify(marked(host)) === "[2,3]", `${name}: a pull between two bars marks both: ${marked(host)}`);
+    expect(reading.textContent.includes("No bar stands at") && reading.textContent.includes("The bars either side"), `${name}: and says no bar stands there`);
+    const low = (shows.decide?.[first] || shows.quantities[first]).low;
+    made.pull({[first]: low - 1000});
+    expect(reading.textContent.includes("It has nothing for"), `${name}: a pull outside the range has nothing: ${reading.textContent}`);
+  }
+  if (rows.length > 1) {
+    const second = rows[1], other = shows.reach[second][1][0];
+    made.pull({[first]: reach[1][0], [second]: other});
+    expect(reading.textContent.includes("held one quantity at a time"), `${name}: two moved at once have nothing: ${reading.textContent}`);
+    expect(marked(host).length === 0, `${name}: and no bar stays marked`);
+  }
+  made.pull({nothing_like_it: 3});
+  expect(reading.textContent.includes("did not hold nothing like it"), `${name}: a quantity SciPy did not hold has nothing`);
+  made.pull(null);
+  expect(marked(host)[0] === at, `${name}: null goes back to the reader's own setting`);
+
+  // The glyph under the sentence: one mark per bar of the first quantity, and a press replays the move.
+  const sentence = new Element("p");
+  sentence.textContent = check.details.says;
+  glyph(sentence, check);
+  const mark = sentence.querySelector("button");
+  expect(mark && mark.classes().includes("scipy-glyph"), `${name}: the glyph sits with the sentence`);
+  const finite = reach.filter(cells => cells[1] !== null && (shows.decide ? cells[3] : cells[2]) !== null).length;
+  expect(mark.querySelectorAll("rect").length === finite, `${name}: the glyph draws a mark for each bar`);
+  made.pull({[first]: reach[0][0]});
+  click(mark);
+  expect(marked(host)[0] === to, `${name}: pressing the glyph replays the move`);
+
+  const text = words(host) + " " + words(sentence);
+  for (const bad of ["NaN", "undefined", "Infinity", "[object"]) expect(!text.includes(bad), `${name}: nothing reads ${bad}`);
+}
+console.log(failures.length ? failures.join("\n") : "");
+console.log(`${failures.length} problems`);
+process.exit(failures.length ? 1 : 0);
