@@ -543,6 +543,15 @@ class Answers(unittest.TestCase):
         self.assertAlmostEqual(found.details["belief"]["provider's line is overloaded"], joint[2] / sum(joint), places=4)
         self.assertNotIn("cable_slow", found.details["checks"])
 
+    def test_a_number_s_noun_follows_it_so_1_point_and_never_1_times(self):
+        self.assertEqual((engine._side(0.0099), engine._side(-0.012), engine._side(0.12)),
+                         ("1 point higher", "1.2 points lower", "12 points higher"))
+        self.assertEqual(engine._margin([-0.0099, 0.12], 0.05, 1),
+                         " (from 1 point lower to 12 points higher in 95% of 1 redraw of the counts)")
+        self.assertEqual(engine._margin([0.01, 0.12], 0.05, 1000), " (1 to 12 in 95% of 1,000 redraws of the counts)")
+        self.assertEqual([engine._times(value) for value in (1.3, 7.26, 1.04, 0.96, 1.0004, 150.3, 99.7, 1234.5, 3e-05)],
+                         ["1.3", "7.3", "1.04", "0.96", "1.0004", "150", "100", "1,200", "0.00003"])
+
     def test_a_form_too_large_to_send_is_dropped_and_the_answer_kept(self):
         with patch.object(engine, "SHOWN", 400):
             found = ask(whickham())

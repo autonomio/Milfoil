@@ -59,6 +59,16 @@ for (const [value, unit, said] of [[1561.03, "pounds", "1,561 pounds"], [78.75, 
                                   [1, "minutes", "1 minute"], [1, "glass", "1 glass"]])
   expect(num(value, unit) === said, `num(${value}) is ${num(value, unit)}, not ${said}`);
 
+{ // A number's noun follows it, as in the sentence: 1 point, 1 redraw.
+  const check = load("whickham");
+  check.details.shows = {...check.details.shows, margins: [-0.0099, 0.12], redraws: 1};
+  const place = document.createElement("div");
+  show(place, check, {claim: {statement: "one"}, checks: [check]});
+  const note = text(place, "pyagrum-note")[0];
+  expect(note === "4.4 points higher for smokers (from 1 point lower to 12 points higher in 95% of 1 redraw of the counts).",
+    "one point: " + note);
+}
+
 { // Too much to send: the solver drops it, and the form draws nothing rather than half of it.
   const sentence = document.createElement("p"), place = document.createElement("div");
   sentence.textContent = "pyagrum · Just comparing.";

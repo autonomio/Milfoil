@@ -66,6 +66,20 @@ function points(gap) {
   return value >= 10 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, "");
 }
 
+// A number as shown, with its noun: 1 point, 0.9 points, 12 points.
+function counted(shown, noun) {
+  return `${shown} ${noun}${shown === "1" ? "" : "s"}`;
+}
+
+// How many times as much, in three significant digits, or more where three would read as 1: never 1 times.
+function times(value) {
+  for (let digits = 3; digits < 7; digits++) {
+    const shown = String(Number(value.toPrecision(digits)));
+    if (shown !== "1") return shown;
+  }
+  return "1";
+}
+
 const cap = text => text ? text[0].toUpperCase() + text.slice(1) : "";
 const and = items => items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -381,12 +395,13 @@ function effect(place, s, check) {
       : s.way === "through" ? `Going through ${and(s.through.map(say))}, the only way ${say(s.of)} reaches ${say(s.on)}, it is ${fair}`
       : `Worked out as if everybody were put in each group, it is ${fair}`;
     const gap = values[0] - values[1], [low, high] = s.margins || [];
-    const draws = s.redraws ? `in 95% of ${s.redraws.toLocaleString("en-US")} redraws of the counts` : "";
+    const draws = s.redraws ? `in 95% of ${counted(s.redraws.toLocaleString("en-US"), "redraw")} of the counts` : "";
     const margin = !s.margins ? "" : low >= 0 ? ` (${points(low)} to ${points(high)} ${draws})`
       : high <= 0 ? ` (${points(high)} to ${points(low)} ${draws})`
-      : ` (from ${points(low)} points lower to ${points(high)} points higher ${draws})`;
+      : ` (from ${counted(points(low), "point")} lower to ${counted(points(high), "point")} higher ${draws})`;
     return {head: lead + ".", values, marks: pair(s.plain), threads: s.threads?.fair || [], held: s.hold || [], through: s.through || [], tags,
-      note: Math.abs(gap) < 5e-4 ? "No different." : `${points(gap)} points ${gap > 0 ? "higher" : "lower"} for ${group(s.doing)}${margin}.`};
+      note: Math.abs(gap) < 5e-4 ? "No different."
+        : `${counted(points(gap), "point")} ${gap > 0 ? "higher" : "lower"} for ${group(s.doing)}${margin}.`};
   })();
 
   function view(p) {
@@ -688,7 +703,7 @@ function wait(place, s) {
     const turn = flip.below === now ? ["over", flip.above] : ["under", flip.below];
     const base = own[flip.of];
     const at = typeof base === "number" && base > 0 ? `${amount(flip.of, base * flip.scale)} instead of ${amount(flip.of, base, false)}`
-      : `${Number(flip.scale.toPrecision(3))} times what it is`;
+      : `${times(flip.scale)} times what it is`;
     return {flip, item: el("li", "", `With ${quantity[flip.of]} ${turn[0]} ${at}: ` + (turn[1] === "act" ? `${s.act} now.` : "wait."), flips)};
   });
   el("p", "pyagrum-risk", "The plan follows the chances and costs as given. pyAgrum cannot know that they are right.", place);

@@ -7,6 +7,7 @@ this file), with its memory watched from outside and every limit counted in step
 belief, and every answer says so.
 """
 
+from decimal import Decimal
 from importlib.util import find_spec
 from itertools import product
 import json
@@ -578,6 +579,20 @@ def _points(share):
     return f"{value:.0f}" if value >= 10 else f"{value:.1f}".removesuffix(".0")
 
 
+def _counted(shown, noun):
+    """A number as shown, with its noun: 1 point, 0.9 points, 12 points."""
+    return f"{shown} {noun}" + ("" if shown == "1" else "s")
+
+
+def _times(value):
+    """How many times as much, in two significant digits, or more where two would read as 1, written out in full: 1.3,
+    1.04 and 150 times, never 1 times or 1.5e+02 times."""
+    for digits in range(2, 7):
+        if (shown := f"{Decimal(f'{value:.{digits}g}'):,f}") != "1":
+            break
+    return shown
+
+
 def _num(value, unit=""):
     shown = f"{value:,.0f}" if abs(value) >= 100 else f"{value:,.3g}"
     if shown == "1" and unit.endswith("s") and not unit.endswith("ss"):
@@ -623,7 +638,7 @@ def _below(arrows, start):
 
 def _side(gap):
     """A difference in points, as higher or lower."""
-    return "no different" if abs(gap) < 5e-4 else f"{_points(gap)} points {'higher' if gap > 0 else 'lower'}"
+    return "no different" if abs(gap) < 5e-4 else f"{_counted(_points(gap), 'point')} {'higher' if gap > 0 else 'lower'}"
 
 
 def _margin(span, gap, used):
@@ -636,7 +651,7 @@ def _margin(span, gap, used):
         shown = f"{_points(ends[0])} to {_points(ends[1])}"
     else:
         shown = f"from {_side(low)} to {_side(high)}"
-    return f" ({shown} in 95% of {used:,} redraws of the counts)"
+    return f" ({shown} in 95% of {_counted(f'{used:,}', 'redraw')} of the counts)"
 
 
 def _effect_says(job, found, margins, tip, bound):
@@ -685,11 +700,12 @@ def _effect_says(job, found, margins, tip, bound):
                     f"could be anywhere from {_side(bound[0])} to {_side(bound[1])}.")
     elif tip and way == "hold" and abs(gap) >= 5e-4:
         held = f", with {_listed(map(say, found['hold']))} held equal," if found["hold"] else ""
-        says.append(f"To explain it away, something not drawn would have to be {tip:.2g} times as common among {group[d]} as "
-                    f"among {group[i]}{held} and change the chance that they {outcome} {tip:.2g}-fold.")
+        says.append(f"To explain it away, something not drawn would have to be {_times(tip)} times as common among {group[d]} as "
+                    f"among {group[i]}{held} and change the chance that they {outcome} {_times(tip)}-fold.")
     if found.get("spread") and max(high - low for low, high in found["spread"].values()) >= 0.005:
         moved = max(high - low for low, high in found["spread"].values())
-        says.append(f"The counts fit the drawing only roughly: the formula gives figures up to {_points(moved)} points apart "
+        apart = _counted(_points(moved), "point")
+        says.append(f"The counts fit the drawing only roughly: the formula gives figures up to {apart} apart "
                     "for things it should not depend on, and this is their average.")
     never = found.get("never_hold") or []
     if caused := [say(row["name"]) for row in never if row["why"] == "caused"][:2]:
@@ -783,7 +799,7 @@ def _wait_says(job, found):
             says.append(f"It turns to {other} if {named} were {side} {_num(values[0] * flip['scale'], unit)} instead of "
                         f"{_num(values[0])}.")
         else:
-            says.append(f"It turns to {other} if {named} were {flip['scale']:.2g} times what it is in every period.")
+            says.append(f"It turns to {other} if {named} were {_times(flip['scale'])} times what it is in every period.")
     return " ".join(says)
 
 
