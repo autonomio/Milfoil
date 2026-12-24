@@ -28,6 +28,25 @@ RULE = ('serve = seconds_to_serve / 60\n'
         'average_wait = serve * serve / (minutes_between_customers - serve)')
 
 
+CHOIR = """soprano = wholes("singer is a soprano", 12, 0, 1)
+tall = wholes("singer is among the tallest", 12, 0, 1)
+back = wholes("singer stands at the back", 12, 0, 1)
+rule("each row holds six singers", sum(back) == 6)
+rule("the four tallest are four singers", sum(tall) == 4)
+tall_sopranos = 0
+sopranos_back = 0
+tall_front = 0
+for i in range(12):
+    tall_sopranos = tall_sopranos + If(And(soprano[i] == 1, tall[i] == 1), 1, 0)
+    sopranos_back = sopranos_back + If(And(soprano[i] == 1, back[i] == 1), 1, 0)
+    tall_front = tall_front + If(And(tall[i] == 1, back[i] == 0), 1, 0)
+said("the choir has five sopranos", sum(soprano) == 5)
+said("two of the four tallest are sopranos", tall_sopranos == 2)
+said("all sopranos stand in front", sopranos_back == 0)
+said("the four tallest stand at the back", tall_front == 0)
+wishes_met = If(sopranos_back == 0, 1, 0) + If(tall_front == 0, 1, 0)"""
+
+
 def request(model, code=None):
     parameters = dict(model=model) | (dict(fuller=dict(z3=dict(code=code))) if code else {})
     return dict(version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=parameters, stages=[dict(solvers=["z3"])])])
@@ -262,6 +281,23 @@ class CodeTests(unittest.TestCase):
         found = ask(TILL, code)
         self.assertEqual(found["status"], "inconclusive")
         self.assertIn("The two disagree, so this counts as undecided.", found["details"]["says"])
+
+    def test_yes_or_no_counted_with_if_and_and_is_settled_and_a_product_of_unknowns_is_named(self):
+        """The blind test's choir: the sopranos stand in front, the four tallest at the back, and two of them are both."""
+        model = {"quantities": {"wishes": {"low": 2, "high": 2}}, "result": "wishes_met", "formula": "wishes - 1", "claim": ["<", 2]}
+        found = ask(model, CHOIR)
+        self.assertEqual(found["status"], "inconclusive")
+        self.assertTrue(found["details"]["says"].startswith(
+            "What was said cannot all be true at once: “two of the four tallest are sopranos”, “all sopranos stand in front” and "
+            "“the four tallest stand at the back” cannot stand together."), found["details"]["says"])
+        multiplied = CHOIR
+        for one, other, value in (("soprano", "tall", 1), ("soprano", "back", 1), ("tall", "back", 0)):
+            both = f"{other}[i]" if value else f"(1 - {other}[i])"
+            multiplied = multiplied.replace(f"If(And({one}[i] == 1, {other}[i] == {value}), 1, 0)", f"{one}[i] * {both}")
+        self.assertNotIn("If(And(", multiplied.split("wishes_met")[0])
+        found = ask(model, multiplied)
+        self.assertEqual(found["status"], "inconclusive")
+        self.assertIn("The code multiplies one unknown by another, which Z3 cannot always settle.", found["details"]["says"])
 
     def test_code_that_only_works_out_a_sum_or_looks_at_an_unknown_is_turned_away(self):
         model = {"quantities": {"a": {"low": 0, "high": 1}}, "result": "y", "formula": "a * 2", "claim": ["<", 3]}

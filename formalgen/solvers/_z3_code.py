@@ -451,7 +451,8 @@ class _Code:
         if answer == "unsat":
             return self.clash(soft, hard, shows)
         if answer == "open":
-            return dict(status="inconclusive", says="Z3 could not tell whether what was said can all be true at once.", shows=shows)
+            return dict(status="inconclusive", says="Z3 could not tell whether what was said can all be true at once." + self.hard_for_z3(),
+                        shows=shows)
         everything = [*hard, *(condition for _, condition in soft)]
         possible, _ = self.check([*everything, self.claim()])
         if possible == "unsat":
@@ -460,13 +461,29 @@ class _Code:
         if exception == "unsat":
             return self.proof(soft, hard, shows)
         if exception == "open":
-            return dict(status="inconclusive", says="No failing case turned up in what was said, but one cannot be ruled out.", shows=shows)
+            return dict(status="inconclusive", says="No failing case turned up in what was said, but one cannot be ruled out." +
+                        self.hard_for_z3(), shows=shows)
         return self.case(shows)
+
+    def hard_for_z3(self):
+        """Why Z3 may not settle it: one unknown multiplied by another, which it cannot always settle."""
+        todo, seen = [*self.defs, *(c for _, c in self.rules), *(c for _, c in self.said), self.result], set()
+        while todo:
+            node = todo.pop()
+            if not engine.is_expr(node) or node.get_id() in seen:
+                continue
+            seen.add(node.get_id())
+            numbers = (engine.is_int_value, engine.is_rational_value, engine.is_algebraic_value)
+            if engine.is_mul(node) and sum(not any(test(child) for test in numbers) for child in node.children()) > 1:
+                return " The code multiplies one unknown by another, which Z3 cannot always settle."
+            todo.extend(node.children())
+        return ""
 
     def clash(self, soft, hard, shows):
         found = self.core(soft, hard)
         if found is None:
-            return dict(status="inconclusive", says="What was said cannot all be true at once, but Z3 could not tell why.", shows=shows)
+            return dict(status="inconclusive", says="What was said cannot all be true at once, but Z3 could not tell why." +
+                        self.hard_for_z3(), shows=shows)
         found, shortest = self.shortest(soft, hard, found)
         needs = self.core([(words, condition) for words, condition in self.rules], [*self.defs, *(condition for _, condition in found)]) or []
         change, moves = self.change(self.frees(soft, hard, found), soft, hard)
@@ -598,7 +615,8 @@ class _Code:
         w, fm = self.w, self.fm
         point, value, case = self.nearest()
         if point is None:
-            return dict(status="inconclusive", says="No failing case turned up in what was said, but one cannot be ruled out.", shows=shows)
+            return dict(status="inconclusive", says="No failing case turned up in what was said, but one cannot be ruled out." +
+                        self.hard_for_z3(), shows=shows)
         words, own = self.case_words(point)
         if w.free and self.first:
             says = f"It can fail even at your best guess, as at {words}, where {label(fm.result)} is {w.reading(value)}."

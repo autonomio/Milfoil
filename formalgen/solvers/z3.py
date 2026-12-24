@@ -601,8 +601,9 @@ FORMAT = (
     'rule("words", condition) is a rule really in force, such as a law, a fact of nature or what a word means. Calls with the '
     'same words make one statement. Words have 1 to 60 letters, digits and spaces. Compare with < <= == != >= >, and join '
     'conditions with And, Or, Not and Implies. If(condition, a, b) is a where the condition holds, else b. Arithmetic, min, max, '
-    'abs, sum, sqrt, lists, loops and functions work as in Python, but if, while, and, or and not cannot look at an unknown. Set '
-    'the result on the last line. Z3 asks whether what was said, the rules and an exception to the claim can all be true at once. '
+    'abs, sum, sqrt, lists, loops and functions work as in Python, but if, while, and, or and not cannot look at an unknown. Z3 '
+    'settles sums and If at once, but one unknown times another can be past it: count yes-or-no things with If and And, never by '
+    'multiplying. Set the result on the last line. Z3 asks whether what was said, the rules and an exception to the claim can all be true at once. '
     'It brings back that case, or the fewest statements that rule it out and the smallest change that frees it. To ask whether '
     'something can be done, claim that it cannot: a case then shows how. For example, with seen in the model:\n'
     'began = number("month the damp began")\n'
@@ -656,7 +657,9 @@ CARD = Card(
         format=FORMAT, also="Can also take what was said and the rules in force, and find which statements cannot all stand.",
         guide='Write code beside the model for it when people said things that may not all hold, or when a rule is in force '
               'that the formula leaves out. First find the rules really in force, above all the one nobody mentioned. Put each '
-              'thing a person said in said and each rule in rule, and send it in the same claim as "fuller":{"z3":{"code":"..."}}.',
+              'thing a person said in said and each rule in rule, and send it in the same claim as "fuller":{"z3":{"code":"..."}}. '
+              'The model still needs a formula of more than one name: where the question has no numbers, such as a rota, let a '
+              'quantity count what matters, such as wishes, and the formula give your first guess, such as wishes - 1.',
         words=frozenset(_PYTHON | _MATHS | _WORDS), parts=frozenset(_LISTS), keys=frozenset({"low", "high"}),
         prepare=_prepare, work=_work, read=_read,
         limits=("Covers every case that fits what the code says, and none outside it.",
