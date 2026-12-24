@@ -85,7 +85,7 @@ Reported results narrow the ranges for all five solvers. Milfoil refuses a formu
 | --- | --- | --- |
 | `sympy` | Brings back the law in one line, what drops out of it, the exact point where it tips and what one step more of each quantity adds | Say how likely anything is |
 | `z3` | Brings back one actual case to look at, or proves there is none in the ranges, with the ranges it proved from other starting points and a failing case just outside each | Say whether a statement is true |
-| `scipy` | Finds the best and worst result | Prove those are the extremes |
+| `scipy` | Brings back the best choice next to what you would do anyway, how forgiving it is and where it flips | Say what you should want, only what each wish costs, or prove that nothing worse exists |
 | `pymc` | Says what you believed before your results, what moved it and what to believe now, for this case, or what to measure first | Learn without results |
 | `simpy` | Plays the steps beside the model out in time, 1,000 times, and brings back an ordinary run, a bad one and, where it went wrong by running long, how it began, and the early sign with its odds where one stands out. Without steps it only draws the formula | Say why something is unusual, or show that its steps match real life |
 
@@ -97,7 +97,7 @@ On the desk, 100 small beads sit under the number in PyMC's sentence, filled whe
 
 ## Add code to the model
 
-`simpy`, `pymc` and `z3` can also take code for what one formula cannot hold. SimPy plays out steps that feed each other, such as a queue, stock or rivals' prices. PyMC learns a trend, or how much groups differ, from reported results. Z3 takes what people said and the rules in force, above all the one nobody mentioned, and finds which statements cannot all stand and the smallest change that frees them. Put the code in `parameters.fuller`, beside `parameters.model`. It works out the same `result`. [One example](../examples/milfoil/fuller.json) follows a fish pond year by year and forecasts sales from the last twelve months.
+`simpy`, `pymc`, `z3` and `scipy` can also take code for what one formula cannot hold. SimPy plays out steps that feed each other, such as a queue, stock or rivals' prices. PyMC learns a trend, or how much groups differ, from reported results. Z3 takes what people said and the rules in force, above all the one nobody mentioned, and finds which statements cannot all stand and the smallest change that frees them. SciPy searches a plan: what the person can change, what binds them and what they want. Put the code in `parameters.fuller`, beside `parameters.model`. It works out the same `result`. [One example](../examples/milfoil/fuller.json) follows a fish pond year by year and forecasts sales from the last twelve months.
 
 SimPy also takes steps, on every desk: who comes and how, the steps they go through, and what one run measures. Steps are parsed against a strict shape and never evaluated, so a hosted desk takes them too. Each number may be a formula over the model's quantities.
 
@@ -145,10 +145,28 @@ SimPy plays the steps 1,000 times across the ranges and up to 100 times at the b
 | `sympy.code` | Writes down what the field knows and ends by setting the result to the law SymPy works out, an expression of the quantities alone. The quantities are ready as SymPy symbols, positive where their range is. Make other symbols with `symbols("t k")` and unknown functions with `Function("C")`. Text may only name these. |
 | `sympy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. |
 | `z3.code` | Sets the result, puts each thing a person said in `said("words", condition)` and each rule in force in `rule("words", condition)`. `number`, `whole`, `numbers`, `wholes` and `fact` name unknowns the formula leaves out. Use `If`, `And`, `Or` and `Not` on unknowns, and count yes or no with `If` rather than by multiplying unknowns, which Z3 cannot always settle. Z3 brings back the shortest list it finds of statements that cannot all stand and the smallest change that frees it, one case that fits what was said, or a proof that none fails. |
+| `scipy.code` | One function, the plan. Its arguments are what the person can change, each `need(...)` in it says what binds them, and it returns the result. The last line calls it with what they would do anyway. The quantities of the model are the unknowns, ready by name. |
+| `scipy.decide` | The range of each argument, as `{"low": 0, "high": 80, "whole": true, "unit": "loaves"}`, or its `options`. |
+| `scipy.quantities` | Optional. Unknowns the formula leaves out, in the format of the model. Leave out `each_time`: the search of a range already holds its heaviest occasion. |
+
+A bakery with 25 kg of flour, 6 oven hours and a loaf demand from 30 to 70 asks what to bake for at least 150 EUR:
+
+```json
+"fuller": {
+  "scipy": {
+    "code": "def plan(loaves, cakes):\n    need(0.5 * loaves + 0.3 * cakes <= flour_kg, \"the flour there is\")\n    need(loaves / 12 + cakes / 6 <= oven_hours, \"the hours the oven is free\")\n    sold = min(loaves, loaf_demand)\n    return 3.5 * sold + 9 * cakes - 1.2 * loaves - 2.5 * cakes\nprofit = plan(loaves=40, cakes=10)",
+    "decide": {"loaves": {"low": 0, "high": 80, "whole": true, "unit": "loaves"}, "cakes": {"low": 0, "high": 30, "whole": true, "unit": "cakes"}}
+  }
+}
+```
+
+SciPy finds the best plan if things go as the best guesses say, 12 loaves and 30 cakes for 222.6 EUR, against 157 EUR for the 40 loaves and 10 cakes baked anyway. It says which guesses that rests on, how far each choice may go before a need breaks, what each need costs (the oven, 46 EUR) and where the best plan flips. It then holds each choice and each unknown at 15 settings across its range and searches the rest for the best and the worst found there. Plans in straight lines go through `milp`, limited to 20,000 branches and never by time, and the others through a seeded search. The worst is the worst a search found, not a proof, and the sentence says so. `details.leans` keeps the guesses, and `details.shows` everything the form draws.
+
+On the desk, a small bar for each setting of the first quantity held sits under the number in SciPy's sentence, and its [living form](../milfoil/web/solvers/README.md) draws them full size, each coloured by whether even the worst found there will do. The page looks up every setting in `details.shows` and never works one out.
 
 The answer from the code or the steps comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
 
-Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. Z3 may spend 100,000 of its own resource units on one question and 6 million in all. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
+Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten, and one SciPy plan 20,000. Z3 may spend 100,000 of its own resource units on one question and 6 million in all. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
 
 Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way. Input in a solver's own plain shape, which is parsed and never evaluated, is taken on every desk in place of code. So `bindings.fuller` gives that plain format on every desk, and the format for code only where code runs. Its being there is no leave to write code: the agent sends code only where `bindings.fuller` gives a format for it.
 
@@ -263,7 +281,7 @@ It is `supported` when the trouble can keep going in every way, `counterexample`
 | `z3` | A shared model, or whether an affine target follows from affine assumptions | [Range](../examples/milfoil/information-routing.json). Declare `int` or `real` variables and comparisons with `coefficients`, `op` and `rhs`. Use `<`, `<=`, `==`, `!=`, `>=` or `>`. |
 | `information` | Finite discrete entropy implications using Shannon inequalities | [Two implications](../examples/milfoil/information.json). Up to six variables. An abstract entropy vector may have no realizing distribution. |
 | `lean` | A named theorem against a supplied proposition and allowed axioms | [Standalone](../examples/milfoil/spring.json) or [Mathlib project](../examples/equations/information-proofs.json). Supply certificate, theorem and proposition. Select standalone mode or a Lake project. |
-| `scipy` | A shared model, or an undamped oscillator trajectory at one parameter point | [Spring](../examples/milfoil/spring.json). Supply mass, stiffness, time, initial displacement, expected displacement and absolute tolerance. |
+| `scipy` | A shared model, a plan written as [code beside it](#add-code-to-the-model), or an undamped oscillator trajectory at one parameter point | [Spring](../examples/milfoil/spring.json). Supply mass, stiffness, time, initial displacement, expected displacement and absolute tolerance. |
 | `calculix` | Simulation readouts and mesh convergence | [Pressure](../examples/calculix/pressure.json). Supply a model, protocol and at least two meshes using trusted decks or deck files. |
 | `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
