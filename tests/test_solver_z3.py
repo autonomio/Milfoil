@@ -104,6 +104,11 @@ class SmallModelTests(unittest.TestCase):
         beyond = shows["beyond"]["at"]  # The first exception past the ends of the ranges, which the form shows when pulled there.
         self.assertTrue(beyond["seconds_to_serve"] > 110 or beyond["minutes_between_customers"] < 2)
         self.assertFalse(m.holds(float(m.at(beyond))) and float(m.at(beyond)) < 25)
+        box = shows["beyond"]["box"]  # Proved on the way out to it, past the ends: the form hatches it.
+        self.assertTrue(box["seconds_to_serve"][1] > 110 and box["minutes_between_customers"][0] < 2)
+        inside = {name: np.random.default_rng(1).uniform(low, high, 4000) for name, (low, high) in box.items()}
+        self.assertTrue(np.all(m.holds(m.at({**m.best(), **inside}))))
+        self.assertTrue(any(not low <= beyond[name] <= high for name, (low, high) in box.items()))
 
     def test_the_same_input_gives_the_same_evidence_in_a_fresh_process_and_on_a_busy_computer(self):
         here = json.dumps(ask(TILL), sort_keys=True)

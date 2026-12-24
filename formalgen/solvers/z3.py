@@ -130,14 +130,14 @@ class _Exact:
     def search(self, share, center=None, op=None, limit=None):
         return self.ask(_around(self.m, center or self.m.best(), share), *self.sides, *self.defined, self.failing(op, limit))
 
-    def undefined(self):
-        """A place inside the ranges where the formula has no value."""
+    def undefined(self, share=1.0):
+        """A place inside the ranges, or as far out as share, where the formula has no value."""
         engine = self.engine
         if not self.defined:
             return "none", None
         cases = [engine.And(gap, *self.sides[:count], *self.defined[:i], engine.BoolVal(True, self.context))
                  for i, (gap, count) in enumerate(self.gaps)]
-        return self.ask(_around(self.m, self.m.best(), 1.0), engine.Or(*cases, engine.BoolVal(False, self.context)))
+        return self.ask(_around(self.m, self.m.best(), share), engine.Or(*cases, engine.BoolVal(False, self.context)))
 
     def walls(self):
         """The ends of the ranges a proof needs, with none to spare. None where Z3 cannot say."""
@@ -476,9 +476,13 @@ def _wall_words(m, walls):
     return f"It rests on {'this end' if len(walls) == 1 else 'these ends'} of your ranges: {_joined([_end_words(m, *wall) for wall in walls])}."
 
 
-def _beyond(m, search):
-    """The first exception past the ends of the ranges, from the best guess, up to FAR times as far out."""
+def _beyond(m, search, clear=None):
+    """The first exception past the ends of the ranges, from the best guess, up to FAR times as far out, and the box
+    around the best guess proved on the way out to it. clear(share) says whether the formula has a value all through the
+    box that far out; without it, the search alone settles it."""
     answer, point = search(FAR, None)
+    if answer == "none" and (clear is None or clear(FAR)) and (box := _box_shown(m, _around(m, m.best(), FAR))):
+        return dict(share=FAR, box=box)  # Proved even this far out, with no exception to show.
     if answer != "case":
         return None
     safe, high = 1.0, max(1.0, _reach(m, point))
@@ -492,7 +496,10 @@ def _beyond(m, search):
         else:
             safe = middle
     point, _ = _readable(m, point, _around(m, m.best(), FAR))
-    return dict(at=point, value=float(m.at({**m.best(), **point})), share=math.floor(safe * 10_000) / 10_000)
+    found = dict(at=point, value=float(m.at({**m.best(), **point})))
+    if safe > 1 and (clear is None or clear(safe)) and (box := _box_shown(m, _around(m, m.best(), safe))):
+        found |= dict(share=math.floor(safe * 10_000) / 10_000, box=box)  # Proved too: no exception this far out.
+    return found
 
 
 @_solver("constraint")
@@ -572,7 +579,7 @@ def z3(engine, model):
         whole = {name: [m.quantities[name]["low"], m.quantities[name]["high"]] for name in m.free}
         shows |= dict(proved="all", starts=[dict(at={}, share=1.0, box=whole)], left=0,
                       closest=dict(at=closest, value=reached, never=never), rests=[dict(name=n, side=s) for n, s in walls],
-                      beyond=_beyond(m, further))
+                      beyond=_beyond(m, further, lambda share: bool(exact) and exact.undefined(share)[0] == "none"))
     else:
         shows |= dict(proved="none", starts=[], left=0)
     shows["method"] = " and ".join(sorted(spread | used))

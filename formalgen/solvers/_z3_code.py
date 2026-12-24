@@ -441,6 +441,7 @@ class _Code:
         hard = [condition for _, condition in rules] + self.defs
         shows = dict(kind="statements", result=fm.result, unit=fm.unit, op=fm.op, limit=fm.limit,
                      ranges={name: [row["low"], row["best"], row["high"]] for name, row in w.quantities.items()},
+                     units={name: row["unit"] for name, row in w.quantities.items() if row.get("unit")},
                      statements=[dict(words=words, kind=kind) for words, kind in self.kinds.items()])
         answer, _ = self.check(self.defs + [condition for _, condition in rules])
         if answer == "unsat":
