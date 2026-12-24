@@ -1,6 +1,7 @@
 """Research turns. The researcher owns the design, Milfoil owns the evidence."""
 
 from fractions import Fraction
+from functools import lru_cache
 import json
 from math import isfinite
 import re
@@ -1209,24 +1210,32 @@ class PullFocus(Record):
 
 
 def _pulled(turn, check, claim, fixed):
-    """The small model of the claim a pulled world belongs to, once the world names only its quantities and result."""
+    """The statement and best guess of the claim a pulled world belongs to, once the world names only the claim's
+    quantities and result. The names are read from the small model as written. The model itself is built once, the first
+    time one of its pulls is checked, and not again on every action while a pull is on show or kept."""
     checks = turn.get("checks", [])
     request = checks[check]["request"] if check < len(checks) and turn.get("answer") else {}
     asked = [c for c in (request.get("document") or request).get("claims") or [] if isinstance(c, dict) and c.get("id") == claim]
     spec = (asked[0].get("parameters") or {}).get("model") if asked else None
-    if not isinstance(spec, dict):
+    if not isinstance(spec, dict) or not isinstance(spec.get("quantities"), dict):
         raise ValueError("Unknown claim")
-    model = SmallModel(spec)
-    if not set(fixed) <= {*model.quantities, model.result}:
+    if not set(fixed) <= {*spec["quantities"], spec.get("result")}:
         raise ValueError("Pull only the claim's own quantities and result")
-    return model
+    return _written(canonical(spec))
+
+
+@lru_cache(maxsize=64)
+def _written(spec):
+    """The statement and best guess of a small model given as canonical JSON."""
+    model = SmallModel(json.loads(spec))
+    return stated(model.statement), tuple(model.best().items())
 
 
 def _pull(turn, selection):
     """What the reader saw on a claim's thread, against what the claim was written for."""
-    model = _pulled(turn, selection["check"], selection["claim"], selection["fixed"])
-    best = model.best()
-    return dict(claim=selection["claim"], check=selection["check"], statement=stated(model.statement), pulled=selection["fixed"],
+    statement, best = _pulled(turn, selection["check"], selection["claim"], selection["fixed"])
+    best = dict(best)
+    return dict(claim=selection["claim"], check=selection["check"], statement=statement, pulled=selection["fixed"],
                 written_for={k: best[k] for k in selection["fixed"] if k in best})
 
 

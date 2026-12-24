@@ -7,7 +7,10 @@ import re
 import shutil
 import subprocess
 import unittest
+from unittest.mock import patch
 
+from formalgen.small_model import Model
+from milfoil import inquiry
 from milfoil.inquiry import KEPT, Inquiry, context_for
 from milfoil.manifest import canonical
 from milfoil.portable import pack, unpack
@@ -79,6 +82,19 @@ class Kept(unittest.TestCase):
         self.assertEqual(inspected["written_for"], {"seconds_to_serve": 92.5})
         self.assertEqual((inspected["claim"], inspected["check"]), ("till", 1))
         self.assertIn("Average wait", inspected["statement"])
+
+    def test_a_pull_on_show_or_kept_builds_the_claim_s_model_once_not_on_every_action(self):
+        desk, _ = claimed()
+        self.addCleanup(desk.db.close)
+        with patch.object(inquiry, "SmallModel", side_effect=Model) as built:
+            for seconds in (95.0, 100.0, 105.0):
+                send(desk, "view", layout=dict(inspect=dict(check=1, claim="till", fixed=dict(seconds_to_serve=seconds))))
+            send(desk, "keep", kept=pull(seconds_to_serve=100.0))
+            # The next question hears of the pull on show and the kept one.
+            send(desk, "turn", text="And at 100 seconds?")
+        # Once, or not at all where an earlier test already built this model.
+        self.assertLessEqual(built.call_count, 1)
+        self.assertEqual(desk.book["turns"][-1]["inspected"]["written_for"], {"seconds_to_serve": 92.5})
 
     def test_refuses_a_pull_the_claim_could_not_hold(self):
         desk, _ = claimed()
