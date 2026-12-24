@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from formalgen import milfoil as solving
+from formalgen.fuller_model import FORMAT as FULLER_FORMAT
 from formalgen.milfoil import BACKENDS, GENERAL
 from formalgen.phenomena import FAMILIES, model, standing
 from formalgen.small_model import FORMAT
@@ -44,6 +46,11 @@ SOLVER_GUIDE = {
     "information": ["Checks a rule about entropy or information for up to six variables.", "Can't check anything else."],
     "coolprop": ["Checks a property of a fluid in a given state.", "Can't check anything else."],
 }
+# What code beside the model adds, where this desk takes it.
+_ALSO = {
+    "pymc": "Can also learn a trend, or how much groups differ, from your results.",
+    "simpy": "Can also play out steps that feed each other, such as a queue, stock or rivals' prices.",
+}
 _BINDINGS = {
     "interval": 'box maps variable names to [low,high], expression is a variable, number or '
                 'nested ["+" or "-" or "*",left,right], target is [low,high]. '
@@ -57,9 +64,16 @@ _BINDINGS = {
 }
 
 
-def _bindings(solvers):
+def solver_guide():
+    """What each solver does on this desk."""
+    return {name: [always, *([_ALSO[name]] if name in solving.FULLER else []), *rest] for name, (always, *rest) in SOLVER_GUIDE.items()}
+
+
+def solver_bindings(solvers):
     """What the selected solvers need from the agent. The general ones share one model."""
-    return ({"model": FORMAT} if set(GENERAL) & set(solvers) else {}) | {k: _BINDINGS[k] for k in solvers if k in _BINDINGS}
+    fuller = {k: FULLER_FORMAT[k] for k in solving.FULLER if k in solvers}
+    return (({"model": FORMAT} if set(GENERAL) & set(solvers) else {}) | ({"fuller": fuller} if fuller else {})
+            | {k: _BINDINGS[k] for k in solvers if k in _BINDINGS})
 
 
 class Design(Record):
@@ -595,6 +609,16 @@ limits cannot excuse them. Tell the reader in plain words what each selected sol
 from its details.says, including one that could not decide. Say what the model leaves out,
 and never claim for a solver what solvers says it cannot do. If two of them seem to disagree,
 explain what each one asked.
+If bindings has fuller, simpy and pymc also take code beside the model. Write it only where one formula
+would have to leave out what decides the answer. For simpy that is when one step feeds the next: a queue, a
+stock, rivals answering each other, a rule with an "if". For pymc it is when the reported results hold a trend,
+or groups that differ, so the size of it can be learned and need not be guessed. Send it in the same claim, beside
+"model" in parameters, as "fuller":{"simpy":{"code":"..."}} or "fuller":{"pymc":{"code":"...","data":{...}}}. Let the
+result then be the value itself, such as next month's sales or the days sold out, even where luck decides, because the
+code plays out the luck and the solvers give the chance. The formula works out the same result and can be short, as
+long as it gets the size of the answer right. The code's answer comes first and the formula stands beside it. If the
+two disagree, that counts as undecided. Find out which is wrong, correct it and send the claim again, or tell the
+reader why they differ. If the code fails twice, send the model without it and say what that leaves out.
 information, coolprop and any further z3 claim take their own binding in a manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
@@ -828,8 +852,8 @@ def context_for(book, recalled=()):
                 input=current["input"], selected=current["selected"], design=design,
                 formulation=current.get("formulation"), limits=current.get("limits", []),
                 models={k: lens_spec(k) for k in design["lenses"]},
-                lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=SOLVER_GUIDE,
-                bindings=_bindings(design["solvers"]),
+                lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=solver_guide(),
+                bindings=solver_bindings(design["solvers"]),
                 templates=[template(k) for k in design["lenses"]], checks=checks,
                 plot_sources=list(_plot_sources(current["checks"])))
 

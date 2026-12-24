@@ -32,12 +32,22 @@ GENERAL = ("sympy", "z3", "scipy", "pymc", "simpy")
 # PyMC switches settings of the whole process while it compiles. Two checks at once can leave them switched,
 # and later checks are then much slower and can give slightly different odds.
 _ALONE = {"pymc": Lock()}
+# The solvers that take code beside the model. An agent writes that code, so only the local desk and the command line
+# turn this on. A hosted desk refuses it.
+FULLER = ()
 
 
 @dataclass(frozen=True)
 class Stage:
     solvers: tuple[str, ...]
     requires_support: tuple[str, ...] = ()
+
+
+def _check_fuller(fuller, scheduled):
+    if not FULLER:
+        raise ValueError("Code beside a model runs only on a local desk or the command line. Leave fuller out")
+    if not isinstance(fuller, dict) or not fuller or not set(fuller) <= set(FULLER) & scheduled:
+        raise ValueError(f"fuller takes code for {' or '.join(FULLER)}, each scheduled on the same claim")
 
 
 def _validate_plan(claim, stages):
@@ -54,7 +64,7 @@ def _validate_plan(claim, stages):
     if not stages:
         raise ValueError("Each claim needs at least one solver stage")
     shared, previous = "model" in claim.parameters, set()
-    if shared and set(claim.parameters) - {"model", "investigation"}:
+    if shared and set(claim.parameters) - {"model", "fuller", "investigation"}:
         raise ValueError("A claim with a model takes no other solver parameters")
     for stage in stages:
         if not stage.solvers or len(set(stage.solvers)) != len(stage.solvers):
@@ -71,6 +81,10 @@ def _validate_plan(claim, stages):
         if not set(stage.requires_support) <= previous:
             raise ValueError("Stage prerequisites must refer to an earlier stage")
         previous.update(stage.solvers)
+    if "fuller" in claim.parameters:
+        if not shared:
+            raise ValueError("fuller goes beside a model. Supply parameters.model")
+        _check_fuller(claim.parameters["fuller"], previous)
 
 
 def _investigation(claim, stages):
@@ -114,8 +128,12 @@ def _evaluate_backend(name, claim):
     try:
         backend = getattr(import_module(".solver_minimums" if source == "model" else f".{module}", __package__), name)
         binding = replace(deepcopy(claim), parameters=deepcopy(claim.parameters[source]))
-        with _ALONE.get(name, nullcontext()):
-            evidence = backend(binding)
+        with ThreadPoolExecutor(1) as beside:
+            if code := name in claim.parameters.get("fuller", {}):
+                fuller = import_module(".fuller_model", __package__)
+                found = beside.submit(fuller.work_out, name, deepcopy(claim))  # In a process of its own.
+            with _ALONE.get(name, nullcontext()):
+                evidence = backend(binding)
         if (
             not isinstance(evidence, Evidence)
             or (evidence.solver, evidence.claim_id, evidence.kind) != (name, claim.id, kind)
@@ -123,6 +141,8 @@ def _evaluate_backend(name, claim):
             or not isinstance(evidence.details, dict)
         ):
             raise ValueError("Backend returned evidence outside its contract")
+        if code and evidence.status != "unavailable":
+            evidence = fuller.beside(evidence, found.result())
         json.dumps(asdict(evidence), allow_nan=False)
         return evidence
     except Exception as error:
@@ -168,16 +188,24 @@ def _text_list(value, field):
     return tuple(value)
 
 
-def _describe(fields):
+def _describe(fields, scheduled):
     """Write a claim's words from its model, so they cannot say more than the calculation does."""
     from .small_model import Model, sentence
 
     if any(fields.get(key) for key in ("statement", "domain", "units")):
         raise ValueError("Leave out statement, domain and units. Milfoil writes them from the model")
     model = Model(fields["parameters"]["model"])
-    model.decided()  # Refuse now if a choice at its best value leaves no room for the rest.
-    return fields | dict(statement=sentence(model.statement), domain=model.domain, units=model.units,
-                         assumptions=(*model.assumptions, *fields["assumptions"]))
+    decided = model.decided()  # Refuse now if a choice at its best value leaves no room for the rest.
+    domain, units, notes = model.domain, model.units, model.assumptions
+    if "fuller" in fields["parameters"]:
+        from .fuller_model import describe
+
+        _check_fuller(fields["parameters"]["fuller"], scheduled)
+        extra, reported = describe(fields["parameters"]["fuller"], decided)
+        domain |= {name: {key: row[key] for key in ("low", "best", "high")} for name, row in extra.items()}
+        units |= {name: row["unit"] for name, row in extra.items() if row["unit"]}
+        notes += tuple(reported)
+    return fields | dict(statement=sentence(model.statement), domain=domain, units=units, assumptions=(*notes, *fields["assumptions"]))
 
 
 def compile_claims(document, *, base=None):
@@ -209,7 +237,7 @@ def compile_claims(document, *, base=None):
                 paths = _text_list(parameters["calculix_deck_files"], "calculix_deck_files")
                 parameters["calculix_deck_files"] = [str(base / path) for path in paths]
         if isinstance(fields.get("parameters"), dict) and "model" in fields["parameters"]:
-            fields = _describe(fields)
+            fields = _describe(fields, {name for stage in stages for name in stage.solvers})
         claim = Claim(**fields)
         _validate_plan(claim, stages)
         _investigation(claim, stages)

@@ -501,15 +501,18 @@ def _steer(m, start, share):
         if found:  # Of equal odds, the best is the smallest move and the worst the largest.
             found.append((start, 0.0, row["best"]))
             odds[name] = {key: dict(value=step, chance=chance) for key, (chance, _, step) in (("best", max(found)), ("worst", min(found)))}
-    if not odds:
-        return "", {}
+    return (" " + _steered(m, odds), dict(choices=odds)) if odds else ("", {})
+
+
+def _steered(m, odds, by=""):
+    """The value of a choice with the best odds and the one with the worst, in words. A source to go by may come first."""
     name = max(odds, key=lambda name: odds[name]["best"]["chance"] - odds[name]["worst"]["chance"])
     best, worst = odds[name]["best"], odds[name]["worst"]
     if best["chance"] - worst["chance"] < 0.05:
-        return f" No {label(name)} in its range changes the odds much.", dict(choices=odds)
+        return f"{f'{by}, no' if by else 'No'} {label(name)} in its range changes the odds much."
     at_best, at_worst = (m.say_one(name, row["value"], extra=2) for row in (best, worst))
-    return (f" {sentence(at_best)} gives the best odds, {_odds(best['chance'])}, and {at_worst} the worst, "
-            f"{_odds(worst['chance'])}."), dict(choices=odds)
+    return (f"{f'{by}, {at_best}' if by else sentence(at_best)} gives the best odds, {_odds(best['chance'])}, and {at_worst} the worst, "
+            f"{_odds(worst['chance'])}.")
 
 
 def _share(m, results):

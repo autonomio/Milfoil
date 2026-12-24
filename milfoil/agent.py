@@ -72,7 +72,7 @@ class _Claim(_Object):
     assumptions: list[str] = []
     domain: dict = {}
     units: dict = {}
-    parameters: dict[Literal[*BACKENDS, "investigation", "model"], dict]
+    parameters: dict[Literal[*BACKENDS, "investigation", "model", "fuller"], dict]
     stages: list[_Stage] = Field(min_length=1)
 
 

@@ -16,21 +16,23 @@ import numpy as np
 
 
 FORMAT = (
-    'quantities maps 1 to 12 names to {"low":n,"high":n,"best":n,"unit":"..."}. The reader sees these names, so use plain words such '
-    'as walking_time. low and high are how far each could plausibly be, and every value between them counts as equally likely. best '
-    'defaults to the middle. Leave unit out for a share, or where the name says it, as in people. Add "each_time":true if it differs '
-    'on every occasion instead of being one fixed unknown. Add "choice":true if someone decides it. best is then the value they lean '
-    'to, so leave it out if they named none. pymc and simpy give the odds there and say which value in its range has the best and '
-    'the worst. result is a new name for the one number that answers the question and unit is its unit. formula gives it from the '
-    'quantities with + - * / **, numbers, pi, exp, log, sqrt, sin, cos, floor, abs, min and max. Every quantity must enter it. claim '
-    'is what would make the answer yes, such as ["<",20] with <, <=, > or >=. To compare two options, make the result their '
-    'difference. If luck decides, as with goals scored or guests who turn up, make the result the chance of a yes, write that chance '
-    'out as the formula and claim [">",0.5]. The average over the runs is then the odds. Optional while lists comparisons the '
-    'formula needs, such as "load < 1". Optional occasions, up to 1000, averages the result over that many draws of the each_time '
-    'quantities. Optional data lists only results that were actually reported, never invented ones: {"of":name,"yes":8,"total":10} '
-    'for a share, {"of":name,"events":118,"over":3} for a rate counted over 3 periods, or {"of":name,"values":[n,n]} for '
-    'measurements, with "sd" for the error of one when they do not differ. name is a quantity that stays the same, or the result. If '
-    'results vary between occasions, put them on their typical level and add an each_time quantity for the swing around it.')
+    '{"quantities":{...},"result":"...","unit":"...","formula":"...","claim":["<",20]}. quantities maps 1 to 12 names to '
+    '{"low":n,"high":n,"best":n,"unit":"..."}. The reader sees these names, so use plain words such as walking_time. low and high are '
+    'how far each could plausibly be, and every value between them counts as equally likely. best defaults to the middle. Leave unit '
+    'out for a share, or where the name says it, as in people. Add "each_time":true if it differs on every occasion instead of being '
+    'one fixed unknown. Add "choice":true if someone decides it. best is then the value they lean to, so leave it out if they named '
+    'none. pymc and simpy give the odds there and say which value in its range has the best and the worst. result is a new name, of '
+    'up to 40 letters, for the one number that answers the question and unit is its unit. formula gives it from the quantities with + '
+    '- * / **, numbers, pi, exp, log, sqrt, sin, cos, floor, abs, min and max. Every quantity must enter it. claim is what would make '
+    'the answer yes, such as ["<",20] with <, <=, > or >=. To compare two options, make the result their difference. If luck decides, '
+    'as with goals scored or guests who turn up, make the result the chance of a yes, write that chance out as the formula and claim '
+    '[">",0.5]. The average over the runs is then the odds. Optional while lists comparisons the formula needs. If it divides by '
+    'something that could reach zero inside the ranges, rule that out there, as in "while":["service_time < time_between"]. Optional '
+    'occasions, up to 1000, averages the result over that many draws of the each_time quantities. Optional data lists only results '
+    'that were actually reported, never invented ones: {"of":name,"yes":8,"total":10} for a share, {"of":name,"events":118,"over":3} '
+    'for a rate counted over 3 periods, or {"of":name,"values":[n,n]} for measurements, with "sd" for the error of one when they do '
+    'not differ. name is a quantity that stays the same, or the result. If results vary between occasions, put them on their typical '
+    'level and add an each_time quantity for the swing around it.')
 SEED = 2027
 DRAWS = 20_000
 POWER = 1_200  # A hundred years of months, for loans and savings.
@@ -246,7 +248,7 @@ def _unit(value, name):
 
 def _name(value):
     if not isinstance(value, str) or not _NAME.fullmatch(value) or iskeyword(value) or value in (*_ONE, "min", "max", "pi"):
-        raise ValueError(f"{str(value)[:60]!r} cannot name a quantity. Use letters, digits and underscores")
+        raise ValueError(f"{str(value)[:60]!r} cannot name a quantity. Use up to 40 letters, digits and underscores")
     return value
 
 

@@ -93,6 +93,32 @@ Read the finding in `details.says`. The numbers behind it are beside it. No solv
 
 Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle.
 
+## Add code to the model
+
+`simpy` and `pymc` can also take code for what one formula cannot hold. SimPy plays out steps that feed each other, such as a queue, stock or rivals' prices. PyMC learns a trend, or how much groups differ, from reported results. Put the code in `parameters.fuller`, beside `parameters.model`. It works out the same `result`. [One example](../examples/milfoil/fuller.json) follows a fish pond year by year and forecasts sales from the last twelve months.
+
+```json
+"fuller": {
+  "pymc": {
+    "data": {"sales": [82, 85, 91, 88, 94, 99, 97, 103, 104, 110, 108, 115]},
+    "code": "level = Normal('level', 100, 50)\nrise = Normal('monthly_rise', 0, 10)\nswing = HalfNormal('monthly_swing', 20)\nNormal('sales', level + rise*arange(12), swing, observed=data['sales'])\nsales_next_month = Normal('next_month', level + rise*12, swing)"
+  }
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `simpy.code` | Plays out one run and sets the result. Milfoil plays it 1,000 times. `env`, the resources of SimPy, draws such as `exponential(mean)` and the quantities of the model are ready by name. |
+| `simpy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. |
+| `pymc.code` | Says what could have produced the reported numbers and draws the result. Write the distributions of PyMC without `pm.` in front. |
+| `pymc.data` | 1 to 20 named lists of reported numbers. |
+
+The answer from the code comes first in `details.says`, then what the formula alone gives. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
+
+Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
+
+Only a local desk and the command line take code. They need macOS or Linux for it.
+
 ## Choose a backend
 
 | Name | What it checks | Binding or example |

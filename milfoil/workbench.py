@@ -30,7 +30,7 @@ from .execution import turn_record
 from .findings import give_or_take
 from .follow_up import pending
 from .world import completed
-from .inquiry import Action, Inquiry, Layout, Recall, SOLVERS, SOLVER_GUIDE, codex_turn, lens_spec
+from .inquiry import Action, Inquiry, Layout, Recall, SOLVERS, codex_turn, lens_spec, solver_bindings, solver_guide
 from .manifest import Manifest, Record, VERSION, canonical, digest, read_document, template, unique
 
 API = "/api/v1"
@@ -726,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
                              revision=state["revision"])
         if self.path == API + "/inquiry/catalog":
             return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"], **lens_spec(k))
-                                          for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=SOLVER_GUIDE,
+                                          for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=solver_guide(), bindings=solver_bindings(SOLVERS),
                                   visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
                                   settings=self.workspace.inquiry.research is not None,
                                   sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))
