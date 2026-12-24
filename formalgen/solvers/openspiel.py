@@ -77,7 +77,8 @@ FORMAT = (
 GUIDE = (
     "Asks: where does it end once the others have answered your move? Must find out first: who can change the outcome, what each "
     "of them wants, in one unit for every ending, who moves when and who sees what before moving. Take every number from the "
-    "person, a source read this turn or what is usual, say which in numbers, and give the one the answer hangs on a low and a high. "
+    "person, a source read this turn or what is usual, say which in numbers, and give the one the answer hangs on a low and a high: "
+    "it is solved again at each, so one claim covers the range. "
     "Write the moves people really weigh, doing nothing included, and what luck decides as chances. Where how another side really "
     "plays is known from data, give it in assume: the answer is then the best against that, not where careful players settle. "
     "Goes as deep as: every way it "
