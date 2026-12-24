@@ -213,6 +213,16 @@ An answer worked out by a longer formula, neither holding things equal nor going
 strength at all, and stays undecided. Where nothing leads from x to y, none is needed: doing x cannot change y, whatever
 influences both.
 
+## Ask what the others will do
+
+`openspiel` answers "What will the others do?" when several sides each choose, and what each ending is worth to each side is a number in one unit. `game` is the tree in Gambit's text format, which OpenSpiel shares: who moves when, who knows what (an information set) and what each ending pays. `table` is for moves made at the same time: list every combination, or give each move a number and one formula for each side. `numbers` names every number the answer rests on, where it came from, and optionally how low or high it could plausibly be. `assume` takes a side's play as known instead of working it out. Milfoil checks the game itself before anything runs, because OpenSpiel reads some mistakes without a word.
+
+```json
+{"me": "me", "unit": "euros", "game": "EFG 2 R \"offer\" { \"me\" \"buyer\" } \"\"\np \"\" 1 1 \"offers\" { \"high\" \"low\" } 0\np \"\" 2 1 \"hears high\" { \"accept\" \"refuse\" } 0\nt \"\" 1 \"\" { 8 2 }\nt \"\" 2 \"\" { 0 0 }\np \"\" 2 2 \"hears low\" { \"accept\" \"refuse\" } 0\nt \"\" 3 \"\" { 5 5 }\nt \"\" 4 \"\" { 0 0 }\n"}
+```
+
+OpenSpiel's CFR+ learns how every side plays against the others. Counting with exact fractions then checks that nobody gains by changing alone, and looks for every other way to settle where the game is small enough: through every mix for two sides, and where at most two of more sides mix. `details.says` says how far it looked. Where the game settles in several ways, these numbers alone do not say which. If learning leaves a side more than a sliver to gain by changing, there is no answer to show, and it says so. For games of perfect information it also names a way that rests on a threat a side would not carry out. Each number with a low and a high is solved again at both ends. Learning runs for a fixed number of rounds, so a repeat gives the same answer. It runs in a process of its own, stopped after 240 seconds of computing or 2 GB of memory, and only on a local desk or the command line. It takes for granted that every side knows what it wants, plays well, and that each ending is worth a number to each. When only an order of wishes is known, `clingo` is the better pick.
+
 ## Ask why it keeps happening
 
 `aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so. It names the best two held together where they end it in more ways than any one change, and says how many other pairs do as well; a pair never holds an outside fact as the story gives it. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
@@ -259,6 +269,7 @@ It is `supported` when the trouble can keep going in every way, `counterexample`
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
 | `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
 | `pyagrum` | What caused it, what is wrong, or whether to wait, from a drawing of what can influence what | [Smoking](../examples/milfoil/smoking.json). See [Ask what caused it](#ask-what-caused-it). Local only. |
+| `openspiel` | Where a game settles once every side has answered the others: how often each side makes each move, what you get, how much anyone could still gain by changing, the other ways it could settle, and what the others do back to each move of yours | A binding of its own. Write `game` in Gambit's text format, or `table` for moves made at the same time, with `me` and the `numbers` it rests on. See [Ask what the others will do](#ask-what-the-others-will-do). Local only. |
 | `aeon` | What keeps a trouble going and which one lasting change ends it, over every way the arrows could combine | [Ask why it keeps happening](#ask-why-it-keeps-happening). Supply arrows, the outside facts, the trouble and calm. Local only. |
 
 For rational inputs use JSON integers or exact strings such as `"0.1"` and `"1/3"`. For a point use equal endpoints. Reusing the same variable in an interval expression can widen an enclosure. An enclosure that extends past the target needs a verified witness before it can disprove the claim.

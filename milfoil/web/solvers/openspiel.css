@@ -1,0 +1,105 @@
+/* OpenSpiel's living form. Bars say how often a side makes each move; pink is the move you set. */
+.solver-form[data-solver="openspiel"] { margin:10px 0 18px; container-type:inline-size }
+.solver-form[data-solver="openspiel"] .os {
+  --os-ink:var(--ink,#252d33); --os-muted:var(--muted,#626b72); --os-line:var(--line,#d4dadd); --os-blue:var(--blue,#2f51a8);
+  --os-pink:var(--pink,#cf4a93); --os-panel:var(--panel,#fdfdfa); --os-edge:var(--edge,#aeb8bf);
+  display:grid; gap:10px; padding:14px 16px; border:1px solid var(--os-line); border-radius:12px; background:var(--os-panel);
+  color:var(--os-ink); font-size:15px; line-height:1.35; max-width:760px
+}
+.solver-form[data-solver="openspiel"] p { margin:0; white-space:normal }
+.solver-form[data-solver="openspiel"] .os-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px }
+.solver-form[data-solver="openspiel"] .os-title { color:var(--os-muted) }
+.solver-form[data-solver="openspiel"] .os-moves { display:flex; flex-wrap:wrap; gap:4px; min-width:0; max-width:100% }
+.solver-form[data-solver="openspiel"] .os-move,
+.solver-form[data-solver="openspiel"] .os-turn,
+.solver-form[data-solver="openspiel"] .os-replay {
+  min-height:32px; padding:0 10px; border:1px solid var(--os-line); border-radius:8px; color:var(--os-ink); background:none
+}
+.solver-form[data-solver="openspiel"] .os-move[aria-checked="true"] { border-color:var(--os-pink); color:var(--os-pink) }
+.solver-form[data-solver="openspiel"] .os-move[data-index="0"][aria-checked="true"] { border-color:var(--os-blue); color:var(--os-blue) }
+.solver-form[data-solver="openspiel"] .os-turn { min-width:32px; padding:0 }
+.solver-form[data-solver="openspiel"] .os-list {
+  min-height:32px; width:100%; min-width:0; max-width:100%; padding:0 8px; border:1px solid var(--os-pink); border-radius:8px; color:var(--os-ink);
+  background:var(--os-panel); font:inherit; font-size:14px
+}
+.solver-form[data-solver="openspiel"] :focus-visible { outline:2px solid var(--os-blue); outline-offset:2px }
+.solver-form[data-solver="openspiel"] .os-say { min-height:2.7em }
+.solver-form[data-solver="openspiel"] .os-key,
+.solver-form[data-solver="openspiel"] .os-risk,
+.solver-form[data-solver="openspiel"] .os-note,
+.solver-form[data-solver="openspiel"] .os-where,
+.solver-form[data-solver="openspiel"] .os-turns-head,
+.solver-form[data-solver="openspiel"] .os-gain { color:var(--os-muted); font-size:13px }
+.solver-form[data-solver="openspiel"] .os-lanes { display:grid; gap:8px }
+.solver-form[data-solver="openspiel"] .os-lane {
+  display:grid; grid-template-columns:minmax(80px,22%) 1fr; grid-template-areas:"who bar" ". words" ". note"; gap:2px 10px; align-items:center
+}
+.solver-form[data-solver="openspiel"] .os-words { grid-area:words; font-size:13px }
+.solver-form[data-solver="openspiel"] .os-words:empty, .solver-form[data-solver="openspiel"] .os-note:empty { display:none }
+.solver-form[data-solver="openspiel"] .os-who { grid-area:who; display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere }
+.solver-form[data-solver="openspiel"] .os-lane[data-me] .os-name { color:var(--os-ink); font-weight:600 }
+.solver-form[data-solver="openspiel"] .os-bar {
+  grid-area:bar; display:flex; height:26px; border-radius:6px; overflow:hidden; background:var(--os-line); min-width:0
+}
+.solver-form[data-solver="openspiel"] .os-note { grid-area:note; min-height:0 }
+.solver-form[data-solver="openspiel"] .os-part {
+  display:flex; align-items:center; min-width:0; flex:0 1 0; overflow:hidden; white-space:nowrap; font-size:13px;
+  padding:0 6px; color:var(--os-ink); transition:flex-grow .45s ease; box-shadow:inset -1px 0 var(--os-panel)
+}
+.solver-form[data-solver="openspiel"] .os-part[hidden] { display:none }
+.solver-form[data-solver="openspiel"] .os-label { overflow:hidden; text-overflow:ellipsis }
+.solver-form[data-solver="openspiel"] .os-part[data-move="0"] { background:color-mix(in srgb,var(--os-blue) 46%,var(--os-panel)) }
+.solver-form[data-solver="openspiel"] .os-part[data-move="1"] { background:color-mix(in srgb,var(--os-blue) 24%,var(--os-panel)) }
+.solver-form[data-solver="openspiel"] .os-part[data-move="2"] { background:color-mix(in srgb,var(--os-blue) 34%,var(--os-panel)) }
+.solver-form[data-solver="openspiel"] .os-part[data-move="3"] { background:color-mix(in srgb,var(--os-blue) 14%,var(--os-panel)) }
+.solver-form[data-solver="openspiel"] .os-pinned .os-bar { outline:2px solid var(--os-pink); outline-offset:1px }
+.solver-form[data-solver="openspiel"] .os-pinned .os-part:not([hidden]) { background:color-mix(in srgb,var(--os-pink) 38%,var(--os-panel)) }
+.solver-form[data-solver="openspiel"] .os-changed .os-bar { outline:2px solid var(--os-blue); outline-offset:1px }
+.solver-form[data-solver="openspiel"] .os-gone .os-bar { height:10px; background:none; border:1px dashed var(--os-edge) }
+.solver-form[data-solver="openspiel"] .os-gone .os-words,
+.solver-form[data-solver="openspiel"] .os-gone .os-note { display:none }
+.solver-form[data-solver="openspiel"] .os-gone .os-who { flex-direction:row; flex-wrap:wrap; gap:0 8px; font-size:13px }
+.solver-form[data-solver="openspiel"] .os-gone .os-name { color:var(--os-muted) }
+.solver-form[data-solver="openspiel"] .os-threat .os-bar { outline:1px dashed var(--os-pink); outline-offset:2px; opacity:.75 }
+.solver-form[data-solver="openspiel"] .os-threat .os-note { color:var(--os-pink) }
+.solver-form[data-solver="openspiel"] .os-mine { font-weight:600 }
+.solver-form[data-solver="openspiel"] .os-left { color:var(--os-muted) }
+.solver-form[data-solver="openspiel"] .os-left[hidden] { display:none }
+.solver-form[data-solver="openspiel"] .os-more { color:var(--os-pink) }
+.solver-form[data-solver="openspiel"] .os-turns[hidden] { display:none }
+.solver-form[data-solver="openspiel"] .os-steps { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0 0; padding:0; list-style:none }
+.solver-form[data-solver="openspiel"] .os-step {
+  padding:2px 8px; border:1px solid var(--os-line); border-radius:999px; font-size:13px; color:var(--os-muted)
+}
+.solver-form[data-solver="openspiel"] .os-step[aria-current="step"] { border-color:var(--os-blue); color:var(--os-ink) }
+.solver-form[data-solver="openspiel"] .os-step.os-done { color:var(--os-ink) }
+.solver-form[data-solver="openspiel"] .os-end { border-style:dashed }
+.solver-form[data-solver="openspiel"] .os-end.os-later { opacity:.35 }
+.solver-form[data-solver="openspiel"] .os-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px }
+.solver-form[data-solver="openspiel"] .os-turner { display:inline-flex; align-items:center; gap:8px }
+.solver-form[data-solver="openspiel"] .os-turner[hidden],
+.solver-form[data-solver="openspiel"] .os-replay[hidden] { display:none }
+.solver-form[data-solver="openspiel"] .os-count { color:var(--os-muted); font-size:13px }
+.solver-form[data-solver="openspiel"] .os-stale .os-bar { opacity:.45; outline:1px dashed var(--os-pink); outline-offset:1px }
+@container (max-width:460px) {
+  .solver-form[data-solver="openspiel"] .os { padding:12px }
+  .solver-form[data-solver="openspiel"] .os-lane { grid-template-columns:1fr; grid-template-areas:"who" "bar" "words" "note" }
+  .solver-form[data-solver="openspiel"] .os-who { flex-direction:row; flex-wrap:wrap; gap:0 8px }
+}
+@media (prefers-reduced-motion:reduce) { .solver-form[data-solver="openspiel"] .os-part { transition:none } }
+:root[data-motion="reduced"] .solver-form[data-solver="openspiel"] .os-part { transition:none }
+
+/* The glyph: under your number in the sentence, how often you make each move where it settles. */
+.openspiel-number { position:relative; display:inline-block }
+.openspiel-glyph {
+  position:absolute; left:0; right:0; top:calc(100% - 4px); display:flex; align-items:flex-start; min-height:0; min-width:24px;
+  height:10px; padding:0; margin:0; border:none; border-radius:3px; background:none; cursor:pointer
+}
+p > .openspiel-glyph { position:static; display:inline-flex; vertical-align:middle; width:32px }
+.openspiel-glyph:hover { background:none }
+.openspiel-glyph-bar { display:flex; width:100%; min-width:24px; height:4px; border-radius:2px; overflow:hidden }
+.openspiel-glyph-part { flex:0 1 0; box-shadow:inset -1px 0 var(--panel,#fdfdfa) }
+.openspiel-glyph-part[data-move="0"] { background:color-mix(in srgb,var(--blue,#2f51a8) 80%,transparent) }
+.openspiel-glyph-part[data-move="1"] { background:color-mix(in srgb,var(--blue,#2f51a8) 38%,transparent) }
+.openspiel-glyph-part[data-move="2"] { background:color-mix(in srgb,var(--blue,#2f51a8) 58%,transparent) }
+.openspiel-glyph-part[data-move="3"] { background:color-mix(in srgb,var(--blue,#2f51a8) 22%,transparent) }

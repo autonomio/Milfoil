@@ -1,0 +1,420 @@
+// OpenSpiel's living form: where a game settles once every side has answered the others.
+//
+//   The page may turn, look up, count, weigh and replay what a solver returned.
+//   It may never search, prove, draw anything new or invent.
+//
+// Everything drawn here the solver worked out and returned in details.shows: each way to settle that counting found,
+// what the others do back to each move of yours, and the turns in which the moves answer each other one at a time. Your
+// move is yours to set; the others answer it from what was worked out in advance. Pulled to a number it was not solved at,
+// the form says so and draws nothing new.
+
+const STEP=900, REST=1600;
+const still=()=>!!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
+  document.documentElement.dataset.motion==="reduced";
+
+// Numbers and shares written as the solver's sentence writes them.
+function number(x) {
+  const v=Number(Number(x).toPrecision(4))+0;
+  return v.toLocaleString("en-US",{maximumSignificantDigits:12});
+}
+function percent(share) {
+  return share>0 && share<.005 ? "under 1%" : share>.995 && share<1 ? "over 99%" : Math.round(100*share)+"%";
+}
+function listed(parts) {
+  return parts.length<2 ? parts.join("") : parts.slice(0,-1).join(", ")+" and "+parts.at(-1);
+}
+function make(tag, cls, text) {
+  const node=document.createElement(tag);
+  if (cls) node.className=cls;
+  if (text!=null) node.textContent=text;
+  return node;
+}
+
+// What the solver returned, read once: who plays, where, and how to name a plan.
+function reader(shows) {
+  const {sides,me,sets,plans=[],unit,times}=shows;
+  const who=side=>side===me ? "you" : sides[side];
+  const several=sides.map((_,side)=>sets.filter(set=>set.side===side && set.moves.length>1).length>1);
+  // Lanes: one for each place a side chooses at, yours first. A place with one move has no choice to draw.
+  const lanes=sets.map((set,s)=>({...set,s})).filter(set=>set.moves.length>1)
+    .sort((a,b)=>(a.side!==me)-(b.side!==me) || a.side-b.side || a.s-b.s);
+  const where=set=>several[set.side] || set.label!==sides[set.side] ? set.label : "";
+  // A plan names the move at each of a side's places, as {"set": move}.
+  function plan(side, index) {
+    const chosen=plans[side]?.[index];
+    if (!chosen) return "";
+    const parts=Object.entries(chosen).map(([s,m])=>[sets[+s],m]).filter(([set])=>set.moves.length>1);
+    return parts.length===1 ? parts[0][0].moves[parts[0][1]] :
+      parts.map(([set,m])=>set.label+": "+set.moves[m]).join(" · ");
+  }
+  // A pure cell of plans, one per side, as shares at every place.
+  function cell(chosen) {
+    const play=sets.map(set=>set.moves.map(()=>0));
+    chosen.forEach((index,side)=>{
+      for (const [s,m] of Object.entries(plans[side]?.[index]||{})) play[+s][m]=1;
+    });
+    return play.map((row,s)=>row.some(Boolean)?row:null);
+  }
+  // How one side plays in a way to settle, place by place, in words.
+  function plays(play, side, reach) {
+    const parts=[];
+    for (const set of lanes) {
+      if (set.side!==side || !play[set.s] || reach && reach[set.s]<1e-4) continue;
+      const used=set.moves.map((move,m)=>[move,play[set.s][m]]).filter(([,x])=>x>=.005);
+      const said=used.length===1 ? used[0][0] :
+        used.slice(0,-1).map(([move,x])=>move+" "+percent(x)).join(", ")+", otherwise "+used.at(-1)[0];
+      parts.push(where(set) ? "("+where(set)+") "+said : said);
+    }
+    return parts.join("; ");
+  }
+  // The shares at one place, as the sentence says them.
+  // A place not always reached says how often of the times it comes to it.
+  function share(set, shares, sometimes=false) {
+    const used=set.moves.map((move,m)=>[move,shares[m]]).filter(([,x])=>x>=.005);
+    if (used.length===1) return (sometimes?"":"always ")+used[0][0];
+    const often=x=>sometimes?percent(x)+" of those times":times?"on "+percent(x)+" of "+times:percent(x)+" of the time";
+    return used.slice(0,-1).map(([move,x])=>move+" "+often(x)).join(", ")+", otherwise "+used.at(-1)[0];
+  }
+  const amount=x=>number(x)+(unit?" "+unit:"");
+  return {who,lanes,where,plan,cell,plays,share,amount,unit,times,me,sides};
+}
+
+// One way to settle per group: ways that differ only in moves nobody gets to make are one. They come in the order the
+// sentence numbers them, what you get first.
+function ways(places, me) {
+  const first=new Map();
+  places.forEach((place,i)=>{ const g=place.group??i; if (!first.has(g)) first.set(g,{place,i,also:0}); else first.get(g).also++; });
+  return [...first.values()].sort((a,b)=>b.place.gets[me]-a.place.gets[me]);
+}
+
+export function glyph(sentence, check) {
+  const shows=check?.details?.shows, place=shows?.places && ways(shows.places,shows.me)[0]?.place;
+  if (!place || !shows.sets) return;
+  const read=reader(shows), lane=read.lanes.find(set=>set.side===shows.me);
+  const mark=make("button","openspiel-glyph");
+  mark.type="button";
+  mark.setAttribute("aria-label","Where you settle: "+(lane ? read.plays(place.play,shows.me) : "no choice")+
+    ". Press to see the moves answer each other again.");
+  const bar=make("span","openspiel-glyph-bar");
+  (lane ? place.play[lane.s] : [1]).forEach((x,m)=>{
+    if (x<.005) return;
+    const part=make("span","openspiel-glyph-part");
+    part.style.flexGrow=x;
+    part.dataset.move=m%4;
+    bar.append(part);
+  });
+  mark.append(bar);
+  mark.addEventListener("click",()=>{
+    const form=sentence.nextElementSibling;
+    if (form?.dataset.solver==="openspiel") form.dispatchEvent(new CustomEvent("openspiel-move"));
+  });
+  // Under the number the sentence gives for you, if it says one; else at the end. The words stay as they are.
+  const said=number(place.gets[shows.me]);
+  const walker=document.createTreeWalker(sentence,NodeFilter.SHOW_TEXT);
+  for (let node=walker.nextNode(); node; node=walker.nextNode()) {
+    const at=node.data.search(new RegExp("(?<=get )"+said.replace(/[.,]/g,"\\$&")+"(?![\\d,.]*\\d)"));
+    if (at<0) continue;
+    const rest=node.splitText(at), after=rest.splitText(said.length);
+    const holder=make("span","openspiel-number");
+    holder.append(rest,mark);
+    after.before(holder);
+    return;
+  }
+  sentence.append(" ",mark);
+}
+
+export function show(place, check, context) {
+  const shows=check?.details?.shows;
+  if (!shows?.sets || !Array.isArray(shows.places) || shows.large) return null;
+  const read=reader(shows), {me,sides}=shows, settled=ways(shows.places,shows.me);
+  const answers=shows.answers||[], turns=shows.turns||[], ranged=shows.ranged||[], room=shows.room||[];
+  const mine=answers.map(row=>row.plan);
+  const root=make("div","os");
+  root.setAttribute("role","group");
+  root.setAttribute("aria-label","OpenSpiel: where it settles once the others answer");
+  // Your move: where it settles, or one of your plans for the others to answer.
+  const head=make("div","os-head");
+  const choose=make("div","os-moves");
+  choose.setAttribute("role","radiogroup");
+  choose.setAttribute("aria-label","Your move");
+  head.append(make("span","os-title",mine.length?"Your move":"Where it settles"),choose);
+  const options=[{plan:null,label:"where it settles"},...mine.map(plan=>({plan,label:read.plan(me,plan)}))];
+  // A few short plans are buttons; many or long ones, as when you move at several places, a list to pick from.
+  const long=options.length>7 || options.some(option=>option.label.length>28);
+  const radios=long ? [] : options.map((option,i)=>{
+    const radio=make("button","os-move",option.label);
+    radio.type="button";
+    radio.setAttribute("role","radio");
+    radio.dataset.index=i;
+    radio.addEventListener("click",()=>pick(i));
+    return radio;
+  });
+  const list=long ? make("select","os-list") : null;
+  if (list) {
+    list.setAttribute("aria-label","Your move");
+    options.forEach((option,i)=>{ const item=make("option","",option.label); item.value=String(i); list.append(item); });
+    list.addEventListener("change",()=>pick(Number(list.value)));
+    choose.removeAttribute("role");
+  }
+  if (!mine.length) choose.hidden=true; else if (list) choose.append(list); else choose.append(...radios);
+  choose.addEventListener("keydown",event=>{
+    const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[event.key];
+    const at=radios.indexOf(document.activeElement);
+    if (at<0) return;
+    let to=event.key==="Home"?0:event.key==="End"?radios.length-1:step?(at+step+radios.length)%radios.length:null;
+    if (to==null) return;
+    event.preventDefault();
+    pick(to);
+    radios[to].focus();
+  });
+  const say=make("p","os-say");
+  say.setAttribute("aria-live","polite");
+  const key=make("p","os-key","Each bar is how often a side makes each move at one place; your bars come first. A dashed one is a "+
+    "place play never comes to.");
+  const lanes=make("div","os-lanes");
+  const rows=read.lanes.map(set=>{
+    const row=make("div","os-lane");
+    row.dataset.side=set.side;
+    if (set.side===me) row.dataset.me="";
+    const name=make("span","os-who");
+    name.append(make("span","os-name",read.who(set.side)));
+    if (read.where(set)) name.append(make("span","os-where",read.where(set)));
+    const bar=make("span","os-bar");
+    bar.setAttribute("role","img");
+    const parts=set.moves.map((move,m)=>{
+      const part=make("span","os-part");
+      part.dataset.move=m%4;
+      part.append(make("span","os-label"));
+      bar.append(part);
+      return part;
+    });
+    const words=make("span","os-words"), note=make("span","os-note");
+    row.append(name,bar,words,note);
+    lanes.append(row);
+    return {set,row,bar,parts,words,note};
+  });
+  const gets=make("p","os-gets"), left=make("p","os-left");
+  const turnsBox=make("div","os-turns");
+  const turnsHead=make("p","os-turns-head"), steps=make("ol","os-steps");
+  turnsBox.append(turnsHead,steps);
+  const foot=make("div","os-foot");
+  const back=make("button","os-turn","‹"), forth=make("button","os-turn","›"), count=make("span","os-count");
+  back.type=forth.type="button";
+  back.setAttribute("aria-label","The way before");
+  forth.setAttribute("aria-label","The next way");
+  const turner=make("span","os-turner");
+  turner.append(back,count,forth);
+  const replay=make("button","os-replay","Replay the turns");
+  replay.type="button";
+  foot.append(turner,replay);
+  const risk=make("p","os-risk",shows.risk||"");
+  root.append(head,say,key,lanes,gets,left,turnsBox,foot,risk);
+  place.append(root);
+
+  let view={mode:"settled",way:0}, timer=null, stale=null;
+  const stop=()=>{ clearTimeout(timer); timer=null; root.classList.remove("os-playing"); say.setAttribute("aria-live","polite"); };
+
+  // Draw shares at every place: a lane of yours that you set is pinned, a lane that changed lights up.
+  function draw(play, {reach=null, pinned=false, changed=null, threats=[]}={}) {
+    for (const {set,row,bar,parts,words,note} of rows) {
+      // A place play never comes to is a thin dash, unless a way to settle rests on a threat made there.
+      const shares=play?.[set.s], threat=threats.find(t=>t.set===set.s), unreached=!!reach && reach[set.s]<1e-4;
+      const gone=!shares || unreached && !threat;
+      row.classList.toggle("os-gone",gone);
+      row.classList.toggle("os-threat",!!threat);
+      row.classList.toggle("os-pinned",pinned && set.side===me);
+      row.classList.toggle("os-changed",changed===set.side);
+      // A part names its move where there is room; the words under the bar give every share.
+      parts.forEach((part,m)=>{
+        const x=gone?0:shares[m];
+        part.style.flexGrow=x;
+        part.hidden=x<.005;
+        part.firstChild.textContent=x>=.12?set.moves[m]:"";
+        part.title=set.moves[m]+" "+percent(x);
+      });
+      bar.setAttribute("aria-label",read.who(set.side)+(read.where(set)?" ("+read.where(set)+")":"")+": "+
+        (gone?"never comes to this":set.moves.map((move,m)=>shares[m]>=.005?move+" "+percent(shares[m]):"").filter(Boolean).join(", ")));
+      words.textContent=gone?"":read.share(set,shares,!unreached && !!reach && reach[set.s]<.999);
+      note.textContent=gone ? "" : threat ? "A threat it would not carry out: "+set.moves[threat.better]+" pays it "+number(threat.gain)+
+        " more"+(unreached?". Play never comes to this.":".") :
+        reach && reach[set.s]<.999 ? "comes to this "+percent(reach[set.s])+(read.times?" of "+read.times:" of the time") : "";
+    }
+  }
+  // What each side gets, and how much it could still gain by changing alone, where the solver worked that out.
+  function tell(row, gains) {
+    gets.replaceChildren();
+    left.replaceChildren();
+    if (!row.length) return;
+    gets.append(make("span","os-lead","You get "),make("span","os-mine",read.amount(row[me])));
+    const others=row.map((x,side)=>side===me?"":read.who(side)+" "+number(x)).filter(Boolean);
+    if (others.length) gets.append("; "+others.join("; "));
+    gets.append(".");
+    left.hidden=!gains;
+    if (!gains) return;
+    const more=gains.map((x,side)=>x>0?[side,x]:null).filter(Boolean);
+    left.append("Still to gain by changing alone: ");
+    if (!more.length) left.append("nothing, for anyone.");
+    more.forEach(([side,x],i)=>{
+      left.append(make("span","os-more",read.who(side)+" "+number(x)),i<more.length-1?", ":".");
+    });
+  }
+  function strip(t, at=null) {
+    turnsBox.hidden=!t;
+    if (!t) return;
+    turnsHead.textContent=(shows.start ? "From today, with your move, one at a time:" :
+      "From that answer, one at a time:")+" "+read.who(me)+" "+(t.gets?"get "+read.amount(t.gets[me]):"start")+".";
+    steps.replaceChildren(...t.steps.map((step,i)=>{
+      const item=make("li","os-step",read.who(step.side)+" → "+read.plan(step.side,step.to)+", gaining "+number(step.gained));
+      if (i===at) item.setAttribute("aria-current","step");
+      item.classList.toggle("os-done",at!=null && i<at);
+      return item;
+    }));
+    const end=make("li","os-step os-end",t.settles ? "Nobody gains by changing: it comes to rest." :
+      t.settles===false ? "The same moves come round again: it never comes to rest." : "Stopped counting turns.");
+    if (at!=null && at<t.steps.length) end.classList.add("os-later");
+    steps.append(end);
+  }
+  function turning(label, index, total, on) {
+    turner.hidden=total<2;
+    count.textContent=label+" "+(index+1)+" of "+total;
+    back.onclick=()=>on((index+total-1)%total);
+    forth.onclick=()=>on((index+1)%total);
+  }
+  function checked(i) {
+    radios.forEach((radio,k)=>{ radio.setAttribute("aria-checked",String(k===i)); radio.tabIndex=k===i?0:-1; });
+    if (list) list.value=String(i);
+  }
+
+  function render() {
+    root.classList.toggle("os-stale",!!stale);
+    if (view.mode==="settled") {
+      checked(0);
+      const way=settled[view.way];
+      if (!way) {
+        const learned=shows.learned||{};
+        draw(learned.play);
+        tell(learned.gets||[],learned.gains);
+        say.textContent="No way to settle was found: "+sides.map((_,k)=>learned.gains?.[k]>0?read.who(k)+" could still gain "+
+          number(learned.gains[k]):"").filter(Boolean).join(", ")+". There is no answer to show; the bars are where learning stopped.";
+        turning("Way",0,1,()=>{});
+      } else {
+        const {place:at,also}=way;
+        draw(at.play,{reach:at.reach,threats:at.threats||[]});
+        tell(at.gets,at.gains);
+        say.textContent=(settled.length>1 ? "It can settle in "+settled.length+" ways, and these numbers alone do not say which. Way "+
+          (view.way+1)+": " : "Where it settles: ")+"nobody gains by changing alone"+(at.exact?", counted exactly":", as learning found it")+
+          "."+(also?" "+also+" more like it "+(also>1?"differ":"differs")+" only in moves nobody gets to make.":"")+
+          ((at.threats||[]).length?" It rests on a threat that would not be carried out.":"");
+        turning("Way",view.way,settled.length,i=>{ stop(); view={mode:"settled",way:i}; render(); });
+      }
+      strip(view.replayed!=null?turns.find(row=>row.plan===view.replayed):null);
+      replay.hidden=!turns.length;
+      replay.textContent="Replay the turns";
+    } else if (view.mode==="answer" || view.mode==="turn") {
+      const row=answers.find(r=>r.plan===view.plan), reply=row?.places[view.reply||0];
+      const t=turns.find(r=>r.plan===view.plan);
+      checked(1+mine.indexOf(view.plan));
+      if (view.mode==="turn" && t) {
+        const at=view.step, cellNow=at<0?t.start:t.steps[at].cell;
+        draw(read.cell(cellNow),{pinned:at<0,changed:at<0?null:t.steps[at].side});
+        tell(at<0?(t.gets||[]):t.steps[at].gets,at<0?t.left:t.steps[at].left);
+        strip(t,at);
+        say.textContent=at<0 ? "You play "+read.plan(me,view.plan)+(shows.start?"; the others are where they are today.":
+          "; the others answer it.") : (t.steps[at].side===me?"You change":read.who(t.steps[at].side)+" changes")+" to "+
+          read.plan(t.steps[at].side,t.steps[at].to)+".";
+      } else if (!reply) {
+        draw(null);
+        tell([]);
+        say.textContent="To "+read.plan(me,view.plan)+" no answer was found in which they settle.";
+        strip(t);
+      } else {
+        draw(reply.play,{pinned:true,reach:reply.reach});
+        tell(reply.gets);
+        const others=sides.map((_,k)=>k).filter(k=>k!==me);
+        const many=row.places.length;
+        const answer=k=>read.plays(reply.play,k,reply.reach)||"nothing";
+        say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
+          read.plan(me,view.plan)+(others.length>1?" they answer "+listed(others.map(k=>read.who(k)+" "+answer(k))):" it answers "+
+          answer(others[0]))+", and you get "+read.amount(reply.gets[me])+"."+(many<2?"":others.length===1?" "+many+
+          " answers pay "+read.who(others[0])+" the same.":" After it they can settle in "+many+" ways.")+(row.every?"":" There may be more.");
+        strip(t);
+      }
+      turning("Answer",view.reply||0,row?.places.length||1,i=>{ stop(); view={mode:"answer",plan:view.plan,reply:i}; render(); });
+      replay.hidden=!t || !t.steps.length;
+      replay.textContent="Replay the turns from "+read.plan(me,view.plan);
+    } else if (view.mode==="end") {
+      checked(0);
+      const way=view.row.ways[view.way||0];
+      draw(way.play,{reach:way.reach});
+      tell(way.gets,way.gains);
+      say.textContent="With "+view.row.name.replaceAll("_"," ")+" at "+number(view.row.value)+(view.row.ways.length>1?
+        ", it can settle in "+view.row.gets.length+" ways; way "+((view.way||0)+1)+" shown":", where it settles")+": you get "+
+        read.amount(way.gets[me])+".";
+      turning("Way",view.way||0,view.row.ways.length,i=>{ view={...view,way:i}; render(); });
+      strip(null);
+      replay.hidden=true;
+    }
+    if (stale) say.textContent="Worked out only at "+stale.name.replaceAll("_"," ")+" "+[stale.low,stale.value,stale.high].map(number).join(", ")+
+      ", not at "+number(stale.at)+": what is drawn is at "+number(stale.value)+". Ask again to see it there.";
+  }
+  function pick(i) {
+    stop();
+    stale=null;
+    view=i===0?{mode:"settled",way:0}:{mode:"answer",plan:mine[i-1],reply:0};
+    render();
+  }
+  // The turns replayed one at a time from the start, then the answer it settles at, or the mix it settles in.
+  function play(plan, then) {
+    stop();
+    const t=turns.find(row=>row.plan===plan);
+    if (!t) return;
+    if (still()) { view={...then,replayed:plan}; render(); return; }
+    root.classList.add("os-playing");
+    say.setAttribute("aria-live","off");
+    let at=-1;
+    const next=()=>{
+      view={mode:"turn",plan,step:at};
+      render();
+      if (at<t.steps.length-1) { at++; timer=setTimeout(next,STEP); return; }
+      timer=setTimeout(()=>{ stop(); view={...then,replayed:plan}; render(); },REST);
+    };
+    next();
+  }
+  replay.addEventListener("click",()=>{
+    if (view.mode==="answer") play(view.plan,{mode:"answer",plan:view.plan,reply:0});
+    else play(shows.move??firstPlan(),{mode:"settled",way:0});
+  });
+  place.addEventListener("openspiel-move",()=>move());
+  function move() {
+    if (!turns.length) return;
+    play(shows.move??firstPlan(),{mode:"settled",way:0});
+  }
+  // Without a move named in the question, the plan you are likeliest to play where it settles.
+  function firstPlan() {
+    const at=settled[0]?.place, lane=read.lanes.find(set=>set.side===me);
+    if (!at || !lane || !at.play[lane.s]) return mine[0];
+    const best=at.play[lane.s].indexOf(Math.max(...at.play[lane.s]));
+    return mine.find(plan=>(shows.plans?.[me]?.[plan]||{})[lane.s]===best)??mine[0];
+  }
+  render();
+  return {
+    move,
+    // A pull of the shared thread: a number at one of the ends it was solved at is looked up; any other value is not drawn.
+    pull(state) {
+      stop();
+      stale=null;
+      for (const r of ranged) {
+        const x=Number(state?.[r.name]);
+        if (state?.[r.name]==null || !Number.isFinite(x)) continue;
+        const near=v=>Math.abs(x-v)<=1e-9*(1+Math.abs(v));
+        if (near(r.value)) { view={mode:"settled",way:0}; render(); return; }
+        const end=room.find(row=>row.name===r.name && near(row.value) && row.ways?.length);
+        if (end) { view={mode:"end",row:end,way:0}; render(); return; }
+        stale={...r,at:x};
+        view={mode:"settled",way:0};
+        render();
+        return;
+      }
+    },
+  };
+}

@@ -1,0 +1,1145 @@
+"""OpenSpiel: what will the others do? Where it ends once each side has answered the others.
+
+The agent writes who moves when, who knows what and what each ending is worth to each side, in Gambit's text format or
+as a table of moves made at the same time. Everything is read and checked here before anything runs. The game then runs
+in a process of its own, where OpenSpiel learns how each side plays until nobody gains by changing, and plain counting
+checks what it found, looks for other places to settle and works out what the others do back to each of your moves.
+"""
+
+import ast
+from fractions import Fraction
+import importlib.util
+from itertools import product
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import site
+import subprocess
+import sys
+import tempfile
+
+from ..solver_evidence import Claim, Evidence
+
+
+NAME, KIND = "openspiel", "strategy"
+ASKS = "What will the others do?"
+ALWAYS = ("Always finds where it settles once the others answer, how often each side does what, and how much anyone could still "
+          "gain by changing.")
+CANNOT = "Can't know that people play well."
+RISK = ("It takes for granted that every side knows what it wants, that each ending is worth a number to each side, and that every "
+        "side plays well. When only wishes are known, not numbers, the rules engine clingo is the better pick.")
+SETTLING = ("Where it settles is a way to play in which no side can gain by changing alone, each side mixing on its own (a Nash "
+            "equilibrium). OpenSpiel's CFR+ learns one; for two sides whose interests are opposed it is certain to get there, for "
+            "others it is checked by working out each side's best answer. Counting with exact fractions then checks it and looks for "
+            "others. Where every side sees all that happened before it moves, each way to settle is also checked for threats that "
+            "would not be carried out.")
+
+# Reaching a limit is an error, so it never changes an answer. Rounds and sizes decide the work, never seconds.
+SECONDS, MEMORY = 240, 2 << 30
+SIDES, MOVES, CELLS, NODES, SETS, TEXT, LABEL, DEPTH = 6, 12, 4096, 20_000, 2_000, 200_000, 60, 200
+NUMBERS, RANGED, SHOWS = 40, 6, 256_000
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
+_LABEL = re.compile(r"[\w ,.;:'()\[\]/&+=*#@!?%€£$-]*")
+_RESERVED = {"min", "max", "abs", "now", "and", "or", "not", "if", "else"}
+_COMPARE = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
+
+FORMAT = (
+    '{"me":"...","game":"EFG 2 R ...","numbers":{...},"unit":"...","times":"..."}, or "table" in place of "game". me is the side '
+    "whose question it is. game is the tree of moves in Gambit's text format. The first line is "
+    'EFG 2 R "title" { "side one" "side two" } "". Then comes one line per place, from the top, each followed by everything under '
+    'its first move, then everything under its second, and so on. c "" 1 "is there a rival" { "rival" 1/5 "none" 4/5 } 0 is luck, '
+    'with chances that add up to 1. p "" 2 1 "hears the claim" { "raise" "hold" } 0 is a move of side 2 at its information set 1, '
+    "named for the reader. Places a side cannot tell apart share one number, one name and the same moves; every side remembers its "
+    'own earlier moves; name each information set of a side that moves more than once. t "" 3 "" { 312 18 } is an ending, with what '
+    "it is worth to each side in the order of the first line; give each ending its own number. table is for moves made at the same "
+    'time, nobody seeing the others: {"moves":{"me":["high","low"],"rival":["high","low"]},"pays":[{"moves":{"me":"high","rival":'
+    '"low"},"pays":{"me":120,"rival":30}},...]} with every combination once. Or give each move a number, as [2.4,2.8] or '
+    '{"jab":1,"skip":0}, and "pays" as one formula for each side, in which each side\'s name stands for the number of its move: '
+    '{"me":"(me - cost) * (90 + walkers * (me < rival))","rival":"..."}. Formulas use + - * / ** ( ), min, max, abs, comparisons '
+    'that count 1 or 0, and x if c else y; "let":{"low":"min(me, rival)"} names steps the formulas share. numbers names every number '
+    'the answer rests on, as {"cost":{"value":1.1,"low":0.9,"high":1.3,"from":"person"}}: from the person, a source read this turn '
+    "or what is usual; low and high, optional, say how far it could plausibly be. Use the names in formulas, in pays and in the game "
+    "text, where a formula in brackets such as (1 - rival_chance) also works. Optional where every side moves once: now, what each "
+    'side does today, as {"me":3.6,"rival":3.6}, and move, the move of yours the question is about. Optional: claim, what you get '
+    'once it settles, as [">", number] or [">", "now"]; unit, of what the endings are worth, such as "euros a day"; times, what a '
+    'share counts, such as "days"; assume, how another side is known to play, from data or the person, taken as given and not worked '
+    'out: {"keeper":{"natural side":0.57,"other side":0.43}}, or for a side with several information sets {"agent":{"has no rival":'
+    '{"claims":0.1,"accepts":0.9}}}, with shares that add up to 1 and may be names from numbers. At most 6 sides, 12 moves at a '
+    'place, 4,096 combinations in a table and 20,000 places in a game.')
+
+GUIDE = (
+    "Asks: where does it end once the others have answered your move? Must find out first: who can change the outcome, what each "
+    "of them wants, in one unit for every ending, who moves when and who sees what before moving. Take every number from the "
+    "person, a source read this turn or what is usual, say which in numbers, and give the one the answer hangs on a low and a high. "
+    "Write the moves people really weigh, doing nothing included, and what luck decides as chances. Where how another side really "
+    "plays is known from data, give it in assume: the answer is then the best against that, not where careful players settle. "
+    "Goes as deep as: every way it "
+    "can settle, in games small enough to count, with what each side does back to each of your moves. Always brings back: where it "
+    "settles, how often each side does what, what you get, and how much anyone could still gain by changing. Read details.says to "
+    "the reader as it stands: if it settles in several ways, the numbers do not say which; if nothing settles, there is no answer. "
+    "Going through the motions: one side only, payoffs invented to reach an answer, numbers without a source, or one way to settle "
+    "told as the answer when there are several. When the topic resists, as in a bargain over money, it finds what careful players "
+    "would do, and real people often refuse an offer they find unfair: say both. Limit: it takes for granted that every side knows "
+    "what it wants and plays well. When only an order of wishes is known and no numbers, clingo is the better pick.")
+
+
+def _fail(message):
+    raise ValueError(message)
+
+
+def _label(value, what, empty=False):
+    if not isinstance(value, str) or len(value) > LABEL or not _LABEL.fullmatch(value) or not (empty or value.strip()):
+        _fail(f"{what} must be {'' if empty else 'nonempty '}text of up to {LABEL} letters, digits, spaces and . , ; : ' ( ) [ ] / & + = * # @ ! ? % € £ $ -, "
+              "without quotes or backslashes")
+    return value.strip()
+
+
+def _exact(value, what):
+    """A JSON number or numeric text as an exact fraction. 2.4 is twelve fifths."""
+    if type(value) is bool or not isinstance(value, (int, float, str)):
+        _fail(f"{what} must be a number")
+    try:
+        number = Fraction(repr(value) if isinstance(value, float) else str(value).strip())
+    except (ValueError, ZeroDivisionError, OverflowError):
+        _fail(f"{what} must be a number, not {str(value)[:40]!r}")
+    if not abs(number) < 10**12:
+        _fail(f"{what} must lie between -1e12 and 1e12")
+    return number
+
+
+# A formula is read into a tree with Python's parser and worked out here. Nothing in it is ever executed.
+_BINARY = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "**"}
+_ORDER = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">=", ast.Eq: "==", ast.NotEq: "!="}
+
+
+def _formula(text, known, what, choices=True):
+    """A formula over known names as a tree. choices allows comparisons and x if c else y."""
+    if isinstance(text, (int, float)) and type(text) is not bool:
+        return "num", _exact(text, what)
+    if not isinstance(text, str) or not text.strip() or len(text) > 600:
+        _fail(f"{what} must be a number or a formula of up to 600 characters")
+    try:
+        root = ast.parse(text.strip(), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        _fail(f"{what}: {text.strip()[:80]!r} cannot be read as a formula")
+    count = [0]
+
+    def walk(node):
+        count[0] += 1
+        if count[0] > 400:
+            _fail(f"{what} is too long. Name a step of it in let or numbers")
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            return "num", _exact(node.value, what)
+        if isinstance(node, ast.Name):
+            if node.id not in known:
+                _fail(f"{what} uses {node.id}, which is not {'a side, a number or a step in let' if choices else 'in numbers'}")
+            return "name", node.id
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+            left, right = walk(node.left), walk(node.right)
+            if isinstance(node.op, ast.Pow) and not (right[0] == "num" and right[1].denominator == 1 and 0 <= right[1] <= 12):
+                _fail(f"{what}: ** takes a whole number from 0 to 12")
+            return _BINARY[type(node.op)], left, right
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            inner = walk(node.operand)
+            return ("neg", inner) if isinstance(node.op, ast.USub) else inner
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("min", "max", "abs") and not node.keywords:
+            if not node.args or node.func.id == "abs" and len(node.args) != 1 or len(node.args) > 12:
+                _fail(f"{what}: abs takes one value, min and max up to 12")
+            return node.func.id, *map(walk, node.args)
+        if choices and isinstance(node, ast.Compare) and all(type(op) in _ORDER for op in node.ops):
+            return "cmp", tuple(_ORDER[type(op)] for op in node.ops), *map(walk, [node.left, *node.comparators])
+        if choices and isinstance(node, ast.IfExp):
+            return "if", walk(node.test), walk(node.body), walk(node.orelse)
+        if choices and isinstance(node, ast.BoolOp):
+            return "and" if isinstance(node.op, ast.And) else "or", *map(walk, node.values)
+        if choices and isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return "not", walk(node.operand)
+        _fail(f"{what}: {ast.unparse(node)[:60]!r} is not available. Use numbers, names, + - * / ** ( ), min, max and abs"
+              + (", comparisons and x if c else y" if choices else ""))
+    return walk(root)
+
+
+def _work(tree, values, what):
+    """Work out a formula exactly."""
+    kind, *rest = tree
+    if kind == "num":
+        return rest[0]
+    if kind == "name":
+        return values[rest[0]]
+    if kind == "if":
+        return _work(rest[1] if _work(rest[0], values, what) else rest[2], values, what)
+    parts = [_work(part, values, what) for part in rest[1:]] if kind == "cmp" else [_work(part, values, what) for part in rest]
+    if kind == "/" and parts[1] == 0:
+        _fail(f"{what} divides by zero")
+    if kind == "**" and parts[0] == 0 and parts[1] < 0:
+        _fail(f"{what} divides by zero")
+    if kind == "cmp":
+        ops = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b,
+               "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
+        return Fraction(int(all(ops[op](a, b) for op, a, b in zip(rest[0], parts, parts[1:]))))
+    result = {"+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a * b, "/": lambda a, b: a / b,
+              "**": lambda a, b: a ** int(b), "neg": lambda a: -a, "abs": abs, "min": lambda *a: min(a), "max": lambda *a: max(a),
+              "and": lambda *a: Fraction(int(all(a))), "or": lambda *a: Fraction(int(any(a))), "not": lambda a: Fraction(int(not a))}[kind](*parts)
+    if not abs(result) < 10**12 or result.denominator > 10**18:
+        _fail(f"{what} gives a number too large to keep exactly. Choose a larger unit")
+    return result
+
+
+def _numbers(spec):
+    """Named numbers with where each came from, and how far it could be."""
+    if not isinstance(spec, dict) or len(spec) > NUMBERS:
+        _fail(f"numbers maps up to {NUMBERS} names to {{\"value\":n,\"from\":\"person\"}}")
+    rows = {}
+    for name, row in spec.items():
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or name in _RESERVED:
+            _fail(f"{str(name)[:40]!r} cannot name a number. Use up to 40 letters, digits and underscores, starting with a letter")
+        if not isinstance(row, dict) or "value" not in row or "from" not in row or set(row) - {"value", "low", "high", "from"}:
+            _fail(f'numbers.{name} needs value and from, and may have low and high, as {{"value":0.2,"low":0.1,"high":0.4,"from":"usual"}}')
+        if row["from"] not in ("person", "source", "usual"):
+            _fail(f"numbers.{name}.from must be person, source or usual: who said it")
+        value = _exact(row["value"], f"numbers.{name}.value")
+        if ("low" in row) != ("high" in row):
+            _fail(f"numbers.{name} needs both low and high, or neither")
+        low, high = (_exact(row[end], f"numbers.{name}.{end}") for end in ("low", "high")) if "low" in row else (value, value)
+        if not low <= value <= high:
+            _fail(f"numbers.{name} needs low, value and high in that order")
+        rows[name] = dict(value=value, low=low, high=high, source=row["from"])
+    if sum(row["low"] < row["high"] for row in rows.values()) > RANGED:
+        _fail(f"Give low and high to at most {RANGED} numbers, the ones the answer may hang on")
+    return rows
+
+
+class _Tokens:
+    """Gambit's text, one token at a time, with the line each came from."""
+
+    def __init__(self, text):
+        self.items, line, i = [], 1, 0
+        while i < len(text):
+            c = text[i]
+            if c == "\n":
+                line += 1
+                i += 1
+            elif c.isspace() or c == ",":
+                i += 1
+            elif c == '"':
+                end = text.find('"', i + 1)
+                if end < 0 or "\n" in text[i + 1:end]:
+                    _fail(f"Line {line}: a text in quotes never ends")
+                if "\\" in text[i + 1:end]:
+                    _fail(f"Line {line}: leave backslashes out of names")
+                self.items.append(("text", text[i + 1:end], line))
+                i = end + 1
+            elif c in "{}":
+                self.items.append((c, c, line))
+                i += 1
+            elif c == "(":
+                depth, j = 0, i
+                while j < len(text):
+                    depth += {"(": 1, ")": -1}.get(text[j], 0)
+                    if depth == 0 or text[j] == "\n":
+                        break
+                    j += 1
+                if j == len(text) or text[j] != ")":
+                    _fail(f"Line {line}: a bracket never closes on its line")
+                self.items.append(("word", text[i:j + 1], line))
+                i = j + 1
+            else:
+                j = i
+                while j < len(text) and not text[j].isspace() and text[j] not in '{}",()':
+                    j += 1
+                self.items.append(("word", text[i:j], line))
+                i = j
+        self.at = 0
+
+    def line(self):
+        return self.items[min(self.at, len(self.items) - 1)][2] if self.items else 1
+
+    def take(self, kind, what):
+        if self.at >= len(self.items):
+            _fail(f"The game text ends where {what} should come. Each place with k moves needs k places under it")
+        token = self.items[self.at]
+        if token[0] != kind:
+            shown = token[1] if token[0] != "text" else f'"{token[1]}"'
+            _fail(f"Line {token[2]}: {what} should come here, not {shown[:40]}")
+        self.at += 1
+        return token[1]
+
+    def more(self):
+        return self.at < len(self.items)
+
+    def peek(self):
+        return self.items[self.at][1] if self.more() and self.items[self.at][0] != "text" else None
+
+
+def _slot(word, known, what):
+    """A number in the game text: a number, a name from numbers, or a formula in brackets."""
+    if word.startswith("("):
+        return _formula(word[1:-1], known, what, choices=False)
+    if _NAME.fullmatch(word):
+        if word not in known:
+            _fail(f"{what} uses {word}, which is not in numbers")
+        return "name", word
+    try:
+        return "num", _exact(word, what)
+    except ValueError:
+        _fail(f"{what} must be a number, a name from numbers or a formula in brackets, not {word[:40]!r}")
+
+
+def _efg(text, known):
+    """Read Gambit's text into sides, places and information sets. Every rule is checked before anything runs."""
+    if not isinstance(text, str) or not text.strip() or len(text) > TEXT:
+        _fail(f"game must be Gambit's text of up to {TEXT:,} characters")
+    tokens = _Tokens(text)
+    if [tokens.take("word", "EFG"), tokens.take("word", "2")] != ["EFG", "2"] or tokens.take("word", "R") not in ("R", "D"):
+        _fail('Start the game with EFG 2 R "title" { "side one" "side two" } ""')
+    _label(tokens.take("text", "the title in quotes"), "The title", empty=True)
+    tokens.take("{", "{ and the names of the sides")
+    sides = []
+    while tokens.peek() != "}":
+        sides.append(_label(tokens.take("text", 'a side\'s name in quotes, or }'), "A side's name"))
+    tokens.take("}", "}")
+    if not 2 <= len(sides) <= SIDES or len(set(sides)) != len(sides):
+        _fail(f"Name 2 to {SIDES} different sides in the first line")
+    if tokens.more() and tokens.items[tokens.at][0] == "text":
+        tokens.take("text", "a comment")
+    nodes, sets, chance = [], {}, {}
+    pending = [(None, 0)]  # Where the next line hangs, and how deep.
+    endings = {}
+    while pending:
+        if len(nodes) >= NODES:
+            _fail(f"The game has more than {NODES:,} places. Leave out moves that change nothing, or merge alike endings")
+        parent, depth = pending.pop()
+        if depth > DEPTH:
+            _fail(f"The tree is more than {DEPTH} moves deep")
+        line = tokens.line()
+        kind = tokens.take("word", "c, p or t for the next place")
+        if kind not in ("c", "p", "t"):
+            _fail(f"Line {line}: a place starts with c for luck, p for a move or t for an ending, not {kind[:20]!r}")
+        _label(tokens.take("text", 'its name in quotes, often ""'), f"Line {line}: the name of a place", empty=True)
+        node = dict(kind=kind, line=line, depth=depth, parent=parent)
+        if kind == "t":
+            number = tokens.take("word", "the number of the ending")
+            if not number.isdigit() or int(number) < 1:
+                _fail(f"Line {line}: number each ending 1, 2, 3 and so on, not {number[:20]!r}")
+            _label(tokens.take("text", 'the name of the ending in quotes, often ""'), f"Line {line}: the name of an ending", empty=True)
+            tokens.take("{", "{ and what the ending is worth to each side")
+            pays = []
+            while tokens.peek() != "}":
+                pays.append(_slot(tokens.take("word", "a number for each side, or }"), known, f"Line {line}: what the ending is worth"))
+            tokens.take("}", "}")
+            if len(pays) != len(sides):
+                _fail(f"Line {line}: give {len(sides)} numbers, one for each side in the order of the first line, not {len(pays)}")
+            if number in endings and endings[number][0] != pays:
+                _fail(f"Line {line}: ending {number} already has other numbers on line {endings[number][1]}. Give each ending its own number")
+            endings.setdefault(number, (pays, line))
+            node["pays"] = pays
+        else:
+            if kind == "p":
+                side = tokens.take("word", "the number of the side that moves")
+                if not side.isdigit() or not 1 <= int(side) <= len(sides):
+                    _fail(f"Line {line}: the side that moves must be a number from 1 to {len(sides)}, not {side[:20]!r}")
+                node["side"] = int(side) - 1
+            number = tokens.take("word", "the number of the information set")
+            if not number.isdigit() or int(number) < 1:
+                _fail(f"Line {line}: number each information set 1, 2, 3 and so on, not {number[:20]!r}")
+            name = _label(tokens.take("text", "the name of the information set in quotes"), f"Line {line}: the name of an information set", empty=True)
+            tokens.take("{", "{ and the moves")
+            moves, chances = [], []
+            while tokens.peek() != "}":
+                moves.append(_label(tokens.take("text", "a move in quotes, or }"), f"Line {line}: a move"))
+                if kind == "c":
+                    chances.append(_slot(tokens.take("word", "the chance of that move"), known, f"Line {line}: a chance"))
+            tokens.take("}", "}")
+            if not 1 <= len(moves) <= MOVES or len(set(moves)) != len(moves):
+                _fail(f"Line {line}: give 1 to {MOVES} moves with different names")
+            outcome = tokens.take("word", "0 after the moves")
+            if outcome != "0":
+                _fail(f"Line {line}: write 0 after the moves. Put what an ending is worth on its t line only")
+            node |= dict(moves=moves, children=[])
+            if kind == "c":
+                key = number
+                if key in chance and chance[key][0] != (moves, chances):
+                    _fail(f"Line {line}: luck number {key} is used again with other moves or chances on line {chance[key][1]}. Give it a new number")
+                chance.setdefault(key, ((moves, chances), line))
+                node["chances"] = chances
+            else:
+                key = (node["side"], int(number))
+                if key in sets:
+                    first = sets[key]
+                    if first["moves"] != moves:
+                        _fail(f"Line {line}: {sides[key[0]]}'s information set {number} offers {', '.join(first['moves'])} on line "
+                              f"{first['line']} but {', '.join(moves)} here. Places a side cannot tell apart offer the same moves")
+                    if name and first["label"] and name != first["label"]:
+                        _fail(f"Line {line}: {sides[key[0]]}'s information set {number} is called {first['label']!r} on line "
+                              f"{first['line']} and {name!r} here. Use one name, or a new number")
+                    first["label"] = first["label"] or name
+                else:
+                    if len(sets) >= SETS:
+                        _fail(f"The game has more than {SETS:,} information sets")
+                    sets[key] = dict(side=node["side"], number=int(number), label=name, moves=moves, line=line, nodes=[])
+                sets[key]["nodes"].append(len(nodes))
+                node["set"] = key
+        if parent is not None:
+            nodes[parent]["children"].append(len(nodes))
+        if kind != "t":
+            pending.extend((len(nodes), depth + 1) for _ in node["moves"])
+        nodes.append(node)
+    if tokens.more():
+        _fail(f"Line {tokens.line()}: the tree is already complete here. Each place with k moves has exactly k places under it")
+    return sides, nodes, sets
+
+
+def _table(spec, known):
+    """Moves made at the same time, written out as a tree in which nobody sees the others' moves."""
+    if not isinstance(spec, dict) or not {"moves", "pays"} <= set(spec) <= {"moves", "pays", "let"}:
+        _fail('table needs moves and pays, and may have let, as {"moves":{"me":[...],"rival":[...]},"pays":[...]}')
+    moves = spec["moves"]
+    if not isinstance(moves, dict) or not 2 <= len(moves) <= SIDES:
+        _fail(f"table.moves maps 2 to {SIDES} sides to their moves")
+    sides, listed, values = [], [], []
+    for side, row in moves.items():
+        sides.append(_label(side, "A side's name"))
+        if isinstance(row, dict) and 2 <= len(row) <= MOVES:
+            names = [_label(name, f"A move of {side}") for name in row]
+            numbers = [_exact(value, f"table.moves.{side}.{name}") for name, value in row.items()]
+            if len(set(names)) != len(names) or len(set(numbers)) != len(numbers):
+                _fail(f"table.moves.{side} gives two moves the same name or the same number")
+            listed.append(names)
+            values.append(numbers)
+            continue
+        if not isinstance(row, list) or not 2 <= len(row) <= MOVES:
+            _fail(f"table.moves.{side} must list 2 to {MOVES} moves, or map 2 to {MOVES} names of moves to numbers")
+        names, numbers = [], []
+        for move in row:
+            if isinstance(move, (int, float)) and type(move) is not bool:
+                number = _exact(move, f"A move of {side}")
+                names.append(f"{float(number):g}")
+                numbers.append(number)
+            else:
+                names.append(_label(move, f"A move of {side}"))
+                try:
+                    numbers.append(Fraction(move.strip()))
+                except (ValueError, ZeroDivisionError):
+                    numbers.append(None)
+        if len(set(names)) != len(names) or None not in numbers and len(set(numbers)) != len(numbers):
+            _fail(f"table.moves.{side} names a move twice")
+        listed.append(names)
+        values.append(numbers)
+    if len(set(sides)) != len(sides):
+        _fail("Give each side a different name")
+    cells = math.prod(map(len, listed))
+    if cells > CELLS:
+        _fail(f"The table has {cells:,} combinations of moves, more than {CELLS:,}. Keep fewer moves")
+
+    def move_of(side_index, value, what):
+        """A move named by its text or its number."""
+        names, numbers = listed[side_index], values[side_index]
+        if isinstance(value, str) and value.strip() in names:
+            return names.index(value.strip())
+        try:
+            number = _exact(value, what)
+        except ValueError:
+            number = None
+        if number is not None and number in numbers:
+            return numbers.index(number)
+        _fail(f"{what} must be one of {', '.join(names)}")
+
+    pays = spec["pays"]
+    grid = {}
+    if isinstance(pays, list):
+        if "let" in spec:
+            _fail("let goes with pays as formulas. Leave it out when pays lists every combination")
+        for i, row in enumerate(pays):
+            if not isinstance(row, dict) or set(row) != {"moves", "pays"} or not isinstance(row["moves"], dict) or not isinstance(row["pays"], dict):
+                _fail(f'table.pays[{i}] must be {{"moves":{{side: move}},"pays":{{side: number}}}}')
+            if set(row["moves"]) != set(sides) or set(row["pays"]) != set(sides):
+                _fail(f"table.pays[{i}] needs a move and a number for each of {', '.join(sides)}")
+            cell = tuple(move_of(k, row["moves"][side], f"table.pays[{i}].moves.{side}") for k, side in enumerate(sides))
+            if cell in grid:
+                _fail(f"table.pays[{i}] repeats the combination {', '.join(listed[k][m] for k, m in enumerate(cell))}")
+            grid[cell] = [_formula(row["pays"][side], known, f"table.pays[{i}].pays.{side}", choices=False) for side in sides]
+        missing = [cell for cell in product(*map(range, map(len, listed))) if cell not in grid]
+        if missing:
+            shown = "; ".join(", ".join(f"{sides[k]} {listed[k][m]}" for k, m in enumerate(cell)) for cell in missing[:3])
+            _fail(f"table.pays leaves out {len(missing)} of the {cells} combinations, such as {shown}. Give every combination once")
+        return sides, listed, grid, None
+    if not isinstance(pays, dict) or set(pays) != set(sides):
+        _fail(f"table.pays lists every combination, or gives one formula for each of {', '.join(sides)}")
+    bad = [side for side, numbers in zip(sides, values) if None in numbers]
+    if bad:
+        _fail(f"pays as formulas needs a number for each move, and {bad[0]}'s moves are names. Map each name to a number, as "
+              f'{{"jab":1,"skip":0}}, or list every combination')
+    clash = [side for side in sides if not _NAME.fullmatch(side) or side in _RESERVED or side in known]
+    if clash:
+        _fail(f"{clash[0]!r} cannot stand for a move in a formula. Name the sides with letters, digits and underscores, apart from numbers")
+    steps, names, shared = {}, set(known) | set(sides), spec.get("let", {})
+    if not isinstance(shared, dict) or len(shared) > 12:
+        _fail("table.let maps up to 12 names to formulas")
+    for name, text in shared.items():
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or name in names or name in _RESERVED:
+            _fail(f"{str(name)[:40]!r} cannot name a step in let. Use a new name of letters, digits and underscores")
+        steps[name] = _formula(text, names, f"table.let.{name}")
+        names.add(name)
+    formulas = {side: _formula(pays[side], names, f"table.pays.{side}") for side in sides}
+    return sides, listed, (values, steps, formulas), "formulas"
+
+
+def _tree_of_table(sides, listed):
+    """One place for each side in turn. Each side's places share one information set, so nobody sees a move before choosing."""
+    nodes, sets, cells = [], {}, []
+
+    def grow(level, parent, cell):
+        index = len(nodes)
+        if parent is not None:
+            nodes[parent]["children"].append(index)
+        if level == len(sides):
+            nodes.append(dict(kind="t", line=0, depth=level, parent=parent, cell=tuple(cell)))
+            cells.append(tuple(cell))
+            return
+        key = (level, 1)
+        sets.setdefault(key, dict(side=level, number=1, label=sides[level], moves=listed[level], line=0, nodes=[]))["nodes"].append(index)
+        nodes.append(dict(kind="p", line=0, depth=level, parent=parent, side=level, set=key, moves=listed[level], children=[]))
+        for move in range(len(listed[level])):
+            grow(level + 1, index, [*cell, move])
+    grow(0, None, [])
+    return nodes, sets
+
+
+def _own_paths(nodes, sets, sides):
+    """Refuse a game in which a side forgets what it did or knew. Learning needs every side to remember."""
+    for key, spec in sets.items():
+        side, seen = spec["side"], None
+        for index in spec["nodes"]:
+            path, child, at = [], index, nodes[index]["parent"]
+            while at is not None:
+                node = nodes[at]
+                if node["kind"] == "p" and node["side"] == side:
+                    path.append((node["set"], node["children"].index(child)))
+                child, at = at, node["parent"]
+            if seen is None:
+                seen = (path, index)
+            elif path != seen[0]:
+                _fail(f"Line {nodes[index]['line']}: {sides[side]} cannot tell this place from line {nodes[seen[1]]['line']}, though it "
+                      "got there by other moves of its own. Every side remembers its own moves: give these places different information sets")
+
+
+def _game(binding, numbers):
+    """Sides, tree, information sets and the formula for every number in it, from the game text or the table."""
+    known = set(numbers)
+    if ("game" in binding) == ("table" in binding):
+        _fail("Give the game either as Gambit's text in game, or as moves made at the same time in table")
+    if "game" in binding:
+        sides, nodes, sets = _efg(binding["game"], known)
+        game = dict(sides=sides, nodes=nodes, sets=sets, formulas=None, table=None)
+    else:
+        sides, listed, grid, how = _table(binding["table"], known)
+        nodes, sets = _tree_of_table(sides, listed)
+        game = dict(sides=sides, nodes=nodes, sets=sets, formulas=(grid, how), table=listed)
+    _own_paths(nodes, sets, sides)
+    game["assumed"] = _assumed(game, binding.get("assume", {}), known)
+    free = {key: spec for key, spec in sets.items() if key not in game["assumed"]}
+    given = {sets[key]["side"] for key in game["assumed"]}
+    choice = [any(spec["side"] == side and len(spec["moves"]) > 1 for spec in free.values()) for side in range(len(sides))]
+    game["fixed"] = [side for side in range(len(sides)) if not choice[side] and side in given]
+    for side in range(len(sides)):
+        if not choice[side] and side not in given:
+            _fail(f"{sides[side]} never has a choice, so it is no side in this game. Leave it out, or give it a move")
+    game["once"] = all(sum(spec["side"] == side for spec in free.values()) == 1 for side in range(len(sides)) if side not in game["fixed"])
+    unnamed = [spec for spec in free.values() if not spec["label"] and len(spec["moves"]) > 1
+               and sum(t["side"] == spec["side"] for t in free.values()) > 1]
+    if unnamed:
+        _fail(f"Line {unnamed[0]['line']}: name each information set of {sides[unnamed[0]['side']]} in quotes after its number, such as "
+              '"has no rival", so the reader can tell where it moves')
+    return game
+
+
+def _assumed(game, assume, known):
+    """How sides play that are taken as given, say from data, rather than worked out: their information sets become luck."""
+    sides, sets = game["sides"], game["sets"]
+    if not isinstance(assume, dict):
+        _fail('assume maps a side to how it plays, as {"keeper":{"natural side":0.57,"other side":0.43}}')
+    found = {}
+    for name, row in assume.items():
+        if name not in sides:
+            _fail(f"assume names {str(name)[:40]!r}, which is not a side: one of {', '.join(sides)}")
+        side = sides.index(name)
+        own = [key for key, spec in sets.items() if spec["side"] == side]
+        if not isinstance(row, dict) or not row:
+            _fail(f"assume.{name} maps each of its moves to a share, or each of its information sets by name to that")
+        if len(own) == 1 and set(row) <= set(sets[own[0]]["moves"]):
+            rows = {own[0]: row}
+        else:
+            labels = {sets[key]["label"]: key for key in own}
+            if set(row) - set(labels):
+                _fail(f"assume.{name} names {', '.join(sorted(set(row) - set(labels)))[:80]}; give its information sets by name: "
+                      f"{', '.join(map(repr, labels))}")
+            rows = {labels[label]: shares for label, shares in row.items()}
+        for key, shares in rows.items():
+            moves, where = sets[key]["moves"], f"assume.{name}" + (f".{sets[key]['label']}" if len(own) > 1 else "")
+            if not isinstance(shares, dict) or set(shares) != set(moves):
+                _fail(f"{where} gives a share for each of {', '.join(moves)}, and no other")
+            found[key] = [_formula(shares[move], known, f"{where}.{move}", choices=False) for move in moves]
+    return found
+
+
+def _values(game, numbers):
+    """Every chance and every ending's numbers, exactly, at these values of the named numbers."""
+    pays, chances = {}, {}
+    nodes, sides = game["nodes"], game["sides"]
+    if game["table"] is not None:
+        grid, how = game["formulas"]
+        for index, node in enumerate(nodes):
+            if node["kind"] != "t":
+                continue
+            cell, where = node["cell"], ", ".join(f"{side} {game['table'][k][m]}" for k, (side, m) in enumerate(zip(sides, node["cell"])))
+            if how is None:
+                pays[index] = [_work(slot, numbers, f"What {side} gets at {where}") for side, slot in zip(sides, grid[cell])]
+            else:
+                values, steps, formulas = grid
+                known = dict(numbers) | {side: values[k][m] for k, (side, m) in enumerate(zip(sides, cell))}
+                for name, step in steps.items():
+                    known[name] = _work(step, known, f"let.{name} at {where}")
+                pays[index] = [_work(formulas[side], known, f"The formula for {side} at {where}") for side in sides]
+    else:
+        for index, node in enumerate(nodes):
+            if node["kind"] == "t":
+                pays[index] = [_work(slot, numbers, f"Line {node['line']}: what the ending is worth") for slot in node["pays"]]
+            elif node["kind"] == "c":
+                row = [_work(slot, numbers, f"Line {node['line']}: a chance") for slot in node["chances"]]
+                if min(row) < 0 or sum(row) != 1:
+                    _fail(f"Line {node['line']}: chances must be 0 or more and add up to exactly 1, and these add up to {float(sum(row)):g}. "
+                          "Write the last one as (1 - ...) or as fractions such as 1/3")
+                chances[index] = row
+    for key, slots in game["assumed"].items():
+        spec = game["sets"][key]
+        row = [_work(slot, numbers, f"How {game['sides'][spec['side']]} is taken to play") for slot in slots]
+        if min(row) < 0 or sum(row) != 1:
+            _fail(f"The shares taken as given for {game['sides'][spec['side']]} must be 0 or more and add up to exactly 1, and these add up "
+                  f"to {float(sum(row)):g}. Write the last one as (1 - ...) or as fractions such as 1/3")
+        for index in spec["nodes"]:
+            chances[index] = row
+    return pays, chances
+
+
+def _move(game, side, value, what):
+    """One of a side's moves, for a game where every side moves once."""
+    spec = next(s for key, s in game["sets"].items() if s["side"] == side and key not in game["assumed"])
+    names = spec["moves"]
+    if isinstance(value, str) and value.strip() in names:
+        return names.index(value.strip())
+    try:
+        number = _exact(value, what)
+    except ValueError:
+        number = None
+    matches = [i for i, name in enumerate(names) if number is not None and _numeric(name) == number]
+    if len(matches) == 1:
+        return matches[0]
+    _fail(f"{what} must be one of {', '.join(names)}")
+
+
+def _numeric(text):
+    try:
+        return Fraction(text)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def binding(parameters):
+    """Check everything the agent sent and turn it into the job for the process. Nothing runs yet."""
+    if not isinstance(parameters, dict):
+        _fail("The openspiel binding must be an object")
+    allowed = {"me", "game", "table", "numbers", "now", "move", "claim", "unit", "times", "assume"}
+    if unknown := sorted(set(parameters) - allowed):
+        _fail(f"The openspiel binding takes {', '.join(sorted(allowed))}, not {', '.join(unknown)}")
+    numbers = _numbers(parameters.get("numbers", {}))
+    game = _game(parameters, numbers)
+    sides = game["sides"]
+    if parameters.get("me") not in sides:
+        _fail(f"me must name the side whose question it is: one of {', '.join(sides)}")
+    me = sides.index(parameters["me"])
+    if me in game["fixed"] or any(game["sets"][key]["side"] == me for key in game["assumed"]):
+        _fail("assume is for how the others play. Your own moves are what the question is about")
+    unit = _label(parameters.get("unit", ""), "unit", empty=True)
+    times = _label(parameters.get("times", ""), "times", empty=True)
+    now = move = None
+    if "now" in parameters or "move" in parameters:
+        if not game["once"]:
+            _fail("now and move work where every side moves once, as in a table. Leave them out of a game where a side moves more often")
+    if "now" in parameters:
+        choosing = [side for k, side in enumerate(sides) if k not in game["fixed"]]
+        if not isinstance(parameters["now"], dict) or set(parameters["now"]) != set(choosing):
+            _fail(f"now gives what each of {', '.join(choosing)} does today")
+        now = [0 if k in game["fixed"] else _move(game, k, parameters["now"][side], f"now.{side}") for k, side in enumerate(sides)]
+    if "move" in parameters:
+        move = _move(game, me, parameters["move"], "move")
+    claim = parameters.get("claim")
+    if claim is not None:
+        if not isinstance(claim, list) or len(claim) != 2 or claim[0] not in _COMPARE:
+            _fail('Write the claim as [">", number] or [">", "now"], with <, <=, > or >=, about what you get once it settles')
+        if claim[1] == "now" and now is None:
+            _fail('A claim against "now" needs now, what each side does today')
+        claim = [claim[0], "now" if claim[1] == "now" else _exact(claim[1], "The claimed number")]
+    base = {name: row["value"] for name, row in numbers.items()}
+    variants = [("", "", base)]
+    for name, row in numbers.items():
+        if row["low"] < row["high"]:
+            variants += [(name, end, base | {name: row[end]}) for end in ("low", "high")]
+    worked = []
+    for name, end, values in variants:
+        try:
+            worked.append(_values(game, values))
+        except ValueError as error:
+            if not name:
+                raise
+            _fail(f"With {name} at its {end} of {float(values[name]):g}: {error}")
+    return dict(game=game, me=me, now=now, move=move, claim=claim, unit=unit, times=times, numbers=numbers,
+                variants=[(name, end, values) for name, end, values in variants], worked=worked)
+
+
+def _text(value):
+    """An exact number as Gambit writes it."""
+    return str(value.numerator) if value.denominator == 1 else f"{value.numerator}/{value.denominator}"
+
+
+def efg_text(game, pays, chances, title="game"):
+    """The game as Gambit's text, written here from the checked tree, so OpenSpiel only ever reads text Milfoil wrote. Sets whose play
+    is taken as given are written as luck."""
+    names = " ".join(f'"{side}"' for side in game["sides"])
+    lines, endings, luck = [f'EFG 2 R "{title}" {{ {names} }} ""'], 0, 0
+    numbers = {}
+    for key, spec in sorted(game["sets"].items(), key=lambda item: item[1]["nodes"][0]):
+        if key not in game["assumed"]:
+            numbers[key] = sum(1 for other in numbers if other[0] == key[0]) + 1
+    for index, node in enumerate(game["nodes"]):
+        if node["kind"] == "t":
+            endings += 1
+            lines.append(f't "" {endings} "" {{ {" ".join(_text(x) for x in pays[index])} }}')
+        elif node["kind"] == "c" or node["set"] in game["assumed"]:
+            luck += 1
+            moves = " ".join(f'"{move}" {_text(p)}' for move, p in zip(node["moves"], chances[index]))
+            lines.append(f'c "" {luck} "" {{ {moves} }} 0')
+        else:
+            spec = game["sets"][node["set"]]
+            moves = " ".join(f'"{move}"' for move in node["moves"])
+            lines.append(f'p "" {node["side"] + 1} {numbers[node["set"]]} "{spec["label"]}" {{ {moves} }} 0')
+    return "\n".join(lines) + "\n", numbers
+
+
+def job(spec):
+    """What the process needs: the tree, every variant's numbers, and the text OpenSpiel reads."""
+    game = spec["game"]
+    numbers_of_sets = efg_text(game, *spec["worked"][0])[1]
+    keys = sorted(numbers_of_sets, key=lambda key: game["sets"][key]["nodes"][0])
+    order = {key: i for i, key in enumerate(keys)}
+    shape = []
+    for node in game["nodes"]:
+        if node["kind"] == "t":
+            shape.append(["t"])
+        elif node["kind"] == "c" or node["set"] in game["assumed"]:
+            shape.append(["c", node["moves"], node["children"]])
+        else:
+            shape.append(["p", node["side"], order[node["set"]], node["children"]])
+    sets = [dict(side=game["sets"][key]["side"], number=numbers_of_sets[key], label=game["sets"][key]["label"],
+                 moves=game["sets"][key]["moves"]) for key in keys]
+    variants = []
+    for (name, end, _), (pays, chances) in zip(spec["variants"], spec["worked"]):
+        text, _ = efg_text(game, pays, chances)
+        variants.append(dict(name=name, end=end, efg=text,
+                             pays={str(i): [_text(x) for x in row] for i, row in pays.items()},
+                             chances={str(i): [_text(x) for x in row] for i, row in chances.items()}))
+    assumed = [dict(side=game["sets"][key]["side"], label=game["sets"][key]["label"], moves=game["sets"][key]["moves"],
+                    shares=[float(x) for x in spec["worked"][0][1][game["sets"][key]["nodes"][0]]]) for key in game["assumed"]]
+    return dict(sides=game["sides"], me=spec["me"], shape=shape, sets=sets, variants=variants, now=spec["now"], move=spec["move"],
+                once=game["once"], table=game["table"] is not None, fixed=game["fixed"], assumed=assumed)
+
+
+def _memory(pid):
+    """What a process holds now, in bytes."""
+    try:
+        return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except OSError:
+        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return int(shown or 0) * 1024
+
+
+def _isolated(work):
+    """Solve in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
+    with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
+        env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
+                   OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PYTHONHASHSEED="0")
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("openspiel_run.py"))], cwd=box, env=env,
+                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        given, heavy = json.dumps(work | dict(seconds=SECONDS)), False
+        try:
+            while True:
+                try:
+                    out, problem = process.communicate(given, timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    given, heavy = None, heavy or _memory(process.pid) > MEMORY
+                    if heavy:
+                        os.killpg(process.pid, signal.SIGKILL)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+    if heavy:
+        _fail(f"Solving the game needed more than {MEMORY >> 30} GB of memory. Keep fewer moves or fewer places" if MEMORY >= 1 << 30 else
+              f"Solving the game needed more than {MEMORY >> 20} MB of memory. Keep fewer moves or fewer places")
+    if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
+        _fail(f"Solving the game was stopped after {SECONDS} seconds of computing. Keep fewer moves or fewer places")
+    if process.returncode:
+        _fail(f"The game could not be solved. {problem.strip()[-300:]}")
+    got = json.loads(out)
+    if "error" in got:
+        _fail(got["error"])
+    return got
+
+
+
+def _show(value, digits=4):
+    """A number as a reader writes it."""
+    return f"{float(f'{float(value):.{digits}g}') + 0.0:,.12g}"
+
+
+def _percent(share):
+    share = float(share)
+    return "under 1%" if 0 < share < 0.005 else "over 99%" if 0.995 < share < 1 else f"{round(100 * share)}%"
+
+
+def _amount(value, unit):
+    return _show(value) + (f" {unit}" if unit else "")
+
+
+def _span(values, unit):
+    low, high = min(values), max(values)
+    return _amount(low, unit) if high - low <= 1e-9 * (1 + abs(high)) else f"{_show(low)} to {_amount(high, unit)}"
+
+
+def _listed(parts, word="and"):
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + f" {word} {parts[-1]}"
+
+
+class _Reader:
+    """Words for what the process found, in the reader's terms."""
+
+    def __init__(self, spec, work):
+        self.sides, self.me, self.sets = work["sides"], spec["me"], work["sets"]
+        self.unit, self.times = spec["unit"], spec["times"]
+        self.several = {side: sum(1 for s in self.sets if s["side"] == side) > 1 for side in range(len(self.sides))}
+
+    def who(self, side):
+        return "you" if side == self.me else self.sides[side]
+
+    def often(self, share):
+        return f"on {_percent(share)} of {self.times}" if self.times else f"{_percent(share)} of the time"
+
+    def moves(self, play, side, always=True, reach=None):
+        """How one side plays, set by set, without its name. With reach, only where play gets, and a set that is not always
+        reached says how often of the times it comes to that."""
+        parts = []
+        for s, spec in enumerate(self.sets):
+            if spec["side"] != side or len(spec["moves"]) < 2 or play[s] is None or reach is not None and reach[s] < 1e-4:
+                continue
+            sometimes = reach is not None and reach[s] < 0.999
+            used = [(move, share) for move, share in zip(spec["moves"], play[s]) if share >= 0.005]
+            if len(used) == 1:
+                said = f"always {used[0][0]}" if always and not self.several[side] and not sometimes else used[0][0]
+            else:
+                said = ", ".join(f"{move} {_percent(share) + ' of those times' if sometimes else self.often(share)}"
+                                 for move, share in used[:-1]) + f", otherwise {used[-1][0]}"
+            named = (self.several[side] or sometimes) and spec["label"] and spec["label"] != self.sides[side]
+            parts.append(f"({spec['label']}) {said}" if named else said)
+        return "; ".join(parts) if parts else None
+
+    def way(self, play, side, reach=None):
+        said = self.moves(play, side, reach=reach)
+        return f"{self.who(side)}: {said}" if said else None
+
+    def place(self, play, sides=None, reach=None):
+        order = [self.me] + [k for k in range(len(self.sides)) if k != self.me]
+        return "; ".join(filter(None, (self.way(play, side, reach) for side in order if sides is None or side in sides))) or "nobody has a choice to make"
+
+    def plan(self, plan):
+        """One of your plans: a move at each of your information sets that your own moves lead to."""
+        mine = [(int(s), a) for s, a in plan.items() if len(self.sets[int(s)]["moves"]) > 1]
+        if len(mine) == 1:
+            return self.sets[mine[0][0]]["moves"][mine[0][1]]
+        return ", ".join(f"{self.sets[s]['moves'][a]} ({self.sets[s]['label']})" for s, a in sorted(mine))
+
+    def cell(self, cell):
+        """A move for each side, in a game where every side moves once."""
+        moves = [next((s["moves"] for s in self.sets if s["side"] == side), None) for side in range(len(self.sides))]
+        order = [self.me] + [k for k in range(len(self.sides)) if k != self.me]
+        return ", ".join(f"{self.who(k)} {moves[k][cell[k]]}" for k in order if moves[k] is not None)
+
+
+def _claimed(claim, value, now):
+    """Whether what you get meets the claim."""
+    limit = now if claim[1] == "now" else float(claim[1])
+    return _COMPARE[claim[0]](value, limit)
+
+
+def _looked(found):
+    """How hard counting looked for other places to settle, in a few words."""
+    n, looked = found["sides"], found["looked"]
+    if not looked["counted"]:
+        return ("The game has too many plans to go through them all, so there may be other places to settle besides the ones found "
+                "by learning" + (" and by working back from the endings" if found["perfect"] else "") + ".")
+    if looked.get("cut") and len(found["places"]) >= 48:
+        return f"Counting stopped after it had found {len(found['places'])} ways to play, so there may be more."
+    if looked.get("cut"):
+        return "Counting stopped before it had tried every mix, so there may be other places to settle."
+    if looked.get("open_ties"):
+        return "Where moves pay the same, counting could not check every mix, so there may be more ways to settle."
+    others = "no other" if len(found["places"]) == 1 else "no further"
+    if n == 2:
+        return f"Counting went through every mix of moves the two could make, so there is {others} way to settle."
+    word = {3: "three", 4: "four", 5: "five", 6: "six"}[n]
+    return (f"Counting went through every way in which at most two of the {word} mix, and found {others} way to settle there; ways in "
+            f"which {'all three' if n == 3 else 'more'} mix were looked for by learning alone.")
+
+
+def _turns_said(reader, found, start, moved):
+    """The moves answering each other one at a time, from where things stand."""
+    steps, lead = start["steps"], "Once they answer" if moved else "From where things stand"
+    if start["settles"] is False:
+        return f"{lead}, the moves never come to rest: after {len(steps)} changes they come round to the same moves again."
+    if start["settles"] is None:
+        return f"{lead}, the moves had not come to rest after {len(steps)} changes."
+    if not steps:
+        return "Nobody wants to change from there." if moved else "Nobody wants to change from where things stand."
+    return (f"{lead}, the moves come to rest after {len(steps)} change{'s' * (len(steps) > 1)}, at {reader.cell(steps[-1]['cell'])}, "
+            f"where you get {_amount(steps[-1]['gets'][reader.me], reader.unit)}.")
+
+
+def _answers_said(reader, replies):
+    """What the others do back to plans of yours, if they see each before answering."""
+    others = [k for k in range(len(reader.sides)) if k != reader.me]
+    parts = []
+    for reply in replies:
+        plan = reader.plan(reader.plans[reply["plan"]])
+        if not reply["places"]:
+            parts.append(f"to {plan} no answer was found in which they settle")
+            continue
+        ways = []
+        for row in reply["places"]:
+            said = [(k, reader.moves(row["play"], k, always=False, reach=row.get("reach"))) for k in others]
+            way = (" and ".join(f"{reader.sides[k]} {text}" for k, text in said if text) if len(others) > 1 else said[0][1]) or (
+                "nothing, as it never gets to move" if len(others) == 1 else "nothing, as they never get to move")
+            if way not in ways:
+                ways.append(way)
+        count = len(ways)
+        joined = ways[0] if count == 1 else f"{ways[0]}, or equally {ways[1]}" if count == 2 else (
+            f"in any of {count} ways, such as {ways[0]}, or {ways[1]}")
+        got = _span([row["gets"][reader.me] for row in reply["places"]], reader.unit)
+        parts.append(f"to {plan} {'they answer' if len(others) > 1 else 'it answers'} {joined}, and you get {got}")
+    names = _listed([reader.sides[k] for k in others])
+    return f"If {names} {'see' if len(others) > 1 else 'sees'} your move before answering: " + "; ".join(parts) + "."
+
+
+def _story(spec, work, found):
+    """What the reader is told, and the status, from what the process found."""
+    reader, me, unit = _Reader(spec, work), spec["me"], spec["unit"]
+    reader.plans = found["plans"][me] if found.get("plans") else []
+    places, learned, now = found["places"], found["learned"], found.get("now")
+    words = []
+    given = []
+    for row in work["assumed"]:
+        shares = [f"{move} {_percent(x)}" for move, x in zip(row["moves"], row["shares"]) if x > 0]
+        given.append(f"{work['sides'][row['side']]}" + (f" ({row['label']})" if row["label"] and row["label"] != work["sides"][row["side"]] else "")
+                     + f" plays {_listed(shares)}")
+    if given:
+        words.append("Taken as given, not worked out: " + "; ".join(given) + ".")
+    if now is not None and "moved" in found:
+        gain = found["moved"][me] - now[me]
+        mover = next(s for s in work["sets"] if s["side"] == me)["moves"][spec["move"]]
+        words.append(f"Moving to {mover} " + (f"earns {_amount(gain, unit)} more" if gain > 0 else f"loses {_amount(-gain, unit)}" if gain < 0
+                                                else "changes nothing for you") + " while the others stay where they are.")
+    turns = {row["plan"]: row for row in found.get("turns", [])}
+    if now is not None and turns:
+        plan = spec["move"] if spec["move"] is not None else spec["now"][me]
+        words.append(_turns_said(reader, found, turns[plan], spec["move"] is not None))
+    replies = found.get("answers", []) if any(s["side"] != me and len(s["moves"]) > 1 for s in work["sets"]) else []
+    if spec["move"] is not None and replies:
+        words.append(_answers_said(reader, [row for row in replies if row["plan"] == spec["move"]]))
+    elif replies and len(replies) <= 4:
+        words.append(_answers_said(reader, replies))
+    dominant = found.get("dominant") or [None] * len(work["sides"])
+    choosing = [k for k in range(len(work["sides"])) if k not in work["fixed"]]
+    if dominant[me] is not None:
+        best = reader.plan(reader.plans[dominant[me]])
+        words.append(f"Against that, {best} is best for you." if choosing == [me] else
+                     f"{best[0].upper()}{best[1:]} is best for you whatever the others do"
+                     + (", and each of the others also has a move that is best whatever the rest do."
+                        if all(dominant[k] is not None for k in choosing) else "."))
+    if not places:
+        words.append(f"No way to play was found in which nobody gains by changing: after {found['rounds']:,} rounds of learning, a side "
+                     f"could still gain {_amount(max(learned['gains']), unit)}. There is no answer to show.")
+        words.append(RISK)
+        return "inconclusive", " ".join(words)
+    groups = {}
+    for i, row in enumerate(places):
+        groups.setdefault(row["group"], []).append(i)
+    ways = sorted(groups.values(), key=lambda members: -places[members[0]]["gets"][me])
+    pure = [row for row in places if all(r is None or max(r) == 1 for r in row["play"])]
+    lead = ("No set of moves is one that every side would keep, so it settles only if they mix. "
+            if not pure and found["looked"].get("counted") and not found["looked"].get("cut") else "")
+
+    def said(members):
+        row = places[members[0]]
+        return reader.place(row["play"], reach=row["reach"])
+    if len(ways) == 1:
+        row = places[ways[0][0]]
+        if choosing != [me]:
+            words.append(f"{lead}Where it settles: {said(ways[0])}.")
+        elif dominant[me] is None:
+            words.append(f"Best for you: {said(ways[0])}.")
+        words.append(f"You get {_amount(row['gets'][me], unit)}" + (f", against {_amount(now[me], unit)} now." if now is not None else "."))
+        if len(ways[0]) > 1:
+            words.append(f"It settles there in {len(ways[0])} ways that differ only in moves nobody gets to make.")
+    else:
+        shown = ways[:4]
+        listed = "; ".join(f"({k}) {said(members)}, and you get {_amount(places[members[0]]['gets'][me], unit)}" for k, members in enumerate(shown, 1))
+        more = f", and {len(ways) - 4} more {'way' if len(ways) == 5 else 'ways'}" if len(ways) > 4 else ""
+        words.append(f"{len(ways)} ways to play pay you the same: {listed}{more}." if choosing == [me] else
+                     f"{lead}It can settle in {len(ways)} ways, and these numbers alone do not say which: {listed}{more}.")
+        if any(places[a]["group"] != places[b]["group"] for a, b in found["ranges"]):
+            words.append("Between two ways that differ in one side's mix alone, every mix settles too.")
+    exact = all(places[members[0]]["exact"] for members in ways)
+    if exact and choosing == [me]:
+        words.append("Nothing else pays you more; counting checked it exactly.")
+    elif exact:
+        words.append("In each, nobody can gain by changing alone; counting checked it exactly" if len(ways) > 1 else
+                     "Nobody can gain by changing alone; counting checked it exactly")
+        words[-1] += " and learning agrees." if learned["calm"] and learned["place"] is not None and places[learned["place"]]["exact"] else "."
+    else:
+        worst = max(max(places[members[0]]["gains"]) for members in ways)
+        words.append(f"Nobody can gain by changing alone by more than {_amount(worst, unit)}, after {found['rounds']:,} rounds of learning.")
+    if not learned["calm"]:
+        words.append(f"Learning alone had not settled after {found['rounds']:,} rounds; counting found {'it' if len(ways) == 1 else 'them'}.")
+    if len(choosing) > 1:
+        words.append(_looked(found))
+    if found["opposed"] and len(choosing) > 1:
+        words.append("What one side gains the other loses, so every way to settle gives each side the same.")
+    if found["perfect"]:
+        empty = [k for k, members in enumerate(ways, 1) if all(places[i].get("threats") for i in members)]
+        if empty:
+            k = empty[0]
+            threat = places[ways[k - 1][0]]["threats"][0]
+            where = work["sets"][threat["set"]]
+            made = " or ".join(where["moves"][a] for a in threat["made"])
+            better = where["moves"][threat["better"]]
+            if len(empty) == 1:
+                words.append(f"{'It' if len(ways) == 1 else f'Way ({k})'} rests on a threat that {reader.who(threat['side'])} would not "
+                             f"carry out: once at \"{where['label']}\", {better} pays {'you' if threat['side'] == me else 'it'} more than {made}.")
+            else:
+                words.append(f"Ways {_listed([f'({k})' for k in empty])} rest on threats that would not be carried out. In way ({k}), once "
+                             f"at \"{where['label']}\", {better} pays {reader.who(threat['side'])} more than {made}.")
+        if empty and len(empty) < len(ways):
+            sound = [k for k in range(1, len(ways) + 1) if k not in empty]
+            words.append(f"Only {_listed([f'way ({k})' for k in sound])} {'holds' if len(sound) == 1 else 'hold'} without such a threat.")
+    status, claim = "supported", spec["claim"]
+    if claim is not None:
+        held = [_claimed(claim, places[members[0]]["gets"][me], now[me] if now else None) for members in ways]
+        across = list(held)
+        for row in found.get("variants", []):
+            across += [_claimed(claim, place["gets"][me], now[me] if now else None) for place in row["places"]] or [None]
+        limit = "what you get now" if claim[1] == "now" else _amount(claim[1], unit)
+        relation = dict(zip(_COMPARE, ("below", "at most", "above", "at least")))[claim[0]]
+        words.append(f"So you {'end up' if all(held) else 'do not end up' if not any(held) else 'may or may not end up'} {relation} {limit}.")
+        status = "supported" if all(x is True for x in across) else "counterexample" if all(x is False for x in across) else "inconclusive"
+        if status == "inconclusive" and (all(held) or not any(held)):
+            words.append("But over the ranges of the numbers it rests on, that changes, so this counts as undecided.")
+    room = _room(spec, work, found)
+    if room:
+        words.append(room["says"])
+    words.append(RISK)
+    return status, " ".join(words)
+
+
+def _room(spec, work, found):
+    """How far what you get moves when each number with a range goes to its low or its high."""
+    me, rows, numbers = spec["me"], found.get("variants", []), spec["numbers"]
+    if not rows:
+        return None
+    base = [row["gets"][me] for row in found["places"]]
+    ends = {}
+    for row in rows:
+        ends.setdefault(row["name"], {})[row["end"]] = row
+    every = base + [place["gets"][me] for row in rows for place in row["places"]]
+
+    def reach(name):
+        values = [place["gets"][me] for row in ends[name].values() for place in row["places"]] + base
+        return max(values) - min(values) if values else 0
+    widest = max(ends, key=reach)
+    parts = []
+    for end in ("low", "high"):
+        row, value = ends[widest][end], _show(numbers[widest][end])
+        got = [place["gets"][me] for place in row["places"]]
+        if not got:
+            parts.append(f"at {value} no way to settle was found")
+        else:
+            ways = len({place["group"] for place in row["places"]})
+            parts.append(f"at {value} you get {_span(got, spec['unit'])}" + (f", as it can settle in {ways} ways" if ways > 1 else ""))
+    name = widest.replace("_", " ")
+    lead = f"With {name}" if len(ends) == 1 else f"Of the numbers with a range, {name} moves what you get most. With it"
+    says = f"{lead} {parts[0]}; {parts[1]}."
+    single = [row for name_ in ends for row in ends[name_].values() if len(row["places"]) == 1]
+    if len(found["places"]) == 1 and single:
+        mine = [s for s, spec_ in enumerate(work["sets"]) if spec_["side"] == me]
+        moved = max(abs(a - b) for row in single for s in mine
+                    for a, b in zip(row["places"][0]["play"][s] or [], found["places"][0]["play"][s] or []))
+        says += " Your own way to play changes with it." if moved > 0.01 else " Your own way to play stays the same."
+    return dict(says=says, widest=widest, low=min(every) if every else None, high=max(every) if every else None,
+                ends={name_: {end: [place["gets"][me] for place in row["places"]] for end, row in pair.items()} for name_, pair in ends.items()})
+
+
+def _shows(spec, work, found):
+    """Everything the living form needs, already worked out. The page only turns, looks up and replays it."""
+    keep = ("places", "learned", "ranges", "answers", "turns", "plans", "now", "moved", "history", "rounds", "perfect", "opposed", "looked")
+    shows = dict(sides=work["sides"], me=spec["me"], unit=spec["unit"], times=spec["times"], sets=work["sets"], once=work["once"],
+                 move=spec["move"], start=spec["now"], risk=RISK, **{key: found[key] for key in keep if key in found})
+    shows["ranged"] = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]))
+                       for name, row in spec["numbers"].items() if row["low"] != row["high"]]
+    shows["room"] = [dict(name=row["name"], end=row["end"], value=float(spec["numbers"][row["name"]][row["end"]]),
+                          gets=[place["gets"][spec["me"]] for place in row["places"]],
+                          ways=[dict(play=place["play"], reach=place["reach"], gets=place["gets"], gains=place["gains"])
+                                for place in row["places"][:4]])
+                     for row in found.get("variants", [])]
+    for drop in ((), ("history",), ("turns",), ("answers", "plans"), ("sets", "places")):
+        for key in drop:
+            shows.pop(key, None)
+        if len(json.dumps(shows, allow_nan=False)) <= SHOWS:
+            return shows
+    return dict(sides=work["sides"], me=spec["me"], unit=spec["unit"], risk=RISK, large=True)
+
+
+def run(claim: Claim) -> Evidence:
+    """Where the game in the binding settles, checked, with what the others do back to each of your moves."""
+    def evidence(status, **details):
+        return Evidence(NAME, claim.id, KIND, status, details, (RISK,))
+
+    try:
+        spec = binding(claim.parameters)
+        work = job(spec)
+    except ValueError as error:
+        return evidence("error", error=str(error))
+    if importlib.util.find_spec("pyspiel") is None:
+        return evidence("unavailable", error="OpenSpiel is not installed. Install Milfoil with the solvers extra")
+    try:
+        found = _isolated(work)
+        status, says = _story(spec, work, found)
+    except ValueError as error:
+        return evidence("error", error=str(error))
+    me = spec["me"]
+    rests = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]), source=row["source"])
+             for name, row in spec["numbers"].items()]
+    settles = [dict(play=row["play"], gets=row["gets"], gains=row["gains"], exact=row["exact"]) | (
+        dict(fractions=row["fractions"], gets_exact=row["gets_exact"]) if row["exact"] else {}) for row in found["places"]]
+    return evidence(status, says=says, sides=work["sides"], me=work["sides"][me], settles=settles, gains=found["learned"]["gains"],
+                    rounds=found["rounds"], looked=found["looked"], settling=SETTLING, rests_on=rests, room=_room(spec, work, found),
+                    game=found["efg"], binding=claim.parameters, shows=_shows(spec, work, found))

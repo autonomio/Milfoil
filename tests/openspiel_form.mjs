@@ -1,0 +1,201 @@
+// Drives OpenSpiel's living form with real evidence in a small DOM stand-in. The form may only turn, look up, count, weigh
+// and replay what the solver returned: every number it shows must be one the solver returned, your move must bring back the
+// answers worked out in advance, and a pull to a number the game was not solved at must draw nothing new.
+// Run by tests/test_openspiel.py, with the evidence as JSON on standard input.
+import {Element, Text} from "./dom.mjs";
+
+// What the stand-in lacks and the form uses.
+Object.defineProperty(Element.prototype, "firstChild", {get() { return this.childNodes[0] ?? null; }});
+Object.defineProperty(Element.prototype, "nextElementSibling", {get() {
+  const siblings = this.parentNode?.childNodes ?? [];
+  return siblings.slice(siblings.indexOf(this) + 1).find(node => node.nodeType === 1) ?? null;
+}});
+Element.prototype.after = function (...nodes) {
+  const parent = this.parentNode;
+  let at = parent.childNodes.indexOf(this) + 1;
+  for (const node of nodes) {
+    node.parentNode?.childNodes.splice(node.parentNode.childNodes.indexOf(node), 1);
+    node.parentNode = parent;
+    parent.childNodes.splice(at++, 0, node);
+  }
+};
+Element.prototype.dispatchEvent = function (event) {
+  for (const listen of this.listeners[event.type] ?? []) listen(event);
+  return true;
+};
+Object.defineProperty(Text.prototype, "data", {get() { return this.textContent; }});
+Text.prototype.splitText = function (at) {
+  const rest = new Text(this.textContent.slice(at));
+  this.textContent = this.textContent.slice(0, at);
+  const siblings = this.parentNode.childNodes;
+  siblings.splice(siblings.indexOf(this) + 1, 0, rest);
+  rest.parentNode = this.parentNode;
+  return rest;
+};
+Text.prototype.before = function (...nodes) {
+  const siblings = this.parentNode.childNodes;
+  for (const node of nodes) {
+    node.parentNode?.childNodes.splice(node.parentNode.childNodes.indexOf(node), 1);
+    node.parentNode = this.parentNode;
+    siblings.splice(siblings.indexOf(this), 0, node);
+  }
+};
+globalThis.NodeFilter = {SHOW_TEXT: 4};
+document.createTreeWalker = root => {
+  const texts = [];
+  (function walk(node) { for (const child of node.childNodes) child.nodeType === 3 ? texts.push(child) : walk(child); })(root);
+  let at = -1;
+  return {nextNode: () => texts[++at] ?? null};
+};
+globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
+globalThis.matchMedia = () => ({matches: false});
+// Time is the stand-in's to turn: the form's replay waits on these.
+const waiting = [];
+globalThis.setTimeout = (fn) => (waiting.push(fn), waiting.length);
+globalThis.clearTimeout = () => { waiting.length = 0; };
+const flush = () => { let turns = 0; while (waiting.length && turns++ < 500) waiting.shift()(); return turns; };
+
+const {glyph, show} = await import("../milfoil/web/solvers/openspiel.js");
+const evidence = JSON.parse(await new Promise(done => {
+  let text = "";
+  process.stdin.on("data", part => text += part).on("end", () => done(text));
+}));
+
+const numbers = text => (text.match(/-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?/g) ?? []);
+// Every piece of text on the form, one text at a time, as a reader sees them apart.
+const texts = node => node.childNodes.flatMap(child => child.nodeType === 3 ? [child.textContent] : texts(child));
+const failures = [];
+const expect = (ok, message) => ok || failures.push(message);
+// Numbers as the form writes them, from every number the solver returned.
+const written = x => (Number(Number(x).toPrecision(4)) + 0).toLocaleString("en-US", {maximumSignificantDigits: 12});
+function returned(value, found = new Set()) {
+  if (typeof value === "number") {
+    found.add(written(value));
+    if (value >= 0 && value <= 1) found.add(String(Math.round(100 * value)));
+  } else if (typeof value === "string") for (const n of numbers(value)) found.add(n);
+  else if (value && typeof value === "object") for (const item of Object.values(value)) returned(item, found);
+  return found;
+}
+const bars = root => root.querySelectorAll(".os-bar").map(bar => bar.parentNode.dataset.side + ":" +
+  bar.children.map(part => part.hidden ? 0 : Number(part.style.flexGrow).toFixed(4)).join("/"));
+// How a way to settle is drawn: where play never comes there is nothing to draw, unless the way rests on a threat made there.
+const drawn = place => place.play.map((p, s) => place.reach?.[s] < 1e-4 && !(place.threats ?? []).some(t => t.set === s) ? null : p);
+// A cell of plans, one per side, as shares at every place.
+function cell(shows, chosen) {
+  const play = shows.sets.map(set => set.moves.map(() => 0));
+  chosen.forEach((k, side) => { for (const [s, m] of Object.entries(shows.plans[side][k])) play[+s][m] = 1; });
+  return play.map(row => row.some(Boolean) ? row : null);
+}
+const lanesOf = (shows, play) => shows.sets.map((set, s) => ({...set, s})).filter(set => set.moves.length > 1)
+  .sort((a, b) => (a.side !== shows.me) - (b.side !== shows.me) || a.side - b.side || a.s - b.s)
+  .map(set => set.side + ":" + set.moves.map((_, m) => (play[set.s] ? play[set.s][m] : 0) < .005 ? 0 : Number(play[set.s][m]).toFixed(4)).join("/"));
+
+for (const [name, check] of Object.entries(evidence)) {
+  const shows = check.details.shows, page = new Element("div");
+  page.connected = true;
+  const sentence = new Element("p");
+  sentence.textContent = "OpenSpiel · " + check.details.says;
+  page.append(sentence);
+  const place = new Element("div");
+  place.className = "solver-form";
+  place.dataset.solver = "openspiel";
+  sentence.after(place);
+  const said = sentence.textContent;
+  glyph(sentence, check);
+  expect(sentence.textContent === said, name + ": the glyph changed the words of the sentence");
+  expect(sentence.querySelectorAll(".openspiel-glyph").length === 1, name + ": no glyph in the sentence");
+  const made = show(place, check, {claim: {id: name}, checks: [check]});
+  const root = place.querySelector(".os");
+  expect(made && root, name + ": no form");
+  if (!made || !root) continue;
+  // Counting is allowed too: which of how many ways is shown.
+  const allowed = returned(shows), most = Math.max(shows.places.length, ...shows.answers.map(row => row.places.length),
+    ...(shows.room ?? []).map(row => row.gets.length)) + 1;
+  for (let k = 0; k <= most; k++) allowed.add(String(k));
+  const looked = () => {
+    for (const n of texts(root).flatMap(numbers)) expect(allowed.has(n), name + ": the form shows " + n + ", which the solver did not return");
+  };
+  // Where it settles: the bars are the first way the sentence names, the one in which you get most.
+  const groups = new Map();
+  for (const place of shows.places) if (!groups.has(place.group)) groups.set(place.group, place);
+  const first = [...groups.values()].sort((a, b) => b.gets[shows.me] - a.gets[shows.me])[0];
+  expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
+         name + ": the bars are not where it settles");
+  looked();
+  // Your move: each plan of yours brings back what the others answer, worked out in advance. A few plans are buttons, many a list.
+  const radios = root.querySelectorAll(".os-move"), list = root.querySelector(".os-list");
+  expect((list ? list.childNodes.length : radios.length) === 1 + shows.answers.length, name + ": not one choice for each plan of yours");
+  shows.answers.forEach((row, i) => {
+    if (list) {
+      list.value = String(i + 1);
+      list.listeners.change[0]();
+    } else radios[i + 1].listeners.click[0]();
+    const reply = row.places[0];
+    expect(list ? list.value === String(i + 1) : radios[i + 1].getAttribute("aria-checked") === "true", name + ": the plan picked is not marked");
+    expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(reply))),
+           name + ": plan " + row.plan + " does not draw the answer worked out for it");
+    looked();
+  });
+  // Keys move through your plans.
+  if (!list) {
+    document.activeElement = radios[0];
+    root.querySelector(".os-moves").listeners.keydown[0]({key: "ArrowRight", preventDefault() {}});
+    expect(radios[1].getAttribute("aria-checked") === "true" && document.activeElement === radios[1], name + ": the arrow key does not pick");
+  }
+  // Its own move: the turns replay one at a time and end where the solver said they end. Without a move named in the
+  // question, the plan replayed is the one you are likeliest to play where it settles.
+  const lane = shows.sets.findIndex(set => set.side === shows.me && set.moves.length > 1);
+  const likeliest = first.play[lane].indexOf(Math.max(...first.play[lane]));
+  const plan = shows.move ?? shows.answers.map(row => row.plan).find(k => shows.plans[shows.me][k][lane] === likeliest);
+  const turns = shows.turns.find(row => row.plan === plan);
+  made.move();
+  let seen = 0;
+  const shown = new Set();
+  while (waiting.length && seen < 200) {
+    const marked = root.querySelectorAll(".os-step").findIndex(step => step.getAttribute("aria-current") === "step");
+    if (marked >= 0) {
+      shown.add(marked);
+      expect(marked < turns.steps.length && root.querySelectorAll(".os-step").length === turns.steps.length + 1,
+             name + ": the replay marks a turn that the solver did not return");
+      const step = turns.steps[marked];
+      expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, cell(shows, step.cell))),
+             name + ": turn " + marked + " does not draw the moves the solver returned for it");
+      looked();
+    }
+    waiting.shift()();
+    seen++;
+  }
+  expect(seen > 0 || !turns.steps.length, name + ": the form made no move of its own");
+  expect(shown.size === turns.steps.length, name + ": the replay showed " + shown.size + " of " + turns.steps.length + " turns");
+  const ending = root.querySelector(".os-end")?.textContent ?? "";
+  expect(turns.settles === false ? /never comes to rest/.test(ending) : turns.settles ? /it comes to rest/.test(ending) : /Stopped/.test(ending),
+         name + ": the replay does not end as the turns do");
+  expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
+         name + ": after its move the form is not back where it settles");
+  // A pull to an end it was solved at looks the answer up; a pull anywhere else draws nothing new and says so.
+  for (const r of shows.ranged ?? []) {
+    const end = shows.room.find(row => row.name === r.name && row.end === "low");
+    made.pull({[r.name]: r.low});
+    expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(end.ways[0]))),
+           name + ": a pull to " + r.name + " " + r.low + " does not draw what was solved there");
+    looked();
+    const between = (r.low + r.value) / 2;
+    made.pull({[r.name]: between});
+    expect(/Worked out only at/.test(root.querySelector(".os-say").textContent), name + ": a pull between ends does not say it was not solved there");
+    expect(root.classList.contains("os-stale"), name + ": a pull between ends is not marked");
+    expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
+           name + ": a pull between ends drew something new");
+    made.pull({[r.name]: r.value});
+    expect(!root.classList.contains("os-stale"), name + ": a pull back to the value is still marked");
+  }
+  flush();
+}
+// A check without what the form needs draws no form, so the sentence stands alone.
+expect(show(new Element("div"), {details: {says: "x"}}, {}) === null, "a check without shows drew a form");
+expect(show(new Element("div"), {details: {shows: {sides: ["me", "you"], me: 0, risk: "r", large: true}}}, {}) === null,
+       "a check whose shows were too large drew a form");
+if (failures.length) {
+  console.log(failures.join("\n"));
+  process.exit(1);
+}
+console.log("ok " + Object.keys(evidence).length);
