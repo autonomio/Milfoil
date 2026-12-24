@@ -2,7 +2,7 @@
 
 from importlib.util import find_spec
 import json
-from math import exp, log, pi, sqrt
+from math import comb, exp, log, pi, sqrt
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -11,6 +11,7 @@ import numpy as np
 
 from formalgen.milfoil import GENERAL
 from formalgen.small_model import Model
+from formalgen.solver_minimums import _enclosure
 from milfoil import agent
 from milfoil.findings import LIMIT, excerpt
 
@@ -42,7 +43,7 @@ class ModelTests(unittest.TestCase):
     def test_a_formula_is_read_and_never_executed(self):
         for text in ("__import__('os').getcwd()", "a.real", "(lambda: a)()", "[a][0]", "a if b else 1", "a and b", "a < b", "exp",
                      "exp(a, b)", "min(a)", "max(a, key=b)", "'a'*9", "f'{a}'", "(a := b)", "1j*a", "True*a", "c + a", "", "a +", "(" * 900,
-                     "9**9**9", "a**61", "(a**9)**9", "1e400*a", "log(0)*a", "+".join("a" * 300)):
+                     "9**9**9", "a**1201", "(a**40)**40", "1e400*a", "log(0)*a", "+".join("a" * 300)):
             with self.subTest(text=text[:40]), patch("builtins.__import__") as load, self.assertRaises(ValueError):
                 Model(two(text, ["<", 1]))
             load.assert_not_called()
@@ -103,6 +104,12 @@ class ModelTests(unittest.TestCase):
         repeated = Model(dict(quantities=dict(base=dict(low=0, high=1), noise=noisy), result="delay", formula="base + noise",
                               claim=["<", 1.2], occasions=10))
         self.assertEqual(repeated.statement, "average delay over 10 occasions is below 1.2")
+        # A unit is said once, and a condition reads as words.
+        days = dict(low=2, high=6, unit="days")
+        job = Model({**dict(quantities=dict(tiling_days=days, wall_area=dict(low=8, high=20, unit="m2")), result="days_until_done", unit="days",
+                            formula="tiling_days + wall_area/10", claim=["<=", 7]), "while": ["wall_area < 5*tiling_days"]})
+        self.assertEqual(job.statement, "days until done is at most 7 while wall area < 5*tiling days")
+        self.assertEqual((job.say(dict(tiling_days=3, wall_area=9)), job.units), ("tiling days 3, wall area 9 m2", dict(wall_area="m2")))
 
 
 @unittest.skipUnless(all(map(find_spec, ("z3", "scipy", "pymc", "arviz", "simpy"))), "needs the solvers extra")
@@ -148,6 +155,13 @@ class SolverTests(unittest.TestCase):
                     value = eval(formula, names, case["assignments"])  # The formula is this test's own.
                     self.assertGreater(value, limit)
                     self.assertAlmostEqual(value, case["value"], places=5)
+
+    def test_a_jump_that_cannot_be_settled_is_given_up_soon(self):
+        # The two floors cancel, but a box across a jump cannot show that.
+        model = two("floor(4*a) - floor(4*a) + exp(a)/10 + 0*b", ["<", 0.5])
+        with patch("formalgen.solver_minimums._enclosure", wraps=_enclosure) as batch:
+            self.assertIn("one cannot be ruled out", found(model, "z3")["z3"]["details"]["says"])
+        self.assertLess(batch.call_count, 10_000)
 
     def test_a_measured_total_settles_although_its_parts_do_not(self):
         model = two("a + b", ["<", 70.1], low=20, high=60, data=[dict(of="y", values=[70.0, 70.1], sd=0.1)])
@@ -210,6 +224,50 @@ class SolverTests(unittest.TestCase):
         cornered = model | dict(quantities=model["quantities"] | dict(price=price | dict(best=39.99), people=dict(low=8, high=14, best=8)))
         cornered["while"] = ["people < 805*(40 - price)"]
         self.assertIn("With price 39.99 EUR: The while conditions rule out", ask(cornered, "sympy")["message"])
+
+    def test_a_loan_paid_monthly_for_thirty_years(self):
+        def payment(rate):
+            return 240_000 * rate / 12 / (1 - (1 + rate / 12)**-360)
+
+        model = dict(quantities=dict(rate=dict(low=0.03, high=0.05)), result="payment", unit="EUR",
+                     formula="240000*rate/12/(1 - (1 + rate/12)**-360)", claim=["<", 1200])
+        rows = found(model)
+        details = {name: row["details"] for name, row in rows.items()}
+        flip, = details["sympy"]["flips"]["rate"]
+        self.assertAlmostEqual(payment(flip), 1200, delta=0.01)
+        self.assertAlmostEqual(rows["z3"]["counterexample"]["assignments"]["rate"], flip, delta=1e-4)
+        self.assertAlmostEqual(details["scipy"]["worst"]["value"], payment(0.05), delta=0.01)
+        self.assertAlmostEqual(details["pymc"]["before"], (flip - 0.03) / 0.02, delta=0.02)
+        self.assertAlmostEqual(details["simpy"]["share"], (flip - 0.03) / 0.02, delta=0.045)
+
+    def test_a_chance_as_the_result_averages_to_the_plain_odds(self):
+        # 14 goals in 20 games leave a gamma distribution, so goals in 5 more games are negative binomial.
+        rate = "5*goals_a_game"
+        rows = found(dict(quantities=dict(goals_a_game=dict(low=0, high=2)), result="chance_of_three_goals", unit="percent", claim=[">", 50],
+                          formula=f"100*(1 - exp(-{rate})*(1 + {rate} + ({rate})**2/2))", data=[dict(of="goals_a_game", events=14, over=20)]))
+        odds = 100 * (1 - sum(comb(14 + k, k) * 0.8**15 * 0.2**k for k in range(3)))
+        for name in ("pymc", "simpy"):
+            self.assertAlmostEqual(rows[name]["details"]["average"], odds, delta=2)
+        self.assertRegex(rows["pymc"]["details"]["says"], "Chance of three goals averages (68|69|70) percent, with a 95% chance that it is between")
+        self.assertRegex(rows["simpy"]["details"]["says"], "The runs average (67|68|69|70|71) percent, and nine in ten gave")
+
+    def test_a_full_plane_written_out_term_by_term(self):
+        def term(k):
+            ways = "*".join(str(190 - i) for i in range(k)) + "/(" + "*".join(str(i + 1) for i in range(k)) + ")*" if k else ""
+            return f"{ways}no_shows**{k}*(1 - no_shows)**{190 - k}"
+
+        model = dict(quantities=dict(no_shows=dict(low=0.04, high=0.09)), result="chance_all_get_a_seat", claim=[">", 0.5],
+                     formula="1 - (" + " + ".join(map(term, range(10))) + ")")
+        share = np.linspace(0.04, 0.09, 2001)
+        seated = 1 - sum(comb(190, k) * share**k * (1 - share)**(190 - k) for k in range(10))
+        rows = {name: row["details"] for name, row in found(model).items()}
+        self.assertAlmostEqual(rows["simpy"]["average"], seated.mean(), delta=0.02)
+        self.assertAlmostEqual(rows["sympy"]["flips"]["no_shows"][0], share[seated > 0.5][0], delta=1e-4)
+        self.assertAlmostEqual(rows["scipy"]["worst"]["value"], seated[0], places=4)
+
+    def test_a_condition_is_said_with_the_claim_and_not_with_the_odds(self):
+        for name, row in found(QUEUE, "pymc", "simpy").items():
+            self.assertRegex(row["details"]["says"], "wait is below 6 min( at|[.])")
 
     def test_unsettled_odds_and_missing_engines_are_reported_as_such(self):
         model = json.loads(EXAMPLE.read_text())["claims"][0]["parameters"]["model"]

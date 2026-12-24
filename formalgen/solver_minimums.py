@@ -12,7 +12,7 @@ import operator
 
 import numpy as np
 
-from .small_model import COMPARE, DRAWS, SEED, Model, between, evaluate, label, sentence, show, size, tidy
+from .small_model import COMPARE, DRAWS, SEED, Model, between, coarse, evaluate, label, sentence, show, size, tidy
 from .solver_evidence import Claim, Evidence
 
 
@@ -343,7 +343,7 @@ def _enclosed(m, share, work=20_000_000):
     weight = (swings / (swings.max() or 1) + 0.05) / np.array([row["high"] - row["low"] for name, row in m.quantities.items() if name in m.free])
     parts = size(m.formula) + sum(size(left) + size(right) for left, _, right in m.conditions)
     while len(low):
-        work -= parts * len(low)
+        work -= parts * max(len(low), 200)  # A small batch takes about as long as one of 200.
         if work < 0:
             return "open", None
         middle, gaps = (low + high) / 2, []
@@ -568,16 +568,18 @@ def pymc(pm, model):
     az = import_module("arviz")
     after = {name: np.asarray(trace.posterior[name]).reshape(-1) for name in m.free}
     results = m.average(values | after, rng)
-    chance, (low, high) = float(m.holds(results).mean()), map(float, np.quantile(results, [0.025, 0.975]))
+    chance, average = float(m.holds(results).mean()), float(results.mean())
+    low, high = map(float, np.quantile(results, [0.025, 0.975]))
     # The odds rest on the result alone. Quantities that only trade off against each other need not settle.
     chains = results.reshape(4, -1)
     rhat, ess = float(az.rhat(chains)), float(az.ess(chains))
-    details = dict(before=start, after=chance, range=[low, high], r_hat=rhat, effective_draws=round(ess) if math.isfinite(ess) else 0)
+    details = dict(before=start, after=chance, average=average, range=[low, high], r_hat=rhat, effective_draws=round(ess) if math.isfinite(ess) else 0)
     if not (rhat < 1.02 and ess > 200):
         return "inconclusive", "The odds did not settle, so they are left out.", [_EVEN], details
     more, odds = steer(after, chance)
-    says = (_given(model, f"your results put the chance that {m.statement} at {_odds(chance)}, from {_odds(start)} before them. ")
-            + f"There is a 95% chance that {label(m.result)} is between {between(low, high)}{m.suffix}.{more}")
+    says = (_given(model, f"your results put the chance that {m.claimed} at {_odds(chance)}, from {_odds(start)} before them. ")
+            + f"{sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, with a 95% chance that it is between "
+              f"{between(low, high)}{m.suffix}.{more}")
     return _verdict(chance), says, ["Every value inside a range counts as equally likely before the results."], details | odds
 
 
@@ -590,7 +592,7 @@ def _worth(model, m, prior, held, start):
         cell = np.digitize(prior[name], np.quantile(prior[name], np.linspace(0, 1, 21)[1:-1]))
         gains[name] = float(sum(max(part.mean(), 1 - part.mean()) * len(part) for part in (held[cell == i] for i in range(20)) if len(part)) / len(held))
     top = max(gains, key=gains.get, default=None)
-    says = "No results to learn from. " + _given(model, f"your ranges alone put the chance that {m.statement} at {_odds(start)}.")
+    says = "No results to learn from. " + _given(model, f"your ranges alone put the chance that {m.claimed} at {_odds(start)}.")
     if top and gains[top] - sure > 0.02:
         says += f" Measure {label(top)} first. Knowing it would leave you {_odds(gains[top])} sure on average, instead of {_odds(sure)}."
     elif m.free:
@@ -628,15 +630,16 @@ def simpy(engine, model):
 
     results = averaged()
     held = m.holds(results)
-    share, (low, middle, high) = float(held.mean()), map(float, np.quantile(results, [0.05, 0.5, 0.95]))
+    share, average = float(held.mean()), float(np.nanmean(results))
+    low, middle, high = map(float, np.quantile(results, [0.05, 0.5, 0.95]))
     # Compare the runs where one unknown was low, in the middle and high. Over many occasions what differs each time has no one value.
     thirds = {name: [float(part.mean()) for part in np.array_split(held[np.argsort(fixed[name], kind="stable")], 3)]
               for name in m.free if m.occasions == 1 or name not in m.repeat}
     apart = {name: float(np.ptp(shares)) for name, shares in thirds.items()}
     top = max(apart, key=apart.get, default=None)
-    says = _given(model, f"in {int(held.sum()):,} of {RUNS:,} runs {m.statement}.")
+    says = _given(model, f"in {int(held.sum()):,} of {RUNS:,} runs {m.claimed}.")
     if low < high:
-        says += f" Nine runs in ten gave {between(low, high, 'to')}{m.suffix}."
+        says += f" The runs average {coarse(average, high - low)}{m.suffix}, and nine in ten gave {between(low, high, 'to')}{m.suffix}."
     # Chance alone rarely moves a third of the runs by 15 points, or puts two unknowns that far apart.
     if top and apart[top] > 0.15:
         tied = sorted((name for name in apart if apart[top] - apart[name] < 0.15), key=apart.get, reverse=True)
@@ -648,4 +651,4 @@ def simpy(engine, model):
     more, odds = _steer(model, share, lambda moved: _share(m, averaged(moved)))
     limits = [_EVEN if not m.data else "Every value inside a range counts as equally likely before the results.",
               "The runs follow the stated formula. They cannot show that it matches real life."]
-    return _verdict(share), says + more, limits, dict(share=share, spread=[low, middle, high], thirds=thirds) | odds
+    return _verdict(share), says + more, limits, dict(share=share, average=average, spread=[low, middle, high], thirds=thirds) | odds

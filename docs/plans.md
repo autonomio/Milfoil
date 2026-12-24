@@ -72,7 +72,7 @@ Leave out `statement`, `domain` and `units`. Milfoil writes them from the model,
 | Field | Contract |
 | --- | --- |
 | `quantities` | 1 to 12 names with `low` and `high`, how far each could plausibly be. Optional `best` defaults to the middle. Optional `unit`. Set `each_time` to true if it differs on every occasion. Otherwise it is one fixed unknown. Set `choice` to true if someone decides it. PyMC and SimPy then give the odds at `best`, and the values in its range with the best and the worst odds. |
-| `result`, `unit` | The one number that answers the question and its optional unit. |
+| `result`, `unit` | The one number that answers the question and its optional unit. If luck decides, as with goals scored, make it the chance of a yes, write that chance out as the formula and claim `[">", 0.5]`. The average over the runs is then the odds. |
 | `formula` | The result from the quantities. Use `+ - * / **`, numbers, `pi`, `exp`, `log`, `sqrt`, `sin`, `cos`, `floor`, `abs`, `min` and `max`. Every quantity must enter it. Milfoil parses this text and never executes it. |
 | `claim` | What would make the answer yes, as `["<", number]`. Use `<`, `<=`, `>` or `>=`. |
 | `while` | Optional comparisons that must hold for the formula to apply, such as `"load < 1"`. Up to six. |

@@ -20,18 +20,20 @@ FORMAT = (
     'as walking_time. low and high are how far each could plausibly be, and every value between them counts as equally likely. best '
     'defaults to the middle. Leave unit out for a share, or where the name says it, as in people. Add "each_time":true if it differs '
     'on every occasion instead of being one fixed unknown. Add "choice":true if someone decides it. best is then the value they lean '
-    'to, so leave it out if they named none. pymc and simpy give the odds there and say which value in its range has the best and the'
-    ' worst. result is a new name for the one number that answers the question and unit is its unit. formula gives it from the '
+    'to, so leave it out if they named none. pymc and simpy give the odds there and say which value in its range has the best and '
+    'the worst. result is a new name for the one number that answers the question and unit is its unit. formula gives it from the '
     'quantities with + - * / **, numbers, pi, exp, log, sqrt, sin, cos, floor, abs, min and max. Every quantity must enter it. claim '
     'is what would make the answer yes, such as ["<",20] with <, <=, > or >=. To compare two options, make the result their '
-    'difference. Optional while lists comparisons the formula needs, such as "load < 1". Optional occasions, up to 1000, averages the'
-    ' result over that many draws of the each_time quantities. Optional data lists only results that were actually reported, never '
-    'invented ones: {"of":name,"yes":8,"total":10} for a share, {"of":name,"events":118,"over":3} for a rate counted over 3 periods, '
-    'or {"of":name,"values":[n,n]} for measurements, with "sd" for the error of one when they do not differ. name is a quantity that '
-    'stays the same, or the result. If results vary between occasions, put them on their typical level and add an each_time quantity '
-    'for the swing around it.')
+    'difference. If luck decides, as with goals scored or guests who turn up, make the result the chance of a yes, write that chance '
+    'out as the formula and claim [">",0.5]. The average over the runs is then the odds. Optional while lists comparisons the '
+    'formula needs, such as "load < 1". Optional occasions, up to 1000, averages the result over that many draws of the each_time '
+    'quantities. Optional data lists only results that were actually reported, never invented ones: {"of":name,"yes":8,"total":10} '
+    'for a share, {"of":name,"events":118,"over":3} for a rate counted over 3 periods, or {"of":name,"values":[n,n]} for '
+    'measurements, with "sd" for the error of one when they do not differ. name is a quantity that stays the same, or the result. If '
+    'results vary between occasions, put them on their typical level and add an each_time quantity for the swing around it.')
 SEED = 2027
 DRAWS = 20_000
+POWER = 1_200  # A hundred years of months, for loans and savings.
 COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 _WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
 _BINARY = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.Pow: "**"}
@@ -104,22 +106,22 @@ def _height(node):
 def _power(base, exponent):
     if not names(exponent):
         value = _constant(exponent)
-        if not abs(value) <= 60:
-            raise ValueError("Powers stop at 60")
+        if not abs(value) <= POWER:
+            raise ValueError(f"Powers stop at {POWER:,}")
         if value == 0.5:
             return "sqrt", base
         if value == int(value):
             exponent = "num", int(value)
     node = "**", base, exponent
-    if _height(node) > 60:
-        raise ValueError("Powers of powers stop at 60")
+    if _height(node) > POWER:
+        raise ValueError(f"Powers of powers stop at {POWER:,}")
     return node
 
 
 def _walk(item, known, count):
     count[0] += 1
-    if count[0] > 200:
-        raise ValueError("A formula has at most 200 parts")
+    if count[0] > 400:
+        raise ValueError("A formula has at most 400 parts")
     if isinstance(item, ast.Constant) and type(item.value) in (int, float):
         if not abs(item.value) < 1e15:
             raise ValueError("Numbers stop at 1e15. Choose a larger unit")
@@ -146,8 +148,8 @@ def _walk(item, known, count):
     else:
         hint = " Write powers as **" if isinstance(item, ast.BinOp) and isinstance(item.op, ast.BitXor) else ""
         raise ValueError(f"A formula cannot contain {ast.unparse(item)[:60]!r}.{hint}")
-    if not names(node) and not abs(_constant(node)) < 1e15:
-        raise ValueError(f"{ast.unparse(item)[:60]} is not a number below 1e15")
+    if not names(node) and not abs(_constant(node)) < 1e300:
+        raise ValueError(f"{ast.unparse(item)[:60]} is not a number below 1e300")
     return node
 
 
@@ -187,11 +189,13 @@ def snap(value, width, extra=0):
     return round(float(value), 2 + extra - math.floor(math.log10(width))) + 0.0
 
 
+def coarse(value, width):
+    """Just enough digits to place a value in a range this wide."""
+    return f"{snap(value, width, -1):,.12g}" if width else show(value)
+
+
 def between(low, high, word="and"):
-    """Two ends with just enough digits to tell them apart."""
-    if low == high:
-        return f"{show(low)} {word} {show(high)}"
-    return f" {word} ".join(f"{snap(end, high - low, -1):,.12g}" for end in (low, high))
+    return f"{coarse(low, high - low)} {word} {coarse(high, high - low)}"
 
 
 def label(name):
@@ -234,6 +238,12 @@ def _text(value, what):
     return value.strip()
 
 
+def _unit(value, name):
+    """A unit, left out where the name already says it."""
+    unit = _text(value, f"{name} unit")
+    return "" if set(unit.split()) <= set(label(name).split()) else unit
+
+
 def _name(value):
     if not isinstance(value, str) or not _NAME.fullmatch(value) or iskeyword(value) or value in (*_ONE, "min", "max", "pi"):
         raise ValueError(f"{str(value)[:60]!r} cannot name a quantity. Use letters, digits and underscores")
@@ -249,7 +259,7 @@ def _quantity(name, row):
     marks = {key: row.get(key, False) for key in ("each_time", "choice")}
     if any(type(mark) is not bool for mark in marks.values()) or all(marks.values()):
         raise ValueError(f"{name} each_time and choice must be true or false, and not both true")
-    return dict(low=low, high=high, best=best, unit=_text(row.get("unit", ""), f"{name} unit"), **marks)
+    return dict(low=low, high=high, best=best, unit=_unit(row.get("unit", ""), name), **marks)
 
 
 def _result(row):
@@ -284,7 +294,8 @@ class Model:
         rows = spec["quantities"]
         if not isinstance(rows, dict) or not 1 <= len(rows) <= 12:
             raise ValueError("Name 1 to 12 quantities")
-        self.spec, self.result, self.unit = spec, _name(spec["result"]), _text(spec.get("unit", ""), "unit")
+        self.spec, self.result = spec, _name(spec["result"])
+        self.unit = _unit(spec.get("unit", ""), self.result)
         if self.result in map(_name, rows):
             raise ValueError(f"{self.result} is the result, so it cannot also be a quantity")
         claim, conditions, data = spec["claim"], spec.get("while", []), spec.get("data", [])
@@ -546,14 +557,18 @@ class Model:
         return snap(value, row["high"] - row["low"], extra)
 
     @property
-    def statement(self):
+    def claimed(self):
         """The claim in words, written from the calculation so it cannot drift from it."""
         subject = label(self.result)
         if self.occasions > 1:
             subject = f"average {subject} over {self.occasions:,} occasions"
-        condition = " and ".join(self.within)
-        return f"{subject} is {_WORDS[self.op]} {self.limit:,.12g} {self.unit}".strip() + (
-            f" while {condition if len(condition) <= 120 else 'the formula applies'}" if condition else "")
+        return f"{subject} is {_WORDS[self.op]} {self.limit:,.12g} {self.unit}".strip()
+
+    @property
+    def statement(self):
+        """The claim with the conditions it was checked under."""
+        condition = label(" and ".join(self.within))
+        return self.claimed + (f" while {condition if len(condition) <= 120 else 'the formula applies'}" if condition else "")
 
     @property
     def domain(self):
