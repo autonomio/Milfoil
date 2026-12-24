@@ -431,8 +431,13 @@ class _Code:
                 return ", ".join(map(shown, value))
             return ("yes" if value else "no") if type(value) is bool else show(value, 6)
 
-        parts += [f"{name} {shown(value)}" for name, value in own.items()]
-        return ", ".join(parts), own
+        # At most eight of the code's own unknowns and two short lists, and how many more there are.
+        single = [(name, value) for name, value in own.items() if not isinstance(value, list)]
+        short = [(name, value) for name, value in own.items() if isinstance(value, list) and len(value) <= 12]
+        kept = dict(single[:8] + short[:2])
+        parts += [f"{name} {shown(value)}" for name, value in kept.items()]
+        more = len(own) - len(kept)
+        return ", ".join(parts) + (f" and {more} more" if more else ""), kept
 
     # The answer.
     def answer(self):
@@ -529,7 +534,7 @@ class _Code:
         hard_failing = [*hard, self.failing()]
         kept = [item for item in rests if item[0] in said]
         change, moves = self.change(self.frees(soft, hard_failing, kept), soft, hard_failing) if kept else (None, [])
-        words, _ = self.case_words(closest, 1, own)
+        words, own = self.case_words(closest, 1, own)
         says = "No case that fits what was said fails."
         if said:
             says += f" It rests on {_joined(self.quoted(said))}"
@@ -551,8 +556,7 @@ class _Code:
     def own_values(self, found):
         listed = {term.get_id() for terms in self.lists.values() for term in terms}
         own = {name: _number(found.eval(term, model_completion=True)) for name, term in self.own.items() if term.get_id() not in listed}
-        lists = {name: [_number(found.eval(term, model_completion=True)) for term in terms] for name, terms in self.lists.items()}
-        return dict(list(own.items())[:8]) | dict(list({name: values for name, values in lists.items() if len(values) <= 12}.items())[:2])
+        return own | {name: [_number(found.eval(term, model_completion=True)) for term in terms] for name, terms in self.lists.items()}
 
     def closest(self, soft, hard):
         """Where a proved claim comes closest to failing: a case whose result lies as near the limit as twelve halvings

@@ -299,6 +299,23 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(found["status"], "inconclusive")
         self.assertIn("The code multiplies one unknown by another, which Z3 cannot always settle.", found["details"]["says"])
 
+    def test_a_case_names_at_most_eight_of_the_codes_own_unknowns_and_counts_the_rest(self):
+        """From a desk turn: ten stops, the courier's own times, and the reader's stop among them."""
+        model = {"quantities": {"gap": {"low": 40, "high": 90, "unit": "s"}}, "result": "first_to_last", "unit": "s",
+                 "formula": "9 * gap", "claim": [">", 600]}
+        code = ("times = [" + ", ".join(f'number("stop {n}")' for n in
+                                        "one two three four five six seven eight nine ten".split()) + "]\n"
+                'mine = whole("my stop", 1, 10)\n'
+                "for i in range(10):\n"
+                '    said("all ten were between 1405 and 1415", And(times[i] >= 0, times[i] <= 600))\n'
+                '    said("mine was at 1410", Implies(mine == i + 1, times[i] == 300))\n'
+                "for i in range(9):\n"
+                '    rule("each stop follows the last by the gap", times[i + 1] == times[i] + gap)\n'
+                "first_to_last = times[9] - times[0]")
+        says = ask(model, code)["details"]["says"]
+        self.assertIn("“all ten were between 1405 and 1415”", says)
+        self.assertRegex(says, r"One case that fits what was said is gap [\d.]+ s, stop one [\d.]+, .*stop eight [\d.]+ and 3 more, where")
+
     def test_code_that_only_works_out_a_sum_or_looks_at_an_unknown_is_turned_away(self):
         model = {"quantities": {"a": {"low": 0, "high": 1}}, "result": "y", "formula": "a * 2", "claim": ["<", 3]}
         response = agent.run(request(model, "y = a * 2"))
