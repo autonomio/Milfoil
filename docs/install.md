@@ -17,7 +17,7 @@ On Windows use `.venv\Scripts\Activate.ps1` in PowerShell. The prediction should
 | Install from the checkout | Use it for |
 | --- | --- |
 | `python -m pip install .` | Python API, CLI, JSON agent, catalogs, exact intervals and basic predictions |
-| `python -m pip install '.[solvers]'` | Also install Z3, SciPy, PyMC, SimPy, ArviZ, CoolProp, clingo and pyAgrum for solver plans and model checks |
+| `python -m pip install '.[solvers]'` | Also install Z3, SciPy, PyMC, SimPy, ArviZ, CoolProp, clingo, pyAgrum and AEON for solver plans and model checks |
 | `python -m pip install -e '.[solvers,notebook]'` | Develop in place and run the [three research notebooks](research.md) |
 | `python -m pip install -e '.[benchmark]'` | Reproduce the pinned Z3 connection benchmark |
 

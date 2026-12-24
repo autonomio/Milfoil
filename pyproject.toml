@@ -36,7 +36,7 @@ notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
             "nbconvert==7.17.1", "beautifulsoup4==4.15.0", "Pillow"]
 benchmark = ["z3-solver==5.1.0.0"]
 solvers = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0", "simpy>=4.1", "clingo==5.8.3",
-           "pyagrum==3.5.1"]
+           "pyagrum==3.5.1", "biodivine_aeon==1.4.2"]
 
 [tool.setuptools]
 include-package-data = false
