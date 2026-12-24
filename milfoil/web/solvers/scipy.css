@@ -18,10 +18,14 @@
 .solver-form[data-solver="scipy"] .scipy-tab {
   padding: 3px 10px; border: 1px solid var(--sp-edge); border-radius: 999px; color: var(--sp-muted); font-size: 13px;
 }
-.solver-form[data-solver="scipy"] .scipy-tab::before { content: "hold "; }
+.solver-form[data-solver="scipy"] .scipy-tabs-label { align-self: center; color: var(--sp-muted); font-size: 13px }
 .solver-form[data-solver="scipy"] .scipy-tab[aria-pressed=true] { border-color: var(--sp-ink); color: var(--sp-ink); font-weight: 600 }
 .solver-form[data-solver="scipy"] .scipy-chart { width: 100%; border-radius: 6px }
 .solver-form[data-solver="scipy"] .scipy-chart svg { display: block; overflow: visible; max-width: 100% }
+.solver-form[data-solver="scipy"] .scipy-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 2px 0 4px; padding: 0; list-style: none;
+  font-size: 12.5px; color: var(--sp-ink) }
+.solver-form[data-solver="scipy"] .scipy-key li { display: inline-flex; align-items: center; gap: 5px }
+.solver-form[data-solver="scipy"] .scipy-key svg { flex: none; overflow: visible }
 .solver-form[data-solver="scipy"] .scipy-caption { color: var(--sp-muted); font-size: 12.5px; margin-top: 2px }
 .solver-form[data-solver="scipy"] .scipy-reading { min-height: 2.6em; margin-top: 6px; padding-left: 9px; border-left: 3px solid var(--sp-ink) }
 .solver-form[data-solver="scipy"].nothing .scipy-reading { border-left-color: var(--sp-muted); color: var(--sp-muted) }
@@ -41,11 +45,18 @@
 .solver-form[data-solver="scipy"] svg .limit { stroke: var(--sp-pink); stroke-width: 1.6; stroke-dasharray: 6 4 }
 .solver-form[data-solver="scipy"] svg .limit-label { fill: var(--sp-pink); font-weight: 600 }
 .solver-form[data-solver="scipy"] svg .limit-box { fill: var(--sp-paper); opacity: .88 }
+.solver-form[data-solver="scipy"] svg .limit-tick { fill: var(--sp-pink); font-weight: 600 }
+.solver-form[data-solver="scipy"] svg .holds-edge { stroke: var(--sp-blue); stroke-width: 1.2; stroke-dasharray: 3 3; opacity: .8 }
+.solver-form[data-solver="scipy"] svg .anyway { fill: none; stroke: var(--sp-ink); stroke-width: 1.5 }
+.solver-form[data-solver="scipy"] svg .anyway-dot { fill: var(--sp-ink) }
+.solver-form[data-solver="scipy"] svg .best-plan { fill: none; stroke: var(--sp-blue); stroke-width: 2 }
+.solver-form[data-solver="scipy"] svg .best-plan-dot { fill: var(--sp-blue) }
+.solver-form[data-solver="scipy"] svg .cut { stroke: var(--sp-muted); stroke-width: 1; stroke-dasharray: 1 3 }
 .solver-form[data-solver="scipy"] svg .inside { fill: var(--sp-blue) }
 .solver-form[data-solver="scipy"] svg .beyond { fill: var(--sp-pink) }
 .solver-form[data-solver="scipy"] svg .bar.broken .inside,
 .solver-form[data-solver="scipy"] svg .bar.broken .beyond { fill: var(--sp-muted); opacity: .55 }
-.solver-form[data-solver="scipy"] svg .broken-mark { fill: var(--sp-muted); font-size: 11px }
+.solver-form[data-solver="scipy"] svg .broken-mark { fill: var(--sp-ink); font-size: 11px; font-weight: 600 }
 .solver-form[data-solver="scipy"] svg .clip { fill: var(--sp-pink); font-size: 11px }
 .solver-form[data-solver="scipy"] svg .bar.at rect:not(.hit) { stroke: var(--sp-ink); stroke-width: 1.5 }
 .solver-form[data-solver="scipy"] svg .hit { fill: transparent; cursor: pointer }
