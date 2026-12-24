@@ -940,9 +940,10 @@ def run(claim: Claim) -> Evidence:
     claimed = job["question"]["claim"]
     details |= dict(claim=claimed, leans_on=_leans(job, got["found"]), version=got["version"],
                     ranges=[{key: spec[key] for key in ("what", "low", "mid", "high")} for spec in job["ranges"]])
-    shown = json.dumps(tidy(shows, 4), allow_nan=False)
+    # As many digits as the sentence's: the form writes amounts from these, such as where the choice turns.
+    shown = json.dumps(tidy(shows), allow_nan=False)
     if len(shown.encode()) > SHOWN:
-        shown = json.dumps(tidy(dict(kind=shows["kind"], drawing=shows.get("drawing"), dropped=True), 4), allow_nan=False)
+        shown = json.dumps(tidy(dict(kind=shows["kind"], drawing=shows.get("drawing"), dropped=True)), allow_nan=False)
     return Evidence(NAME, claim.id, KIND, _status(value, room, claimed), tidy(details) | dict(shows=json.loads(shown)), _limits(job))
 
 

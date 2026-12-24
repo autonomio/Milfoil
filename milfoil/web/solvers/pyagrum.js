@@ -673,15 +673,6 @@ function wait(place, s) {
   });
   const quantity = {act_cost: "the cost of acting", wrong_cost: `the cost when ${s.risk}`, gain: "the gain in each period",
     chance: `the chance that ${s.risk}`};
-  const flips = el("ul", "pyagrum-flips", "", place);
-  const turns = (s.flips || []).map(flip => {
-    const now = best === 0 ? "act" : "wait";
-    const turn = flip.below === now ? ["over", flip.above] : ["under", flip.below];
-    return {flip, item: el("li", "", `With ${quantity[flip.of]} ${turn[0]} ${Number(flip.scale.toPrecision(3))} times what it is: ` +
-      (turn[1] === "act" ? `${s.act} now.` : "wait."), flips)};
-  });
-  el("p", "pyagrum-risk", "The plan follows the chances and costs as given. pyAgrum cannot know that they are right.", place);
-
   // The claim's own numbers, each where one number stands for every period.
   const one = key => {
     const values = [].concat(s[key]);
@@ -690,6 +681,17 @@ function wait(place, s) {
   const own = {act_cost: one("act_cost"), wrong_cost: one("wrong_cost"), gain: s.gain, chance: one("chance"), discount: s.discount,
     after: s.after};
   const amount = (key, value, named = true) => key === "chance" ? pct(value) : num(value, named ? unit : "");
+  // Where the choice turns: as an amount, as pyAgrum's sentence says it, where one number stands for every period.
+  const flips = el("ul", "pyagrum-flips", "", place);
+  const turns = (s.flips || []).map(flip => {
+    const now = best === 0 ? "act" : "wait";
+    const turn = flip.below === now ? ["over", flip.above] : ["under", flip.below];
+    const base = own[flip.of];
+    const at = typeof base === "number" && base > 0 ? `${amount(flip.of, base * flip.scale)} instead of ${amount(flip.of, base, false)}`
+      : `${Number(flip.scale.toPrecision(3))} times what it is`;
+    return {flip, item: el("li", "", `With ${quantity[flip.of]} ${turn[0]} ${at}: ` + (turn[1] === "act" ? `${s.act} now.` : "wait."), flips)};
+  });
+  el("p", "pyagrum-risk", "The plan follows the chances and costs as given. pyAgrum cannot know that they are right.", place);
   // Worlds pyAgrum worked out: one number moved from the claim's own toward where acting now and waiting trade places, and
   // on past it as far as pyAgrum looked: to ten times as much, or a chance up to certain.
   function elsewhere(moved) {

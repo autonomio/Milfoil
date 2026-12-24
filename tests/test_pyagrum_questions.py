@@ -413,6 +413,7 @@ class Boiler(unittest.TestCase):
         never = plan_by_hand(boiler()["wait"], 4)  # Waiting all four winters does not depend on the price of acting.
         self.assertAlmostEqual(flip["scale"] * 2900, never + 4 * 130, places=1)  # Acting now costs price less four gains.
         self.assertIn("It turns to acting now if the cost of acting were under 2,081 pounds instead of 2,900.", found.details["says"])
+        self.assertEqual(found.details["shows"]["flips"], found.details["flips"])  # The form writes its amounts from these.
 
 
 # ---------------------------------------------------------------- 7 relationships, where the topic resists

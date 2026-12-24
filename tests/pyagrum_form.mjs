@@ -209,6 +209,9 @@ const buttons = place => all(place, node => node.tagName === "button");
   expect(check.details.says.startsWith(head()), "boiler head is pyAgrum's own sentence: " + head());
   const chances = all(place, node => node.classes().includes("pyagrum-chance-fill")).map(node => node.style.height);
   expect(JSON.stringify(chances) === '["3.00%","5.00%","12.00%","30.00%"]', "boiler: the chance in each winter: " + chances);
+  const turnsAt = all(place, node => node.tagName === "li").map(node => node.textContent);
+  expect(turnsAt[0] === "With the cost of acting under 2,081 pounds instead of 2,900: replace the boiler now." &&
+    turnsAt[3] === "With the chance that it breaks down over 1.7 times what it is: replace the boiler now.", "boiler turns: " + turnsAt);
   const plans = buttons(place).filter(node => node.classes().includes("pyagrum-row"));
   press(plans[0]);
   expect(head() === "Replace the boiler now: 2,380 pounds on average, 819 pounds more than the best plan.", "boiler plan 0: " + head());
