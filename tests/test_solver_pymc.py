@@ -112,6 +112,12 @@ class SentenceTests(unittest.TestCase):
     def test_the_same_question_gives_the_same_draws(self):
         self.assertEqual(json.dumps(ask(SHIFT)), json.dumps(self.shift))
 
+    def test_after_a_restart_it_gives_the_same_evidence_byte_for_byte(self):
+        # A new process reads back the sampler this one compiled and left on disk.
+        script = f"import json, sys\nsys.path.insert(0, {str(ROOT / 'tests')!r})\nfrom test_solver_pymc import SHIFT, ask\nprint(json.dumps(ask(SHIFT)))"
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, cwd=ROOT, timeout=600)
+        self.assertEqual(done.stdout.strip(), json.dumps(self.shift), done.stderr[-2000:])
+
     def test_what_is_usual_can_be_put_in_without_running_pymc_again(self):
         till = self.till["details"]["shows"]
         values, _ = draws.unpack(till)
