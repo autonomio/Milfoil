@@ -1,4 +1,5 @@
-"""A fuller model of a question: SimPy or PyMC code, written by an agent, for what one formula cannot hold.
+"""Code an agent writes beside the small model, for what one formula cannot hold. A solver's card says how to write it
+and how to read its answer.
 
 The code works out the same result as the small model and runs in a process of its own. Its answer comes first.
 When the small model does not allow that answer, the two are shown as undecided until one of them is corrected.
@@ -20,46 +21,15 @@ import tempfile
 import numpy as np
 
 from .fuller_run import check
-from .small_model import DRAWS, SEED, Model, _name, _object, _quantity, between, coarse, label, sentence, show
-from .solver_minimums import RUNS, _given, _listed, _odds, _steered, _tidied, _verdict
+from .small_model import DRAWS, SEED, Model, _name, _object, _quantity, between, label, show
+from .solver_minimums import _odds, _steered, _tidied
+from .solvers import card
 
 
 # Reaching either limit is an error, so it never changes an answer.
 SECONDS, MEMORY = 240, 3 << 30
-FORMAT = {
-    "simpy": (
-        '{"code":"...","quantities":{...}}. code is SimPy that plays out one run and ends by setting the result of the model. Milfoil '
-        'plays it 1,000 times. The quantities of the model are ready, so use them by name. Each run draws one value for each from its '
-        'range and keeps it, because an average nobody knows is still the same for every customer. Customers then differ by luck, so '
-        'write exponential(minutes_to_serve) and never uniform(1, 2). A quantity with each_time has no single value in a run, so draw it '
-        'where it is used, as in sold = uniform(4, 7). quantities adds unknowns the formula left out, in the same '
-        'format. Ready are env, with env.process(...), yield env.timeout(...), env.now and env.run(until=...), and Resource(env, 2), '
-        'PriorityResource, PreemptiveResource, Container and Store as in SimPy. Luck comes from exponential(mean), normal(mean, sd), '
-        'lognormal(mean, sd), uniform(low, high), gamma(shape, scale), poisson(mean), binomial(n, p), chance(p), which is true or '
-        'false, and choice(list). Functions, loops, if, lists, dicts, min, max, sum, round, mean, sqrt, exp and log work as in Python. '
-        'For steps of one length, such as years, a plain loop without env will do. Leave out imports, classes, lambda, f-strings, print '
-        'and seeds. If the result is a chance, set it to 1 in a run where it happens and to 0 where it does not. One run may take '
-        '200,000 steps, and an event counts as ten. For example:\n'
-        'desks = Resource(env, 2)\nwaits = []\ndef visitor():\n    came = env.now\n    with desks.request() as turn:\n        yield turn\n'
-        '        waits.append(env.now - came)\n        yield env.timeout(exponential(minutes_per_visitor))\ndef door():\n    while True:\n'
-        '        yield env.timeout(exponential(minutes_between_visitors))\n        env.process(visitor())\nenv.process(door())\n'
-        'env.run(until=480)\naverage_wait = mean(waits)'),
-    "pymc": (
-        '{"code":"...","data":{"sales":[82,85,91]}}. data holds reported results as named lists of numbers in the order they came, never '
-        'invented ones. It belongs beside code and is separate from the data of the model. code is PyMC that learns the unknowns from '
-        'it, as data["sales"], and ends by setting the result of the model. Write the distributions of PyMC with their usual arguments '
-        'and without pm. in front: Normal, HalfNormal, StudentT, LogNormal, Exponential, Gamma, HalfCauchy, Beta, Uniform, Bernoulli, '
-        'Binomial, BetaBinomial, Poisson and NegativeBinomial. Name every unknown in plain words, because the reader sees them. Choose '
-        'starting guesses to suit the size of the numbers, wide enough for the results to decide. Pass every reported list once with '
-        'observed=data["sales"]. A trend is level + rise*arange(12). Groups that differ get one typical level and a spread to learn. Draw '
-        'what was not seen yet from what was learned, with its own swing. arange, stack, cumsum, dot, where, exp, log, sqrt, sigmoid, '
-        'logit, min, max, sum, mean, loops and lists are ready too, and so is every quantity of the model by name, evenly likely over its '
-        'range. Leave out imports, with, lambda and sampling. For example, with "data":{"minutes":[31,35,29,44,47,41],"route":[0,0,0,1,1,1]}:\n'
-        'typical = Normal("typical_route", 40, 30)\nspread = HalfNormal("spread_between_routes", 20)\n'
-        'route = Normal("route", typical, spread, shape=2)\nswing = HalfNormal("daily_swing", 20)\n'
-        'Normal("minutes", route[data["route"]], swing, observed=data["minutes"])\nminutes_tomorrow = Normal("tomorrow", route[1], swing)'),
-}
-_FACTS = ("average", "spread", "lowest value", "highest value", "trend")
+# The process loads this package from where this one does, and nothing else of this process.
+_START = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); from formalgen.fuller_run import main; main()"
 
 
 def _extra(spec, m):
@@ -77,25 +47,10 @@ def _extra(spec, m):
     return extra
 
 
-def _reported(data):
-    """Named lists of numbers, or tables with rows of one length."""
-    if not isinstance(data, dict) or not 1 <= len(data) <= 20:
-        raise ValueError('Put the reported numbers beside the code in 1 to 20 named lists, as in "data":{"sales":[82,85,91]}')
-    count = 0
-    for name, values in data.items():
-        rows = values if isinstance(values, list) and values and all(isinstance(row, list) for row in values) else [values]
-        if not all(isinstance(row, list) and row and len(row) == len(rows[0]) for row in rows) or not all(
-                type(value) in (int, float) and abs(value) < 1e15 for row in rows for value in row):
-            raise ValueError(f"{_name(name)} must be a list of reported numbers")
-        count += len(rows) * len(rows[0])
-    if count > 2000:
-        raise ValueError("data holds up to 2,000 numbers")
-    return data
-
-
 def _job(solver, spec, m):
     """Check the code against the small model and write down what its process needs. Nothing runs yet."""
-    _object(spec, f"fuller.{solver}", ("code",), ("quantities", "data") if solver == "pymc" else ("quantities",))
+    code = card(solver).code
+    _object(spec, f"fuller.{solver}", ("code",), code.fields)
     quantities = m.quantities | _extra(spec, m)
     nodes = list(ast.walk(check(spec["code"], solver, quantities, m.result)))
     names = [node for node in nodes if isinstance(node, ast.Name)]
@@ -106,18 +61,7 @@ def _job(solver, spec, m):
     used = {name: row for name, row in quantities.items() if name in read and not row["each_time"]}
     fixed = {name: row["low"] for name, row in used.items() if row["low"] == row["high"]}
     job = dict(solver=solver, code=spec["code"], known=list(quantities), result=m.result, fixed=fixed)
-    if solver == "pymc":
-        data = _reported(spec.get("data"))
-        for node in nodes:
-            if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "data"
-                    and isinstance(node.slice, ast.Constant) and node.slice.value not in data):
-                raise ValueError(f"Line {node.lineno}: data has no {node.slice.value}, only {', '.join(data)}")
-        return job | dict(data=data, ranges={name: [row["low"], row["high"]] for name, row in used.items() if name not in fixed})
-    rng = np.random.default_rng(SEED + 1)
-    chosen = rng.choice(DRAWS, RUNS, replace=False)  # The small model's own runs, so that only the steps differ.
-    return job | dict(runs=RUNS, drawn={
-        name: (np.asarray(m.draws[name])[chosen] if name in m.free else rng.uniform(row["low"], row["high"], RUNS)).tolist()
-        for name, row in used.items() if name not in fixed})
+    return code.prepare(spec, m, job, nodes, {name: row for name, row in used.items() if name not in fixed})
 
 
 def describe(fuller, m):
@@ -155,7 +99,7 @@ def _isolated(job):
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
                    PYTENSOR_FLAGS=f"base_compiledir={_compiled().name},numba__fastmath=False,openmp=False")
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("fuller_run.py"))], cwd=box, env=env, text=True,
+        process = subprocess.Popen([sys.executable, "-B", "-P", "-c", _START], cwd=box, env=env, text=True,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         given, heavy = json.dumps(job | dict(seconds=SECONDS)), False
         try:
@@ -216,88 +160,21 @@ def _allowed(m, results, chance):
     return dict(allowed=[low, high], typical=typical, outside=bool(outside)), float(np.nanmean(small))
 
 
-def _simpy(model, m, job, got):
-    results = np.array([math.nan if result is None else result for result in got["results"]])
-    known = np.isfinite(results)
-    results, runs = results[known], int(known.sum())
-    if runs < RUNS / 2:
-        raise ValueError(f"{m.result} was no number in {RUNS - runs:,} of {RUNS:,} runs, as when an average has nothing in it")
-    chance, held = _chance(m, results), m.holds(results)
-    counted = results > 0 if chance else held
-    share, average = float(counted.mean()), float(results.mean())
-    low, middle, high = map(float, np.quantile(results, [0.05, 0.5, 0.95]))
-    order = {name: np.argsort(np.array(values)[known], kind="stable") for name, values in job["drawn"].items()}
-    thirds = {name: [float(part.mean()) for part in np.array_split(counted[rows], 3)] for name, rows in order.items()}
-    if chance:
-        says = _given(model, f"played out step by step, {int(counted.sum()):,} of {runs:,} runs end in a yes, "
-                             f"which puts {label(m.result)} at {show(average, 3)}{m.suffix}.")
-        whole = results.max() or 1.0
-        status = _settled_chance(m, results, [whole * part for parts in thirds.values() for part in parts])
-    else:
-        says = _given(model, f"played out step by step, {m.claimed} in {int(held.sum()):,} of {runs:,} runs.")
-        says += (f" The runs average {coarse(average, high - low)}{m.suffix}, and nine in ten gave {between(low, high, 'to')}{m.suffix}." if low < high
-                 else f" {'Every' if results.min() == results.max() else 'Nearly every'} run gives {show(middle)}{m.suffix}.")
-        status = _verdict(share)
-    # Chance alone rarely moves a third of the runs by 15 points, or puts two unknowns that far apart.
-    apart = {name: float(np.ptp(parts)) for name, parts in thirds.items()}
-    top = max(apart, key=apart.get, default=None)
-    if top and apart[top] > 0.15:
-        tied = sorted((name for name in apart if apart[top] - apart[name] < 0.15), key=apart.get, reverse=True)
-        at_low, between_them, at_high = map(_odds, thirds[top])
-        says += (f" It hinges {'about equally ' if len(tied) > 1 else ''}on {_listed(tied)}. {'The answer is yes' if chance else 'It holds'} in {at_low} "
-                 f"of runs when {label(top)} is low, {between_them} when it is in the middle and {at_high} when it is high.")
-    return status, says, dict(share=share, average=average, spread=[low, middle, high], thirds=thirds), results, chance
-
-
-def _pymc(model, m, job, got):
-    before, after = (np.array(got[key], float) for key in ("before", "after"))
-    if not np.isfinite(after).all():
-        raise ValueError(f"{m.result} was no number in {int((~np.isfinite(after)).sum()):,} of {len(after):,} draws. Use narrower starting guesses")
-    chance = _chance(m, after)
-    held, average = float(m.holds(after).mean()), float(after.mean())
-    low, high = map(float, np.quantile(after, [0.025, 0.975]))
-    start = float(m.holds(before[np.isfinite(before)]).mean())
-    effective = got["effective_draws"] if math.isfinite(got["effective_draws"]) else 0
-    odd = {name: [fact for fact, tail in zip(_FACTS, tails) if tail < 0.005] for name, tails in got["odd"].items()}
-    odd = {name: facts for name, facts in odd.items() if facts}
-    details = dict(before=start, after=held, average=average, range=[low, high], learned=got["learned"], r_hat=got["r_hat"],
-                   effective_draws=round(effective), unlike_the_results=odd)
-    if not (got["r_hat"] < 1.02 and effective > 200):
-        return "inconclusive", "Learning from your results did not settle, so its odds are left out.", details, None, chance
-    if chance:
-        says = _given(model, f"learning from your results, {label(m.result)} comes out at {show(average, 3)}{m.suffix}.")
-        status = _settled_chance(m, after, [], effective)
-    else:
-        says = _given(model, f"learning from your results, the chance that {m.claimed} is {_odds(held)}, from {_odds(start)} before them. ") + (
-            f"{sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, with a 95% chance that it is between "
-            f"{between(low, high)}{m.suffix}." if low < high else f"{sentence(label(m.result))} is {show(average)}{m.suffix}.")
-        status = _verdict(held)
-    learned = [f"{label(name)} at {coarse(mean, last - first)} ({between(first, last, 'to')})"
-               for name, (mean, first, last) in got["learned"].items() if first < last]
-    if learned:
-        says += f" The results put {', '.join(learned[:4])}."
-    if odd:
-        name, facts = next(iter(odd.items()))
-        says += f" But results made this way seldom have the {' or '.join(facts[:2])} of {label(name)}, so this counts as undecided."
-        status = "inconclusive"
-    return status, says, details, after, chance
-
-
 def work_out(solver, claim):
     """Run the code for a solver and read its answer."""
     model = Model(claim.parameters["model"])
     m = model.decided()
     job = _job(solver, claim.parameters["fuller"][solver], m)
     try:
-        return model, m, *dict(simpy=_simpy, pymc=_pymc)[solver](model, m, job, _isolated(job))
+        return model, m, *card(solver).code.read(model, m, job, _isolated(job))
     except ValueError as error:
         raise ValueError(f"The {solver} code failed. {str(error).rstrip('.')}. Correct it, or leave it out if it failed before") from None
 
 
 def beside(small, found):
     """Put what the code found before what the small model found."""
-    solver, (model, m, status, says, details, results, chance) = small.solver, found
-    alone = small.details.get("share", small.details.get("after", small.details.get("before")))
+    (model, m, status, says, details, results, chance), code = found, card(small.solver).code
+    alone = next((small.details[key] for key in code.odds if key in small.details), None)
     if results is not None:
         compared, average = _allowed(m, results, chance)
         details |= compared
@@ -307,12 +184,9 @@ def beside(small, found):
             says += f", from {between(low, high, 'to') if low < high else show(low)}{m.suffix}. The two disagree, so this counts as undecided"
             status = "inconclusive"
         says += "."
-        if solver == "simpy" and (idle := [name for name in m.free if name not in details["thirds"] and name not in m.repeat]):
-            says += f" Only the formula uses {_listed(idle)}."
+        if code.remark:
+            says += code.remark(m, details)
         if "choices" in small.details and not compared["outside"]:
             says += " " + _steered(model, small.details["choices"], "By the formula")
-    limits = ("Every value inside a range counts as equally likely.",
-              "The runs follow the steps in the code. They cannot show that these match real life.") if solver == "simpy" else (
-              "The answer rests on the rules and starting guesses in the code.",)
     return replace(small, status=status, details=dict(says=says, **_tidied(details), small=dict(status=small.status, **small.details)),
-                   limitations=limits)
+                   limitations=code.limits)

@@ -328,8 +328,10 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       for (const plot of order[i].plots.filter(p=>!shown.has(p))) calculation(add(list,"li"),plot);
       for (const lines of parts.solvers) {
         const item=add(list,"li");
-        for (const {line,code} of lines) {
-          add(item,"p","",line);
+        for (const {line,code,check,context} of lines) {
+          const sentence=add(item,"p","",line);
+          // A solver with a living form draws it beside its own sentence.
+          if (check) parts.forms?.attach(sentence,check,context);
           if (!code) continue;
           const box=details(item,"Show the code");
           box.classList.add("r-calc");

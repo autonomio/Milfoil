@@ -18,7 +18,7 @@ import numpy as np
 from formalgen.milfoil import GENERAL
 from formalgen.small_model import Model
 from formalgen.solver_evidence import Evidence
-from formalgen.solver_minimums import _enclosure
+from formalgen.solvers.z3 import _enclosure
 from milfoil import agent
 from milfoil.findings import LIMIT, excerpt
 
@@ -170,7 +170,7 @@ class SolverTests(unittest.TestCase):
     def test_a_jump_that_cannot_be_settled_is_given_up_soon(self):
         # The two floors cancel, but a box across a jump cannot show that.
         model = two("floor(4*a) - floor(4*a) + exp(a)/10 + 0*b", ["<", 0.5])
-        with patch("formalgen.solver_minimums._enclosure", wraps=_enclosure) as batch:
+        with patch("formalgen.solvers.z3._enclosure", wraps=_enclosure) as batch:
             self.assertIn("one cannot be ruled out", found(model, "z3")["z3"]["details"]["says"])
         self.assertLess(batch.call_count, 10_000)
 
@@ -301,7 +301,7 @@ class SolverTests(unittest.TestCase):
             busy.pop()
             return Evidence("pymc", claim.id, "uncertainty", "inconclusive", {})
 
-        with patch("formalgen.solver_minimums.pymc", check), ThreadPoolExecutor(6) as pool:
+        with patch("formalgen.solvers.pymc.pymc", check), ThreadPoolExecutor(6) as pool:
             rows = list(pool.map(lambda _: found(TANK, "pymc")["pymc"]["status"], range(6)))
         self.assertEqual((rows, most), (["inconclusive"] * 6, [1] * 6))
 

@@ -13,7 +13,7 @@ import sys
 
 import kernelplan
 from formalgen import numerics, phenomena, world_sources
-from formalgen.milfoil import compile_claims, evaluate_plan
+from formalgen.milfoil import CARDS, compile_claims, evaluate_plan
 
 from . import __version__
 from .causal_decision import decision
@@ -35,7 +35,7 @@ def _code_id():
     """Hash the code used by the installed engine, including model helpers."""
     package = Path(__file__).parent
     core = Path(phenomena.__file__).parent.parent
-    files = [*package.glob("*.py"), *core.glob("*.py"), *(core / "phenomena").glob("*.py"),
+    files = [*package.glob("*.py"), *core.glob("*.py"), *(core / "phenomena").glob("*.py"), *(core / "solvers").glob("*.py"),
              core / "phenomena" / "standing.json"]
     code = {p.relative_to(package.parent).as_posix(): sha256(p.read_bytes()).hexdigest() for p in files}
     for path in Path(kernelplan.__file__).parent.glob("*.py"):
@@ -57,8 +57,8 @@ def _metadata_version(metadata):
 
 def _identity(manifest):
     packages = ["pydantic", "numpy", "sympy"]
-    if manifest.claims:
-        packages += ["z3-solver", "scipy", "pymc", "arviz", "CoolProp", "simpy"]
+    if manifest.claims:  # What every solver runs on, each once.
+        packages += [name for name in dict.fromkeys(name for card in CARDS.values() for name in card.packages) if name not in packages]
     deps = {}
     for package_name in packages:
         try:
@@ -86,7 +86,7 @@ def _bindings(manifest, trusted_base):
     files = {}
     for claim in claims:
         names = {name for stage in claim["stages"] for name in stage["solvers"]}
-        if names & {"lean", "calculix"}:
+        if any(CARDS[name].files for name in names):
             if trusted_base is None:
                 raise ValueError("Native solvers require a host-supplied trusted base")
             # The manifest cannot enable a native tool or select its base directory.

@@ -13,8 +13,7 @@ from typing import Literal
 from pydantic import Field, ValidationError
 
 from formalgen import milfoil as solving
-from formalgen.fuller_model import FORMAT as FULLER_FORMAT
-from formalgen.milfoil import BACKENDS, GENERAL
+from formalgen.milfoil import CARDS, GENERAL
 from formalgen.phenomena import FAMILIES, model, standing
 from formalgen.small_model import FORMAT
 from . import agent, execution, follow_up
@@ -33,47 +32,35 @@ from .visuals import CATALOG, GUIDE, OFFERED, RETIRED, Reference, Visual, check_
 from . import claim_store
 from .world import MAX_READS, WORLD_BYTES, check_update, claim_reader, continuation, size
 
-SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
-# What always happens when a solver is selected, and what it cannot do. Saved inquiries may still name interval, now part of Z3.
-SOLVER_GUIDE = {
-    "sympy": ["Always gives the formula, where the answer flips and what moves it most.", "Can't give odds."],
-    "z3": ["Always looks for the nearest case where the answer fails, or proves there is none in your ranges.",
-           "Can't say how likely a failure is."],
-    "scipy": ["Always finds the best and worst result.", "Can't prove those are the extremes."],
-    "pymc": ["Always updates the odds from your results, or says what to measure first.", "Can't learn without results."],
-    "simpy": ["Always plays it out 1,000 times with the key uncertainties varying, and shows what the answer hinges on.",
-              "Can't show that its rules match real life."],
-    "information": ["Checks a rule about entropy or information for up to six variables.", "Can't check anything else."],
-    "coolprop": ["Checks a property of a fluid in a given state.", "Can't check anything else."],
-}
+# Every solver a design may name. Those whose bindings name files need a trusted plan, so no desk runs them.
+SOLVERS = {name: card.kind for name, card in CARDS.items() if not card.files}
+# What always happens when a solver is selected, and what it cannot do, for each one people can pick.
+# Saved inquiries may still name others that are no longer offered.
+SOLVER_GUIDE = {name: [card.always, card.cannot] for name, card in CARDS.items() if card.offered}
 # What code beside the model adds, where this desk takes it.
-_ALSO = {
-    "pymc": "Can also learn a trend, or how much groups differ, from your results.",
-    "simpy": "Can also play out steps that feed each other, such as a queue, stock or rivals' prices.",
-}
-_BINDINGS = {
-    "interval": 'box maps variable names to [low,high], expression is a variable, number or '
-                'nested ["+" or "-" or "*",left,right], target is [low,high]. '
-                'Use integers or quoted exact decimals and fractions. Reuse an endpoint from '
-                '["profiles","mathematical_possibility",0,"evidence",0,"details","enclosure",0].',
-    "z3": 'Besides the model, for rules over whole numbers. variables maps names to "real" or "int". assumptions is an array of comparisons. '
-          'target is a comparison. Each comparison has coefficients (variable to integer or rational string), op (<, <=, ==, !=, >=, >) and rhs.',
-    "information": 'variables is a string of single letters, unit "bits". Each entry in assumptions '
-                   'and the target has coefficients (e.g. H(X), I(X;Y|Z) to integer or rational string), op (==, >=, <=) and rhs.',
-    "coolprop": 'fluid, output code, state (two distinct property codes to numbers), target [low,high] in SI.',
-}
+_ALSO = {name: card.code.also for name, card in CARDS.items() if card.code}
+_BINDINGS = {name: card.binding for name, card in CARDS.items() if card.binding}
+
+
+def _here(name):
+    """Whether this desk runs the solver. One that runs only on this computer needs the local desk or the command line."""
+    return name in CARDS and (CARDS[name].hosted or solving.LOCAL)
 
 
 def solver_guide():
     """What each solver does on this desk."""
-    return {name: [always, *([_ALSO[name]] if name in solving.FULLER else []), *rest] for name, (always, *rest) in SOLVER_GUIDE.items()}
+    return {name: [always, *([_ALSO[name]] if name in solving.FULLER else []), *rest] for name, (always, *rest) in SOLVER_GUIDE.items()
+            if _here(name)}
 
 
 def solver_bindings(solvers):
-    """What the selected solvers need from the agent. The general ones share one model."""
-    fuller = {k: FULLER_FORMAT[k] for k in solving.FULLER if k in solvers}
-    return (({"model": FORMAT} if set(GENERAL) & set(solvers) else {}) | ({"fuller": fuller} if fuller else {})
-            | {k: _BINDINGS[k] for k in solvers if k in _BINDINGS})
+    """What the selected solvers need from the agent. The general ones share one model. Code beside it brings its format,
+    and a solver its guide, which for a solver with code is about that code."""
+    here = [name for name in solvers if _here(name)]
+    fuller = {name: CARDS[name].code.format for name in here if name in solving.FULLER and CARDS[name].code}
+    guides = {name: CARDS[name].guide for name in here if CARDS[name].guide and (not CARDS[name].code or name in fuller)}
+    return (({"model": FORMAT} if set(GENERAL) & set(here) else {}) | ({"fuller": fuller} if fuller else {})
+            | ({"guides": guides} if guides else {}) | {k: _BINDINGS[k] for k in here if k in _BINDINGS})
 
 
 class Design(Record):
@@ -569,7 +556,7 @@ root in steps. Only downstream lenses go in steps=[{"name":"stage","model":"ID",
 "links":{"downstream_input":"root_output"}}]. Use stage.other_input and stage.display.
 Use exact matching unit strings. No formulas, expressions or arrays inside links.
 Otherwise run parallel manifests under the same conditions. Include every selected lens
-and solver across the turn. If a selected lens, information or coolprop genuinely does not
+and solver across the turn. If <<lens or own>> genuinely does not
 apply, supply a limits entry {"item":"ID","reason":"specific failed assumption or missing
 input"} for that ID alone. Do useful work with the remainder. No implicit conversions or unsupported links.
 
@@ -607,30 +594,29 @@ disjoint holdout as arrays of {"test":"0:display","value":NUMBER}. Never invent 
 Without these inputs, compare predictions and state what measurements could distinguish
 rivals. Preserve null or conflicting findings. Information gain ranks measurements.
 
-sympy, z3, scipy, pymc and simpy read one small model of the question. When any are selected
+<<general>> read one small model of the question. When any are selected
 write that model once and send it as a check of its own, beside the experiments:
 {"version":"milfoil/v1","operation":"evaluate","claims":[{"id":"answer","parameters":
-{"model":MODEL},"stages":[{"solvers":[every selected one of the five]}]}]}. bindings.model
+{"model":MODEL},"stages":[{"solvers":[every selected one of these]}]}]}. bindings.model
 gives the format. After a prepared intervention or a follow_up send it too, before answering.
 Model what the researcher asked, so that the claim answers it. Take ranges
 from their words, sources read this turn or stated assumptions, and say which. Put every
-result they or a source reported on a quantity in data. It narrows the ranges for all five.
-Leave out statement, domain and units. Milfoil writes them from the model. These five always run, so
+result they or a source reported on a quantity in data. It narrows the ranges for all of these solvers.
+Leave out statement, domain and units. Milfoil writes them from the model. These solvers always run, so
 limits cannot excuse them. Tell the reader in plain words what each selected solver found,
-from its details.says, including one that could not decide. Say what the model leaves out,
-and never claim for a solver what solvers says it cannot do. If two of them seem to disagree,
-explain what each one asked.
-If bindings has fuller, simpy and pymc also take code beside the model. Write it only where one formula
-would have to leave out what decides the answer. For simpy that is when one step feeds the next: a queue, a
-stock, rivals answering each other, a rule with an "if". For pymc it is when the reported results hold a trend,
-or groups that differ, so the size of it can be learned and need not be guessed. Send it in the same claim, beside
-"model" in parameters, as "fuller":{"simpy":{"code":"..."}} or "fuller":{"pymc":{"code":"...","data":{...}}}. Let the
+from its details.says, including one that could not decide. Work out what the model leaves out:
+ask it as a question of its own and put it in the model. What stays outside must not be able
+to change the answer. Never claim for a solver what solvers says it cannot do. If two of them
+seem to disagree, explain what each one asked. bindings.guides says how to use a selected solver well.
+If bindings has fuller, the solvers it names also take code beside the model. Write it only where one formula
+would have to leave out what decides the answer, as bindings.guides says for each of them. Send it in the same claim,
+beside "model" in parameters, as "fuller":{"SOLVER":{"code":"..."}}, in the format bindings.fuller gives. Let the
 result then be the value itself, such as next month's sales or the days sold out, even where luck decides, because the
 code plays out the luck and the solvers give the chance. The formula works out the same result and can be short, as
 long as it gets the size of the answer right. The code's answer comes first and the formula stands beside it. If the
 two disagree, that counts as undecided. Find out which is wrong, correct it and send the claim again, or tell the
 reader why they differ. If the code fails twice, send the model without it and say what that leaves out.
-information, coolprop and any further z3 claim take their own binding in a manifest, for example
+<<own>> take their own binding in a manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
@@ -701,6 +687,20 @@ rounded no further than shown. Use sources [] for the researcher's values and ot
 Do not duplicate a visual in another form. When inspected is present, address those
 settings before moving on. The figure library follows.
 """ + GUIDE
+
+
+def _joined(names, last="and"):
+    """Names in a sentence: a, b and c."""
+    *others, final = names
+    return f"{', '.join(others)} {last} {final}" if others else final
+
+
+# The solvers named above, from their cards: those that read the model, and those the agent binds on their own.
+_OWN = [name for name, card in CARDS.items() if card.offered and card.binding and not card.model]
+_FURTHER = [name for name, card in CARDS.items() if card.offered and card.binding and card.model]
+INSTRUCTIONS = (INSTRUCTIONS.replace("<<general>>", _joined([name for name in GENERAL if CARDS[name].offered]))
+                .replace("<<lens or own>>", _joined(["a selected lens", *_OWN], "or"))
+                .replace("<<own>>", _joined([*_OWN, *([f"any further {_joined(_FURTHER, 'or')} claim"] if _FURTHER else [])])))
 
 
 def parse_reply(raw, context):
