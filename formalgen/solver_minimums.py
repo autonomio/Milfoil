@@ -530,7 +530,8 @@ def pymc(pm, model):
         "num": float, "pi": lambda: math.pi, "+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
         "**": lambda base, exponent, _: base**exponent, "neg": operator.neg, "min": pm.math.minimum, "max": pm.math.maximum,
     }
-    with pm.Model():
+    # Compiled code read back from disk rounds differently unless arithmetic is strict, and the odds then shift after a restart.
+    with import_module("pytensor").config.change_flags(numba__fastmath=False), pm.Model():
         values = {name: pm.Uniform(name, row["low"], row["high"]) if name in m.free else row["low"] for name, row in m.quantities.items()}
         prior = dict(zip(m.free, pm.draw([values[name] for name in m.free], draws=DRAWS, random_seed=SEED))) if m.free else {}
         before = m.average(values | prior, rng)

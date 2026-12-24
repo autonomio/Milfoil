@@ -4,7 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 import json
 from math import comb, exp, log, pi, sqrt
+import os
 from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from time import sleep
 import unittest
 from unittest.mock import patch
@@ -29,9 +33,13 @@ def two(formula, claim, low=0, high=1, **fields):
     return dict(quantities=dict(a=dict(low=low, high=high), b=dict(low=low, high=high)), result="y", formula=formula, claim=claim, **fields)
 
 
-def ask(model, *solvers, **claim):
+def request(model, *solvers, **claim):
     claim = dict(id="answer", parameters=dict(model=model), stages=[dict(solvers=list(solvers or GENERAL))]) | claim
-    return agent.run(dict(version="milfoil/v1", operation="evaluate", claims=[claim]))
+    return dict(version="milfoil/v1", operation="evaluate", claims=[claim])
+
+
+def ask(model, *solvers, **claim):
+    return agent.run(request(model, *solvers, **claim))
 
 
 def found(model, *solvers):
@@ -271,6 +279,17 @@ class SolverTests(unittest.TestCase):
     def test_a_condition_is_said_with_the_claim_and_not_with_the_odds(self):
         for name, row in found(QUEUE, "pymc", "simpy").items():
             self.assertRegex(row["details"]["says"], "wait is below 6 min( at|[.])")
+
+    def test_odds_stay_the_same_after_a_restart(self):
+        # The first process compiles the sampler. The second reads it back from disk.
+        model = two("a - b", [">", 0], low=0.1, data=[dict(of="a", yes=8, total=12), dict(of="b", values=[0.52, 0.41, 0.47, 0.6])])
+        with TemporaryDirectory() as folder:
+            file = Path(folder, "request.json")
+            file.write_text(json.dumps(request(model, "pymc")))
+            runs = [subprocess.run([sys.executable, "-m", "milfoil", str(file)], env=os.environ | dict(PYTENSOR_FLAGS=f"base_compiledir={folder}"),
+                                   cwd=EXAMPLE.parents[2], capture_output=True, text=True, check=True).stdout for _ in range(2)]
+        self.assertIn('"after"', runs[0])
+        self.assertEqual(*runs)
 
     def test_pymc_works_on_one_check_at_a_time(self):
         busy, most = [], []
