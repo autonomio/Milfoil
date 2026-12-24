@@ -213,6 +213,41 @@ for (const [name, check] of Object.entries(evidence)) {
   }
   made.pull({});
   back("a world with nothing moved");
+  // A pick of the reader's own is theirs: it never makes another world's answer look current, and a world going back
+  // brings it back.
+  const choose = i => {
+    if (list) {
+      list.value = String(i);
+      list.listeners.change[0]();
+    } else radios[i].listeners.click[0]();
+  };
+  if (shows.answers.length) {
+    const reply = shows.answers[0].places[0];
+    choose(1);
+    made.pull({nobody: "x"});
+    unworked("a world pulled over a pick", /^Not worked out with nobody at x/);
+    choose(1);
+    expect(root.classList.contains("os-stale") && /^Not worked out/.test(saying()), name + ": a pick made another world's answer look current");
+    made.pull(null);
+    expect(!root.classList.contains("os-stale") && JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(reply))),
+           name + ": null does not bring the reader's pick back");
+    expect(list ? list.value === "1" : radios[1].getAttribute("aria-checked") === "true", name + ": the pick brought back is not marked");
+    const end = (shows.room ?? []).find(row => row.ways?.length);
+    if (end) {
+      made.pull({[end.name]: end.value});
+      expect(!root.classList.contains("os-stale") && JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(end.ways[0]))),
+             name + ": a pull to an end over a pick does not draw the end");
+      choose(1);
+      expect(/^What the others do back to your moves was worked out only at /.test(saying()) && root.classList.contains("os-stale"),
+             name + ": a pick at an end does not say its answer was worked out elsewhere: " + saying());
+      choose(0);
+      expect(!root.classList.contains("os-stale") && JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(end.ways[0]))),
+             name + ": where it settles at an end is not the end");
+      made.pull(null);
+    }
+    choose(0);
+    back("the pick taken back");
+  }
   flush();
 }
 // A check without what the form needs draws no form, so the sentence stands alone.

@@ -217,7 +217,10 @@ export function show(place, check, context) {
   root.append(head,say,key,lanes,gets,left,turnsBox,foot,risk);
   place.append(root);
 
-  let view={mode:"settled",way:0}, timer=null, stale=null;
+  // The view is what the reader set inside the form; the world is what the claim's thread pulled: null for the one that was
+  // returned, {end} for a number moved alone to an end of its range, {moved} for one that was not worked out.
+  let view={mode:"settled",way:0}, timer=null, world=null, chosen=0;
+  const home=()=>world?.end ? {mode:"end",row:world.end,way:0} : {mode:"settled",way:0};
   const stop=()=>{ clearTimeout(timer); timer=null; root.classList.remove("os-playing"); say.setAttribute("aria-live","polite"); };
 
   // Draw shares at every place: a lane of yours that you set is pinned, a lane that changed lights up.
@@ -292,7 +295,8 @@ export function show(place, check, context) {
   }
 
   function render() {
-    root.classList.toggle("os-stale",!!stale);
+    const other=world?.moved ? unworked(world.moved) : world?.end && view.mode!=="end" ? unanswered(world.end) : "";
+    root.classList.toggle("os-stale",!!other);
     if (view.mode==="settled") {
       checked(0);
       const way=settled[view.way];
@@ -360,7 +364,7 @@ export function show(place, check, context) {
       strip(null);
       replay.hidden=true;
     }
-    if (stale) say.textContent=unworked(stale);
+    if (other) say.textContent=other;
   }
   // What the form says over a world it has nothing for: where it was worked out, and that what it draws is not that world.
   function unworked(moved) {
@@ -372,10 +376,16 @@ export function show(place, check, context) {
     return "Not worked out with "+listed(moved.map(([name,x])=>name.replaceAll("_"," ")+" at "+value(x)))+
       ": what is drawn is as it was asked. Ask again to see it there.";
   }
+  // At an end of a range only where it settles was worked out, not what the others do back to each move of yours.
+  function unanswered(row) {
+    const known=numbers.find(n=>n.name===row.name), name=row.name.replaceAll("_"," ");
+    return "What the others do back to your moves was worked out only at "+name+" "+number(known.value)+", not at "+
+      number(row.value)+": what is drawn is at "+number(known.value)+". Ask again to see it there.";
+  }
   function pick(i) {
     stop();
-    stale=null;
-    view=i===0?{mode:"settled",way:0}:{mode:"answer",plan:mine[i-1],reply:0};
+    chosen=i;
+    view=i===0?home():{mode:"answer",plan:mine[i-1],reply:0};
     render();
   }
   // The turns replayed one at a time from the start, then the answer it settles at, or the mix it settles in.
@@ -383,7 +393,9 @@ export function show(place, check, context) {
     stop();
     const t=turns.find(row=>row.plan===plan);
     if (!t) return;
-    if (still()) { view={...then,replayed:plan}; render(); return; }
+    // Where a replay ends is what the reader sees picked, so that is what a world going back returns to.
+    const rest=()=>{ view={...then,replayed:plan}; chosen=then.mode==="answer"?1+mine.indexOf(then.plan):0; render(); };
+    if (still()) { rest(); return; }
     root.classList.add("os-playing");
     say.setAttribute("aria-live","off");
     let at=-1;
@@ -391,18 +403,18 @@ export function show(place, check, context) {
       view={mode:"turn",plan,step:at};
       render();
       if (at<t.steps.length-1) { at++; timer=setTimeout(next,STEP); return; }
-      timer=setTimeout(()=>{ stop(); view={...then,replayed:plan}; render(); },REST);
+      timer=setTimeout(()=>{ stop(); rest(); },REST);
     };
     next();
   }
   replay.addEventListener("click",()=>{
     if (view.mode==="answer") play(view.plan,{mode:"answer",plan:view.plan,reply:0});
-    else play(shows.move??firstPlan(),{mode:"settled",way:0});
+    else play(shows.move??firstPlan(),home());
   });
   place.addEventListener("openspiel-move",()=>move());
   function move() {
     if (!turns.length) return;
-    play(shows.move??firstPlan(),{mode:"settled",way:0});
+    play(shows.move??firstPlan(),home());
   }
   // Without a move named in the question, the plan you are likeliest to play where it settles.
   function firstPlan() {
@@ -414,22 +426,22 @@ export function show(place, check, context) {
   render();
   return {
     move,
-    // The claim's thread: world is {name: value}, only what the reader moved, and null goes back to what was returned.
-    // One number moved alone to an end of its range is looked up. Any other world was not worked out: the form says so,
-    // and what it draws is marked as the world that was asked.
-    pull(world) {
+    // The claim's thread: {name: value}, only what the reader moved, and null goes back to what was returned, with the
+    // reader's own pick. One number moved alone to an end of its range is looked up. Any other world was not worked out:
+    // the form says so, and marks what it draws, whatever the reader then picks, until the world goes back.
+    pull(next) {
       stop();
-      stale=null;
-      view={mode:"settled",way:0};
-      if (world && typeof world==="object") {
-        const moved=Object.entries(world).filter(([name,value])=>{
+      world=null;
+      if (next && typeof next==="object") {
+        const moved=Object.entries(next).filter(([name,value])=>{
           const known=numbers.find(n=>n.name===name);
           return !(known && same(value,known.value));
         });
         const end=moved.length===1 && room.find(row=>row.name===moved[0][0] && same(moved[0][1],row.value) && row.ways?.length);
-        if (end) view={mode:"end",row:end,way:0};
-        else if (moved.length) stale=moved;
+        if (end) world={end};
+        else if (moved.length) world={moved};
       }
+      view=!world && chosen ? {mode:"answer",plan:mine[chosen-1],reply:0} : home();
       render();
     },
   };
