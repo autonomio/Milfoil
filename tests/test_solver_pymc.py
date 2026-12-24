@@ -145,6 +145,10 @@ class HandedOverTests(unittest.TestCase):
         self.assertAlmostEqual(float(np.mean(values["monthly_rise"])), details["learned"]["monthly_rise"][0], delta=0.01)
         self.assertIn("It takes for granted the rules and starting guesses in the code, and that no reported number was left out. "
                       "The formula alone gives 58%.", details["says"])
+        # The form draws what the code found, and reads the formula's odds from the small model's numbers: here from before,
+        # because the results sit beside the code and not in the small model.
+        self.assertNotIn("shows", details["small"])
+        self.assertEqual(round(details["small"].get("after", details["small"]["before"]) * 100), 58)
 
     def test_a_choice_hands_over_its_odds_at_each_step(self):
         price = dict(low=25, high=40, best=32.5, unit="EUR", choice=True)
@@ -156,6 +160,7 @@ class HandedOverTests(unittest.TestCase):
         self.assertEqual(dict(steps)[32.5], details["after"])
         self.assertEqual(dict(steps)[40], details["choices"]["price"]["best"]["chance"])
         self.assertNotIn("price", [column["name"] for column in details["shows"]["columns"]])
+
 
 @unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
 class DiagnosticsTests(unittest.TestCase):

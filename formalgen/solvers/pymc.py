@@ -463,10 +463,23 @@ CARD = Card(
     always="Always says what you believed before your results, what moved it and what to believe now, for this case.",
     cannot="Can't learn without results.",
     model=pymc, run=_binding,
+    guide="PyMC asks what you believed, what you have seen and what to believe now, for this one case. First find out three things: "
+          "results on this case itself, how such cases usually go, and how the results reached you. How such cases usually go sets "
+          "the ranges: as wide as such cases differ, from figures you read or cases like this one, never narrowed to fit the "
+          "results. Put every result on this case in data as it was reported, such as 8 of 10, 14 calls in 3 weeks, or the "
+          "measurements themselves. If the measuring has a known error, give it as sd. If results were left out, or picked by "
+          "someone with a stake, PyMC cannot tell: say so to the reader. Go on until one more result would not change what anyone "
+          "does. PyMC then gives the odds before the results, what moved them and the odds after. Sending no data, so that it can "
+          "only hand back the odds of your own ranges, is going through the motions: look for results first, and if there are "
+          "none, say so and pass on what it says to measure first. A matter of taste can be counted too, such as how many of those "
+          "who tried both liked the new one more. Where people do not agree with themselves from one day to the next, there is "
+          "nothing to find.",
     code=Code(
         format=FORMAT, also="Can also learn a trend, or how much groups differ, from your results.",
-        guide='Write code beside the model for it when the reported results hold a trend, or groups that differ, so the size of '
-              'it can be learned and need not be guessed. Send it in the same claim as "fuller":{"pymc":{"code":"...","data":{...}}}.',
+        guide="Write code beside the model for it when the results hold a trend, or come from groups or from cases like this one "
+              "that differ, so that the size of it is learned and need not be guessed. Let the result be this case's own value, "
+              "drawn from what was learned with its own swing, not the typical level. Send it in the same claim as "
+              '"fuller":{"pymc":{"code":"...","data":{...}}}.',
         words=frozenset(_PYTHON | _MATHS | _UNKNOWNS | {"arange", "cumsum", "data", "dot", "logit", "ones", "sigmoid", "stack", "where",
                                                          "zeros"}),
         parts=frozenset(_LISTS | {"T", "max", "mean", "min", "shape", "size", "std", "sum"}),
