@@ -63,6 +63,13 @@ for (const file of process.argv.slice(2)) {
     const key = words(host.querySelector("ul.scipy-key"));
     expect(key.includes("your limit") && key.includes("inside your limit"), `${name}: the key names the limit and the colours`);
     expect(key.includes("where even the worst found is") === (shows.holds[row] || []).length > 0, `${name}: the key names the strip only where there is one`);
+    // The rest of each plan, named choice by choice with its own value, whatever order the keys of decide came in.
+    for (const [other, given] of Object.entries(shows.decide || {})) {
+      if (other === row || given.options) continue;
+      for (const [whose, value, said] of [["best plan", given.best, "the best plan ("], ["anyway", given.anyway, "would do anyway ("]])
+        if (Number.isInteger(value) && key.includes(said))
+          expect(new RegExp(`\\b${label(other)} ${num(value).replace(".", "\\.")}\\b`).test(key), `${name}: on ${row}'s tab the key gives ${label(other)} its ${whose} value ${num(value)}: ${key.slice(0, 400)}`);
+    }
   });
 
   // The move: from the reader's own setting to the nearest bar where even the worst found will do.
@@ -110,6 +117,12 @@ for (const file of process.argv.slice(2)) {
   expect(mark && mark.classes().includes("scipy-glyph"), `${name}: the glyph sits with the sentence`);
   const finite = reach.filter(cells => cells[1] !== null && (shows.decide ? cells[3] : cells[2]) !== null).length;
   expect(mark.querySelectorAll("rect").length === finite, `${name}: the glyph draws a mark for each bar`);
+  // Each mark coloured as its bar is: grey where the worst found breaks a need, else blue where it will do and pink where not.
+  const drawn = reach.filter(cells => cells[1] !== null && (shows.decide ? cells[3] : cells[2]) !== null);
+  const colours = mark.querySelectorAll("rect").map(r => r.getAttribute("class"));
+  const wanted = reach.map((cells, i) => [cells, i]).filter(([cells]) => drawn.includes(cells))
+    .map(([cells, i]) => shows.decide && (cells[4] || []).length ? "broken" : shows.meets[first][i] ? "inside" : "beyond");
+  expect(JSON.stringify(colours) === JSON.stringify(wanted), `${name}: the glyph colours each mark as the form does: ${colours} against ${wanted}`);
   made.pull({[first]: reach[0][0]});
   click(mark);
   expect(marked(host)[0] === to, `${name}: pressing the glyph replays the move`);

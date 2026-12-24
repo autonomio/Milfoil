@@ -82,7 +82,7 @@ function read(check) {
     const low = options ? 0 : (decide || known).low, high = options ? options.length - 1 : (decide || known).high;
     rows.push({
       name, options, bars, low, high, width: options ? 0 : high - low,
-      unit: (decide || known).unit || "", choice: !!decide || !!known?.choice, decision: !!decide,
+      unit: (decide || known).unit || "", choice: !!decide || !!known?.choice, decision: !!decide, whole: !!decide?.whole,
       own: decide ? decide.anyway : known.best, best: decide ? decide.best : null,
       holds: shows.holds?.[name] || [],
       anyway: !decide && Array.isArray(shows.anyway_reach?.[name])
@@ -92,11 +92,12 @@ function read(check) {
   }
   if (!rows.length) return null;
   const values = rows.flatMap(row => row.bars.flatMap(bar => [bar.best, bar.worst])).filter(finite);
-  const order = Object.keys(shows.decide || {}), plan = shows.plan || {};
+  // Each choice by name, in the plan's own order: a desk that stores the check may have sorted the keys of decide.
+  const order = (shows.order || Object.keys(shows.decide || {})).filter(name => shows.decide && name in shows.decide), plan = shows.plan || {};
   const anyway = code ? {
     best: shows.best?.anyway?.[0], worst: shows.worst?.anyway?.[0], value: plan.mine,
-    plan: Object.fromEntries(order.map((name, i) => [name, plan.anyway?.[i]])),
-    bestPlan: Object.fromEntries(order.map((name, i) => [name, plan.best?.[i]])),
+    plan: Object.fromEntries(order.map(name => [name, shows.decide[name].anyway])),
+    bestPlan: Object.fromEntries(order.map(name => [name, shows.decide[name].best])),
   } : null;
   return {shows, rows, op, limit, code, result: shows.result, needs: (shows.needs || []).map(need => need.text),
           bad: op === "<" || op === "<=" ? 1 : -1, span: values.length ? Math.max(...values) - Math.min(...values) : 0, anyway};
@@ -120,7 +121,10 @@ function claimWords(form) {
 
 function setting(row, value, toward = 0) {
   if (row.options) return String(value);
-  return snap(value, row.width, toward) + (row.unit ? " " + row.unit : "");
+  // A whole choice is said whole: 136 chairs stay 136, whatever the width of their range.
+  const shown = row.whole ? (toward > 0 ? Math.ceil(value - 1e-9) : toward < 0 ? Math.floor(value + 1e-9) : Math.round(value)).toLocaleString("en-US")
+    : snap(value, row.width, toward);
+  return shown + (row.unit ? " " + row.unit : "");
 }
 
 // Where even the worst found will do, for one quantity, in words.
@@ -223,7 +227,7 @@ export function glyph(sentence, check) {
     if (!finite(bar.best) || !finite(bar.worst)) return;
     const top = Math.min(y(bar.best), y(bar.worst)), bottom = Math.max(y(bar.best), y(bar.worst));
     draw("rect", {x: i * step + step * .2, y: top, width: Math.max(1, step * .6), height: Math.max(1, bottom - top),
-                  class: bar.meets ? "inside" : "beyond"}, svg);
+                  class: bar.worstBroken.length ? "broken" : bar.meets ? "inside" : "beyond"}, svg);  // As the form colours it.
   });
   draw("line", {x1: 0, x2: 36, y1: y(form.limit), y2: y(form.limit), class: "limit"}, svg);
   const shows = check.details.shows;

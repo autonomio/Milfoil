@@ -32,7 +32,8 @@ class LivingFormTests(unittest.TestCase):
                 found = solving._evaluate_backend("scipy", Claim(id=name, statement="x", parameters=parameters))
                 self.assertNotEqual(found.status, "error", found.details)
                 path = Path(box) / f"{name}.json"
-                path.write_text(json.dumps(dict(claim=name, solver=found.solver, status=found.status, details=found.details)))
+                # Sorted keys, as a desk stores a check: the form must not lean on the order of a dict.
+                path.write_text(json.dumps(dict(claim=name, solver=found.solver, status=found.status, details=found.details), sort_keys=True))
                 files.append(str(path))
             run = subprocess.run([node, str(HERE / "solver_scipy_form.mjs"), *files], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

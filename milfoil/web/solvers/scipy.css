@@ -10,13 +10,16 @@
   margin: .5rem 0 1.1rem; max-width: 46rem; color: var(--sp-ink); font-size: 14px; line-height: 1.35;
 }
 .solver-form[data-solver="scipy"] p { margin: 0 }
-.solver-form[data-solver="scipy"] button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer }
+/* The desk gives every svg a stroke and no fill, and every button 34 pixels at least: the form draws its own. */
+.solver-form[data-solver="scipy"] svg, .scipy-glyph svg { stroke: none; stroke-width: 1; fill: none }
+.solver-form[data-solver="scipy"] button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer;
+  min-height: 0; min-width: 0; border-radius: 0 }
 .solver-form[data-solver="scipy"] button:focus-visible,
 .solver-form[data-solver="scipy"] .scipy-chart:focus-visible { outline: 2px solid var(--sp-blue); outline-offset: 2px }
 .solver-form[data-solver="scipy"] .scipy-verdict { font-weight: 600; margin-bottom: 6px }
 .solver-form[data-solver="scipy"] .scipy-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px }
 .solver-form[data-solver="scipy"] .scipy-tab {
-  padding: 3px 10px; border: 1px solid var(--sp-edge); border-radius: 999px; color: var(--sp-muted); font-size: 13px;
+  min-height: 28px; padding: 3px 10px; border: 1px solid var(--sp-edge); border-radius: 999px; color: var(--sp-muted); font-size: 13px;
 }
 .solver-form[data-solver="scipy"] .scipy-tabs-label { align-self: center; color: var(--sp-muted); font-size: 13px }
 .solver-form[data-solver="scipy"] .scipy-tab[aria-pressed=true] { border-color: var(--sp-ink); color: var(--sp-ink); font-weight: 600 }
@@ -71,10 +74,12 @@
 
 /* The glyph under the sentence's number. */
 .scipy-number { position: relative; display: inline-block; padding-bottom: 11px; line-height: 1.1 }
-.scipy-glyph { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: 36px; height: 10px; padding: 0; border: 0;
-  background: none; line-height: 0; cursor: pointer }
+.scipy-glyph { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); display: block; width: 36px; height: 10px;
+  min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; line-height: 0; cursor: pointer; transition: none }
+button.scipy-glyph:enabled:hover { background: none }
 .scipy-glyph:focus-visible { outline: 2px solid var(--blue, #2f51a8); outline-offset: 1px }
 .scipy-glyph svg { display: block; overflow: visible }
 .scipy-glyph .inside { fill: var(--blue, #2f51a8) }
 .scipy-glyph .beyond { fill: var(--pink, var(--decision, #cf4a93)) }
+.scipy-glyph .broken { fill: var(--muted, #626b72) }
 .scipy-glyph .limit { stroke: var(--ink, #252d33); stroke-width: .8; stroke-dasharray: 2 1.5 }
