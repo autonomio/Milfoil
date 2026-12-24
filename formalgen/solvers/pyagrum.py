@@ -58,9 +58,10 @@ FORMAT = (
     '"works":{"fuse":1,"wiring":0}}},"if_it_fails":60,"unit":"minutes","claim":["fuse",">",0.5]}. cause is the thing whose '
     'state you want to know; seen what is already known; checks the things you could still look at, with what each '
     'costs; fixes what you could do, each with what it takes and its chance of working for every state of cause; '
-    'if_it_fails what a fix that does not work costs on top before it is put right. fixes, if_it_fails and unit go '
-    'together and may be left out, and then the checks are ranked by how much they tell. claim compares the chance of one '
-    'state of cause with a number. '
+    'if_it_fails what a fix that does not work costs on top before it is put right: one number, as pyAgrum plans one check '
+    'and one fix, not what to do after a fix fails. fixes and if_it_fails go together and may be left out, and then the '
+    'checks are ranked by how much they tell for what they cost. unit names what the costs are counted in. claim compares '
+    'the chance of one state of cause with a number. '
     'wait: {"act":"replace the boiler","risk":"it breaks down","periods":["winter 1","winter 2"],"act_cost":2900,'
     '"chance":[0.05,0.12],"wrong_cost":3700,"gain":130,"after":"act anyway","unit":"pounds","claim":[">",0]}. periods are '
     'names that read after "in", as "week 1" or "the second winter". chance is '
@@ -396,9 +397,10 @@ def _diagnose(value, things, ranges):
     for name in checks:
         if name not in things or name == cause or name in seen:
             raise _Wrong(f"diagnose checks: {str(name)[:40]!r} must be one of the things, not the cause and not already seen")
-    if {"fixes", "if_it_fails"} & set(ask) and not {"fixes", "if_it_fails"} <= set(ask) or "unit" in ask and "fixes" not in ask:
-        raise _Wrong("diagnose takes fixes and if_it_fails together, and unit only with them")
-    found = dict(cause=cause, seen={name: seen[name] for name in sorted(seen)}, unit="", fixes=[], if_it_fails=0.0,
+    if {"fixes", "if_it_fails"} & set(ask) and not {"fixes", "if_it_fails"} <= set(ask):
+        raise _Wrong("diagnose takes fixes and if_it_fails together")
+    found = dict(cause=cause, seen={name: seen[name] for name in sorted(seen)},
+                 unit=_words(ask["unit"], "unit", 24) if "unit" in ask else "", fixes=[], if_it_fails=0.0,
                  checks={name: ranges.read(checks[name], f"The cost of checking {name}", ["question", "checks", name])
                          for name in sorted(checks)})
     if "fixes" in ask:

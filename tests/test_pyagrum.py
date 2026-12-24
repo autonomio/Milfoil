@@ -443,6 +443,10 @@ class Answers(unittest.TestCase):
         best = max(SIGNS, key=lambda c: bits(SIGNS[c][0]) / SIGNS[c][1])
         self.assertEqual(found.details["first"], best)
         self.assertIsNone(found.details["now"])
+        self.assertEqual(found.details["shows"]["unit"], "")
+        binding["diagnose"]["unit"] = "minutes"  # What the checks cost is counted in, with nothing to fix.
+        counted = ask(binding)
+        self.assertEqual((counted.details["first"], counted.details["shows"]["unit"]), (best, "minutes"))
 
     def test_what_is_already_seen_moves_the_belief_as_bayes_by_hand(self):
         binding = wifi()
