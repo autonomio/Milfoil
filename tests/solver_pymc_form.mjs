@@ -13,6 +13,21 @@ const fire = (node, type) => (node.listeners[type] ?? []).forEach(fn => fn({}));
 const beads = root => root.querySelectorAll("circle").filter(node => node.getAttribute("data-bead") !== null);
 const threads = root => root.querySelectorAll("polyline");
 const odds = p => p < 0.005 ? "under 1%" : p >= 0.995 ? "over 99%" : `${Math.round(100 * p)}%`;
+const places = root => beads(root).map(b => `${b.getAttribute("cx")},${b.getAttribute("cy")}`).join(" ");
+const lines = root => threads(root).map(t => t.getAttribute("points")).join(" ");
+// The result's scale: its two ends as numbers, and whether these values sit on it and fill most of it: all but its
+// margins, or at least 40% where it stretches to take in a limit beside them.
+const ends = root => root.querySelector(".pymc-result").querySelectorAll(".pymc-end").map(t => parseFloat(t.textContent.replaceAll(",", "")));
+function fits(root, values, limit) {
+  const [low, high] = ends(root), least = Math.min(...values), most = Math.max(...values), step = (high - low) / 100;
+  const share = least <= limit && limit <= most ? 0.85 : 0.4;
+  return least >= low - step && most <= high + step && (most - least) >= share * (high - low);
+}
+// Frames run when the test says, with the clock far enough on that the move has ended.
+const frames = [];
+globalThis.requestAnimationFrame = fn => frames.push(fn);
+globalThis.cancelAnimationFrame = () => frames.splice(0);
+const settle = () => { for (let n = 0; frames.length && n < 1000; n++) frames.shift()(performance.now() + 60_000); };
 
 for (const file of process.argv.slice(2)) {
   const {name, check, claim, rings, choice} = JSON.parse(readFileSync(file, "utf8"));
@@ -42,6 +57,8 @@ for (const file of process.argv.slice(2)) {
   expect(beads(root).filter(b => b.classList.contains("pymc-yes")).length === filled, `${name}: filled beads are the worlds where the claim holds`);
   expect(line.textContent.includes(`In ${filled} of 100 worlds`) && line.textContent.includes(odds(shows.odds)),
          `${name}: the words count the beads: ${line.textContent}`);
+  expect(fits(root, shows.show.map(i => model.result[i]), shows.claim[1]), `${name}: the result's scale fits the beads on show: ${ends(root)}`);
+  const drawn = [places(root), lines(root)];
 
   // A pull of the thread on an unknown counts the draws again for that world, and null goes back.
   const first = shows.columns[0];
@@ -80,7 +97,11 @@ for (const file of process.argv.slice(2)) {
     expect(line.textContent.startsWith(`Before your results: in ${before} of 100 worlds`) && threads(root).length === 0,
            `${name}: before the results the beads are the ones from before: ${line.textContent}`);
     expect(sides[0].getAttribute("aria-checked") === "true", `${name}: the button says which odds are shown`);
+    expect(fits(root, shows.before.results, shows.claim[1]), `${name}: before the results the scale fits the beads from before: ${ends(root)}`);
     fire(sides[1], "click");
+    settle();
+    expect(places(root) === drawn[0] && lines(root) === drawn[1] && !root.classList.contains("pymc-moving"),
+           `${name}: from before to now the beads and worlds travel to where they are drawn now`);
   } else expect(sides.length === 0, `${name}: no before and after without results`);
 
   // A choice: the odds PyMC worked out at each step, and nothing in between.
@@ -95,7 +116,9 @@ for (const file of process.argv.slice(2)) {
 
   // The one move ends where it started, and the glyph counts the same beads.
   form.move();
+  settle();
   expect(line.textContent.includes(`In ${filled} of 100 worlds`), `${name}: the move ends on the odds now: ${line.textContent}`);
+  expect(places(root) === drawn[0] && lines(root) === drawn[1], `${name}: and every bead and world where it is drawn`);
   const sentence = new Element("p");
   sentence.append(check.details.says);
   const mark = glyph(sentence, check);
