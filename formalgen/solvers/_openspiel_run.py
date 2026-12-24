@@ -313,10 +313,21 @@ def _side(P, I, J):
     return equal, below
 
 
+def _primes(count):
+    """The first count primes."""
+    found, n = [], 2
+    while len(found) < count:
+        if all(n % p for p in found if p * p <= n):
+            found.append(n)
+        n += 1
+    return found
+
+
 def _feasible(equal, below):
     """A point that meets the rows, found by HiGHS's simplex, which lands on a corner. None if there is none. It looks for the
-    corner where a fixed, uneven weighing of the shares is least, which is one corner only, so another computer whose
-    arithmetic rounds otherwise lands on the same one."""
+    corner where the shares weighed by one over the square roots of the primes are least. No two corners with fractions for
+    shares weigh the same, so there is one such corner only, and another computer whose arithmetic rounds otherwise lands on
+    the same one."""
     from scipy.optimize import linprog
     import numpy as np
 
@@ -325,7 +336,7 @@ def _feasible(equal, below):
     b_eq = np.array([float(row[-1]) for row in equal])
     a_ub = np.array([[float(x) for x in row[:-1]] for row in below]) if below else None
     b_ub = np.array([float(row[-1]) for row in below]) if below else None
-    weigh = np.array([1 / math.sqrt(2 + i) for i in range(width - 1)] + [0.0])
+    weigh = np.array([1 / math.sqrt(p) for p in _primes(width - 1)] + [0.0])
     found = linprog(weigh, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=[(0, None)] * (width - 1) + [(None, None)],
                     method="highs-ds")
     return list(found.x) if found.status == 0 else None
