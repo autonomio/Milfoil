@@ -438,6 +438,13 @@ class Answers(unittest.TestCase):
         self.assertAlmostEqual(found.details["belief"]["provider's line is overloaded"], joint[2] / sum(joint), places=4)
         self.assertNotIn("cable_slow", found.details["checks"])
 
+    def test_a_form_too_large_to_send_is_dropped_and_the_answer_kept(self):
+        with patch.object(engine, "SHOWN", 400):
+            found = ask(whickham())
+        self.assertEqual(set(found.details["shows"]), {"kind", "drawing", "dropped"})
+        self.assertTrue(found.details["shows"]["dropped"])
+        self.assertEqual(found.details["says"], ask(whickham()).details["says"])
+
     def test_what_people_and_agents_read_is_in_sentences(self):
         for text in (engine.ASKS, engine.ALWAYS, engine.CANNOT, engine.GUIDE, engine.FORMAT):
             self.assertTrue(text[:1].isupper() and text.endswith((".", "?")) and text == text.strip(), text[:60])

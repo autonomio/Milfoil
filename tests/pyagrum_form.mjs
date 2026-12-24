@@ -57,6 +57,15 @@ for (const [value, unit, said] of [[1561.03, "pounds", "1,561 pounds"], [78.75, 
                                   [1, "minutes", "1 minute"], [1, "glass", "1 glass"]])
   expect(num(value, unit) === said, `num(${value}) is ${num(value, unit)}, not ${said}`);
 
+{ // Too much to send: the solver drops it, and the form draws nothing rather than half of it.
+  const sentence = document.createElement("p"), place = document.createElement("div");
+  sentence.textContent = "pyagrum · Just comparing.";
+  const dropped = {details: {says: "Just comparing.", shows: {kind: "effect", drawing: null, dropped: true}}};
+  glyph(sentence, dropped);
+  expect(show(place, dropped) === null && place.childNodes.length === 0, "dropped: no form");
+  expect(all(sentence, node => node.classes().includes("pyagrum-glyph")).length === 0, "dropped: no glyph");
+}
+
 { // Smoking: the fair comparison, and what cutting an arrow or holding age equal shows.
   const {place, made, head, sentence} = form("whickham");
   expect(head() === "With age held equal, it is 30% against 26%.", "whickham head: " + head());
