@@ -50,7 +50,7 @@ main:has(#page.doc) #story-tools .section-nav { visibility:hidden }
 .r-findings { margin-top:24px !important; padding-left:1.4em; display:grid; gap:20px; max-width:var(--measure) }
 .r-findings li::marker { color:var(--blue) }
 .r-findings p { font-size:17px; line-height:1.55; color:color-mix(in srgb,var(--ink) 86%,var(--muted)); text-wrap:pretty }
-.r-findings p + p { margin-top:10px !important }
+.r-findings :is(p,details) + p { margin-top:10px !important }
 #page.doc .story-section :is(.r-calc,[data-kind=evidence] > details) > summary {
   width:max-content; max-width:100%; margin-top:8px; cursor:pointer; color:var(--blue); font-size:15px
 }

@@ -24,6 +24,14 @@ The [shift plan](shift.json) starts from 8 of 10 early shifts and 7 of 10 split 
 milfoil examples/milfoil/shift.json
 ```
 
+## Add code where a formula falls short
+
+The [fuller plan](fuller.json) puts two questions that one formula cannot hold. Will a pond have more than 500 fish after six years? Its formula repeats the first year six times and says yes in over 99% of cases. The SimPy code lets every year start from the last and finds it so in 565 of 1,000 runs. The two disagree, so the answer counts as undecided until one of them is corrected. Will next month's sales top 115 thousand euros? The PyMC code learns the trend from twelve months of sales and puts the chance at 70%. The formula, with a guessed trend, gives 58%. [Read how to add code](../../docs/plans.md#add-code-to-the-model).
+
+```sh
+milfoil examples/milfoil/fuller.json
+```
+
 ## Additional reference cases
 
 The [pressure plan](../calculix/pressure.json) adapts Martin Kraska's Nodal Forces example to two solid meshes. With `ccx` on PATH, compare top-face force and support reaction with the 100 N pressure resultant.

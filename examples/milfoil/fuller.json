@@ -1,0 +1,44 @@
+{
+  "claims": [
+    {
+      "id": "fish-in-the-pond",
+      "parameters": {
+        "model": {
+          "quantities": {"yearly_growth": {"low": 0.4, "high": 0.7}, "share_caught": {"low": 0.3, "high": 0.45}},
+          "result": "fish_after_six_years",
+          "formula": "300 + 6*(200 + yearly_growth*300*(1 - 300/1000) - share_caught*300)",
+          "claim": [">", 500]
+        },
+        "fuller": {
+          "simpy": {
+            "code": "fish = 300\nfor year in range(6):\n    fish = fish + 200\n    fish = fish + yearly_growth * fish * (1 - fish / 1000)\n    fish = fish - share_caught * fish\nfish_after_six_years = fish\n"
+          }
+        }
+      },
+      "stages": [{"solvers": ["sympy", "z3", "scipy", "pymc", "simpy"]}]
+    },
+    {
+      "id": "sales-next-month",
+      "parameters": {
+        "model": {
+          "quantities": {
+            "level_now": {"low": 108, "high": 118},
+            "monthly_rise": {"low": 0, "high": 6},
+            "monthly_swing": {"low": -6, "high": 6, "each_time": true}
+          },
+          "result": "sales_next_month",
+          "unit": "thousand euros",
+          "formula": "level_now + monthly_rise + monthly_swing",
+          "claim": [">", 115]
+        },
+        "fuller": {
+          "pymc": {
+            "data": {"sales": [82, 85, 91, 88, 94, 99, 97, 103, 104, 110, 108, 115]},
+            "code": "level = Normal(\"level_in_first_month\", 100, 50)\nrise = Normal(\"monthly_rise\", 0, 10)\nswing = HalfNormal(\"monthly_swing\", 20)\nNormal(\"sales\", level + rise * arange(12), swing, observed=data[\"sales\"])\nsales_next_month = Normal(\"next_month\", level + rise * 12, swing)\n"
+          }
+        }
+      },
+      "stages": [{"solvers": ["sympy", "z3", "scipy", "pymc", "simpy"]}]
+    }
+  ]
+}

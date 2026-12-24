@@ -715,6 +715,14 @@ function told({claim,evidence}) {
   return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),"Ranges: "+spans.join(", ")+"."].join(" "),
     ...evidence.map(verdict)];
 }
+// The same lines, each beside the code that a solver ran for it, if an agent wrote any.
+function findings({request,response}) {
+  const asked=(request.document||request).claims||[];
+  return claimed(response).map(item=>{
+    const code=asked.find(({id})=>id===item.claim.id)?.parameters.fuller||{};
+    return told(item)?.map((line,i)=>({line,code:code[item.evidence[i-2]?.solver]?.code}));
+  }).filter(Boolean);
+}
 // A target is a statement about every setting swept. Say it, then where it holds and where it first fails.
 function targetLines(receipt) {
   const {plan:{manifest,displays},result:{targets,surfaces,rows}}=receipt;
@@ -962,7 +970,7 @@ function canvas(parent,turn,index,anchor) {
       add(copy,"span");
       illustration(copy,add(holder,"div","r-figure"),i);
     },
-    solvers:turn.checks.flatMap(check=>claimed(check.response)).map(told).filter(Boolean),
+    solvers:turn.checks.flatMap(findings),
     record:node=>{ evidence(node,turn,index); executionLog(node,index); },
     setup,
     files:frame=>files(frame,answer,index),
