@@ -99,7 +99,7 @@ def claim_detail(check, replayed, finding):
                 request=check["request"], response=check["response"])
 
 
-def claim_reader(book, project=None):
+def claim_reader(book, project=None, asked=None):
     """Pin reads to completed checks on this branch. Never expose the transcript."""
     turns = completed(book)
     entries, active = _history(turns, withdrawn=project.withdrawn if project else ())
@@ -108,7 +108,7 @@ def claim_reader(book, project=None):
     outside = {key: dict(statement=text) for key, text in inherited(turns).items()}
     claims.update((key, dict(record, state="active" if key in active else "retired"))
                   for key, record in outside.items())
-    for key, statement, edges, record in project.rows() if project else ():
+    for key, statement, edges, record in project.rows(turns, asked) if project else ():
         outside[key] = record
         claims[key] = dict(statement=statement, state="active")
         links.extend((key, *edge) for edge in edges)

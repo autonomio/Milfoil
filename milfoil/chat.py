@@ -57,6 +57,8 @@ def main(argv=None):
         parser.error("Use --offset and --include-retired only for claim reads")
     if args.by_turn and not args.contribution:
         parser.error("Use --by-turn only with --contribution")
+    if args.world == "":
+        parser.error("Name the project's exported research state after --world")
     if args.world and (read or args.state or args.progress or args.contribution):
         parser.error("Use --world only to answer a turn")
     if not args.thread or not args.thread.strip():
@@ -86,6 +88,9 @@ def main(argv=None):
                 return
             if not project and any("world" in turn for turn in desk.book["turns"]):
                 parser.error("This thread builds on a project's world model. Supply its current state with --world")
+            if project and (name := project.other(completed(desk.book))):
+                parser.error(f"This thread builds on {name}, but the file is from {project.source['repository']}. "
+                             "Use another --thread for that project")
             if args.retry:
                 event = dict(action="retry")
             elif desk.book["phase"] == "interrupted":
