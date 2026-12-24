@@ -52,6 +52,18 @@ def simple(**effect):
     return binding
 
 
+def even_fixes(a=0.1, b=0.1):
+    """Made up: two fixes, each mending one of two faults, that take as long. Where the two faults are as likely, the fixes
+    cost the same, before checking the sign and after either answer: the sign tells nothing."""
+    return {"things": {"fault": ["a", "b", "c"], "sign": ["no", "yes"]}, "arrows": ["fault -> sign"],
+            "chances": [{"of": "fault", "chances": {"a": a, "b": b, "c": round(1 - a - b, 10)}},
+                        *({"of": "sign", "given": {"fault": f}, "chances": {"no": 0.5, "yes": 0.5}} for f in "abc")],
+            "diagnose": {"cause": "fault", "checks": {"sign": 1},
+                         "fixes": {"mend a": {"takes": 1, "works": {"a": 1, "b": 0, "c": 0}},
+                                   "mend b": {"takes": 1, "works": {"a": 0, "b": 1, "c": 0}}},
+                         "if_it_fails": 11.1, "unit": "minutes", "claim": ["a", "<", 0.5]}}
+
+
 class Binding(unittest.TestCase):
     """What the agent writes is checked before anything runs, and every refusal says what to change."""
 
@@ -298,6 +310,41 @@ class Repeat(unittest.TestCase):
             with self.assertRaisesRegex(work.Problem, "^Drawing 1,314 people again 1,000 times took more than 65,700 draws$"):
                 list(work._redraws(work.Drawing(job), job["counts"]))
 
+    def test_what_pyagrum_s_compiled_code_returns_is_cut_to_twelve_digits_before_anything_reads_it(self):
+        self.assertEqual(work._same(0.1 + 0.2), 0.3)  # 0.30000000000000004: only its last bit differs from 0.3.
+        self.assertEqual(str(work._same(-0.0)), "0.0")
+        job = engine.check(car())
+        drawing, question = work.Drawing(job), job["question"]
+        bn = work._network(drawing, work._tables(drawing, work._joint(drawing, job["counts"]))[0])
+        now, checks, _ = work._checks(bn, drawing, question, question["seen"])
+        given = [*work._belief(bn, drawing, question["cause"], question["seen"]).values(), now["cost"],
+                 *(row["bits"] for row in checks.values()), *(p for row in checks.values() for p in row["answers"].values())]
+        waiting = engine.check(boiler())["question"]
+        given += [work._wait_best(waiting)[0], *(work._wait_plan(waiting, k) for k in range(5))]
+        self.assertEqual(given, [float(f"{value:.12g}") for value in given])
+        self.assertGreater(len(set(given)), 10)
+
+    def test_of_two_fixes_that_cost_the_same_the_first_by_name_is_taken_whatever_the_last_bits(self):
+        # pyAgrum's own costs for these two fixes differ in their last bits on a Mac, 10.99 and 10.989999999999998, so
+        # its pick between them could differ on another computer.
+        swapped = even_fixes()
+        fixes = swapped["diagnose"]["fixes"]
+        fixes["mend a"]["works"], fixes["mend b"]["works"] = fixes["mend b"]["works"], fixes["mend a"]["works"]
+        for binding in (even_fixes(), swapped):
+            found = ask(binding)
+            self.assertEqual(found.details["now"]["fix"], "mend a")
+            self.assertEqual(found.details["checks"]["sign"]["after"], {"no": "mend a", "yes": "mend a"})
+            self.assertIn("mend a at once", found.details["says"])
+        self.assertEqual(ask(even_fixes(0.09, 0.11)).details["now"]["fix"], "mend b")  # No tie: the cheaper one.
+
+    def test_where_acting_now_costs_the_same_as_waiting_it_acts_now_whatever_the_last_bits(self):
+        even = {"wait": {"act": "fix the roof", "risk": "it leaks", "periods": ["this year"], "act_cost": 20, "chance": [0.1],
+                         "wrong_cost": 200, "gain": 0, "after": "nothing", "unit": "pounds", "claim": [">", 0]}}
+        found = ask(even)
+        self.assertEqual((found.details["plan"], found.details["plans"]), (["act"], [20, 20]))
+        self.assertTrue(found.details["says"].startswith("Best to fix the roof now: 20 pounds on average"))
+        even["wait"]["act_cost"] = 20.5
+        self.assertEqual(ask(even).details["plan"], ["wait"])
 
     def test_same_answer_here_and_in_fresh_processes(self):
         here = [json.dumps(ask(whickham()).__dict__, sort_keys=True) for _ in range(2)]

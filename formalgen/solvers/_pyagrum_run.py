@@ -20,6 +20,7 @@ import sys
 SEED = 2027
 REDRAWS = 1000  # pyAgrum's calculation is exact. Redrawing the counts this many times gives it margins.
 DRAWS = 4_000_000_000  # Words drawn for all the redraws, at most. A million people, the most counted, need about a quarter.
+DIGITS = 12  # Significant digits kept of each number pyAgrum's compiled code or the maths library gives back.
 HALVINGS = 40  # To find where advice flips.
 PATHS = 400  # Paths followed between a cause and its effect, at most.
 STEPS = 200_000  # Steps taken while following paths through the drawing, at most.
@@ -34,6 +35,20 @@ class Problem(Exception):
 
 def _label(name):
     return name.replace("_", " ")
+
+
+def _same(value):
+    """A number as pyAgrum's compiled code or the platform's maths library gives it, cut at once to DIGITS significant digits.
+
+    Their last bits can differ from one computer to another: a compiler may fuse a multiplication and an addition into one
+    step, and each platform rounds its logarithms and powers in its own way. Cut here, before anything else reads them,
+    such differences can reach the evidence only through a number that falls within a last bit of where its rounding
+    turns. The sentence and the form need far fewer digits, and what is worked out here in plain arithmetic, from numbers
+    that are the same everywhere, comes out the same everywhere. For the same reason no choice is left to pyAgrum: between
+    two fixes or two moves that cost the same, its pick could turn on a last bit. Each is chosen here from the cut numbers,
+    and of two that cost the same, the first fix by name and the sooner move.
+    """
+    return float(f"{float(value):.{DIGITS}g}") + 0.0
 
 
 # ---------------------------------------------------------------- the drawing and the chances as seen
@@ -629,7 +644,11 @@ def _table(bn, drawing, name):
 
 
 def _plan(bn, drawing, ask, seen, first=None):
-    """The expected cost of putting it right: acting now, or after one check, with the fix after each answer."""
+    """The expected cost of putting it right: acting now, or after one check, with the fix after each answer.
+
+    pyAgrum works out the cost. The fix is the one that costs least on average by the chances pyAgrum gives, and the first
+    by name of two that cost the same.
+    """
     import pyagrum as gum
 
     known = {name: state for name, state in seen.items() if isinstance(state, str)}  # Ruling a cause out is no answer.
@@ -637,22 +656,24 @@ def _plan(bn, drawing, ask, seen, first=None):
     if seen:
         solver.setEvidence(seen)
     solver.makeInference()
-    cost, best = -solver.MEU()["mean"], solver.optimalDecision(FIX)
-    names = [fix["name"] for fix in ask["fixes"]]
+    cost, cause = _same(-solver.MEU()["mean"]), ask["cause"]
 
-    def chosen(where):
-        return next(name for name in names if best[{**where, FIX: name}] > 0.5)
+    def chosen(evidence):
+        belief = _belief(bn, drawing, cause, evidence)
+        costs = [sum(belief[state] * (fix["takes"] + (1 - works) * ask["if_it_fails"]) for state, works in
+                     zip(drawing.things[cause], fix["works"])) for fix in ask["fixes"]]
+        return next(fix["name"] for fix, spent in zip(ask["fixes"], costs) if spent <= min(costs) or _tie(spent, min(costs)))
 
     if not first:
-        return dict(cost=cost, fix=chosen(known))
+        return dict(cost=cost, fix=chosen(seen))
     chance = _inference(bn, seen).posterior(first)
-    after = {a: chosen({**known, first: a}) for a in drawing.things[first] if chance[{first: a}] > 0}
+    after = {a: chosen({**seen, first: a}) for a in drawing.things[first] if _same(chance[{first: a}]) > 0}
     return dict(cost=cost + ask["checks"][first], after=after)
 
 
 def _belief(bn, drawing, cause, seen):
     found = _inference(bn, seen).posterior(cause)
-    return {state: float(found[{cause: state}]) for state in drawing.things[cause]}
+    return {state: _same(found[{cause: state}]) for state in drawing.things[cause]}
 
 
 def _tie(a, b):
@@ -669,8 +690,9 @@ def _checks(bn, drawing, ask, seen):
     for check, cost in ask["checks"].items():
         if check in seen:
             continue
-        bits = float(gum.InformationTheory(ie, [cause], [check]).mutualInformationXY())
-        row = dict(bits=max(0.0, bits), price=cost, answers={a: float(ie.posterior(check)[{check: a}]) for a in drawing.things[check]})
+        bits = _same(gum.InformationTheory(ie, [cause], [check]).mutualInformationXY())
+        answers = {a: _same(ie.posterior(check)[{check: a}]) for a in drawing.things[check]}
+        row = dict(bits=max(0.0, bits), price=cost, answers=answers)
         if now:
             row |= _plan(bn, drawing, ask, seen, check)
             row["worth"] = now["cost"] - row["cost"]
@@ -798,7 +820,7 @@ def _wait_diagram(ask, plan=None):
         d.addUtilityNode(gum.LabelizedVariable(f"u{t}", "", ["u"]))
         d.addArc(f"s{t}", f"u{t}")
         d.addArc(f"do{t}", f"u{t}")
-        weight = (1 - ask["discount"]) ** t
+        weight = _same((1 - ask["discount"]) ** t)  # A power, from the maths library.
         chance, act, wrong = ask["chance"][t], ask["act_cost"][t], ask["wrong_cost"][t]
         for s in state:
             for a in ("wait", "act"):
@@ -810,27 +832,21 @@ def _wait_diagram(ask, plan=None):
     if ask["after"] == "act anyway":
         d.addUtilityNode(gum.LabelizedVariable("end", "", ["u"]))
         d.addArc(f"s{n}", "end")
-        d.utility("end")[{f"s{n}": "not yet"}] = -ask["act_cost"][-1] * (1 - ask["discount"]) ** n
+        d.utility("end")[{f"s{n}": "not yet"}] = -ask["act_cost"][-1] * _same((1 - ask["discount"]) ** n)
         d.utility("end")[{f"s{n}": "done"}] = 0
     return d
 
 
 def _wait_best(ask):
-    """pyAgrum's best plan, remembering what it has seen: act in the first period whose policy says act, if still not done."""
+    """What the best plan costs on average, by pyAgrum remembering all it has seen, and its first move: to act now where
+    acting now costs no more."""
     import pyagrum as gum
 
-    n = len(ask["periods"])
     solver = gum.ShaferShenoyLIMIDInference(_wait_diagram(ask))
-    solver.addNoForgettingAssumption([f"do{t}" for t in range(n)])
+    solver.addNoForgettingAssumption([f"do{t}" for t in range(len(ask["periods"]))])
     solver.makeInference()
-    plan = []
-    for t in range(n):
-        best = solver.optimalDecision(f"do{t}")
-        where = {name: "not yet" if name.startswith("s") else "wait" for name in best.names if name != f"do{t}"}
-        plan.append("act" if best[{**where, f"do{t}": "act"}] > 0.5 else "wait")
-        if plan[-1] == "act":
-            break
-    return -solver.MEU()["mean"], plan
+    cost, now = _same(-solver.MEU()["mean"]), _wait_plan(ask, 0)
+    return cost, "act" if now <= cost or _tie(now, cost) else "wait"
 
 
 def _wait_plan(ask, k):
@@ -838,7 +854,7 @@ def _wait_plan(ask, k):
 
     solver = gum.ShaferShenoyLIMIDInference(_wait_diagram(ask, k))
     solver.makeInference()
-    return -solver.MEU()["mean"]
+    return _same(-solver.MEU()["mean"])
 
 
 def _scaled(ask, key, scale):
@@ -863,25 +879,28 @@ def _wait_flips(ask):
         low, high = 0.0, (1 / largest if largest > 0 else 0.0) if key == "chance" else 10.0
         if high <= 0:
             continue
-        move = {scale: _wait_best(_scaled(ask, key, scale))[1][0] for scale in (low, 1.0, high)}
+        move = {scale: _wait_best(_scaled(ask, key, scale))[1] for scale in (low, 1.0, high)}
         if move[low] == move[high] == move[1.0]:
             continue
         # Search on the side of 1 where it changes. The nearest flip is the one a person can act on.
         low, high = (1.0, high) if move[high] != move[1.0] else (low, 1.0)
+        below, above = move[low], move[high]  # There are two moves, so each end keeps its own as the ends close in.
         for _ in range(HALVINGS):
             middle = (low + high) / 2
-            low, high = (middle, high) if _wait_best(_scaled(ask, key, middle))[1][0] == _wait_best(_scaled(ask, key, low))[1][0] else (low, middle)
-        scale = (low + high) / 2
-        flips.append(dict(of=key, scale=scale, below=_wait_best(_scaled(ask, key, low))[1][0],
-                          above=_wait_best(_scaled(ask, key, high))[1][0]))
+            low, high = (middle, high) if _wait_best(_scaled(ask, key, middle))[1] == below else (low, middle)
+        flips.append(dict(of=key, scale=(low + high) / 2, below=below, above=above))
     return flips
 
 
 def wait(job, main=False):
-    ask = job["question"]
-    cost, plan = _wait_best(ask)
-    plans = [_wait_plan(ask, k) for k in range(len(ask["periods"]) + 1)]
-    found = dict(cost=cost, plan=plan, plans=plans, saving=plans[0] - min(plans[1:]))
+    ask, n = job["question"], len(job["question"]["periods"])
+    cost, first = _wait_best(ask)
+    plans = [_wait_plan(ask, k) for k in range(n + 1)]
+    # Waiting, it acts in the period whose plan costs least, and the sooner of two that cost the same. Past the last, never.
+    later = min(plans[1:])
+    k = 0 if first == "act" else next(k for k in range(1, n + 1) if plans[k] <= later or _tie(plans[k], later))
+    plan = ["wait"] * k + (["act"] if k < n else [])
+    found = dict(cost=cost, plan=plan, plans=plans, saving=plans[0] - later)
     return found if main else found | dict(flips=_wait_flips(ask))
 
 

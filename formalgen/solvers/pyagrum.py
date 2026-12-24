@@ -755,7 +755,8 @@ def _turns(ask, first, flips, say):
 def _wait_says(job, found):
     ask = job["question"]
     plans, unit, act, risk, periods = found["plans"], ask["unit"], ask["act"], ask["risk"], ask["periods"]
-    n, best = len(periods), min(range(len(plans)), key=lambda k: (plans[k], k))
+    n, plan = len(periods), found["plan"]
+    best = plan.index("act") if "act" in plan else n
     if best == 0:
         says = [f"Best to {act} now: {_num(plans[0], unit)} on average, against {_num(min(plans[1:]), unit)} at best by waiting."]
     elif best < n:
@@ -767,9 +768,13 @@ def _wait_says(job, found):
     else:
         says = [f"Best to wait through {periods[-1]}: {_num(plans[best], unit)} on average, against {_num(plans[0], unit)} to {act} "
                 f"now, as long as nothing more is paid after {periods[-1]}."]
-    turns = sorted(found["flips"], key=lambda flip: (abs(math.log(flip["scale"])) if flip["scale"] > 0 else math.inf, flip["of"]))
+
+    def far(flip):  # Nearest first: max(s, 1/s) orders as the size of log(s) does, without the maths library.
+        return max(flip["scale"], 1 / flip["scale"]) if flip["scale"] > 0 else math.inf
+
+    turns = sorted(found["flips"], key=lambda flip: (far(flip), flip["of"]))
     if turns:
-        flip, other = turns[0], "acting now" if found["plan"][0] == "wait" else "waiting"
+        flip, other = turns[0], "acting now" if plan[0] == "wait" else "waiting"
         side = "under" if flip["below"] == ("act" if other == "acting now" else "wait") else "over"
         named = dict(act_cost="the cost of acting", wrong_cost=f"the cost when {risk}", gain="the gain in each period",
                      chance=f"the chance that {risk}")[flip["of"]]
