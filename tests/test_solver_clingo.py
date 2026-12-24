@@ -1,0 +1,508 @@
+"""clingo, the engine that says what follows from the rules: each worked question beside a second method, and each guard."""
+
+from dataclasses import asdict
+from importlib.util import find_spec
+import itertools
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from formalgen.solver_evidence import Claim
+from formalgen.solvers import clingo as engine
+
+
+ROOT = Path(__file__).resolve().parents[1]
+QUESTIONS = json.loads((Path(__file__).parent / "fixtures" / "clingo_questions.json").read_text())
+HAVE = find_spec("clingo") is not None
+
+
+def binding(facts=(), rules=(), unknowns=(), ask=(), **more):
+    return dict(facts=[dict(text=text, source="the test") for text in facts],
+                unknowns=[dict(text=text, means=f"unknown {n}") for n, text in enumerate(unknowns, 1)],
+                rules=[dict(text=text, means=f"rule {n}", source="the test") for n, text in enumerate(rules, 1)],
+                ask=list(ask), **more)
+
+
+def run(parameters):
+    return engine.run(Claim("c1", "a test", parameters=parameters))
+
+
+def plain(evidence):
+    return json.dumps(asdict(evidence), sort_keys=True, ensure_ascii=False)
+
+
+# Second methods. None of them uses clingo: each works the question out from its sources in plain Python.
+
+def inheritance(so):
+    """GOV.UK, intestacy in England and Wales, for deaths from 26 July 2023: a spouse keeps the personal items, the first
+    £322,000 and half of the rest; the children share the other half, and a child who died first passes their share to
+    their own children. A judicially separated spouse, or one who dies within 28 days, takes nothing. A stepchild takes
+    nothing unless adopted. Someone she only lived with takes nothing."""
+    estate, fixed = 410_000, 322_000
+    spouse = not {"court_separation", "husband_died_within_28_days"} & so
+    son = "step(aunt,son)" not in so or "adopted(aunt,son)" in so
+    to_children = (estate - fixed) // 2 if spouse else estate
+    lines = 1 + son  # the daughter's line passes to her two children
+    shares = dict(granddaughter=to_children // lines // 2, grandson=to_children // lines // 2)
+    if spouse:
+        shares["husband"] = fixed + (estate - fixed) // 2
+    if son:
+        shares["son"] = to_children // lines
+    return {f"gets({who},{amount})" for who, amount in shares.items()}
+
+
+def house(so):
+    """The study's own second method: a plain look-ahead over the tree of moves. She says first whether she backs him,
+    then I offer or not, then he goes to court or not, and each picks what they like better."""
+    threat, needs, pay, feels = (name in so for name in
+                                 ("would_rather_go_to_court", "needs_her_support", "i_would_rather_pay", "she_feels_for_him"))
+
+    def brother(b, o, c):
+        serious = threat and (b or not needs)
+        return (2 if c else 3) if o else (1 if bool(c) == bool(serious) else 0)
+
+    def me(b, o, c):
+        return {(0, 0): 3, (1, 1): 0, (1, 0): 2 if pay else 1, (0, 1): 1 if pay else 2}[o, c]
+
+    def sister(b, o, c):
+        return (0 if c else 4) + (2 if o else 0) + (b if feels and not o else 1 - b)
+
+    def look(path):
+        if len(path) == 3:
+            return path
+        who = (sister, me, brother)[len(path)]
+        return max((look(path + (x,)) for x in (0, 1)), key=lambda ending: who(*ending))
+    b, o, c = look(())
+    return {"ends_in(court)" if c else "ends_in(a_buy_out)" if o else "ends_in(nothing_changing)"} | ({"sister_backs_him"} if b else set())
+
+
+CAFE = {f"r{n}" for n in range(3, 12)}  # the café's rules that someone could change; r1 and r2 are fixed
+
+
+def rota_exists(rules):
+    """Whether any week's rota keeps these of the café's rules, by plain counting, day by day."""
+    people, trained = ("anna", "ben", "carla", "dina", "emil", "farid"), {"anna", "ben", "carla"}
+
+    def allowed(person, day, shift):
+        return not (("r7" in rules and person == "anna" and day == 7) or ("r8" in rules and person == "ben" and day in (6, 7))
+                    or ("r9" in rules and person == "carla" and shift == "evening")
+                    or ("r10" in rules and person in ("dina", "emil") and day <= 5 and shift == "morning")
+                    or ("r11" in rules and person == "farid" and day == 3))
+
+    def crews(day, shift):
+        size = 3 if (day, shift) == (6, "evening") else 2
+        return [frozenset(crew) for crew in itertools.combinations(range(6), size)
+                if all(allowed(people[p], day, shift) for p in crew) and ("r3" not in rules or any(people[p] in trained for p in crew))]
+
+    states = {(frozenset(), (0,) * 6)}  # who worked the evening before, and how many shifts each has worked
+    for day in range(1, 8):
+        mornings, evenings, after = crews(day, "morning"), crews(day, "evening"), set()
+        for evening_before, counts in states:
+            for morning in mornings:
+                if "r5" in rules and morning & evening_before:
+                    continue
+                for evening in evenings:
+                    if "r4" in rules and morning & evening:
+                        continue
+                    worked = tuple(count + (p in morning) + (p in evening) for p, count in enumerate(counts))
+                    if "r6" in rules and max(worked) > 5:
+                        continue
+                    after.add((evening, worked if "r6" in rules else (0,) * 6))
+        states = after
+    return bool(states)
+
+
+def returns(so):
+    """Consumer Rights Act 2015 s.22 and s.23, the Consumer Contracts Regulations 2013, and the shop's own policy, for a
+    jacket bought 20 days ago and, if posted, delivered 10 days ago."""
+    bought, delivered = 20, 10
+    if "faulty" in so:
+        return {"gets(a_full_refund)" if bought <= 30 else "gets(a_repair_or_replacement)"}
+    if "bought_online" in so:
+        return {"gets(a_full_refund)" if delivered <= 14 else "gets(nothing_by_right)"}
+    if "has_receipt" in so and "worn" not in so and bought <= 28:
+        return {"gets(an_exchange_or_credit_note)" if "sale_item" in so else "gets(a_full_refund)"}
+    return {"gets(nothing_by_right)"}
+
+
+def migraine(so):
+    """ICHD-3 1.1, migraine without aura: A at least five attacks, B lasting 4 to 72 hours, C two of four pain features,
+    D nausea or vomiting, or both light and noise hurting, E not better accounted for by another diagnosis."""
+    features = {"one_side", "throbbing"} & {"one_side", "throbbing", "moderate_or_severe", "worse_with_activity"}
+    met = dict(a=8 >= 5, b=4 <= 6 <= 72, c=len(features) >= 2,
+               d="symptom(feels_sick)" in so or "symptom(noise_hurts)" in so,  # light already hurts
+               e="better_explained" not in so)
+    return {f"missing({name})" for name, ok in met.items() if not ok} | ({"migraine"} if all(met.values()) else set())
+
+
+def blood(so):
+    """A Punnett square: the child takes one gene from each parent. A and B together give AB; O gives way to either."""
+    mother = ["a", "o"] if "carries(mother,o)" in so else ["a"]
+    father = ["b", "o"] if "carries(father,o)" in so else ["b"]
+    groups = set()
+    for genes in itertools.product(mother, father):
+        groups.add("AB" if set(genes) == {"a", "b"} else "A" if "a" in genes else "B" if "b" in genes else "O")
+    every = groups if len(groups) == 1 else set()
+    return {f'child_group("{group}")' for group in every}, {f'child_group("{group}")' for group in groups}
+
+
+def wedding(so):
+    """What is usual: a guest in white seems to compete with a bride in white, and white is worn for mourning at Hindu and
+    traditional Chinese weddings, unless the couple asked guests to wear white. Cream reads as white."""
+    if {"hindu_wedding", "chinese_wedding"} <= so:
+        return None  # a wedding is not both
+    reasons = set()
+    if "dress_code_white" not in so:
+        if "bride_not_in_white" not in so:
+            reasons.add("upstaging_the_bride")
+        if {"hindu_wedding", "chinese_wedding"} & so:
+            reasons.add("a_mourning_colour")
+    return {f"reason({reason})" for reason in reasons} | ({"avoid"} if reasons else set())
+
+
+def castle(so):
+    """FIDE Laws of Chess 3.8.2, worked out on the board itself: the right is lost once the king or that rook has moved;
+    castling is prevented for now by a piece between them, by check, or by an attacked square the king crosses or lands
+    on. The squares a bishop on c4 attacks are traced along its diagonals until a piece stops it."""
+    standing = {"e1", "a1", "h1", "f2", "g2", "h2"}  # my king, my rooks and the pawns still at home
+
+    def square(file, rank):
+        return f"{'abcdefgh'[file]}{rank + 1}"
+    attacked = set()
+    for step_file, step_rank in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        file, rank = 2 + step_file, 3 + step_rank  # from c4
+        while 0 <= file < 8 and 0 <= rank < 8:
+            attacked.add(square(file, rank))
+            if square(file, rank) in standing:
+                break
+            file, rank = file + step_file, rank + step_rank
+    found = set()
+    for side, rook, to in (("kingside", "h1", 6), ("queenside", "a1", 2)):
+        rook_file = "abcdefgh".index(rook[0])
+        between = {square(file, 0) for file in range(min(4, rook_file) + 1, max(4, rook_file))}
+        crossed = {square(file, 0) for file in range(min(4, to), max(4, to) + 1)} - {"e1"}
+        lost = "king_moved" in so or f"moved({rook})" in so
+        prevented = bool(between & standing) or "e1" in attacked or bool(crossed & attacked)
+        if not lost and not prevented:
+            found.add(f"can_castle({side})")
+    return found
+
+
+class BindingTests(unittest.TestCase):
+    """The binding is checked before anything runs, and every mistake says what to change."""
+
+    def test_without_a_binding_it_is_skipped(self):
+        evidence = engine.run(Claim("c1", "a test"))
+        self.assertEqual((evidence.status, evidence.details), ("skipped", {"reason": "No clingo binding."}))
+
+    def test_mistakes_are_named_before_anything_runs(self):
+        good = binding(["a."], ["b :- a."], ask=["b/0"])
+        cases = {
+            "needs facts, unknowns, rules and ask": {key: value for key, value in good.items() if key != "ask"},
+            "It does not know program": good | {"program": "a."},
+            "plain characters only": good | {"facts": [dict(text="paid(£5).", source="x")]},
+            "a list of 0 to 10 entries": good | {"unknowns": [dict(text=f"{{ u{n} }}.", means="x") for n in range(11)]},
+            "needs text, means, source": good | {"rules": [dict(text="b :- a.", source="x")]},
+            "one line of plain words": good | {"rules": [dict(text="b :- a.", means="two\nlines", source="x")]},
+            "up to 12 different predicates": good | {"ask": ["b"]},
+            "may use {0} to {1}": good | {"words": {"gets/2": "{0} gets {2}"}},
+            "must be true or false": good | {"facts": [dict(text="a.", source="x", fixed="yes")]},
+            "clingo text of 2 to 600": good | {"facts": [dict(text="a" * 601, source="x")]},
+        }
+        with patch.object(engine.subprocess, "Popen", side_effect=AssertionError("it ran")):
+            for words, parameters in cases.items():
+                with self.subTest(words=words):
+                    evidence = run(parameters)
+                    self.assertEqual(evidence.status, "error")
+                    self.assertIn(words, evidence.details["error"])
+
+    def test_the_binding_is_normalised(self):
+        job = engine.binding(binding(["a."], ["b :- a."], ask=["b/0"], words={"b/0": "  b   holds "}, claim="b."))
+        self.assertEqual((job["words"], job["claim"]), ({"b/0": "b holds"}, "b"))
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class GuardTests(unittest.TestCase):
+    """What could read a file, run code or take the computer is refused, or stopped from outside."""
+
+    def refused(self, parameters, words):
+        evidence = run(parameters)
+        self.assertEqual(evidence.status, "error", evidence.details)
+        self.assertIn(words, evidence.details["error"])
+        return evidence
+
+    def test_an_include_reads_nothing_and_never_waits(self):
+        with tempfile.TemporaryDirectory() as box:
+            secret = Path(box, "secret.lp")
+            secret.write_text("a. secret_marker_7319.\n")
+            fifo = Path(box, "pipe.lp")
+            os.mkfifo(fifo)
+            for path in (secret, fifo, Path("/dev/zero")):
+                with self.subTest(path=path.name):
+                    done = []
+                    worker = threading.Thread(target=lambda: done.append(run(binding([f'#include "{path}".'], ["b :- a."],
+                                                                                      ask=["b/0"]))))
+                    worker.start()
+                    worker.join(120)
+                    self.assertFalse(worker.is_alive(), "the include waited")
+                    self.assertEqual(done[0].status, "error")
+                    self.assertIn("#include reads another file", done[0].details["error"])
+                    self.assertNotIn("secret_marker", plain(done[0]))
+
+    def test_an_include_by_name_is_refused_too(self):
+        self.refused(binding(["#include <incmode>. a."], ["b :- a."], ask=["b/0"]), "#include reads another file")
+
+    def test_scripts_never_run(self):
+        for language in ("python", "lua"):
+            with self.subTest(language=language):
+                script = f"#script ({language})\nimport os\nos._exit(7)\n#end."
+                self.refused(binding(["a."], [script], ask=[]), "scripts are not available")
+
+    def test_functions_written_in_python_or_lua_are_refused(self):
+        self.refused(binding(["a(1)."], ["b(@f(X)) :- a(X)."], ask=["b/1"]), "@f calls a function written in Python or Lua")
+
+    def test_directives_that_change_the_program_are_refused(self):
+        for rule, words in (("#const n = 3.", "#const is not available"), ("#show b/0.", "leave #show out"),
+                            ("#external c.", "#external is not available"), ("#program step(t).", "#program is not available"),
+                            ("#minimize { 1,X : a(X) }.", "#minimize and weak constraints"), (":~ a(X). [1@1,X]", "#minimize and weak constraints"),
+                            ("#heuristic a(1). [1,true]", "#heuristic is not available"), ("#project a/1.", "#project is not available"),
+                            ("#defined c/0.", "#defined is not available"), ("&diff { a - b } <= 3.", "theory atoms"),
+                            ("#edge (1,2).", "#edge is not available"), ("#count { X : a(X) } = 1.", "write a choice")):
+            with self.subTest(rule=rule):
+                self.refused(binding(["a(1)."], [rule], ask=[]), words)
+
+    def test_operators_that_are_easy_to_misread_are_refused(self):
+        for term, words in (("X**2", "powers are not available"), ("X^2", "^ means exclusive or"), ("X?2", "bitwise operators"),
+                            ("X&2", "bitwise operators"), ("~X", "~ is a bitwise operator")):
+            with self.subTest(term=term):
+                self.refused(binding(["a(2)."], [f"b({term}) :- a(X)."], ask=["b/1"]), words)
+
+    def test_names_that_start_with_an_underscore_are_kept_for_milfoil(self):
+        for rules in (["b :- __strict."], ["b :- a(_X)."], ['b :- a("x"), _c.']):
+            with self.subTest(rules=rules):
+                self.refused(binding(["a(1).", 'a("x").'], rules, ask=["b/0"]), "cannot start with _")
+
+    def test_what_nobody_stated_or_declared_is_named(self):
+        evidence = self.refused(binding(["a."], ["b :- a, not c."], ask=["b/0"]), "reads c/0, but no fact states it")
+        self.assertIn("declare it in unknowns", evidence.details["error"])
+
+    def test_no_fact_or_rule_may_make_an_unknown_true(self):
+        self.refused(binding(["a."], ["c :- a."], ["{ c }."], ask=["c/0"]), "Unknown 1 (c) could also be made true by Rule 1")
+        evidence = run(binding(["symptom(light)."], ["ill :- symptom(light), symptom(nausea)."], ["{ symptom(nausea) }."], ask=["ill/0"]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+
+    def test_numbers_that_clingo_would_wrap_round_are_refused(self):
+        for facts, rule in ((["n(50000)."], "big(X*Y) :- n(X), n(Y)."), (["n(100000)."], "t :- n(X), X*X > 5."),
+                            (["n(99999999)."], "t(X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X) :- n(X)."),
+                            (["n(1..40)."], "s(S) :- S = #sum { 90000000,X : n(X) }."),
+                            (["n(50000)."], "t :- n(X), #count { Y : n(Y), Y*X > 2 } > 0."),
+                            (["n(99999999)."], "t :- n(X), X > 0, X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X+X < 0.")):
+            with self.subTest(rule=rule):
+                self.refused(binding(facts, [rule], ask=[]), "a number past 2,147,483,647")
+        self.refused(binding(["a(100000000)."], ["b :- a(_)."], ask=["b/0"]), "numbers stop below 100,000,000")
+
+    def test_a_variable_without_a_value_is_named(self):
+        self.refused(binding(["a(1)."], ["b :- a(X), Y > X."], ask=["b/0"]), "Rule 1: Y gets no value")
+
+    def test_a_rule_left_out_for_some_values_is_refused(self):
+        self.refused(binding(["n(0;2)."], ["q(10/X) :- n(X)."], ask=["q/1"]), "Rule 1: operation undefined")
+
+    def test_a_division_that_drops_its_remainder_is_said(self):
+        evidence = run(binding(["n(3)."], ["q(10/X) :- n(X)."], ask=["q/1"]))
+        self.assertEqual(evidence.status, "supported")
+        self.assertEqual(evidence.details["dropped_remainder"], ["rule 1"])
+        self.assertIn("A division in rule 1 drops its remainder.", evidence.details["says"])
+
+    def test_rules_that_grow_too_large_are_stopped_before_the_search(self):
+        evidence = run(binding(["a(1..120)."], ["b(X,Y,Z) :- a(X), a(Y), a(Z)."], ask=["b/3"]))
+        self.assertEqual(evidence.status, "inconclusive")
+        self.assertIn("grew past 200,000 ground statements", evidence.details["stopped"])
+        self.assertTrue(evidence.details["says"].endswith("so it claims nothing."))
+
+    def test_a_search_stops_after_its_conflicts_and_says_the_same_each_time(self):
+        pigeons = binding(["pigeon(1..8).", "hole(1..7)."], ["1 { in(P,H) : hole(H) } 1 :- pigeon(P).", ":- in(P,H), in(Q,H), P < Q."])
+        with patch.object(engine, "CONFLICTS", 50):
+            first, second = run(pigeons), run(pigeons)
+        self.assertEqual(first.status, "inconclusive")
+        self.assertIn("stopped after 50 conflicts", first.details["stopped"])
+        self.assertEqual(plain(first), plain(second))
+
+    def test_memory_is_watched_from_outside(self):
+        with patch.object(engine, "MEMORY", 1 << 20):
+            evidence = run(binding(["a(1..300)."], ["b(X,Y) :- a(X), a(Y)."], ask=["b/2"]))
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("more than 1 MB of memory", evidence.details["error"])
+
+    def test_computing_has_a_backstop_that_is_never_an_answer(self):
+        pigeons = binding(["pigeon(1..12).", "hole(1..11)."], ["1 { in(P,H) : hole(H) } 1 :- pigeon(P).", ":- in(P,H), in(Q,H), P < Q."])
+        with patch.object(engine, "SECONDS", 1), patch.object(engine, "CONFLICTS", 10**9):
+            evidence = run(pigeons)
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("stopped after 1 second of computing", evidence.details["error"])
+
+    def test_the_rules_run_without_this_process_s_settings(self):
+        seen = {}
+
+        def start(command, **options):
+            seen.update(options["env"], command=command, cwd=options["cwd"], session=options["start_new_session"])
+            raise ValueError("enough")
+        with patch.dict(os.environ, SECRET_KEY="hidden"), patch.object(engine.subprocess, "Popen", start):
+            self.assertIn("enough", run(binding(["a."], ["b :- a."], ask=["b/0"])).details["error"])
+        self.assertNotIn("SECRET_KEY", seen)
+        self.assertNotEqual(seen["HOME"], os.environ.get("HOME"))
+        self.assertEqual(seen["HOME"], seen["cwd"])
+        self.assertTrue({"-B", "-P"} <= set(seen["command"]))
+        self.assertTrue(seen["session"])
+
+    def test_it_names_itself_as_its_card_will(self):
+        self.assertEqual((engine.NAME, engine.KIND, engine.ORDER), ("clingo", "consequence", 60))
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class SameAnswerTests(unittest.TestCase):
+    def test_the_same_binding_gives_the_same_evidence_byte_for_byte(self):
+        parameters = QUESTIONS["inheritance"]["binding"]
+        first = plain(run(parameters))
+        self.assertEqual(first, plain(run(parameters)))
+        code = ("import json, sys\nfrom dataclasses import asdict\nfrom formalgen.solver_evidence import Claim\n"
+                "from formalgen.solvers import clingo\n"
+                "evidence = clingo.run(Claim('c1', 'a test', parameters=json.load(sys.stdin)))\n"
+                "print(json.dumps(asdict(evidence), sort_keys=True, ensure_ascii=False))")
+        fresh = subprocess.run([sys.executable, "-c", code], input=json.dumps(parameters), capture_output=True, text=True,
+                               cwd=ROOT, check=True).stdout.strip()
+        self.assertEqual(first, fresh)
+        together = []
+        workers = [threading.Thread(target=lambda: together.append(plain(run(parameters)))) for _ in range(3)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual(together, [first] * 3)
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class WorkedQuestionTests(unittest.TestCase):
+    """Each worked question, case by case, beside a second method written without the rule engine."""
+
+    def every_case(self, key, second, allowed=lambda so: True):
+        """clingo's answer in every combination of the unknowns, against the second method's."""
+        parameters = QUESTIONS[key]["binding"]
+        names = [row["text"].split("}")[0].strip(" {") for row in parameters["unknowns"]]
+        found = engine.answers_by_case(parameters)
+        expected = {}
+        for values in itertools.product((False, True), repeat=len(names)):
+            so = frozenset(name for name, value in zip(names, values) if value)
+            if allowed(so):
+                answer = second(so)
+                expected[so] = answer if answer is None or isinstance(answer, tuple) else (answer, answer)
+        self.assertEqual(set(found), set(expected))
+        for so, answer in expected.items():
+            with self.subTest(so=sorted(so)):
+                self.assertEqual(found[so], None if answer is None else tuple(map(frozenset, answer)))
+        return found
+
+    def says(self, key, *parts):
+        evidence = run(QUESTIONS[key]["binding"])
+        for part in parts:
+            self.assertIn(part, evidence.details["says"])
+        for word in ("chance", "probab", "likely", "%"):
+            self.assertNotIn(word, evidence.details["says"])
+        self.assertLessEqual(len(json.dumps(evidence.details["shows"]).encode()), 256 << 10)
+        return evidence
+
+    def test_inheritance_from_an_aunt_without_a_will(self):
+        found = self.every_case("inheritance", inheritance, allowed=lambda so: "adopted(aunt,son)" not in so or "step(aunt,son)" in so)
+        self.assertEqual(len(found), 24)
+        usual = found[frozenset()][0]
+        self.assertEqual(usual, {"gets(husband,366000)", "gets(son,22000)", "gets(granddaughter,11000)", "gets(grandson,11000)"})
+        self.assertEqual(found[frozenset({"court_separation"})][0],
+                         {"gets(son,205000)", "gets(granddaughter,102500)", "gets(grandson,102500)"})
+        evidence = self.says("inheritance", "husband gets £366,000 and son gets £22,000, as in 4 of the 24 cases",
+                             "It turns most on whether the son is her husband's son from before the marriage")
+        self.assertEqual(evidence.status, "supported")
+        self.assertEqual(evidence.details["turns"]["she lived with someone new when she died"], [0, 12])
+        self.assertIn("the daughter is her husband's child, not hers", [row["says"] for row in evidence.details["silent"] if row["changes"]])
+
+    def test_the_quarrel_over_mum_s_house(self):
+        found = self.every_case("house", house)
+        self.assertEqual(sum("ends_in(court)" in answer[0] for answer in found.values()), 2)
+        self.says("house", "If none of the 4 unknowns is so, it ends in nothing changing", "as in 6 of the 16 cases",
+                  "It turns most on whether my brother would rather go to court")
+
+    def test_the_cafe_rota_that_never_works_out(self):
+        parameters = QUESTIONS["cafe"]["binding"]
+        self.assertEqual(engine.answers_by_case(parameters), {frozenset(): None})
+        self.assertFalse(rota_exists(CAFE))
+        evidence = self.says("cafe", "These rules cannot all hold at once. Giving up any one of these would let the rest hold")
+        self.assertEqual(evidence.status, "counterexample")
+        rule = {row["means"]: f"r{n}" for n, row in enumerate(parameters["rules"], 1)}
+        give_up = {rule[means] for (means,) in evidence.counterexample["give_up"]}
+        self.assertEqual(give_up, {"r3", "r7", "r8"})
+        self.assertEqual(give_up, {name for name in CAFE if rota_exists(CAFE - {name})})
+        clash = {rule[means] for means in evidence.counterexample["clash"]}
+        self.assertFalse(rota_exists(clash))
+        for name in clash:
+            self.assertTrue(rota_exists(clash - {name}), name)
+
+    def test_taking_a_jacket_back(self):
+        found = self.every_case("returns", returns)
+        self.assertEqual(sum(answer[0] == {"gets(nothing_by_right)"} for answer in found.values()), 6)
+        self.says("returns", "If none of the 5 unknowns is so, you can get nothing by right, as in 6 of the 32 cases")
+
+    def test_whether_headaches_meet_the_criteria_for_migraine(self):
+        found = self.every_case("migraine", migraine)
+        self.assertEqual(sum("migraine" in answer[0] for answer in found.values()), 3)
+        evidence = self.says("migraine", "are met in 3 of the 8 cases", "It turns most on whether another headache disorder accounts for it better")
+        self.assertEqual(evidence.status, "counterexample")
+        self.assertEqual(evidence.counterexample["claim"], "no")
+
+    def test_which_blood_groups_a_child_could_have(self):
+        found = self.every_case("blood", blood)
+        self.assertEqual(found[frozenset({"carries(mother,o)", "carries(father,o)"})][1],
+                         {'child_group("AB")', 'child_group("A")', 'child_group("B")', 'child_group("O")'})
+        self.says("blood", "If none of the 2 unknowns is so, the child is group AB")
+
+    def test_wearing_cream_to_a_wedding(self):
+        found = self.every_case("wedding", wedding)
+        self.assertEqual(sum(answer is None for answer in found.values()), 4)
+        evidence = self.says("wedding", "It turns most on whether the couple asked guests to wear white",
+                             "The rules rule out 4 of the 16 combinations")
+        self.assertEqual(evidence.details["ruled"][0]["give_up"], [["a wedding is not both a Hindu and a traditional Chinese one"]])
+
+    def test_whether_a_king_can_castle(self):
+        found = self.every_case("castle", castle)
+        self.assertEqual(sum("can_castle(queenside)" in answer[0] for answer in found.values()), 2)
+        evidence = self.says("castle", "If none of the 3 unknowns is so, you can castle queenside, as in 2 of the 8 cases",
+                             "if it were so that a piece stands on b1, the answer would change")
+        self.assertEqual(evidence.details["turns"]["the rook on h1 has moved earlier"], [0, 4])
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class PushTests(unittest.TestCase):
+    """A doubt worked in from what a run returned: the program reruns with it and says whether the answer held."""
+
+    def test_a_silent_fact_from_the_result_can_be_worked_in(self):
+        parameters = QUESTIONS["castle"]["binding"]
+        silent = run(parameters).details["silent"]
+        doubt = next(row for row in silent if row["atom"] == "occupied(b1)")
+        pushed = engine.push(parameters, dict(fact=doubt["fact"], source="the stranger"))
+        self.assertTrue(pushed["held"])
+        self.assertEqual((pushed["width"], pushed["earned"]), (75, 25))
+        self.assertIn("none of what was asked holds", pushed["after"])
+
+    def test_an_answer_outside_the_room_earns_nothing(self):
+        parameters = QUESTIONS["cafe"]["binding"]
+        pushed = engine.push(parameters, dict(fact="trained(dina).", source="the stranger"))
+        self.assertFalse(pushed["held"])
+        self.assertEqual((pushed["earned"], pushed["label"]), (0, "leans on trained(dina)."))
+        self.assertIn("The rules can all hold together", pushed["after"])
+
+
+if __name__ == "__main__":
+    unittest.main()

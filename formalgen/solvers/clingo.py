@@ -1,0 +1,696 @@
+"""clingo: what follows from the rules in every case that is still possible, and which unknown fact turns it over.
+
+The agent writes facts, rules and exceptions in clingo's own language, each with its source, and declares as an unknown
+every fact nobody has stated that could matter. clingo works through every combination of the unknowns. A fact that is
+neither stated nor declared counts as not so, which is the main risk, so every result names the facts a rule read that
+way and says whether any of them would change the answer.
+
+The program runs in a process of its own that can open no file, with its memory watched from here. clingo's own parser
+reads it there, and nothing is grounded until every statement has passed the checks in clingo_run. Limits count ground
+statements and conflicts, never seconds, so a repeat gives the same answer, byte for byte.
+"""
+
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import site
+import subprocess
+import sys
+import tempfile
+
+from ..solver_evidence import Claim, Evidence
+
+
+NAME, KIND, ORDER = "clingo", "consequence", 60
+ASKS = "What follows from the rules?"
+ALWAYS = "Always works out what follows in every case still possible, and which unknown fact turns the answer over."
+CANNOT = "Can't know a fact nobody stated."
+# Reaching the memory or the computing limit is an error, so neither ever changes an answer.
+MEMORY, SECONDS, GROUND, CONFLICTS = 1 << 30, 120, 200_000, 400_000
+WAITING = 300  # seconds on the clock for a process that computes nothing, which only a fault could cause
+UNKNOWNS, ENTRIES, TEXT, TOTAL, SHOWS = 10, 80, 600, 30_000, 256 << 10
+
+FORMAT = (
+    '{"facts":[{"text":"...","source":"..."}],"unknowns":[{"text":"{ ... }.","means":"..."}],"rules":[{"text":"...","means":"...",'
+    '"source":"..."}],"ask":["name/arity"],"words":{"name/arity":"... {0} ... {1}"}}, each text in clingo\'s own language. facts '
+    'are what someone stated as so: atoms with a full stop, such as married(husband). or child(aunt,son;daughter). Several may share '
+    'one entry and its source. rules hold one rule each, with means, what it says in plain words, and source, where it comes from: a '
+    'law and its section, a policy, what the person said, or "usual" for what is usual in the world. Write an exception with not, '
+    'as in spouse(H) :- married(H), not separated(H). Write what is forbidden as a rule without a head, as in :- works(anna,sun,_). A '
+    'choice such as { works(P,D) : person(P) } = 2 :- day(D). is a rule too. unknowns are the facts nobody has stated that could '
+    'change the answer, one atom each, written as a choice: { court_separation }. or, when it can only be so sometimes, '
+    '{ adopted(aunt,son) } :- step(aunt,son). Their means reads after "whether", such as "a court made a separation order". Add '
+    '"usual":true to one that is usually so. Declare up to 10, so at most 1,024 combinations, and Milfoil works out every one of them '
+    'in advance. Anything neither stated nor declared counts as not so, so declare whatever could matter. No fact or rule may make an '
+    'unknown true. ask lists the predicates that answer the question, as name/arity such as gets/2, or is [] to ask only whether the '
+    'rules can all hold at once. words, optional, puts any predicate into plain words, with {0}, {1} for its arguments, as in '
+    '"gets/2":"{0} gets £{1}". claim, optional, is one atom the person expects to follow, such as most(husband). The result then says '
+    'whether it follows in every case, in some or in none. Add "fixed":true to a fact or rule nobody could change, such as the days '
+    'of the week: when no case fits, only the others are offered to give up. Numbers are whole, below 100,000,000. Write money in '
+    'whole units, such as pounds, and name the unit in words. A division drops its remainder. #include, #script, @functions, #show, '
+    '#const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. For '
+    'example: {"facts":[{"text":"bird(tweety;pingu).","source":"the question"},{"text":"penguin(pingu).","source":"the question"}],'
+    '"unknowns":[{"text":"{ injured(tweety) }.","means":"Tweety is injured"}],"rules":[{"text":"flies(X) :- bird(X), not penguin(X), '
+    'not injured(X).","means":"birds fly unless they are penguins or injured","source":"usual"}],"ask":["flies/1"],'
+    '"words":{"flies/1":"{0} flies"}}')
+GUIDE = (
+    "clingo asks what follows from the rules in every case that is still possible, and which unknown fact turns the answer over. "
+    "First find out the rules really in force, with their exceptions: the law and its section, the policy, or what the people "
+    "themselves agreed, each with its source. Then list every fact the answer could turn on that nobody has stated, and declare "
+    "each one as an unknown, because clingo counts anything unstated as not so. Before sending, ask the doubter's question yourself: "
+    "which fact or rule does this answer take for granted? Declare it, or state it with its source. Go as deep as every combination "
+    "of the unknowns, and, where no case fits, the fewest rules to give up. Bring back what follows, the unknown that turns it over "
+    "and the answer either way, and read details.silent: the facts nobody stated that a rule read as not so. If one would change the "
+    "answer, find out whether it is so, or ask the person, and run again with it as a fact. Going through the motions is writing the "
+    "answer in as a fact, declaring no unknowns or only ones that cannot matter, leaving out sources, and leaving a fact the answer "
+    "hangs on to the closed world. clingo cannot know a fact nobody stated, and a count of cases is never a chance.")
+_LIMITATIONS = (
+    "Anything nobody stated counts as not so.",
+    "It checks the rules as written. It cannot tell whether they are the rules in force.",
+    "Its numbers are whole, and a division drops its remainder.",
+)
+_SIGNATURE = re.compile(r"-?[a-z][A-Za-z0-9_']*/(0|[1-9][0-9]?)")
+_PLACE = re.compile(r"\{(\d)\}")
+
+
+# The binding, checked before anything runs.
+
+def _words(value, what, high=200):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= high or any(c in value for c in "\n\r\t"):
+        raise ValueError(f"{what} must be one line of plain words, up to {high} characters")
+    return " ".join(value.split())
+
+
+def _clingo(value, what):
+    """Text in clingo's language: plain characters only, so what clingo reads is what anyone reads."""
+    if not isinstance(value, str) or not 2 <= len(value.strip()) <= TEXT:
+        raise ValueError(f"{what} must be clingo text of 2 to {TEXT} characters")
+    if not all(" " <= c <= "~" or c in "\n\t" for c in value):
+        bad = next(c for c in value if not (" " <= c <= "~" or c in "\n\t"))
+        raise ValueError(f"{what} holds {bad!r}. clingo text takes plain characters only. Put words for the reader in means")
+    return value.replace("\t", " ").strip()
+
+
+def _entries(value, what, low, high, keys, optional):
+    if not isinstance(value, list) or not low <= len(value) <= high:
+        raise ValueError(f"{what} must be a list of {low} to {high} entries")
+    found = []
+    for number, entry in enumerate(value):
+        where = f"{what}[{number}]"
+        if not isinstance(entry, dict) or not set(keys) <= set(entry) or not set(entry) <= {*keys, *optional}:
+            extra = f", and may have {', '.join(optional)}" if optional else ""
+            raise ValueError(f"{where} needs {', '.join(keys)}{extra}, and nothing else")
+        row = dict(text=_clingo(entry["text"], f"{where}.text"))
+        for key in ("means", "source"):
+            if key in entry:
+                row[key] = _words(entry[key], f"{where}.{key}")
+        for key in ("fixed", "usual"):
+            if key in entry:
+                if type(entry[key]) is not bool:
+                    raise ValueError(f"{where}.{key} must be true or false")
+                if entry[key]:
+                    row[key] = True
+        found.append(row)
+    return found
+
+
+def binding(parameters):
+    """The agent's binding, checked: the job for clingo, with what the reader needs beside it."""
+    known = {"facts", "unknowns", "rules", "ask", "words", "claim"}
+    if not isinstance(parameters, dict) or not {"facts", "unknowns", "rules", "ask"} <= set(parameters) <= known:
+        given = sorted(set(parameters) - known) if isinstance(parameters, dict) else []
+        raise ValueError("clingo needs facts, unknowns, rules and ask, and may have words and claim" +
+                         (f". It does not know {', '.join(given)}" if given else ""))
+    facts = _entries(parameters["facts"], "facts", 0, ENTRIES, ("text", "source"), ("means", "fixed"))
+    unknowns = _entries(parameters["unknowns"], "unknowns", 0, UNKNOWNS, ("text", "means"), ("source", "usual"))
+    rules = _entries(parameters["rules"], "rules", 1, ENTRIES, ("text", "means", "source"), ("fixed",))
+    if sum(len(row["text"]) for row in (*facts, *unknowns, *rules)) > TOTAL:
+        raise ValueError(f"facts, unknowns and rules hold up to {TOTAL:,} characters together. Split the question")
+    ask = parameters["ask"]
+    if not isinstance(ask, list) or len(ask) > 12 or not all(isinstance(item, str) and _SIGNATURE.fullmatch(item) for item in ask) \
+            or len(set(ask)) != len(ask):
+        raise ValueError('ask lists up to 12 different predicates as name/arity, such as ["gets/2"], or is [] to ask only '
+                         'whether the rules can all hold')
+    words = parameters.get("words", {})
+    if not isinstance(words, dict) or len(words) > 24:
+        raise ValueError('words maps up to 24 predicates to plain words, such as {"gets/2":"{0} gets £{1}"}')
+    checked = {}
+    for signature, text in words.items():
+        if not _SIGNATURE.fullmatch(signature):
+            raise ValueError(f"words names {signature[:40]!r}. Name a predicate as name/arity, such as gets/2")
+        text = _words(text, f"words[{signature!r}]", 120)
+        arity = int(signature.rsplit("/", 1)[1])
+        if any(int(n) >= arity for n in _PLACE.findall(text)) or {"{", "}"} & set(_PLACE.sub("", text)):
+            raise ValueError(f"words[{signature!r}] may use " + (f"{{0}} to {{{arity - 1}}}" if arity else "no braces") +
+                             f" for the arguments of {signature}, and no other braces")
+        checked[signature] = text
+    claim = parameters.get("claim")
+    if claim is not None:
+        claim = _clingo(claim, "claim").removesuffix(".").strip()
+    return dict(facts=facts, unknowns=unknowns, rules=rules, ask=list(ask), words=dict(sorted(checked.items())), claim=claim)
+
+
+# The process.
+
+def _memory(pid):
+    """What a process holds now, in bytes."""
+    try:
+        return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except OSError:
+        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return int(shown or 0) * 1024
+
+
+def _isolated(job):
+    """Run a job in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
+    with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
+        env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase())
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("clingo_run.py"))], cwd=box, env=env,
+                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        given, heavy, waited = json.dumps(job | dict(limits=dict(ground=GROUND, conflicts=CONFLICTS, seconds=SECONDS))), False, 0.0
+        try:
+            while True:
+                try:
+                    out, problem = process.communicate(given, timeout=0.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    given, heavy, waited = None, heavy or _memory(process.pid) > MEMORY, waited + 0.1
+                    if heavy or waited > WAITING:
+                        os.killpg(process.pid, signal.SIGKILL)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+    if waited > WAITING and not heavy:
+        raise ValueError(f"clingo gave no answer within {WAITING} seconds and was stopped")
+    if heavy:
+        raise ValueError(f"clingo needed more than {MEMORY >> 20:,} MB of memory. Narrow the ranges, such as 1..1000, or split the question")
+    if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
+        raise ValueError(f"clingo was stopped after {SECONDS} second{'s' if SECONDS != 1 else ''} of computing. Narrow the ranges or "
+                         "declare fewer unknowns")
+    if process.returncode or not out.strip():
+        raise ValueError(f"clingo could not run. {' '.join(problem.split())[-300:]}")
+    return json.loads(out)
+
+
+# What the run found, in the reader's words. Nothing here searches: it reads what clingo returned.
+
+def _value(part):
+    kind, value = part
+    if kind == "n":
+        return f"{value:,}" if abs(value) >= 10_000 else str(value)
+    if kind == "c":
+        return value.replace("_", " ")
+    return value
+
+
+def _listed(items, last="and"):
+    items = list(items)
+    if len(items) > 8:
+        items = [*items[:7], f"{len(items) - 7} more"]
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {last} {items[-1]}"
+
+
+def _upper(text):
+    return text[:1].upper() + text[1:]
+
+
+def _bits(mask):
+    return bin(mask).count("1")
+
+
+class _Reading:
+    """What one run found, with each answer and case put into words."""
+
+    def __init__(self, job, got):
+        self.job, self.got = job, got
+        self.atoms, self.words, self.claim = got.get("atoms", {}), job["words"], job["claim"]
+        self.asked = set(job["ask"])
+        self.unknowns = job["unknowns"]
+        self.answers = [(tuple(row["must"]), tuple(row["may"])) for row in got["answers"]]
+        self.combos = {mask: (opened, answer) for mask, opened, answer in got["combos"]}
+        self.cases = {mask: answer for mask, (_, answer) in self.combos.items() if answer >= 0}
+        self.usual = sum(1 << k for k, row in enumerate(self.unknowns) if row.get("usual"))
+        self.reference = min(self.combos, key=lambda mask: (_bits(mask ^ self.usual), mask)) if self.combos else None
+
+    def answer(self, mask):
+        """The answer of one combination: what must hold and what may, or None where the rules rule it out."""
+        index = self.combos[mask][1]
+        return self.answers[index] if index >= 0 else None
+
+    def say(self, atom):
+        signature, parts = self.atoms.get(atom, (None, []))
+        if signature is None and "(" not in atom:
+            signature = f"{atom}/0"  # An atom without arguments needs no reading to find its words.
+        template = self.words.get(signature)
+        if template is None:
+            return atom
+        values = [_value(part) for part in parts]
+        return _PLACE.sub(lambda match: values[int(match[1])], template)
+
+    def claimed(self, answer):
+        """The claim, and whether it holds in a case, in words."""
+        truth = self.truth(answer)
+        if truth == "ruled out":
+            return "no case fits the rules"
+        words = self.say(self.claim)
+        return {"yes": words, "no": f"it is not so that {words}", "open": f"{words} or not, as the case goes"}[truth]
+
+    def zero(self):
+        """The atoms without arguments that were asked about: a yes or no each, so their no is said too."""
+        return [signature.removesuffix("/0") for signature in self.job["ask"] if signature.endswith("/0")]
+
+    def shown(self, atoms):
+        return tuple(atom for atom in atoms if self.atoms.get(atom, [None])[0] in self.asked)
+
+    def holds(self, answer):
+        return [self.say(atom) for atom in self.shown(answer[0])]
+
+    def also(self, answer):
+        return [self.say(atom) for atom in self.shown(atom for atom in answer[1] if atom not in answer[0])]
+
+    def told(self, answer, against=None):
+        """An answer in words: what holds in the case, what may hold as well, and what no longer holds of what held in
+        the answer it is set against."""
+        if answer is None:
+            return "no case fits the rules"
+        if not self.asked:
+            return "the rules can all hold"
+        holds, also = self.holds(answer), self.also(answer)
+        gone = [atom for atom in self.zero() if atom not in answer[1]]
+        if against is not None and not holds and not also:
+            gone += [atom for atom in self.shown(against[0]) if atom not in answer[1] and atom not in gone]
+        nots = [self.say(atom) for atom in gone]
+        parts = [_listed(holds)] if holds else []
+        if also:
+            parts.append(also[0] + " may hold" if len(also) == 1 else f"any of these may hold: {_listed(also, 'or')}")
+            if holds:
+                parts[-1] = parts[-1].replace(" hold", " hold as well", 1)
+        if nots:
+            parts.append("it is not so that " + " nor that ".join(nots))
+        return ", and ".join(parts) if parts else "none of what was asked holds"
+
+    def truth(self, answer):
+        """Whether the claim holds in a case: yes, no, open (in some ways the case can go and not others), or ruled out."""
+        if answer is None:
+            return "ruled out"
+        return "yes" if self.claim in answer[0] else "open" if self.claim in answer[1] else "no"
+
+    def outcome(self, mask):
+        """What counts as the answer of a combination: whether the claim holds, or else all that was asked."""
+        answer = self.answer(mask)
+        if self.claim:
+            return self.truth(answer)
+        return None if answer is None else (self.shown(answer[0]), self.shown(answer[1]))
+
+    def ways(self):
+        """The combinations an unknown is weighed across: those the rules allow, or, when the only question is whether
+        the rules can all hold, every combination that can arise."""
+        return self.cases if (self.asked or self.claim) else self.combos
+
+    def turns(self):
+        """For each unknown: in how many of the ways the others can fall it changes the answer, out of how many."""
+        ways, found = self.ways(), []
+        for k in range(len(self.unknowns)):
+            bit = 1 << k
+            pairs = [(mask, mask | bit) for mask in ways if not mask & bit and mask | bit in ways]
+            found.append((sum(self.outcome(a) != self.outcome(b) for a, b in pairs), len(pairs)))
+        return found
+
+    def turning(self, k):
+        """The pair of combinations nearest the reference, without and with one unknown, where it changes the answer."""
+        bit, ways = 1 << k, self.ways()
+        pairs = [mask for mask in ways if not mask & bit and mask | bit in ways and self.outcome(mask) != self.outcome(mask | bit)]
+        if not pairs or self.reference is None:
+            return None
+        base = min(pairs, key=lambda mask: (_bits(mask ^ (self.reference & ~bit)), mask))
+        return base, base | bit
+
+    def either(self, k):
+        """The combination nearest the reference, without and with one unknown, or None if it is never both.
+        Combinations the rules allow come first."""
+        bit = 1 << k
+        if self.reference is None:
+            return None
+        for ways in (self.ways(), self.combos):
+            pairs = [mask for mask in ways if not mask & bit and mask | bit in ways]
+            if pairs:
+                base = min(pairs, key=lambda mask: (_bits(mask ^ (self.reference & ~bit)), mask))
+                return base, base | bit
+        return None
+
+    def tour(self):
+        """Every combination once, from the reference, each step to the nearest one not yet seen."""
+        if self.reference is None:
+            return []
+        left, path = set(self.combos) - {self.reference}, [self.reference]
+        while left:
+            here = path[-1]
+            step = min(left, key=lambda mask: (_bits(mask ^ here), mask))
+            path.append(step)
+            left.discard(step)
+        return path
+
+    def entry(self, ident):
+        section = {"f": "facts", "r": "rules", "u": "unknowns"}[ident[0]]
+        row = self.job[section][int(ident[1:]) - 1]
+        return dict(means=row.get("means") or row["text"], source=row.get("source", ""))
+
+    def where(self, mask):
+        """A combination in words: which unknowns are so in it."""
+        n = len(self.unknowns)
+        named = [self.unknowns[k]["means"] for k in range(n) if mask >> k & 1]
+        if not named:
+            return f"if none of the {n} unknowns is so" if n > 1 else f"unless {self.unknowns[0]['means']}" if n else ""
+        if len(named) == n:
+            return f"if {_listed(named)}"
+        if n - len(named) == 1:
+            return f"if {_listed(named)}, but not {next(self.unknowns[k]['means'] for k in range(n) if not mask >> k & 1)}"
+        return f"if {_listed(named)}, and none of the other unknowns is so"
+
+
+def _give_up_words(reading, found):
+    """The fewest rules or facts to give up so a case fits, and a set that cannot all hold, in words."""
+    parts = []
+    sets = found.get("give_up") or []
+    if sets:
+        size = len(sets[0])
+        means = [[reading.entry(ident)["means"] for ident in ids] for ids in sets]
+        if size == 1:
+            fit = "a case fit" if reading.unknowns else "the rest hold"
+            parts.append(f"Giving up any one of these would let {fit}: {_listed((m[0] for m in means), 'or')}" +
+                         (", among others." if found.get("more") else "."))
+        else:
+            parts.append(f"The fewest to give up are {size} at a time: " + "; or ".join(_listed(m) for m in means) +
+                         ("; among others." if found.get("more") else "."))
+    if found.get("clash"):
+        parts.append(f"These cannot all hold together: {_listed(reading.entry(ident)['means'] for ident in found['clash'])}.")
+    return parts
+
+
+def _silent(reading):
+    """Each fact nobody stated that a rule read as not so, and whether it would change the answer where it was tried."""
+    at = reading.got.get("doubted_at")
+    base = reading.answer(at) if at in reading.combos else None
+    found = []
+    for row in reading.got.get("silent", []):
+        answer = (tuple(row["answer"]["must"]), tuple(row["answer"]["may"])) if row["answer"] is not None else None
+        if reading.claim:
+            changes = reading.truth(answer) != reading.truth(base)
+        else:
+            def asked(pair):
+                return None if pair is None else (reading.shown(pair[0]), reading.shown(pair[1]))
+            changes = asked(answer) != asked(base)
+        found.append(dict(atom=row["atom"], by=row["by"], changes=changes, answer=answer))
+    return found
+
+
+def _says(reading, status, turns, hinge, silent):
+    """The one line a reader gets: what follows, what turns it over and the answer either way, and what it leans on."""
+    job, got = reading.job, reading.got
+    n, cases, combos = len(job["unknowns"]), len(reading.cases), len(reading.combos)
+    parts = []
+    if not cases:
+        whatever = f", however the {n} unknowns fall" if n > 1 else f", whether or not {job['unknowns'][0]['means']}" if n else ""
+        parts.append((f"No case fits these rules{whatever}" if n else "These rules cannot all hold at once") +
+                     f"{', so nothing follows from them' if reading.claim else ''}.")
+        parts += _give_up_words(reading, got.get("none") or {})
+    else:
+        these = "the one case" if cases == 1 else f"the {cases} cases"
+        here = reading.answer(reading.reference)
+        if reading.claim:
+            claimed = reading.say(reading.claim)
+            if claimed == reading.claim:
+                claimed += " holds"
+            yes = sum(reading.truth(reading.answers[index]) == "yes" for index in reading.cases.values())
+            if status == "supported":
+                parts.append(f"{_upper(claimed)} in {'every one of ' if cases > 1 else ''}{these} the rules leave open.")
+            elif yes == 0:
+                parts.append(f"{_upper(claimed)} in none of {these} the rules leave open.")
+            else:
+                truth = reading.truth(here)
+                at = ({"yes": ", as it is", "no": ", but not", "open": ", and either way"}[truth] + f" {reading.where(reading.reference)}"
+                      if truth in ("yes", "no", "open") else "")
+                parts.append(f"{_upper(claimed)} in {yes} of {these} the rules leave open{at}.")
+        elif job["ask"]:
+            if len({reading.outcome(mask) for mask in reading.cases}) == 1:
+                one = here if here is not None else reading.answers[next(iter(reading.cases.values()))]
+                parts.append(f"In {'every one of ' if cases > 1 else ''}{these} the rules leave open, {reading.told(one)}.")
+            elif here is None:
+                parts.append(f"{_upper(reading.where(reading.reference))}, no case fits the rules. The rules leave {these} open.")
+                parts += _give_up_words(reading, dict(got.get("ruled", [])).get(reading.reference, {}))
+            else:
+                alike = sum(reading.outcome(mask) == reading.outcome(reading.reference) for mask in reading.cases)
+                parts.append(f"{_upper(reading.where(reading.reference))}, {reading.told(here)}, as in {alike} of {these} the rules leave open.")
+        elif here is None:
+            parts.append(f"{_upper(reading.where(reading.reference))}, these rules cannot all hold at once. They can in {cases} of the "
+                         f"{combos} combinations of the unknowns.")
+            parts += _give_up_words(reading, dict(got.get("ruled", [])).get(reading.reference, {}))
+        else:
+            parts.append(f"The rules can all hold together in {cases} of the {combos} combinations of the unknowns." if cases < combos
+                         else "The rules can all hold together" + (f", however the {n} unknowns fall." if n > 1 else "."))
+        if hinge:
+            turning = {k: reading.turning(k) for k in hinge}
+            first = min(hinge, key=lambda k: (turning[k] is None, turning[k] and _bits(turning[k][0] ^ (reading.reference & ~(1 << k))), k))
+            turned, ways = turns[first]
+            others = [k for k in hinge if k != first][:2]
+            tie = "".join(f", and as much on whether {job['unknowns'][k]['means']}" for k in others)
+            sentence = (f"It turns most on whether {job['unknowns'][first]['means']}{tie}, {'each changing' if others else 'which changes'} "
+                        f"the answer in {turned} of the {ways} way{'s' if ways != 1 else ''} the other unknowns can fall")
+            pair = turning[first]
+            if pair and reading.reference in pair:
+                there = pair[0] if pair[1] == reading.reference else pair[1]
+                lead = "if not" if there == pair[0] else "if so"
+                said = reading.claimed(reading.answer(there)) if reading.claim else reading.told(reading.answer(there), here)
+                sentence += f": {lead}, {said}"
+            elif pair:
+                bit = 1 << first
+                context = [job["unknowns"][k]["means"] for k in range(n) if pair[0] >> k & 1 and k != first]
+                when = f"when {_listed(context)}" if context else "when none of the other unknowns is so"
+                without, with_it = reading.answer(pair[0]), reading.answer(pair[1])
+                if reading.claim and {reading.truth(without), reading.truth(with_it)} == {"yes", "no"}:
+                    sentence += f": {when}, {reading.say(reading.claim)} only if {'not' if reading.truth(without) == 'yes' else 'so'}"
+                elif reading.claim:
+                    sentence += f": {when}, {reading.claimed(without)} if not, and {reading.claimed(with_it)} if so"
+                else:
+                    sentence += f": {when}, {reading.told(without)} if not, and {reading.told(with_it, without)} if so"
+            parts.append(sentence + ".")
+        elif n:
+            parts.append(f"None of the {n} unknowns changes it." if n > 1 else f"Whether {job['unknowns'][0]['means']} does not change it.")
+        if cases < combos and (job["ask"] or reading.claim):
+            parts.append(f"The rules rule out {combos - cases} of the {combos} combinations of the unknowns.")
+    lean = "It counts anything nobody stated as not so"
+    changed = [row for row in silent if row["changes"]]
+    if changed:
+        more = len(changed) - 1
+        lean += f": if it were so that {reading.say(changed[0]['atom'])}, the answer would change"
+        lean += f", and so it would for {more} more such fact{'s' if more != 1 else ''}" if more else ""
+    elif silent:
+        lean += f", and none of the {len(silent)} such fact{'s' if len(silent) != 1 else ''} it read would change the answer"
+    parts.append(lean + ".")
+    if got.get("dropped"):
+        parts.append(f"A division in {_listed(reading.entry(i)['means'] for i in got['dropped'])} drops its remainder.")
+    return " ".join(parts)
+
+
+def _follows(reading):
+    """What holds in every case the rules leave open, and what only in some."""
+    if not reading.cases:
+        return dict(every=[], some=[])
+    musts = [set(reading.shown(reading.answers[index][0])) for index in reading.cases.values()]
+    mays = set().union(*(set(reading.shown(reading.answers[index][1])) for index in reading.cases.values()))
+    every = set.intersection(*musts)
+    return dict(every=[reading.say(atom) for atom in sorted(every)], some=[reading.say(atom) for atom in sorted(mays - every)])
+
+
+def _shows(reading, turns, hinge, silent, says):
+    """Everything the living form needs, already worked out. The page only looks it up."""
+    job, got = reading.job, reading.got
+    answers = list(reading.answers)
+    for row in silent:
+        if row["answer"] is not None and row["answer"] not in answers:
+            answers.append(row["answer"])
+    counted = {}
+    for index in reading.cases.values():
+        counted[index] = counted.get(index, 0) + 1
+    used = {ident for _, row in got.get("ruled", []) for ids in [*row["give_up"], row.get("clash") or []] for ident in ids}
+    if got.get("none"):
+        used |= {ident for ids in [*got["none"]["give_up"], got["none"].get("clash") or []] for ident in ids}
+    used |= {row["by"] for row in silent} | set(got.get("dropped", []))
+    shows = dict(
+        says=says,
+        unknowns=[dict(means=row["means"], atom=got["unknowns"][k]["atom"], usual=bool(row.get("usual")), arises=got["unknowns"][k]["arises"],
+                       source=row.get("source", ""), turns=turns[k][0], ways=turns[k][1]) for k, row in enumerate(job["unknowns"])],
+        combos=[[mask, opened, index] for mask, (opened, index) in sorted(reading.combos.items())],
+        answers=[dict(holds=reading.holds(answer), may=reading.also(answer), claim=reading.truth(answer) if reading.claim else None,
+                      cases=counted.get(index, 0)) for index, answer in enumerate(answers)],
+        reference=reading.reference, usual=reading.usual, hinge=hinge, tour=reading.tour(),
+        ruled={str(mask): dict(give_up=row["give_up"], more=row["more"], clash=row.get("clash")) for mask, row in got.get("ruled", [])},
+        ruled_more=got.get("ruled_more", 0), none=got.get("none"),
+        entries={ident: reading.entry(ident) for ident in sorted(used)},
+        silent=[dict(says=reading.say(row["atom"]), atom=row["atom"], by=row["by"], changes=row["changes"],
+                     answer=-1 if row["answer"] is None else answers.index(row["answer"])) for row in silent],
+        silent_more=got.get("silent_more", 0), doubted_at=got.get("doubted_at"),
+        claim=reading.say(reading.claim) if reading.claim else None, asked=bool(job["ask"]),
+        counts=dict(cases=len(reading.cases), combos=len(reading.combos), unknowns=len(job["unknowns"]), most=1 << UNKNOWNS),
+        leans=[_LIMITATIONS[0], *([f"A division in {_listed(reading.entry(i)['means'] for i in got['dropped'])} drops its remainder."]
+                                  if got.get("dropped") else [])],
+    )
+    size = len(json.dumps(shows, separators=(",", ":"), ensure_ascii=False).encode())
+    if size > SHOWS:  # Too many different answers to carry in full: each keeps its first words and says how many more.
+        for row in shows["answers"]:
+            for key in ("holds", "may"):
+                if len(row[key]) > 8:
+                    row[key] = [*row[key][:7], f"{len(row[key]) - 7} more"]
+        size = len(json.dumps(shows, separators=(",", ":"), ensure_ascii=False).encode())
+    return shows if size <= SHOWS else None
+
+
+def digest(job):
+    """One short name for a binding, the same wherever it is worked out."""
+    return hashlib.sha256(json.dumps(job, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def read(job, got):
+    """Status, details and any counterexample, from what the process returned."""
+    reading = _Reading(job, got)
+    turns = reading.turns()
+    top = max((turned for turned, _ in turns), default=0)
+    hinge = [k for k, (turned, _) in enumerate(turns) if turned == top] if top else []
+    silent = _silent(reading)
+    cases, counterexample = reading.cases, None
+    none = got.get("none") or {}
+    if not cases:
+        status = "inconclusive" if reading.claim else "counterexample"
+        if not reading.claim:
+            counterexample = dict(no_case=True, give_up=[[reading.entry(i)["means"] for i in ids] for ids in none.get("give_up", [])],
+                                  clash=[reading.entry(i)["means"] for i in none.get("clash") or []])
+    elif reading.claim:
+        status = "supported" if {reading.truth(reading.answers[index]) for index in cases.values()} == {"yes"} else "counterexample"
+        if status == "counterexample":
+            mask = min((mask for mask in cases if reading.truth(reading.answer(mask)) != "yes"),
+                       key=lambda mask: (_bits(mask ^ reading.reference), mask))
+            counterexample = dict(unknowns={reading.unknowns[k]["means"]: bool(mask >> k & 1) for k in range(len(reading.unknowns))},
+                                  claim=reading.truth(reading.answer(mask)), answer=reading.told(reading.answer(mask)))
+    else:
+        status = "supported"
+    says = _says(reading, status, turns, hinge, silent)
+    either = {}
+    for k, row in enumerate(job["unknowns"]):
+        pair = reading.either(k)
+        either[row["means"]] = None if pair is None else {
+            "if not": reading.told(reading.answer(pair[0])), "if so": reading.told(reading.answer(pair[1])),
+            "where": [reading.unknowns[j]["means"] for j in range(len(reading.unknowns)) if pair[0] >> j & 1], "turns": turns[k][0] > 0}
+    here = reading.answer(reading.reference) if reading.reference is not None else None
+    differ = sum(reading.outcome(mask) != reading.outcome(reading.reference) for mask in reading.combos)
+    details = dict(
+        says=says, cases=len(cases), combinations=len(reading.combos), unknowns=len(job["unknowns"]),
+        follows=_follows(reading), hinge=[job["unknowns"][k]["means"] for k in hinge],
+        turns={row["means"]: list(turns[k]) for k, row in enumerate(job["unknowns"])}, either_way=either,
+        reference=dict(unknowns=[reading.unknowns[k]["means"] for k in range(len(reading.unknowns)) if (reading.reference or 0) >> k & 1],
+                       answer=reading.told(here), claim=reading.truth(here) if reading.claim else None),
+        ruled=[dict(unknowns=[reading.unknowns[k]["means"] for k in range(len(reading.unknowns)) if mask >> k & 1],
+                    give_up=[[reading.entry(i)["means"] for i in ids] for ids in row["give_up"]],
+                    clash=[reading.entry(i)["means"] for i in row["clash"]] if row.get("clash") else None)
+               for mask, row in got.get("ruled", [])[:8]],
+        silent=[dict(atom=row["atom"], says=reading.say(row["atom"]), read_by=reading.entry(row["by"])["means"], changes=row["changes"],
+                     fact=row["atom"] + ".", answer=reading.told(row["answer"])) for row in silent],
+        room=dict(differ=differ, of=len(reading.combos)), digest=digest(job),
+        search=dict(conflicts=got["conflicts"], ground=got["ground"]),
+    )
+    if got.get("dropped"):
+        details["dropped_remainder"] = [reading.entry(i)["means"] for i in got["dropped"]]
+    if got.get("unchecked"):
+        details["unchecked"] = [reading.entry(i)["means"] for i in got["unchecked"]]
+    details["shows"] = _shows(reading, turns, hinge, silent, says)
+    return status, details, counterexample
+
+
+def run(claim: Claim) -> Evidence:
+    """What follows from the agent's rules in every case its unknowns leave open."""
+    if not claim.parameters:
+        return Evidence(NAME, claim.id, KIND, "skipped", {"reason": "No clingo binding."})
+    try:
+        job = binding(claim.parameters)
+    except ValueError as error:
+        return Evidence(NAME, claim.id, KIND, "error", {"error": str(error)})
+    if importlib.util.find_spec("clingo") is None:
+        return Evidence(NAME, claim.id, KIND, "unavailable", {"dependency": "clingo"})
+    try:
+        got = _isolated(job)
+    except ValueError as error:
+        return Evidence(NAME, claim.id, KIND, "error", {"error": str(error)})
+    if "error" in got:
+        if got.get("stopped"):
+            return Evidence(NAME, claim.id, KIND, "inconclusive", dict(says=f"{got['error']}, so it claims nothing.", stopped=got["error"]),
+                            _LIMITATIONS)
+        return Evidence(NAME, claim.id, KIND, "error", {"error": got["error"]})
+    status, details, counterexample = read(job, got)
+    limitations = _LIMITATIONS + ((f"It could not check {_listed(details['unchecked'])} for numbers that wrap round.",)
+                                  if details.get("unchecked") else ())
+    return Evidence(NAME, claim.id, KIND, status, details, limitations, counterexample)
+
+
+def answers_by_case(parameters):
+    """What clingo found in each combination of the unknowns, as plain atoms, for a second method to set beside it.
+
+    Keys are the unknowns that are so in a combination. Values are what must hold and what may, or None where the
+    rules rule the combination out. A combination that cannot arise at all is left out."""
+    job = binding(parameters)
+    got = _isolated(job)
+    if "error" in got:
+        raise ValueError(got["error"])
+    reading = _Reading(job, got)
+    return {frozenset(got["unknowns"][k]["atom"] for k in range(len(job["unknowns"])) if mask >> k & 1):
+            None if (answer := reading.answer(mask)) is None else (frozenset(answer[0]), frozenset(answer[1]))
+            for mask in reading.combos}
+
+
+# The push: a doubter names one silent fact or rule, a stranger says what is usual, and the rules run again with it.
+
+def pushed(parameters, doubt):
+    """The binding with one doubt worked in: a fact taken as so, a rule added, or a new unknown declared."""
+    if not isinstance(doubt, dict) or len({"fact", "rule", "unknown"} & set(doubt)) != 1:
+        raise ValueError('A doubt is {"fact":"died_before(son).","source":...}, {"rule":...,"means":...,"source":...} '
+                         'or {"unknown":"{ will }.","means":...}')
+    changed = {key: list(value) if isinstance(value, list) else value for key, value in parameters.items()}
+    if "fact" in doubt:
+        changed["facts"] = [*changed["facts"], dict(text=doubt["fact"], source=doubt.get("source", "the doubter"))]
+    elif "unknown" in doubt:
+        changed["unknowns"] = [*changed["unknowns"], dict(text=doubt["unknown"], means=doubt.get("means", doubt["unknown"]))]
+    else:
+        changed["rules"] = [*changed["rules"], dict(text=doubt["rule"], means=doubt.get("means", doubt["rule"]),
+                                                    source=doubt.get("source", "the doubter"))]
+    return changed
+
+
+def push(parameters, doubt):
+    """Run the rules again with one doubt worked in, and say whether the answer lands inside the room the first run left
+    itself.
+
+    The room is every answer the first run gave across the combinations of its unknowns. The answer lands where the new
+    run's own reference combination puts it, as a reader would be told. Inside the room it earns 100 less the room's
+    width, the share of combinations whose answer already differed from the reference. Outside it earns nothing, and
+    the result is labelled with what it leans on."""
+    before_job, after_job = binding(parameters), binding(pushed(parameters, doubt))
+    before, after = _isolated(before_job), _isolated(after_job)
+    for got in (before, after):
+        if "error" in got:
+            raise ValueError(got["error"])
+    old, new = _Reading(before_job, before), _Reading(after_job, after)
+    room = {old.outcome(mask) for mask in old.combos}
+    landed = new.outcome(new.reference) if new.combos else None
+    held = new.reference is not None and landed in room
+    differ = sum(old.outcome(mask) != old.outcome(old.reference) for mask in old.combos) if old.combos else 0
+    width = round(100 * differ / len(old.combos)) if old.combos else 100
+    named = doubt.get("means") or doubt.get("fact") or doubt.get("rule") or doubt.get("unknown")
+    return dict(held=held, earned=100 - width if held else 0, width=width, label="held" if held else f"leans on {named}",
+                outside=len({new.outcome(mask) for mask in new.combos} - room),
+                before=read(before_job, before)[1]["says"], after=read(after_job, after)[1]["says"])
