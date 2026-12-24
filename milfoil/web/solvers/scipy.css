@@ -58,7 +58,8 @@
 .solver-form[data-solver="scipy"] svg .inside { fill: var(--sp-blue) }
 .solver-form[data-solver="scipy"] svg .beyond { fill: var(--sp-pink) }
 .solver-form[data-solver="scipy"] svg .bar.broken .inside,
-.solver-form[data-solver="scipy"] svg .bar.broken .beyond { fill: var(--sp-muted); opacity: .55 }
+.solver-form[data-solver="scipy"] svg .bar.broken .beyond,
+.solver-form[data-solver="scipy"] svg .broken-swatch { fill: var(--sp-muted); opacity: .55 }
 .solver-form[data-solver="scipy"] svg .broken-mark { fill: var(--sp-ink); font-size: 11px; font-weight: 600 }
 .solver-form[data-solver="scipy"] svg .clip { fill: var(--sp-pink); font-size: 11px }
 .solver-form[data-solver="scipy"] svg .bar.at rect:not(.hit) { stroke: var(--sp-ink); stroke-width: 1.5 }

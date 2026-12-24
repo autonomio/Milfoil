@@ -83,7 +83,7 @@ for (const file of process.argv.slice(2)) {
   const to = good.length ? good.reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a) : at;
   expect(marked(host)[0] === to, `${name}: the move ends at bar ${to}, the nearest that holds, not ${marked(host)[0]}`);
   if (!good.length) expect(reading.textContent.startsWith("Nowhere in its range"), `${name}: with no bar that holds, the move says so`);
-  else if (to !== at) expect(reading.textContent.startsWith("The nearest setting where even the worst found is"), `${name}: the move says why it stops there`);
+  else if (to !== at) expect(/^The nearest setting to (what you would do anyway|what you lean to|the best guess) where even the worst found is/.test(reading.textContent), `${name}: the move says why it stops there`);
 
   // The thread: one quantity moved walks to its bar; between two bars both are marked; anything else has nothing.
   const numeric = !shows.decide?.[first]?.options;
