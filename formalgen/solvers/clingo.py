@@ -6,7 +6,7 @@ neither stated nor declared counts as not so, which is the main risk, so every r
 way and says whether any of them would change the answer.
 
 The program runs in a process of its own that can open no file, with its memory watched from here. clingo's own parser
-reads it there, and nothing is grounded until every statement has passed the checks in clingo_run. Limits count ground
+reads it there, and nothing is grounded until every statement has passed the checks in _clingo_run. Limits count ground
 statements and conflicts, never seconds, so a repeat gives the same answer, byte for byte.
 """
 
@@ -23,6 +23,7 @@ import sys
 import tempfile
 
 from ..solver_evidence import Claim, Evidence
+from . import Card
 
 
 NAME, KIND, ORDER = "clingo", "consequence", 60
@@ -62,7 +63,7 @@ FORMAT = (
     'not injured(X).","means":"birds fly unless they are penguins or injured","source":"usual"}],"ask":["flies/1"],'
     '"words":{"flies/1":"{0} flies"}}')
 GUIDE = (
-    "clingo asks what follows from the rules in every case still possible, and which unknown fact turns the answer over. "
+    "It asks what follows from the rules in every case still possible, and which unknown fact turns the answer over. "
     "Find out first the rules really in force, with their exceptions, each with its source: the law and its section, the policy, "
     "or what the people themselves agreed. Then list every fact the answer could turn on that nobody has stated, and declare each "
     "as an unknown, because clingo counts anything unstated as not so. Before sending, ask the doubter's question yourself: which "
@@ -178,7 +179,7 @@ def _isolated(job):
     """Run a job in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase())
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("clingo_run.py"))], cwd=box, env=env,
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_clingo_run.py"))], cwd=box, env=env,
                                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True)
         given, heavy, waited = json.dumps(job | dict(limits=dict(ground=GROUND, conflicts=CONFLICTS, seconds=SECONDS))), False, 0.0
@@ -579,12 +580,15 @@ def _shows(reading, turns, hinge, silent, says):
         leans=[_LIMITATIONS[0], *([f"A division in {_listed(reading.entry(i)['means'] for i in got['dropped'])} drops its remainder."]
                                   if got.get("dropped") else [])],
     )
-    size = len(json.dumps(shows, separators=(",", ":"), ensure_ascii=False).encode())
-    if size > SHOWS:  # Too many different answers to carry in full: each keeps its sentence, which names 8 at most.
+    if _size(shows) > SHOWS:  # Too many different answers to carry in full: each keeps its sentence, which names 8 at most.
         for row in shows["answers"]:
             del row["holds"], row["may"]
-        size = len(json.dumps(shows, separators=(",", ":"), ensure_ascii=False).encode())
-    return shows if size <= SHOWS else None
+    return shows if _size(shows) <= SHOWS else None
+
+
+def _size(shows):
+    """The size of details.shows as Milfoil measures it before it lets evidence through."""
+    return len(json.dumps(shows, allow_nan=False))
 
 
 def digest(job):
@@ -661,6 +665,8 @@ def run(claim: Claim) -> Evidence:
         got = _isolated(job)
     except ValueError as error:
         return Evidence(NAME, claim.id, KIND, "error", {"error": str(error)})
+    if got.get("unavailable"):
+        return Evidence(NAME, claim.id, KIND, "unavailable", {"dependency": "clingo"})
     if "error" in got:
         if got.get("stopped"):
             return Evidence(NAME, claim.id, KIND, "inconclusive", dict(says=f"{got['error']}, so it claims nothing.", stopped=got["error"]),
@@ -672,15 +678,23 @@ def run(claim: Claim) -> Evidence:
     return Evidence(NAME, claim.id, KIND, status, details, limitations, counterexample)
 
 
+def _answered(job):
+    """What clingo found for a job, or a ValueError that says why there is nothing."""
+    got = _isolated(job)
+    if got.get("unavailable"):
+        raise ValueError("clingo is not installed where its process runs")
+    if "error" in got:
+        raise ValueError(got["error"])
+    return got
+
+
 def answers_by_case(parameters):
     """What clingo found in each combination of the unknowns, as plain atoms, for a second method to set beside it.
 
     Keys are the unknowns that are so in a combination. Values are what must hold and what may, or None where the
     rules rule the combination out. A combination that cannot arise at all is left out."""
     job = binding(parameters)
-    got = _isolated(job)
-    if "error" in got:
-        raise ValueError(got["error"])
+    got = _answered(job)
     reading = _Reading(job, got)
     return {frozenset(got["unknowns"][k]["atom"] for k in range(len(job["unknowns"])) if mask >> k & 1):
             None if (answer := reading.answer(mask)) is None else (frozenset(answer[0]), frozenset(answer[1]))
@@ -725,10 +739,7 @@ def push(parameters, doubt):
     width, the share of combinations whose answer already differed from the reference. Outside it earns nothing, and
     the result is labelled with what it leans on."""
     before_job, after_job = binding(parameters), binding(pushed(parameters, doubt))
-    before, after = _isolated(before_job), _isolated(after_job)
-    for got in (before, after):
-        if "error" in got:
-            raise ValueError(got["error"])
+    before, after = _answered(before_job), _answered(after_job)
     old, new = _Reading(before_job, before), _Reading(after_job, after)
     room = {old.outcome(mask) for mask in old.combos}
     landed = new.outcome(new.reference) if new.combos else None
@@ -740,3 +751,8 @@ def push(parameters, doubt):
     return dict(held=held, earned=100 - width if held else 0, width=width, label="held" if held else f"leans on {named}",
                 outside=len({new.outcome(mask) for mask in new.combos} - room),
                 before=read(before_job, before)[1]["says"], after=read(after_job, after)[1]["says"])
+
+
+CARD = Card(
+    name=NAME, kind=KIND, order=ORDER, library="clingo", asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=FORMAT,
+    guide=GUIDE, hosted=False, packages=("clingo",))

@@ -14,7 +14,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from formalgen.solver_evidence import Claim
+from formalgen.solver_evidence import Claim, Evidence
 from formalgen.solvers import clingo as engine
 
 
@@ -231,6 +231,72 @@ class BindingTests(unittest.TestCase):
         self.assertEqual((job["words"], job["claim"], job["unknowns"][0]["means"]), ({"b/0": "b holds"}, "b", "c is so"))
 
 
+class CardTests(unittest.TestCase):
+    """Milfoil knows clingo by its card alone, and still loads where clingo is not installed."""
+
+    def test_its_card_is_found_with_the_others(self):
+        from formalgen.solvers import card, cards
+        self.assertIs(card("clingo"), engine.CARD)
+        self.assertIs(cards()["clingo"], engine.CARD)
+        one = engine.CARD
+        self.assertEqual((one.name, one.kind, one.order, one.library, one.asks), ("clingo", "consequence", 60, "clingo",
+                                                                                   "What follows from the rules?"))
+        self.assertEqual((one.hosted, one.alone, one.offered, one.packages, one.files, one.code, one.model),
+                         (False, False, True, ("clingo",), None, None, None))
+        self.assertIs(getattr(engine, one.run.__name__), engine.run)
+        self.assertEqual((one.binding, one.guide), (engine.FORMAT, engine.GUIDE))
+        names = [unit.name for unit in __import__("pkgutil").iter_modules([str(Path(engine.__file__).parent)])]
+        self.assertIn("_clingo_run", names)
+        self.assertNotIn("clingo_run", names)
+
+    def test_milfoil_loads_and_says_unavailable_where_clingo_cannot_be_imported(self):
+        code = ("import json, sys\n"
+                "sys.modules['clingo'] = None\n"
+                "from formalgen import milfoil\n"
+                "from formalgen.solvers import cards\n"
+                "from formalgen.solver_evidence import Claim\n"
+                "milfoil.LOCAL = True\n"
+                "claim = milfoil.Claim('c1', 'a test', parameters={'clingo': json.load(sys.stdin)})\n"
+                "found = milfoil.evaluate(claim, (milfoil.Stage(('clingo',)),))['evidence'][0]\n"
+                "direct = cards()['clingo'].run(Claim('c1', 'a test', parameters=claim.parameters['clingo']))\n"
+                "print(json.dumps([list(cards()), found['status'], found['details'], direct.status, 'clingo' in sys.modules\n"
+                "                  and sys.modules['clingo'] is not None]))")
+        done = subprocess.run([sys.executable, "-c", code], input=json.dumps(binding(["a."], ["b :- a."], ask=["b/0"])),
+                              capture_output=True, text=True, cwd=ROOT, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        names, status, details, direct, loaded = json.loads(done.stdout.splitlines()[-1])
+        self.assertIn("clingo", names)
+        self.assertGreater(len(names), 1)
+        self.assertEqual((status, details, direct, loaded), ("unavailable", {"dependency": "clingo"}, "unavailable", False))
+
+    def test_its_own_process_says_so_where_clingo_cannot_be_imported(self):
+        job = json.dumps(engine.binding(binding(["a."], ["b :- a."], ask=["b/0"])))
+        child = Path(engine.__file__).with_name("_clingo_run.py")
+        done = subprocess.run([sys.executable, "-S", "-B", "-P", str(child)], input=job, capture_output=True, text=True,
+                              timeout=60)
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, {"unavailable": True}), done.stderr[-2000:])
+        with patch.object(engine, "_isolated", return_value={"unavailable": True}), \
+                patch.object(engine.importlib.util, "find_spec", return_value=object()):
+            evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
+            self.assertEqual((evidence.status, evidence.details), ("unavailable", {"dependency": "clingo"}))
+            with self.assertRaisesRegex(ValueError, "^clingo is not installed where its process runs$"):
+                engine.answers_by_case(binding(["a."], ["b :- a."], ask=["b/0"]))
+
+    def test_a_hosted_desk_neither_offers_nor_runs_it(self):
+        from formalgen import milfoil
+        from milfoil import inquiry
+        claim = milfoil.Claim("c1", "a test", parameters={"clingo": binding(["a."], ["b :- a."], ask=["b/0"])})
+        with patch.object(milfoil, "LOCAL", False):
+            self.assertNotIn("clingo", inquiry.solver_guide())
+            self.assertEqual(inquiry.solver_bindings(["clingo"]), {})
+            with self.assertRaisesRegex(ValueError, "^clingo runs only on a local desk or the command line. Leave it out$"):
+                milfoil._validate_plan(claim, (milfoil.Stage(("clingo",)),))
+        with patch.object(milfoil, "LOCAL", True):
+            self.assertEqual(inquiry.solver_guide()["clingo"], [engine.ALWAYS, engine.CANNOT])
+            self.assertEqual(inquiry.solver_bindings(["clingo"]), {"guides": {"clingo": engine.GUIDE}, "clingo": engine.FORMAT})
+            milfoil._validate_plan(claim, (milfoil.Stage(("clingo",)),))
+
+
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class GuardTests(unittest.TestCase):
     """What could read a file, run code or take the computer is refused, or stopped from outside."""
@@ -389,8 +455,6 @@ class GuardTests(unittest.TestCase):
         self.assertTrue({"-B", "-P"} <= set(seen["command"]))
         self.assertTrue(seen["session"])
 
-    def test_it_names_itself_as_its_card_will(self):
-        self.assertEqual((engine.NAME, engine.KIND, engine.ORDER), ("clingo", "consequence", 60))
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
@@ -520,9 +584,20 @@ class LivingFormTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed")
+        # Besides the worked questions, an unknown that never arises, beside facts nobody stated that would change it.
+        never = dict(facts=[dict(text="child(aunt,(son;daughter)).", source="the question"),
+                            dict(text="step(uncle,niece).", source="the question")],
+                     unknowns=[dict(text="{ will }.", means="she left a will"),
+                               dict(text="{ adopted(aunt,son) } :- step(aunt,son).", means="she adopted the son")],
+                     rules=[dict(text="heir(C) :- child(aunt,C), not step(aunt,C), not will.", means="her children inherit",
+                                 source="the act"),
+                            dict(text="heir(C) :- adopted(aunt,C), not will.", means="so does a child she adopted", source="the act"),
+                            dict(text="heir(charity) :- will.", means="the will leaves it all to charity", source="the will")],
+                     ask=["heir/1"], words={"heir/1": "{0} inherits"})
         results = {}
-        for key in ("inheritance", "cafe", "migraine", "wedding", "castle"):
-            job = engine.binding(QUESTIONS[key]["binding"])
+        for key, parameters in [*((key, QUESTIONS[key]["binding"]) for key in ("inheritance", "cafe", "migraine", "wedding", "castle")),
+                                ("never", never)]:
+            job = engine.binding(parameters)
             got = engine._isolated(job)
             details = engine.read(job, got)[1]
             reading = engine._Reading(job, got)
@@ -544,6 +619,22 @@ class LivingFormTests(unittest.TestCase):
             done = subprocess.run([node, str(ROOT / "tests" / "solver_clingo_form.mjs"), str(path)], capture_output=True,
                                   text=True, timeout=120)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "0 problems"), done.stdout + done.stderr)
+
+
+    def test_what_the_form_needs_is_measured_as_milfoil_measures_it(self):
+        from formalgen import milfoil
+        job = engine.binding(QUESTIONS["inheritance"]["binding"])
+        got = engine._isolated(job)
+        full = engine.read(job, got)[1]["shows"]
+        size = len(json.dumps(full, allow_nan=False))
+        self.assertGreater(size, len(json.dumps(full, separators=(",", ":"), ensure_ascii=False).encode()),
+                           "Milfoil counts escapes and spaces that a compact count leaves out")
+        lean = {**full, "answers": [{key: value for key, value in row.items() if key not in ("holds", "may")} for row in full["answers"]]}
+        for limit, want in ((size, full), (size - 1, lean), (len(json.dumps(lean, allow_nan=False)) - 1, None)):
+            with self.subTest(limit=limit), patch.object(engine, "SHOWS", limit), patch.object(milfoil, "SHOWS", limit):
+                details = engine.read(job, got)[1]
+                self.assertEqual(details["shows"], want)
+                milfoil._shows(Evidence("clingo", "c1", "consequence", "supported", details))  # Milfoil lets it through.
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")

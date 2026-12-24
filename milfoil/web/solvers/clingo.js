@@ -3,11 +3,13 @@
 // The page may turn, look up, count, weigh and replay what a solver returned. It may never search, prove, draw anything
 // new or invent. Here the switches pick one combination of the declared unknowns, and its answer is looked up in
 // details.shows, never worked out. Counting squares is the only arithmetic, and a count of cases is never a chance.
+// A pull of the claim's thread names unknowns by their atoms, each true or false, or a fact nobody stated as true. Where
+// nothing was worked out for that world, the form says so and shows no other world's answer.
 
 const motionOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches && document.documentElement.dataset.motion !== "reduced";
 
 function shown(check) {
-  const shows = check?.details?.shows ?? check?.shows ?? null;
+  const shows = check?.details?.shows;
   return shows && Array.isArray(shows.combos) && Array.isArray(shows.answers) ? shows : null;
 }
 
@@ -22,6 +24,7 @@ const upper = text => text ? text[0].toUpperCase() + text.slice(1) : text;
 const bits = mask => { let n = 0; for (let m = mask; m; m &= m - 1) n++; return n; };
 const listed = (items, last = "and") => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`;
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+const plain = name => name.replace(/\s+/g, "");
 
 // Everything a drawing needs from one result, looked up once.
 function cases(shows) {
@@ -41,7 +44,32 @@ function fill(shows, look, mask, against) {
   return look.group(mask) === look.group(against) ? "full" : "empty";
 }
 
-export function glyph(parent, check) {
+// The count of cases in the sentence's own words, which the drawing goes under: else where it says no case fits, else
+// the end of the sentence. The words stay as they are.
+const COUNTS = [/(?:(?:every one|none|\d[\d,]*) of )?the (?:one case|\d[\d,]* (?:cases|combinations))(?![\w-])/, /No case fits|cannot all hold/];
+
+function hang(sentence, drawing, says) {
+  const nodes = [...sentence.childNodes];
+  for (const count of COUNTS) {
+    for (const [k, node] of nodes.entries()) {
+      if (node.nodeType !== 3) continue;
+      const text = node.textContent, from = Math.max(0, says ? text.indexOf(says) : 0), found = count.exec(text.slice(from));
+      if (!found) continue;
+      const start = from + found.index, end = start + found[0].length;
+      const counted = make("span", "clingo-counted");
+      counted.append(text.slice(start, end), drawing);
+      sentence.replaceChildren(...nodes.slice(0, k), ...[text.slice(0, start), counted, text.slice(end)].filter(part => part !== ""),
+        ...nodes.slice(k + 1));
+      return;
+    }
+  }
+  sentence.append(drawing);
+}
+
+// A check's drawing, until its form takes it: pressing the drawing replays the form's move.
+const drawings = new WeakMap();
+
+export function glyph(sentence, check) {
   const shows = shown(check);
   if (!shows) return null;
   const look = cases(shows), n = look.order.length, svgNS = "http://www.w3.org/2000/svg";
@@ -66,7 +94,7 @@ export function glyph(parent, check) {
     svg.setAttribute("width", String(columns * 5));
     svg.setAttribute("viewBox", `0 0 ${columns * 5} 10`);
     look.order.forEach((mask, k) => square(0.5 + Math.floor(k / rows) * 5, (rows === 2 ? 0.5 + (k % 2) * 5 : 3), 4, fill(shows, look, mask, look.saved)));
-  } else {  // Too many to draw one by one: the same three kinds as shares of one bar.
+  } else {  // Too many to draw one by one: the same kinds as shares of one bar.
     const counts = {full: 0, half: 0, empty: 0, out: 0};
     look.order.forEach(mask => counts[fill(shows, look, mask, look.saved)]++);
     const width = 48;
@@ -83,19 +111,24 @@ export function glyph(parent, check) {
       x += share;
     }
   }
-  parent.append(svg);
+  hang(sentence, svg, check.details.says);
+  drawings.set(check, svg);
   return svg;
 }
 
-export function show(parent, check, context = {}) {
+export function show(place, check, context = {}) {
   const shows = shown(check);
-  if (!shows) return {move() {}, pull() {}};
+  if (!shows) return null;
   const look = cases(shows), unknowns = shows.unknowns ?? [], n = unknowns.length, total = look.order.length;
   const hinge = new Set(shows.hinge ?? []);
-  let mask = look.saved, doubt = null, walking = null;
+  const rows = shows.silent ?? [];
+  // What a pull may name: the unknowns and the facts nobody stated, by their atoms as clingo printed them.
+  const named = new Map(), facts = new Map();
+  unknowns.forEach((row, k) => { named.set(row.atom, k); named.set(plain(row.atom), k); });
+  for (const row of rows) { facts.set(row.atom, row); facts.set(plain(row.atom), row); }
+  let mask = look.saved, doubt = null, missing = null, walking = null;
 
   const root = make("div", "clingo-form");
-  root.dataset.solver = "clingo";
 
   // What holds in the case the switches pick, in the words the result gave.
   const here = make("div", "clingo-here");
@@ -149,7 +182,7 @@ export function show(parent, check, context = {}) {
     return [m, cell];
   }));
   grid.addEventListener("keydown", event => {
-    const k = look.order.indexOf(mask), top = grid.firstElementChild?.offsetTop;
+    const k = Math.max(0, look.order.indexOf(mask)), top = grid.firstElementChild?.offsetTop;
     let columns = 0;
     for (const cell of grid.children) { if (cell.offsetTop !== top) break; columns++; }
     columns = Math.max(1, columns);
@@ -180,7 +213,7 @@ export function show(parent, check, context = {}) {
 
   // The facts nobody stated, which a rule read as not so: the main risk, with the answer had each been so.
   const silent = make("div", "clingo-silent");
-  const rows = shows.silent ?? [], pressed = new Map();  // Never written into shows: the desk keeps it as it came.
+  const pressed = new Map();  // Never written into shows: the desk keeps it as it came.
   if (rows.length) {
     silent.append(make("p", "clingo-silent-title", "Counted as not so, because nobody stated it:"));
     const list = make("div", "clingo-silent-list");
@@ -192,10 +225,8 @@ export function show(parent, check, context = {}) {
       if (row.changes) button.append(make("span", "clingo-would", "would change the answer"));
       button.addEventListener("click", () => {
         stop();
-        if (doubt === row) { doubt = null; draw(); return; }
-        doubt = row;
-        if (look.at.has(shows.doubted_at)) mask = shows.doubted_at;
-        draw();
+        if (doubt === row) { go(look.saved); return; }
+        suppose(row);
       });
       pressed.set(row, button);
       list.append(button);
@@ -207,7 +238,27 @@ export function show(parent, check, context = {}) {
   }
 
   root.append(here, switches, grid, legend, tools, silent);
-  parent.append(root);
+  place.append(root);
+
+  // Pressing the drawing under the sentence replays the walk.
+  const drawing = drawings.get(check);
+  drawings.delete(check);
+  if (drawing && total > 1) {
+    drawing.classList.add("clingo-replays");
+    drawing.addEventListener("click", () => move(true));
+  }
+
+  // What the form says where nothing was worked out for the world a pull names.
+  const NOTHING = "Nothing was worked out for this world.";
+  const tried = `Only the unknowns below were tried both ways${rows.length ? ", and each fact nobody stated as so, one at a time" : ""}.`;
+  const reasons = {
+    unnamed: names => `${tried} ${listed(names)} ${names.length === 1 ? "was" : "were"} not.`,
+    value: (atom, value) => `${atom} is either so or not, true or false, and was given ${JSON.stringify(value)}.`,
+    never: k => `Under these rules it can never be so that ${unknowns[k].means}.`,
+    apart: () => "No case under these rules has the unknowns set like this together.",
+    elsewhere: () => "Each fact nobody stated was tried as so with the unknowns set one way only, and not this one.",
+    together: () => "The facts nobody stated were tried as so one at a time, never together.",
+  };
 
   function steady() {
     here.style.minHeight = "";
@@ -223,6 +274,9 @@ export function show(parent, check, context = {}) {
     for (const found of [shows.none, ...Object.values(shows.ruled ?? {})].filter(Boolean)) {
       texts.push(["No case fits the rules with the unknowns set like this.", giveUp(found), `The rules leave ${plural(look.allowed.length, "case")} open.`]);
     }
+    const longest = [...named.keys(), ...facts.keys()].sort((a, b) => b.length - a.length)[0] ?? "";
+    texts.push([NOTHING, reasons.unnamed([longest]), ""], [NOTHING, reasons.elsewhere(), ""]);
+    unknowns.forEach((row, k) => { if (!row.arises) texts.push([NOTHING, reasons.never(k), ""]); });
     let tallest = 0;
     for (const text of texts.sort((a, b) => b.join("").length - a.join("").length).slice(0, 24)) {
       [headline.textContent, detail.textContent, count.textContent] = text;
@@ -231,8 +285,15 @@ export function show(parent, check, context = {}) {
     [headline.textContent, detail.textContent, count.textContent] = kept;
     here.style.minHeight = tallest ? `${Math.ceil(tallest)}px` : "";
   }
+  // Measured again whenever the width changes, and once the form's style sheet and the page's fonts are in, since the
+  // loader links the sheet only when the form is first needed.
   let width = 0;
-  new ResizeObserver(() => { if (root.clientWidth !== width) { width = root.clientWidth; steady(); } }).observe(root);
+  const again = () => { width = root.clientWidth; steady(); };
+  new ResizeObserver(() => { if (root.clientWidth !== width) again(); }).observe(root);
+  for (const link of document.querySelectorAll?.('link[rel="stylesheet"]') ?? []) {
+    if (/\/solvers\/clingo\.css$/.test(link.href ?? "") && !link.sheet) link.addEventListener("load", again, {once: true});
+  }
+  document.fonts?.ready?.then(() => { if (root.isConnected) again(); });
 
   // The nearest combination with one unknown set as asked, or none.
   function flip(k) {
@@ -245,7 +306,16 @@ export function show(parent, check, context = {}) {
   function go(next) {
     if (!look.at.has(next)) return;
     doubt = null;
+    missing = null;
     mask = next;
+    draw();
+  }
+
+  // A fact nobody stated taken as so, in the one combination it was tried in.
+  function suppose(row) {
+    doubt = row;
+    missing = null;
+    if (look.at.has(shows.doubted_at)) mask = shows.doubted_at;
     draw();
   }
 
@@ -260,9 +330,13 @@ export function show(parent, check, context = {}) {
   }
 
   function draw() {
-    const row = look.at.get(mask), answer = look.answer(mask);
+    const answer = missing ? null : look.answer(mask);
     // The answer: the claim first where there is one, then what else was asked, as the result put it.
-    if (doubt) {
+    if (missing) {
+      headline.textContent = NOTHING;
+      detail.textContent = missing;
+      count.textContent = "";
+    } else if (doubt) {
       const found = doubt.answer >= 0 ? shows.answers[doubt.answer] : null;
       headline.textContent = `If it were so that ${doubt.says}: ` + (found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules") + ".";
       detail.textContent = found && shows.claim && found.besides ? upper(found.besides) + "." : "";
@@ -282,7 +356,8 @@ export function show(parent, check, context = {}) {
       detail.textContent = giveUp(found) || (none ? "" : `Milfoil names what to give up for ${look.order.length - look.allowed.length > 32 ? "the first 32 such combinations" : "each such combination"}, and not for this one.`);
       count.textContent = none ? "" : `The rules leave ${plural(look.allowed.length, "case")} open.`;
     }
-    root.classList.toggle("clingo-moved", mask !== look.saved || !!doubt);
+    const known = look.at.has(mask) && !missing;
+    root.classList.toggle("clingo-moved", mask !== look.saved || !!doubt || !!missing);
     buttons.forEach((button, k) => {
       const on = !!(mask >> k & 1);
       button.setAttribute("aria-checked", String(on));
@@ -291,15 +366,15 @@ export function show(parent, check, context = {}) {
       button.classList.toggle("clingo-turned", on !== !!(look.saved >> k & 1));
     });
     for (const [m, cell] of cells) {
-      cell.dataset.fill = fill(shows, look, m, mask);
-      cell.classList.toggle("clingo-current", m === mask);
+      cell.dataset.fill = fill(shows, look, m, known ? mask : look.saved);
+      cell.classList.toggle("clingo-current", known && m === mask);
       cell.classList.toggle("clingo-saved", m === look.saved);
       const answerThere = look.answer(m);
       cell.title = answerThere ? upper(shows.claim ? answerThere.claimed : answerThere.told) : "The rules rule this combination out";
     }
-    for (const [row, button] of pressed) button.setAttribute("aria-pressed", String(doubt === row));
-    back.hidden = mask === look.saved && !doubt;
-    root.dataset.state = doubt ? "doubt" : answer ? "case" : "out";
+    for (const [row, button] of pressed) button.setAttribute("aria-pressed", String(doubt === row && !missing));
+    back.hidden = mask === look.saved && !doubt && !missing;
+    root.dataset.state = missing ? "nothing" : doubt ? "doubt" : answer ? "case" : "out";
   }
 
   function stop() {
@@ -323,21 +398,40 @@ export function show(parent, check, context = {}) {
     walking = setTimeout(next, pace);
   }
 
-  // A pull of the shared thread: a combination by its number, or unknowns by atom or by their words, or null for the answer given.
-  function pull(state) {
+  // A pull of the claim's thread: {atom: true or false} for what the reader moved, everything else as the answer given
+  // has it, or null to go back. Only a combination that was worked out is shown, and nothing stands in for one that was not.
+  function pull(world) {
     stop();
-    if (state == null) { go(look.saved); return {mask}; }
-    if (typeof state.mask === "number" && look.at.has(state.mask)) { go(state.mask); return {mask}; }
-    if (state.unknowns && typeof state.unknowns === "object") {
-      let want = mask;
-      unknowns.forEach((row, k) => {
-        const value = state.unknowns[row.atom] ?? state.unknowns[row.means];
-        if (typeof value === "boolean") want = value ? want | (1 << k) : want & ~(1 << k);
-      });
-      const target = look.at.has(want) ? want : [...look.order].sort((a, b) => bits(a ^ want) - bits(b ^ want) || a - b)[0];
-      go(target);
+    if (world == null || typeof world !== "object") { go(look.saved); return; }
+    let want = look.saved, fact = null, why = null;
+    const unnamed = [], moved = [];
+    for (const [name, value] of Object.entries(world)) {
+      const k = named.get(name) ?? named.get(plain(name)), row = facts.get(name) ?? facts.get(plain(name));
+      if (k !== undefined) {
+        if (typeof value !== "boolean") { why ??= reasons.value(unknowns[k].atom, value); continue; }
+        want = value ? want | (1 << k) : want & ~(1 << k);
+        if (value) moved.push(k);
+      } else if (row) {
+        if (typeof value !== "boolean") why ??= reasons.value(row.atom, value);
+        else if (value && fact && fact !== row) why ??= reasons.together();
+        else if (value) fact = row;
+      } else {
+        unnamed.push(name);
+      }
     }
-    return {mask};
+    if (unnamed.length) why = reasons.unnamed(unnamed);
+    else if (!why && !look.at.has(want)) why = moved.filter(k => !unknowns[k].arises).map(reasons.never)[0] ?? reasons.apart();
+    else if (!why && fact && want !== shows.doubted_at) why = reasons.elsewhere();
+    if (why) {
+      doubt = null;
+      missing = why;
+      mask = want;
+      draw();
+    } else if (fact) {
+      suppose(fact);
+    } else {
+      go(want);
+    }
   }
 
   draw();

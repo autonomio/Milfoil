@@ -148,6 +148,8 @@ Anything neither stated nor declared counts as not so. That is the main risk, so
 
 clingo's own parser reads the rules in a process of its own that can open no file, and nothing is grounded until every statement has passed. `#include`, `#script`, `@` functions, `#show`, `#const`, `#external`, `#program`, `#minimize`, `#heuristic`, `#project`, `#edge`, theory atoms and names that start with `_` are refused. Limits count 200,000 ground statements and 400,000 conflicts, so a repeat gives the same answer. Past 1 GB of memory or 120 seconds of computing the process is stopped, and the check returns an error instead of a partial answer. Only a local desk and the command line run it.
 
+On the desk, a small square for each combination sits under the count of cases in clingo's sentence, and its [living form](../milfoil/web/solvers/README.md) gives each unknown a switch. The page looks up each combination's answer in `details.shows` and never works one out. A pull of the claim's thread names unknowns by their atoms, each `true` or `false`, or a fact nobody stated as `true`. For a world that was never worked out, the form says so and shows no other answer.
+
 ## Choose a backend
 
 | Name | What it checks | Binding or example |

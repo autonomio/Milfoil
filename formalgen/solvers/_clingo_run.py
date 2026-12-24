@@ -1009,8 +1009,13 @@ def main():
     global C, A
     out, sys.stdout = sys.stdout, sys.stderr  # Libraries may print. Only the answer leaves here.
     job = json.load(sys.stdin)
-    import clingo
-    import clingo.ast
+    try:
+        import clingo
+        import clingo.ast
+    except ImportError:  # This process may not see the packages the one that started it saw.
+        json.dump(dict(unavailable=True), out)
+        out.flush()
+        return
     C, A = clingo, clingo.ast
     _limits(job)
     _warm()
