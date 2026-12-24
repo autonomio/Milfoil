@@ -161,7 +161,7 @@ def record_for(check, replayed, *, finding=None, legacy=False):
     return dict(claim=claim, evidence=evidence, source=source)
 
 
-def contribution(book, state):
+def contribution(book, state, *, run=None, parent=None):
     """Export a candidate for a frozen thread revision. No admission, review or network calls."""
     revision = state["provenance"]["revision"]
     if not revision:
@@ -177,7 +177,7 @@ def contribution(book, state):
                    created_at=datetime.fromtimestamp(turns[-1]["at"], timezone.utc).isoformat(),
                    researcher="Milfoil", title=book["title"], scope=book["title"],
                    origin=dict(mode="retrospective", coverage="partial", limitations=limits),
-                   parent_run_id=None, brief=None,
+                   parent_run_id=parent, brief=None,
                    result=dict(summary=summary, acceptance_outcomes=[], limitations=limits, artifacts=[]),
                    claims=state["claims"], evidence=state["evidence"], sources=state["sources"],
                    connectors=[], questions=[dict(id="next", question=q, claim_ids=[]) for q in state["next_questions"]],
@@ -185,7 +185,10 @@ def contribution(book, state):
                                 suggested_follow_up=state["next_questions"]),
                    method_metadata=dict(spec_id="milfoil/inquiry", spec_version="v1", run_id=revision,
                                         parameters=parameters, thread=book["id"]))
-    payload["id"] = "RUN-" + digest(payload)[7:39]
+    if world := turns[-1].get("world"):
+        # The revision this work built on. Its premises are claims already admitted there.
+        payload["method_metadata"]["world"] = {key: world[key] for key in ("repository", "revision", "state_id")}
+    payload["id"] = run or "RUN-" + digest(payload)[7:39]
     if error := next(_validator(complete=True).iter_errors(payload), None):
         raise ValueError(f"Invalid Resolvent contribution at {error.json_path}")
     return payload
