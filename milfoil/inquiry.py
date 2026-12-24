@@ -12,8 +12,9 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
-from formalgen.milfoil import BACKENDS
+from formalgen.milfoil import BACKENDS, GENERAL
 from formalgen.phenomena import FAMILIES, model, standing
+from formalgen.small_model import FORMAT
 from . import agent, execution, follow_up
 from .follow_up import FollowUp
 from .resolvent import record_ids
@@ -31,28 +32,34 @@ from . import claim_store
 from .world import MAX_READS, WORLD_BYTES, check_update, continuation, size
 
 SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
+# What always happens when a solver is selected, and what it cannot do. Saved inquiries may still name interval, now part of Z3.
 SOLVER_GUIDE = {
-    "interval": "Bound arithmetic expressions over closed ranges of inputs.",
-    "z3": "Test whether linear constraints imply a target for real or integer variables.",
-    "information": "Check entropy and information inequalities for up to six discrete variables.",
-    "scipy": "Simulate an undamped oscillator at a specified time.",
-    "pymc": "Check a spring prior prediction or a fitted posterior reference.",
-    "coolprop": "Check a fluid property at a specified thermodynamic state.",
+    "sympy": ["Always gives the formula, where the answer flips and what moves it most.", "Can't give odds."],
+    "z3": ["Always looks for the nearest case where the answer fails, or proves there is none in your ranges.",
+           "Can't say how likely a failure is."],
+    "scipy": ["Always finds the best and worst result.", "Can't prove those are the extremes."],
+    "pymc": ["Always updates the odds from your results, or says what to measure first.", "Can't learn without results."],
+    "simpy": ["Always plays it out 1,000 times with the key uncertainties varying, and shows what the answer hinges on.",
+              "Can't show that its rules match real life."],
+    "information": ["Checks a rule about entropy or information for up to six variables.", "Can't check anything else."],
+    "coolprop": ["Checks a property of a fluid in a given state.", "Can't check anything else."],
 }
 _BINDINGS = {
     "interval": 'box maps variable names to [low,high], expression is a variable, number or '
                 'nested ["+" or "-" or "*",left,right], target is [low,high]. '
-                'Use integers or quoted exact decimals and fractions.',
-    "z3": 'variables maps names to "real" or "int". assumptions is an array of comparisons. '
+                'Use integers or quoted exact decimals and fractions. Reuse an endpoint from '
+                '["profiles","mathematical_possibility",0,"evidence",0,"details","enclosure",0].',
+    "z3": 'Besides the model, for rules over whole numbers. variables maps names to "real" or "int". assumptions is an array of comparisons. '
           'target is a comparison. Each comparison has coefficients (variable to integer or rational string), op (<, <=, ==, !=, >=, >) and rhs.',
     "information": 'variables is a string of single letters, unit "bits". Each entry in assumptions '
                    'and the target has coefficients (e.g. H(X), I(X;Y|Z) to integer or rational string), op (==, >=, <=) and rhs.',
     "coolprop": 'fluid, output code, state (two distinct property codes to numbers), target [low,high] in SI.',
-    "scipy": "mass_kg, spring_constant_n_per_m, time_s, initial_displacement_m, "
-             "expected_displacement_m, absolute_tolerance_m",
-    "pymc": "For a spring prior use mass_kg, spring_constant_n_per_m, time_s, initial_displacement_m, "
-            "expected_displacement_m, absolute_tolerance_m and initial_displacement_sd_m.",
 }
+
+
+def _bindings(solvers):
+    """What the selected solvers need from the agent. The general ones share one model."""
+    return ({"model": FORMAT} if set(GENERAL) & set(solvers) else {}) | {k: _BINDINGS[k] for k in solvers if k in _BINDINGS}
 
 
 class Design(Record):
@@ -356,8 +363,8 @@ prepare, follow_up, no_run and answer. A research result requires a compiled exp
 For a genuine discussion of existing evidence, clarification of missing inputs, or an
 unsupported question only, send an answer with no_run={"kind":"discussion" or
 "clarification" or "unsupported","reason":"specific reason"}. It will be shown as
-uncomputed. Never use this to skip a feasible experiment, present a fresh calculation
-or invent missing values. If an honest partial calculation helps, run it and state its scope.
+uncomputed. Never use this to skip a feasible experiment or a selected solver, present a
+fresh calculation or invent missing values. If an honest partial calculation helps, run it and state its scope.
 Follow researcher_preferences for language and presentation when provided. Keep the
 required schema, evidence standards and visual in every answer.
 Your only cross-turn memory is research_state, causal_models, open_tests, kept and recalled pages.
@@ -432,8 +439,9 @@ to fill an empty selection, send only prepare={"lenses":[IDs],"solvers":[IDs],"r
 "conditions and decision criterion","basis":"what maps to what, rivals, assumptions and
 how to distinguish them","intervention":null}. This loads specifications once per turn.
 Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
-brief. Choose compatible solvers now. Simulation is inherent in an experiment, use []
-for solvers if no independent check applies. Claim execution only from saved checks.
+brief. Choose solvers now, by what the question needs to know. solvers says what each one
+always does and cannot do. Use [] if the experiment alone answers it. Claim execution only
+from saved checks.
 For causal questions with one binary outcome and counts covering comparable occasions
 split among 2–6 mutually exclusive feasible actions, send prepare.intervention even if
 causation is already selected. Give outcome, basis (observed or explicitly supplied illustrative),
@@ -519,9 +527,7 @@ Use partial=true only when a later batch depends on these results, false otherwi
 Send only new checks. To reuse a number in request_json use
 {"$check":0,"path":["result","rows",0,"predictions","baseline","volume"]} from a saved
 zero-based check, starting at response.result. Add "decimal":true for a solver string,
-including scientific notation and fractions. Bind an interval endpoint directly at
-["profiles","mathematical_possibility",0,"evidence",0,"details","enclosure",0].
-Omit decimal for numeric destinations. Use "places":20 only for an integer scaled by 10^20.
+including scientific notation and fractions. Omit decimal for numeric destinations. Use "places":20 only for an integer scaled by 10^20.
 For independent claims about prior results send an evaluate check. Point predictions
 (phenomenon with explicit inputs) and investigate rankings are supplemental checks.
 For selected lenses with behavior_studies, analyze supplied observations using a supplemental
@@ -538,9 +544,9 @@ root in steps. Only downstream lenses go in steps=[{"name":"stage","model":"ID",
 "links":{"downstream_input":"root_output"}}]. Use stage.other_input and stage.display.
 Use exact matching unit strings. No formulas, expressions or arrays inside links.
 Otherwise run parallel manifests under the same conditions. Include every selected lens
-and solver across the turn. For each genuinely inapplicable ID alone supply a limits entry
-{"item":"ID","reason":"specific failed assumption or missing input"}. Do useful work
-with the remainder. No implicit conversions or unsupported links.
+and solver across the turn. If a selected lens, information or coolprop genuinely does not
+apply, supply a limits entry {"item":"ID","reason":"specific failed assumption or missing
+input"} for that ID alone. Do useful work with the remainder. No implicit conversions or unsupported links.
 
 Declare each input once. fixed and hypotheses require JSON numbers, never strings,
 fractions or expressions. Rational strings like "1/60" are allowed only for control ticks,
@@ -576,7 +582,20 @@ disjoint holdout as arrays of {"test":"0:display","value":NUMBER}. Never invent 
 Without these inputs, compare predictions and state what measurements could distinguish
 rivals. Preserve null or conflicting findings. Information gain ranks measurements.
 
-For independent verification place claims in the manifest, for example
+sympy, z3, scipy, pymc and simpy read one small model of the question. When any are selected
+write that model once and send it as a check of its own, beside the experiments:
+{"version":"milfoil/v1","operation":"evaluate","claims":[{"id":"answer","parameters":
+{"model":MODEL},"stages":[{"solvers":[every selected one of the five]}]}]}. bindings.model
+gives the format. After a prepared intervention or a follow_up send it too, before answering.
+Model what the researcher asked, so that the claim answers it. Take ranges
+from their words, sources read this turn or stated assumptions, and say which. Put every
+result they or a source reported on a quantity in data. It narrows the ranges for all five.
+Leave out statement, domain and units. Milfoil writes them from the model. These five always run, so
+limits cannot excuse them. Tell the reader in plain words what each selected solver found,
+from its details.says, including one that could not decide. Say what the model leaves out,
+and never claim for a solver what solvers says it cannot do. If two of them seem to disagree,
+explain what each one asked.
+information, coolprop and any further z3 claim take their own binding in a manifest, for example
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
@@ -589,8 +608,9 @@ a useful title in the researcher's language. If omitted, Milfoil shows the first
 Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
-In answer.findings give one finding per experiment check, keyed by its zero-based
-check index. Skip supplemental checks. Use [] for a no_run answer.
+In answer.findings give one finding per check with operation experiment, keyed by its
+zero-based check index. Give none for evaluate or other supplemental checks. Milfoil keeps
+what the solvers found. Use [] for a no_run answer.
 For each finding list in premise_claim_ids only earlier active claims this result
 actually depends on, using IDs seen in research_state or recalled pages. Use [] for
 independent checks. Shared topics or comparisons alone do not imply dependence.
@@ -606,7 +626,7 @@ check's evidence. Keep interpretation distinct from independent measurement.
 
 Before any outside calculation, including a comparison or input arithmetic, first check
 the available Milfoil operations. Consider projections, target regions, sensitivity,
-interval or Z3 claims and targeted refinement. Prefer an equivalent native result.
+solver claims and targeted refinement. Prefer an equivalent native result.
 If none is suitable, submit justify alone BEFORE calculation and wait for the next turn
 context. Give a list of {kind, checks, method, alternative, evidence, reason}. Name the
 native option, cite its actual limitation or disproportionate cost at the requested
@@ -809,7 +829,7 @@ def context_for(book, recalled=()):
                 formulation=current.get("formulation"), limits=current.get("limits", []),
                 models={k: lens_spec(k) for k in design["lenses"]},
                 lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=SOLVER_GUIDE,
-                bindings={k: _BINDINGS[k] for k in design["solvers"]},
+                bindings=_bindings(design["solvers"]),
                 templates=[template(k) for k in design["lenses"]], checks=checks,
                 plot_sources=list(_plot_sources(current["checks"])))
 
@@ -888,9 +908,11 @@ def _request(request, design):
                     raise ValueError("Select the requested solvers before running")
 
 
-def _coverage(design, requests, limits, *, partial=False):
-    """Selected models may be connected or parallel. Account for each one exactly."""
-    lenses, solvers = set(), set()
+def _coverage(design, requests, limits, *, partial=False, new=False):
+    """Selected models may be connected or parallel. Account for each one exactly.
+
+    A new turn must run every selected general solver on one model. Saved turns may predate that rule."""
+    lenses, solvers, shared = set(), set(), []
     for request in requests:
         doc = request.get("document", request)
         if request["operation"] == "experiment":
@@ -903,17 +925,24 @@ def _coverage(design, requests, limits, *, partial=False):
                 lenses.add(step["model"])
             lenses.add(doc["model"])
         for claim in doc.get("claims", []):
+            one = "model" in claim["parameters"]
             for stage in claim["stages"]:
                 for solver in stage["solvers"]:
-                    if not claim["parameters"].get(solver):
+                    if not claim["parameters"].get("model" if one else solver):
                         raise ValueError(f"Supply a binding for {solver} on {claim['id']}")
                     solvers.add(solver)
+            if one:  # A stage with a prerequisite may be skipped, so it does not count.
+                shared.append({solver for stage in claim["stages"] if not stage.get("requires_support") for solver in stage["solvers"]})
     if partial:
         if not design["lenses"]:
             raise ValueError("Select a lens with prepare before submitting intermediate checks")
         return
     if not lenses:
-        raise ValueError("A run requires a Milfoil experiment manifest. Include solver claims in it.")
+        raise ValueError("A run requires a Milfoil experiment manifest beside any solver checks.")
+    general = [solver for solver in design["solvers"] if solver in GENERAL]
+    if new and general and not any(used.issuperset(general) for used in shared):
+        raise ValueError(f"Send one evaluate claim with parameters.model and one stage of {', '.join(general)}. "
+                         "A selected solver runs on every turn that calculates, so limits cannot excuse it.")
     missing = (set(design["lenses"]) - lenses) | (set(design["solvers"]) - solvers)
     for limit in limits:
         if limit.item not in missing or not limit.reason.strip():
@@ -1647,7 +1676,7 @@ class Inquiry:
                                     draft_id=digest(c.request_json))
                     raise
             try:
-                _coverage(design, previous + requests, reply.limits, partial=reply.partial)
+                _coverage(design, previous + requests, reply.limits, partial=reply.partial, new=True)
             except ValueError:
                 activity.report("batch_rejected", reason="selection_coverage", request_ids=list(map(digest, requests)))
                 raise
@@ -1693,7 +1722,7 @@ class Inquiry:
         elif reply.answer:
             activity.report("validating")
             if turn.pop("partial", False):
-                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [])
+                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [], new=True)
             if not turn["checks"]:
                 if not reply.no_run:
                     raise ValueError("Run a compiled experiment before giving findings. For a clarification, "

@@ -37,8 +37,9 @@ def _evidence(report):
             break
         size = len(canonical(item)) + 1
         if size > budget:
+            says = item["details"].get("says")
             item = {k: item[k] for k in ("claim_id", "solver", "status", "limitations", "counterexample")
-                    if k in item}
+                    if k in item} | ({"details": {"says": says}} if says else {})
             item["details_omitted"] = True
             size = len(canonical(item)) + 1
         if size <= budget:

@@ -30,7 +30,7 @@ function icon(parent, title, path, action) {
   return node;
 }
 
-export function mountSharing({request,getState,render,notice,visuals={},lenses={},solverNames={}}) {
+export function mountSharing({request,getState,render,notice,visuals={},lenses={},solverNames={},told}) {
   const library = document.getElementById("library"), find = document.getElementById("find");
   const badge = add(library,"small","share-count");
   const share = icon(document.getElementById("bar"),"Share inquiry",
@@ -250,7 +250,7 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
       }
       const profiles = result?.result?.evidence?.profiles || result?.profiles || {};
       for (const claims of Object.values(profiles)) for (const claim of claims) {
-        for (const {solver,status} of claim.evidence) outcomes.push((solverNames[solver] || solver)+" · "+status);
+        outcomes.push(...(told(claim) || claim.evidence.map(({solver,status}) => (solverNames[solver] || solver)+" · "+status)));
       }
       fact(purpose,response.ok ? outcomes.join("\n") || "Completed" : response.message || "Could not run");
     }

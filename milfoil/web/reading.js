@@ -326,6 +326,10 @@ export function reading(page, {turn, answer, sections, add, button, details, run
         calculation(item,plot);
       }
       for (const plot of order[i].plots.filter(p=>!shown.has(p))) calculation(add(list,"li"),plot);
+      for (const lines of parts.solvers) {
+        const item=add(list,"li");
+        for (const line of lines) add(item,"p","",line);
+      }
       parts.record(details(slide,answer.contrast?"Competing explanations and how to test them":"The full record"));
     } else if (kind==="setup") {
       add(slide,"h2","r-part","Research setup");
