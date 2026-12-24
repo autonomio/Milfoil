@@ -129,7 +129,8 @@ average_wait = mean(waits)
         self.assertAlmostEqual(details["average"], start + slope * 12, delta=0.4)
         self.assertAlmostEqual(details["after"], 0.70, delta=0.03)
         self.assertAlmostEqual(details["learned"]["monthly_rise"][0], slope, delta=0.05)
-        self.assertRegex(details["says"], "^Learning from your results, the chance that sales next month is above 115 thousand euros is (69|70|71)%, from .*"
+        self.assertRegex(details["says"], "^Before your results, the starting guesses in the code put the chance that sales next month is above 115 "
+                                          "thousand euros at [0-9]+%[.] Your results on this case, 12 numbers in sales, moved it to (69|70|71)%[.] .*"
                                           "monthly rise at 2[.]8.* The formula alone gives 58%[.]$")
         self.assertIn("Reported sales: 82, 85, 91, 88, 94, 99, 97, 103, 104, 110, 108, 115", claim["claim"]["assumptions"])
         # The repeat finds the model already compiled. It must still match to the last digit.

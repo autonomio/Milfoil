@@ -207,10 +207,15 @@ def _alone(m, prior, held):
     return found
 
 
+def _went(start, chance):
+    """Where the results took the odds."""
+    return f"{'left it at' if abs(chance - start) < 0.02 else 'moved it to'} {_odds(chance)}"
+
+
 def _moved(m, alone, start, chance):
     """What moved the odds and where they stand now, and how far the results that pulled most would take them on their own."""
     seen = [_said(row) for row in m.data]
-    went = f"{'left it at' if abs(chance - start) < 0.02 else 'moved it to'} {_odds(chance)}"
+    went = _went(start, chance)
     if len(seen) == 1:
         return f"Your result on this case, {seen[0]}, {went}."
     pulls = sorted(((abs(odds - start), i) for i, odds in enumerate(alone) if odds is not None and abs(odds - start) >= 0.02), reverse=True)
@@ -425,8 +430,11 @@ def _read(model, m, job, got):
     chance = _chance(m, after)
     held, average = float(m.holds(after).mean()), float(after.mean())
     low, high = map(float, np.quantile(after, [0.025, 0.975]))
-    start = float(m.holds(before[np.isfinite(before)]).mean())
+    known = np.isfinite(before)
+    start = float(m.holds(before[known]).mean())
     effective = got["effective_draws"] if math.isfinite(got["effective_draws"]) else 0
+    seen = [f"{len(np.ravel(values)):,} number{'s' * (len(np.ravel(values)) != 1)} in {label(name)}" for name, values in job["data"].items()]
+    moved = f"Your result{'s' * (len(seen) > 1 or not seen[0].startswith('1 '))} on this case, {_joined(seen)}, "
     odd = {name: [fact for fact, tail in zip(_FACTS, tails) if tail < 0.005] for name, tails in got["odd"].items()}
     odd = {name: facts for name, facts in odd.items() if facts}
     details = dict(before=start, after=held, average=average, range=[low, high], learned=got["learned"], r_hat=got["r_hat"],
@@ -434,12 +442,15 @@ def _read(model, m, job, got):
     if not (got["r_hat"] < 1.02 and effective > 200):
         return "inconclusive", "Learning from your results did not settle, so its odds are left out.", details, None, chance
     if chance:
-        says = _given(model, f"learning from your results, {label(m.result)} comes out at {show(average, 3)}{m.suffix}.")
+        guessed = float(before[known].mean())
+        says = (_given(model, f"before your results, the starting guesses in the code put {label(m.result)} at {show(guessed, 3)}{m.suffix}. ")
+                + moved + f"{'left it at' if abs(average - guessed) < 0.02 * max(1.0, abs(guessed)) else 'moved it to'} {show(average, 3)}{m.suffix}.")
         status = _settled_chance(m, after, [], effective)
     else:
-        says = _given(model, f"learning from your results, the chance that {m.claimed} is {_odds(held)}, from {_odds(start)} before them. ") + (
-            f"{sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, with a 95% chance that it is between "
-            f"{between(low, high)}{m.suffix}." if low < high else f"{sentence(label(m.result))} is {show(average)}{m.suffix}.")
+        says = (_given(model, f"before your results, the starting guesses in the code put the chance that {m.claimed} at {_odds(start)}. ")
+                + moved + f"{_went(start, held)}. " + (
+                    f"{sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, with a 95% chance that it is between "
+                    f"{between(low, high)}{m.suffix}." if low < high else f"{sentence(label(m.result))} is {show(average)}{m.suffix}."))
         status = _verdict(held)
     learned = [f"{label(name)} at {coarse(mean, last - first)} ({between(first, last, 'to')})"
                for name, (mean, first, last) in got["learned"].items() if first < last]
@@ -451,10 +462,8 @@ def _read(model, m, job, got):
         status = "inconclusive"
     says += " It takes for granted the rules and starting guesses in the code, and that no reported number was left out."
     drawn = {name: values for name, values in got.get("drawn", {}).items() if len(values) == len(after)}
-    known = np.isfinite(before)
     details["shows"] = _crowd(m, drawn, after, held, {}, effective, before=dict(odds=start, **_beads(before[known], m.holds(before[known]))),
-                              seen=[f"{len(np.ravel(values)):,} numbers in {label(name)}" for name, values in job["data"].items()],
-                              own=[name for name in drawn if name not in job["ranges"]], tails=True)
+                              seen=seen, own=[name for name in drawn if name not in job["ranges"]], tails=True)
     return status, says, details, after, chance
 
 
