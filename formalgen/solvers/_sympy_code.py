@@ -222,7 +222,7 @@ def work(job):
         return dict(error=str(error))
     named = {s.name for s in law.free_symbols}
     uses = [name for name in rows if name in named]
-    shown = min((said(sp, form) for form in (_numeric(sp, simplest), simplest)), key=len)
+    shown = min((said(sp, form) for form in (simplest, _numeric(sp, simplest))), key=len)  # A tie keeps sqrt(2) exact.
     return dict(law=text, shown=shown[:1000], uses=uses, cases=written,
                 cases_shown=[sp.sstr(case, full_prec=False)[:200] for case in cases])
 

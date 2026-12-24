@@ -739,6 +739,14 @@ class OwnStart(unittest.TestCase):
         self.assertIn("It comes down to cool_1*cool_2 > answer_1*answer_2.", says)
         self.assertIn("The formula is the same law, written another way.", says)
 
+    def test_a_root_of_a_number_stays_exact_unless_working_it_out_is_shorter(self):
+        stone = {"quantities": {"drop_height": {"low": 18, "high": 22, "unit": "m"}, "gravity": {"low": 9.78, "high": 9.83}},
+                 "result": "fall_time", "unit": "s", "formula": "sqrt(2*drop_height/gravity)", "claim": ["<", 2]}
+        code = ('t = symbols("t", positive=True)\n'
+                'fall_time = solve(Eq(drop_height - gravity*t**2/2, 0), t)[0]')
+        self.assertIn("SymPy works out the law fall_time = sqrt(2)*sqrt(drop_height)/sqrt(gravity).",
+                      _evidence(stone, code)["details"]["says"])
+
     def test_text_can_only_name_symbols_and_nothing_else_runs(self):
         from formalgen.milfoil import compile_claims
         from formalgen import milfoil as solving
