@@ -93,6 +93,8 @@ Read the finding in `details.says`. The numbers behind it are beside it. No solv
 
 Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle. Its sentence says how far each result would move the odds on its own, and what the answer takes for granted. Its `details.shows` holds the draws, so its form on the page can count them again for a measurement you ring in, without running PyMC. When fewer than 200 draws' worth fit, the form says that PyMC has to draw again.
 
+On the desk, 100 small beads sit under the number in PyMC's sentence, filled where the claim holds. Its [living form](../milfoil/web/solvers/README.md) draws 100 worlds that fit what you know, each a thread from the unknowns to the result, and 100 beads on the result. Pressing the beads plays the one move: the worlds from before your results gather where the results put them, and the scale then opens around them. A pull of the claim's thread counts the same draws again for that world, and says so when PyMC drew nothing like it.
+
 ## Add code to the model
 
 `simpy` and `pymc` can also take code for what one formula cannot hold. SimPy plays out steps that feed each other, such as a queue, stock or rivals' prices. PyMC learns a trend, or how much groups differ, from reported results. Put the code in `parameters.fuller`, beside `parameters.model`. It works out the same `result`. [One example](../examples/milfoil/fuller.json) follows a fish pond year by year and forecasts sales from the last twelve months.
@@ -113,7 +115,7 @@ Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 r
 | `pymc.code` | Says what could have produced the reported numbers and draws the result. Write the distributions of PyMC without `pm.` in front. |
 | `pymc.data` | 1 to 20 named lists of reported numbers. |
 
-The answer from the code comes first in `details.says`, then what the formula alone gives. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
+The answer from the code comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
 
 Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
 
