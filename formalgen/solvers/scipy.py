@@ -1,25 +1,189 @@
-"""SciPy searches the ranges for the best and the worst result."""
+"""SciPy asks what is the best you can do. On the shared model it holds one quantity at a time at 15 settings, searches
+the rest for the best and the worst result, and finds from where even the worst it found will do. Code beside the model
+says what the person can change, what binds them and what they want, and SciPy searches for the best plan."""
 
+import ast
 from importlib import import_module
+import math
 
 import numpy as np
 
-from ..small_model import SEED, label, sentence
-from ..solver_minimums import _box, _places, _solver
+from ..fuller_run import _LISTS, _MATHS, _PYTHON
+from ..small_model import DRAWS, SEED, _after, _name, _number, _object, _unit, between, label, sentence, show, snap
+from ..solver_minimums import RUNS, _box, _places, _solver
 from ..solver_numeric import scipy as _binding
-from . import Card
+from . import Card, Code
 
 
-@_solver("simulation")
-def scipy(_, model):
-    """Find the best and the worst result."""
-    search = import_module("scipy.optimize").differential_evolution
-    m = model.narrowed()
+REACH = 15  # Settings of each quantity held, as a bar each on the page.
+_WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
+
+
+def _worst_sign(m):
+    """+1 where a larger result is worse for the claim, -1 where a smaller one is."""
+    return 1 if m.op in ("<", "<=") else -1
+
+
+def _refine(cost, points, scores, low, high):
+    """Clouds that shrink round the eight best points so far. They come from one fixed seed, so a repeat finds the same."""
+    order = np.argpartition(scores, 7)[:8] if len(scores) > 8 else np.arange(len(scores))
+    order = order[np.lexsort((order, scores[order]))]
+    centres, best = points[order].copy(), scores[order].copy()
+    rng = np.random.default_rng(SEED)
+    for step in range(25):
+        cloud = centres[:, None, :] + rng.standard_normal((len(centres), 16, len(low))) * (0.25 * 0.7**step) * (high - low)
+        cloud = np.clip(cloud, low, high)
+        tried = cost(cloud.reshape(-1, len(low))).reshape(len(centres), 16)
+        pick = tried.argmin(axis=1)
+        better = tried[np.arange(len(centres)), pick] < best
+        centres[better] = cloud[better, pick[better]]
+        best[better] = tried[better, pick[better]]
+    point = centres[np.argmin(best)]
+    # A value within a hundred-thousandth of an end is that end, so a corner reads as the corner.
+    snapped = np.where(abs(point - low) < 1e-5 * (high - low), low, np.where(abs(point - high) < 1e-5 * (high - low), high, point))
+    return snapped if cost(snapped[None])[0] <= best.min() else point
+
+
+class _Reach:
+    """How far the result can still go with one quantity held: the best and the worst a search finds there. Every other
+    choice stays at what the person leans to, and every unknown is searched across its range: every corner and 20,000
+    even draws first, then clouds that shrink round the most extreme."""
+
+    def __init__(self, m, extremes):
+        self.m, self.sign = m, _worst_sign(m)
+        self.unknown = [name for name in m.free if name not in m.choices]
+        self.draws = _places(m)
+        self.seeds = [row["at"] for row in extremes.values()]
+
+    def at(self, name, value, ends=("best", "worst")):
+        m = self.m
+        base = m.best() | {name: float(value)}
+        free = [other for other in self.unknown if other != name]
+        if not free:
+            found = float(m.at(base))
+            found = found if math.isfinite(found) else math.nan
+            return {end: (found, {}) for end in ends}
+        low, high = np.array([(m.quantities[other]["low"], m.quantities[other]["high"]) for other in free]).T
+        points = self.draws[:, [m.free.index(other) for other in free]]
+        seeds = [[seed[other] for other in free] for seed in self.seeds if all(other in seed for other in free)]
+        if seeds:
+            points = np.concatenate([points, np.array(seeds, float)])
+
+        def result(points):
+            return np.broadcast_to(m.at({**base, **dict(zip(free, points.T))}), len(points))
+
+        values, found = result(points), {}
+        for end in ends:
+            sign = -self.sign if end == "best" else self.sign  # +1 looks for the largest result, -1 for the smallest.
+
+            def cost(points, sign=sign):
+                return np.where(np.isfinite(y := -sign * result(points)), y, np.inf)
+
+            scores = np.where(np.isfinite(values), -sign * values, np.inf)
+            if not np.isfinite(scores).any():
+                found[end] = (math.nan, {})
+                continue
+            point = _refine(cost, points, scores, low, high)
+            found[end] = (float(m.at({**base, **dict(zip(free, point))})), dict(zip(free, map(float, point))))
+        return found
+
+    def row(self, name):
+        settings = np.linspace(self.m.quantities[name]["low"], self.m.quantities[name]["high"], REACH)
+        return [(float(value), self.at(name, value)) for value in settings]
+
+    def holds(self, name, row):
+        """The stretches of one range where even the worst found meets the claim. Each end is found to a ten-thousandth
+        of the range, and kept on the side where it holds."""
+        m = self.m
+        meets = [bool(math.isfinite(found["worst"][0]) and m.holds(found["worst"][0])) for _, found in row]
+        width = m.quantities[name]["high"] - m.quantities[name]["low"]
+        stretches, start = [], None
+        for i, ok in enumerate(meets + [False]):
+            if ok and start is None:
+                start = i
+            if not ok and start is not None:
+                stretches.append((start, i - 1))
+                start = None
+
+        def edge(inside, outside):
+            while abs(inside - outside) > 1e-4 * width:
+                middle = (inside + outside) / 2
+                worst = self.at(name, middle, ("worst",))["worst"][0]
+                inside, outside = (middle, outside) if math.isfinite(worst) and m.holds(worst) else (inside, middle)
+            return inside
+
+        found = []
+        for first, last in stretches:
+            low = row[first][0] if first == 0 else edge(row[first][0], row[first - 1][0])
+            high = row[last][0] if last == len(row) - 1 else edge(row[last][0], row[last + 1][0])
+            found.append([low, high])
+        return found
+
+
+def _careful(m, name, value, up):
+    """A value rounded as a quantity is shown, towards the side where the claim still holds."""
+    row = m.quantities[name]
+    digits = 2 - math.floor(math.log10(row["high"] - row["low"]))
+    scale = 10.0 ** digits
+    return (math.ceil(value * scale - 1e-6) if up else math.floor(value * scale + 1e-6)) / scale
+
+
+def _stretch(m, name, low, high):
+    """Where even the worst found holds, as a condition on one quantity: at most, at least or between. None where it is
+    the whole range, or nothing is left once rounded to the careful side."""
+    row = m.quantities[name]
+    unit = f" {row['unit']}" if 0 < len(row["unit"]) <= 24 else ""
+    first, last = low <= row["low"], high >= row["high"]
+    up, down = _careful(m, name, low, True), _careful(m, name, high, False)
+    if first and last:
+        return None
+    if first:
+        return f"at most {down:,.12g}{unit}"
+    if last:
+        return f"at least {up:,.12g}{unit}"
+    return f"between {up:,.12g} and {down:,.12g}{unit}" if up < down else None
+
+
+def _places_said(m, at, names=None):
+    names = [name for name in (names or m.free) if name in at]
+    if not names:
+        return ""
+    if len(names) > 4:
+        names = sorted(names, key=m.swing, reverse=True)
+        more = f" and {len(names) - 4} more"
+        names = names[:4]
+    else:
+        more = ""
+    parts = [m.say_one(name, at[name]) for name in names]
+    return "with " + (", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]) + more
+
+
+def _order(m, holds):
+    """The quantities in the order the form shows them: choices first, then the nearest stretch where even the worst
+    found will do, as the sentence names them."""
+    def far(name):
+        row, guess = m.quantities[name], m.best()[name]
+        stretches = [pair for pair in holds[name] if pair != [row["low"], row["high"]]]
+        return min((0.0 if low <= guess <= high else min(abs(guess - low), abs(guess - high)) / (row["high"] - row["low"])
+                    for low, high in stretches), default=math.inf)
+    return sorted(m.free, key=lambda name: (name not in m.choices, far(name), m.free.index(name)))
+
+
+def _room(m):
+    """The lowest and highest result at the best guess with one quantity at a time low, middling or high: the room the
+    answer leaves itself, for a push to land in or outside."""
+    best, values = m.best(), [float(m.at(m.best()))]
+    for name in m.free:
+        row = m.quantities[name]
+        for share in (1 / 6, 1 / 2, 5 / 6):
+            values.append(float(m.at({**best, name: row["low"] + share * (row["high"] - row["low"])})))
+    values = [value for value in values if math.isfinite(value)]
+    return [min(values), max(values)] if values else None
+
+
+def _overall(m, search):
+    """The best and the worst result over every range, choices included: what SciPy has always found."""
     best, extremes = m.best(), {}
-    if not m.free:
-        value = float(m.at(best))
-        return ("supported" if m.holds(value) else "counterexample", f"{sentence(label(m.result))} is {m.reading(value)}.",
-                [], dict(best=value, worst=value))
     ends, places = list(_box(m, 1.0).values()), _places(m)
     low, high = np.array(ends).T
 
@@ -30,7 +194,7 @@ def scipy(_, model):
         cost = sign * result(points.T)
         return points[np.argmin(np.where(np.isfinite(cost), cost, np.inf))]
 
-    worst = -1 if m.op in ("<", "<=") else 1
+    worst = -_worst_sign(m)  # The sign of the cost the search makes smallest.
     for key, sign in (("best", -worst), ("worst", worst)):
         cost = sign * result(places.T)
         first = places[np.argsort(np.where(np.isfinite(cost), cost, np.inf), kind="stable")[:10]]
@@ -40,12 +204,416 @@ def scipy(_, model):
         near = np.where(abs(found - low) < 1e-5 * (high - low), low, np.where(abs(found - high) < 1e-5 * (high - low), high, found))
         point = pick(np.array([found, near, *first]), sign)
         extremes[key] = dict(value=float(m.at({**best, **dict(zip(m.free, point))})), at=dict(zip(m.free, map(float, point))))
-    says = " ".join(f"At {key}, {label(m.result)} is {m.reading(row['value'])}, with {m.say(row['at'])}." for key, row in extremes.items())
+    return extremes
+
+
+def _choice_said(m, reach, rows, holds):
+    """The best choice next to what the person leans to: from where even the worst found will do, or how close any
+    setting comes, and whether only the end of the range stops it."""
+    claim = f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}"
+    anyway = reach.at(m.choices[0], m.best()[m.choices[0]], ("worst",))["worst"]
+    leaning = ", ".join(m.say_one(name, m.best()[name]) for name in m.choices)
+    subject = label(m.result)
+    said = (f"With what you lean to, {leaning}, the worst {subject} a search found is {m.reading(anyway[0])}"
+            f"{', ' + _places_said(m, anyway[1], reach.unknown) if anyway[1] else ''}." if math.isfinite(anyway[0]) else
+            f"With what you lean to, {leaning}, a search found no case where the formula applies.")
+
+    def effect(name):
+        worst = [found["worst"][0] for _, found in rows[name] if math.isfinite(found["worst"][0])]
+        return max(worst) - min(worst) if worst else 0.0
+
+    # The choice to speak of: one that can make even the worst found do, nearest to what is leant to, else the one that moves it most.
+    def distance(name):
+        row, best = m.quantities[name], m.best()[name]
+        return min(0.0 if low <= best <= high else min(abs(best - low), abs(best - high)) / (row["high"] - row["low"])
+                   for low, high in holds[name])
+
+    able = [name for name in m.choices if holds[name]]
+    name = min(able, key=distance) if able else max(m.choices, key=effect)
+    if holds[name]:
+        low, high = min(holds[name], key=lambda pair: abs(pair[0] + pair[1] - 2 * m.best()[name]))
+        words = _stretch(m, name, low, high)
+        if words:
+            inside = low <= m.best()[name] <= high
+            said += f" {sentence(label(name))} {words} keeps even the worst found {claim}{', as what you lean to does' if inside else ''}."
+    else:
+        safest = max(rows[name], key=lambda item: -reach.sign * item[1]["worst"][0] if math.isfinite(item[1]["worst"][0]) else -math.inf)
+        if math.isfinite(safest[1]["worst"][0]):
+            said += (f" No {label(name)} in your range keeps even the worst found {claim}: the closest is "
+                     f"{m.say_one(name, safest[0])}, at {m.reading(safest[1]['worst'][0])}.")
+    # Only the end of the range stops it when the worst found keeps getting better towards that end.
+    worst = [found["worst"][0] for _, found in rows[name]]
+    if all(map(math.isfinite, worst)) and len(set(worst)) > 1:
+        steps = -reach.sign * np.diff(worst)
+        end = "high" if (steps >= -1e-12 * (1 + max(map(abs, worst)))).all() else "low" if (steps <= 1e-12 * (1 + max(map(abs, worst)))).all() else None
+        if end:
+            said += (f" Nothing in the formula weighs against {'raising' if end == 'high' else 'lowering'} {label(name)}, "
+                     f"so only the end of your range, {m.say_one(name, m.quantities[name][end])}, stops it.")
+    return said
+
+
+@_solver("simulation")
+def scipy(_, model):
+    """Find how far the result can go with each quantity held, and from where even the worst found will do."""
+    search = import_module("scipy.optimize").differential_evolution
+    m = model.narrowed()
+    if not m.free:
+        value = float(m.at(m.best()))
+        return ("supported" if m.holds(value) else "counterexample", f"{sentence(label(m.result))} is {m.reading(value)}.",
+                [], dict(best=value, worst=value))
+    extremes = _overall(m, search)
+    reach = _Reach(m, extremes)
+    rows = {name: reach.row(name) for name in m.free}
+    holds = {name: reach.holds(name, rows[name]) for name in m.free}
     status = "supported" if m.holds(extremes["worst"]["value"]) else "counterexample"
-    return status, says, ["A search found these extremes. It cannot prove that nothing lies beyond them."], extremes
+    subject, claim = label(m.result), f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}"
+    worst, best = extremes["worst"], extremes["best"]
+    token = m.reading(worst["value"])
+    if m.choices:
+        says = _choice_said(m, reach, rows, holds)
+        anyway = reach.at(m.choices[0], m.best()[m.choices[0]], ("worst",))["worst"][0]
+        token = m.reading(anyway) if math.isfinite(anyway) else None
+    elif status == "supported":
+        says = (f"The worst {subject} a search of your ranges found is {m.reading(worst['value'])}, {_places_said(m, worst['at'])}, "
+                f"so even then it is {claim}.")
+    elif not m.holds(best["value"]):
+        says = (f"Even the best {subject} a search of your ranges found, {m.reading(best['value'])} {_places_said(m, best['at'])}, "
+                f"is not {claim}.")
+        token = m.reading(best["value"])
+    else:
+        says = f"The worst {subject} a search of your ranges found is {m.reading(worst['value'])}, {_places_said(m, worst['at'])}."
+        # From where even the worst found will do, nearest the best guess first.
+        found = []
+        for name in m.free:
+            for low, high in holds[name]:
+                row, guess = m.quantities[name], m.best()[name]
+                far = 0.0 if low <= guess <= high else min(abs(guess - low), abs(guess - high)) / (row["high"] - row["low"])
+                if words := _stretch(m, name, low, high):
+                    found.append((far, label(name), words))
+        found.sort(key=lambda item: item[0])
+        if found:
+            said = [f"{name} {'is ' if not i else ''}{words}" for i, (_, name, words) in enumerate(found[:2])]
+            says += f" Even the worst found stays {claim} once {', or '.join(said)}."
+        else:
+            says += f" No one quantity, held anywhere in its range, keeps even the worst found {claim}."
+    shows = dict(
+        result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
+        quantities={name: dict(low=row["low"], high=row["high"], best=row["best"], unit=row["unit"], choice=row["choice"])
+                    for name, row in m.quantities.items() if name in m.free},
+        reach={name: [[value, found["best"][0], found["worst"][0]] for value, found in row] for name, row in rows.items()},
+        # Where each was found, in the order of quantities, with the held one at its setting.
+        where={name: [[[found[end][1].get(other, value if other == name else m.best()[other]) for other in m.free]
+                       for end in ("best", "worst")] for value, found in row] for name, row in rows.items()},
+        meets={name: [bool(math.isfinite(found["worst"][0]) and m.holds(found["worst"][0])) for _, found in row] for name, row in rows.items()},
+        holds=holds, worst=worst, best=best, room=_room(m), token=token, order=_order(m, holds))
+    limits = ["The worst is the worst a search found. It cannot prove that nothing worse lies inside the ranges.",
+              "Every value inside a range can happen together with every other, and nothing outside a range was searched."]
+    return status, says, limits, extremes | dict(shows=shows)
+
+
+# Code beside the model: what the person can really change, what binds them and what they want.
+FORMAT = (
+    '{"code":"...","decide":{...},"quantities":{...}}. code defines one function, the plan. Its arguments are what the person '
+    'can really change, and it returns the result of the model for that plan, the number the claim is about. The claim says which '
+    'way is better: at least or above wants more, at most or below wants less. Inside the plan, need(...) says what binds them, as '
+    'need(hours <= 40) or need(flour_used <= flour_kg, "the flour in the cupboard"). The last line calls the plan with what they '
+    'would do anyway, as profit = plan(loaves=40, stall="market"). decide gives each argument its range, as '
+    '{"loaves":{"low":0,"high":120,"whole":true,"unit":"loaves"}}, or its options, as {"stall":{"options":["market","street"]}}. '
+    'The quantities of the model are ready by name, and they are the unknowns: SciPy searches their ranges for the best and the '
+    'worst, so never make one an argument. A choice of the model may be an argument, called on the last line with its best value. '
+    'quantities adds unknowns the formula left out, in the same format. Functions, loops, if, lists, dicts, min, max, sum, round, '
+    'sqrt, exp and log work as in Python, and norm, binom and poisson have cdf, sf, pmf, pdf and ppf as in scipy.stats. Leave out '
+    'imports, classes, lambda, f-strings, print and global, and never change anything outside the plan. One plan may take 20,000 '
+    'steps. For example:\n'
+    'def plan(loaves, cakes):\n    need(0.5 * loaves + 0.3 * cakes <= flour_kg, "the flour there is")\n'
+    '    need(loaves / 12 + cakes / 6 <= oven_hours, "the hours the oven is free")\n'
+    '    sold = min(loaves, loaf_demand)\n    return 3.5 * sold + 9 * cakes - 1.2 * loaves - 2.5 * cakes\n'
+    'profit = plan(loaves=40, cakes=10)')
+_CHANGES = {"append", "clear", "extend", "insert", "pop", "remove", "reverse", "sort"}
+_SAY = {"Lt": "below", "LtE": "at most", "Gt": "above", "GtE": "at least", "Eq": "equal to"}
+
+
+def _and(parts):
+    parts = list(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0] if parts else ""
+
+
+def _decisions(rows):
+    """What the person can change: a range, whole or not, or a few options."""
+    if not isinstance(rows, dict) or not 1 <= len(rows) <= 6:
+        raise ValueError('decide gives each argument of the plan its range or its options, as {"loaves":{"low":0,"high":120,'
+                         '"whole":true}} or {"stall":{"options":["market","street"]}}, 1 to 6 of them')
+    found, combinations = {}, 1
+    for name, row in rows.items():
+        _name(name)
+        if isinstance(row, dict) and "options" in row:
+            _object(row, name, ("options",), ("unit",))
+            options = row["options"]
+            if (not isinstance(options, list) or not 2 <= len(options) <= 12 or len({str(option) for option in options}) < len(options)
+                    or not all(type(option) in (int, float) and abs(option) < 1e15 or isinstance(option, str) and 0 < len(option) <= 40
+                               for option in options)):
+                raise ValueError(f"{name} options must list 2 to 12 different numbers or short names")
+            found[name] = dict(options=options, unit=_unit(row.get("unit", ""), name))
+            combinations *= len(options)
+        else:
+            _object(row, name, ("low", "high"), ("unit", "whole"))
+            low, high, whole = _number(row["low"], f"{name} low"), _number(row["high"], f"{name} high"), row.get("whole", False)
+            if type(whole) is not bool or not low < high:
+                raise ValueError(f"{name} needs low below high, and whole true or false")
+            if whole and (low != int(low) or high != int(high)):
+                raise ValueError(f"{name} is whole, so give it a whole low and high")
+            found[name] = dict(low=int(low) if whole else low, high=int(high) if whole else high, unit=_unit(row.get("unit", ""), name),
+                               whole=whole)
+    if combinations > 32:
+        raise ValueError("The options give more than 32 plans to compare. Keep fewer options")
+    return found
+
+
+def _given(node, name, row):
+    """What they would do anyway with one choice: a number or an option, written out."""
+    try:
+        value = ast.literal_eval(node)
+    except ValueError:
+        value = None
+    if "options" in row:
+        if value not in row["options"] or type(value) is bool:
+            raise ValueError(f"Call the plan with {name} as one of its options: {', '.join(map(str, row['options']))}")
+        return value
+    if type(value) not in (int, float) or not row["low"] <= value <= row["high"] or row["whole"] and value != int(value):
+        raise ValueError(f"Call the plan with {name} as a {'whole ' if row['whole'] else ''}number from {row['low']:,.12g} to {row['high']:,.12g}")
+    return int(value) if row["whole"] else float(value)
+
+
+def _need_words(node):
+    """A need in words: its own name, or its comparison read out."""
+    if len(node.args) == 2:
+        return node.args[1].value
+    condition = node.args[0]
+    if isinstance(condition, ast.Compare) and len(condition.ops) == 1 and type(condition.ops[0]).__name__ in _SAY:
+        return f"{label(ast.unparse(condition.left))} {_SAY[type(condition.ops[0]).__name__]} {label(ast.unparse(condition.comparators[0]))}"
+    return label(ast.unparse(condition))
+
+
+def _prepare(spec, m, job, nodes, drawn):
+    """Check the plan and write down what SciPy's process needs. Nothing runs yet."""
+    from ._scipy_run import sites
+
+    root, decide = nodes[0], _decisions(spec.get("decide"))
+    last = root.body[-1]
+    if not (isinstance(last, ast.Assign) and len(last.targets) == 1 and isinstance(last.targets[0], ast.Name)
+            and last.targets[0].id == m.result and isinstance(last.value, ast.Call) and isinstance(last.value.func, ast.Name)):
+        raise ValueError(f"End the code with {m.result} = plan(...), calling the plan with what they would do anyway")
+    call, functions = last.value, {node.name: node for node in root.body if isinstance(node, ast.FunctionDef)}
+    if call.func.id not in functions:
+        raise ValueError(f"{call.func.id} must be the plan, a function written in the code")
+    function = functions[call.func.id]
+    arguments = function.args
+    if arguments.vararg or arguments.kwarg or arguments.kwonlyargs or arguments.posonlyargs or arguments.defaults:
+        raise ValueError("Give the plan one plain argument for each thing the person can change")
+    params = [argument.arg for argument in arguments.args]
+    if set(params) != set(decide) or len(params) != len(decide):
+        raise ValueError(f"decide must give exactly the plan's arguments: {', '.join(params)}")
+    given = dict(zip(params, call.args)) | {key.arg: key.value for key in call.keywords}
+    if len(call.args) > len(params) or set(given) != set(params) or any(key.arg is None for key in call.keywords):
+        raise ValueError(f"Call the plan on the last line with every argument: {', '.join(params)}")
+    decide = {name: decide[name] for name in params}
+    anyway = {name: _given(given[name], name, decide[name]) for name in params}
+    for name in params:
+        row = m.quantities.get(name)
+        if row and row["low"] < row["high"]:
+            raise ValueError(f"{name} is unknown in the model, so it is not the person's to choose. Mark it choice in the model, "
+                             "or leave it out of decide")
+        if row and anyway[name] != row["low"]:
+            raise ValueError(f"{name} is {row['low']:,.12g} in the model, as what they lean to. Call the plan with {name}={row['low']:,.12g}")
+    inside = {id(node) for function in ast.walk(root) if isinstance(function, ast.FunctionDef) for node in ast.walk(function)}
+    for node in sites(root):
+        if id(node) not in inside:
+            raise ValueError(f"Line {node.lineno}: call need inside the plan, where the choices are")
+        if node.keywords or not 1 <= len(node.args) <= 2 or len(node.args) == 2 and not (
+                isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
+            raise ValueError(f'Line {node.lineno}: write need(condition) or need(condition, "what it is")')
+    for node in ast.walk(root):
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            raise ValueError(f"Line {node.lineno}: the plan may not change anything outside itself")
+    for function in (node for node in ast.walk(root) if isinstance(node, ast.FunctionDef)):
+        own = {argument.arg for argument in function.args.args} | {
+            node.id for node in ast.walk(function) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        for node in ast.walk(function):
+            target = (node.func.value if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _CHANGES
+                      else node.value if isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) else None)
+            if isinstance(target, ast.Name) and target.id not in own:
+                raise ValueError(f"Line {node.lineno}: {function.name} changes {target.id}, which lies outside it. Make a copy inside")
+    narrowed = m.narrowed()
+    unknown = {name: narrowed.quantities.get(name, row) for name, row in drawn.items() if name not in decide}
+    # Where the unknowns are read only inside functions, a new value needs no new run of the whole code.
+    fast = not any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in unknown
+                   for statement in root.body[:-1]
+                   for part in ([*statement.args.defaults, *filter(None, statement.args.kw_defaults)] if isinstance(statement, ast.FunctionDef) else [statement])
+                   for node in ast.walk(part))
+    rng = np.random.default_rng(SEED + 1)
+    chosen = rng.choice(DRAWS, RUNS, replace=False)  # The small model's own draws, for the common check.
+    draws = {name: (np.asarray(m.draws[name])[chosen] if name in m.free else rng.uniform(row["low"], row["high"], RUNS)).tolist()
+             for name, row in unknown.items()}
+    return job | dict(decide=decide, plan=function.name, anyway=anyway, needs=[_need_words(node) for node in sites(root)], fast=fast,
+                      unknown={name: [row["low"], row["high"], row["best"]] for name, row in unknown.items()},
+                      units={name: row["unit"] for name, row in unknown.items()}, claim=[m.op, m.limit], scale=m.scale, draws=draws)
+
+
+def _work(job):
+    from ._scipy_run import work
+
+    return work(job)
+
+
+def _choice(job, name, value):
+    row = job["decide"][name]
+    if "options" in row:
+        return f"{label(name)} {value}"
+    return f"{label(name)} {snap(value, row['high'] - row['low']):,.12g}{_after(row['unit'])}"
+
+
+def _unknown(job, name, value):
+    low, high, _ = job["unknown"][name]
+    return f"{label(name)} {snap(value, high - low):,.12g}{_after(job['units'][name])}"
+
+
+def _plan_said(job, values):
+    return _and(_choice(job, name, value) for name, value in zip(job["decide"], values))
+
+
+def _same(job, one, other):
+    return all(_choice(job, name, a) == _choice(job, name, b) for name, a, b in zip(job["decide"], one, other))
+
+
+def _read(model, m, job, got):
+    """What the search of the plan found, in words, with the shared model as the common check."""
+    from ..fuller_model import _allowed, _chance
+
+    order, needs = list(job["decide"]), job["needs"]
+    best, anyway = got["plan"], [job["anyway"][name] for name in order]
+    (value, broken), (mine, mine_broken) = got["value"], got["anyway"]
+    claim, subject = f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}", label(m.result)
+    searched = " a search found" if got["how"] == "search" else ""
+    if value is None:
+        raise ValueError(f"The plan gives no number for {m.result} anywhere in the ranges of its choices")
+    same = _same(job, best, anyway)
+    says = []
+    if broken:
+        says.append(f"No plan in your ranges keeps {_and(needs[i] for i in broken)}, even if things go as you expect.")
+    elif same:
+        says.append(f"If things go as you expect, what you would do anyway, {_plan_said(job, anyway)}, is already the best plan{searched}, "
+                    f"for {subject} {m.reading(value)}.")
+    else:
+        says.append(f"If things go as you expect, the best plan{searched} is {_plan_said(job, best)}, for {subject} {m.reading(value)}, "
+                    f"against {m.reading(mine) if mine is not None else 'no number'} for what you would do anyway, {_plan_said(job, anyway)}"
+                    f"{', which breaks ' + _and(needs[i] for i in mine_broken) if mine_broken else ''}.")
+    if not broken and not got["meets"]["expected"]:
+        says.append(f"No plan reaches {claim}, even then.")
+    elif not broken:
+        says.append(_forgiven(job, got, best, claim))
+    if job["unknown"] and not broken:
+        says.append(_worst_said(m, job, got, same, claim))
+    turns = sorted(((abs(turn["at"] - job["unknown"][name][2]) / (job["unknown"][name][1] - job["unknown"][name][0]), name, turn)
+                    for name, flip in got["flips"].items() for turn in flip["turns"]), key=lambda item: item[:2])
+    if turns and not broken:
+        _, name, turn = turns[0]
+        changed = [i for i, key in enumerate(order) if "options" in job["decide"][key] and turn["before"][i] != turn["after"][i]]
+        side = "above" if job["unknown"][name][2] < turn["at"] else "below"
+        if changed:
+            says.append(f"With {label(name)} {side} about {_unknown(job, name, turn['at']).split(' ', len(label(name).split()))[-1]}, "
+                        f"{label(order[changed[0]])} {turn['after'][changed[0]] if side == 'above' else turn['before'][changed[0]]} becomes the best choice.")
+        else:
+            says.append(f"With {label(name)} {side} about {_unknown(job, name, turn['at']).split(' ', len(label(name).split()))[-1]}, "
+                        f"even the best plan {'misses' if turn['meets'][0] == (side == 'above') else 'reaches'} {claim}.")
+    elif job["unknown"] and not broken:
+        says.append("The best plan stays the same across the range of every unknown.")
+    costs = sorted(((need["cost"], need["text"]) for need in got["needs"] if need["cost"] and need["cost"] > 1e-9 * (1 + abs(value))), reverse=True)
+    if costs and not broken:
+        says.append(f"Keeping {costs[0][1]} costs {show(costs[0][0], 3)}{m.suffix} of {subject}.")
+    for name in got["edges"][:1]:
+        says.append(f"Nothing in the code holds {label(name)} back but the end of its range, {_choice(job, name, best[order.index(name)])}: "
+                    "find out what really limits it.")
+    status = "counterexample" if mine_broken or not got["meets"]["anyway"] else "supported"
+    results = np.array([math.nan if result is None else result for result in got["results"]], float)
+    results, compared = results[np.isfinite(results)], None
+    if results.size:
+        compared, _ = _allowed(m, results, _chance(m, results))
+        low, high = compared["allowed"]
+        says.append(f"The formula alone gives {between(low, high, 'to') if low < high else show(low)}{m.suffix}.")
+        if compared["outside"]:
+            says.append("The two disagree, so this counts as undecided.")
+            status = "inconclusive"
+    shows = dict(
+        result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
+        decide={name: dict(row, best=best[i], anyway=anyway[i]) for i, (name, row) in enumerate(job["decide"].items())},
+        quantities={name: dict(low=low, high=high, best=guess, unit=job["units"][name]) for name, (low, high, guess) in job["unknown"].items()},
+        plan=dict(best=best, anyway=anyway, value=value, mine=mine, how=got["how"], broken=broken, edges=got["edges"]),
+        reach=got["reach"], holds=got["holds"], where=got["where"], forgiving=got["forgiving"], flips=got["flips"],
+        needs=[dict(text=text, gap=found["gap"], cost=found["cost"]) for text, found in zip(needs, got["needs"])],
+        worst=got["worst"], best=got["best"], room=got["room"], meets=got["meets_rows"], token=m.reading(value),
+        order=[*order, *job["unknown"]])
+    details = dict(best=dict(zip(order, best)), anyway=dict(zip(order, anyway)), value=value, mine=mine,
+                   worst=got["worst"]["anyway"][0], shows=shows) | ({"compared": compared} if compared else {})
+    return status, " ".join(says), details, None, False
+
+
+def _forgiven(job, got, best, claim):
+    """How forgiving the least forgiving choice is, with the others at the best plan."""
+    narrow = []
+    for i, (name, row) in enumerate(job["decide"].items()):
+        stretches = got["forgiving"][name]
+        if "options" in row:
+            others = [option for option in stretches if option != best[i]]
+            if len(stretches) < len(row["options"]):
+                narrow.append((len(stretches) / len(row["options"]), sentence(f"{_and(f'{label(name)} {option}' for option in others)} would also give {claim}")
+                               if others else f"Only {label(name)} {best[i]} gives {claim}"))
+            continue
+        for low, high in stretches:
+            if low <= best[i] <= high and high - low < row["high"] - row["low"]:
+                shown = [_choice(job, name, end).split(" ", len(label(name).split()))[-1] for end in (low, high)]
+                narrow.append(((high - low) / (row["high"] - row["low"]), f"{sentence(label(name))} can go anywhere from {shown[0]} to {shown[1]} "
+                               f"and still give {claim}"))
+    if not narrow:
+        return f"Any plan in your ranges gives {claim} if things go as you expect."
+    return f"{min(narrow)[1]}, if things go as you expect{' and the rest stays as in the best plan' if len(job['decide']) > 1 else ''}."
+
+
+def _worst_said(m, job, got, same, claim):
+    """The worst a search of the unknowns found, for the best plan and for what they would do anyway."""
+    def one(key):
+        value, breaks, at = got["worst"][key]
+        top = got["best"][key][0]
+        where = _and(_unknown(job, name, number) for name, number in at.items())
+        if value is not None and top is not None and abs(top - value) <= 1e-9 * (1 + abs(value)) and not breaks:
+            return f"a search of your ranges found nothing that moves {m.reading(value)}", value
+        return (f"the worst a search of your ranges found is {m.reading(value) if value is not None else 'no number'}"
+                f"{', with ' + where if where else ''}{', where it breaks ' + _and(job['needs'][i] for i in breaks) if breaks else ''}"), value
+    plan, anyway = one("plan"), one("anyway")
+    held = {key: got["meets"][key] for key in ("plan", "anyway")}
+    if same:
+        return f"{sentence(plan[0])}{', so even then it is ' + claim if held['plan'] else ''}."
+    return (f"For the best plan {plan[0]}{', so even then it is ' + claim if held['plan'] else ''}; "
+            f"for what you would do anyway {anyway[0]}{', so even then it is ' + claim if held['anyway'] else ''}.")
 
 
 CARD = Card(
     name="scipy", kind="simulation", order=3, library="SciPy", asks="What is the best plan or choice?",
-    always="Always finds the best and worst result.", cannot="Can't prove those are the extremes.",
-    model=scipy, run=_binding, packages=("scipy",))
+    always="Always brings back the best choice next to what you would do anyway, how forgiving it is and where it flips.",
+    cannot="Can't say what you should want, only what each wish costs, and can't prove that nothing worse exists.",
+    model=scipy, run=_binding,
+    guide='Find out first what the person can really change, what binds them and what they want, and write it as code beside the '
+          'model: the choices as the arguments of a plan, each limit as a need, and what they want as the number it returns. Go '
+          'as deep as the best plan staying best when the shakiest unknown goes to either end of its range, or the point where it '
+          'flips. Bring back the best plan next to what they would do anyway, how forgiving it is, where it flips and what each '
+          'need costs. Calling the corners of invented ranges best and worst is going through the motions: give each unknown the '
+          'range the person can defend, and each choice only the room it really has. Send it in the same claim as '
+          '"fuller":{"scipy":{"code":"...","decide":{...}}}.',
+    code=Code(
+        format=FORMAT, also="Can also search a plan written out as code: what you can change, what binds you and what you want.",
+        words=frozenset(_PYTHON | _MATHS | {"binom", "need", "norm", "poisson"}),
+        parts=frozenset(_LISTS | {"cdf", "pdf", "pmf", "ppf", "sf"}),
+        keys=frozenset({"loc", "mu", "n", "p", "reverse", "scale"}),
+        prepare=_prepare, work=_work, read=_read, fields=("quantities", "decide"),
+        limits=("The worst is the worst a search found. It cannot prove that nothing worse lies inside the ranges.",
+                "The plan follows the code. It cannot show that the code matches real life.")),
+    packages=("scipy",))
