@@ -29,7 +29,7 @@
 .solver-form[data-solver="pymc"] .pymc-lost .pymc-bead { fill:none; stroke-dasharray:2 2; opacity:.55 }
 .solver-form[data-solver="pymc"] .pymc-threads { transition:opacity .45s }
 .solver-form[data-solver="pymc"] .pymc-moving .pymc-threads { opacity:0; transition:none }
-.solver-form[data-solver="pymc"] .pymc-limit-note { fill:var(--pm-pink); font-size:12px; paint-order:stroke; stroke:var(--pm-panel); stroke-width:4px; stroke-linejoin:round }
+.solver-form[data-solver="pymc"] .pymc-off-limit { fill:var(--pm-pink); stroke:none }
 @media (prefers-reduced-motion: reduce) { .solver-form[data-solver="pymc"] .pymc-threads { transition:none } }
 .solver-form[data-solver="pymc"] .pymc-controls { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center }
 .solver-form[data-solver="pymc"] .pymc-ring,

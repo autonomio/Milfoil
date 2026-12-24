@@ -152,7 +152,8 @@ export function show(place, check, context = {}) {
   let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false;
   const give = columns.map(column => tenth(column.high - column.low));
   // The result's scale fits the beads on show, before your results or now, so that they spread out instead of piling into a
-  // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a note points to it.
+  // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a pink arrow at the
+  // end points to it, and the words say so.
   function fit(values) {
     let low = Math.min(...values), high = Math.max(...values);
     const width = high - low;
@@ -249,6 +250,7 @@ export function show(place, check, context = {}) {
 
   function draw() {
     const {width, pad, y, x, base} = layout();
+    let off = 0; // Where the reader's limit lies when it is off the result's scale: -1 to the left, 1 to the right.
     art.replaceChildren();
     const weighed = when === "now" && (rings.length || pulled.length) ? weigh(model, [...rings, ...pulled]) : null;
     const lost = weighed && weighed.odds == null;
@@ -285,14 +287,10 @@ export function show(place, check, context = {}) {
                      shape("circle", {cx: x(c, value), cy: y[k], r: 6, class: "pymc-ringed", "data-ringed": ringed}));
       }
       if (c === result) {
-        const at = x(result, claim[1]), off = claim[1] < first ? -1 : claim[1] > last ? 1 : 0;
-        group.append(shape("line", {x1: at, x2: at, y1: y[k] - 10, y2: y[k] + 6, class: "pymc-limit"}));
-        if (off) {
-          const note = shape("text", {x: width - pad, y: y[k] - 8, class: "pymc-limit-note", "text-anchor": "end"});
-          const limit = coarse(claim[1], Math.abs(claim[1] - (off < 0 ? first : last))) + unit(column);
-          note.textContent = off < 0 ? `← limit ${limit}` : `limit ${limit} →`;
-          group.append(note);
-        }
+        off = claim[1] < first ? -1 : claim[1] > last ? 1 : 0;
+        const at = x(result, claim[1]);
+        group.append(off ? shape("polygon", {points: [[at, y[k]], [at - 8 * off, y[k] - 5], [at - 8 * off, y[k] + 5]].join(" "), class: "pymc-off-limit"})
+          : shape("line", {x1: at, x2: at, y1: y[k] - 10, y2: y[k] + 6, class: "pymc-limit"}));
       }
       art.append(group);
     });
@@ -327,6 +325,7 @@ export function show(place, check, context = {}) {
       const alone = small.after ?? small.before;
       if (alone != null) line.textContent += ` The formula alone gives ${odds(alone)}.`;
     }
+    if (off && !lost && !said) line.textContent += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
     note.textContent = drawn.length - 1 < columns.length - 1 ?
       `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.` : "";
     note.hidden = !note.textContent;
