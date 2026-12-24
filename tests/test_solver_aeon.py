@@ -81,6 +81,19 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(aeon.ways(drawing), 16)
         self.assertEqual(drawing.called, dict(trouble="the fight", calm="calm"))
 
+    def test_a_thing_with_a_rule_has_no_arrow_into_it_marked_and_the_guide_says_so(self):
+        # In the fourth blind round, four of six first drawings gave a thing a rule and also marked arrows into it alone
+        # or needed. AEON refuses that with what to do, and the guide and the binding now say it before anyone writes.
+        either, facts = {"x": dict(rule="any", basis="told", source="either is enough")}, {"a": "open", "b": "open"}
+        marks = "already says how every arrow into it combines, so no arrow into it can be marked alone or needed"
+        for marked, words in [(arrow("a -> x", alone=True), marks), (arrow("a -> x", needed=True), marks),
+                              ("a ->? x", r"rests on an arrow marked \? \(it may not matter\)\. Drop the \? or leave the rule out")]:
+            with self.subTest(marked=marked):
+                self.refused(small(marked, "b -> x", outside=facts, rules=either), "The rule for x " + words)
+        self.assertEqual(aeon.ways(aeon.binding(small("a -> x", "b -> x", outside=facts, rules=either))), 4)
+        self.assertIn("no arrow into a thing with a rule is marked alone, needed or ?", " ".join(aeon.GUIDE.split()))
+        self.assertIn("and then no arrow into that thing is marked ?, alone or needed", aeon.BINDING)
+
     def test_every_mistake_is_refused_with_what_to_do(self):
         def change(edit):
             binding = copy.deepcopy(QUARREL)

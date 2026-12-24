@@ -175,7 +175,7 @@ On the desk, a small square for each combination sits under the count of cases i
 | Field | Contract |
 | --- | --- |
 | `arrows` | 1 to 40 of `{"arrow", "basis", "source"}`. Write `a ->? b` when the arrow may not matter at all. `basis` is `told`, `read` or `usual`. Add `"alone": true` when the story says this arrow on its own starts its target (`->`) or stops it (`-|`), or `"needed": true` (`->` only) when the target can be on only while this is on. |
-| `rules` | Optional. A thing's rule when someone said how its arrows combine: `all`, `any` or a rule over its own arrows with `!`, `&`, `|` and brackets, with `basis` and `source`. Without one, every rule that fits the arrows is tried. |
+| `rules` | Optional. A thing's rule when someone said how its arrows combine: `all`, `any` or a rule over its own arrows with `!`, `&`, `|` and brackets, with `basis` and `source`. Then no arrow into that thing is marked `?`, `alone` or `needed`, as the rule already says how they combine. Without one, every rule that fits the arrows is tried. |
 | `outside` | Every thing no arrow points into: `"open"`, which tries on and off, or `{"is": true or false, "basis", "source"}`. |
 | `trouble`, `calm` | `{"called": "a few of the reader's words", "when": {thing: true or false}}`. Calm differs from the trouble on at least one thing. The statement is "the fight keeps going", with the trouble's own words. |
 

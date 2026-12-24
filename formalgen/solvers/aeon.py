@@ -58,7 +58,8 @@ BINDING = (
     'when the target can be on only while this is on}. A name is up to 40 letters, digits and _, a letter first, not '
     'starting f_; up to 14 things, and up to 4 arrows into a thing whose rule is left open. '
     'rules (optional) maps a thing to {"rule":"all" (it needs every arrow in), "any" (one is enough) or a rule over its own '
-    'arrows such as "criticised | long_hours" with !, &, | and brackets,"basis":...,"source":...}. outside maps every thing '
+    'arrows such as "criticised | long_hours" with !, &, | and brackets,"basis":...,"source":...}, and then no arrow into '
+    'that thing is marked ?, alone or needed. outside maps every thing '
     'no arrow points into to "open" (tries on and off) or {"is":true or false,"basis":...,"source":...}. trouble and calm '
     'are {"called":a few of the reader\'s words that name it inside a sentence, in lower case and without commas, such as '
     '"the fight","when":{thing:true or false}}; calm differs from the trouble on at least one thing. '
@@ -76,7 +77,8 @@ GUIDE = """AEON: why does it keep happening?
 - How to draw: each thing is a state that is on or off, named for its on side (shut_down, not mood). Give a rule only
   when someone said how the arrows into a thing combine; leave it out and every way is tried. When the story says one
   push alone is enough to start or stop a thing ("with the heating on, the damp never comes back"), mark that arrow
-  alone; when a thing can only happen while another is there ("no damp without a leak"), mark that arrow needed. The
+  alone; when a thing can only happen while another is there ("no damp without a leak"), mark that arrow needed. A
+  rule already says how its arrows combine, so no arrow into a thing with a rule is marked alone, needed or ?. The
   rest stay open. Mark an arrow ? when it may not matter. trouble names the one to three things that make it the
   trouble; calm says what is different when it is over.
 - When the topic resists, a rent that rises every year: no loop runs through it, so it lasts only while something
