@@ -547,6 +547,12 @@ def _shows(reading, turns, hinge, silent, says):
     counted = {}
     for index in reading.cases.values():
         counted[index] = counted.get(index, 0) + 1
+
+    def outcome(answer):  # what counts as the same answer, as the sentence counts it
+        return reading.truth(answer) if reading.claim else (reading.shown(answer[0]), reading.shown(answer[1]))
+    first = {}
+    for index, answer in enumerate(answers):
+        first.setdefault(outcome(answer), index)
     used = {ident for _, row in got.get("ruled", []) for ids in [*row["give_up"], row.get("clash") or []] for ident in ids}
     if got.get("none"):
         used |= {ident for ids in [*got["none"]["give_up"], got["none"].get("clash") or []] for ident in ids}
@@ -556,8 +562,11 @@ def _shows(reading, turns, hinge, silent, says):
         unknowns=[dict(means=row["means"], atom=got["unknowns"][k]["atom"], usual=bool(row.get("usual")), arises=got["unknowns"][k]["arises"],
                        source=row.get("source", ""), turns=turns[k][0], ways=turns[k][1]) for k, row in enumerate(job["unknowns"])],
         combos=[[mask, opened, index] for mask, (opened, index) in sorted(reading.combos.items())],
-        answers=[dict(holds=reading.holds(answer), may=reading.also(answer), claim=reading.truth(answer) if reading.claim else None,
-                      cases=counted.get(index, 0)) for index, answer in enumerate(answers)],
+        answers=[dict(told=reading.told(answer), claim=reading.truth(answer) if reading.claim else None,
+                      claimed=reading.claimed(answer) if reading.claim else None,
+                      besides=reading.besides(answer) if reading.claim else None, same=first[outcome(answer)],
+                      cases=counted.get(index, 0), holds=reading.holds(answer), may=reading.also(answer))
+                 for index, answer in enumerate(answers)],
         reference=reading.reference, usual=reading.usual, hinge=hinge, tour=reading.tour(),
         ruled={str(mask): dict(give_up=row["give_up"], more=row["more"], clash=row.get("clash")) for mask, row in got.get("ruled", [])},
         ruled_more=got.get("ruled_more", 0), none=got.get("none"),
@@ -571,11 +580,9 @@ def _shows(reading, turns, hinge, silent, says):
                                   if got.get("dropped") else [])],
     )
     size = len(json.dumps(shows, separators=(",", ":"), ensure_ascii=False).encode())
-    if size > SHOWS:  # Too many different answers to carry in full: each keeps its first words and says how many more.
+    if size > SHOWS:  # Too many different answers to carry in full: each keeps its sentence, which names 8 at most.
         for row in shows["answers"]:
-            for key in ("holds", "may"):
-                if len(row[key]) > 8:
-                    row[key] = [*row[key][:7], f"{len(row[key]) - 7} more"]
+            del row["holds"], row["may"]
         size = len(json.dumps(shows, separators=(",", ":"), ensure_ascii=False).encode())
     return shows if size <= SHOWS else None
 

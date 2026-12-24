@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -509,6 +510,40 @@ class WorkedQuestionTests(unittest.TestCase):
         evidence = self.says("castle", "If none of the 3 unknowns is so, you can castle queenside, as in 2 of the 8 cases",
                              "if it were so that a piece stands on b1, the answer would change")
         self.assertEqual(evidence.details["turns"]["the rook on h1 has moved earlier"], [0, 4])
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class LivingFormTests(unittest.TestCase):
+    """The living form only looks up what the run returned, so in every combination it shows what the engine read."""
+
+    def test_the_living_form_shows_each_case_as_the_engine_read_it(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        results = {}
+        for key in ("inheritance", "cafe", "migraine", "wedding", "castle"):
+            job = engine.binding(QUESTIONS[key]["binding"])
+            got = engine._isolated(job)
+            details = engine.read(job, got)[1]
+            reading = engine._Reading(job, got)
+            expected = {}
+            for mask in reading.combos:
+                answer = reading.answer(mask)
+                if answer is None:
+                    expected[mask] = dict(headline=None)
+                    continue
+                words = reading.claimed(answer) if reading.claim else reading.told(answer)
+                besides = reading.besides(answer) if reading.claim else ""
+                expected[mask] = dict(headline=engine._upper(words) + ".", open=len(reading.cases),
+                                      alike=sum(reading.outcome(other) == reading.outcome(mask) for other in reading.cases),
+                                      besides=engine._upper(besides) + "." if besides else "")
+            results[key] = dict(check=dict(solver="clingo", details=details), expected=expected)
+        with tempfile.TemporaryDirectory() as box:
+            path = Path(box, "results.json")
+            path.write_text(json.dumps(results, ensure_ascii=False))
+            done = subprocess.run([node, str(ROOT / "tests" / "solver_clingo_form.mjs"), str(path)], capture_output=True,
+                                  text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "0 problems"), done.stdout + done.stderr)
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
