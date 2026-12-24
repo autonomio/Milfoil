@@ -29,11 +29,12 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   // At the best guess every tip is what SymPy found there.
   for (const quantity of shows.moves) {
     const found = numbers(value(place, quantity)), flips = (shows.flips[quantity] ?? []).slice(0, 2);
-    check(flips.length ? found.length === flips.length && found.every((v, i) => near(v, flips[i])) : value(place, quantity) === "never",
+    check(flips.length ? found.length === flips.length && found.every((v, i) => near(v, flips[i])) : link(place, quantity).dataset.state === "never",
       `${name}: the tip on ${quantity} at the best guess is SymPy's (${value(place, quantity)} against ${flips})`);
   }
   const steps = place.querySelectorAll(".sympy-step");
-  check(steps.length === Math.min(4, Object.keys(shows.cost).length), `${name}: one step more for each quantity`);
+  const stepped = Object.keys(shows.cost).filter(quantity => !(shows.absent ?? []).includes(quantity));
+  check(steps.length === Math.min(4, stepped.length), `${name}: one step more for each quantity that the law depends on`);
   const top = shows.moves[0];
   if (steps.length && shows.cost[top].adds) check(near(numbers(steps[0].textContent).at(-1), Math.abs(shows.cost[top].adds)),
     `${name}: the first step is SymPy's own (${steps[0].textContent})`);
@@ -50,7 +51,7 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
     }
     const [low, , high] = shows.at[quantity], inside = places.filter(v => v > low && v < high).slice(0, 2);
     const found = numbers(shown);
-    check(inside.length ? found.length === inside.length && found.every((v, i) => near(v, inside[i])) : shown === "never",
+    check(inside.length ? found.length === inside.length && found.every((v, i) => near(v, inside[i])) : link(place, quantity).dataset.state === "never",
       `${name}: in the pulled world the tip on ${quantity} is ${shown}, SymPy finds ${inside}`);
   }
   const here = place.querySelector(".sympy-here").textContent;

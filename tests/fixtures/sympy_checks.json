@@ -955,6 +955,7 @@
      },
      "unit": "cm",
      "units": {
+      "days": "days",
       "degrees_below_freezing": "degrees C"
      }
     },
@@ -1576,7 +1577,11 @@
       "minutes_between_customers"
      ],
      "result": "average_wait",
-     "unit": "minutes"
+     "unit": "minutes",
+     "units": {
+      "minutes_between_customers": "minutes",
+      "seconds_to_serve": "seconds"
+     }
     },
     "swings": {
      "minutes_between_customers": 3.55584,
@@ -1995,7 +2000,11 @@
        ]
       ]
      },
-     "unit": "minutes"
+     "unit": "minutes",
+     "units": {
+      "minutes_between_customers": "minutes",
+      "seconds_to_serve": "seconds"
+     }
     },
     "swings": {
      "minutes_between_customers": 3.55584,

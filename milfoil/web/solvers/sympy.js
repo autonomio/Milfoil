@@ -83,7 +83,7 @@ function read(check) {
   }
   // What one step more of each quantity adds, at this world: looked up at the best guess, worked out elsewhere.
   function steps(world) {
-    return moves.map(name => {
+    return moves.filter(name => !(shows.absent ?? []).includes(name)).map(name => {
       const entry = shows.cost?.[name];
       if (!entry || !finite(entry.step)) return null;
       const adds = same(world) ? entry.adds : worked({...world, [name]: world[name] + entry.step}) - worked(world);
@@ -93,12 +93,11 @@ function read(check) {
   return {shows, rule, names, moves, op, limit, result, saved, unit, worked, same, tips, steps};
 }
 
-// One step more of a quantity, in words: one second more, 0.01 euros per kWh more, a step of 0.1 in cool.
+// One step more of a quantity, in words: seconds to serve, one second more; gas price, 0.01 euros per kWh more.
 function stepWords(found, name, step) {
-  const unit = found.unit(name);
-  if (!unit) return `A step of ${digits(step)} in ${label(name)}`;
-  const more = step === 1 && unit.split(" ")[0].length > 3 ? `One ${one(unit)} more` : `${digits(step)} ${step === 1 ? one(unit) : unit} more`;
-  return `${more} of ${label(name)}`;
+  const unit = found.unit(name), named = label(name).replace(/^./, c => c.toUpperCase());
+  if (!unit) return `${named}, a step of ${digits(step)}`;
+  return `${named}, ${step === 1 && unit.split(" ")[0].length > 3 ? `one ${one(unit)}` : `${digits(step)} ${step === 1 ? one(unit) : unit}`} more,`;
 }
 
 // The world on show from a pull: what the reader moved over the claim's own. null where SymPy has nothing for it.
@@ -234,8 +233,9 @@ export function show(place, check) {
       const tips = world ? found.tips(row.name, world) : null;
       const unit = found.unit(row.name);
       row.link.dataset.state = tips === null ? "none" : tips.length ? "tips" : "never";
-      row.value.textContent = tips === null ? "–" : tips.length ? tips.slice(0, 2).map(v => digits(v)).join(" or ") + after(unit) : "never";
-      row.caption.textContent = tips === null ? `${label(row.name)}: not turned` : tips.length ? label(row.name) : `${label(row.name)}, on its range`;
+      row.value.textContent = tips === null ? "–" : tips.length ? tips.slice(0, 2).map(v => digits(v)).join(" or ") + after(unit) : "—";
+      row.caption.textContent = tips === null ? `${label(row.name)}: nothing for this world` : tips.length ? label(row.name) :
+        `${label(row.name)}, nowhere on its range`;
     }
     if (!world) {
       here.textContent = "SymPy has nothing for this world.";
@@ -253,7 +253,7 @@ export function show(place, check) {
     list.replaceChildren(...items.map(({name, step, adds}) => {
       const item = el("li", "sympy-step");
       item.textContent = finite(adds) ? `${stepWords(found, name, step)} ${adds >= 0 ? "adds" : "takes off"} ${digits(Math.abs(adds))}` +
-        `${after(found.unit(result))}.` : `${stepWords(found, name, step)}: the rule gives no value there.`;
+        `${after(found.unit(result))}.` : `${stepWords(found, name, step)} the rule gives no value.`;
       return item;
     }));
   }

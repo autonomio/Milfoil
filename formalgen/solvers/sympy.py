@@ -417,7 +417,7 @@ def _analysis(sp, m, coded=None):
     shows = dict(result=m.result, law=law[:300], claim=[m.op, m.limit], unit=m.unit, moves=order,
                  at={name: [m.quantities[name]["low"], best[name], m.quantities[name]["high"]] for name in m.free},
                  flips=details["flips"], cost={name: dict(one) for name, one in cost.items()})
-    if units := {name: m.quantities[name]["unit"] for name in m.free if m.quantities[name]["unit"]}:
+    if units := {name: unit for name in m.free if (unit := m.quantities[name]["unit"] or m.spec["quantities"].get(name, {}).get("unit", ""))}:
         shows["units"] = units
     if absent:
         shows["absent"] = absent
