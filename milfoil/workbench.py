@@ -18,7 +18,7 @@ from weakref import WeakKeyDictionary
 from pydantic import Field
 
 from formalgen.phenomena import FAMILIES, standing
-from formalgen.milfoil import BACKENDS
+from formalgen.milfoil import BACKENDS, CARDS
 from . import __version__, agent, presentation, rerun as reruns
 from .artifacts import build_folder, files_for
 from .visuals import CATALOG
@@ -58,9 +58,18 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "figures.css": "text/css", "figures.js": "text/javascript",
           "boot.js": "text/javascript", "renew.js": "text/javascript", "renew.css": "text/css",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
-          "causation.js": "text/javascript",
+          "causation.js": "text/javascript", "solver-forms.js": "text/javascript",
           "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain",
           "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
+
+
+def forms(folder):
+    """The living forms solvers ship in a folder, as served paths. Only files named after a solver count."""
+    return {f"solvers/{name}{suffix}": mime for name in CARDS for suffix, mime in ((".js", "text/javascript"), (".css", "text/css"))
+            if (folder / f"{name}{suffix}").is_file()}
+
+
+ASSETS |= forms(WEB / "solvers")
 # A page left open compares this with every reply and, when it changes, reloads itself for the new version.
 # It covers the package and each file a page loads, so any change a reader could see changes it.
 BUILD = sha256(__version__.encode() + b"".join(
@@ -727,6 +736,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == API + "/inquiry/catalog":
             return self.send(dict(lenses={k: dict(name=v["name"], question=v["question"], **lens_spec(k))
                                           for k, v in FAMILIES.items()}, solvers=SOLVERS, guide=solver_guide(), bindings=solver_bindings(SOLVERS),
+                                  cards={name: dict(asks=card.asks, library=card.library, order=card.order,
+                                                    form=f"solvers/{name}.js" in ASSETS, style=f"solvers/{name}.css" in ASSETS)
+                                         for name, card in CARDS.items() if name in SOLVERS},
                                   visuals=CATALOG, hosted=getattr(self.workspace, "hosted", False),
                                   settings=self.workspace.inquiry.research is not None,
                                   sharing=hasattr(self.workspace, "shares") and self.workspace.shares.enabled(self.workspace.user)))
@@ -734,7 +746,8 @@ class Handler(BaseHTTPRequestHandler):
             lenses = {k: dict(name=v["name"], number=v["number"], standing=standing(k)["lines"], template=template(k))
                       for k, v in FAMILIES.items()}
             return self.send(dict(version=__version__, lenses=lenses, experiments=experiments(),
-                                  solvers={k: kind for k, (_, kind) in BACKENDS.items()}))
+                                  solvers={k: kind for k, (_, kind) in BACKENDS.items()},
+                                  trusted=[name for name, card in CARDS.items() if card.files]))
         if self.path == API + "/schema":
             return self.send(dict(inquiry=Action.model_json_schema(), layout=Layout.model_json_schema(),
                                   change=Change.model_json_schema(), view=View.model_json_schema(),

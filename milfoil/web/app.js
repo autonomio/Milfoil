@@ -168,7 +168,7 @@ function setup(plan) {
   }
   $("solvers").replaceChildren();
   for(const [key,kind] of Object.entries(catalog.solvers)) {
-    const native=["lean","calculix"].includes(key);
+    const native=(catalog.trusted||[]).includes(key);
     add($("solvers"),"p",key+" · "+kind.replaceAll("_"," ")+(native?" · CLI only":""));
   }
   $("domain").textContent=plan.nodes.map(node=>node.domain).join(" ");

@@ -1,0 +1,147 @@
+// Drives the living-form loader with a tiny form in a small DOM stand-in. The page may only add a solver's glyph and form
+// beside its sentence, never change the sentence, and must draw the sentence alone whenever a form is missing or fails.
+// Run by tests/test_solvers.py.
+import {Element} from "./dom.mjs";
+
+// The sentence counts as read once it is in view. The stand-in shows it when told to.
+const watchers = [];
+globalThis.IntersectionObserver = class {
+  constructor(seen) { this.seen = seen; this.targets = new Set(); watchers.push(this); }
+  observe(target) { this.targets.add(target); }
+  unobserve(target) { this.targets.delete(target); }
+  read(target) { if (this.targets.has(target)) this.seen([{target, isIntersecting: true}]); }
+};
+document.head = new Element("head");
+// Browsers place a node right after another with after(). The stand-in has no such method, so it gets one here.
+Element.prototype.after ??= function (...nodes) {
+  const parent = this.parentNode;
+  let at = parent.childNodes.indexOf(this) + 1;
+  for (const node of nodes) {
+    node.remove?.();
+    node.parentNode = parent;
+    parent.childNodes.splice(at++, 0, node);
+  }
+};
+const {SHOWS, fits, solverForms} = await import("../milfoil/web/solver-forms.js");
+const form = await import("./solver_form.mjs");
+
+const failures = [];
+const expect = (ok, message) => ok || failures.push(message);
+function add(parent, tag, cls = "", text = "") {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+function page() {
+  const root = new Element("div");
+  root.connected = true;
+  return root;
+}
+
+const cards = {
+  sympy: {asks: "What does it come down to?", library: "SymPy", form: true, style: true},
+  z3: {asks: "Can all of this be true at once?", library: "Z3", form: false, style: false},
+};
+const loads = [];
+const forms = solverForms(cards, {load: name => { loads.push(name); return form; }});
+const check = {solver: "sympy", status: "supported", details: {says: "It holds.", shows: {runs: 3, runs_held: [1, 0, 1]}}};
+const context = {claim: {id: "answer", statement: "It holds"}, checks: [check]};
+
+// A solver with a form: its glyph goes into the sentence, its form right after it, and the words stay.
+const first = page();
+const sentence = add(first, "p", "", "SymPy · It holds.");
+add(first, "p", "", "The next line.");
+const made = await forms.attach(sentence, check, context);
+expect(sentence.textContent === "SymPy · It holds.", "the glyph changed the words of the sentence");
+expect(form.seen.glyphs.length === 1 && form.seen.glyphs[0].sentence === sentence && form.seen.glyphs[0].check === check,
+  "glyph is given the sentence and the check");
+expect(sentence.querySelector(".glyph")?.dataset.runs === "3", "the glyph reads only what the solver returned");
+const place = first.children[1];
+expect(place?.className === "solver-form" && place.dataset.solver === "sympy", "the form does not stand after its sentence");
+expect(first.children[2]?.textContent === "The next line.", "the form pushed past the line after its sentence");
+expect(form.seen.shows.length === 1 && form.seen.shows[0].place === place && form.seen.shows[0].context === context,
+  "show is given its place, the check and the claim with its checks");
+expect(place.querySelectorAll("li").length === 3, "the form drew what the solver returned");
+expect(document.head.children.filter(link => link.href === "/solvers/sympy.css").length === 1, "the form's style is not linked once");
+
+// It moves once, when its sentence is read, and answers every pull of its claim's thread while it is on the page.
+expect(form.seen.moves === 0, "the form moved before its sentence was read");
+for (const watcher of watchers) watcher.read(sentence);
+for (const watcher of watchers) watcher.read(sentence);
+expect(form.seen.moves === 1, "the form did not move exactly once when its sentence was read");
+forms.pull("answer", {wait: 2.5});
+expect(form.seen.pulls.length === 1 && form.seen.pulls[0].wait === 2.5, "a pull did not reach the form");
+forms.pull("another", {wait: 9});
+expect(form.seen.pulls.length === 1, "a pull of another claim's thread reached the form");
+forms.pull("answer", undefined);
+expect(form.seen.pulls.length === 2 && form.seen.pulls[1] === null, "going back does not reach the form as null");
+first.connected = false;
+forms.pull("answer", {wait: 3});
+expect(form.seen.pulls.length === 2, "a form no longer on the page was pulled");
+expect(typeof made?.pull === "function", "attach does not give back what the form returned");
+
+// The same solver again loads nothing new.
+const again = page();
+await forms.attach(add(again, "p", "", "SymPy · Again."), check, context);
+expect(loads.length === 1 && loads[0] === "sympy", "a form was loaded more than once");
+expect(document.head.children.length === 1, "a form's style was linked twice");
+
+// Without a form, or with too much in details.shows, the sentence stands alone and nothing is asked for.
+for (const [what, other] of [
+  ["a solver without a form", {solver: "z3", status: "supported", details: {says: "No exception exists."}}],
+  ["a solver the catalog does not know", {solver: "constructor", status: "supported", details: {says: "x"}}],
+  ["details.shows over 256 KB", {solver: "sympy", status: "supported", details: {says: "x", shows: {runs: "x".repeat(SHOWS)}}}],
+  ["details.shows that is a list", {solver: "sympy", status: "supported", details: {says: "x", shows: [1]}}],
+]) {
+  const alone = page();
+  const line = add(alone, "p", "", "A line.");
+  const result = await forms.attach(line, other, context);
+  expect(result === null && alone.children.length === 1 && line.children.length === 0, what + " got a form");
+}
+expect(loads.length === 1, "a form was asked for where the catalog has none");
+expect(fits({details: {}}) && fits({details: {shows: {}}}) && !fits({details: {shows: null}}) && !fits({details: {shows: "x"}}),
+  "fits misjudges details.shows");
+expect(SHOWS === 256 * 1024, "the size limit is not 256 KB");
+
+// A form that cannot load, or fails while it draws, leaves the sentence as it was.
+for (const [what, load] of [
+  ["a form that cannot load", () => Promise.reject(new Error("gone"))],
+  ["a form whose show fails", async () => ({show() { throw new Error("broken"); }})],
+  ["a form with a glyph only", async () => ({glyph() {}})],
+]) {
+  const broken = solverForms({sympy: {form: true}}, {load});
+  const alone = page();
+  const line = add(alone, "p", "", "SymPy · It holds.");
+  const result = await broken.attach(line, check, context);
+  expect(result === null && alone.children.length === 1 && line.textContent === "SymPy · It holds.", what + " left more than its sentence");
+}
+
+// A form that left the page is let go of once it had a second to be placed. One not placed yet stays.
+const realNow = Date.now;
+let now = 1000;
+Date.now = () => now;
+const pulled = [];
+const counting = solverForms({sympy: {form: true}}, {load: async () => ({show(place) { return {pull() { pulled.push(place); }}; }})});
+const early = page();
+early.connected = false;
+await counting.attach(add(early, "p", "", "SymPy · Early."), check, context);
+now = 1500;
+const steady = page();
+await counting.attach(add(steady, "p", "", "SymPy · Steady."), check, context);
+early.connected = true;
+counting.pull("answer", {});
+expect(pulled.length === 2, "a form not placed yet was let go of");
+early.connected = false;
+now = 3000;
+await counting.attach(add(steady, "p", "", "SymPy · Later."), check, context);
+early.connected = true;
+pulled.length = 0;
+counting.pull("answer", {});
+expect(pulled.length === 2 && !pulled.includes(early.children[1]), "a form that left the page was kept");
+Date.now = realNow;
+
+console.log(failures.length + " problems");
+for (const failure of failures) console.log(" - " + failure);
+process.exitCode = failures.length ? 1 : 0;

@@ -4,6 +4,8 @@ from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 
+from .solvers import cards
+
 
 def load_claim(path, claim_id):
     if not path.is_file():
@@ -25,15 +27,9 @@ def inputs(path, claim):
         raise ValueError('Expected an object of solver parameters')
     solvers = {name for stage in claim['stages'] for name in stage['solvers']}
     files = []
-    if 'lean' in solvers and isinstance(params.get('lean'), dict):
-        certificate = params['lean'].get('lean_certificate')
-        if certificate:
-            files.append(certificate)
-    if 'calculix' in solvers and isinstance(params.get('calculix'), dict):
-        decks = params['calculix'].get('calculix_deck_files', [])
-        if not isinstance(decks, list):
-            raise ValueError('Expected a list of CalculiX decks')
-        files.extend(decks)
+    for name, card in cards().items():
+        if card.files and name in solvers and isinstance(params.get(name), dict):
+            files.extend(card.files.named(params[name]))
     base = path.resolve().parent
     hashes = {}
     for name in files:
@@ -68,6 +64,6 @@ def current(result):
 
 def can_refresh(old, claim):
     """Only repeat the same data-only solver stages from an explicitly trusted run."""
+    data = {name for name, card in cards().items() if card.run and not card.files}
     return (old['stages'] == claim.get('stages')
-            and all(name in {'interval', 'z3', 'scipy', 'pymc', 'coolprop', 'information'}
-                    for stage in old['stages'] for name in stage['solvers']))
+            and all(name in data for stage in old['stages'] for name in stage['solvers']))

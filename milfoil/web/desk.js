@@ -12,6 +12,7 @@ import {futures} from "./futures.js";
 import {stage} from "./explore.js";
 import {board} from "./board.js";
 import {watch, seen, stale, returned, arrived} from "./renew.js";
+import {solverForms} from "./solver-forms.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -65,7 +66,9 @@ function label(parent, text) {
 }
 const plural=(n,name) => n+" "+name+(n===1 ? "" : name==="lens" ? "es" : "s");
 const same=(a,b) => JSON.stringify(a)===JSON.stringify(b);
-const solverNames={sympy:"SymPy",z3:"Z3",scipy:"SciPy",pymc:"PyMC",simpy:"SimPy",information:"Information",coolprop:"CoolProp",interval:"Interval"};
+// Each solver's library name, and its living form if it has one, from its card in the catalog.
+const solverNames={};
+let forms=solverForms();
 const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking:"Interpreting results",
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
@@ -122,6 +125,8 @@ async function read() {
       const response=await request(api+"/catalog");
       if (!response.ok) throw new Error("Cannot open Milfoil");
       catalog=await response.json();
+      for (const [id,card] of Object.entries(catalog.cards||{})) solverNames[id]=card.library;
+      forms=solverForms(catalog.cards);
       if (!catalog.settings) openSettings=mountSettings(null,null,request,showRepository);
     }
     let first=false;
@@ -487,14 +492,17 @@ function options() {
   list.replaceChildren();
   if (rubric) return;
   const query=$("filter").value.trim().toLowerCase();
-  // Solvers for any question come first. A saved inquiry may still select one that is no longer offered.
+  // Solvers come by the question each one answers, in their cards' order. A saved inquiry may still select one that is
+  // no longer offered.
   const names=section==="lenses" ? Object.keys(catalog.lenses).sort((a,b)=>a.localeCompare(b)) :
-    Object.keys(solverNames).filter(id=>catalog.guide[id] || design.solvers.includes(id));
+    Object.keys(catalog.cards).filter(id=>catalog.guide[id] || design.solvers.includes(id))
+      .sort((a,b)=>catalog.cards[a].order-catalog.cards[b].order);
   for (const id of names) {
-    const name=section==="lenses"?catalog.lenses[id].name:solverNames[id]||id;
+    const card=section==="lenses"?null:catalog.cards[id];
+    const name=card?card.asks:catalog.lenses[id].name;
     const {question,standing}=section==="lenses"?catalog.lenses[id]:{};
     const detail=question?[question]:catalog.guide[id]||[];
-    if (!(id+" "+name+" "+detail.join(" ")+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
+    if (!(id+" "+name+" "+(card?.library||"")+" "+detail.join(" ")+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
     const item=add(list,"label","item");
     const box=add(item,"input");
     box.type="checkbox";
@@ -506,6 +514,7 @@ function options() {
       setupNote();
     };
     const copy=add(item,"div","",name);
+    if (card) add(copy,"small","library",card.library);
     if (used.includes(id)) add(copy,"span","used","Turn "+(index+1));
     if (standing) {
       const lines=[question,...standing.lines];
@@ -705,22 +714,24 @@ function verdict(check) {
     (check.counterexample?.value!=null?" gives "+check.counterexample.value:"")+".";
 }
 const claimed=({result})=>Object.values(result?.result?.evidence?.profiles || result?.profiles || {}).flat();
-// Solvers that read one small model share a claim. Say once what they were asked, with the formula,
-// results and ranges it rests on, then what each one found.
+// A claim whose solvers each say what they found. Say once what they were asked, with what it rests on and its ranges,
+// if it has any, then what each one found. A claim with neither leaves its second line empty.
 function told({claim,evidence}) {
   if (!evidence.some(check=>check.details?.says)) return null;
   const {statement,assumptions,domain,units}=claim;
   const spans=Object.entries(domain).map(([key,{low,high,choice}])=>key.replaceAll("_"," ")+" "+number(low)+
     (high>low?" to "+number(high):"")+(units[key]?" "+units[key]:"")+(choice?" (a choice)":""));
-  return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),"Ranges: "+spans.join(", ")+"."].join(" "),
+  return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),
+    ...(spans.length?["Ranges: "+spans.join(", ")+"."]:[])].join(" "),
     ...evidence.map(verdict)];
 }
-// The same lines, each beside the code that a solver ran for it, if an agent wrote any.
+// The same lines, each beside the code that a solver ran for it, if an agent wrote any, and the check a line says.
 function findings({request,response}) {
   const asked=(request.document||request).claims||[];
   return claimed(response).map(item=>{
     const code=asked.find(({id})=>id===item.claim.id)?.parameters.fuller||{};
-    return told(item)?.map((line,i)=>({line,code:code[item.evidence[i-2]?.solver]?.code}));
+    const context={claim:item.claim,checks:item.evidence};
+    return told(item)?.map((line,i)=>({line,code:code[item.evidence[i-2]?.solver]?.code,check:item.evidence[i-2],context}));
   }).filter(Boolean);
 }
 // A target is a statement about every setting swept. Say it, then where it holds and where it first fails.
@@ -845,8 +856,13 @@ function evidence(parent, turn, index) {
     // Each solver line says what was checked and what the solver found.
     for (const claim of claimed(response)) {
       const said=claim.claim?.statement?.replace(/[\s.]+$/,"");
-      const lines=told(claim)||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
-      for (const line of lines) add(row,"p","",line);
+      const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence};
+      const lines=shared||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
+      lines.forEach((line,i)=>{
+        if (!line) return;
+        const sentence=add(row,"p","",line);
+        if (i>=first) forms.attach(sentence,claim.evidence[i-first],context);
+      });
     }
     const summary=record.checks[i];
     if (summary.source_receipt_ids?.length) {
@@ -971,6 +987,7 @@ function canvas(parent,turn,index,anchor) {
       illustration(copy,add(holder,"div","r-figure"),i);
     },
     solvers:turn.checks.flatMap(findings),
+    forms,
     record:node=>{ evidence(node,turn,index); executionLog(node,index); },
     setup,
     files:frame=>files(frame,answer,index),

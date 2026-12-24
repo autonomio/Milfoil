@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from formalgen.equation_catalog import catalogs
 from formalgen.phenomena import FAMILIES, standing
-from formalgen.milfoil import BACKENDS
+from formalgen.milfoil import BACKENDS, CARDS
 
 from . import QUESTIONS, STATUSES, __version__, equation, evaluate_plan, investigate, report
 from .symbolic import Reading
@@ -186,11 +186,12 @@ def _execute(request, trusted_base):
         return report(**args)
     if isinstance(request, Investigate):
         return investigate(**args)
+    trusted = [card for card in CARDS.values() if card.files]
     if trusted_base is None and any(
-        name in ("lean", "calculix")
+        CARDS[name].files
         for claim in request.claims for stage in claim.stages for name in stage.solvers
     ):
-        raise ValueError("Lean and CalculiX require a trusted plan and a host-supplied --trusted-base")
+        raise ValueError(f"{' and '.join(card.library for card in trusted)} require a trusted plan and a host-supplied --trusted-base")
     return evaluate_plan(args, base=trusted_base)
 
 

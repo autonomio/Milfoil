@@ -240,7 +240,7 @@ class WhereItRunsTests(unittest.TestCase):
         self.assertIn("only on a local desk or the command line", response["message"])
         self.assertEqual((solver_guide(), list(solver_bindings(["simpy", "pymc"]))), (SOLVER_GUIDE, ["model"]))
         with patch.object(solving, "main", lambda argv: solving.FULLER):
-            self.assertEqual(main([]), ("simpy", "pymc") if os.name == "posix" else ())
+            self.assertEqual(sorted(main([])), ["pymc", "simpy"] if os.name == "posix" else [])
         self.assertEqual(solving.FULLER, ())  # On only while a command runs.
         hosted = "import milfoil.hosted\nfrom formalgen import milfoil\nprint(milfoil.FULLER)"
         run = subprocess.run([sys.executable, "-c", hosted], capture_output=True, text=True, check=True)
