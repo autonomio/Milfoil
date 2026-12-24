@@ -31,7 +31,7 @@ from .research_settings import Research
 from .tracing import destination
 from .visuals import CATALOG, GUIDE, OFFERED, RETIRED, Reference, Visual, check_parameters, complete_visual
 from . import claim_store
-from .world import MAX_READS, WORLD_BYTES, check_update, continuation, size
+from .world import MAX_READS, WORLD_BYTES, check_update, claim_reader, continuation, size
 
 SOLVERS = {name: kind for name, (_, kind) in BACKENDS.items() if name not in ("lean", "calculix")}
 # What always happens when a solver is selected, and what it cannot do. Saved inquiries may still name interval, now part of Z3.
@@ -395,6 +395,17 @@ and retirements of one turn, without establishing individual replacements. For i
 use a claim ID to read its evidence and exact calculation as paged JSON text. Continue
 with next_offset until null as needed. Use include_retired=true only for history.
 Never use a retired result as a current premise. No match is not proof of absence.
+research_state.world is the project's shared Resolvent world model at one revision, when the
+thread builds on one. Its claims were admitted from other chats, reviews and threads. Build on
+them instead of repeating settled work. The claims nearest this request come first. When its
+omitted is true, search the rest with recall before answering. unexported counts project claims
+that neither this view nor recall can reach. They are earlier findings with
+their own uncertainty, never fresh evidence. When a result depends on one, put its ID in
+premise_claim_ids. If a result conflicts with one, name both sides of the conflict in the
+finding. Only the project can retire its claims, so never list them in supersedes. withdrawn
+lists claims this thread found or relied on that the project has withdrawn since the previous
+turn, with the findings that rested on them. They are retired already. Tell the researcher when
+that changes an earlier answer.
 When continue_research is true, use focus and next_questions to resume. Keep
 the synthesis separate from scoped claims, linked evidence and sources. Find
 unresolved questions and contradictions. Inherited IDs cannot serve as new evidence.
@@ -823,7 +834,7 @@ def _plot_sources(checks):
                 yield dict(kind="plot", title=item["purpose"], check=index, display=name)
 
 
-def context_for(book, recalled=()):
+def context_for(book, recalled=(), project=None):
     turns = book["turns"]
     current = turns[-1]
     checks = [dict(purpose=item["purpose"], receipt_id=item["receipt_id"], request=item["request"],
@@ -837,9 +848,18 @@ def context_for(book, recalled=()):
     else:
         reads.update(follow_up.pending(turns[:-1]))
     overhead = size(dict(continue_research=False, research_state=None, kept=[], **reads)) - size(None)
-    memory = continuation(book, worker=True, reserved=overhead)
+    view, withdrawn = None, ()
+    if project:
+        earlier = turns[:-1]
+        request = [current["input"], current["selected"], earlier[-1]["answer"]["context"] if earlier else ""]
+        view = project.view(" ".join(request), earlier)
+        overhead, withdrawn = overhead + size(view), project.withdrawn
+    memory = continuation(book, worker=True, reserved=overhead, withdrawn=withdrawn)
     memory.update(reads)
     state = memory["research_state"]
+    if view:
+        memory["continue_research"] = True
+        state["world"] = view
     memory["kept"] = _kept_runs(turns[:-1], book.get("kept", []), state["sources"])
     while memory["kept"] and size(memory) > WORLD_BYTES:
         memory["kept"].pop(0)
@@ -865,7 +885,8 @@ def _check_citations(answer, context):
         cited.update(answer.contrast.based_on_reports)
     for finding in answer.findings:
         cited.update(finding.premise_claim_ids)
-    seen = {c["id"] for c in context["research_state"]["claims"]}
+    state = context["research_state"]
+    seen = {c["id"] for c in state["claims"] + state.get("world", {}).get("claims", [])}
     seen.update(m["report"]["id"] for m in context.get("causal_models", []) if "report" in m)
     for page in context.get("recalled", []):
         seen.update(c["id"] for c in page.get("items", []) if c["state"] == "active")
@@ -1326,8 +1347,10 @@ def _reference(turn, selection):
 
 class Inquiry:
     """One current inquiry per desk. Completed turns are immutable and digest-linked."""
-    def __init__(self, path=":memory:", responder=None, *, monitored=False, recover=None, thread_id=None):
+    def __init__(self, path=":memory:", responder=None, *, monitored=False, recover=None, thread_id=None,
+                 project=None):
         self.lock = RLock()
+        self.project = project
         self.responder = Research.local() if responder is codex_turn else responder
         self.research = self.responder if isinstance(self.responder, Research) else None
         self.agent_label = "Codex" if responder else "Attached agent"
@@ -1621,6 +1644,8 @@ class Inquiry:
                                 at=time(), previous=previous["id"] if previous else None, answer=None)
                     if previous and self.layout["focus"] is None and self.layout["inspect"]:
                         turn["inspected"] = _reference(previous, self.layout["inspect"])
+                    if self.project:
+                        turn["world"] = self.project.pin(book["turns"])
                     book = book | dict(turns=[*book["turns"], turn], title=book["title"] or text,
                                        phase="thinking" if self.responder else "waiting")
                     layout.update(page="current", focus=None, left=False, right=False, inspect={})
@@ -1768,6 +1793,8 @@ class Inquiry:
                     raise ValueError("Include a finding for the updated causal study")
                 if prior not in finding.premise_claim_ids:
                     finding.premise_claim_ids = [*finding.premise_claim_ids, prior]
+            if self.project:
+                turn["world"] = self.project.pin(turns[:-1], reply.answer.findings)
             turn["answer"] = validate_answer(reply.answer, turn["checks"], new=True, sources=turn.get("sources", []))
             if turn["checks"]:
                 execution.match_work(reply.answer.derivations, turn.setdefault("justifications", []))
@@ -1797,6 +1824,8 @@ class Inquiry:
 
     def recall(self, request):
         with self.lock:
+            if self.project:
+                return claim_reader(self.book, self.project).read(**request.model_dump())
             return claim_store.read(self.db, self.book["id"], book=self.book, **request.model_dump())
 
     def _advance(self):
@@ -1811,7 +1840,7 @@ class Inquiry:
             while True:
                 if activity:
                     activity.check()
-                context = context_for(self.book, recalled)
+                context = context_for(self.book, recalled, self.project)
                 if correction:
                     context["correction"] = correction
                     context["rejected_reply"] = rejected
