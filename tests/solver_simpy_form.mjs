@@ -72,14 +72,20 @@ for (const file of process.argv.slice(2)) {
     const tally = text("simpy-tally"), where = `${name}: ${JSON.stringify(pull.world)}`;
     if (pull.expect === "nothing") {
       expect(root.dataset.state === "nothing" && tally.endsWith("The page replays only what SimPy kept."), `${where} has nothing to replay: ${tally}`);
+      expect(!tally.includes("more people") || (shows.who ?? "people") === "people", `${where} calls them by the steps' own name: ${tally}`);
     } else if (pull.expect === "unused") {
       expect(root.dataset.state === "given" && text("simpy-note").startsWith("The steps do not use "), `${where} is unused: ${text("simpy-note")}`);
     } else {
       expect(root.dataset.state === "pulled" && tally.includes(` on ${pull.expect} of ${total} ${shows.plural}.`), `${where} gives ${pull.expect}: ${tally}`);
+      // The early sign was read at the best guess, so a pulled world draws none and its legend names none.
+      expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
     }
   }
   form.pull(null);
   expect(root.dataset.state === "given" && text("simpy-tally").endsWith(` on ${fine} of ${total} ${shows.plural}.`), `${name}: a pull of null goes back`);
+  const signed = Boolean(shows.sign && "level" in shows.sign);
+  expect(paths(root, "simpy-sign").length === Number(signed) && text("simpy-legend").includes("early sign") === signed,
+    `${name}: back at the best guess, the early sign is drawn and named where there is one: ${text("simpy-legend")}`);
 }
 for (const failure of failures) console.log(failure);
 console.log(`${failures.length} problems`);

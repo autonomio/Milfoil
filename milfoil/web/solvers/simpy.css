@@ -10,6 +10,10 @@
 .solver-form[data-solver="simpy"] .simpy-readout { color:var(--muted); line-height:1.4; min-height:2.8em }
 .solver-form[data-solver="simpy"] .simpy-legend, .solver-form[data-solver="simpy"] .simpy-note { color:var(--muted); font-size:13px; line-height:1.4 }
 .solver-form[data-solver="simpy"] .simpy-note:empty { display:none }
+/* Where nothing was played, there is nothing to draw, turn or describe. */
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-figure,
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-tools,
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-legend { display:none }
 .solver-form[data-solver="simpy"] .simpy-figure { min-width:0; overflow:hidden }
 .solver-form[data-solver="simpy"] .simpy-svg { display:block; max-width:100%; height:auto; overflow:visible; border-radius:6px; outline-offset:3px; touch-action:manipulation }
 .solver-form[data-solver="simpy"] .simpy-svg:focus-visible { outline:2px solid var(--blue) }

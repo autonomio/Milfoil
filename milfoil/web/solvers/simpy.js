@@ -338,11 +338,13 @@ function steps(place, check, shows) {
 
   const allThere = "together" in best;
   const kept = [allThere ? "" : "the gap before them", shows.names?.length ? "their time at each step" : ""].filter(Boolean).join(" and ");
-  legend.textContent = (words.what === "gap" ? `Each stroke is one of the ${who}: where along the ${run} it came, and how high, the gap before it. `
+  // What the drawing shows. A pulled world draws no early sign, so its words go with it.
+  const describe = () => (words.what === "gap" ? `Each stroke is one of the ${who}: where along the ${run} it came, and how high, the gap before it. `
     : `Each stroke is one of the ${who}: where along the ${run} they ${allThere ? "started" : "came"}, and how high, their ${words.what}. `) +
     `On the right, each of the ${total} ${runs} leaves one stroke at its ${words.day}.` + (words.sameScale ? " The pink line is the claim." : "") +
-    (shows.sign && "level" in shows.sign ? " The dotted line is when the early sign is read." : "") +
+    (shows.sign && "level" in shows.sign && !pulled ? " The dotted line is when the early sign is read." : "") +
     ` The same ${total} ${runs} are replayed from the luck SimPy kept for each of the ${who}: ${kept}, as multiples of the average.`;
+  legend.textContent = describe();
   if (off) note.textContent = `The replay here differs from SimPy's on ${count(off, run, runs)}.`;
 
   function turn(step) { day = (day + step + total) % total; person = null; clockAt = 1; paint(); }
@@ -396,6 +398,7 @@ function steps(place, check, shows) {
       return;
     }
     root.dataset.state = pulled ? "pulled" : "given";
+    legend.textContent = describe();
     const today = days[day], values = today.values, record = today.record;
     const length = world.until ?? Math.max(shows.marks?.[0] * 8 || 0, ...record.came, 1);
     const together = "together" in world;
@@ -435,14 +438,13 @@ function steps(place, check, shows) {
       draw("path", {d: `M${f(x(t))} ${bottom}v4`, class: "simpy-axis"}, svg);
       draw("text", {x: f(x(t)), y: bottom + 16, class: "simpy-small", "text-anchor": t === 0 ? "start" : "middle"}, svg).textContent = t === 0 ? `0 ${unit}` : number(t);
     }
-    if (shows.sign && !pulled && "level" in shows.sign) {
-      const at = x(shows.sign.at);
-      draw("path", {d: `M${f(at)} ${top + 14}V${bottom}`, class: "simpy-sign"}, svg);
-      draw("text", {x: f(at + 3), y: top + 22, class: "simpy-small simpy-label"}, svg).textContent = "early sign";
-    }
+    const sign = shows.sign && !pulled && "level" in shows.sign ? x(shows.sign.at) : null;
+    if (sign !== null) draw("path", {d: `M${f(sign)} ${top + 14}V${bottom}`, class: "simpy-sign"}, svg);
     draw("path", {d: strokes, class: "simpy-strokes"}, svg);
     draw("path", {d: none, class: "simpy-none"}, svg);
     draw("path", {d: capped, class: "simpy-capped"}, svg);
+    // The line sits behind the strokes, its words over them, rimmed with paper, so they read on a crowded day.
+    if (sign !== null) draw("text", {x: f(sign + 3), y: top + 22, class: "simpy-small simpy-label"}, svg).textContent = "early sign";
     if (words.sameScale) {
       draw("path", {d: `M${left} ${f(y(shows.claim[1]))}H${width - 2}`, class: "simpy-limit"}, svg);
     }
@@ -537,7 +539,7 @@ function steps(place, check, shows) {
         nothing = null;
       } catch (error) {
         if (!(error instanceof Nothing)) throw error;
-        nothing = `${error.message.replace(/\.$/, "")}. The page replays only what SimPy kept.`;
+        nothing = `${error.message.replace(/\.$/, "").replace("more people", `more ${who}`)}. The page replays only what SimPy kept.`;
         pulled = moved;
       }
       note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}.` : "";
