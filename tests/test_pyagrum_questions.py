@@ -484,6 +484,10 @@ class Oak(unittest.TestCase):
         self.assertEqual(found.details["unseen"], [{"thing": "score", "given": {"price": "over 30", "oak": "no"}}])
         self.assertIsNone(found.details["fair"])
         self.assertIn("nobody was counted with the price in euros over 30 and ageing in oak no", found.details["says"])
+        # Cutting any arrow would need what such a wine scores, so no cut can be worked out either.
+        cuts = [p for p in found.details["shows"]["pulls"] if p["pull"] == "cut"]
+        self.assertEqual(len(cuts), 3)
+        self.assertTrue(all(p["unseen"] and p["compare"] is None for p in cuts))
 
 
 # ---------------------------------------------------------------- 9 everyday fault from records: a car that will not start

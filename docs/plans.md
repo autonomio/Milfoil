@@ -150,6 +150,25 @@ clingo's own parser reads the rules in a process of its own that can open no fil
 
 On the desk, a small square for each combination sits under the count of cases in clingo's sentence, and its [living form](../milfoil/web/solvers/README.md) gives each unknown a switch. The page looks up each combination's answer in `details.shows` and never works one out. A pull of the claim's thread names unknowns by their atoms, each `true` or `false`, or a fact nobody stated as `true`. For a world that was never worked out, the form says so and shows no other answer.
 
+## Ask what caused it
+
+`pyagrum` answers from a drawing of what can influence what. Name the `things` and their states, draw the `arrows` as
+`"cause -> effect"`, and name any cause nobody measured under `hidden`. Give `counts` of every combination, or `chances`
+of each thing given its causes. Then ask one question:
+
+| Question | What it works out |
+| --- | --- |
+| `effect` | The plain comparison, and the fair one with the right things held equal. It says what to hold equal and what never to, or that these numbers cannot say, and what would let them. Margins come from redrawing the counts 1,000 times. |
+| `diagnose` | How likely each cause is, which check to do first for what it costs, and which check is worth nothing because no answer would change what you do. |
+| `wait` | Whether to act now or wait, period by period, and how far each number would have to move to change that. |
+
+[Smoking](../examples/milfoil/smoking.json) asks about 1,314 women in Whickham. Plainly, smokers died less often. At
+equal age they died more often, and without their ages the counts cannot say. The binding takes no files and no code.
+pyAgrum runs in a process of its own with its memory watched, and every table goes through pyAgrum's own check.
+
+The arrows are a belief. One forgotten common cause can make a wrong answer look solid, so the desk shows the drawing
+for the reader to correct. `details.leans_on` names what the answer takes for granted and where in the binding to change it.
+
 ## Choose a backend
 
 | Name | What it checks | Binding or example |
@@ -162,6 +181,7 @@ On the desk, a small square for each combination sits under the count of cases i
 | `scipy` | A shared model, or an undamped oscillator trajectory at one parameter point | [Spring](../examples/milfoil/spring.json). Supply mass, stiffness, time, initial displacement, expected displacement and absolute tolerance. |
 | `calculix` | Simulation readouts and mesh convergence | [Pressure](../examples/calculix/pressure.json). Supply a model, protocol and at least two meshes using trusted decks or deck files. |
 | `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
+| `pyagrum` | What caused it, what is wrong, or whether to wait, from a drawing of what can influence what | [Smoking](../examples/milfoil/smoking.json). See [Ask what caused it](#ask-what-caused-it). |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
 | `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
 

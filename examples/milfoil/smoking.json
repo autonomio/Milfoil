@@ -1,0 +1,67 @@
+{
+  "claims": [
+    {
+      "id": "smoking-deaths",
+      "statement": "At equal age, smokers in Whickham were more likely to die within 20 years.",
+      "assumptions": ["Age drives both smoking and dying. Nothing else drives both.", "Counts from Appleton, French and Vanderpump, The American Statistician 1996."],
+      "parameters": {
+        "pyagrum": {
+          "things": {"age": ["18-24", "25-34", "35-44", "45-54", "55-64", "65-74", "75 or more"], "smokes": ["no", "yes"], "died": ["no", "yes"]},
+          "labels": {
+            "smokes": "smoking",
+            "died": "dying within 20 years"
+          },
+          "arrows": ["age -> smokes", "age -> died", "smokes -> died"],
+          "counts": [
+            {"age": "18-24", "smokes": "yes", "died": "yes", "n": 2},
+            {"age": "18-24", "smokes": "yes", "died": "no", "n": 53},
+            {"age": "18-24", "smokes": "no", "died": "yes", "n": 1},
+            {"age": "18-24", "smokes": "no", "died": "no", "n": 71},
+            {"age": "25-34", "smokes": "yes", "died": "yes", "n": 3},
+            {"age": "25-34", "smokes": "yes", "died": "no", "n": 122},
+            {"age": "25-34", "smokes": "no", "died": "yes", "n": 4},
+            {"age": "25-34", "smokes": "no", "died": "no", "n": 152},
+            {"age": "35-44", "smokes": "yes", "died": "yes", "n": 10},
+            {"age": "35-44", "smokes": "yes", "died": "no", "n": 95},
+            {"age": "35-44", "smokes": "no", "died": "yes", "n": 7},
+            {"age": "35-44", "smokes": "no", "died": "no", "n": 104},
+            {"age": "45-54", "smokes": "yes", "died": "yes", "n": 28},
+            {"age": "45-54", "smokes": "yes", "died": "no", "n": 103},
+            {"age": "45-54", "smokes": "no", "died": "yes", "n": 12},
+            {"age": "45-54", "smokes": "no", "died": "no", "n": 66},
+            {"age": "55-64", "smokes": "yes", "died": "yes", "n": 52},
+            {"age": "55-64", "smokes": "yes", "died": "no", "n": 64},
+            {"age": "55-64", "smokes": "no", "died": "yes", "n": 41},
+            {"age": "55-64", "smokes": "no", "died": "no", "n": 81},
+            {"age": "65-74", "smokes": "yes", "died": "yes", "n": 31},
+            {"age": "65-74", "smokes": "yes", "died": "no", "n": 6},
+            {"age": "65-74", "smokes": "no", "died": "yes", "n": 101},
+            {"age": "65-74", "smokes": "no", "died": "no", "n": 28},
+            {"age": "75 or more", "smokes": "yes", "died": "yes", "n": 13},
+            {"age": "75 or more", "smokes": "yes", "died": "no", "n": 0},
+            {"age": "75 or more", "smokes": "no", "died": "yes", "n": 64},
+            {"age": "75 or more", "smokes": "no", "died": "no", "n": 0}
+          ],
+          "effect": {
+            "of": "smokes",
+            "doing": "yes",
+            "instead": "no",
+            "on": "died",
+            "outcome": "yes",
+            "claim": [">", 0],
+            "words": {
+              "doing": "smokers",
+              "instead": "non-smokers",
+              "outcome": "died within 20 years"
+            }
+          }
+        }
+      },
+      "stages": [
+        {
+          "solvers": ["pyagrum"]
+        }
+      ]
+    }
+  ]
+}

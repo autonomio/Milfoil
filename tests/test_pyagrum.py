@@ -308,10 +308,19 @@ class Formula(unittest.TestCase):
         found = ask(whickham())
         pulls = found.details["shows"]["pulls"]
         cut = next(p for p in pulls if p["pull"] == "cut" and p["arrow"] == ["smokes", "died"])
-        everyone = 1314
-        died = sum(sum(row) / everyone * (row[0] + row[2]) / sum(row) for row in WHICKHAM.values())
+        everyone, smokers = 1314, sum(sd + sa for sd, sa, _, _ in WHICKHAM.values())
+        # Dying hears a copy of smoking drawn as smoking is drawn overall (Janzing and others, 2013).
+        died = sum(sum(row) / everyone * (row[0] / (row[0] + row[1]) * smokers + row[2] / (row[2] + row[3]) * (everyone - smokers))
+                   / everyone for row in WHICKHAM.values())
         self.assertAlmostEqual(cut["fair_compare"]["yes"], died, delta=1e-4)  # Smoking no longer matters: both alike.
         self.assertAlmostEqual(cut["fair_compare"]["no"], died, delta=1e-4)
+        among = {s: sum((row[0] + row[1] if s else row[2] + row[3]) for row in WHICKHAM.values()) for s in (1, 0)}
+        plain = {s: sum((row[0] + row[1] if s else row[2] + row[3]) / among[s] * (row[0] / (row[0] + row[1]) * smokers
+                        + row[2] / (row[2] + row[3]) * (everyone - smokers)) / everyone for row in WHICKHAM.values()) for s in (1, 0)}
+        self.assertAlmostEqual(cut["compare"]["yes"], plain[1], delta=1e-4)  # Only age's link is left: 21% against 33%.
+        self.assertAlmostEqual(cut["compare"]["no"], plain[0], delta=1e-4)
+        other = next(p for p in pulls if p["pull"] == "cut" and p["arrow"] == ["age", "died"])
+        self.assertEqual(other["compare"], found.details["shows"]["fair"])  # Cutting age from dying leaves the fair comparison.
         self.assertEqual([t[:2] for t in cut["threads"]], [["age", "died"], ["age", "smokes"]])
         self.assertTrue(all(t[2] == "link" for t in cut["threads"]))
         hold = next(p for p in pulls if p["pull"] == "hold" and p["held"] == ["age"])

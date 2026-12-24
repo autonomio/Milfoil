@@ -503,17 +503,30 @@ def _held(joint, drawing, x, y, outcome, states, held):
 
 
 def _cut(joint, drawing, a, b):
-    """The chances as seen, once b no longer listens to a: b keeps what it does with everything else before it."""
+    """The chances as seen, once b no longer listens to a, and whether that needs a group nobody was seen in.
+
+    b hears an independent copy of a, drawn as a is drawn overall, and keeps what it does with everything else before
+    it (Janzing, Balduzzi, Grosse-Wentrup and Schoelkopf, Annals of Statistics 2013). What comes before b stays as seen,
+    and what comes after it keeps what it does with everything before it.
+    """
     import numpy as np
 
     names, order = drawing.names, drawing.order
     before = order[:order.index(b)]
     rest = [name for name in before if name != a]
-    upto = _expand(_marginal(joint, names, before), before, names)
-    within, _ = _conditional(joint, names, b, rest)
-    keep = _expand(_marginal(joint, names, before + [b]), before + [b], names)
-    later = np.where(keep > 0, joint / np.where(keep > 0, keep, 1), 1 / math.prod(drawing.size(n) for n in order[order.index(b) + 1:]))
-    return upto * _expand(within, rest + [b], names) * later
+    upto = _marginal(joint, names, before)
+    table, _ = _conditional(joint, names, b, before)
+    copy = _marginal(joint, names, [a])
+    heard = (np.moveaxis(table, before.index(a), -1) * copy).sum(axis=-1)
+    nobody = np.moveaxis(upto == 0, before.index(a), -1)
+    unknown = bool(np.any(nobody & (np.expand_dims(_marginal(joint, names, rest), -1) > 0) & (copy > 0)))
+    upto_b = _expand(upto, before, before + [b]) * _expand(heard, rest + [b], before + [b])
+    keep = _marginal(joint, names, before + [b])
+    after = order[order.index(b) + 1:]
+    unknown = unknown or bool(after and np.any((upto_b > 0) & (keep == 0)))
+    full = _expand(keep, before + [b], names)
+    later = np.where(full > 0, joint / np.where(full > 0, full, 1), 1 / math.prod(drawing.size(n) for n in after))
+    return _expand(upto_b, before + [b], names) * later, unknown
 
 
 def effect_pulls(job, found):
@@ -534,7 +547,11 @@ def effect_pulls(job, found):
                           threads=_threads(drawing.edges(), x, y, held)))
     for arrow in drawing.arrows:
         cut = Drawing(job, arrow)
-        seen = _cut(joint, drawing, *arrow)
+        seen, unknown = _cut(joint, drawing, *arrow)
+        if unknown:  # What b would do with a copy of a it was never seen with cannot be read from the counts.
+            pulls.append(dict(pull="cut", arrow=list(arrow), compare=None, fair_compare=None, unseen=True,
+                              threads=_threads(cut.edges(), x, y)))
+            continue
         _, impact = _model(cut, seen)
         fair = _formula(impact.toDict(), seen, cut, x, y, outcome, states) if impact.isIdentified() else None
         pulls.append(dict(pull="cut", arrow=list(arrow), compare=_plain(seen, cut, x, y, outcome, states),

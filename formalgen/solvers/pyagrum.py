@@ -846,7 +846,7 @@ def _effect_evidence(job, got):
                  words=ask["words"], plain=found["plain"], fair=found["fair"], way=found["way"], hold=found.get("hold"),
                  through=found.get("through"), threads=found["threads"], never_hold=found.get("never_hold"), cannot=not known,
                  measure=found.get("knowable_if_measured"), unseen=found["unseen"], margins=margins and margins.get("fair"),
-                 tipping=tip, pulls=got["pulls"])
+                 redraws=margins and margins.get("used"), tipping=tip, bounded=bound, pulls=got["pulls"])
     return value, room, details, shows
 
 
@@ -878,6 +878,9 @@ def _wait_evidence(job, got):
 def _limits(job):
     if job["kind"] == "wait":
         notes = ["The plan follows the chances and costs as given. It cannot know that they are right."]
+    elif job["kind"] == "diagnose":
+        notes = ["The drawing is a belief: a cause it leaves out can never be found, and a wrong arrow makes a check look worth "
+                 "more or less than it is. Check the drawing."]
     else:
         notes = ["The arrows are a belief: one forgotten common cause can make a wrong answer look solid. Check the drawing."]
     if job["counts"] is not None:
