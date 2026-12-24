@@ -1,0 +1,293 @@
+"""PyMC: what you believed before your results, what moved it and what to believe now, and the draws it hands the page."""
+
+from importlib.util import find_spec
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from formalgen import milfoil as solving
+from formalgen.solvers import _pymc_draws as draws
+from formalgen.solvers.pymc import ENOUGH, SHOWN, _diagnosed, _picked
+from milfoil import agent
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = json.loads((ROOT / "examples/milfoil/fuller.json").read_text())
+SALES, SALES_CODE = (EXAMPLE["claims"][1]["parameters"][key] for key in ("model", "fuller"))
+SHIFT = dict(quantities=dict(early=dict(low=0, high=1), split=dict(low=0, high=1)), result="lead", formula="early - split", claim=[">", 0],
+             data=[dict(of="early", yes=8, total=10), dict(of="split", yes=7, total=10)])
+TILL = dict(quantities=dict(seconds_to_serve=dict(low=75, high=110, unit="s"), minutes_between_customers=dict(low=2, high=3, unit="minutes")),
+            result="average_wait", unit="minutes", claim=["<", 3], formula="(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
+            **{"while": ["seconds_to_serve/60 < minutes_between_customers"]})
+
+
+def ask(model, **fuller):
+    """PyMC's evidence on one claim."""
+    parameters = dict(model=model) | (dict(fuller=fuller) if fuller else {})
+    response = agent.run(dict(version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=parameters, stages=[dict(solvers=["pymc"])])]))
+    if not response["ok"]:
+        raise AssertionError(response["message"])
+    row, = (row for group in response["result"]["profiles"].values() for claim in group for row in claim["evidence"])
+    return row
+
+
+def truncated(dist, low, high):
+    """A distribution kept between low and high, as weights on a fine grid."""
+    grid = np.linspace(low, high, 20001)
+    density = dist.pdf(grid)
+    return grid, density / density.sum()
+
+
+def mean_of(values, low, high):
+    """The true value behind measurements with an unknown spread, kept inside a range: Student t."""
+    from scipy import stats
+
+    values = np.asarray(values, float)
+    return truncated(stats.t(len(values) - 1, values.mean(), values.std(ddof=1) / np.sqrt(len(values))), low, high)
+
+
+@unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
+class SentenceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.shift, cls.till = ask(SHIFT), ask(TILL)
+
+    def test_it_says_the_odds_before_what_moved_them_and_where_they_stand_now(self):
+        details = self.shift["details"]
+        # Uniform before the results: early - split > 0 holds half the time. Each result alone is a Beta posterior against a
+        # uniform other: 8 of 10 leaves P(early > split) = E[early] = 9/12, and 7 of 10 leaves P(split < early) = 1 - 8/12.
+        self.assertAlmostEqual(details["before"], 0.5, delta=0.01)
+        self.assertAlmostEqual(details["each_result_alone"][0], 9 / 12, delta=0.02)
+        self.assertAlmostEqual(details["each_result_alone"][1], 1 - 8 / 12, delta=0.02)
+        self.assertRegex(details["says"], "^Before your results, your ranges put the chance that lead is above 0 at 50%[.] "
+                                          "Your results on this case moved it to (67|68|69)%[.] On its own, 8 of 10 for early would give 7[45]%, "
+                                          "and 7 of 10 for split would give 3[34]%[.] Lead averages .* It takes for granted that before the results "
+                                          "every value in your ranges was as likely as the next, that the results come from this case and none was "
+                                          "left out, and that each try had the same chance, whatever the others did[.]$")
+
+    def test_without_results_it_says_nothing_has_moved_the_odds_and_what_to_measure(self):
+        self.assertEqual(self.till["status"], "inconclusive")
+        self.assertRegex(self.till["details"]["says"], "^Before any results, your ranges put the chance that average wait is below 3 minutes "
+                                                       "at 6[0-9]%[.] Nothing reported on this case has moved it yet[.] Measure seconds to serve "
+                                                       "first[.] .* It takes for granted that every value in your ranges is as likely as the next[.]$")
+
+    def test_the_draws_give_back_its_odds_and_the_hundred_on_show(self):
+        for row, count, worth in ((self.shift, 4000, 0.871), (self.till, 20_000, 1.0)):
+            shows = row["details"]["shows"]
+            self.assertLess(len(json.dumps(shows)), 200_000)
+            self.assertEqual((shows["count"], shows["enough"], len(shows["show"])), (count, ENOUGH, SHOWN))
+            self.assertAlmostEqual(shows["worth"], worth, delta=0.06)
+            seen = draws.weigh(shows, 1.0)
+            self.assertEqual((seen["odds"], seen["show"]), (row["details"].get("after", row["details"]["before"]), shows["show"]))
+            values, holds = draws.unpack(shows)
+            self.assertEqual(list(values), [column["name"] for column in shows["columns"]])
+            # Whether the claim holds is sent, not worked out again: a draw within one step of the limit could read the other way.
+            self.assertGreater(np.mean(holds == (values[shows["columns"][-1]["name"]] > 0 if row is self.shift else
+                                                 values["average_wait"] < 3)), 0.999)
+        self.assertEqual(self.shift["details"]["shows"]["seen"], ["8 of 10 for early", "7 of 10 for split"])
+        before = self.shift["details"]["shows"]["before"]
+        self.assertEqual((before["odds"], len(before["results"]), len(before["holds"])), (self.shift["details"]["before"], SHOWN, SHOWN))
+        self.assertEqual(self.till["details"]["shows"]["columns"][0], dict(low=75, high=110, best=92.5, unit="s", name="seconds_to_serve"))
+
+    def test_a_reading_weighed_on_the_page_gives_what_pymc_learns_from_it(self):
+        shows = self.shift["details"]["shows"]
+        values, _ = draws.unpack(shows)
+        weighed = draws.weigh(shows, draws.ring(values["early"], 0.9, 0.05))
+        learned = ask(SHIFT | dict(data=[*SHIFT["data"], dict(of="early", values=[0.9], sd=0.05)]))["details"]["after"]
+        self.assertGreater(weighed["worth"], ENOUGH)
+        self.assertAlmostEqual(weighed["odds"], learned, delta=0.03)
+        # A reading so sharp that fewer than 200 draws' worth fit it gives no odds: PyMC has to draw again.
+        self.assertEqual(draws.weigh(shows, draws.ring(values["early"], 0.9, 0.001))["odds"], None)
+        till = self.till["details"]["shows"]
+        values, _ = draws.unpack(till)
+        # Without results, a ring is a measurement the small model takes as values with an sd, so both must agree.
+        weighed = draws.weigh(till, draws.ring(values["seconds_to_serve"], 80, 3))
+        learned = ask(TILL | dict(data=[dict(of="seconds_to_serve", values=[80], sd=3)]))["details"]["after"]
+        self.assertAlmostEqual(weighed["odds"], learned, delta=0.03)
+
+    def test_the_same_question_gives_the_same_draws(self):
+        self.assertEqual(json.dumps(ask(SHIFT)), json.dumps(self.shift))
+
+    def test_what_is_usual_can_be_put_in_without_running_pymc_again(self):
+        till = self.till["details"]["shows"]
+        values, _ = draws.unpack(till)
+        five = [80, 86, 90, 95, 104]
+        self.assertGreater(draws.covered(five, 75, 110), 0.95)
+        weighed = draws.weigh(till, draws.usual(values["seconds_to_serve"], five))
+        # The same by plain counting: what is usual drawn by its own five points, the other quantity even.
+        rng = np.random.default_rng(3)
+        serve = np.interp(rng.random(400_000), [0, 0.05, 0.25, 0.5, 0.75, 0.95, 1], [74, 80, 86, 90, 95, 104, 113])
+        between = rng.uniform(2, 3, serve.size)
+        inside = (serve >= 75) & (serve <= 110) & (serve / 60 < between)
+        wait = (serve / 60) ** 2 / (between - serve / 60)
+        self.assertAlmostEqual(weighed["odds"], np.mean(wait[inside] < 3), delta=0.02)
+        low, high = draws.room(till)
+        self.assertLess(low, weighed["odds"])
+        self.assertLess(weighed["odds"], high)
+
+
+@unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
+class HandedOverTests(unittest.TestCase):
+    def test_code_beside_the_model_hands_over_its_own_unknowns(self):
+        with patch.object(solving, "FULLER", ("pymc",)):
+            row = ask(SALES, **SALES_CODE)
+        details = row["details"]
+        shows = details["shows"]
+        self.assertEqual([column["name"] for column in shows["columns"]],
+                         ["level_in_first_month", "monthly_rise", "monthly_swing", "sales_next_month"])
+        self.assertTrue(all(column.get("own") for column in shows["columns"][:3]))
+        self.assertEqual(draws.weigh(shows, 1.0)["odds"], details["after"])
+        values, _ = draws.unpack(shows)
+        self.assertAlmostEqual(float(np.mean(values["monthly_rise"])), details["learned"]["monthly_rise"][0], delta=0.01)
+        self.assertIn("It takes for granted the rules and starting guesses in the code, and that no reported number was left out. "
+                      "The formula alone gives 58%.", details["says"])
+
+    def test_a_choice_hands_over_its_odds_at_each_step(self):
+        price = dict(low=25, high=40, best=32.5, unit="EUR", choice=True)
+        model = dict(quantities=dict(price=price, people=dict(low=8, high=14), clay=dict(low=6, high=9)), result="profit", unit="EUR",
+                     formula="people*(price - clay) - 180", claim=[">=", 150], data=[dict(of="people", values=[9, 10, 9, 11, 10])])
+        details = ask(model)["details"]
+        steps = details["shows"]["choices"]["price"]
+        self.assertEqual([value for value, _ in steps], np.linspace(25, 40, 11).tolist())
+        self.assertEqual(dict(steps)[32.5], details["after"])
+        self.assertEqual(dict(steps)[40], details["choices"]["price"]["best"]["chance"])
+        self.assertNotIn("price", [column["name"] for column in details["shows"]["columns"]])
+
+@unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
+class DiagnosticsTests(unittest.TestCase):
+    def test_it_never_loads_matplotlib(self):
+        # The whole of ArviZ loads matplotlib, whose font cache can fail on a busy Mac. Code beside the model is learned
+        # here in this process, so that what it loads can be seen too.
+        script = f"""
+import json, sys
+from unittest.mock import patch
+from formalgen import fuller_model, milfoil as solving
+from formalgen.solvers import card
+sys.path.insert(0, {str(ROOT / "tests")!r})
+from test_solver_pymc import SALES, SALES_CODE, SHIFT, ask
+
+def here(job):
+    return json.loads(json.dumps(card(job["solver"]).code.work(json.loads(json.dumps(job)))))
+
+assert ask(SHIFT)["details"]["after"]
+with patch.object(solving, "FULLER", ("pymc",)), patch.object(fuller_model, "_isolated", here):
+    assert ask(SALES, **SALES_CODE)["details"]["learned"]
+print(sorted(name for name in sys.modules if name.split(".")[0] in ("matplotlib", "arviz", "arviz_plots")))
+"""
+        run = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, timeout=900)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout.splitlines()[-1], "[]")
+
+    def test_its_own_diagnostics_agree_with_arviz(self):
+        import arviz_stats
+
+        rng = np.random.default_rng(1)
+        for chains in (rng.normal(size=(4, 1000)), np.cumsum(rng.normal(size=(4, 1000)), axis=1) * 0.2 + rng.normal(size=(4, 1000)),
+                       rng.normal(size=(4, 999)) + np.arange(4)[:, None] * 0.3, rng.integers(0, 5, size=(4, 1000)).astype(float)):
+            for mine, theirs in zip(_diagnosed(chains), (arviz_stats.rhat(chains), arviz_stats.ess(chains))):
+                self.assertAlmostEqual(mine / float(theirs), 1, places=9)
+
+    def test_the_hundred_on_show_stand_at_each_hundredth(self):
+        results = np.random.default_rng(2).normal(size=4000)
+        picks = _picked(results)
+        self.assertEqual(np.sort(results)[(np.arange(100) * 40 + 20)].tolist(), results[picks].tolist())
+        heavy = np.where(results > 0, 3.0, 1.0)
+        self.assertGreater(np.mean(results[_picked(results, heavy)] > 0), 0.7)
+
+
+@unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
+class WorkedQuestionTests(unittest.TestCase):
+    """Eight questions from different fields. Each has a second answer worked out exactly, without PyMC."""
+
+    def agrees(self, model, exact, words=None):
+        row = ask(model)
+        self.assertAlmostEqual(row["details"]["after"], exact, delta=0.03)
+        if words:
+            self.assertRegex(row["details"]["says"], words)
+        return row
+
+    def test_everyday_life_is_my_morning_bus_late_less_than_a_quarter_of_the_time(self):
+        from scipy import stats
+
+        # Buses like this one are late on 5% to 60% of mornings. This one was late on 7 of the last 20.
+        model = dict(quantities=dict(late_share=dict(low=0.05, high=0.6)), result="chance_late_tomorrow", claim=["<", 0.25],
+                     formula="late_share", data=[dict(of="late_share", yes=7, total=20)])
+        beta = stats.beta(8, 14)
+        self.agrees(model, (beta.cdf(0.25) - beta.cdf(0.05)) / (beta.cdf(0.6) - beta.cdf(0.05)), "7 of 20 for late share, moved it to 1[0-9]%")
+
+    def test_rules_does_the_water_in_my_tap_meet_the_legal_limit_for_lead(self):
+        # The EU limit for lead in drinking water is 10 µg/L. Six samples from this tap.
+        values = [8.1, 9.4, 7.2, 10.5, 8.8, 9.9]
+        model = dict(quantities=dict(lead_level=dict(low=0, high=30, unit="µg/L")), result="lead_in_my_water", unit="µg/L", claim=["<", 10],
+                     formula="lead_level", data=[dict(of="lead_level", values=values)])
+        grid, weight = mean_of(values, 0, 30)
+        self.agrees(model, weight[grid < 10].sum(), "the measurements scatter around one true value[.]$")
+
+    def test_health_has_the_new_inhaler_halved_my_attacks(self):
+        from scipy import stats
+
+        # 9 attacks in the 60 days before the inhaler, 2 in the 45 days since.
+        model = dict(quantities=dict(attacks_a_day_before=dict(low=0.01, high=0.5), attacks_a_day_now=dict(low=0.01, high=0.5)),
+                     result="share_of_attacks_left", formula="attacks_a_day_now/attacks_a_day_before", claim=["<", 0.5],
+                     data=[dict(of="attacks_a_day_before", events=9, over=60), dict(of="attacks_a_day_now", events=2, over=45)])
+        grid, weight = truncated(stats.gamma(10, scale=1 / 60), 0.01, 0.5)
+        now = stats.gamma(3, scale=1 / 45)
+        self.agrees(model, weight @ ((now.cdf(np.clip(0.5 * grid, 0.01, 0.5)) - now.cdf(0.01)) / (now.cdf(0.5) - now.cdf(0.01))),
+                    "the events came at a steady rate[.]$")
+
+    def test_money_does_the_new_shop_page_earn_back_what_it_costs(self):
+        from scipy import stats
+
+        # 20,000 visitors a month, 35 EUR margin a sale, 3,000 EUR a month for the redesign. 48 and 63 sales per 1,000 visitors.
+        model = dict(quantities=dict(old_rate=dict(low=0, high=0.2), new_rate=dict(low=0, high=0.2)), result="extra_profit_a_month", unit="EUR",
+                     formula="(new_rate - old_rate)*20000*35", claim=[">", 3000],
+                     data=[dict(of="old_rate", yes=48, total=1000), dict(of="new_rate", yes=63, total=1000)])
+        grid, weight = truncated(stats.beta(49, 953), 0, 0.2)
+        new = stats.beta(64, 938)
+        self.agrees(model, weight @ ((new.cdf(0.2) - new.cdf(np.minimum(grid + 3000 / 700_000, 0.2))) / new.cdf(0.2)))
+
+    def test_engineering_does_the_cable_hold_with_a_safety_factor_of_one_and_a_half(self):
+        from scipy import stats
+
+        # Four pull tests, each good to 1.5 kN. The load is anywhere from 25 to 35 kN.
+        tests = [52.1, 49.8, 53.4, 51.0]
+        model = dict(quantities=dict(breaking_strength=dict(low=40, high=60, unit="kN"), load=dict(low=25, high=35, unit="kN")),
+                     result="safety_factor", formula="breaking_strength/load", claim=[">=", 1.5], data=[dict(of="breaking_strength", values=tests, sd=1.5)])
+        grid, weight = truncated(stats.norm(np.mean(tests), 0.75), 40, 60)
+        self.agrees(model, np.mean([weight[grid >= 1.5 * load].sum() for load in np.linspace(25, 35, 2001)]), "4 measurements of breaking strength")
+
+    def test_relationships_am_i_the_one_who_starts_most_of_our_calls(self):
+        from scipy import stats
+
+        # Between friends one side starts 20% to 90% of calls. I started 22 of our last 30.
+        model = dict(quantities=dict(share_i_start=dict(low=0.2, high=0.9)), result="share_of_calls_i_start", claim=[">", 0.6],
+                     formula="share_i_start", data=[dict(of="share_i_start", yes=22, total=30)])
+        beta = stats.beta(23, 9)
+        self.agrees(model, (beta.cdf(0.9) - beta.cdf(0.6)) / (beta.cdf(0.9) - beta.cdf(0.2)))
+
+    def test_taste_do_people_like_the_new_recipe_better(self):
+        # Eight people rated the old recipe and eight others the new one, from 1 to 10.
+        old, new = [6, 7, 5, 6, 7, 6, 5, 7], [7, 8, 6, 8, 7, 9, 7, 8]
+        model = dict(quantities=dict(old_rating=dict(low=1, high=10), new_rating=dict(low=1, high=10)), result="gain_in_rating",
+                     formula="new_rating - old_rating", claim=[">", 0.5], data=[dict(of="old_rating", values=old), dict(of="new_rating", values=new)])
+        grid, weight = mean_of(old, 1, 10)
+        later, chance = mean_of(new, 1, 10)
+        above = np.cumsum(chance[::-1])[::-1]
+        self.agrees(model, weight @ np.append(above, 0)[np.searchsorted(later, grid + 0.5, side="right")])
+
+    def test_nature_are_there_fewer_than_400_fish_in_the_pond(self):
+        from scipy import stats
+
+        # 50 fish were marked and let go. Of 40 caught later, 8 had a mark.
+        model = dict(quantities=dict(share_marked=dict(low=0.02, high=0.6)), result="fish_in_the_pond", formula="50/share_marked",
+                     claim=["<", 400], data=[dict(of="share_marked", yes=8, total=40)])
+        beta = stats.beta(9, 33)
+        self.agrees(model, (beta.cdf(0.6) - beta.cdf(0.125)) / (beta.cdf(0.6) - beta.cdf(0.02)), "8 of 40 for share marked")
+
+
+if __name__ == "__main__":
+    unittest.main()

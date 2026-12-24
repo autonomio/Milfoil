@@ -307,7 +307,7 @@ class SolverTests(unittest.TestCase):
 
     def test_unsettled_odds_and_missing_engines_are_reported_as_such(self):
         model = json.loads(EXAMPLE.read_text())["claims"][0]["parameters"]["model"]
-        with patch("arviz.rhat", return_value=1.3):
+        with patch("arviz_stats.rhat", return_value=1.3):
             row = found(model, "pymc")["pymc"]
         self.assertEqual((row["status"], row["details"]["says"]), ("inconclusive", "The odds did not settle, so they are left out."))
         with patch("formalgen.solver_minimums.import_module", side_effect=ImportError("No module named simpy")):
