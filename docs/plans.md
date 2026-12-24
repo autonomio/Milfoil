@@ -182,9 +182,9 @@ for the reader to correct. `details.leans_on` names what the answer takes for gr
 | `scipy` | A shared model, or an undamped oscillator trajectory at one parameter point | [Spring](../examples/milfoil/spring.json). Supply mass, stiffness, time, initial displacement, expected displacement and absolute tolerance. |
 | `calculix` | Simulation readouts and mesh convergence | [Pressure](../examples/calculix/pressure.json). Supply a model, protocol and at least two meshes using trusted decks or deck files. |
 | `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
-| `pyagrum` | What caused it, what is wrong, or whether to wait, from a drawing of what can influence what | [Smoking](../examples/milfoil/smoking.json). See [Ask what caused it](#ask-what-caused-it). |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
 | `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
+| `pyagrum` | What caused it, what is wrong, or whether to wait, from a drawing of what can influence what | [Smoking](../examples/milfoil/smoking.json). See [Ask what caused it](#ask-what-caused-it). Local only. |
 
 For rational inputs use JSON integers or exact strings such as `"0.1"` and `"1/3"`. For a point use equal endpoints. Reusing the same variable in an interval expression can widen an enclosure. An enclosure that extends past the target needs a verified witness before it can disprove the claim.
 
