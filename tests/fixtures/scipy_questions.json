@@ -219,7 +219,7 @@
   },
   "fuller": {
    "scipy": {
-    "code": "def plan(visit):\n    mine = [\"mine\", \"split\", \"home\", \"hers\"]\n    hers = [\"hers\", \"split\", \"home\", \"mine\"]\n    if visit == \"mine\" or visit == \"split\":\n        need(drive_hours <= 4, \"no more than 4 hours of driving in a day\")\n    return max(mine.index(visit), hers.index(visit)) + 1\nworse_rank = plan(visit=\"home\")",
+    "code": "def plan(visit):\n    mine = [\"mine\", \"split\", \"home\", \"hers\"]\n    hers = [\"hers\", \"split\", \"home\", \"mine\"]\n    if visit == \"mine\" or visit == \"split\":\n        need(drive_hours <= 4, \"her limit of 4 hours' driving a day\")\n    return max(mine.index(visit), hers.index(visit)) + 1\nworse_rank = plan(visit=\"home\")",
     "decide": {
      "visit": {
       "options": [
@@ -255,7 +255,7 @@
   },
   "fuller": {
    "scipy": {
-    "code": "def plan(film):\n    anna = [\"Dune\", \"Arrival\", \"Parasite\", \"Amelie\", \"Paddington 2\"]\n    ben = [\"Amelie\", \"Dune\", \"Paddington 2\", \"Arrival\", \"Parasite\"]\n    cleo = [\"Arrival\", \"Dune\", \"Amelie\", \"Paddington 2\", \"Parasite\"]\n    dev = [\"Dune\", \"Parasite\", \"Arrival\", \"Paddington 2\", \"Amelie\"]\n    minutes = [166, 116, 132, 122, 103][anna.index(film)]\n    need(start_hour + minutes / 60 <= 24, \"the film ends by midnight\")\n    return sum([1 for ranking in [anna, ben, cleo, dev] if film in ranking[:2]])\nfriends_with_it_in_top_two = plan(film=\"Paddington 2\")",
+    "code": "def plan(film):\n    anna = [\"Dune\", \"Arrival\", \"Parasite\", \"Amelie\", \"Paddington 2\"]\n    ben = [\"Amelie\", \"Dune\", \"Paddington 2\", \"Arrival\", \"Parasite\"]\n    cleo = [\"Arrival\", \"Dune\", \"Amelie\", \"Paddington 2\", \"Parasite\"]\n    dev = [\"Dune\", \"Parasite\", \"Arrival\", \"Paddington 2\", \"Amelie\"]\n    minutes = [166, 116, 132, 122, 103][anna.index(film)]\n    need(start_hour + minutes / 60 <= 24, \"the midnight finish\")\n    return sum([1 for ranking in [anna, ben, cleo, dev] if film in ranking[:2]])\nfriends_with_it_in_top_two = plan(film=\"Paddington 2\")",
     "decide": {
      "film": {
       "options": [

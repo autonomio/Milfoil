@@ -97,7 +97,7 @@ class WorkedQuestionTests(unittest.TestCase):
         by_hand = hand.holidays_answer()
         self.assertEqual((plan["best"], plan["value"], plan["mine"]), ([by_hand["best"]], by_hand["value"], by_hand["anyway"]))
         self.assertIn(f"With drive hours above about {by_hand['flip']:g}, visit {by_hand['after']} becomes the best choice.", says)
-        self.assertIn("where it breaks no more than 4 hours of driving in a day", says)
+        self.assertIn("where it breaks her limit of 4 hours' driving a day", says)
 
     def test_taste_or_culture_the_film_night_from_rankings_alone(self):
         row, plan, worst, says = self.plan("film_night")
