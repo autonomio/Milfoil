@@ -210,6 +210,7 @@ class BindingTests(unittest.TestCase):
             "a list of 0 to 10 entries": good | {"unknowns": [dict(text=f"{{ u{n} }}.", means="x") for n in range(11)]},
             "needs text, means, source": good | {"rules": [dict(text="b :- a.", source="x")]},
             "one line of plain words": good | {"rules": [dict(text="b :- a.", means="two\nlines", source="x")]},
+            "It has 201. Say it shorter": good | {"rules": [dict(text="b :- a.", means="m" * 201, source="x")]},
             "up to 12 different predicates": good | {"ask": ["b"]},
             "may use {0} to {1}": good | {"words": {"gets/2": "{0} gets {2}"}},
             "must be true or false": good | {"facts": [dict(text="a.", source="x", fixed="yes")]},
@@ -223,8 +224,10 @@ class BindingTests(unittest.TestCase):
                     self.assertIn(words, evidence.details["error"])
 
     def test_the_binding_is_normalised(self):
-        job = engine.binding(binding(["a."], ["b :- a."], ask=["b/0"], words={"b/0": "  b   holds "}, claim="b."))
-        self.assertEqual((job["words"], job["claim"]), ({"b/0": "b holds"}, "b"))
+        parameters = binding(["a."], ["b :- a, not c."], ["{ c }."], ask=["b/0"], words={"b/0": "  b   holds "}, claim="b.")
+        parameters["unknowns"][0]["means"] = "whether c is so"
+        job = engine.binding(parameters)
+        self.assertEqual((job["words"], job["claim"], job["unknowns"][0]["means"]), ({"b/0": "b holds"}, "b", "c is so"))
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
@@ -288,6 +291,21 @@ class GuardTests(unittest.TestCase):
             with self.subTest(rules=rules):
                 self.refused(binding(["a(1).", 'a("x").'], rules, ask=["b/0"]), "cannot start with _")
 
+    def test_a_list_split_by_a_semicolon_is_caught(self):
+        evidence = self.refused(binding(["child(aunt,son;daughter)."], ["b :- child(aunt,son)."], ask=["b/0"]),
+                                "child(...) gives atoms with 1 and 2 arguments")
+        self.assertIn("child(aunt,(son;daughter))", evidence.details["error"])
+        fixed = run(binding(["child(aunt,(son;daughter))."], ["b :- child(aunt,son), child(aunt,daughter)."], ask=["b/0"]))
+        self.assertEqual(fixed.status, "supported", fixed.details)
+
+    def test_each_unknown_is_one_atom_that_may_be_so_or_not(self):
+        for unknown, words in (("{ busy(D) : day(D) }.", "put the condition after :-"),
+                               ("{ busy(1..2) }.", "an unknown is one atom without variables, ranges or ;"),
+                               ("1 { busy(1) }.", "leave out the numbers around its braces"),
+                               ("{ busy(D) } :- day(D).", "an unknown is one atom without variables")):
+            with self.subTest(unknown=unknown):
+                self.refused(binding(["day(1..2)."], ["free :- day(D), not busy(D)."], [unknown], ask=["free/0"]), words)
+
     def test_what_nobody_stated_or_declared_is_named(self):
         evidence = self.refused(binding(["a."], ["b :- a, not c."], ask=["b/0"]), "reads c/0, but no fact states it")
         self.assertIn("declare it in unknowns", evidence.details["error"])
@@ -312,6 +330,16 @@ class GuardTests(unittest.TestCase):
 
     def test_a_rule_left_out_for_some_values_is_refused(self):
         self.refused(binding(["n(0;2)."], ["q(10/X) :- n(X)."], ask=["q/1"]), "Rule 1: operation undefined")
+
+    def test_a_claim_is_said_with_what_else_was_asked(self):
+        parameters = binding(["delay(4)."], ["owed :- delay(H), H >= 3, not extraordinary.", "pay(220) :- owed, not halved.",
+                                             "pay(110) :- owed, halved."], ["{ extraordinary }.", "{ halved }."],
+                             ask=["owed/0", "pay/1"], words={"owed/0": "you are owed compensation", "pay/1": "£{0} is due"},
+                             claim="owed")
+        evidence = run(parameters)
+        self.assertEqual(evidence.status, "counterexample")
+        self.assertIn("You are owed compensation in 2 of the 4 cases the rules leave open, as it is if none of the 2 unknowns is "
+                      "so, and then £220 is due.", evidence.details["says"])
 
     def test_a_division_that_drops_its_remainder_is_said(self):
         evidence = run(binding(["n(3)."], ["q(10/X) :- n(X)."], ask=["q/1"]))
@@ -495,6 +523,20 @@ class PushTests(unittest.TestCase):
         self.assertTrue(pushed["held"])
         self.assertEqual((pushed["width"], pushed["earned"]), (75, 25))
         self.assertIn("none of what was asked holds", pushed["after"])
+
+    def test_a_declared_unknown_can_be_taken_as_usual(self):
+        parameters = QUESTIONS["migraine"]["binding"]
+        pushed = engine.push(parameters, dict(usual=["symptom(noise_hurts)"]))
+        self.assertTrue(pushed["held"])
+        self.assertEqual((pushed["width"], pushed["earned"]), (38, 62))
+        self.assertIn("as it is if noise bothers her during an attack", pushed["after"])
+        with self.assertRaisesRegex(ValueError, "not a declared unknown"):
+            engine.pushed(parameters, dict(usual=["symptom(fever)"]))
+
+    def test_what_the_closed_world_took_already_changes_nothing(self):
+        parameters = QUESTIONS["inheritance"]["binding"]
+        pushed = engine.push(parameters, dict(unchanged="the daughter is her own child"))
+        self.assertEqual((pushed["held"], pushed["earned"], pushed["before"]), (True, 17, pushed["after"]))
 
     def test_an_answer_outside_the_room_earns_nothing(self):
         parameters = QUESTIONS["cafe"]["binding"]

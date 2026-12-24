@@ -55,7 +55,7 @@ _ALLOWED = {"Rule", "Literal", "SymbolicAtom", "BooleanConstant", "Comparison", 
 _OPERATORS = {"Power": "powers are not available. Multiply it out",
               "XOr": "^ means exclusive or in clingo, not a power. Multiply it out",
               "Or": "bitwise operators (? and &) are not available", "And": "bitwise operators (? and &) are not available"}
-_UNKNOWN = "If nobody knows whether it holds, declare it in unknowns. If it is so, state it as a fact"
+_UNKNOWN = "If nobody knows whether it holds, declare it in unknowns, such as {example}. If it is so, state it as a fact"
 
 
 # Reading and checking. Nothing here grounds or solves.
@@ -119,7 +119,19 @@ def _problem(node):
         return _OPERATORS.get(A.BinaryOperator(node.operator_type).name)
     if kind == "UnaryOperation" and A.UnaryOperator(node.operator_type).name == "Negation":
         return "~ is a bitwise operator, and those are not available"
+    if kind == "Pool":
+        functions = [part for part in node.arguments if part.ast_type.name == "Function"]
+        if (len(functions) == len(node.arguments) and len({part.name for part in functions}) == 1
+                and len({len(part.arguments) for part in functions}) > 1):
+            name, parts = functions[0].name, [len(part.arguments) for part in functions]
+            return (f"{name}(...) gives atoms with {_listed_numbers(sorted(set(parts)))} arguments. In clingo a ; inside the brackets splits "
+                    "the whole list, so child(aunt,son;daughter) means child(aunt,son) and child(daughter). Put the choices in brackets "
+                    "of their own, as in child(aunt,(son;daughter))")
     return None
+
+
+def _listed_numbers(numbers):
+    return " and ".join(str(number) for number in numbers)
 
 
 def _explain(said, offset):
@@ -310,10 +322,19 @@ class Program:
         statements = item["statements"]
         head = statements[0].head if len(statements) == 1 and statements[0].ast_type.name == "Rule" else None
         element = head.elements[0] if head is not None and head.ast_type.name == "Aggregate" and len(head.elements) == 1 else None
-        if (element is None or head.left_guard or head.right_guard or element.condition or element.literal.sign != A.Sign.NoSign
-                or element.literal.atom.ast_type.name != "SymbolicAtom" or not _ground(element.literal)
+        where = item["where"]
+        if element is not None and (head.left_guard or head.right_guard):
+            raise Refused(f"{where}: an unknown may be so or not, so leave out the numbers around its braces, as in {{ court_separation }}.")
+        if element is not None and element.condition:
+            raise Refused(f"{where}: put the condition after :- , as in {{ adopted(aunt,son) }} :- step(aunt,son).")
+        if element is not None and element.literal.atom.ast_type.name == "SymbolicAtom" and not _ground(element.literal):
+            raise Refused(f"{where}: an unknown is one atom without variables, ranges or ;, so write each out, such as "
+                          "{ busy(1) }. and { busy(2) }. Declare up to 10")
+        if element is not None and statements[0].body and not _ground(statements[0]):
+            raise Refused(f"{where}: an unknown's condition cannot hold a variable. Write it out, as in {{ adopted(aunt,son) }} :- step(aunt,son).")
+        if (element is None or element.literal.sign != A.Sign.NoSign or element.literal.atom.ast_type.name != "SymbolicAtom"
                 or element.literal.atom.symbol.ast_type.name not in ("Function", "SymbolicTerm")):
-            raise Refused(f"{item['where']}: declare one unknown atom as a choice, such as {{ court_separation }}. "
+            raise Refused(f"{where}: declare one unknown atom as a choice, such as {{ court_separation }}. "
                           "or, when it only arises sometimes, { adopted(aunt,son) } :- step(aunt,son).")
         atom = C.parse_term(str(element.literal.atom.symbol))
         if atom.type != C.SymbolType.Function or atom.negative:
@@ -363,8 +384,9 @@ class Program:
                 raise Refused(f"Each unknown needs its own atom, and {atom} is declared twice")
         for item in self.items:
             for signature in sorted(item["read"] - made.keys() - unknown.keys()):
+                example = f"{{ {signature[0]}{'(' + ','.join('...' for _ in range(signature[1])) + ')' if signature[1] else ''} }}."
                 raise Refused(f"{item['where']} reads {_sig(signature)}, but no fact states it, no rule makes it true and no unknown "
-                              f"declares it. {_UNKNOWN}, such as {{ {signature[0]}{'(...)' if signature[1] else ''} }}.")
+                              f"declares it. {_UNKNOWN.format(example=example)}")
         for signature in self.ask:
             if signature in unknown and signature not in made:
                 raise Refused(f"ask names {_sig(signature)}, which is an unknown. Ask for what follows from it")
@@ -460,12 +482,12 @@ def _safe(literals):
     return [literal for literal in literals if _pure(literal) or _variables(literal) <= bound], bound
 
 
-def _silent_probes(number, rule, stated, named):
+def _silent_probes(number, rule, stated):
     """Rules that note which atoms a rule reads and finds missing. They change nothing else.
 
     A rule reads a fact as missing where it says not, or where it needs a stated kind of fact, with its variables
-    already given. Only the kinds a fact or an unknown states count, and, where a rule says not, the kinds put into
-    words: a missing case of a helper the rules work out for themselves is no fact anybody left unstated."""
+    already given. Only the kinds a fact or an unknown states count: a missing case of something the rules work out
+    for themselves is what the rules say, not a fact anybody left unstated."""
     found, body = [], list(rule.body)
 
     def missing(literal):
@@ -474,7 +496,7 @@ def _silent_probes(number, rule, stated, named):
             return False
         kinds = _signatures(literal.atom.symbol)
         if literal.sign == A.Sign.Negation:
-            return kinds <= stated | named
+            return kinds <= stated
         return literal.sign == A.Sign.NoSign and _pure(literal) and kinds <= stated
 
     for at, literal in enumerate(body):
@@ -801,8 +823,6 @@ def work(job):
              for item in program.entries if item["section"] == "rules"]
     stated = ({signature for item in program.entries if item["section"] == "facts" for signature in item["made"]}
               | {signature for item in program.unknowns for signature in item["made"]})
-    named = {(name.lstrip("-"), int(arity), not name.startswith("-")) for name, arity in
-             (signature.rsplit("/", 1) for signature in job.get("words", {}))}
     probes, unchecked = [], []
     for number, item in enumerate(program.items):
         for statement in item["statements"]:
@@ -811,7 +831,7 @@ def work(job):
             if loose and item["id"] not in unchecked:
                 unchecked.append(item["id"])
             if statement.body:
-                probes += _silent_probes(number, statement, stated, named)
+                probes += _silent_probes(number, statement, stated)
                 probes += _sum_probes(number, statement)
     probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
     main = Solver(program, [*facts, *choices, *rules, *probes],

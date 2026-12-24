@@ -36,38 +36,43 @@ UNKNOWNS, ENTRIES, TEXT, TOTAL, SHOWS = 10, 80, 600, 30_000, 256 << 10
 
 FORMAT = (
     '{"facts":[{"text":"...","source":"..."}],"unknowns":[{"text":"{ ... }.","means":"..."}],"rules":[{"text":"...","means":"...",'
-    '"source":"..."}],"ask":["name/arity"],"words":{"name/arity":"... {0} ... {1}"}}, each text in clingo\'s own language. facts '
-    'are what someone stated as so: atoms with a full stop, such as married(husband). or child(aunt,son;daughter). Several may share '
-    'one entry and its source. rules hold one rule each, with means, what it says in plain words, and source, where it comes from: a '
-    'law and its section, a policy, what the person said, or "usual" for what is usual in the world. Write an exception with not, '
-    'as in spouse(H) :- married(H), not separated(H). Write what is forbidden as a rule without a head, as in :- works(anna,sun,_). A '
-    'choice such as { works(P,D) : person(P) } = 2 :- day(D). is a rule too. unknowns are the facts nobody has stated that could '
-    'change the answer, one atom each, written as a choice: { court_separation }. or, when it can only be so sometimes, '
-    '{ adopted(aunt,son) } :- step(aunt,son). Their means reads after "whether", such as "a court made a separation order". Add '
-    '"usual":true to one that is usually so. Declare up to 10, so at most 1,024 combinations, and Milfoil works out every one of them '
-    'in advance. Anything neither stated nor declared counts as not so, so declare whatever could matter. No fact or rule may make an '
-    'unknown true. ask lists the predicates that answer the question, as name/arity such as gets/2, or is [] to ask only whether the '
-    'rules can all hold at once. words, optional, puts any predicate into plain words, with {0}, {1} for its arguments, as in '
-    '"gets/2":"{0} gets £{1}". claim, optional, is one atom the person expects to follow, such as most(husband). The result then says '
-    'whether it follows in every case, in some or in none. Add "fixed":true to a fact or rule nobody could change, such as the days '
-    'of the week: when no case fits, only the others are offered to give up. Numbers are whole, below 100,000,000. Write money in '
-    'whole units, such as pounds, and name the unit in words. A division drops its remainder. #include, #script, @functions, #show, '
-    '#const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. For '
+    '"source":"..."}],"ask":["name/arity"],"words":{"name/arity":"... {0} ... {1}"}}, each text in clingo\'s own language, plain ASCII. '
+    'Names of things start with a small letter, variables with a capital. facts are what someone stated as so: atoms with a full '
+    'stop, such as married(husband). or child(aunt,(son;daughter)). for both children at once; without the inner brackets a ; splits '
+    'the whole list. Several may share one entry and its source. rules hold one rule '
+    'each, with means, what it says in plain words, and source, where it comes from: a law and its section, a policy, what the person '
+    'said, or "usual" for what is usual in the world. Write an exception with not in the rule it overrides, as in spouse(H) :- married(H), '
+    'not separated(H). An amount with an exception is two rules: pay(220) :- owed, not halved. and pay(110) :- owed, halved. '
+    'Write what is forbidden as a rule without a head, as in :- works(anna,7,_). A choice such as { works(P,D) : person(P) } = 2 :- '
+    'day(D). is a rule too. Every variable in a rule needs its value from an atom in that rule that is not under not. unknowns are the '
+    'facts nobody has stated that could change the answer, one atom without variables each, written as a choice: { court_separation }. '
+    'or, when it can only be so sometimes, { adopted(aunt,son) } :- step(aunt,son). Their means reads after "whether", such as "a court made a '
+    'separation order". Add "usual":true to one that is usually so. Declare up to 10, so at most 1,024 combinations, and Milfoil works '
+    'out every one of them in advance. Anything neither stated nor declared counts as not so, so declare whatever could matter. No fact '
+    'or rule may make an unknown true, and every atom a rule reads must be stated, made by a rule or declared. ask lists the predicates '
+    'that answer the question, as name/arity such as gets/2, or is [] to ask only whether the rules can all hold at once; then, where '
+    'they cannot, the result names the fewest facts or rules to give up. words, optional, puts any predicate into plain words, with '
+    '{0}, {1} for its arguments, as in "gets/2":"{0} gets £{1}". claim, optional, is one atom the person expects to follow, such as '
+    'most(husband). The result then says whether it follows in every case, in some or in none. Add "fixed":true to a fact or rule '
+    'nobody could change, such as who is in the group or the days of the week, so it is never offered to give up. Numbers are whole, below 100,000,000. Write '
+    'money in whole units, such as pounds, and name the unit in words. A division drops its remainder. #include, #script, @functions, '
+    '#show, #const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. For '
     'example: {"facts":[{"text":"bird(tweety;pingu).","source":"the question"},{"text":"penguin(pingu).","source":"the question"}],'
     '"unknowns":[{"text":"{ injured(tweety) }.","means":"Tweety is injured"}],"rules":[{"text":"flies(X) :- bird(X), not penguin(X), '
     'not injured(X).","means":"birds fly unless they are penguins or injured","source":"usual"}],"ask":["flies/1"],'
     '"words":{"flies/1":"{0} flies"}}')
 GUIDE = (
-    "clingo asks what follows from the rules in every case that is still possible, and which unknown fact turns the answer over. "
-    "First find out the rules really in force, with their exceptions: the law and its section, the policy, or what the people "
-    "themselves agreed, each with its source. Then list every fact the answer could turn on that nobody has stated, and declare "
-    "each one as an unknown, because clingo counts anything unstated as not so. Before sending, ask the doubter's question yourself: "
-    "which fact or rule does this answer take for granted? Declare it, or state it with its source. Go as deep as every combination "
-    "of the unknowns, and, where no case fits, the fewest rules to give up. Bring back what follows, the unknown that turns it over "
-    "and the answer either way, and read details.silent: the facts nobody stated that a rule read as not so. If one would change the "
-    "answer, find out whether it is so, or ask the person, and run again with it as a fact. Going through the motions is writing the "
-    "answer in as a fact, declaring no unknowns or only ones that cannot matter, leaving out sources, and leaving a fact the answer "
-    "hangs on to the closed world. clingo cannot know a fact nobody stated, and a count of cases is never a chance.")
+    "clingo asks what follows from the rules in every case still possible, and which unknown fact turns the answer over. "
+    "Find out first the rules really in force, with their exceptions, each with its source: the law and its section, the policy, "
+    "or what the people themselves agreed. Then list every fact the answer could turn on that nobody has stated, and declare each "
+    "as an unknown, because clingo counts anything unstated as not so. Before sending, ask the doubter's question yourself: which "
+    "fact or rule does this answer take for granted? Declare it, or state it with its source. Go as deep as every combination of "
+    "the unknowns, and, where no case fits, the fewest rules to give up. Bring back what follows in every case and in some, the "
+    "unknown that turns it over with the answer either way, and details.silent: the facts nobody stated that a rule read as not "
+    "so. If one would change the answer, find out whether it is so, or ask the person, and run again with it as a fact. Going "
+    "through the motions is writing the answer in as a fact, declaring no unknowns or only ones that cannot matter, leaving out "
+    "sources, and leaving a fact the answer hangs on to the closed world. clingo cannot know a fact nobody stated, and a count of "
+    "cases is never a chance.")
 _LIMITATIONS = (
     "Anything nobody stated counts as not so.",
     "It checks the rules as written. It cannot tell whether they are the rules in force.",
@@ -81,7 +86,8 @@ _PLACE = re.compile(r"\{(\d)\}")
 
 def _words(value, what, high=200):
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= high or any(c in value for c in "\n\r\t"):
-        raise ValueError(f"{what} must be one line of plain words, up to {high} characters")
+        size = f" It has {len(value):,}." if isinstance(value, str) and len(value.strip()) > high else ""
+        raise ValueError(f"{what} must be one line of plain words, up to {high} characters.{size} Say it shorter")
     return " ".join(value.split())
 
 
@@ -127,6 +133,9 @@ def binding(parameters):
                          (f". It does not know {', '.join(given)}" if given else ""))
     facts = _entries(parameters["facts"], "facts", 0, ENTRIES, ("text", "source"), ("means", "fixed"))
     unknowns = _entries(parameters["unknowns"], "unknowns", 0, UNKNOWNS, ("text", "means"), ("source", "usual"))
+    for row in unknowns:  # means reads after "whether", so a "whether" of its own would be said twice
+        if row["means"].lower().startswith("whether ") and len(row["means"]) > 8:
+            row["means"] = row["means"][8:]
     rules = _entries(parameters["rules"], "rules", 1, ENTRIES, ("text", "means", "source"), ("fixed",))
     if sum(len(row["text"]) for row in (*facts, *unknowns, *rules)) > TOTAL:
         raise ValueError(f"facts, unknowns and rules hold up to {TOTAL:,} characters together. Split the question")
@@ -297,6 +306,18 @@ class _Reading:
             parts.append("it is not so that " + " nor that ".join(nots))
         return ", and ".join(parts) if parts else "none of what was asked holds"
 
+    def besides(self, answer):
+        """What else that was asked holds in a case, beside the claim, in words, or nothing."""
+        if answer is None:
+            return ""
+        holds = [self.say(atom) for atom in self.shown(answer[0]) if atom != self.claim]
+        also = [self.say(atom) for atom in self.shown(atom for atom in answer[1] if atom not in answer[0]) if atom != self.claim]
+        parts = [_listed(holds)] if holds else []
+        if also:
+            parts.append((also[0] + " may hold" if len(also) == 1 else f"any of these may hold: {_listed(also, 'or')}") +
+                         (" as well" if holds else ""))
+        return ", and ".join(parts)
+
     def truth(self, answer):
         """Whether the claim holds in a case: yes, no, open (in some ways the case can go and not others), or ruled out."""
         if answer is None:
@@ -359,9 +380,10 @@ class _Reading:
         return path
 
     def entry(self, ident):
+        """A fact, rule or unknown as the reader knows it: its means, or a fact's own text without its full stop."""
         section = {"f": "facts", "r": "rules", "u": "unknowns"}[ident[0]]
         row = self.job[section][int(ident[1:]) - 1]
-        return dict(means=row.get("means") or row["text"], source=row.get("source", ""))
+        return dict(means=row.get("means") or " ".join(row["text"].split()).removesuffix("."), source=row.get("source", ""))
 
     def where(self, mask):
         """A combination in words: which unknowns are so in it."""
@@ -430,15 +452,17 @@ def _says(reading, status, turns, hinge, silent):
             if claimed == reading.claim:
                 claimed += " holds"
             yes = sum(reading.truth(reading.answers[index]) == "yes" for index in reading.cases.values())
+            rest = reading.besides(here)
+            there = (f", and then {rest}" if not n else f"; {reading.where(reading.reference)}, {rest}") if rest else ""
             if status == "supported":
-                parts.append(f"{_upper(claimed)} in {'every one of ' if cases > 1 else ''}{these} the rules leave open.")
+                parts.append(f"{_upper(claimed)} in {'every one of ' if cases > 1 else ''}{these} the rules leave open{there}.")
             elif yes == 0:
-                parts.append(f"{_upper(claimed)} in none of {these} the rules leave open.")
+                parts.append(f"{_upper(claimed)} in none of {these} the rules leave open{there}.")
             else:
                 truth = reading.truth(here)
                 at = ({"yes": ", as it is", "no": ", but not", "open": ", and either way"}[truth] + f" {reading.where(reading.reference)}"
                       if truth in ("yes", "no", "open") else "")
-                parts.append(f"{_upper(claimed)} in {yes} of {these} the rules leave open{at}.")
+                parts.append(f"{_upper(claimed)} in {yes} of {these} the rules leave open{at}{f', and then {rest}' if rest else ''}.")
         elif job["ask"]:
             if len({reading.outcome(mask) for mask in reading.cases}) == 1:
                 one = here if here is not None else reading.answers[next(iter(reading.cases.values()))]
@@ -462,8 +486,11 @@ def _says(reading, status, turns, hinge, silent):
             turned, ways = turns[first]
             others = [k for k in hinge if k != first][:2]
             tie = "".join(f", and as much on whether {job['unknowns'][k]['means']}" for k in others)
-            sentence = (f"It turns most on whether {job['unknowns'][first]['means']}{tie}, {'each changing' if others else 'which changes'} "
-                        f"the answer in {turned} of the {ways} way{'s' if ways != 1 else ''} the other unknowns can fall")
+            if ways == 1:
+                sentence = f"It turns on whether {job['unknowns'][first]['means']}{tie}"
+            else:
+                sentence = (f"It turns most on whether {job['unknowns'][first]['means']}{tie}, {'each changing' if others else 'which changes'} "
+                            f"the answer in {turned} of the {ways} ways the other unknowns can fall")
             pair = turning[first]
             if pair and reading.reference in pair:
                 there = pair[0] if pair[1] == reading.reference else pair[1]
@@ -656,12 +683,23 @@ def answers_by_case(parameters):
 # The push: a doubter names one silent fact or rule, a stranger says what is usual, and the rules run again with it.
 
 def pushed(parameters, doubt):
-    """The binding with one doubt worked in: a fact taken as so, a rule added, or a new unknown declared."""
-    if not isinstance(doubt, dict) or len({"fact", "rule", "unknown"} & set(doubt)) != 1:
-        raise ValueError('A doubt is {"fact":"died_before(son).","source":...}, {"rule":...,"means":...,"source":...} '
-                         'or {"unknown":"{ will }.","means":...}')
+    """The binding with one doubt worked in: a fact taken as so, a rule added, a new unknown declared, a declared unknown
+    taken as usually so, or nothing changed, where what is usual is what the closed world already took."""
+    kinds = {"fact", "rule", "unknown", "usual", "unchanged"}
+    if not isinstance(doubt, dict) or len(kinds & set(doubt)) != 1:
+        raise ValueError('A doubt is {"fact":"died_before(son).","source":...}, {"rule":...,"means":...,"source":...}, '
+                         '{"unknown":"{ will }.","means":...}, {"usual":["step(aunt,son)"]} or {"unchanged":...}')
     changed = {key: list(value) if isinstance(value, list) else value for key, value in parameters.items()}
-    if "fact" in doubt:
+    if "usual" in doubt:
+        atoms = {" ".join(atom.split()) for atom in doubt["usual"]}
+        declared = {" ".join(row["text"].split("}")[0].strip(" {").split()): k for k, row in enumerate(changed["unknowns"])}
+        if not atoms <= declared.keys():
+            raise ValueError(f"usual names {', '.join(sorted(atoms - declared.keys()))}, which is not a declared unknown")
+        changed["unknowns"] = [dict(row, usual=True) if k in {declared[atom] for atom in atoms} else row
+                               for k, row in enumerate(changed["unknowns"])]
+    elif "unchanged" in doubt:
+        pass
+    elif "fact" in doubt:
         changed["facts"] = [*changed["facts"], dict(text=doubt["fact"], source=doubt.get("source", "the doubter"))]
     elif "unknown" in doubt:
         changed["unknowns"] = [*changed["unknowns"], dict(text=doubt["unknown"], means=doubt.get("means", doubt["unknown"]))]
@@ -690,7 +728,8 @@ def push(parameters, doubt):
     held = new.reference is not None and landed in room
     differ = sum(old.outcome(mask) != old.outcome(old.reference) for mask in old.combos) if old.combos else 0
     width = round(100 * differ / len(old.combos)) if old.combos else 100
-    named = doubt.get("means") or doubt.get("fact") or doubt.get("rule") or doubt.get("unknown")
+    named = (doubt.get("means") or doubt.get("fact") or doubt.get("rule") or doubt.get("unknown") or doubt.get("unchanged")
+             or ", ".join(doubt.get("usual", [])))
     return dict(held=held, earned=100 - width if held else 0, width=width, label="held" if held else f"leans on {named}",
                 outside=len({new.outcome(mask) for mask in new.combos} - room),
                 before=read(before_job, before)[1]["says"], after=read(after_job, after)[1]["says"])
