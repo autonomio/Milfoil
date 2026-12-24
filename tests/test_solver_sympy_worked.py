@@ -205,7 +205,7 @@ class WorkedQuestions(unittest.TestCase):
 
     def test_two_seconds(self):
         details = self.details("two_seconds")
-        self.assertIn("room_left = 5*speed*(2 - reaction_time)/18. Grip drops out altogether: the law does not depend on it. "
+        self.assertIn("room_left = 5*speed*(gap_seconds - reaction_time)/18. Grip drops out altogether: the law does not depend on it. "
                       "It comes down to reaction_time < 2. Speed drops out: it changes how big room left is, never whether it "
                       "is above 0 m.", details["says"])
         worlds = [w for w in _worlds("two_seconds", 40) if abs(w["reaction_time"] - 2) > 0.02]

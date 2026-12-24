@@ -688,6 +688,16 @@ QUEUE = ('arrive = 1/minutes_between_customers\nserve = 60/seconds_to_serve\nbus
          '"One till, customers at random, served at random."\naverage_wait = busy/(serve - arrive)')
 
 
+class HeldByName(unittest.TestCase):
+    def test_a_held_quantity_keeps_its_name_in_the_law(self):
+        import sympy as sp
+
+        spec = {"quantities": {"baked": {"low": 50, "high": 50}, "sold": {"low": 20, "high": 60}}, "result": "left_over",
+                "formula": "baked - sold", "claim": [">", 0]}
+        _, says, _, details = S._analysis(sp, Model(spec).narrowed())
+        self.assertEqual((says[0], details["law"]), ("left_over = baked - sold.", "baked - sold"))
+
+
 class OwnStart(unittest.TestCase):
     """SymPy code beside the model: SymPy works the law out from what the field knows, and the formula is the common check."""
 

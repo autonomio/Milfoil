@@ -127,10 +127,20 @@ def _exact(sp, m):
     return R.exact(sp, m.formula, values), syms, values
 
 
+def _named(sp, m):
+    """The formula exactly, with every quantity by its name, held ones too: the law keeps the reader's words."""
+    try:
+        return R.exact(sp, m.formula, {name: R.symbol(sp, name, row["low"], row["high"]) for name, row in m.quantities.items()})
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
 def _law(sp, formula, written):
     """The law in one line: the formula as SymPy writes it most simply, with roots of numbers worked out, or as it came
     where that is no shorter, or where simplifying it would go past what SymPy may do."""
     forms = [written]
+    if formula is None:
+        return written
     try:
         if heavy(sp, formula, 200):
             pass
@@ -360,7 +370,7 @@ def _analysis(sp, m, coded=None):
         formula, syms, values = _exact(sp, m)
     except (TypeError, ValueError, ZeroDivisionError):
         formula = syms = values = None
-    law = _law(sp, formula, written) if formula is not None else written
+    law = _law(sp, _named(sp, m), written) if formula is not None else written
     core = _core(sp, m, formula, syms, order[0]) if formula is not None and order else None
     cost = _cost(sp, m, formula, syms) if formula is not None else {}
     leans = _leans(sp, m, values, coded) if formula is not None else None
