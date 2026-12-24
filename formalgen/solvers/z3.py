@@ -1,5 +1,16 @@
-"""Z3 looks for the nearest case where the answer fails, or proves that there is none in the ranges."""
+"""Z3 asks whether everything said can be true at once.
 
+On the shared small model it looks for the nearest case where the answer fails, or proves that there is none in the
+ranges. It then works out how far a proof reaches from other starting points, with a failing case a person could write
+down just outside each, and says what a proof rests on. Code beside the model states the rules really in force. Z3 then
+brings back one actual case to look at, or the shortest list of statements that cannot all stand and the smallest change
+that frees it.
+
+Limits count Z3's own resource units, never seconds, so a busy computer gives the same answer.
+"""
+
+import ast
+from copy import copy
 from fractions import Fraction
 from functools import reduce
 import math
@@ -7,86 +18,163 @@ import operator
 
 import numpy as np
 
-from ..small_model import COMPARE, evaluate, label, size
+from ..fuller_run import _LISTS, _MATHS, _PYTHON
+from ..small_model import COMPARE, DRAWS, SEED, evaluate, label, show, size
 from ..solver_bounds import z3 as _binding
-from ..solver_minimums import _Unreadable, _box, _places, _solver, _start
-from . import Card
+from ..solver_minimums import _Unreadable, _solver, _start
+from . import Card, Code
 
 
-def _exact(engine, m):
-    """Ask Z3 for a failing case, or None when it cannot read the formula exactly."""
-    context, sides, gaps = engine.Context(), [], []
+LIMIT = 100_000  # Z3's own resource units for one question.
+BUDGET = 3_000_000  # The same for every question about the other starting points together.
+WORK = 20_000_000  # Intervals: parts of the formula times boxes, for the whole ranges.
+STEP = 2_000_000  # Intervals: the same for one smaller box.
+SPREAD = 40_000_000  # Intervals: the same for the other starting points together.
+FAR = 2.0  # A proof over the whole ranges looks for its first exception up to twice as far out.
 
-    def number(value):
-        return engine.RealVal(str(Fraction(repr(value))), context)
 
-    def root(x):
-        # Record the gap before the definition, which has no solution inside it.
-        gaps.append((x < 0, len(sides)))
-        y = engine.FreshReal("root", context)
-        sides.append(engine.And(y >= 0, y * y == x))
-        return y
+def _around(m, center, share):
+    """The ranges shrunk towards a starting point, or stretched past their ends. A range above zero stays above zero."""
+    box = {}
+    for name, row in m.quantities.items():
+        if name in m.free:
+            c = center[name]
+            low, high = c - share * (c - row["low"]), c + share * (row["high"] - c)
+            box[name] = (max(low, 0.0) if row["low"] >= 0 else low, high)
+    return box
 
-    def over(a, b):
-        gaps.append((b == 0, len(sides)))
-        return a / b
 
-    def power(base, _, exponent):
-        if exponent[0] != "num" or type(exponent[1]) is not int or abs(exponent[1]) > 12:
+def _counted(solver):
+    """Z3's resource units spent in this context so far."""
+    stats = solver.statistics()
+    return int(stats.get_key_value("rlimit count")) if "rlimit count" in stats.keys() else 0
+
+
+class _Exact:
+    """Z3's exact reading of the formula. Each question may spend LIMIT of Z3's own units."""
+
+    def __init__(self, engine, m, context=None, known=None):
+        """known: unknowns already made in the same context, by name, which the formula then shares."""
+        self.engine, self.m, self.spent = engine, m, 0
+        context, sides, gaps = context or engine.Context(), [], []
+        self.context, self.sides = context, sides
+
+        def number(value):
+            return engine.RealVal(str(Fraction(repr(value))), context)
+
+        def root(x):
+            # Record the gap before the definition, which has no solution inside it.
+            gaps.append((x < 0, len(sides)))
+            y = engine.FreshReal("root", context)
+            sides.append(engine.And(y >= 0, y * y == x))
+            return y
+
+        def over(a, b):
+            gaps.append((b == 0, len(sides)))
+            return a / b
+
+        def power(base, _, exponent):
+            if exponent[0] != "num" or type(exponent[1]) is not int or abs(exponent[1]) > 12:
+                raise _Unreadable
+            result = number(1)
+            for _ in range(abs(exponent[1])):
+                result = result * base
+            return result if exponent[1] >= 0 else over(number(1), result)
+
+        def no(*_):
             raise _Unreadable
-        result = number(1)
-        for _ in range(abs(exponent[1])):
-            result = result * base
-        return result if exponent[1] >= 0 else over(number(1), result)
 
-    def no(*_):
-        raise _Unreadable
-
-    ops = dict.fromkeys(("pi", "exp", "log", "sin", "cos"), no) | {
-        "num": number, "+": operator.add, "-": operator.sub, "*": operator.mul, "/": over, "**": power, "sqrt": root,
-        "neg": operator.neg, "abs": lambda a: engine.If(a >= 0, a, -a), "floor": lambda a: engine.ToReal(engine.ToInt(a)),
-        "min": lambda a, b: engine.If(a <= b, a, b), "max": lambda a, b: engine.If(a >= b, a, b),
-    }
-    values = {name: engine.Real(name, context) if name in m.free else number(row["low"]) for name, row in m.quantities.items()}
-    try:
-        inside = [COMPARE[op](evaluate(left, values, ops), evaluate(right, values, ops)) for left, op, right in m.conditions]
-        inside += [engine.Not(gap) for gap, _ in gaps]
+        ops = dict.fromkeys(("pi", "exp", "log", "sin", "cos"), no) | {
+            "num": number, "+": operator.add, "-": operator.sub, "*": operator.mul, "/": over, "**": power, "sqrt": root,
+            "neg": operator.neg, "abs": lambda a: engine.If(a >= 0, a, -a), "floor": lambda a: engine.ToReal(engine.ToInt(a)),
+            "min": lambda a, b: engine.If(a <= b, a, b), "max": lambda a, b: engine.If(a >= b, a, b),
+        }
+        self.number = number
+        known = known or {}
+        self.values = {name: known.get(name) or engine.Real(name, context) if name in m.free else number(row["low"])
+                       for name, row in m.quantities.items()}
+        self.inside = [COMPARE[op](evaluate(left, self.values, ops), evaluate(right, self.values, ops)) for left, op, right in m.conditions]
+        self.inside += [engine.Not(gap) for gap, _ in gaps]
         before = len(gaps)
-        result = evaluate(m.formula, values, ops)
-    except _Unreadable:
-        return None
+        self.result = evaluate(m.formula, self.values, ops)
+        self.gaps = gaps[before:]
+        self.defined = [engine.Not(gap) for gap, _ in self.gaps]
 
-    def ask(share, *goal):
-        solver = engine.Solver(ctx=context)
-        solver.set("rlimit", 100_000)
-        solver.set("timeout", 30_000)
-        for name, (low, high) in _box(m, share).items():
-            solver.add(values[name] >= number(low), values[name] <= number(high))
-        solver.add(*inside, *goal)
-        answer = solver.check()
+    def _check(self, solver, *assumptions):
+        solver.set("rlimit", LIMIT)
+        answer = solver.check(*assumptions)
+        self.spent = max(self.spent, _counted(solver))
+        return answer
+
+    def ask(self, box, *goal):
+        engine, values = self.engine, self.values
+        solver = engine.Solver(ctx=self.context)
+        for name, (low, high) in box.items():
+            solver.add(values[name] >= self.number(low), values[name] <= self.number(high))
+        solver.add(*self.inside, *goal)
+        answer = self._check(solver)
         if answer != engine.sat:
             return ("none" if answer == engine.unsat else "open"), None
         found, point = solver.model(), {}
-        for name in m.free:
+        for name in self.m.free:
             value = found.eval(values[name], model_completion=True)
             value = value.approx(20) if engine.is_algebraic_value(value) else value
             point[name] = float(value.as_fraction())
         return "case", point
 
-    defined = [engine.Not(gap) for gap, _ in gaps[before:]]
+    def failing(self, op=None, limit=None):
+        """Where the claim fails, or where a result reaches past another limit."""
+        m = self.m
+        return self.engine.Not(COMPARE[op or m.op](self.result, self.number(m.limit if limit is None else limit)))
 
-    def search(share):
-        return ask(share, *sides, *defined, engine.Not(COMPARE[m.op](result, number(m.limit))))
+    def search(self, share, center=None, op=None, limit=None):
+        return self.ask(_around(self.m, center or self.m.best(), share), *self.sides, *self.defined, self.failing(op, limit))
 
-    def undefined():
+    def undefined(self):
         """A place inside the ranges where the formula has no value."""
-        if not defined:
+        engine = self.engine
+        if not self.defined:
             return "none", None
-        cases = [engine.And(gap, *sides[:count], *defined[:i], engine.BoolVal(True, context))
-                 for i, (gap, count) in enumerate(gaps[before:])]
-        return ask(1.0, engine.Or(*cases, engine.BoolVal(False, context)))
+        cases = [engine.And(gap, *self.sides[:count], *self.defined[:i], engine.BoolVal(True, self.context))
+                 for i, (gap, count) in enumerate(self.gaps)]
+        return self.ask(_around(self.m, self.m.best(), 1.0), engine.Or(*cases, engine.BoolVal(False, self.context)))
 
-    return search, undefined
+    def walls(self):
+        """The ends of the ranges a proof needs, with none to spare. None where Z3 cannot say."""
+        engine, m, values = self.engine, self.m, self.values
+        marks = {}
+        for name in m.free:
+            row = m.quantities[name]
+            for side, edge in (("low", values[name] >= self.number(row["low"])), ("high", values[name] <= self.number(row["high"]))):
+                marks[(name, side)] = engine.Bool(f"wall {name} {side}", self.context), edge
+
+        def proved(kept):
+            solver = engine.Solver(ctx=self.context)
+            for key in kept:
+                mark, edge = marks[key]
+                solver.add(engine.Implies(mark, edge))
+            solver.add(*self.inside, *self.sides, *self.defined, self.failing())
+            answer = self._check(solver, *(marks[key][0] for key in kept))
+            if answer != engine.unsat:
+                return None
+            core = {str(mark) for mark in solver.unsat_core()}
+            return [key for key in kept if str(marks[key][0]) in core]
+
+        core = proved(list(marks))
+        if core is None:
+            return None
+        for key in list(core):  # Drop each end the proof can do without.
+            if len(core) > 1 and proved([other for other in core if other != key]) is not None:
+                core = [other for other in core if other != key]
+        return core
+
+
+def _exact(engine, m, context=None, known=None):
+    """Z3's reading of the formula, or None when it cannot read it exactly."""
+    try:
+        return _Exact(engine, m, context, known)
+    except _Unreadable:
+        return None
 
 
 def _enclosure(gaps):
@@ -160,11 +248,23 @@ def _enclosure(gaps):
     }
 
 
-def _enclosed(m, share, work=20_000_000):
-    """Cut the ranges into boxes until each one holds the claim, or a failing case turns up."""
-    box, best = _box(m, share), m.best()
+def _points(m, box, center):
+    """The starting point, every corner of a box and even draws from it."""
+    ends = list(box.values())
+    if not ends:
+        return np.zeros((1, 0))
+    corners = np.array(np.meshgrid(*ends)).reshape(len(ends), -1).T
+    draws = np.random.default_rng(SEED).uniform(*np.array(ends).T, (DRAWS, len(ends)))
+    return np.concatenate([[[center[name] for name in m.free]], corners, draws])
+
+
+def _enclosed(m, share, work=WORK, center=None, spent=None):
+    """Cut a box into smaller ones until each one holds the claim, or a failing case turns up."""
+    best = m.best()
+    center = center or best
+    box = _around(m, center, share)
     low, high = (np.array([[ends[side] for ends in box.values()]]) for side in (0, 1))
-    middle = _places(m, share)
+    middle = _points(m, box, center)
 
     def failing(points):
         result = np.broadcast_to(m.at({**best, **dict(zip(m.free, points.T))}), len(points))
@@ -180,7 +280,10 @@ def _enclosed(m, share, work=20_000_000):
     weight = (swings / (swings.max() or 1) + 0.05) / np.array([row["high"] - row["low"] for name, row in m.quantities.items() if name in m.free])
     parts = size(m.formula) + sum(size(left) + size(right) for left, _, right in m.conditions)
     while len(low):
-        work -= parts * max(len(low), 200)  # A small batch takes about as long as one of 200.
+        cost = parts * max(len(low), 200)  # A small batch takes about as long as one of 200.
+        work -= cost
+        if spent is not None:
+            spent[0] += cost
         if work < 0:
             return "open", None
         middle, gaps = (low + high) / 2, []
@@ -203,25 +306,193 @@ def _enclosed(m, share, work=20_000_000):
     return "none", None
 
 
-def _readable(m, point):
-    """Round a failing case as far as it still fails."""
+def _readable(m, point, box=None):
+    """Round a failing case as far as it still fails, inside the ranges or another box."""
+    box = box or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
     for extra in range(12):
-        rounded = {name: min(max(m.snap(name, value, extra), m.quantities[name]["low"]), m.quantities[name]["high"])
-                   for name, value in point.items()}
+        rounded = {name: min(max(m.snap(name, value, extra), box[name][0]), box[name][1]) for name, value in point.items()}
         result = float(m.at({**m.best(), **rounded}))
         if math.isfinite(result) and not m.holds(result):
             return rounded, extra
     return point, extra
 
 
-def _reach(m, point):
-    """How far a point lies from the best values, as a share of the way to the limits."""
+def _reach(m, point, center=None):
+    """How far a point lies from a starting point, as a share of the way to the limits."""
     far = 0.0
     for name, value in point.items():
-        row = m.quantities[name]
-        if value != row["best"]:
-            far = max(far, (value - row["best"]) / ((row["high"] if value > row["best"] else row["low"]) - row["best"]))
+        row, start = m.quantities[name], (center or m.best())[name]
+        if value != start:
+            end = row["high"] if value > start else row["low"]
+            far = max(far, (value - start) / (end - start) if end != start else math.inf)
     return far
+
+
+def _bisect(search, m, point, center, steps):
+    """The largest share proved around a starting point, and the failing case just outside it. Each failing case found
+    on the way brings the upper end down to how far it lies."""
+    safe, high = 0.0, _reach(m, point, center)
+    for _ in range(steps):
+        middle = (safe + high) / 2
+        answer, nearer = search(middle, center)
+        if answer == "open":
+            break
+        if answer == "case":
+            high, point = min(middle, _reach(m, nearer, center)), nearer
+        else:
+            safe = middle
+    return safe, point
+
+
+def _starts(m):
+    """The other starting points: each quantity at a few settings across its range, the others at their best values.
+    The quantities that move the answer most come first."""
+    best, count = m.best(), 15 if len(m.free) <= 4 else max(5, 60 // len(m.free))
+    starts = []
+    for name in sorted(m.free, key=m.swing, reverse=True):
+        row = m.quantities[name]
+        for value in np.linspace(row["low"], row["high"], count):
+            if abs(value - row["best"]) > 1e-9 * (row["high"] - row["low"]):
+                starts.append((name, float(value)))
+    return [best | {name: value} for name, value in starts]
+
+
+def _inner(low, high, width):
+    """A proved range rounded inwards, to digits that survive six significant ones."""
+    digits = 3 - math.floor(math.log10(width))
+    for end in (low, high):
+        if end:
+            digits = min(digits, 5 - math.floor(math.log10(abs(end))))
+    scale = 10.0 ** digits
+    return math.ceil(low * scale - 1e-9) / scale, math.floor(high * scale + 1e-9) / scale
+
+
+def _box_shown(m, box):
+    """A proved box as the page may read it: rounded inwards, so it never claims more than was proved."""
+    shown = {}
+    for name, (low, high) in box.items():
+        row = m.quantities[name]
+        low, high = _inner(low, high, row["high"] - row["low"])
+        if low > high:
+            return None
+        shown[name] = [low, high]
+    return shown
+
+
+def _start_shown(m, center, share, case, rounded=False):
+    """One starting point: the box proved around it, and the failing case just outside it, rounded so a person could write
+    it down. A case already rounded for the sentence stays as the sentence has it."""
+    moved = {name: center[name] for name in m.free if center[name] != m.quantities[name]["best"]}
+    row = dict(at=moved, share=math.floor(share * 10_000) / 10_000)
+    if share > 0 and (box := _box_shown(m, _around(m, center, share))):
+        row["box"] = box
+    if case is not None:
+        point = case if rounded else _readable(m, case)[0]
+        row["case"] = dict(at=point, value=float(m.at({**m.best(), **point})))
+    return row
+
+
+def _spread(m, search, best_row, known, budget):
+    """Work out the proved share around every other starting point, within the budget. Returns the rows and how many of
+    the starting points were left out."""
+    rows, starts, cases = [best_row], _starts(m), list(known)
+    for k, center in enumerate(starts):
+        if budget() <= 0:
+            return rows, len(starts) - k
+        result = float(m.at(center))
+        if not math.isfinite(result):
+            continue
+        if not m.holds(result):
+            rows.append(_start_shown(m, center, 0.0, {name: center[name] for name in m.free}))
+            continue
+        nearest = min(cases, key=lambda case: _reach(m, case, center))
+        share, point = _bisect(search, m, nearest, center, 7)
+        cases.append(point)
+        rows.append(_start_shown(m, center, share, point))
+    return rows, 0
+
+
+def _closest(m, search, start=None):
+    """Where a proved claim comes closest to failing. A case whose result lies as near the limit as twelve halvings find,
+    and the level Z3 proved the result never reaches. start: a case and its result to begin from, if not the best guess."""
+    op = "<" if m.op in ("<", "<=") else ">"
+    case, reached = start or ({name: m.best()[name] for name in m.free}, float(m.at(m.best())))
+    never = m.limit
+    for _ in range(12):
+        middle = (reached + never) / 2
+        answer, point = search(1.0, None, op, middle)
+        if answer == "case":
+            reached, case = middle, point
+        elif answer == "none":
+            never = middle
+        else:
+            break
+    rounded = {name: min(max(m.snap(name, value, 1), m.quantities[name]["low"]), m.quantities[name]["high"]) for name, value in case.items()}
+    value = float(m.at({**m.best(), **rounded}))
+    if not math.isfinite(value):  # Rounding left where the formula applies.
+        rounded, value = case, float(m.at({**m.best(), **case}))
+    for name, side in _touched(m, rounded):  # A case a hair from the end of a range goes on it, if that comes no further from the limit.
+        moved = rounded | {name: m.quantities[name][side]}
+        result = float(m.at({**m.best(), **moved}))
+        if math.isfinite(result) and m.holds(result) and abs(result - m.limit) <= abs(value - m.limit):
+            rounded, value = moved, result
+    return rounded, value, never
+
+
+def _touched(m, case):
+    """The ends of the ranges a case lies on."""
+    found = []
+    for name in m.free:
+        row = m.quantities[name]
+        width = row["high"] - row["low"]
+        for side in ("low", "high"):
+            if abs(case[name] - row[side]) <= 0.002 * width:
+                found.append((name, side))
+    return found
+
+
+def _walls(m, core, case):
+    """What a proof takes for granted: the ends of the ranges it needs and its closest case lies on. Z3's core where it
+    has one, else the ends the closest case lies on."""
+    touched = _touched(m, case)
+    found = [key for key in touched if key in core] if core is not None else touched
+    return (found or (core or []))[:3]
+
+
+def _end_words(m, name, side, value=None):
+    """One end of a range in words: seconds to serve at most 110 seconds."""
+    row = m.quantities[name]
+    value = row[side] if value is None else value
+    return f"{label(name)} {'at least' if side == 'low' else 'at most'} {show(value, 6)}{f' {row['unit']}' if row['unit'] else ''}"
+
+
+def _joined(parts, word="and"):
+    *others, last = parts
+    return f"{', '.join(others)} {word} {last}" if others else last
+
+
+def _wall_words(m, walls):
+    """What a proof takes for granted, in words."""
+    return f"It rests on {'this end' if len(walls) == 1 else 'these ends'} of your ranges: {_joined([_end_words(m, *wall) for wall in walls])}."
+
+
+def _beyond(m, search):
+    """The first exception past the ends of the ranges, from the best guess, up to FAR times as far out."""
+    answer, point = search(FAR, None)
+    if answer != "case":
+        return None
+    safe, high = 1.0, max(1.0, _reach(m, point))
+    for _ in range(8):
+        middle = (safe + high) / 2
+        found, nearer = search(middle, None)
+        if found == "open":
+            break
+        if found == "case":
+            high, point = min(middle, max(1.0, _reach(m, nearer))), nearer
+        else:
+            safe = middle
+    point, _ = _readable(m, point, _around(m, m.best(), FAR))
+    return dict(at=point, value=float(m.at({**m.best(), **point})), share=math.floor(safe * 10_000) / 10_000)
 
 
 @_solver("constraint")
@@ -230,23 +501,27 @@ def z3(engine, model):
     m = model.narrowed()
     best, exact, used = m.best(), _exact(engine, m), set()
 
-    def search(share, work):
+    def search(share, work, center=None, op=None, limit=None, spent=None, method=used):
         if exact:
-            answer = exact[0](share)
-            if answer[0] == "none" and share == 1:
-                gap = exact[1]()
+            answer = exact.search(share, center, op, limit)
+            if answer[0] == "none" and share == 1 and center is None and limit is None:
+                gap = exact.undefined()
                 answer = ("gap", gap[1]) if gap[0] == "case" else gap
             if answer[0] != "open":
-                used.add("exact")
+                method.add("exact")
                 return answer
-        used.add("enclosure")
-        return _enclosed(m, share, work)
+        method.add("enclosure")
+        moved = m
+        if op is not None:
+            moved = copy(m)
+            moved.op, moved.limit = op, limit
+        return _enclosed(moved, share, work, center, spent)
 
     where = " inside what your results leave" if m.data else " inside your ranges"
     limits = ["Covers every value inside the stated ranges and conditions, and none outside them."]
     result, case = float(m.at(best)), None
     if m.holds(result):
-        found, point = search(1.0, 20_000_000)
+        found, point = search(1.0, WORK)
     else:
         used.add("exact")
         found, point, safe = "case", {name: best[name] for name in m.free}, 0.0
@@ -267,20 +542,114 @@ def z3(engine, model):
     if "enclosure" in used:
         limits.append("Z3 cannot settle this formula, so intervals rounded outward covered the ranges. Gaps below a billionth of a typical result do not count.")
     details = dict(method=" and ".join(sorted(used)))
+    # What the form needs, worked out here with a method of its own, so the answer above stays as it was.
+    spread, spent, base = set(), [0], exact.spent if exact else 0
+
+    def further(share, center, op=None, limit=None):
+        return search(share, STEP, center, op, limit, spent, spread)
+
+    def budget():
+        return min(BUDGET - ((exact.spent - base) if exact else 0), SPREAD - spent[0])
+
+    shows = dict(kind="proof", result=m.result, unit=m.unit, op=m.op, limit=m.limit,
+                 ranges={name: [m.quantities[name][key] for key in ("low", "best", "high")] for name in m.free},
+                 units={name: m.quantities[name]["unit"] for name in m.free if m.quantities[name]["unit"]})
+    if found == "case":
+        nearest = m.holds(float(m.at(best)))
+        first = point if nearest else {name: best[name] for name in m.free}
+        rows, left = _spread(m, further, _start_shown(m, best, safe, first, rounded=nearest), [first], budget)
+        shows |= dict(proved="some", starts=rows, left=left)
+        if nearest and len(m.free) > 1:
+            says += " It counts every mix of values inside your ranges as possible."
+    elif found == "none":
+        closest, reached, never = _closest(m, further)
+        walls = _walls(m, exact.walls() if exact and "enclosure" not in used else None, closest)
+        says = f"No exception exists{where}."
+        if m.free:
+            says += f" It comes closest at {m.say(closest, 1)}, where {label(m.result)} is {m.reading(reached)}."
+        if walls:
+            says += " " + _wall_words(m, walls)
+        whole = {name: [m.quantities[name]["low"], m.quantities[name]["high"]] for name in m.free}
+        shows |= dict(proved="all", starts=[dict(at={}, share=1.0, box=whole)], left=0,
+                      closest=dict(at=closest, value=reached, never=never), rests=[dict(name=n, side=s) for n, s in walls],
+                      beyond=_beyond(m, further))
+    else:
+        shows |= dict(proved="none", starts=[], left=0)
+    shows["method"] = " and ".join(sorted(spread | used))
+    details["shows"] = shows
     if found == "case":
         return "counterexample", says, limits, dict(details, safe_share=safe), dict(assignments=point, value=result)
     if found == "none":
-        return "supported", f"No exception exists{where}.", limits, details
+        return "supported", says, limits, details
     if found == "gap":
         says = f"No case fails{where}, but the formula has no value at {m.say(point)}. Say when it applies in while."
         return "inconclusive", says, limits, details
     return "inconclusive", f"No failing case turned up{where}, but one cannot be ruled out.", limits, details
 
 
+FORMAT = (
+    'Python that states what was said and the rules in force, for Z3. Each quantity of the model is ready as an unknown inside '
+    'its range. Make others with number("name"), whole("name", low, high), wholes("name", count, low, high) for a list, or '
+    'fact("name") for something true or false. said("words", condition) is something a person said, which may be wrong. '
+    'rule("words", condition) is a rule really in force, such as a law, a fact of nature or what a word means. Calls with the '
+    'same words make one statement. Words have 1 to 60 letters, digits and spaces. Compare with < <= == != >= >, and join '
+    'conditions with And, Or, Not and Implies. If(condition, a, b) is a where the condition holds, else b. Arithmetic, min, max, '
+    'abs, sum, sqrt, lists, loops and functions work as in Python, but if, while, and, or and not cannot look at an unknown. Set '
+    'the result on the last line. Z3 asks whether what was said, the rules and an exception to the claim can all be true at once. '
+    'It brings back that case, or the fewest statements that rule it out and the smallest change that frees it. To ask whether '
+    'something can be done, claim that it cannot: a case then shows how. For example, with seen in the model:\n'
+    'began = number("month the damp began")\n'
+    'needs = number("months such damp takes to show")\n'
+    'said("the damp was seen in June", seen == 6)\n'
+    'said("such damp takes at least 8 months to show", needs >= 8)\n'
+    'rule("damp shows only once it has had time to", seen >= began + needs)\n'
+    'months_after_move_in = began - 3')
+_WORDS = {"said", "rule", "number", "numbers", "whole", "wholes", "fact", "And", "Or", "Not", "Implies", "If", "Distinct"}
+
+
+def _prepare(spec, m, job, nodes, drawn):
+    """What Z3's process needs: the ranges the code reads, as the reported results leave them, and the formula beside it."""
+    named = {node.func.id for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+    if not named & {"said", "rule"}:
+        raise ValueError('State what was said with said("words", condition) and the rules in force with rule("words", condition). '
+                         "One sum anybody can see needs no Z3")
+    left = m.narrowed().quantities
+    rows = {name: dict(row, **{key: left[name][key] for key in ("low", "high", "best")}) if name in left else row
+            for name, row in drawn.items()}
+    return job | dict(rows=rows, model=m.spec)
+
+
+def _work(job):
+    """In Z3's own process."""
+    from . import _z3_code
+    return _z3_code.work(job)
+
+
+def _read(model, m, job, got):
+    """Z3's answer on the code, as its process said it."""
+    if got.get("status") not in ("supported", "counterexample", "inconclusive") or not isinstance(got.get("says"), str) \
+            or not isinstance(got.get("details"), dict):
+        raise ValueError("Z3's process answered outside its contract")
+    return got["status"], got["says"], got["details"], None, False
+
+
 CARD = Card(
     name="z3", kind="constraint", order=2, library="Z3", asks="Can all of this be true at once?",
-    always="Always looks for the nearest case where the answer fails, or proves there is none in your ranges.",
-    cannot="Can't say how likely a failure is.", model=z3, run=_binding,
+    always="Always brings back one actual case to look at, or the shortest list of statements that cannot all stand and the "
+           "smallest change that frees it.",
+    cannot="Can't say whether a statement is true.", model=z3, run=_binding,
     binding='Besides the model, for rules over whole numbers. variables maps names to "real" or "int". assumptions is an array of comparisons. '
             'target is a comparison. Each comparison has coefficients (variable to integer or rational string), op (<, <=, ==, !=, >=, >) and rhs.',
+    guide='Z3 asks whether everything that was said can be true together, and if not, what has to give. First find the rules '
+          'really in force, above all the one nobody mentioned, and write them as code beside the model, in the same claim as '
+          '"fuller":{"z3":{"code":"..."}}. Put each thing a person said in said and each rule in rule. One sum anybody can see, '
+          'such as 20 shifts for 21 places, needs no Z3. It does not know whether a statement is true, so tell the reader which '
+          'statements clash and the smallest change that frees them, not who is right.',
+    code=Code(
+        format=FORMAT, also="Can also take what was said and the rules in force, and find which statements cannot all stand.",
+        words=frozenset(_PYTHON | _MATHS | _WORDS), parts=frozenset(_LISTS), keys=frozenset({"low", "high"}),
+        prepare=_prepare, work=_work, read=_read,
+        limits=("Covers every case that fits what the code says, and none outside it.",
+                "It cannot say whether a statement is true, only which ones can stand together."),
+        compares=False),
     packages=("z3-solver",))

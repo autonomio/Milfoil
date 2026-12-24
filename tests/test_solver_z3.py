@@ -1,0 +1,285 @@
+"""Z3: one actual case to look at, or the shortest list of statements that cannot all stand and the smallest change that
+frees it. It hands over what it proved from other starting points, and its limits count Z3's own units, never seconds."""
+
+from itertools import permutations, product
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from formalgen import milfoil as solving
+from formalgen.small_model import Model
+from formalgen.solvers import card
+from milfoil import agent
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKED = json.loads((ROOT / "tests/fixtures/z3_worked.json").read_text())
+TILL = {"quantities": {"minutes_between_customers": {"low": 2, "high": 3, "unit": "minutes"},
+                       "seconds_to_serve": {"low": 75, "high": 110, "unit": "seconds"}},
+        "result": "average_wait", "unit": "minutes", "formula": "(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
+        "while": ["seconds_to_serve/60 < minutes_between_customers"], "claim": ["<", 3]}
+RULE = ('serve = seconds_to_serve / 60\n'
+        'rule("the till keeps up only if it serves faster than people come", serve < minutes_between_customers)\n'
+        'said("service never takes longer than 100 seconds", seconds_to_serve <= 100)\n'
+        'average_wait = serve * serve / (minutes_between_customers - serve)')
+
+
+def request(model, code=None):
+    parameters = dict(model=model) | (dict(fuller=dict(z3=dict(code=code))) if code else {})
+    return dict(version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=parameters, stages=[dict(solvers=["z3"])])])
+
+
+def ask(model, code=None):
+    response = agent.run(request(model, code))
+    if not response["ok"]:
+        raise AssertionError(response["message"])
+    claim, = (claim for group in response["result"]["profiles"].values() for claim in group)
+    return claim["evidence"][0]
+
+
+def worked(name):
+    question = WORKED[name]
+    return ask(question["model"], question["code"])
+
+
+class CardTests(unittest.TestCase):
+    def test_it_is_picked_by_its_question_and_says_what_it_brings_back(self):
+        z3 = card("z3")
+        self.assertEqual(z3.asks, "Can all of this be true at once?")
+        self.assertIn("one actual case to look at, or the shortest list of statements that cannot all stand", z3.always)
+        self.assertIn("smallest change that frees it", z3.always)
+        self.assertEqual(z3.cannot, "Can't say whether a statement is true.")
+        self.assertIn("the one nobody mentioned", z3.guide)
+        self.assertIn("One sum anybody can see", z3.guide)
+        for word in ("said(", "rule(", "number(", "whole(", "fact(", "claim that it cannot"):
+            self.assertIn(word, z3.code.format)
+        self.assertFalse(z3.code.compares)  # A comparison in Z3 code is part of the model.
+
+    def test_its_limits_count_its_own_units_never_seconds(self):
+        for name in ("z3.py", "_z3_code.py"):
+            text = (ROOT / "formalgen/solvers" / name).read_text()
+            self.assertNotIn("timeout", text)
+            self.assertIn("rlimit", text)
+
+
+class SmallModelTests(unittest.TestCase):
+    """The shared small model: the common check, shown once."""
+
+    def test_a_failing_case_hands_over_proved_ranges_with_a_case_just_outside_each(self):
+        found = ask(TILL)
+        details, m = found["details"], Model(TILL)
+        self.assertEqual(found["status"], "counterexample")
+        self.assertEqual(details["says"], "The nearest case where it fails is seconds to serve 95.1, minutes between customers 2.42, where "
+                                          "average wait is 3.009 minutes. It is safe while each quantity moves less than 15% of the way to "
+                                          "its limits. It counts every mix of values inside your ranges as possible.")
+        shows = details["shows"]
+        self.assertEqual((shows["kind"], shows["proved"], shows["left"]), ("proof", "some", 0))
+        self.assertLessEqual(len(json.dumps(shows)), 256 << 10)
+        self.assertEqual(shows["starts"][0]["at"], {})
+        self.assertGreater(len(shows["starts"]), 20)
+        rng = np.random.default_rng(0)
+        for start in shows["starts"]:
+            case = start["case"]["at"]
+            self.assertFalse(m.holds(float(m.at({**m.best(), **case}))), "The case just outside fails")
+            self.assertAlmostEqual(start["case"]["value"], float(m.at({**m.best(), **case})), places=3)
+            if "box" in start:
+                box = start["box"]
+                inside = {name: rng.uniform(low, high, 4000) for name, (low, high) in box.items()}
+                self.assertTrue(np.all(m.holds(m.at({**m.best(), **inside}))), "The claim holds everywhere in a proved box")
+                self.assertTrue(any(not low <= case[name] <= high for name, (low, high) in box.items()), "The case lies outside its box")
+
+    def test_a_proof_names_where_it_comes_closest_and_the_ends_it_rests_on(self):
+        found = ask(TILL | {"claim": ["<", 25]})
+        self.assertEqual(found["status"], "supported")
+        self.assertEqual(found["details"]["says"], "No exception exists inside your ranges. It comes closest at seconds to serve 110, minutes "
+                                                   "between customers 2, where average wait is 20.17 minutes. It rests on these ends of your "
+                                                   "ranges: seconds to serve at most 110 and minutes between customers at least 2.")
+        shows, m = found["details"]["shows"], Model(TILL)
+        self.assertEqual(shows["rests"], [{"name": "seconds_to_serve", "side": "high"}, {"name": "minutes_between_customers", "side": "low"}])
+        self.assertLess(shows["closest"]["value"], shows["closest"]["never"])
+        beyond = shows["beyond"]["at"]  # The first exception past the ends of the ranges, which the form shows when pulled there.
+        self.assertTrue(beyond["seconds_to_serve"] > 110 or beyond["minutes_between_customers"] < 2)
+        self.assertFalse(m.holds(float(m.at(beyond))) and float(m.at(beyond)) < 25)
+
+    def test_the_same_input_gives_the_same_evidence_in_a_fresh_process_and_on_a_busy_computer(self):
+        here = json.dumps(ask(TILL), sort_keys=True)
+        self.assertEqual(json.dumps(ask(TILL), sort_keys=True), here)
+        script = ("import json, sys; from milfoil import agent; r = agent.run(json.loads(sys.argv[1])); "
+                  "print(json.dumps(r['result']['profiles']['mathematical_possibility'][0]['evidence'][0], sort_keys=True))")
+        busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(4)]
+        try:
+            fresh = subprocess.run([sys.executable, "-c", script, json.dumps(request(TILL))], cwd=ROOT, capture_output=True, text=True,
+                                   timeout=600, check=True).stdout.strip()
+        finally:
+            for process in busy:
+                process.kill()
+                process.wait()
+        self.assertEqual(fresh, here)
+
+
+class CodeTests(unittest.TestCase):
+    """Code beside the model, so that Z3 states the rules really in force."""
+
+    def setUp(self):
+        self.enterContext(patch.object(solving, "FULLER", ("z3",)))
+
+    def failed(self, words, model, code):
+        found = ask(model, code)
+        self.assertEqual(found["status"], "error")
+        self.assertRegex(found["details"]["error"], words)
+
+    def test_everyday_life_every_seating_breaks_a_wish_at_a_round_table(self):
+        # By hand: every seating with Ann in seat 1 and Hal in seat 8, counted.
+        others, fewest = ["Ben", "Cy", "Dee", "Eve", "Finn", "Gus"], 99
+        for order in permutations(range(2, 8)):
+            seat = dict(zip(others, order)) | {"Ann": 1, "Hal": 8}
+            beside = lambda a, b: abs(seat[a] - seat[b]) in (1, 7)  # noqa: E731
+            kept = [beside("Ann", "Ben"), beside("Cy", "Dee"), beside("Eve", "Finn"), not beside("Gus", "Hal"), not beside("Ann", "Hal")]
+            fewest = min(fewest, kept.count(False))
+        found = worked("seating")
+        self.assertEqual(found["status"], "supported")
+        says = found["details"]["says"]
+        self.assertIn("It rests on “Ann sits by the kitchen door, in seat 1” and “Hal sits by the window, in seat 8”, given that “at a "
+                      "round table seat 8 is next to seat 1”.", says)
+        self.assertIn(f"where wishes broken is {fewest}.", says)
+        self.assertEqual(found["details"]["shows"]["closest"]["value"], fewest)
+
+    def test_rules_and_law_the_landlords_blame_cannot_stand_with_his_own_expert(self):
+        # By hand: damp seen in June that takes eight months to show began by October, before the March move-in. It could
+        # stand only if it showed within June less March.
+        seen, moved_in = 6, 3
+        self.assertLess(seen - 8, moved_in)
+        found = worked("tenancy")
+        self.assertEqual(found["status"], "counterexample")
+        self.assertIn(f"The smallest change that frees it is {seen - moved_in} in place of 8 in “such damp takes at least 8 months to show”.",
+                      found["details"]["says"])
+        self.assertIn("given that “damp shows only once it has had time to”", found["details"]["says"])
+
+    def test_health_a_dose_every_eight_hours_falls_at_night(self):
+        def fine(first, gap):
+            times = [first + k * gap for k in range(3)]
+            return all(t % 24 in (7, 13, 19) and 7 <= t % 24 < 23 for t in times)
+        self.assertFalse(any(fine(first, 8) for first in range(24)))
+        nearest = min((gap for first in range(24) for gap in range(1, 13) if fine(first, gap)), key=lambda gap: abs(gap - 8))
+        found = worked("doses")
+        self.assertEqual(found["status"], "inconclusive")
+        self.assertIn("What was said cannot all be true at once:", found["details"]["says"])
+        self.assertIn(f"The smallest change that frees it is {nearest} in place of 8 in “every 8 hours”.", found["details"]["says"])
+
+    def test_money_shares_by_room_size_leave_ann_more_than_she_agreed(self):
+        share = 1800 * 14 / (14 + 11 + 9)
+        found = worked("rent")
+        self.assertEqual(found["status"], "inconclusive")
+        says = found["details"]["says"]
+        self.assertIn("“each pays in proportion to room size” and “Ann pays 700” cannot stand together, given that “the three payments "
+                      "make up the rent”", says)
+        self.assertIn(f"{share:.6g} in place of 700 in “Ann pays 700”", says)
+
+    def test_science_four_thermometers_cannot_all_be_within_half_a_degree(self):
+        readings = [21.0, 21.4, 22.1, 20.8]
+        spread = max(readings) - min(readings)
+        lowest_truth = max(readings[:2] + readings[3:]) - 0.5  # Without the third, the truth lies within half a degree of the rest.
+        found = worked("thermometers")
+        self.assertEqual(found["status"], "inconclusive")
+        says = found["details"]["says"]
+        self.assertIn(f"{spread / 2:.6g} in place of 0.5 in “each is within 0.5 degrees of the truth”", says)
+        self.assertIn(f"{min(readings) + 0.5 + 0.5:.6g} in place of 22.1 in “the third reads 22.1”", says)
+        self.assertLess(lowest_truth, min(readings) + 0.5)
+
+    def test_relationships_at_most_three_friends_can_go_together(self):
+        most = 0
+        for months in product((6, 7, 8), repeat=4):
+            for goes in product((False, True), repeat=4):
+                ann, ben, cy, dee = goes
+                wishes = [not ann or ben, not ben or months[1] == 7, not cy or months[2] != 7, not dee or cy or ann]
+                together = all(months[a] == months[b] for a in range(4) for b in range(4) if goes[a] and goes[b])
+                if all(wishes) and together:
+                    most = max(most, sum(goes))
+        found = worked("holiday")
+        self.assertEqual(found["status"], "supported")
+        says = found["details"]["says"]
+        self.assertIn("It rests on “Ben can only go in July” and “Cy cannot go in July”, given that “those who go, go together”.", says)
+        self.assertIn(f"where friends who go is {most}.", says)
+
+    def test_taste_and_culture_a_poem_that_takes_up_every_third_line_cannot_end_as_it_began(self):
+        def poems(last_apart):
+            found = 0
+            for s in product(range(3), repeat=8):
+                one, two = s[0:4], s[4:8]
+                rhyme = all(v[0] == v[1] == v[3] for v in (one, two))
+                taken = two[0] == one[2] and two[2] == two[0]
+                found += rhyme and one[2] != one[0] and taken and (not last_apart or two[2] != two[0])
+            return found
+        self.assertEqual(poems(True), 0)
+        self.assertGreater(poems(False), 0)
+        found = worked("poem")
+        self.assertEqual(found["status"], "inconclusive")
+        says = found["details"]["says"]
+        self.assertIn("“line 3 stands apart in the last verse”", says.split("The smallest change")[0])
+        self.assertIn("giving up “line 3 stands apart in the last verse”", says)
+
+    def test_engineering_the_kitchen_fits_two_circuits_until_the_kettle_passes_twelve_amps(self):
+        def fewest(kettle):
+            amps, best = [kettle, 8, 5, 4, 2, 1], 9
+            for first in product((0, 1), repeat=6):
+                if first[0] != first[1]:
+                    load = sum(a * f for a, f in zip(amps, first))
+                    best = min(best, (load > 16) + (sum(amps) - load > 16))
+            return best
+        found = worked("circuits")
+        self.assertEqual(found["status"], "counterexample")
+        self.assertIn("as at kettle amps 11 A, on the first circuit", found["details"]["says"])
+        self.assertEqual(fewest(11), 0)
+        for start in found["details"]["shows"]["starts"]:
+            if "box" in start:
+                for kettle in np.linspace(*start["box"]["kettle_amps"], 7):
+                    self.assertGreater(fewest(float(kettle)), 0, "No split works anywhere Z3 proved it")
+            self.assertEqual(fewest(start["case"]["at"]["kettle_amps"]), 0, "Each case just outside is a split that works")
+
+    def test_a_proof_beside_the_code_names_what_was_said_and_the_ends_it_rests_on(self):
+        found = ask(TILL | {"claim": ["<", 25]}, RULE)
+        self.assertEqual(found["status"], "supported")
+        self.assertEqual(found["details"]["says"], (
+            "No case that fits what was said fails. It rests on “service never takes longer than 100 seconds” and minutes between "
+            "customers at least 2. It comes closest at seconds to serve 100, minutes between customers 2, where average wait is "
+            "8.333 minutes. The smallest change that lets it fail is minutes between customers at least 1.77778 in place of 2. The "
+            "formula alone finds no exception inside your ranges."))
+        self.assertEqual(found["details"]["small"]["status"], "supported")  # The common check, kept beside it.
+
+    def test_a_result_in_other_units_than_the_formula_counts_as_undecided(self):
+        code = RULE.replace("average_wait = serve * serve", "average_wait = 60 * serve * serve")
+        found = ask(TILL, code)
+        self.assertEqual(found["status"], "inconclusive")
+        self.assertIn("The two disagree, so this counts as undecided.", found["details"]["says"])
+
+    def test_code_that_only_works_out_a_sum_or_looks_at_an_unknown_is_turned_away(self):
+        model = {"quantities": {"a": {"low": 0, "high": 1}}, "result": "y", "formula": "a * 2", "claim": ["<", 3]}
+        response = agent.run(request(model, "y = a * 2"))
+        self.assertFalse(response["ok"])
+        self.assertIn("One sum anybody can see needs no Z3", response["message"])
+        self.failed("Line 2: if, while, and, or, not and a < b < c cannot look at an unknown", model,
+                    'said("a is small", a < 1)\nif a > 0.5:\n    y = a\nelse:\n    y = 0')
+        self.failed("The rules cannot all hold at once: “a is above one half” and “a is below one quarter”", model,
+                    'rule("a is above one half", a > 0.5)\nrule("a is below one quarter", a < 0.25)\ny = a * 2')
+        self.failed("Z3 cannot work out exp of an unknown", model, 'said("a is small", a < 1)\ny = exp(a)')
+        self.failed("both said and a rule", model, 'said("a is small", a < 1)\nrule("a is small", a < 2)\ny = a * 2')
+
+    def test_a_hosted_desk_refuses_the_code(self):
+        with patch.object(solving, "FULLER", ()):
+            response = agent.run(request(TILL, RULE))
+        self.assertFalse(response["ok"])
+        self.assertIn("Code beside a model runs only on a local desk or the command line", response["message"])
+
+    def test_the_code_gives_the_same_evidence_again_and_hands_over_little(self):
+        first = worked("circuits")
+        self.assertEqual(json.dumps(worked("circuits"), sort_keys=True), json.dumps(first, sort_keys=True))
+        self.assertLessEqual(len(json.dumps(first["details"]["shows"])), 256 << 10)
+        self.assertLess(first["details"]["units"], 6_000_000)
+
+
+if __name__ == "__main__":
+    unittest.main()
