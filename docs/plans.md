@@ -139,7 +139,7 @@ The CLI resolves relative certificate, project and deck paths against the plan's
 
 ## Add a solver
 
-Each solver is one module in `formalgen/solvers` that defines `CARD`. Milfoil finds it there, and nothing else lists solvers. The card holds its name, its kind of evidence, its place in every list, the question people pick it by, what it always does and cannot do, and the function that reads the shared model or its own binding. It also holds what the agent is told: the binding, a guide to using it well and any code it takes beside the model. A solver may draw a [living form](../milfoil/web/solvers/README.md) beside its sentence on the desk.
+Each solver is one module in `formalgen/solvers` that defines `CARD`. Milfoil finds it there, and nothing else lists solvers. Helpers of its own, such as the code that runs in its engine's own process, go beside it in a module whose name starts with `_`. The card holds its name, its kind of evidence, its place in every list, the question people pick it by, what it always does and cannot do, and the function that reads the shared model or its own binding. It also holds what the agent is told: the binding, a guide to using it well and any code it takes beside the model. A solver may draw a [living form](../milfoil/web/solvers/README.md) beside its sentence on the desk.
 
 ## Read the result
 

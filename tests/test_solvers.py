@@ -72,6 +72,9 @@ class CardTests(unittest.TestCase):
 
     def test_names_and_orders_are_unique(self):
         self.assertEqual(sorted(_modules()), sorted(cards()), "Every module in formalgen/solvers is one solver's card")
+        helpers = [SimpleNamespace(name="z3"), SimpleNamespace(name="_z3_run")]
+        with patch("formalgen.solvers.pkgutil.iter_modules", return_value=helpers):
+            self.assertEqual(_modules(), ["z3"], "A solver's own helper was taken for a card")
         orders = [one.order for one in cards().values()]
         self.assertEqual(len(set(orders)), len(orders))
         self.assertEqual(orders, sorted(orders))

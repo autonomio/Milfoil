@@ -68,8 +68,10 @@ class Card:
     packages: tuple = ()  # The distributions whose versions identify its results.
 
 
+# A solver's own helpers, such as the code that runs in its engine's own process, sit beside its card with a name that
+# starts with _. Milfoil never imports them to look for cards.
 def _modules():
-    return [module.name for module in pkgutil.iter_modules(__path__)]
+    return [module.name for module in pkgutil.iter_modules(__path__) if not module.name.startswith("_")]
 
 
 @cache
