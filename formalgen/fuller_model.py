@@ -188,5 +188,8 @@ def beside(small, found):
             says += code.remark(m, details)
         if "choices" in small.details and not compared["outside"]:
             says += " " + _steered(model, small.details["choices"], "By the formula")
-    return replace(small, status=status, details=dict(says=says, **_tidied(details), small=dict(status=small.status, **small.details)),
+    # The form draws what the code found. The small model keeps its numbers here: a drawing of its own would only double
+    # what every answer carries.
+    kept = {key: value for key, value in small.details.items() if key != "shows"}
+    return replace(small, status=status, details=dict(says=says, **_tidied(details), small=dict(status=small.status, **kept)),
                    limitations=code.limits)

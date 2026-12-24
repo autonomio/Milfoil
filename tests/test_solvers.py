@@ -68,7 +68,7 @@ class CardTests(unittest.TestCase):
                     self.assertEqual(bool(one.code.catches), ast.ExceptHandler in one.code.nodes,
                                      "Code that may catch must say what it may catch")
                     self.assertTrue(one.code.remark is None or callable(one.code.remark))
-                    self.assertTrue(one.guide, "A solver with code says when to write it")
+                    self.assertTrue(_sentence(one.code.guide), "A solver with code says when to write it")
 
     def test_names_and_orders_are_unique(self):
         self.assertEqual(sorted(_modules()), sorted(cards()), "Every module in formalgen/solvers is one solver's card")
@@ -105,12 +105,26 @@ class CardTests(unittest.TestCase):
             bindings = inquiry.solver_bindings(list(inquiry.SOLVERS))
             guide = inquiry.solver_guide()
         self.assertEqual(bindings["fuller"], {name: cards()[name].code.format for name in CODE if name in inquiry.SOLVERS})
-        self.assertEqual(bindings["guides"], {name: one.guide for name, one in cards().items() if one.guide and name in inquiry.SOLVERS})
+        told = {name: " ".join(part for part in (one.guide, one.code.guide if one.code else "") if part) for name, one in cards().items()}
+        self.assertEqual(bindings["guides"], {name: text for name, text in told.items() if text and name in inquiry.SOLVERS})
         self.assertEqual({name: one.binding for name, one in cards().items() if one.binding and name in inquiry.SOLVERS},
                          {name: text for name, text in bindings.items() if name not in ("model", "fuller", "guides")})
         for name in CODE:
             if cards()[name].offered:
                 self.assertEqual(guide[name][1], cards()[name].code.also)
+
+    def test_a_guide_goes_wherever_its_solver_runs_and_its_code_guide_only_where_code_runs(self):
+        name = CODE[0]
+        one = replace(cards()[name], guide="Use it well.", code=replace(cards()[name].code, guide="Write code for it."))
+        with patch.dict(CARDS, {name: one}), patch.object(solving, "LOCAL", True):
+            with patch.object(solving, "FULLER", ()):
+                self.assertEqual(inquiry.solver_bindings([name])["guides"], {name: "Use it well."}, "A desk without code")
+            with patch.object(solving, "FULLER", (name,)):
+                self.assertEqual(inquiry.solver_bindings([name])["guides"], {name: "Use it well. Write code for it."})
+                CARDS[name] = replace(one, guide="")
+                self.assertEqual(inquiry.solver_bindings([name])["guides"], {name: "Write code for it."})
+            with patch.object(solving, "FULLER", ()):
+                self.assertNotIn("guides", inquiry.solver_bindings([name]), "Its code guide went to a desk without code")
 
     def test_the_agent_is_told_the_names_from_the_cards(self):
         offered = [name for name in GENERAL if cards()[name].offered]

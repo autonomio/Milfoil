@@ -93,9 +93,21 @@ def ranges(response):
     return found
 
 
+def _unshown(report):
+    """Evidence as the agent reads it, without what each solver returned for its form on the page (details.shows). Only
+    the page draws that, and it can be far larger than all the rest."""
+    def plain(item):
+        return dict(item, details={key: value for key, value in item["details"].items() if key != "shows"})
+    return dict(report, profiles={question: [dict(claim, evidence=[plain(item) for item in claim["evidence"]]) for claim in group]
+                                  for question, group in report["profiles"].items()})
+
+
 def excerpt(response) -> str:
     result = response.get("result", {})
     if result.get("version") != "milfoil/receipt/v1":
+        if "profiles" in result:
+            result = _unshown(result)
+            response = dict(response, result=result)
         text = canonical(response)
         if len(text) <= LIMIT:
             return text
@@ -105,6 +117,8 @@ def excerpt(response) -> str:
                               message=response.get("message", "")[:800], omitted=["response details"]))
 
     plan, values = result["plan"], result["result"]
+    if "evidence" in values:
+        values = dict(values, evidence=_unshown(values["evidence"]))
     rows = values["rows"]
     fields = ("covered_points", "evaluations", "model_calls", "omitted_rows", "surfaces", "targets",
               "cutoffs", "patterns", "design", "comparison", "evidence", "crossing", "worlds")

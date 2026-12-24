@@ -1,5 +1,6 @@
 """SimPy and PyMC code beside a small model: what it finds, what it may do and how it is held against the formula."""
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -142,6 +143,17 @@ sales_next_month = Normal("next_month", level, spread)
 """))[0]["pymc"]
         self.assertEqual((row["status"], row["details"]["unlike_the_results"]), ("inconclusive", dict(sales=["trend"])))
         self.assertIn("seldom have the trend of sales, so this counts as undecided", row["details"]["says"])
+
+    def test_the_form_draws_what_the_code_found_and_the_formula_keeps_only_its_numbers(self):
+        model = solving.CARDS["simpy"].model
+        module = sys.modules[model.__module__]
+        def drawing(claim):
+            evidence = model(claim)
+            return replace(evidence, details=dict(evidence.details, shows=dict(runs=[1.5, 2.5])))
+        with patch.object(module, model.__name__, drawing):
+            row = self.simpy(WAIT, "average_wait = minutes_to_serve**2/(minutes_between - minutes_to_serve)")
+        self.assertNotIn("shows", row["details"]["small"])
+        self.assertEqual(row["details"]["small"]["share"], row["details"]["share"])
 
     def test_a_chance_is_read_from_the_runs_that_end_in_a_yes(self):
         def flood(claim):

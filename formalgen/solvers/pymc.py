@@ -261,10 +261,10 @@ CARD = Card(
     name="pymc", kind="uncertainty", order=4, library="PyMC", asks="What do my results really show?",
     always="Always updates the odds from your results, or says what to measure first.", cannot="Can't learn without results.",
     model=pymc, run=_binding,
-    guide='Write code beside the model for it when the reported results hold a trend, or groups that differ, so the size of it can '
-          'be learned and need not be guessed. Send it in the same claim as "fuller":{"pymc":{"code":"...","data":{...}}}.',
     code=Code(
         format=FORMAT, also="Can also learn a trend, or how much groups differ, from your results.",
+        guide='Write code beside the model for it when the reported results hold a trend, or groups that differ, so the size of '
+              'it can be learned and need not be guessed. Send it in the same claim as "fuller":{"pymc":{"code":"...","data":{...}}}.',
         words=frozenset(_PYTHON | _MATHS | _UNKNOWNS | {"arange", "cumsum", "data", "dot", "logit", "ones", "sigmoid", "stack", "where",
                                                          "zeros"}),
         parts=frozenset(_LISTS | {"T", "max", "mean", "min", "shape", "size", "std", "sum"}),
