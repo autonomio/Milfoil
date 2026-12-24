@@ -67,12 +67,12 @@ class _Stage(_Object):
 
 class _Claim(_Object):
     id: str
-    statement: str
+    statement: str = ""
     question: Literal[*QUESTIONS] = "mathematical_possibility"
     assumptions: list[str] = []
     domain: dict = {}
     units: dict = {}
-    parameters: dict[Literal[*BACKENDS, "investigation"], dict]
+    parameters: dict[Literal[*BACKENDS, "investigation", "model"], dict]
     stages: list[_Stage] = Field(min_length=1)
 
 

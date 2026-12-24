@@ -65,7 +65,7 @@ function label(parent, text) {
 }
 const plural=(n,name) => n+" "+name+(n===1 ? "" : name==="lens" ? "es" : "s");
 const same=(a,b) => JSON.stringify(a)===JSON.stringify(b);
-const solverNames={z3:"Z3",information:"Information",interval:"Interval",pymc:"PyMC",scipy:"SciPy",coolprop:"CoolProp"};
+const solverNames={sympy:"SymPy",z3:"Z3",scipy:"SciPy",pymc:"PyMC",simpy:"SimPy",information:"Information",coolprop:"CoolProp",interval:"Interval"};
 const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking:"Interpreting results",
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
@@ -131,7 +131,7 @@ async function read() {
       applySettings(await response.json());
       openSettings=mountSettings(settings,applySettings,request,showRepository);
       if (catalog.sharing) {
-        sharing=mountSharing({request,getState:()=>state,render,notice,visuals:catalog.visuals,lenses:catalog.lenses,solverNames});
+        sharing=mountSharing({request,getState:()=>state,render,notice,visuals:catalog.visuals,lenses:catalog.lenses,solverNames,told});
         const refresh=()=>{ if (!document.hidden && state) sharing.refresh(); };
         setInterval(refresh,20000);
         document.addEventListener("visibilitychange",refresh);
@@ -487,12 +487,14 @@ function options() {
   list.replaceChildren();
   if (rubric) return;
   const query=$("filter").value.trim().toLowerCase();
-  const names=Object.keys(catalog[section]).sort((a,b)=>a.localeCompare(b));
+  // Solvers for any question come first. A saved inquiry may still select one that is no longer offered.
+  const names=section==="lenses" ? Object.keys(catalog.lenses).sort((a,b)=>a.localeCompare(b)) :
+    Object.keys(solverNames).filter(id=>catalog.guide[id] || design.solvers.includes(id));
   for (const id of names) {
     const name=section==="lenses"?catalog.lenses[id].name:solverNames[id]||id;
     const {question,standing}=section==="lenses"?catalog.lenses[id]:{};
-    const detail=question||catalog.guide[id];
-    if (!(id+" "+name+" "+detail+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
+    const detail=question?[question]:catalog.guide[id]||[];
+    if (!(id+" "+name+" "+detail.join(" ")+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
     const item=add(list,"label","item");
     const box=add(item,"input");
     box.type="checkbox";
@@ -524,7 +526,7 @@ function options() {
       box.onfocus=()=>requestAnimationFrame(()=>{
         if (box.matches(":focus-visible")) showLensTip(item,lines);
       });
-    } else add(copy,"p","",detail);
+    } else for (const line of detail) add(copy,"p","",line);
   }
   if (!list.childElementCount) add(list,"p","muted","No matches");
 }
@@ -696,10 +698,22 @@ const verdicts={supported:"supports it", counterexample:"found a counterexample"
   unavailable:"was not available", error:"could not run", skipped:"skipped it"};
 function verdict(check) {
   const who=solverNames[check.solver]||check.solver;
+  if (check.details?.says) return who+" · "+check.details.says;
   const at=check.counterexample?.assignments;
   return who+" "+(verdicts[check.status]||check.status)+
     (at?": "+Object.entries(at).map(([k,v])=>k+" = "+v).join(", "):"")+
     (check.counterexample?.value!=null?" gives "+check.counterexample.value:"")+".";
+}
+const claimed=({result})=>Object.values(result?.result?.evidence?.profiles || result?.profiles || {}).flat();
+// Solvers that read one small model share a claim. Say once what they were asked, with the formula,
+// results and ranges it rests on, then what each one found.
+function told({claim,evidence}) {
+  if (!evidence.some(check=>check.details?.says)) return null;
+  const {statement,assumptions,domain,units}=claim;
+  const spans=Object.entries(domain).map(([key,{low,high,choice}])=>key.replaceAll("_"," ")+" "+number(low)+
+    (high>low?" to "+number(high):"")+(units[key]?" "+units[key]:"")+(choice?" (a choice)":""));
+  return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),"Ranges: "+spans.join(", ")+"."].join(" "),
+    ...evidence.map(verdict)];
 }
 // A target is a statement about every setting swept. Say it, then where it holds and where it first fails.
 function targetLines(receipt) {
@@ -821,10 +835,10 @@ function evidence(parent, turn, index) {
       if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
     }
     // Each solver line says what was checked and what the solver found.
-    const profiles=values?.evidence?.profiles || result?.profiles || {};
-    for (const group of Object.values(profiles)) for(const claim of group) {
+    for (const claim of claimed(response)) {
       const said=claim.claim?.statement?.replace(/[\s.]+$/,"");
-      for(const check of claim.evidence) add(row,"p","",(said?"“"+said+".” ":"")+verdict(check));
+      const lines=told(claim)||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
+      for (const line of lines) add(row,"p","",line);
     }
     const summary=record.checks[i];
     if (summary.source_receipt_ids?.length) {
@@ -948,6 +962,7 @@ function canvas(parent,turn,index,anchor) {
       add(copy,"span");
       illustration(copy,add(holder,"div","r-figure"),i);
     },
+    solvers:turn.checks.flatMap(check=>claimed(check.response)).map(told).filter(Boolean),
     record:node=>{ evidence(node,turn,index); executionLog(node,index); },
     setup,
     files:frame=>files(frame,answer,index),

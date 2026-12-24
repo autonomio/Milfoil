@@ -22,7 +22,11 @@ BACKENDS = {
     "scipy": ("solver_numeric", "simulation"),
     "pymc": ("solver_numeric", "uncertainty"),
     "coolprop": ("solver_thermo", "simulation"),
+    "sympy": ("solver_minimums", "derivation"),
+    "simpy": ("solver_minimums", "simulation"),
 }
+# These read one small model in place of a binding each, so all of them answer the same question.
+GENERAL = ("sympy", "z3", "scipy", "pymc", "simpy")
 
 
 @dataclass(frozen=True)
@@ -44,14 +48,20 @@ def _validate_plan(claim, stages):
         raise ValueError("Domain, units, and parameters must be objects")
     if not stages:
         raise ValueError("Each claim needs at least one solver stage")
-    previous = set()
+    shared, previous = "model" in claim.parameters, set()
+    if shared and set(claim.parameters) - {"model", "investigation"}:
+        raise ValueError("A claim with a model takes no other solver parameters")
     for stage in stages:
         if not stage.solvers or len(set(stage.solvers)) != len(stage.solvers):
             raise ValueError("A stage needs unique solver names")
         for solver in stage.solvers:
             if solver not in BACKENDS:
                 raise ValueError(f"Unknown solver {solver!r}")
-            if solver in previous or not isinstance(claim.parameters.get(solver), dict):
+            if shared and solver not in GENERAL:
+                raise ValueError(f"{solver} cannot read a model. Give it a claim of its own")
+            if not shared and BACKENDS[solver][0] == "solver_minimums":
+                raise ValueError(f"{solver} reads a model. Supply parameters.model")
+            if solver in previous or not isinstance(claim.parameters.get("model" if shared else solver), dict):
                 raise ValueError(f"{solver} needs a unique stage and an object of parameters")
         if not set(stage.requires_support) <= previous:
             raise ValueError("Stage prerequisites must refer to an earlier stage")
@@ -95,9 +105,10 @@ def _by_information(claim, names, study):
 
 def _evaluate_backend(name, claim):
     module, kind = BACKENDS[name]
+    source = "model" if "model" in claim.parameters else name
     try:
-        backend = getattr(import_module(f".{module}", __package__), name)
-        binding = replace(deepcopy(claim), parameters=deepcopy(claim.parameters[name]))
+        backend = getattr(import_module(".solver_minimums" if source == "model" else f".{module}", __package__), name)
+        binding = replace(deepcopy(claim), parameters=deepcopy(claim.parameters[source]))
         evidence = backend(binding)
         if (
             not isinstance(evidence, Evidence)
@@ -151,6 +162,18 @@ def _text_list(value, field):
     return tuple(value)
 
 
+def _describe(fields):
+    """Write a claim's words from its model, so they cannot say more than the calculation does."""
+    from .small_model import Model, sentence
+
+    if any(fields.get(key) for key in ("statement", "domain", "units")):
+        raise ValueError("Leave out statement, domain and units. Milfoil writes them from the model")
+    model = Model(fields["parameters"]["model"])
+    model.decided()  # Refuse now if a choice at its best value leaves no room for the rest.
+    return fields | dict(statement=sentence(model.statement), domain=model.domain, units=model.units,
+                         assumptions=(*model.assumptions, *fields["assumptions"]))
+
+
 def compile_claims(document, *, base=None):
     """Resolve and validate every claim before any evidence backend runs."""
     if not isinstance(document, dict) or not isinstance(document.get("claims"), list):
@@ -179,6 +202,8 @@ def compile_claims(document, *, base=None):
             if isinstance(parameters, dict) and "calculix_deck_files" in parameters:
                 paths = _text_list(parameters["calculix_deck_files"], "calculix_deck_files")
                 parameters["calculix_deck_files"] = [str(base / path) for path in paths]
+        if isinstance(fields.get("parameters"), dict) and "model" in fields["parameters"]:
+            fields = _describe(fields)
         claim = Claim(**fields)
         _validate_plan(claim, stages)
         _investigation(claim, stages)

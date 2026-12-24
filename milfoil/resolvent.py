@@ -121,13 +121,18 @@ def record_for(check, replayed, *, finding=None, legacy=False):
         method = result["plan"]["manifest"]["model"]
         inputs = [c.replace("=", " = ", 1) if "=" in c else "inputs = defaults" for c in conditions]
     else:
-        statuses = [f'{e["claim_id"]} {e["solver"]}={e["status"]}' for e in evidence_rows(result)]
+        # A solver that reads a model says what it found, which a status alone would lose.
+        rows = list(evidence_rows(result))
+        found = [f'{e["solver"]}: {e["details"]["says"]}' for e in rows if e["details"].get("says")]
+        statuses = [f'{e["claim_id"]} {e["solver"]}={e["status"]}' for e in rows if not e["details"].get("says")]
         method = "Milfoil solver evaluation"
         claims = check["request"]["claims"]
-        conditions = [c["statement"] or c["id"] or "Unnamed claim" for c in claims]
+        # Milfoil words a claim that carries a model, so its statement is in the result.
+        said = {row["claim"]["id"]: row["claim"]["statement"] for group in result["profiles"].values() for row in group}
+        conditions = [c.get("statement") or said.get(c["id"]) or c["id"] or "Unnamed claim" for c in claims]
         inputs = [f'{claim["id"]} = {text}' for claim, text in zip(claims, conditions)]
-        summary = ", ".join(statuses) or "No solver verdict"
-        statement = f"{method} under {', '.join(conditions)} reported {summary}."
+        summary = " ".join(filter(None, [*found, ", ".join(statuses)])) or "No solver verdict"
+        statement = f"{method} under {', '.join(conditions)} reported {summary.removesuffix('.')}."
         outcome, value = dict(name=method), dict(type="qualitative", text=summary)
     scope = dict(asserted=dict(conditions=list(dict.fromkeys(conditions))))
     if legacy:

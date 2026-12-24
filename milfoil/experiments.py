@@ -58,7 +58,7 @@ def _metadata_version(metadata):
 def _identity(manifest):
     packages = ["pydantic", "numpy", "sympy"]
     if manifest.claims:
-        packages += ["z3-solver", "scipy", "pymc", "arviz", "CoolProp"]
+        packages += ["z3-solver", "scipy", "pymc", "arviz", "CoolProp", "simpy"]
     deps = {}
     for package_name in packages:
         try:
