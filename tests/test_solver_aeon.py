@@ -1,0 +1,315 @@
+"""AEON as a solver: arrows in, loops and lasting changes out, each count checked by hand a second way."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+from formalgen.solver_evidence import Claim
+from formalgen.solvers import aeon, aeon_run
+
+import aeon_by_hand
+
+HERE = Path(__file__).parent
+WORKED = json.loads((HERE / "fixtures" / "aeon_worked.json").read_text())
+DENSE = json.loads((HERE / "fixtures" / "aeon_dense.json").read_text())["dense"]
+COUNTS = ("ways", "keeps", "lasts", "comes_back", "calm_lasts", "calm_anywhere", "both")
+HAVE_AEON = aeon.util.find_spec(aeon.ENGINE) is not None
+
+
+def claim(binding, name="c"):
+    return Claim(id=name, statement="it keeps going", parameters=binding)
+
+
+def arrow(text, **more):
+    return dict(arrow=text, basis="told", source="said so", **more)
+
+
+def small(*arrows, outside=None, rules=None, trouble=None, calm=None):
+    binding = dict(arrows=[arrow(a) if isinstance(a, str) else a for a in arrows],
+                   trouble=dict(called="the trouble", when=trouble or {"x": True}), calm=dict(called="calm", when=calm or {"x": False}))
+    if outside:
+        binding["outside"] = outside
+    if rules:
+        binding["rules"] = rules
+    return binding
+
+
+QUARREL = WORKED["quarrel"]["binding"]
+
+
+class BindingTests(unittest.TestCase):
+    """What the agent sends is read strictly, before anything runs, and every mistake says what to do instead."""
+
+    def refused(self, binding, words):
+        with self.assertRaisesRegex(ValueError, words):
+            aeon.binding(binding)
+
+    def test_the_quarrel_is_read_as_told(self):
+        drawing = aeon.binding(QUARREL)
+        self.assertEqual(len(drawing.things), 6)
+        self.assertEqual(aeon.ways(drawing), 16)
+        self.assertEqual(drawing.called, dict(trouble="the fight", calm="calm"))
+
+    def test_every_mistake_is_refused_with_what_to_do(self):
+        def change(edit):
+            binding = copy.deepcopy(QUARREL)
+            edit(binding)
+            return binding
+        for edit, words in [
+            (lambda b: b.pop("calm"), "needs arrows, trouble, calm"),
+            (lambda b: b.update(code="print(1)"), "needs arrows, trouble, calm"),
+            (lambda b: b.update(arrows=[]), "Draw 1 to 40 arrows"),
+            (lambda b: b["arrows"].append(arrow("a pushes b")), "must read like shut_down -> left_out"),
+            (lambda b: b["arrows"].append(dict(arrow="a -> b")), "needs arrow, basis, source"),
+            (lambda b: b["arrows"].append(dict(arrow="a -> b", basis="hearsay", source="x")), "needs basis: told"),
+            (lambda b: b["arrows"].append(dict(arrow="a -> b", basis="told", source="")), "source must be text"),
+            (lambda b: b["arrows"].append(arrow("pushing -> criticised")), "two arrows from pushing to criticised"),
+            (lambda b: b["arrows"][0].update(alone="yes"), "alone must be true or false"),
+            (lambda b: b["arrows"][1].update(needed=True), "needed is for an arrow that pushes up"),
+            (lambda b: b["arrows"][0].update(alone=True, needed=True), "both alone and needed"),
+            (lambda b: b.update(outside={}), "Nothing points into long_hours. Say in outside"),
+            (lambda b: b.update(outside={"long_hours": "maybe"}), 'outside long_hours must be "open"'),
+            (lambda b: b.update(outside={"long_hours": {"is": 1, "basis": "told", "source": "x"}}), "must be true .on. or false"),
+            (lambda b: b["outside"].update(pushing="open"), "Arrows point into pushing"),
+            (lambda b: b.update(rules={"long_hours": dict(rule="all", basis="told", source="x")}), "Nothing points into long_hours"),
+            (lambda b: b.update(rules={"pushing": dict(rule="left_out & criticised", basis="told", source="x")}),
+             "criticised has no arrow into this thing"),
+            (lambda b: b.update(rules={"shut_down": dict(rule="criticised", basis="told", source="x")}), "never uses long_hours"),
+            (lambda b: b.update(rules={"shut_down": dict(rule="!criticised | long_hours", basis="told", source="x")}),
+             "lets criticised hold it down"),
+            (lambda b: b["trouble"].update(when={"nobody": True}), "trouble names nobody"),
+            (lambda b: b["calm"].update(when=b["trouble"]["when"]), "calm must differ from the trouble"),
+        ]:
+            with self.subTest(words=words):
+                self.refused(change(edit), words)
+
+    def test_nothing_an_agent_writes_reaches_aeon_as_text(self):
+        for text in ["a -> b\n$b: true", "a -> b # c", "a$ -> b", "f_a -> b", "a -> true", "../etc -> b", "a -> b; c -> d",
+                     "a ->> b", "a -|? -> b", "ä -> b", "a" * 41 + " -> b", "a -> f_x(b)"]:
+            with self.subTest(text=text):
+                self.refused(small(text), "must read like|cannot be a name")
+        for rule in ["f_x(left_out)", "left_out ^ shut_down", "left_out => shut_down", "true", "left_out & (shut_down",
+                     "import os", "left_out;shut_down", "left_out | |"]:
+            with self.subTest(rule=rule):
+                self.refused(dict(QUARREL, rules={"pushing": dict(rule=rule, basis="told", source="x")}), "rule")
+
+    def test_milfoil_writes_the_aeon_text_from_the_checked_binding(self):
+        binding = small("a -> x", arrow("b -> x", needed=True), arrow("c -| x", alone=True), "x -> y", "y -| a",
+                        arrow("d -> y", alone=True), outside={"b": "open", "c": {"is": False, "basis": "told", "source": "x"},
+                                                              "d": "open"})
+        self.assertEqual(aeon.aeon_text(aeon.binding(binding)).splitlines(), [
+            "a -> x", "b -> x", "c -| x", "x -> y", "y -| a", "d -> y",
+            "$x: b & !c & f_x(a)", "$c: false", "$y: d | f_y(x)"])
+
+    def test_rule_counts_agree_with_every_rule_tried_by_hand(self):
+        signs = ["->", "-|"]
+        for k in (1, 2, 3):
+            for pattern in range(4 ** k):
+                kinds = [signs[pattern >> (2 * i) & 1] + ("?" if pattern >> (2 * i + 1) & 1 else "") for i in range(k)]
+                for mark in (None, "alone", "needed"):
+                    rows = [arrow(f"s{i} {kind} x") for i, kind in enumerate(kinds)]
+                    if mark:
+                        if "?" in kinds[0] or (mark == "needed" and kinds[0] != "->"):
+                            continue
+                        rows[0][mark] = True
+                    binding = small(*rows, outside={f"s{i}": "open" for i in range(k)})
+                    with self.subTest(kinds=kinds, mark=mark):
+                        expected = aeon_by_hand.from_binding(binding, changes=False)["ways"]
+                        self.assertEqual(aeon.ways(aeon.binding(binding)), expected)
+        # Four arrows in: 114 rules when each must matter, 168 when none must.
+        given = {f"s{i}": {"is": True, "basis": "told", "source": "x"} for i in range(4)}
+        self.assertEqual(aeon.ways(aeon.binding(small(*[f"s{i} -> x" for i in range(4)], outside=given))), 114)
+        self.assertEqual(aeon.ways(aeon.binding(small(*[f"s{i} ->? x" for i in range(4)], outside=given))), 168)
+
+    def test_a_drawing_beyond_the_limits_is_refused_with_what_to_change(self):
+        many = small(*[f"t{i} -> t{i + 1}" for i in range(14)], "t14 -> t0", trouble={"t0": True}, calm={"t0": False})
+        self.refused(many, "join 15 things. AEON takes up to 14")
+        wide = small(*[f"s{i} ->? x" for i in range(5)], outside={f"s{i}": "open" for i in range(5)})
+        self.refused(wide, "5 arrows go into x with how they combine left open. AEON takes up to 4")
+        crowd = small(*[f"t{i} -> t{(i + 1) % 9}" for i in range(9)], *[f"t{i} -| t{(i + 3) % 9}" for i in range(9)],
+                      *[f"t{i} ->? t{(i + 5) % 9}" for i in range(9)], trouble={"t0": True}, calm={"t0": False})
+        self.refused(crowd, "could combine in .* ways, more than the 1,048,576 AEON takes here. Give the rule for t0")
+
+
+@unittest.skipUnless(HAVE_AEON, "biodivine_aeon is not installed")
+class RunTests(unittest.TestCase):
+    """What AEON finds, checked against the study, against the hand, and against itself."""
+
+    def test_the_quarrel_gives_the_study_s_figures(self):
+        found = aeon.run(claim(QUARREL))
+        details = found.details
+        self.assertEqual((details["ways"], details["keeps"], details["calm_lasts"]), (16, 12, 12))
+        ends = {f"{row['hold']} {row['to']}": row["ends"] for row in details["changes"]}
+        self.assertEqual([ends[key] for key in ("pushing off", "left_out off", "shut_down off", "criticised off",
+                                                "evenings_together on", "long_hours off")], [12, 12, 12, 9, 8, 6])
+        self.assertEqual(found.status, "inconclusive")
+        self.assertTrue(details["checked_by_control"])
+        self.assertIn("12 of 16", details["says"])
+        self.assertTrue(details["says"].endswith(aeon.RISK))
+
+    def test_every_worked_question_agrees_with_the_hand(self):
+        for name, worked in WORKED.items():
+            with self.subTest(name=name, field=worked["field"]):
+                found = aeon.run(Claim(id=name, statement=worked["statement"], parameters=worked["binding"]))
+                details, expect = found.details, worked["expect"]
+                hand = aeon_by_hand.from_binding(worked["binding"])
+                self.assertEqual(found.status, expect["status"])
+                self.assertEqual({key: details[key] for key in COUNTS}, {key: expect[key] for key in COUNTS})
+                self.assertEqual({key: hand[key] for key in COUNTS}, {key: expect[key] for key in COUNTS})
+                ends = {f"{row['hold']}={row['to']}": row["ends"] for row in details["changes"]}
+                self.assertEqual(ends, expect["ends"])
+                self.assertEqual({key: row["ends"] for key, row in hand["changes"].items()}, expect["ends"])
+                self.assertEqual((details["best"], details["pairs"]), (expect["best"], expect["pairs"]))
+
+    def test_a_trouble_that_dies_down_by_itself_is_a_counterexample_with_a_witness(self):
+        found = aeon.run(claim(small("rain -> x", outside={"rain": {"is": False, "basis": "told", "source": "a dry week"}})))
+        self.assertEqual(found.status, "counterexample")
+        self.assertIn("dies down by itself", found.counterexample["note"])
+        self.assertIn("In it the trouble cannot keep going", found.details["says"])
+
+    def test_arrows_that_decide_on_their_own_combine_as_the_story_says(self):
+        # The class: he acts up only with an audience laughing, and a job settles him whatever else happens.
+        binding = small("disrupting -> told_off", "told_off -> laughter", arrow("laughter -> disrupting", needed=True),
+                        arrow("has_job -| disrupting", alone=True), "told_off ->? disrupting",
+                        outside={"has_job": "open"}, trouble={"disrupting": True}, calm={"disrupting": False})
+        found, hand = aeon.run(claim(binding)), aeon_by_hand.from_binding(binding)
+        self.assertEqual({key: found.details[key] for key in COUNTS}, {key: hand[key] for key in COUNTS})
+        self.assertEqual({f"{row['hold']}={row['to']}": row["ends"] for row in found.details["changes"]},
+                         {key: row["ends"] for key, row in hand["changes"].items()})
+        self.assertEqual(found.details["ways"], 4)
+
+    def test_the_same_answer_here_in_a_fresh_process_and_on_a_busy_computer(self):
+        first = json.dumps(aeon.run(claim(QUARREL)).details, sort_keys=True)
+        self.assertEqual(json.dumps(aeon.run(claim(QUARREL)).details, sort_keys=True), first)
+        code = ("import json, sys; from formalgen.solver_evidence import Claim; from formalgen.solvers import aeon; "
+                "b = json.load(sys.stdin); print(json.dumps(aeon.run(Claim(id='c', statement='it keeps going', parameters=b)).details, "
+                "sort_keys=True))")
+        busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(2)]
+        try:
+            fresh = subprocess.run([sys.executable, "-c", code], input=json.dumps(QUARREL), capture_output=True, text=True,
+                                   timeout=600, cwd=HERE.parent)
+        finally:
+            for process in busy:
+                process.kill()
+                process.wait()
+        self.assertEqual(fresh.stdout.strip(), first, fresh.stderr[-500:])
+
+    def test_a_rerun_from_what_was_returned_gives_the_same_answer(self):
+        first = aeon.run(claim(QUARREL)).details
+        again = aeon.run(claim(first["binding"])).details
+        self.assertEqual(json.dumps(again, sort_keys=True), json.dumps(first, sort_keys=True))
+
+    def test_a_doubt_worked_in_lands_outside_the_room_where_the_answer_leans_on_it(self):
+        fines = WORKED["fines"]["binding"]
+        first = aeon.run(claim(fines)).details
+        self.assertEqual(first["room"]["change"], "unpaid fines off")
+        self.assertEqual(first["room"]["ends"], [1.0, 1.0])
+        doubted = copy.deepcopy(first["binding"])
+        doubted["arrows"].append(dict(arrow="drives_anyway -> suspended", basis="usual",
+                                      source="Driving while suspended usually lengthens the suspension"))
+        after = aeon.run(claim(doubted)).details
+        held = next(row for row in after["changes"] if (row["hold"], row["to"]) == ("unpaid_fines", "off"))
+        self.assertEqual((held["ends"], after["ways"]), (18, 36))
+
+    def test_no_result_ever_speaks_of_chance(self):
+        for name, worked in WORKED.items():
+            found = aeon.run(claim(worked["binding"], name))
+            # The main risk and the limits name chance only to say a count is never one.
+            text = json.dumps([found.details, found.limitations, found.counterexample]).replace(aeon.RISK, "")
+            text = text.replace("never a chance", "")
+            with self.subTest(name=name):
+                self.assertNotRegex(text, r"(?i)chance|probab|likel|odds|percent|%")
+                self.assertTrue(found.details["says"].endswith(aeon.RISK))
+                self.assertIn(aeon.RISK, json.dumps(found.details["shows"]))
+                self.assertLess(len(json.dumps(found.details["shows"])), 256_000)
+
+    def test_what_the_page_needs_is_dropped_rather_than_sent_too_big(self):
+        with patch.object(aeon, "_shows", return_value={"too": "x" * 300_000}):
+            self.assertIsNone(aeon.run(claim(QUARREL)).details["shows"])
+
+    def test_the_aeon_it_ran_on_is_named_and_pinned(self):
+        root = HERE.parent
+        self.assertIn(f'"{aeon.ENGINE}=={aeon.VERSION}"', (root / "pyproject.toml").read_text())
+        self.assertIn(f"{aeon.ENGINE}=={aeon.VERSION}\n", (root / "constraints.txt").read_text())
+        found = aeon.run(claim(QUARREL))
+        self.assertEqual(found.details["engine"], f"biodivine_aeon {aeon.metadata.version(aeon.ENGINE)}")
+        with patch.object(aeon.metadata, "version", return_value="9.9.9"):
+            other = aeon.run(claim(QUARREL))
+        self.assertEqual(other.details["engine"], "biodivine_aeon 9.9.9")
+        self.assertIn(f"AEON 9.9.9 is installed, but this solver was tested with {aeon.VERSION}.", other.limitations)
+        self.assertNotIn("tested with", " ".join(found.limitations) if aeon.metadata.version(aeon.ENGINE) == aeon.VERSION else "")
+
+    def test_without_aeon_installed_it_says_so(self):
+        with patch.object(aeon.util, "find_spec", return_value=None):
+            self.assertEqual(aeon.run(claim(QUARREL)).status, "unavailable")
+
+
+@unittest.skipUnless(HAVE_AEON, "biodivine_aeon is not installed")
+class GuardTests(unittest.TestCase):
+    """Limits count steps and sizes, never seconds; AEON runs in a process of its own, watched from outside."""
+
+    def job(self, binding=QUARREL, **more):
+        return aeon._job(aeon.binding(binding))[0] | more
+
+    def test_each_limit_stops_the_run_the_same_way_every_time(self):
+        for more, words in [(dict(steps=5), "stopped after 5 steps"), (dict(nodes=10), "grew past 10 symbolic nodes"),
+                            (dict(work=1_000), "worked through 1,000 symbolic nodes")]:
+            with self.subTest(more=more):
+                messages = set()
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, words + ".*too big to work through: draw fewer things") as caught:
+                        aeon._isolated(self.job(**more))
+                    messages.add(str(caught.exception))
+                self.assertEqual(len(messages), 1)
+
+    def test_aeon_s_own_control_runs_only_where_the_work_stayed_small(self):
+        made = aeon._job
+        with patch.object(aeon, "_job", lambda drawing: (lambda job, texts: (job | dict(control=0), texts))(*made(drawing))):
+            details = aeon.run(claim(WORKED["school_refusal"]["binding"])).details
+        self.assertFalse(details["checked_by_control"])
+        self.assertIsNone(details["pairs"])
+        self.assertIn("two held together were not tried, as the drawing is too big for that", details["says"])
+
+    def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
+        job = self.job()
+        whole = aeon_run.run(job)
+        part = aeon_run.run(job | dict(work=whole["work"] * 2))
+        self.assertFalse(whole["variants_stopped"])
+        self.assertTrue(part["variants_stopped"])
+        self.assertLess(len(part["variants"]), len(whole["variants"]))
+        self.assertEqual(part["changes"], whole["changes"])
+
+    def test_a_process_that_takes_too_much_memory_is_stopped(self):
+        with patch.object(aeon, "MEMORY", 1 << 20):
+            found = aeon.run(claim(DENSE))
+        self.assertEqual(found.status, "error")
+        self.assertIn("needed more than 1 MB of memory", found.details["error"])
+
+    def test_computing_has_a_ceiling_behind_the_counted_limits(self):
+        with patch.object(aeon, "SECONDS", 2):
+            found = aeon.run(claim(DENSE))
+        self.assertEqual(found.status, "error")
+        self.assertIn("stopped after two seconds of computing", found.details["error"])
+
+    def test_aeon_runs_without_this_process_s_settings(self):
+        seen = {}
+
+        def start(command, **options):
+            seen.update(options["env"], command=command, cwd=options["cwd"])
+            raise ValueError("enough")
+        with patch.dict(os.environ, SECRET_KEY="hidden"), patch.object(aeon.subprocess, "Popen", start):
+            self.assertIn("enough", aeon.run(claim(QUARREL)).details["error"])
+        self.assertNotIn("SECRET_KEY", seen)
+        self.assertNotEqual(seen["HOME"], os.environ.get("HOME"))
+        self.assertEqual(seen["HOME"], seen["cwd"])
+        self.assertIn("-P", seen["command"])
+        self.assertEqual(seen["RAYON_NUM_THREADS"], "1")
+
+
+if __name__ == "__main__":
+    unittest.main()

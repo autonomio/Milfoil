@@ -150,6 +150,37 @@ clingo's own parser reads the rules in a process of its own that can open no fil
 
 On the desk, a small square for each combination sits under the count of cases in clingo's sentence, and its [living form](../milfoil/web/solvers/README.md) gives each unknown a switch. The page looks up each combination's answer in `details.shows` and never works one out. A pull of the claim's thread names unknowns by their atoms, each `true` or `false`, or a fact nobody stated as `true`. For a world that was never worked out, the form says so and shows no other answer.
 
+## Ask why it keeps happening
+
+`aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so and names the best two held together. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
+
+```json
+"parameters": {
+  "arrows": [
+    {"arrow": "left_out -> pushing", "basis": "told", "source": "When I feel left out I push for a talk"},
+    {"arrow": "pushing -> criticised", "basis": "told", "source": "When I push, she feels criticised"},
+    {"arrow": "criticised -> shut_down", "basis": "told", "source": "When she feels criticised she shuts down"},
+    {"arrow": "shut_down -> left_out", "basis": "told", "source": "When she shuts down I feel left out"},
+    {"arrow": "long_hours -> shut_down", "basis": "told", "source": "Long hours at work make her shut down sooner"},
+    {"arrow": "evenings_together -| left_out", "basis": "told", "source": "Our evenings together help"},
+    {"arrow": "pushing -| evenings_together", "basis": "told", "source": "There are no evenings together while I push"},
+    {"arrow": "shut_down -| evenings_together", "basis": "told", "source": "There are no evenings together while she is shut down"}
+  ],
+  "outside": {"long_hours": "open"},
+  "trouble": {"called": "the fight", "when": {"pushing": true, "shut_down": true}},
+  "calm": {"called": "calm", "when": {"pushing": false, "shut_down": false}}
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `arrows` | 1 to 40 of `{"arrow", "basis", "source"}`. Write `a ->? b` when the arrow may not matter at all. `basis` is `told`, `read` or `usual`. Add `"alone": true` when the story says this arrow on its own starts its target (`->`) or stops it (`-|`), or `"needed": true` (`->` only) when the target can be on only while this is on. |
+| `rules` | Optional. A thing's rule when someone said how its arrows combine: `all`, `any` or a rule over its own arrows with `!`, `&`, `|` and brackets, with `basis` and `source`. Without one, every rule that fits the arrows is tried. |
+| `outside` | Every thing no arrow points into: `"open"`, which tries on and off, or `{"is": true or false, "basis", "source"}`. |
+| `trouble`, `calm` | `{"called": "a few of the reader's words", "when": {thing: true or false}}`. Calm differs from the trouble on at least one thing. The statement is "the fight keeps going", with the trouble's own words. |
+
+It is `supported` when the trouble can keep going in every way, `counterexample` in none, and `inconclusive` in some. Each thing is on or off, and one thing changes at a time, in any order. Milfoil writes the AEON text itself from the checked arrows, so nothing in the binding reaches AEON as text. Up to 14 things, 4 arrows into a thing whose rule is left open, and 1,048,576 ways are taken. AEON runs in a process of its own that may work through 120 million symbolic nodes, with no set above 250,000. After 120 seconds of computing or 2 GB of memory it is stopped, and the check returns an error that says what to draw differently. Only a local desk and the command line run it.
+
 ## Choose a backend
 
 | Name | What it checks | Binding or example |
@@ -164,6 +195,7 @@ On the desk, a small square for each combination sits under the count of cases i
 | `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
 | `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
+| `aeon` | What keeps a trouble going and which one lasting change ends it, over every way the arrows could combine | [Ask why it keeps happening](#ask-why-it-keeps-happening). Supply arrows, the outside facts, the trouble and calm. Local only. |
 
 For rational inputs use JSON integers or exact strings such as `"0.1"` and `"1/3"`. For a point use equal endpoints. Reusing the same variable in an interval expression can widen an enclosure. An enclosure that extends past the target needs a verified witness before it can disprove the claim.
 

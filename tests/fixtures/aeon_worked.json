@@ -1,0 +1,1315 @@
+{
+ "quarrel": {
+  "field": "relationships",
+  "question": "Why do we keep having the same fight?",
+  "statement": "the fight keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "shut_down -> left_out",
+     "basis": "told",
+     "source": "When she shuts down I feel left out"
+    },
+    {
+     "arrow": "evenings_together -| left_out",
+     "basis": "told",
+     "source": "Our evenings together help"
+    },
+    {
+     "arrow": "left_out -> pushing",
+     "basis": "told",
+     "source": "When I feel left out I push for a talk"
+    },
+    {
+     "arrow": "pushing -> criticised",
+     "basis": "told",
+     "source": "When I push, she feels criticised"
+    },
+    {
+     "arrow": "criticised -> shut_down",
+     "basis": "told",
+     "source": "When she feels criticised she shuts down"
+    },
+    {
+     "arrow": "long_hours -> shut_down",
+     "basis": "told",
+     "source": "Long hours at work make her shut down sooner"
+    },
+    {
+     "arrow": "shut_down -| evenings_together",
+     "basis": "told",
+     "source": "There are no evenings together while she is shut down"
+    },
+    {
+     "arrow": "pushing -| evenings_together",
+     "basis": "told",
+     "source": "There are no evenings together while I push"
+    }
+   ],
+   "outside": {
+    "long_hours": "open"
+   },
+   "trouble": {
+    "called": "the fight",
+    "when": {
+     "pushing": true,
+     "shut_down": true
+    }
+   },
+   "calm": {
+    "called": "calm",
+    "when": {
+     "pushing": false,
+     "shut_down": false
+    }
+   }
+  },
+  "expect": {
+   "status": "inconclusive",
+   "ways": 16,
+   "keeps": 12,
+   "lasts": 12,
+   "comes_back": 0,
+   "calm_lasts": 12,
+   "calm_anywhere": 3,
+   "both": 8,
+   "ends": {
+    "shut_down=off": 12,
+    "shut_down=on": 0,
+    "left_out=off": 12,
+    "left_out=on": 0,
+    "evenings_together=off": 2,
+    "evenings_together=on": 8,
+    "pushing=off": 12,
+    "pushing=on": 0,
+    "criticised=off": 9,
+    "criticised=on": 3,
+    "long_hours=off": 6,
+    "long_hours=on": 0
+   },
+   "best": [
+    {
+     "hold": "shut_down",
+     "to": "off",
+     "ends": 12
+    },
+    {
+     "hold": "left_out",
+     "to": "off",
+     "ends": 12
+    },
+    {
+     "hold": "pushing",
+     "to": "off",
+     "ends": 12
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "shut_down",
+      "left_out"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 16
+    },
+    {
+     "things": [
+      "shut_down",
+      "evenings_together"
+     ],
+     "on": [
+      false,
+      true
+     ],
+     "ends": 16
+    },
+    {
+     "things": [
+      "left_out",
+      "long_hours"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 16
+    },
+    {
+     "things": [
+      "pushing",
+      "long_hours"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 16
+    }
+   ]
+  }
+ },
+ "bad_sleep": {
+  "field": "health",
+  "question": "Why do I keep sleeping badly?",
+  "statement": "bad sleep keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "bad_sleep -> tired",
+     "basis": "told",
+     "source": "When I sleep badly I'm tired all day"
+    },
+    {
+     "arrow": "tired -> coffee",
+     "basis": "told",
+     "source": "so I drink more coffee"
+    },
+    {
+     "arrow": "tired -> naps",
+     "basis": "told",
+     "source": "and nap in the afternoon"
+    },
+    {
+     "arrow": "coffee -> bad_sleep",
+     "basis": "told",
+     "source": "both make the next night worse"
+    },
+    {
+     "arrow": "naps -> bad_sleep",
+     "basis": "told",
+     "source": "both make the next night worse"
+    },
+    {
+     "arrow": "worry -> bad_sleep",
+     "basis": "told",
+     "source": "I lie awake worrying"
+    },
+    {
+     "arrow": "bad_sleep -> worry",
+     "basis": "told",
+     "source": "worrying about not sleeping"
+    },
+    {
+     "arrow": "walk -| worry",
+     "basis": "told",
+     "source": "A walk after lunch calms my worry"
+    },
+    {
+     "arrow": "tired -| walk",
+     "basis": "told",
+     "source": "when I'm tired I skip it"
+    }
+   ],
+   "trouble": {
+    "called": "bad sleep",
+    "when": {
+     "bad_sleep": true
+    }
+   },
+   "calm": {
+    "called": "good sleep",
+    "when": {
+     "bad_sleep": false
+    }
+   }
+  },
+  "expect": {
+   "status": "supported",
+   "ways": 18,
+   "keeps": 18,
+   "lasts": 18,
+   "comes_back": 0,
+   "calm_lasts": 18,
+   "calm_anywhere": 0,
+   "both": 18,
+   "ends": {
+    "bad_sleep=off": 18,
+    "bad_sleep=on": 0,
+    "tired=off": 16,
+    "tired=on": 0,
+    "coffee=off": 4,
+    "coffee=on": 0,
+    "naps=off": 4,
+    "naps=on": 0,
+    "worry=off": 4,
+    "worry=on": 0,
+    "walk=off": 0,
+    "walk=on": 2
+   },
+   "best": [
+    {
+     "hold": "tired",
+     "to": "off",
+     "ends": 16
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "tired",
+      "worry"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 18
+    }
+   ]
+  }
+ },
+ "high_street": {
+  "field": "money or business",
+  "question": "Why does our high street keep emptying?",
+  "statement": "the emptying keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "closed_shops -| shoppers",
+     "basis": "told",
+     "source": "Every shop that closes means fewer people come into town"
+    },
+    {
+     "arrow": "shoppers -| closed_shops",
+     "basis": "told",
+     "source": "fewer people means the rest lose trade and close too"
+    },
+    {
+     "arrow": "parking_charges -| shoppers",
+     "basis": "told",
+     "source": "the parking charges keep people away"
+    },
+    {
+     "arrow": "high_rents -> closed_shops",
+     "basis": "told",
+     "source": "Landlords won't drop rents on empty units"
+    },
+    {
+     "arrow": "market -> shoppers",
+     "basis": "told",
+     "source": "The Saturday market used to bring people in"
+    },
+    {
+     "arrow": "shoppers -> market",
+     "basis": "told",
+     "source": "traders only come when there are shoppers"
+    }
+   ],
+   "outside": {
+    "parking_charges": {
+     "is": true,
+     "basis": "told",
+     "source": "The council put up parking charges last year"
+    },
+    "high_rents": {
+     "is": true,
+     "basis": "told",
+     "source": "Landlords won't drop rents on empty units"
+    }
+   },
+   "trouble": {
+    "called": "the emptying",
+    "when": {
+     "closed_shops": true,
+     "shoppers": false
+    }
+   },
+   "calm": {
+    "called": "a busy high street",
+    "when": {
+     "closed_shops": false,
+     "shoppers": true
+    }
+   }
+  },
+  "expect": {
+   "status": "supported",
+   "ways": 18,
+   "keeps": 18,
+   "lasts": 18,
+   "comes_back": 0,
+   "calm_lasts": 7,
+   "calm_anywhere": 0,
+   "both": 7,
+   "ends": {
+    "closed_shops=off": 4,
+    "closed_shops=on": 0,
+    "shoppers=off": 0,
+    "shoppers=on": 9,
+    "parking_charges=off": 2,
+    "parking_charges=on": 0,
+    "high_rents=off": 2,
+    "high_rents=on": 0,
+    "market=off": 0,
+    "market=on": 2
+   },
+   "best": [
+    {
+     "hold": "shoppers",
+     "to": "on",
+     "ends": 9
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "shoppers",
+      "high_rents"
+     ],
+     "on": [
+      true,
+      false
+     ],
+     "ends": 18
+    }
+   ]
+  }
+ },
+ "fines": {
+  "field": "rules or law",
+  "question": "Why can't my brother get out from under his traffic fines?",
+  "statement": "the licence trap keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "unpaid_fines -> suspended",
+     "basis": "told",
+     "source": "The state suspended his licence for unpaid fines"
+    },
+    {
+     "arrow": "suspended -| shifts",
+     "basis": "told",
+     "source": "Without a licence he can't drive to his warehouse job"
+    },
+    {
+     "arrow": "shifts -| short_of_money",
+     "basis": "told",
+     "source": "he's lost shifts and is short of money"
+    },
+    {
+     "arrow": "short_of_money -> unpaid_fines",
+     "basis": "told",
+     "source": "so the fines stay unpaid and late fees pile up"
+    },
+    {
+     "arrow": "suspended -> drives_anyway",
+     "basis": "told",
+     "source": "Sometimes he drives anyway"
+    },
+    {
+     "arrow": "drives_anyway -> unpaid_fines",
+     "basis": "told",
+     "source": "and gets another ticket"
+    },
+    {
+     "arrow": "payment_plan -| unpaid_fines",
+     "basis": "usual",
+     "source": "Courts often let people pay traffic fines in instalments"
+    }
+   ],
+   "outside": {
+    "payment_plan": "open"
+   },
+   "trouble": {
+    "called": "the licence trap",
+    "when": {
+     "suspended": true,
+     "shifts": false
+    }
+   },
+   "calm": {
+    "called": "back at work",
+    "when": {
+     "suspended": false,
+     "shifts": true
+    }
+   }
+  },
+  "expect": {
+   "status": "inconclusive",
+   "ways": 18,
+   "keeps": 16,
+   "lasts": 16,
+   "comes_back": 0,
+   "calm_lasts": 16,
+   "calm_anywhere": 2,
+   "both": 14,
+   "ends": {
+    "unpaid_fines=off": 18,
+    "unpaid_fines=on": 0,
+    "suspended=off": 18,
+    "suspended=on": 0,
+    "shifts=off": 0,
+    "shifts=on": 9,
+    "short_of_money=off": 9,
+    "short_of_money=on": 2,
+    "drives_anyway=off": 9,
+    "drives_anyway=on": 2,
+    "payment_plan=off": 0,
+    "payment_plan=on": 4
+   },
+   "best": [
+    {
+     "hold": "unpaid_fines",
+     "to": "off",
+     "ends": 18
+    },
+    {
+     "hold": "suspended",
+     "to": "off",
+     "ends": 18
+    }
+   ],
+   "pairs": null
+  }
+ },
+ "retry_storm": {
+  "field": "engineering",
+  "question": "Why does our checkout service keep falling over at peak?",
+  "statement": "the retry storm keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "peak -> load",
+     "basis": "told",
+     "source": "every afternoon at peak"
+    },
+    {
+     "arrow": "retries -> load",
+     "basis": "told",
+     "source": "the retries add more load"
+    },
+    {
+     "arrow": "load -> timeouts",
+     "basis": "told",
+     "source": "When load is high, requests time out"
+    },
+    {
+     "arrow": "cache_warm -| timeouts",
+     "basis": "told",
+     "source": "a cold cache sends more requests to the database, which times out more"
+    },
+    {
+     "arrow": "timeouts -> retries",
+     "basis": "told",
+     "source": "the mobile app retries timed-out requests at once"
+    },
+    {
+     "arrow": "backoff -| retries",
+     "basis": "usual",
+     "source": "Exponential backoff spreads retries out"
+    },
+    {
+     "arrow": "timeouts -| cache_warm",
+     "basis": "told",
+     "source": "Timeouts also stop the cache from warming"
+    }
+   ],
+   "outside": {
+    "peak": {
+     "is": true,
+     "basis": "told",
+     "source": "It falls over every afternoon at peak"
+    },
+    "backoff": "open"
+   },
+   "trouble": {
+    "called": "the retry storm",
+    "when": {
+     "timeouts": true,
+     "retries": true
+    }
+   },
+   "calm": {
+    "called": "a steady service",
+    "when": {
+     "timeouts": false
+    }
+   }
+  },
+  "expect": {
+   "status": "inconclusive",
+   "ways": 16,
+   "keeps": 12,
+   "lasts": 12,
+   "comes_back": 0,
+   "calm_lasts": 11,
+   "calm_anywhere": 1,
+   "both": 8,
+   "ends": {
+    "peak=off": 5,
+    "peak=on": 1,
+    "load=off": 8,
+    "load=on": 0,
+    "retries=off": 4,
+    "retries=on": 0,
+    "timeouts=off": 16,
+    "timeouts=on": 0,
+    "cache_warm=off": 1,
+    "cache_warm=on": 9,
+    "backoff=off": 0,
+    "backoff=on": 2
+   },
+   "best": [
+    {
+     "hold": "cache_warm",
+     "to": "on",
+     "ends": 9
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "load",
+      "cache_warm"
+     ],
+     "on": [
+      false,
+      true
+     ],
+     "ends": 16
+    }
+   ]
+  }
+ },
+ "shallow_lake": {
+  "field": "science (ecology)",
+  "question": "Why does the lake stay murky?",
+  "statement": "the murky lake keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "turbid -| plants",
+     "basis": "read",
+     "source": "Turbid water shades out the submerged plants (Scheffer et al. 1993, Trends Ecol. Evol. 8:275)"
+    },
+    {
+     "arrow": "plants -| turbid",
+     "basis": "read",
+     "source": "Plants hold the sediment down and keep the water clear (Scheffer et al. 1993)"
+    },
+    {
+     "arrow": "plants -| algae",
+     "basis": "read",
+     "source": "Plants compete with algae for nutrients (Scheffer et al. 1993)"
+    },
+    {
+     "arrow": "nutrients -> algae",
+     "basis": "read",
+     "source": "Nutrients feed the algae (Scheffer et al. 1993)"
+    },
+    {
+     "arrow": "algae -> turbid",
+     "basis": "read",
+     "source": "Algae cloud the water (Scheffer et al. 1993)"
+    },
+    {
+     "arrow": "bream -> turbid",
+     "basis": "read",
+     "source": "Bream stir up the bottom as they feed (Scheffer et al. 1993)"
+    },
+    {
+     "arrow": "plants -> pike",
+     "basis": "read",
+     "source": "Pike hunt from the cover of plants (Scheffer et al. 1993)"
+    },
+    {
+     "arrow": "pike -| bream",
+     "basis": "read",
+     "source": "Pike eat young bream (Scheffer et al. 1993)"
+    }
+   ],
+   "outside": {
+    "nutrients": {
+     "is": true,
+     "basis": "told",
+     "source": "The lake gets run-off from the farms around it"
+    }
+   },
+   "trouble": {
+    "called": "the murky lake",
+    "when": {
+     "turbid": true,
+     "plants": false
+    }
+   },
+   "calm": {
+    "called": "clear water",
+    "when": {
+     "turbid": false,
+     "plants": true
+    }
+   }
+  },
+  "expect": {
+   "status": "supported",
+   "ways": 18,
+   "keeps": 18,
+   "lasts": 18,
+   "comes_back": 0,
+   "calm_lasts": 16,
+   "calm_anywhere": 0,
+   "both": 16,
+   "ends": {
+    "turbid=off": 18,
+    "turbid=on": 0,
+    "plants=off": 0,
+    "plants=on": 16,
+    "algae=off": 4,
+    "algae=on": 0,
+    "nutrients=off": 2,
+    "nutrients=on": 0,
+    "bream=off": 4,
+    "bream=on": 0,
+    "pike=off": 0,
+    "pike=on": 4
+   },
+   "best": [
+    {
+     "hold": "turbid",
+     "to": "off",
+     "ends": 18
+    }
+   ],
+   "pairs": null
+  }
+ },
+ "christmas_song": {
+  "field": "taste or culture",
+  "resists": true,
+  "question": "Why does the same old Christmas song climb back into the charts every year?",
+  "statement": "the song in the charts keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "december -> streams",
+     "basis": "usual",
+     "source": "People stream Christmas songs in December"
+    },
+    {
+     "arrow": "radio_play -> streams",
+     "basis": "usual",
+     "source": "Radio play sends people to stream it"
+    },
+    {
+     "arrow": "in_charts -> radio_play",
+     "basis": "usual",
+     "source": "Stations play what is in the charts"
+    },
+    {
+     "arrow": "streams -> in_charts",
+     "basis": "read",
+     "source": "The charts count streams"
+    },
+    {
+     "arrow": "in_charts -> playlists",
+     "basis": "usual",
+     "source": "Streaming services put chart songs on their playlists"
+    },
+    {
+     "arrow": "playlists -> streams",
+     "basis": "usual",
+     "source": "Playlists bring streams"
+    }
+   ],
+   "outside": {
+    "december": "open"
+   },
+   "trouble": {
+    "called": "the song in the charts",
+    "when": {
+     "in_charts": true
+    }
+   },
+   "calm": {
+    "called": "the song out of the charts",
+    "when": {
+     "in_charts": false
+    }
+   }
+  },
+  "expect": {
+   "status": "inconclusive",
+   "ways": 18,
+   "keeps": 16,
+   "lasts": 16,
+   "comes_back": 0,
+   "calm_lasts": 16,
+   "calm_anywhere": 2,
+   "both": 14,
+   "ends": {
+    "december=off": 4,
+    "december=on": 0,
+    "streams=off": 18,
+    "streams=on": 0,
+    "radio_play=off": 9,
+    "radio_play=on": 2,
+    "in_charts=off": 18,
+    "in_charts=on": 0,
+    "playlists=off": 9,
+    "playlists=on": 2
+   },
+   "best": [
+    {
+     "hold": "streams",
+     "to": "off",
+     "ends": 18
+    }
+   ],
+   "pairs": null
+  }
+ },
+ "phone_habit": {
+  "field": "everyday life",
+  "question": "Why do I keep scrolling on my phone until 1am?",
+  "statement": "the late-night scrolling keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "scrolling -> late_night",
+     "basis": "told",
+     "source": "I keep scrolling on my phone until 1am"
+    },
+    {
+     "arrow": "late_night -> tired",
+     "basis": "told",
+     "source": "Then I'm tired the next day"
+    },
+    {
+     "arrow": "tired -> scrolling",
+     "basis": "told",
+     "source": "when I'm tired I don't have the energy to do anything but scroll"
+    },
+    {
+     "arrow": "phone_by_bed -> scrolling",
+     "basis": "told",
+     "source": "The phone charges next to my bed"
+    },
+    {
+     "arrow": "tired -| gym",
+     "basis": "told",
+     "source": "when I'm tired I skip the gym"
+    },
+    {
+     "arrow": "gym -| late_night",
+     "basis": "told",
+     "source": "If I've been to the gym I'm asleep by eleven"
+    }
+   ],
+   "outside": {
+    "phone_by_bed": {
+     "is": true,
+     "basis": "told",
+     "source": "The phone charges next to my bed"
+    }
+   },
+   "trouble": {
+    "called": "the late-night scrolling",
+    "when": {
+     "scrolling": true,
+     "late_night": true
+    }
+   },
+   "calm": {
+    "called": "early nights",
+    "when": {
+     "late_night": false
+    }
+   }
+  },
+  "expect": {
+   "status": "supported",
+   "ways": 4,
+   "keeps": 4,
+   "lasts": 4,
+   "comes_back": 0,
+   "calm_lasts": 3,
+   "calm_anywhere": 0,
+   "both": 3,
+   "ends": {
+    "scrolling=off": 2,
+    "scrolling=on": 0,
+    "late_night=off": 4,
+    "late_night=on": 0,
+    "tired=off": 3,
+    "tired=on": 0,
+    "phone_by_bed=off": 1,
+    "phone_by_bed=on": 0,
+    "gym=off": 0,
+    "gym=on": 2
+   },
+   "best": [
+    {
+     "hold": "tired",
+     "to": "off",
+     "ends": 3
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "scrolling",
+      "tired"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 4
+    },
+    {
+     "things": [
+      "scrolling",
+      "gym"
+     ],
+     "on": [
+      false,
+      true
+     ],
+     "ends": 4
+    },
+    {
+     "things": [
+      "tired",
+      "phone_by_bed"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 4
+    }
+   ]
+  }
+ },
+ "school_refusal": {
+  "field": "family",
+  "question": "Why does our daughter keep refusing to go to school?",
+  "statement": "the refusal keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "anxiety -> stays_home",
+     "basis": "told",
+     "source": "She refuses to go most mornings because she's anxious"
+    },
+    {
+     "arrow": "stays_home -> behind",
+     "basis": "told",
+     "source": "The more days she misses, the further behind she falls"
+    },
+    {
+     "arrow": "behind -> anxiety",
+     "basis": "told",
+     "source": "being behind makes her more anxious about going"
+    },
+    {
+     "arrow": "stays_home -> relief",
+     "basis": "told",
+     "source": "When she stays home her anxiety eases for the day"
+    },
+    {
+     "arrow": "relief -> stays_home",
+     "basis": "told",
+     "source": "so staying home feels like the answer"
+    },
+    {
+     "arrow": "stays_home -| friends",
+     "basis": "told",
+     "source": "She's lost touch with her friends"
+    },
+    {
+     "arrow": "friends -| anxiety",
+     "basis": "told",
+     "source": "they were what made school bearable"
+    },
+    {
+     "arrow": "return_plan -| stays_home",
+     "basis": "told",
+     "source": "The school has offered a gradual return plan"
+    }
+   ],
+   "outside": {
+    "return_plan": {
+     "is": false,
+     "basis": "told",
+     "source": "we haven't started it"
+    }
+   },
+   "trouble": {
+    "called": "the refusal",
+    "when": {
+     "stays_home": true,
+     "anxiety": true
+    }
+   },
+   "calm": {
+    "called": "going to school",
+    "when": {
+     "stays_home": false
+    }
+   }
+  },
+  "expect": {
+   "status": "supported",
+   "ways": 18,
+   "keeps": 18,
+   "lasts": 18,
+   "comes_back": 0,
+   "calm_lasts": 14,
+   "calm_anywhere": 0,
+   "both": 14,
+   "ends": {
+    "anxiety=off": 4,
+    "anxiety=on": 0,
+    "stays_home=off": 18,
+    "stays_home=on": 0,
+    "behind=off": 2,
+    "behind=on": 0,
+    "relief=off": 4,
+    "relief=on": 0,
+    "friends=off": 0,
+    "friends=on": 2,
+    "return_plan=off": 0,
+    "return_plan=on": 4
+   },
+   "best": [
+    {
+     "hold": "anxiety",
+     "to": "off",
+     "ends": 4
+    },
+    {
+     "hold": "relief",
+     "to": "off",
+     "ends": 4
+    },
+    {
+     "hold": "return_plan",
+     "to": "on",
+     "ends": 4
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "anxiety",
+      "relief"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 14
+    },
+    {
+     "things": [
+      "anxiety",
+      "return_plan"
+     ],
+     "on": [
+      false,
+      true
+     ],
+     "ends": 14
+    },
+    {
+     "things": [
+      "relief",
+      "return_plan"
+     ],
+     "on": [
+      false,
+      true
+     ],
+     "ends": 14
+    }
+   ]
+  }
+ },
+ "rent": {
+  "field": "money (housing)",
+  "resists": true,
+  "question": "Why does our rent keep going up every year?",
+  "statement": "the yearly rises keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "interest_rates -> mortgage_costs",
+     "basis": "told",
+     "source": "his mortgage payments went up with interest rates"
+    },
+    {
+     "arrow": "mortgage_costs -> rent_rises",
+     "basis": "told",
+     "source": "He says he raises the rent to cover his mortgage"
+    },
+    {
+     "arrow": "campus -> demand",
+     "basis": "told",
+     "source": "flats like ours are in demand since the tech campus opened"
+    },
+    {
+     "arrow": "demand -> rent_rises",
+     "basis": "told",
+     "source": "He says he can get more for it"
+    }
+   ],
+   "outside": {
+    "interest_rates": {
+     "is": true,
+     "basis": "told",
+     "source": "his mortgage payments went up with interest rates"
+    },
+    "campus": {
+     "is": true,
+     "basis": "told",
+     "source": "the new tech campus opened nearby"
+    }
+   },
+   "trouble": {
+    "called": "the yearly rises",
+    "when": {
+     "rent_rises": true
+    }
+   },
+   "calm": {
+    "called": "a steady rent",
+    "when": {
+     "rent_rises": false
+    }
+   }
+  },
+  "expect": {
+   "status": "supported",
+   "ways": 2,
+   "keeps": 2,
+   "lasts": 2,
+   "comes_back": 0,
+   "calm_lasts": 0,
+   "calm_anywhere": 0,
+   "both": 0,
+   "ends": {
+    "interest_rates=off": 1,
+    "interest_rates=on": 0,
+    "mortgage_costs=off": 1,
+    "mortgage_costs=on": 0,
+    "rent_rises=off": 2,
+    "rent_rises=on": 0,
+    "campus=off": 1,
+    "campus=on": 0,
+    "demand=off": 1,
+    "demand=on": 0
+   },
+   "best": [
+    {
+     "hold": "interest_rates",
+     "to": "off",
+     "ends": 1
+    },
+    {
+     "hold": "mortgage_costs",
+     "to": "off",
+     "ends": 1
+    },
+    {
+     "hold": "campus",
+     "to": "off",
+     "ends": 1
+    },
+    {
+     "hold": "demand",
+     "to": "off",
+     "ends": 1
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "interest_rates",
+      "campus"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 2
+    },
+    {
+     "things": [
+      "interest_rates",
+      "demand"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 2
+    },
+    {
+     "things": [
+      "mortgage_costs",
+      "campus"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 2
+    },
+    {
+     "things": [
+      "mortgage_costs",
+      "demand"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 2
+    }
+   ]
+  }
+ },
+ "unfinished_work": {
+  "field": "work",
+  "question": "Why does our team keep leaving work unfinished?",
+  "statement": "the unfinished work keeps going",
+  "binding": {
+   "arrows": [
+    {
+     "arrow": "unfinished -> firefighting",
+     "basis": "told",
+     "source": "Half-done work comes back as urgent bugs"
+    },
+    {
+     "arrow": "firefighting -| planning",
+     "basis": "told",
+     "source": "When we're firefighting nobody has time to plan"
+    },
+    {
+     "arrow": "planning -| unfinished",
+     "basis": "told",
+     "source": "When we plan the sprint properly we finish things"
+    },
+    {
+     "arrow": "new_requests -> overloaded",
+     "basis": "told",
+     "source": "Sales keeps sending new requests mid-sprint"
+    },
+    {
+     "arrow": "overloaded -> unfinished",
+     "basis": "told",
+     "source": "When we're overloaded things get left half-done"
+    },
+    {
+     "arrow": "firefighting -> overloaded",
+     "basis": "told",
+     "source": "Firefighting eats the week"
+    },
+    {
+     "arrow": "saying_no -| new_requests",
+     "basis": "told",
+     "source": "The new lead might start turning requests away"
+    }
+   ],
+   "outside": {
+    "saying_no": "open"
+   },
+   "trouble": {
+    "called": "the unfinished work",
+    "when": {
+     "unfinished": true,
+     "firefighting": true
+    }
+   },
+   "calm": {
+    "called": "work getting done",
+    "when": {
+     "unfinished": false
+    }
+   }
+  },
+  "expect": {
+   "status": "inconclusive",
+   "ways": 8,
+   "keeps": 7,
+   "lasts": 7,
+   "comes_back": 0,
+   "calm_lasts": 7,
+   "calm_anywhere": 1,
+   "both": 6,
+   "ends": {
+    "unfinished=off": 8,
+    "unfinished=on": 0,
+    "firefighting=off": 7,
+    "firefighting=on": 1,
+    "planning=off": 1,
+    "planning=on": 5,
+    "new_requests=off": 2,
+    "new_requests=on": 0,
+    "overloaded=off": 4,
+    "overloaded=on": 0,
+    "saying_no=off": 0,
+    "saying_no=on": 2
+   },
+   "best": [
+    {
+     "hold": "firefighting",
+     "to": "off",
+     "ends": 7
+    }
+   ],
+   "pairs": [
+    {
+     "things": [
+      "firefighting",
+      "new_requests"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 8
+    },
+    {
+     "things": [
+      "firefighting",
+      "overloaded"
+     ],
+     "on": [
+      false,
+      false
+     ],
+     "ends": 8
+    },
+    {
+     "things": [
+      "firefighting",
+      "saying_no"
+     ],
+     "on": [
+      false,
+      true
+     ],
+     "ends": 8
+    },
+    {
+     "things": [
+      "planning",
+      "overloaded"
+     ],
+     "on": [
+      true,
+      false
+     ],
+     "ends": 8
+    }
+   ]
+  }
+ }
+}
