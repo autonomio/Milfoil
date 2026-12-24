@@ -54,11 +54,12 @@ def solver_guide():
 
 
 def solver_bindings(solvers):
-    """What the selected solvers need from the agent. The general ones share one model. Code beside it brings its format,
-    and a solver its guide, which for a solver with code is about that code."""
+    """What the selected solvers need from the agent. The general ones share one model. A solver brings its guide wherever
+    it runs. Code beside the model brings its format and when to write it, only where that code runs."""
     here = [name for name in solvers if _here(name)]
     fuller = {name: CARDS[name].code.format for name in here if name in solving.FULLER and CARDS[name].code}
-    guides = {name: CARDS[name].guide for name in here if CARDS[name].guide and (not CARDS[name].code or name in fuller)}
+    told = {name: (CARDS[name].guide, CARDS[name].code.guide if name in fuller else "") for name in here}
+    guides = {name: " ".join(part for part in parts if part) for name, parts in told.items() if any(parts)}
     return (({"model": FORMAT} if set(GENERAL) & set(here) else {}) | ({"fuller": fuller} if fuller else {})
             | ({"guides": guides} if guides else {}) | {k: _BINDINGS[k] for k in here if k in _BINDINGS})
 

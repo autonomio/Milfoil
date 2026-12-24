@@ -184,10 +184,10 @@ CARD = Card(
     name="simpy", kind="simulation", order=5, library="SimPy", asks="How does it play out?",
     always="Always plays it out 1,000 times with the key uncertainties varying, and shows what the answer hinges on.",
     cannot="Can't show that its rules match real life.", model=simpy,
-    guide='Write code beside the model for it when one step feeds the next: a queue, a stock, rivals answering each other, '
-          'a rule with an "if". Send it in the same claim as "fuller":{"simpy":{"code":"..."}}.',
     code=Code(
         format=FORMAT, also="Can also play out steps that feed each other, such as a queue, stock or rivals' prices.",
+        guide='Write code beside the model for it when one step feeds the next: a queue, a stock, rivals answering each other, '
+              'a rule with an "if". Send it in the same claim as "fuller":{"simpy":{"code":"..."}}.',
         words=frozenset(_PYTHON | _MATHS | _RESOURCES | {"binomial", "chance", "choice", "env", "exponential", "gamma", "lognormal",
                                                           "normal", "poisson", "uniform"}),
         parts=frozenset(_LISTS | {"all_of", "any_of", "capacity", "cause", "event", "interrupt", "is_alive", "level", "now", "process",

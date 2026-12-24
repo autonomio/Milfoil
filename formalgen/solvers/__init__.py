@@ -22,6 +22,7 @@ class Code:
 
     format: str  # How to write it, sent to the agent in bindings.fuller.
     also: str  # What it adds, shown after the always line where code runs: "Can also ...".
+    guide: str  # When to write it and what to put in it, sent after the solver's guide where code runs.
     words: frozenset  # Names the code may use, besides the quantities.
     parts: frozenset  # Names that may follow a dot.
     keys: frozenset  # Arguments that may be named.
@@ -59,7 +60,7 @@ class Card:
     model: Callable | None = None  # Claim -> Evidence on the shared small model.
     run: Callable | None = None  # Claim -> Evidence on a binding of its own.
     binding: str = ""  # What the agent sends for run.
-    guide: str = ""  # How to use it well, sent to the agent when it is selected. With code, only where code runs.
+    guide: str = ""  # How to use it well, sent to the agent wherever it runs when it is selected.
     code: Code | None = None  # Code beside the small model.
     alone: bool = False  # It must run one at a time in a process.
     hosted: bool = True  # False: offered only where the local desk or the command line turns local solvers on.
