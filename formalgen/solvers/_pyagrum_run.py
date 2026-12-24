@@ -708,7 +708,8 @@ def diagnose_main(found, ask):
 
 
 def diagnose_pulls(job, found):
-    """What each answer of each check, and ruling out each cause, would leave: worked out here in advance."""
+    """What each answer of each check, ruling out each cause, and knowing it for certain would leave: worked out here in
+    advance. A reader may rule a cause out in the form, and pull the claim's thread to an answer or a cause known."""
     drawing, ask = Drawing(job), job["question"]
     bn = _network(drawing, _tables(drawing, _joint(drawing, job["counts"]))[0])
     cause, seen, pulls = ask["cause"], ask["seen"], []
@@ -726,6 +727,9 @@ def diagnose_pulls(job, found):
         if 0 < found["belief"][state] < 1:
             ruled = [0.0 if i == k else 1.0 for i in range(len(states))]
             pulls.append(after(dict(pull="rule_out", cause=state), {**seen, cause: ruled}))
+    for state in states:
+        if 0 < found["belief"][state] < 1:
+            pulls.append(after(dict(pull="known", cause=state), {**seen, cause: state}))
     return pulls
 
 

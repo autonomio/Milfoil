@@ -2,15 +2,18 @@
 //
 // Every form keeps one rule: the page may turn, look up, count, weigh and replay what a solver returned. It may never
 // search, prove, draw anything new or invent. Everything here comes from details.shows: the drawing and where each
-// thing stands, which links carry each comparison (taut) and which carry none (slack), and every pull pyAgrum worked
-// out in advance: each thing held equal, each arrow cut, each answer of each check, each cause ruled out, each plan.
+// thing stands, which links carry each comparison (taut) and which carry none (slack), and what pyAgrum worked out in
+// advance: each thing held equal, each arrow cut, each answer of each check, each cause ruled out or known, each plan.
 //
 // Its own move, once, when its sentence is read: the plain comparison turns into the fair one; or the comparison that
 // cannot be known fills with its own hatching; or the check to do first is marked; or the plan walks to its time.
 //
-// pull(state) answers these, and leaves the form as it is for anything else:
-//   {hold: ["age"]}  {cut: ["age", "died"]}  {answer: ["cable_slow", "yes"]}  {rule_out: "router overheats"}  {plan: 2}
-//   null or {} goes back to what pyAgrum answered.
+// Holding a thing equal, cutting an arrow, answering a check, ruling out a cause and picking a plan are its own controls,
+// inside it. pull(world) follows the claim's thread: world is {name: value}, only what the reader moved, named as the
+// binding names its things and numbers. The form answers it from what pyAgrum worked out for that world: everybody put
+// among one of the two groups compared, one check answered, the cause known, or one number moved toward where the choice
+// turns and on past it. For any other world it says it has nothing, and shows no other world's answer. While the thread
+// is pulled its own controls rest, as they answer the claim as it stands. null goes back to what pyAgrum answered.
 
 const NS = "http://www.w3.org/2000/svg";
 const forms = new WeakMap();
@@ -70,6 +73,22 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function labels(drawing) {
   const named = new Map(drawing.nodes.map(node => [node.name, node.label]));
   return name => named.get(name) || String(name).replaceAll("_", " ");
+}
+
+// The thread: what the reader moved, as [name, value] pairs. A value the claim already has is no move.
+function moves(world, own = {}) {
+  if (!world || typeof world !== "object") return [];
+  return Object.entries(world).filter(([name, value]) => value !== null && value !== undefined &&
+    !(Object.hasOwn(own, name) && String(own[name]) === String(value)));
+}
+
+// What the reader moved, marked on the things in the drawing.
+const marked = moved => Object.fromEntries(moved.map(([name, value]) => [name, ["if " + String(value), "world"]]));
+
+// While the thread is pulled, the form's own controls rest.
+function rest(place, pulled) {
+  place.classList.toggle("pulled", pulled);
+  for (const node of place.querySelectorAll("button")) node.disabled = pulled;
 }
 
 // ------------------------------------------------------------------ the glyph under the sentence's number
@@ -277,16 +296,18 @@ function bars(place, rows) {
     const value = el("span", "pyagrum-value", "", row);
     return {row, fill, mark, value};
   });
-  // values: shares, or null where it cannot be known; marks: where the plain comparison put each, or null.
-  function set(values, marks = [], animate = false) {
+  // values: shares, or null where it cannot be known; marks: where the plain comparison put each, or null; blanks: the
+  // rows this world has nothing for.
+  function set(values, marks = [], animate = false, blanks = []) {
     box.classList.toggle("still", !animate || still());
     made.forEach(({row, fill, mark, value}, i) => {
-      const share = values?.[i];
-      const unknown = share === null || share === undefined;
+      const share = values?.[i], blank = !!blanks?.[i];
+      const unknown = !blank && (share === null || share === undefined);
       row.classList.toggle("unknown", unknown);
-      fill.style.width = unknown ? "100%" : (100 * share).toFixed(2) + "%";
-      value.textContent = unknown ? "?" : pct(share);
-      const at = marks?.[i];
+      row.classList.toggle("blank", blank);
+      fill.style.width = blank ? "0%" : unknown ? "100%" : (100 * share).toFixed(2) + "%";
+      value.textContent = blank ? "" : unknown ? "?" : pct(share);
+      const at = blank ? null : marks?.[i];
       mark.hidden = at === null || at === undefined;
       if (!mark.hidden) mark.style.left = (100 * at).toFixed(2) + "%";
     });
@@ -307,7 +328,7 @@ function effect(place, s, check) {
   const pulls = s.pulls || [];
   const holds = new Map(pulls.filter(p => p.pull === "hold" && p.held.length === 1).map(p => [p.held[0], p]));
   const cuts = new Map(pulls.filter(p => p.pull === "cut").map(p => [p.arrow.join(">"), p]));
-  let current = null;
+  let current = null, world = null;
   const picture = board(place, s.drawing, {
     ends: [s.of, s.on],
     press: name => holds.has(name) ? () => choose(holds.get(name)) : null,
@@ -339,15 +360,16 @@ function effect(place, s, check) {
   const plainly = values => `${pct(values[0])} of ${group(s.doing)} against ${pct(values[1])} of ${group(s.instead)} ${outcome}`;
   const start = {head: `Just comparing, ${plainly(pair(s.plain))}.`, values: pair(s.plain), marks: [],
     threads: s.threads?.seen || [], tags: Object.fromEntries(Object.entries(tags).filter(([, [, kind]]) => kind === "never"))};
+  const known = !s.cannot && s.fair;
+  // Why the comparison cannot be known, and what would let it be.
+  const why = s.unseen?.length && s.unseen[0].thing ? "nobody was counted with " + Object.entries(s.unseen[0].given)
+    .map(([name, state]) => say(name) + " " + state).join(" and ") + ", and what happens there changes the answer"
+    : and(s.drawing.nodes.filter(node => node.hidden).map(node => node.label)) + " could drive both, and nothing measured gets round it";
+  const measure = s.measure?.length ? ` Measuring ${and(s.measure[0].map(say))} would let them.` : "";
+  // With nobody in one group, holding equal still gives the groups that were seen; the others stay unknown.
+  const held = !known && s.unseen?.length && s.hold ? pulls.find(p => p.pull === "hold" && same(p.held, s.hold)) : null;
   const answer = (() => {
-    const known = !s.cannot && s.fair;
     if (!known) {
-      const why = s.unseen?.length && s.unseen[0].thing ? "nobody was counted with " + Object.entries(s.unseen[0].given)
-        .map(([name, state]) => say(name) + " " + state).join(" and ") + ", and what happens there changes the answer"
-        : and(s.drawing.nodes.filter(node => node.hidden).map(node => node.label)) + " could drive both, and nothing measured gets round it";
-      const measure = s.measure?.length ? ` Measuring ${and(s.measure[0].map(say))} would let them.` : "";
-      // With nobody in one group, holding equal still gives the groups that were seen; the others stay unknown.
-      const held = s.unseen?.length && s.hold ? pulls.find(p => p.pull === "hold" && same(p.held, s.hold)) : null;
       return {head: `These numbers cannot say what ${say(s.of)} does to ${say(s.on)}: ${why}.${measure}`,
         values: held ? pair(held.compare) : [null, null], marks: pair(s.plain), threads: (held && s.threads?.fair) || s.threads?.seen || [],
         held: held ? s.hold : [], tags, note: `Just comparing: ${plainly(pair(s.plain))}.`};
@@ -391,34 +413,58 @@ function effect(place, s, check) {
       (fair ? `; compared fairly, ${pct(fair[0])} against ${pct(fair[1])}.` : "."), values: fair || [null, null], marks: plain,
       threads: p.threads, snipped: p.arrow.join(">")};
   }
+  // A world pyAgrum worked out: everybody put among one of the two groups, as the fair comparison puts them.
+  function everybody(state) {
+    const i = states.indexOf(state), share = known ? s.fair[state] : held?.fair ? held.compare[state] : null;
+    const values = [null, null], marks = [null, null];
+    values[i] = share ?? null;
+    marks[i] = s.plain?.[state] ?? null;
+    const found = values[i] !== null;
+    return {head: found ? `As if everybody were among ${group(state)}: ${pct(share)} ${outcome}.`
+      : `These numbers cannot say what share ${outcome} as if everybody were among ${group(state)}: ${why}.${measure}`,
+      values, marks, blanks: [i !== 0, i !== 1], threads: found ? s.threads?.fair || s.threads?.seen || [] : s.threads?.seen || [],
+      held: found ? s.hold || [] : [], through: found ? s.through || [] : [], tags: {...tags, ...marked([[s.of, state]])},
+      note: s.plain ? `Just comparing: ${pct(s.plain[state])} of ${group(state)} ${outcome}.` : ""};
+  }
+  function elsewhere(moved) {
+    const [[name, value], ...more] = moved;
+    if (!more.length && name === s.of && states.includes(String(value))) return everybody(String(value));
+    return {head: `pyAgrum worked nothing out for this world. It has one where everybody is among ${group(s.doing)}, and one ` +
+      `where everybody is among ${group(s.instead)}.`, values: [null, null], marks: [], blanks: [true, true], threads: null,
+      tags: marked(moved)};
+  }
   function render(shown, animate) {
     head.textContent = shown.head;
     note.textContent = shown.note || "";
     picture.set({taut: shown.threads, held: shown.held || [], through: shown.through || [], snipped: shown.snipped || null, tags: shown.tags || {}}, animate);
-    shares.set(shown.values, shown.marks, animate);
-    place.classList.toggle("cannot", shown.values.every(value => value === null));
+    shares.set(shown.values, shown.marks, animate, shown.blanks);
+    const open = shown.values.filter((value, i) => !shown.blanks?.[i]);
+    place.classList.toggle("cannot", open.length > 0 && open.every(value => value === null));
     for (const [p, node] of chip) {
       node.setAttribute("aria-pressed", String(p === current));
       if (p === null) node.hidden = current === null;
     }
   }
   function choose(p) {
+    if (world) return;
     current = p === current ? null : p;
     render(view(current), true);
   }
+  const now = () => world ? elsewhere(world) : view(current);
   let timer = 0;
   const form = {
     replay() {
       clearTimeout(timer);
       current = null;
       render(start, false);
-      timer = setTimeout(() => render(answer, true), still() ? 0 : 500);
+      timer = setTimeout(() => render(now(), true), still() ? 0 : 500);
     },
-    pull(state) {
-      if (!state || !Object.keys(state).length) return choose(null);
-      const p = state.hold ? pulls.find(q => q.pull === "hold" && same([...q.held].sort(), [...state.hold].sort()))
-        : state.cut ? cuts.get(state.cut.join(">")) : undefined;
-      if (p) { current = p; render(view(p), true); }
+    pull(next) {
+      const moved = moves(next);
+      world = moved.length ? moved : null;
+      current = null;
+      rest(place, !!world);
+      render(now(), true);
     }};
   const waiting = typeof IntersectionObserver === "function" && !still();
   render(waiting ? start : answer, false);
@@ -434,7 +480,7 @@ function diagnose(place, s, check) {
   const pulls = s.pulls || [];
   const head = el("p", "pyagrum-head", "", place);
   head.setAttribute("aria-live", "polite");
-  let current = null, asking = null;
+  let current = null, asking = null, world = null;
   const picture = board(place, s.drawing, {ends: [s.cause], press: name => s.checks[name] ? () => ask(name) : null});
   const answers = el("div", "pyagrum-pulls answers", "", place);
   answers.hidden = true;
@@ -501,18 +547,38 @@ function diagnose(place, s, check) {
     const top = most(p.belief)[0];
     const then = p.now ? `${cap(p.now.fix)}: ${num(p.now.cost, unit)} on average` : `Most likely ${top} (${pct(p.belief[top])})`;
     const next = p.first && p.next ? `, or check ${say(p.first)} first: ${num(p.next.cost, unit)}.` : ".";
-    const lead = p.pull === "answer" ? `Suppose the answer is ${p.answer} to ${say(p.check)}. ` : `Suppose it is not ${p.cause}. `;
+    const lead = p.pull === "answer" ? `Suppose the answer is ${p.answer} to ${say(p.check)}. `
+      : p.pull === "known" ? `Suppose it is ${p.cause}. ` : `Suppose it is not ${p.cause}. `;
     return {belief: p.belief, tags: tagsFor(p.first, p.pull === "answer" ? {[p.check]: p.answer} : {}), now: p.now, first: p.first,
-      next: p.next, head: lead + then + next, out: p.pull === "rule_out" ? p.cause : null};
+      next: p.next, head: lead + (p.pull === "known" && !p.now ? "No check can tell more." : then + next),
+      out: p.pull === "rule_out" ? p.cause : null};
+  }
+  // Worlds pyAgrum worked out: one check answered, or the cause known, with everything else as seen.
+  function elsewhere(moved) {
+    const none = text => ({belief: null, tags: {...tagsFor(null, {}), ...marked(moved)}, now: null, first: null, next: null, head: text});
+    if (moved.length === 1) {
+      const [[name, value]] = moved, state = String(value);
+      const p = pulls.find(q => q.pull === "answer" ? q.check === name && q.answer === state : q.pull === "known" && name === s.cause && q.cause === state);
+      if (p?.pull === "known") return {...view(p), tags: {...tagsFor(null, {}), ...marked(moved)}};
+      if (p) return view(p);
+      if (name === s.cause && s.belief[state] === 1) return answer;
+      if (name === s.cause && s.belief[state] === 0) return none(`Given what is seen, it cannot be ${state}.`);
+      if (Object.hasOwn(s.checks, name) && s.checks[name].answers?.[state] === 0) {
+        return none(`Given what is seen, the answer to ${say(name)} cannot be ${state}.`);
+      }
+    }
+    return none("pyAgrum worked nothing out for this world. It has one for each answer to one check, and one for each cause it could be.");
   }
   function render(shown, animate) {
     head.textContent = shown.head;
     picture.set({taut: null, tags: shown.tags}, animate);
     box.classList.toggle("still", !animate || still());
     for (const {cause, row, fill, mark, value, out} of rows) {
-      fill.style.width = (100 * shown.belief[cause]).toFixed(2) + "%";
-      value.textContent = pct(shown.belief[cause]);
-      mark.hidden = same(shown.belief, s.belief);
+      const blank = !shown.belief;
+      row.classList.toggle("blank", blank);
+      fill.style.width = blank ? "0%" : (100 * shown.belief[cause]).toFixed(2) + "%";
+      value.textContent = blank ? "" : pct(shown.belief[cause]);
+      mark.hidden = blank || same(shown.belief, s.belief);
       mark.style.left = (100 * s.belief[cause]).toFixed(2) + "%";
       row.classList.toggle("out", shown.out === cause);
       if (out) row.setAttribute("aria-pressed", String(shown.out === cause));
@@ -521,6 +587,7 @@ function diagnose(place, s, check) {
     back.hidden = current === null;
   }
   function ask(name) {
+    if (world) return;
     asking = asking === name ? null : name;
     answers.replaceChildren();
     answers.hidden = !asking;
@@ -533,23 +600,28 @@ function diagnose(place, s, check) {
     answers.querySelector("button")?.focus();
   }
   function choose(p) {
+    if (world) return;
     current = p === current ? null : p;
     for (const node of answers.querySelectorAll("button")) node.setAttribute("aria-pressed", String(node.textContent === current?.answer && current?.check === asking));
     render(view(current), true);
   }
+  const now = () => world ? elsewhere(world) : view(current);
   let timer = 0;
   const form = {
     replay() {
       clearTimeout(timer);
       current = null;
       render(start, false);
-      timer = setTimeout(() => render(answer, true), still() ? 0 : 500);
+      timer = setTimeout(() => render(now(), true), still() ? 0 : 500);
     },
-    pull(state) {
-      if (!state || !Object.keys(state).length) return choose(null);
-      const p = state.answer ? pulls.find(q => q.pull === "answer" && q.check === state.answer[0] && q.answer === state.answer[1])
-        : state.rule_out ? pulls.find(q => q.pull === "rule_out" && q.cause === state.rule_out) : undefined;
-      if (p) { current = p; render(view(p), true); }
+    pull(next) {
+      const moved = moves(next, s.seen || {});
+      world = moved.length ? moved : null;
+      current = asking = null;
+      answers.replaceChildren();
+      answers.hidden = true;
+      rest(place, !!world);
+      render(now(), true);
     }};
   render(typeof IntersectionObserver === "function" && !still() ? start : answer, false);
   return form;
@@ -586,33 +658,66 @@ function wait(place, s) {
   el("p", "pyagrum-key", `The chance that ${s.risk} in each period, and when to ${s.act}. Press a plan to compare it.`, place);
   const box = el("div", "pyagrum-bars plans", "", place);
   const top = Math.max(...s.plans.map(Math.abs), 1);
-  let current = null;
+  let current = null, world = null;
   const rows = s.plans.map((cost, k) => {
     const row = button("pyagrum-row" + (k === best ? " best" : ""), "", box, () => choose(k));
     el("span", "pyagrum-label", name(k), row);
     const track = el("span", "pyagrum-track", "", row);
     const fill = el("span", "pyagrum-fill", "", track);
-    el("span", "pyagrum-value", num(cost, unit), row);
-    return {row, fill, cost};
+    const value = el("span", "pyagrum-value", num(cost, unit), row);
+    return {row, fill, cost, value};
   });
   const quantity = {act_cost: "the cost of acting", wrong_cost: `the cost when ${s.risk}`, gain: "the gain in each period",
     chance: `the chance that ${s.risk}`};
   const flips = el("ul", "pyagrum-flips", "", place);
-  for (const flip of s.flips || []) {
+  const turns = (s.flips || []).map(flip => {
     const now = best === 0 ? "act" : "wait";
     const turn = flip.below === now ? ["over", flip.above] : ["under", flip.below];
-    el("li", "", `With ${quantity[flip.of]} ${turn[0]} ${Number(flip.scale.toPrecision(3))} times what it is: ` +
-      (turn[1] === "act" ? `${s.act} now.` : "wait."), flips);
-  }
+    return {flip, item: el("li", "", `With ${quantity[flip.of]} ${turn[0]} ${Number(flip.scale.toPrecision(3))} times what it is: ` +
+      (turn[1] === "act" ? `${s.act} now.` : "wait."), flips)};
+  });
   el("p", "pyagrum-risk", "The plan follows the chances and costs as given. pyAgrum cannot know that they are right.", place);
 
-  function walk(k, animate) {
+  // The claim's own numbers, each where one number stands for every period.
+  const one = key => {
+    const values = [].concat(s[key]);
+    return values.every(value => value === values[0]) ? values[0] : undefined;
+  };
+  const own = {act_cost: one("act_cost"), wrong_cost: one("wrong_cost"), gain: s.gain, chance: one("chance"), discount: s.discount,
+    after: s.after};
+  const amount = (key, value, named = true) => key === "chance" ? pct(value) : num(value, named ? unit : "");
+  // Worlds pyAgrum worked out: one number moved from the claim's own toward where acting now and waiting trade places, and
+  // on past it as far as pyAgrum looked: to ten times as much, or a chance up to certain.
+  function elsewhere(moved) {
+    if (moved.length === 1) {
+      const [[key, value]] = moved, base = own[key], flip = turns.find(turn => turn.flip.of === key)?.flip;
+      if (flip && typeof value === "number" && Number.isFinite(value) && base > 0) {
+        const scale = value / base, end = key === "chance" ? 1 / base : 10;
+        if (flip.scale > 1 ? scale >= 1 && scale <= end : scale >= 0 && scale <= 1) {
+          const move = scale < flip.scale ? flip.below : flip.above;
+          const what = move === "act" ? `${s.act} now` : `wait, at least through ${s.periods[0]}`;
+          const named = key === "chance" && n > 1 ? quantity.chance + " in each period" : quantity[key];
+          return {move, flip, head: `If ${named} were ${amount(key, value)} instead of ${amount(key, base, false)}: ` +
+            `${move === s.plan[0] ? "still " : ""}best to ${what}. The choice turns at ${amount(key, base * flip.scale)}. ` +
+            "What each plan costs there was not worked out."};
+        }
+      }
+    }
+    return {move: null, flip: null, head: "pyAgrum worked nothing out for this world." +
+      (turns.length ? " It has only where the choice turns as one number moves, listed below." : "")};
+  }
+
+  // k: the period it acts in, n for never; first: all a world has, its first move, "act" or "wait", or "none".
+  function walk(k, animate, first = null) {
     line.classList.toggle("still", !animate || still());
-    marker.style.left = `calc(${(100 * (k + .5) / (n + 1)).toFixed(2)}% - 6px)`;
+    const at = first ? (first === "act" ? 0 : null) : k;
+    marker.hidden = at === null;
+    if (at !== null) marker.style.left = `calc(${(100 * (at + .5) / (n + 1)).toFixed(2)}% - 6px)`;
     cells.forEach(({cell, doing}, i) => {
-      cell.classList.toggle("waited", i < k);
-      cell.classList.toggle("acted", i === k);
-      doing.textContent = i < k ? "wait" : i > k ? "" : k < n || s.after === "act anyway" ? s.act : "done waiting";
+      const waited = first ? first === "wait" && i === 0 : i < k, acted = first ? first === "act" && i === 0 : i === k;
+      cell.classList.toggle("waited", waited);
+      cell.classList.toggle("acted", acted);
+      doing.textContent = waited ? "wait" : !acted ? "" : first || k < n || s.after === "act anyway" ? s.act : "done waiting";
     });
   }
   function render(k, grown, animate) {
@@ -621,12 +726,28 @@ function wait(place, s) {
       `${num(s.plans[k] - s.plans[best], unit)} more than the best plan.`;
     walk(chosen, animate);
     box.classList.toggle("still", !animate || still());
-    rows.forEach(({row, fill, cost}, i) => {
+    rows.forEach(({row, fill, cost, value}, i) => {
+      row.classList.remove("blank");
+      value.textContent = num(cost, unit);
       fill.style.width = grown ? (100 * Math.abs(cost) / top).toFixed(2) + "%" : "0%";
       row.setAttribute("aria-pressed", String(i === k));
     });
+    for (const {item} of turns) item.classList.remove("used");
+  }
+  function there(found, animate) {
+    head.textContent = found.head;
+    walk(null, animate, found.move || "none");
+    box.classList.toggle("still", !animate || still());
+    rows.forEach(({row, fill, value}) => {
+      row.classList.add("blank");
+      value.textContent = "";
+      fill.style.width = "0%";
+      row.setAttribute("aria-pressed", "false");
+    });
+    for (const {flip, item} of turns) item.classList.toggle("used", flip === found.flip);
   }
   function choose(k) {
+    if (world) return;
     current = k === current ? null : k;
     render(current, true, true);
   }
@@ -636,11 +757,15 @@ function wait(place, s) {
       clearTimeout(timer);
       current = null;
       render(0, false, false);
-      timer = setTimeout(() => render(null, true, true), still() ? 0 : 400);
+      timer = setTimeout(() => world ? there(elsewhere(world), true) : render(null, true, true), still() ? 0 : 400);
     },
-    pull(state) {
-      if (!state || !Object.keys(state).length) { current = null; return render(null, true, true); }
-      if (Number.isInteger(state.plan) && state.plan >= 0 && state.plan <= n) { current = state.plan; render(current, true, true); }
+    pull(next) {
+      const moved = moves(next, own);
+      world = moved.length ? moved : null;
+      current = null;
+      rest(place, !!world);
+      if (world) there(elsewhere(world), true);
+      else render(null, true, true);
     }};
   if (typeof IntersectionObserver === "function" && !still()) render(0, false, false);
   else render(null, true, false);
@@ -654,5 +779,5 @@ export function show(place, check) {
   place.classList.add("pyagrum-" + shows.kind);
   const form = kinds[shows.kind](place, shows, check);
   forms.set(check, form);
-  return {move: () => form.replay(), pull: state => form.pull(state)};
+  return {move: () => form.replay(), pull: world => form.pull(world)};
 }

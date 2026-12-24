@@ -66,56 +66,146 @@ for (const [value, unit, said] of [[1561.03, "pounds", "1,561 pounds"], [78.75, 
   expect(all(sentence, node => node.classes().includes("pyagrum-glyph")).length === 0, "dropped: no glyph");
 }
 
-{ // Smoking: the fair comparison, and what cutting an arrow or holding age equal shows.
+const values = place => text(place, "pyagrum-value");
+const buttons = place => all(place, node => node.tagName === "button");
+
+{ // Smoking: the fair comparison. Holding age equal and cutting an arrow are the form's own; the thread carries worlds.
   const {place, made, head, sentence} = form("whickham");
   expect(head() === "With age held equal, it is 30% against 26%.", "whickham head: " + head());
   expect(text(sentence, "pyagrum-number")[0] === "30%", "whickham: the glyph sits under 30%");
-  expect(JSON.stringify(text(place, "pyagrum-value")) === '["30%","26%"]', "whickham bars: " + text(place, "pyagrum-value"));
-  made.pull({cut: ["smokes", "died"]});
+  expect(JSON.stringify(values(place)) === '["30%","26%"]', "whickham bars: " + values(place));
+  const chips = all(place, node => node.classes().includes("pyagrum-chip"));
+  press(chips.find(chip => chip.textContent === "smoking → dying within 20 years"));
   expect(head() === "Without the arrow from smoking to dying within 20 years: just comparing, 21% against 33%; compared fairly, 28% against 28%.",
     "whickham cut: " + head());
   const taut = all(place, node => node.tagName === "path" && node.classes().includes("taut")).map(node => node.getAttribute("class"));
   expect(taut.filter(c => c.includes("arrow")).every(c => c.includes("link")) && taut.length === 4, "whickham cut leaves only age's links taut: " + taut);
-  made.pull({hold: ["age"]});
+  press(chips.find(chip => chip.textContent === "age"));
   expect(head() === "With age held equal: 30% against 26%. That is the fair comparison.", "whickham hold: " + head());
-  made.pull({rule_out: "nothing like it"});
-  expect(head() === "With age held equal: 30% against 26%. That is the fair comparison.", "whickham ignores a pull it does not know");
-  made.pull({});
+  // A world pyAgrum worked out: everybody among the smokers.
+  made.pull({smokes: "yes"});
+  expect(head() === "As if everybody were among smokers: 30% died within 20 years.", "whickham everybody: " + head());
+  expect(JSON.stringify(values(place)) === '["30%",""]', "whickham everybody bars: " + values(place));
+  expect(text(place, "pyagrum-note")[0] === "Just comparing: 24% of smokers died within 20 years.", "whickham everybody note: " + text(place, "pyagrum-note"));
+  expect(text(place, "pyagrum-tag").includes("if yes"), "whickham: the moved thing is marked: " + text(place, "pyagrum-tag"));
+  expect(buttons(place).every(node => node.disabled) && place.classes().includes("pulled"), "whickham: its own controls rest while the thread is pulled");
+  press(chips.find(chip => chip.textContent === "age"));
+  expect(head() === "As if everybody were among smokers: 30% died within 20 years.", "whickham: a resting control changes nothing: " + head());
+  made.pull({smokes: "no"});
+  expect(head() === "As if everybody were among non-smokers: 26% died within 20 years.", "whickham everybody else: " + head());
+  expect(JSON.stringify(values(place)) === '["","26%"]', "whickham everybody else bars: " + values(place));
+  // Worlds it has nothing for: it says so, and shows no other world's answer.
+  const nothing = "pyAgrum worked nothing out for this world. It has one where everybody is among smokers, and one where everybody is among non-smokers.";
+  for (const world of [{age: "75 or more"}, {smokes: "yes", age: "18-24"}, {died: "yes"}, {smokes: "sometimes"}, {hold: ["age"]}]) {
+    made.pull(world);
+    expect(head() === nothing, `whickham ${JSON.stringify(world)}: ` + head());
+    expect(JSON.stringify(values(place)) === '["",""]', `whickham ${JSON.stringify(world)} bars: ` + values(place));
+    expect(!place.classes().includes("cannot"), `whickham ${JSON.stringify(world)}: nothing is not the cannot-be-known look`);
+    expect(!all(place, node => node.tagName === "path" && node.classes().includes("taut") && !node.classes().includes("plain")).length,
+      `whickham ${JSON.stringify(world)}: no thread is drawn taut`);
+  }
+  made.pull({age: "75 or more"});
+  expect(text(place, "pyagrum-tag").includes("if 75 or more"), "whickham: the moved age is marked: " + text(place, "pyagrum-tag"));
+  made.pull(null);
   expect(head() === "With age held equal, it is 30% against 26%.", "whickham back: " + head());
-  const chips = all(place, node => node.classes().includes("pyagrum-chip"));
+  expect(buttons(place).every(node => !node.disabled) && !place.classes().includes("pulled"), "whickham: its own controls come back");
+  made.pull({smokes: "yes"});
+  made.pull({});
+  expect(head() === "With age held equal, it is 30% against 26%.", "whickham back from {}: " + head());
   press(chips.find(chip => chip.textContent === "age → smoking"));
   expect(head().startsWith("Without the arrow from age to smoking: just comparing, 30% against 26%"), "whickham chip: " + head());
+  made.pull({smokes: "yes"});
+  made.move();
+  expect(head().startsWith("Just comparing"), "whickham: the move starts from just comparing: " + head());
 }
-{ // Without ages it cannot be known, and the form says so in its own look.
-  const {place, head} = form("whickham_without_age");
+{ // Without ages it cannot be known, and the form says so in its own look, in every world it has.
+  const {place, made, head} = form("whickham_without_age");
   expect(place.classes().includes("cannot"), "without age: the cannot-be-known look");
-  expect(JSON.stringify(text(place, "pyagrum-value")) === '["?","?"]', "without age bars: " + text(place, "pyagrum-value"));
+  expect(JSON.stringify(values(place)) === '["?","?"]', "without age bars: " + values(place));
   expect(head().startsWith("These numbers cannot say what smoking does to dying within 20 years: age could drive both"), "without age: " + head());
   expect(text(place, "pyagrum-tag").includes("measure this"), "without age: measuring age is marked");
+  made.pull({smokes: "yes"});
+  expect(head() === "These numbers cannot say what share died within 20 years as if everybody were among smokers: age could drive both, " +
+    "and nothing measured gets round it. Measuring age would let them.", "without age everybody: " + head());
+  expect(JSON.stringify(values(place)) === '["?",""]' && place.classes().includes("cannot"), "without age everybody bars: " + values(place));
 }
-{ // Oak: one group nobody was counted in; the group that was seen is still shown.
-  const {place} = form("oak");
-  expect(JSON.stringify(text(place, "pyagrum-value")) === '["27%","?"]', "oak bars: " + text(place, "pyagrum-value"));
+{ // Oak: one group nobody was counted in; the group that was seen is still shown, and so is everybody in it.
+  const {place, made, head} = form("oak");
+  expect(JSON.stringify(values(place)) === '["27%","?"]', "oak bars: " + values(place));
+  made.pull({oak: "yes"});
+  expect(head().startsWith("As if everybody were among ") && head().includes(": 27% "), "oak everybody seen: " + head());
+  made.pull({oak: "no"});
+  expect(head().startsWith("These numbers cannot say what share ") && head().includes("nobody was counted with"), "oak everybody unseen: " + head());
 }
-{ // Wi-Fi: the first check is marked, the worthless one too, and an answer moves the belief as pyAgrum worked it out.
+{ // Wi-Fi: the first check is marked, the worthless one too. Answering a check is the form's own, and a world on the thread.
   const {place, made, head} = form("wifi");
   const tags = text(place, "pyagrum-tag");
   expect(tags.includes("check first · 5 minutes") && tags.includes("worth nothing · 1 minute"), "wifi tags: " + tags);
-  made.pull({answer: ["cable_slow", "yes"]});
-  expect(JSON.stringify(text(place, "pyagrum-value").slice(0, 4)) === '["3.1%","16%","50%","31%"]', "wifi after yes: " + text(place, "pyagrum-value"));
-  expect(head().startsWith("Suppose the answer is yes to whether the cable is slow in the evening too. Limit that device: 138 minutes"), "wifi: " + head());
+  const cable = buttons(place).find(node => node.classes().includes("pyagrum-node") && node.textContent.startsWith("whether the cable"));
+  press(cable);
+  press(buttons(place).find(node => node.classes().includes("pyagrum-chip") && node.textContent === "yes"));
+  const after = "Suppose the answer is yes to whether the cable is slow in the evening too. Limit that device: 138 minutes";
+  expect(JSON.stringify(values(place).slice(0, 4)) === '["3.1%","16%","50%","31%"]', "wifi after yes: " + values(place));
+  expect(head().startsWith(after), "wifi: " + head());
   expect(!text(place, "pyagrum-tag").some(tag => tag.startsWith("worth nothing")), "wifi: worth nothing is pyAgrum's answer only");
+  made.pull({cable_slow: "yes"});
+  expect(head().startsWith(after) && JSON.stringify(values(place).slice(0, 4)) === '["3.1%","16%","50%","31%"]', "wifi world: " + head());
+  expect(text(place, "pyagrum-tag").includes("answered yes"), "wifi world: the answered check is marked");
+  expect(buttons(place).every(node => node.disabled), "wifi: its own controls rest while the thread is pulled");
+  press(cable);
+  expect(all(place, node => node.classes().includes("answers"))[0].hidden === true, "wifi: a resting check asks nothing");
+  made.pull({fault: "router overheats"});
+  expect(head() === "Suppose it is router overheats. Buy a new router: 120 minutes on average.", "wifi known: " + head());
+  expect(JSON.stringify(values(place)) === '["0%","100%","0%","0%","120 minutes"]', "wifi known values: " + values(place));
+  expect(text(place, "pyagrum-tag").includes("if router overheats"), "wifi known: the cause is marked");
+  for (const world of [{cable_slow: "yes", fine_alone: "no"}, {cable_slow: "maybe"}, {router: "on"}]) {
+    made.pull(world);
+    expect(head() === "pyAgrum worked nothing out for this world. It has one for each answer to one check, and one for each cause it could be.",
+      `wifi ${JSON.stringify(world)}: ` + head());
+    expect(values(place).every(value => value === ""), `wifi ${JSON.stringify(world)}: no belief, no costs: ` + values(place));
+  }
+  made.pull({});
+  expect(head().startsWith("First check whether the cable is slow in the evening too: 106 minutes"), "wifi back: " + head());
+  expect(buttons(place).every(node => !node.disabled), "wifi: its own controls come back");
 }
-{ // The boiler: the plan, and another plan when pressed.
+{ // The boiler: the plan, and another plan when pressed. One cost moved toward where the choice turns, and past it, is a world.
   const {check, place, made, head} = form("boiler");
   expect(check.details.says.startsWith(head()), "boiler head is pyAgrum's own sentence: " + head());
-  made.pull({plan: 0});
+  const plans = buttons(place).filter(node => node.classes().includes("pyagrum-row"));
+  press(plans[0]);
   expect(head() === "Replace the boiler now: 2,380 pounds on average, 819 pounds more than the best plan.", "boiler plan 0: " + head());
   expect(text(place, "pyagrum-doing")[0] === "replace the boiler", "boiler plan 0 acts in winter 1");
+  made.pull({act_cost: 2000});
+  expect(head() === "If the cost of acting were 2,000 pounds instead of 2,900: best to replace the boiler now. The choice turns at 2,081 pounds. " +
+    "What each plan costs there was not worked out.", "boiler cheaper: " + head());
+  expect(text(place, "pyagrum-doing").join("|") === "replace the boiler||||", "boiler cheaper acts now: " + text(place, "pyagrum-doing"));
+  expect(values(place).slice(5).every(value => value === "") && plans.every(node => node.disabled), "boiler cheaper: no plan's cost is shown");
+  expect(all(place, node => node.classes().includes("used")).length === 1, "boiler cheaper: the turn it read is marked");
+  made.pull({act_cost: 2500});
+  expect(head() === "If the cost of acting were 2,500 pounds instead of 2,900: still best to wait, at least through winter 1. " +
+    "The choice turns at 2,081 pounds. What each plan costs there was not worked out.", "boiler a little cheaper: " + head());
+  expect(text(place, "pyagrum-doing").join("|") === "wait||||", "boiler a little cheaper waits: " + text(place, "pyagrum-doing"));
+  made.pull({wrong_cost: 6000});
+  expect(head().startsWith("If the cost when it breaks down were 6,000 pounds instead of 3,700: best to replace the boiler now. The choice turns at 5,594 pounds."),
+    "boiler dearer breakdown: " + head());
+  for (const world of [{act_cost: 4000}, {act_cost: 2900 * 11}, {chance: 0.1}, {act_cost: "cheap"}, {plan: 0}, {act_cost: 2000, gain: 200}]) {
+    made.pull(world);
+    expect(head() === "pyAgrum worked nothing out for this world. It has only where the choice turns as one number moves, listed below.",
+      `boiler ${JSON.stringify(world)}: ` + head());
+    expect(text(place, "pyagrum-doing").every(doing => doing === "") && values(place).slice(5).every(value => value === ""),
+      `boiler ${JSON.stringify(world)}: shows no plan`);
+  }
+  made.pull({act_cost: 2900});
+  expect(check.details.says.startsWith(head()) && plans.every(node => !node.disabled), "boiler: its own numbers are the claim's world: " + head());
 }
-{ // The ticket: wait a week.
-  const {check, head} = form("ticket");
+{ // The ticket: wait a week. Its costs differ by week, so one number for them all is a world it has nothing for.
+  const {check, made, head} = form("ticket");
   expect(check.details.says.startsWith(head()), "ticket head is pyAgrum's own sentence: " + head());
+  made.pull({wrong_cost: 200});
+  expect(head() === "If the cost when it sells out were 200 euros instead of 150: best to buy the ticket now. The choice turns at 175 euros. " +
+    "What each plan costs there was not worked out.", "ticket dearer: " + head());
+  made.pull({act_cost: 60});
+  expect(head().startsWith("pyAgrum worked nothing out for this world."), "ticket one cost for every week: " + head());
 }
 console.log(problems.length + " problems");
 for (const problem of problems) console.log(" - " + problem);

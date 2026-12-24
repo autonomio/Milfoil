@@ -43,7 +43,8 @@
 .solver-form[data-solver="pyagrum"] .pyagrum-tag[data-kind=held],
 .solver-form[data-solver="pyagrum"] .pyagrum-tag[data-kind=through] { color: var(--pa-blue) }
 .solver-form[data-solver="pyagrum"] .pyagrum-tag[data-kind=first],
-.solver-form[data-solver="pyagrum"] .pyagrum-tag[data-kind=measure] { color: var(--pa-pink); font-weight: 600 }
+.solver-form[data-solver="pyagrum"] .pyagrum-tag[data-kind=measure],
+.solver-form[data-solver="pyagrum"] .pyagrum-tag[data-kind=world] { color: var(--pa-pink); font-weight: 600 }
 
 .solver-form[data-solver="pyagrum"] .arrow { fill: none; stroke: var(--pa-line); stroke-width: 1.3; stroke-dasharray: 5 4 }
 .solver-form[data-solver="pyagrum"] .arrow.taut { stroke-dasharray: none; stroke-width: 2.6 }
@@ -93,6 +94,9 @@
 .solver-form[data-solver="pyagrum"] .pyagrum-row.unknown .pyagrum-track::after { color: var(--pa-ink); text-shadow: 0 0 3px var(--pa-paper), 0 0 3px var(--pa-paper) }
 .solver-form[data-solver="pyagrum"] .pyagrum-row.unknown + .pyagrum-row.unknown .pyagrum-track::after { content: none }
 .solver-form[data-solver="pyagrum"] .pyagrum-row.out .pyagrum-label { color: var(--pa-muted); text-decoration: line-through }
+/* A row the pulled world has nothing for: no fill, no value, no mark. */
+.solver-form[data-solver="pyagrum"] .pyagrum-row.blank .pyagrum-label { color: var(--pa-muted) }
+.solver-form[data-solver="pyagrum"] .pyagrum-row.blank .pyagrum-track { background: none; box-shadow: inset 0 0 0 1px var(--pa-faint) }
 .solver-form[data-solver="pyagrum"] .pyagrum-costs .pyagrum-fill { background: var(--pa-muted) }
 .solver-form[data-solver="pyagrum"] .pyagrum-costs .first .pyagrum-fill { background: var(--pa-pink) }
 .solver-form[data-solver="pyagrum"] .plans .pyagrum-fill { background: var(--pa-muted) }
@@ -110,6 +114,12 @@
 .solver-form[data-solver="pyagrum"] .pyagrum-chip:hover { border-color: var(--pa-ink) }
 .solver-form[data-solver="pyagrum"] .pyagrum-chip[aria-pressed=true] { border-color: var(--pa-pink); color: var(--pa-pink) }
 .solver-form[data-solver="pyagrum"] .pyagrum-chip.back { border-style: dashed; margin-top: 4px }
+/* While the claim's thread is pulled, the form's own controls rest. */
+.solver-form[data-solver="pyagrum"].pulled button:disabled { cursor: default }
+.solver-form[data-solver="pyagrum"].pulled button:disabled:hover { background: none }
+.solver-form[data-solver="pyagrum"].pulled .pyagrum-chip:disabled { opacity: .55; border-color: var(--pa-line) }
+.solver-form[data-solver="pyagrum"].pulled button.pyagrum-node:disabled:hover { border-color: var(--pa-line) }
+.solver-form[data-solver="pyagrum"].pulled .hit { pointer-events: none }
 
 /* Waiting: the periods, the chance that it goes wrong in each, and when to act. */
 .solver-form[data-solver="pyagrum"] .pyagrum-time { position: relative; display: grid; gap: 4px; margin: 10px 0 4px; padding-bottom: 20px }
@@ -129,6 +139,7 @@
   transition: left .9s cubic-bezier(.45, 0, .55, 1);
 }
 .solver-form[data-solver="pyagrum"] .pyagrum-flips { margin: 6px 0 0; padding-left: 1.1rem; color: var(--pa-muted); font-size: 13px }
+.solver-form[data-solver="pyagrum"] .pyagrum-flips .used { color: var(--pa-ink); font-weight: 600 }
 
 /* The glyph under the sentence's number: the same thing in ten pixels. Press it to see the move again. */
 .pyagrum-number { position: relative; display: inline-block; padding-bottom: 11px; line-height: 1.1 }

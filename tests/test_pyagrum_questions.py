@@ -342,6 +342,16 @@ class Wifi(unittest.TestCase):
         for fault, share in zip(FAULTS, joint):
             self.assertAlmostEqual(pull["belief"][fault], share / sum(joint), places=3)
 
+    def test_with_the_fault_known_the_fix_is_the_cheapest_for_it_and_no_check_pays(self):
+        known = {p["cause"]: p for p in self.found.details["shows"]["pulls"] if p["pull"] == "known"}
+        self.assertEqual(sorted(known), sorted(FAULTS))
+        for k, fault in enumerate(FAULTS):
+            cost, fix = by_hand_wifi([1.0 if i == k else 0.0 for i in range(len(FAULTS))])
+            self.assertEqual(known[fault]["now"], {"cost": round(cost, 1), "fix": fix})
+            self.assertEqual(known[fault]["belief"], {other: 1.0 if other == fault else 0.0 for other in FAULTS})
+            self.assertEqual((known[fault]["first"], known[fault]["next"]), (None, None))
+        self.assertEqual(known["router overheats"]["now"], {"cost": 120.0, "fix": "buy a new router"})
+
 
 # ---------------------------------------------------------------- 6 engineering and money: the boiler
 
