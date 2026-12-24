@@ -151,16 +151,19 @@ export function show(place, check, context = {}) {
   const small = check.details.small, code = columns.some(column => column.own);
   let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false;
   const give = columns.map(column => tenth(column.high - column.low));
-  // The result's scale is set once, by the beads before and now and the reader's limit, so that it never jumps and a long
-  // tail of draws does not squeeze the beads into a tower.
-  const view = columns.map(column => [column.low, column.high]);
-  {
-    const seen = [...shows.show.map(i => model.result[i]), ...(shows.before?.results ?? []), claim[1]];
-    let low = Math.min(...seen), high = Math.max(...seen);
-    const margin = (high - low) * 0.04 || Math.abs(high) * 0.1 || 1;
-    view[result] = [low - margin, high + margin];
+  // The result's scale fits the beads on show, before your results or now, so that they spread out instead of piling into a
+  // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a note points to it.
+  function fit(values) {
+    let low = Math.min(...values), high = Math.max(...values);
+    const width = high - low;
+    if (claim[1] >= low - width && claim[1] <= high + width) [low, high] = [Math.min(low, claim[1]), Math.max(high, claim[1])];
+    const margin = (high - low) * 0.05 || Math.abs(high) * 0.1 || 1;
+    return [low - margin, high + margin];
   }
-  let tallest = 0;
+  const nowView = fit(shows.show.map(i => model.result[i])), beforeView = shows.before ? fit(shows.before.results) : nowView;
+  let zoom = null, tallest = 0; // zoom: the result's scale while the move opens it up.
+  const span = c => c === result ? zoom ?? (when === "before" ? beforeView : nowView) : [columns[c].low, columns[c].high];
+  const BEAD = 7;
 
   const root = make("div", "pymc");
   const head = make("p", "pymc-head");
@@ -196,7 +199,11 @@ export function show(place, check, context = {}) {
   for (const [button, side] of [[before, "before"], [now, "now"]]) {
     button.type = "button";
     button.setAttribute("role", "radio");
-    button.addEventListener("click", () => { when = side; rings = []; pulled = []; said = null; elsewhere = false; draw(); });
+    // From before your results to now, the beads travel there as in the move. Each side has its own scale for the result.
+    button.addEventListener("click", () => {
+      if (side === "now" && when === "before") return move();
+      when = side; rings = []; pulled = []; said = null; elsewhere = false; which.value = ""; draw();
+    });
   }
   if (shows.before) sides.append(before, now);
   const ring = make("div", "pymc-ring"), details = make("span", "pymc-detail");
@@ -227,14 +234,21 @@ export function show(place, check, context = {}) {
   function layout() {
     const width = size(), pad = 12, gap = 50, top = 26;
     const y = drawn.map((_, k) => top + k * gap);
-    return {width, pad, y, x: (c, v) => {
-      const [low, high] = view[c], span = high - low || 1;
-      return pad + (width - 2 * pad) * Math.min(1, Math.max(0, (v - low) / span));
-    }};
+    const x = (c, v, [low, high] = span(c)) => pad + (width - 2 * pad) * Math.min(1, Math.max(0, (v - low) / (high - low || 1)));
+    return {width, pad, y, x, base: y.at(-1) + 22};
+  }
+  // Where each bead sits: at its value, stacked where beads meet.
+  function stack(values, place) {
+    const stacks = new Map();
+    return values.map(value => {
+      const bin = Math.round(place(value) / BEAD), level = stacks.get(bin) ?? 0;
+      stacks.set(bin, level + 1);
+      return [bin * BEAD, level];
+    });
   }
 
-  function draw(from) {
-    const {width, pad, y, x} = layout();
+  function draw() {
+    const {width, pad, y, x, base} = layout();
     art.replaceChildren();
     const weighed = when === "now" && (rings.length || pulled.length) ? weigh(model, [...rings, ...pulled]) : null;
     const lost = weighed && weighed.odds == null;
@@ -243,11 +257,7 @@ export function show(place, check, context = {}) {
     const threads = shape("g", {class: "pymc-threads"});
     if (shown && !lost) {
       for (const i of shown) {
-        const points = drawn.map((c, k) => {
-          const to = x(c, model.values[c][i]);
-          const start = from === "fan" ? x(c, columns[c].best ?? (columns[c].low + columns[c].high) / 2) : to;
-          return `${start.toFixed(1)},${y[k]}`;
-        });
+        const points = drawn.map((c, k) => `${x(c, model.values[c][i]).toFixed(1)},${y[k]}`);
         threads.append(shape("polyline", {points: points.join(" "), class: model.holds[i] ? "pymc-thread pymc-yes" : "pymc-thread", "data-draw": i}));
       }
     }
@@ -257,7 +267,7 @@ export function show(place, check, context = {}) {
       const column = columns[c], group = shape("g", {class: c === result ? "pymc-scale pymc-result" : "pymc-scale", "data-column": column.name});
       const name = shape("text", {x: pad, y: y[k] - 8, class: "pymc-name"});
       name.textContent = label(column.name) + (c === result ? "" : column.own ? " (the code's own)" : "");
-      const [first, last] = view[c], low = shape("text", {x: pad, y: y[k] + 14, class: "pymc-end"});
+      const [first, last] = span(c), low = shape("text", {x: pad, y: y[k] + 14, class: "pymc-end"});
       low.textContent = coarse(first, last - first) + unit(column);
       const high = shape("text", {x: width - pad, y: y[k] + 14, class: "pymc-end", "text-anchor": "end"});
       high.textContent = coarse(last, last - first) + unit(column);
@@ -266,7 +276,8 @@ export function show(place, check, context = {}) {
       const hit = shape("line", {x1: pad, x2: width - pad, y1: y[k], y2: y[k], class: "pymc-hit"});
       hit.addEventListener("click", event => {
         const box = art.getBoundingClientRect(), at = (event.clientX - box.left) / (box.width || width) * width;
-        choose(c, view[c][0] + Math.min(1, Math.max(0, (at - pad) / (width - 2 * pad))) * (view[c][1] - view[c][0]));
+        const [first, last] = span(c);
+        choose(c, first + Math.min(1, Math.max(0, (at - pad) / (width - 2 * pad))) * (last - first));
       });
       group.append(name, low, high, axis, hit);
       for (const {column: ringed, value, give: g} of [...rings, ...pulled].filter(r => r.column === c)) {
@@ -274,26 +285,27 @@ export function show(place, check, context = {}) {
                      shape("circle", {cx: x(c, value), cy: y[k], r: 6, class: "pymc-ringed", "data-ringed": ringed}));
       }
       if (c === result) {
-        const at = x(result, claim[1]);
+        const at = x(result, claim[1]), off = claim[1] < first ? -1 : claim[1] > last ? 1 : 0;
         group.append(shape("line", {x1: at, x2: at, y1: y[k] - 10, y2: y[k] + 6, class: "pymc-limit"}));
+        if (off) {
+          const note = shape("text", {x: width - pad, y: y[k] - 8, class: "pymc-limit-note", "text-anchor": "end"});
+          const limit = coarse(claim[1], Math.abs(claim[1] - (off < 0 ? first : last))) + unit(column);
+          note.textContent = off < 0 ? `← limit ${limit}` : `limit ${limit} →`;
+          group.append(note);
+        }
       }
       art.append(group);
     });
     // The beads: 100 results, stacked under the result scale, filled where the claim holds.
-    const beads = shape("g", {class: lost || elsewhere ? "pymc-beads pymc-lost" : "pymc-beads"}), base = y.at(-1) + 22, d = 7;
+    const beads = shape("g", {class: lost || elsewhere ? "pymc-beads pymc-lost" : "pymc-beads"});
     const results = when === "before" ? shows.before.results : (shown ?? shows.show).map(i => model.result[i]);
     const yes = when === "before" ? shows.before.holds : (shown ?? shows.show).map(i => model.holds[i]);
-    const stacks = new Map();
-    results.forEach((value, n) => {
-      const cx = x(result, value), bin = Math.round(cx / d), level = stacks.get(bin) ?? 0;
-      stacks.set(bin, level + 1);
-      const bead = shape("circle", {cx: (bin * d).toFixed(1), cy: (base + level * (d - 1)).toFixed(1), r: d / 2 - 0.6,
-                                    class: yes[n] ? "pymc-bead pymc-yes" : "pymc-bead", "data-bead": n});
-      beads.append(bead);
-    });
+    const places = stack(results, value => x(result, value));
+    places.forEach(([cx, level], n) => beads.append(shape("circle", {cx: cx.toFixed(1), cy: (base + level * (BEAD - 1)).toFixed(1),
+      r: BEAD / 2 - 0.6, class: yes[n] ? "pymc-bead pymc-yes" : "pymc-bead", "data-bead": n})));
     art.append(beads);
-    tallest = Math.max(tallest, ...stacks.values(), 4);
-    const height = base + tallest * (d - 1) + 6;
+    tallest = Math.max(tallest, ...places.map(([, level]) => level + 1), 4);
+    const height = base + tallest * (BEAD - 1) + 6;
     art.setAttribute("viewBox", `0 0 ${width} ${height}`);
     art.setAttribute("width", width);
     art.setAttribute("height", height);
@@ -323,31 +335,65 @@ export function show(place, check, context = {}) {
     details.hidden = which.value === "";
   }
 
-  // The one move: the beads go from before your results to now, or the worlds fan out from your best guesses.
+  // The one move. With results: the worlds from before them gather where your results put them, on the old scale, and then
+  // the scale opens up around them. Without: the worlds fan out from your best guesses. The page is drawn as it ends first,
+  // and only the beads and threads travel there.
   function move() {
-    if (still()) { when = "now"; draw(); return; }
     cancelAnimationFrame(moving);
+    rings = []; pulled = []; said = null; elsewhere = false; which.value = "";
+    if (still()) { when = "now"; draw(); return; }
+    const places = () => [...art.querySelectorAll(".pymc-bead")].map(bead => [+bead.getAttribute("cx"), +bead.getAttribute("cy")]);
+    const {y, x, base} = layout();
+    let first = null, wasYes = null;
     if (shows.before) {
-      when = "before"; rings = []; pulled = []; said = null; draw();
-      const from = [...art.querySelectorAll("circle")].map(bead => [bead.getAttribute("cx"), bead.getAttribute("cy")]);
-      when = "now"; draw();
-      const beads = [...art.querySelectorAll("circle")], to = beads.map(bead => [bead.getAttribute("cx"), bead.getAttribute("cy")]);
-      const started = performance.now();
-      const step = time => {
-        const t = Math.min(1, (time - started) / 900), ease = t * t * (3 - 2 * t);
-        beads.forEach((bead, n) => {
-          const [fx, fy] = from[n] ?? to[n], [tx, ty] = to[n];
-          bead.setAttribute("cx", (+fx + (tx - fx) * ease).toFixed(1));
-          bead.setAttribute("cy", (+fy + (ty - fy) * ease).toFixed(1));
-        });
-        if (t < 1) moving = requestAnimationFrame(step);
-      };
-      moving = requestAnimationFrame(step);
-    } else {
-      draw("fan");
-      root.classList.add("pymc-fanning");
-      moving = requestAnimationFrame(() => { draw(); root.classList.remove("pymc-fanning"); });
+      when = "before"; draw();
+      first = places();
+      wasYes = shows.before.holds;
     }
+    when = "now"; draw();
+    const beads = [...art.querySelectorAll(".pymc-bead")], last = places(), nowYes = shows.show.map(i => model.holds[i]);
+    const threads = [...art.querySelectorAll(".pymc-thread")], ends = threads.map(thread => thread.getAttribute("points").split(" ").map(p => p.split(",").map(Number)));
+    const scale = art.querySelector(".pymc-result"), labels = scale ? [...scale.querySelectorAll(".pymc-end")] : [], limit = scale?.querySelector(".pymc-limit");
+    // Gathered on the old scale the beads pile up, packed closer so that the pile fits the drawing as it ends.
+    const piled = shows.before ? stack(shows.show.map(i => model.result[i]), value => x(result, value, beforeView)) : [];
+    const room = +art.getAttribute("height") - base - 6, rise = Math.min(BEAD - 1, room / Math.max(1, ...piled.map(([, level]) => level + 1)));
+    const middle = shows.before ? piled.map(([cx, level]) => [cx, base + level * rise])
+      : last.map(() => [x(result, columns[result].best ?? (nowView[0] + nowView[1]) / 2), base]);
+    const starts = shows.before ? null : ends.map(points => points.map(([, py], k) => [x(drawn[k], columns[drawn[k]].best ?? (span(drawn[k])[0] + span(drawn[k])[1]) / 2), py]));
+    const put = (from, to, t) => beads.forEach((bead, n) => {
+      const [fx, fy] = from[n] ?? to[n], [tx, ty] = to[n];
+      bead.setAttribute("cx", (fx + (tx - fx) * t).toFixed(1));
+      bead.setAttribute("cy", (fy + (ty - fy) * t).toFixed(1));
+    });
+    const paint = yes => beads.forEach((bead, n) => bead.setAttribute("class", yes[n] ? "pymc-bead pymc-yes" : "pymc-bead"));
+    const open = t => { // The result's scale, from before your results to now.
+      const view = beforeView.map((end, e) => end + (nowView[e] - end) * t);
+      labels.forEach((text, e) => { text.textContent = coarse(view[e], view[1] - view[0]) + unit(columns[result]); });
+      const at = x(result, claim[1], view).toFixed(1);
+      limit?.setAttribute("x1", at); limit?.setAttribute("x2", at);
+    };
+    const ease = t => t * t * (3 - 2 * t), started = performance.now();
+    if (shows.before) {
+      root.classList.add("pymc-moving");
+      put(first, first, 1); paint(wasYes); open(0);
+    } else {
+      put(middle, middle, 1);
+      threads.forEach((thread, n) => thread.setAttribute("points", starts[n].map(([px, py]) => `${px.toFixed(1)},${py}`).join(" ")));
+    }
+    const step = time => {
+      const t = Math.min(1, (time - started) / (shows.before ? 1400 : 900));
+      if (shows.before) {
+        if (t < 0.5) { put(first, middle, ease(t / 0.5)); if (t >= 0.25) paint(nowYes); }
+        else { put(middle, last, ease((t - 0.5) / 0.5)); open(ease((t - 0.5) / 0.5)); paint(nowYes); root.classList.remove("pymc-moving"); }
+      } else {
+        const e = ease(t);
+        put(middle, last, e);
+        threads.forEach((thread, n) => thread.setAttribute("points",
+          ends[n].map(([px, py], k) => `${(starts[n][k][0] + (px - starts[n][k][0]) * e).toFixed(1)},${py}`).join(" ")));
+      }
+      if (t < 1) moving = requestAnimationFrame(step);
+    };
+    moving = requestAnimationFrame(step);
   }
 
   // A pull of the claim's thread: the same draws counted again for that world, or a plain word where there is nothing.
