@@ -361,6 +361,7 @@ export function show(place, check, context = {}) {
     const extra = [...(whole ? [form.anyway.best, form.anyway.worst] : []), ...(alone ? [form.shows.best.plan[0], form.shows.worst.plan[0]] : []),
                    ...(r.anyway || []).flatMap(bar => [bar.best, bar.worst])];
     const {lo, hi, clipLo, clipHi} = scale(form, r, extra);
+    const clip = value => Math.min(Math.max(value, clipLo), clipHi);
     const plotW = width - SIZE.left - SIZE.right, plotH = height - SIZE.top - bottom;
     const n = r.bars.length, pad = r.options ? 0 : Math.min(18, plotW / n / 2);
     const x = r.options ? i => SIZE.left + plotW * (i + .5) / n : value => SIZE.left + pad + (plotW - 2 * pad) * (value - r.low) / (r.high - r.low || 1);
@@ -438,9 +439,14 @@ export function show(place, check, context = {}) {
     });
     if (whole) {
       const own = r.options ? r.options.findIndex(o => String(o) === String(r.own)) : -1;
-      const at = (r.options ? x(own) : x(r.own)), side = at + barW * 1.6 > width - SIZE.right ? -1 : 1, cx = at + side * barW * 1.15;
+      const at = (r.options ? x(own) : x(r.own)), side = at + barW * 1.6 > width - SIZE.right ? -1 : 1;
       const a = Math.min(Math.max(form.anyway.best, clipLo), clipHi), b = Math.min(Math.max(form.anyway.worst, clipLo), clipHi);
       const top = Math.min(y(a), y(b)), height = Math.max(3, Math.abs(y(a) - y(b)));
+      // Over its own triangle, unless the bar at that setting is in the way: then just beside it.
+      const there = r.bars.find(bar => r.options ? String(bar.at) === String(r.own) : Math.abs(bar.at - r.own) <= 1e-9 * Math.max(1, Math.abs(r.own)));
+      const covers = there && finite(there.best) && finite(there.worst) &&
+        Math.min(y(clip(there.best)), y(clip(there.worst))) - 6 < top + height && Math.max(y(clip(there.best)), y(clip(there.worst))) + 6 > top;
+      const cx = covers ? at + side * barW * 1.15 : at;
       draw("rect", {x: cx - barW / 2 + .75, y: top, width: barW - 1.5, height, rx: barW / 2, class: "anyway"}, svg);
       boxes.push([cx - barW / 2 - 2, cx + barW / 2 + 2, top - 2, top + height + 2]);
       if (finite(form.anyway.value)) draw("circle", {cx, cy: y(Math.min(Math.max(form.anyway.value, clipLo), clipHi)), r: 2.2, class: "anyway-dot"}, svg);
@@ -456,7 +462,6 @@ export function show(place, check, context = {}) {
       draw("line", {x1: SIZE.left, x2: width - SIZE.right, y1: cut, y2: cut, class: "cut"}, svg);
     }
     // The limit's words, where they cover the fewest bars: above the line or below it, at one end or the other.
-    const clip = value => Math.min(Math.max(value, clipLo), clipHi);
     r.bars.forEach((bar, i) => {
       if (finite(bar.best) && finite(bar.worst)) boxes.push([xAt(i) - barW / 2 - 2, xAt(i) + barW / 2 + 2,
         Math.min(y(clip(bar.best)), y(clip(bar.worst))) - 15, Math.max(y(clip(bar.best)), y(clip(bar.worst))) + 2]);
@@ -545,7 +550,7 @@ export function show(place, check, context = {}) {
     if (r.bars.some(bar => bar.worstBroken.length)) item(svg => {
       swatch("broken-swatch")(svg);
       draw("text", {x: 8, y: 10, "text-anchor": "middle", class: "broken-mark"}, svg, "✕");
-    }, "the worst found breaks a need, so it does not count");
+    }, "grey with ✕: the worst found breaks a need, so it does not count");
     item(svg => draw("line", {x1: 8, x2: 8, y1: 0, y2: 12, class: "cursor"}, svg), "the bar read below");
   }
 
