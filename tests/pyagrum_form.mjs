@@ -168,6 +168,40 @@ const buttons = place => all(place, node => node.tagName === "button");
   expect(head().startsWith("First check whether the cable is slow in the evening too: 106 minutes"), "wifi back: " + head());
   expect(buttons(place).every(node => !node.disabled), "wifi: its own controls come back");
 }
+{ // Wi-Fi with no fix to price: the check that tells the most for its cost, no cost of putting it right, and what is next.
+  const {place, made, head} = form("wifi_unpriced");
+  const tells = "it tells the most about the fault for what it costs.";
+  expect(head() === "First check whether the router is hot to the touch: " + tells, "unpriced: " + head());
+  expect(text(place, "pyagrum-tag").includes("check first · 1 minute"), "unpriced tags: " + text(place, "pyagrum-tag"));
+  expect(JSON.stringify(values(place)) === '["35%","15%","30%","20%"]', "unpriced: how likely each is, and no costs: " + values(place));
+  const hot = buttons(place).find(node => node.classes().includes("pyagrum-node") && node.textContent.startsWith("whether the router"));
+  press(hot);
+  press(buttons(place).find(node => node.classes().includes("pyagrum-chip") && node.textContent === "yes"));
+  expect(head() === "Suppose the answer is yes to whether the router is hot to the touch. Most likely router overheats (57%). " +
+    "Check whether it is better on the 5 GHz band next: " + tells, "unpriced after yes: " + head());
+  expect(values(place).length === 4, "unpriced after yes: no costs: " + values(place));
+  press(buttons(place).find(node => node.classes().includes("pyagrum-row") && node.textContent.startsWith("Neighbours")));
+  expect(head() === "Suppose it is not neighbours crowd the channel. Most likely provider's line is overloaded (46%). " +
+    "Check whether the router is hot to the touch next: " + tells, "unpriced ruled out: " + head());
+  made.pull({fault: "router overheats"});
+  expect(head() === "Suppose it is router overheats. No check can tell more.", "unpriced known: " + head());
+  made.pull({router_hot: "no"});
+  expect(head() === "Suppose the answer is no to whether the router is hot to the touch. Most likely neighbours crowd the channel (41%). " +
+    "Check whether it is better on the 5 GHz band next: " + tells, "unpriced world: " + head());
+  made.pull({});
+  expect(head() === "First check whether the router is hot to the touch: " + tells, "unpriced back: " + head());
+}
+{ // Wi-Fi with the cable already found slow: it stays marked, and a world that changes it is one pyAgrum has nothing for.
+  const {place, made, head} = form("wifi_seen");
+  expect(text(place, "pyagrum-tag").includes("seen yes"), "seen: marked: " + text(place, "pyagrum-tag"));
+  expect(JSON.stringify(values(place).slice(0, 4)) === '["3.1%","16%","50%","31%"]', "seen: as if answered yes: " + values(place));
+  const answer = head();
+  made.pull({cable_slow: "yes"});
+  expect(head() === answer, "seen: restating what is seen is pyAgrum's answer: " + head());
+  made.pull({cable_slow: "no"});
+  expect(head().startsWith("pyAgrum worked nothing out for this world."), "seen: changing what is seen: " + head());
+  expect(text(place, "pyagrum-tag").includes("if no"), "seen: the changed check is the world's: " + text(place, "pyagrum-tag"));
+}
 { // The boiler: the plan, and another plan when pressed. One cost moved toward where the choice turns, and past it, is a world.
   const {check, place, made, head} = form("boiler");
   expect(check.details.says.startsWith(head()), "boiler head is pyAgrum's own sentence: " + head());

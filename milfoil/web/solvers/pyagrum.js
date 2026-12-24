@@ -505,9 +505,10 @@ function diagnose(place, s, check) {
   const back = button("pyagrum-chip back", "Back to pyAgrum's answer", place, () => choose(null));
   el("p", "pyagrum-risk", check.limitations?.[0] || "The drawing is a belief. Check it.", place);
 
-  // Whether a check is worth nothing is known for pyAgrum's answer only; after a pull it says just what is next.
+  // Whether a check is worth nothing is known for pyAgrum's answer only; after a pull it says just what is next. What was
+  // already seen when pyAgrum was asked stays marked in every view.
   function tagsFor(first, done = null) {
-    const tags = {};
+    const tags = Object.fromEntries(Object.entries(s.seen || {}).map(([name, state]) => [name, ["seen " + state, "held"]]));
     for (const [name, row] of Object.entries(s.checks)) {
       const price = num(row.price, unit);
       tags[name] = done?.[name] ? ["answered " + done[name], "held"]
@@ -517,10 +518,11 @@ function diagnose(place, s, check) {
     return tags;
   }
   const most = belief => causes.slice().sort((a, b) => belief[b] - belief[a]);
+  // What putting it right costs. With no fixes priced there is no cost: a check is picked for what it tells.
   function lines(now, first, next) {
     costs.replaceChildren();
-    const items = [];
-    if (now) items.push({label: `${cap(now.fix)} at once`, cost: now.cost});
+    if (!now) return;
+    const items = [{label: `${cap(now.fix)} at once`, cost: now.cost}];
     if (first && next) items.push({label: `Check ${say(first)} first`, cost: next.cost, first: true});
     const top = Math.max(...items.map(item => item.cost), 1);
     for (const item of items) {
@@ -546,7 +548,8 @@ function diagnose(place, s, check) {
     if (!p) return answer;
     const top = most(p.belief)[0];
     const then = p.now ? `${cap(p.now.fix)}: ${num(p.now.cost, unit)} on average` : `Most likely ${top} (${pct(p.belief[top])})`;
-    const next = p.first && p.next ? `, or check ${say(p.first)} first: ${num(p.next.cost, unit)}.` : ".";
+    const next = !p.first ? "." : p.now ? `, or check ${say(p.first)} first: ${num(p.next.cost, unit)}.`
+      : `. Check ${say(p.first)} next: it tells the most about ${say(s.cause)} for what it costs.`;
     const lead = p.pull === "answer" ? `Suppose the answer is ${p.answer} to ${say(p.check)}. `
       : p.pull === "known" ? `Suppose it is ${p.cause}. ` : `Suppose it is not ${p.cause}. `;
     return {belief: p.belief, tags: tagsFor(p.first, p.pull === "answer" ? {[p.check]: p.answer} : {}), now: p.now, first: p.first,

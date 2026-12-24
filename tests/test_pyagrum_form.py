@@ -15,8 +15,21 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 import test_pyagrum_questions as questions  # noqa: E402
 
+
+def unpriced(binding):
+    """The same fault with no fix to price, as a desk turn once asked it: the check that tells the most for its cost."""
+    return binding | {"diagnose": {key: value for key, value in binding["diagnose"].items() if key not in ("fixes", "if_it_fails")}}
+
+
+def seen(binding, **already):
+    """The same fault with some checks already answered when pyAgrum is asked."""
+    ask = binding["diagnose"]
+    return binding | {"diagnose": ask | {"seen": already, "checks": {name: cost for name, cost in ask["checks"].items() if name not in already}}}
+
+
 ASKED = {"whickham": questions.whickham(), "whickham_without_age": questions.whickham(False), "oak": questions.oak(),
-         "wifi": questions.wifi(), "boiler": questions.boiler(), "ticket": questions.ticket()}
+         "wifi": questions.wifi(), "wifi_unpriced": unpriced(questions.wifi()), "wifi_seen": seen(questions.wifi(), cable_slow="yes"),
+         "boiler": questions.boiler(), "ticket": questions.ticket()}
 
 
 class LivingForm(unittest.TestCase):
