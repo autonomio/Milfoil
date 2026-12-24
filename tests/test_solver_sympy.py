@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from formalgen.small_model import Model, sentence, tidy
+from formalgen.small_model import Model, evaluate, sentence, tidy
 from formalgen.solver_minimums import _tidied
 from formalgen.solvers import _sympy_rule as R
 from formalgen.solvers import sympy as S
@@ -522,7 +522,7 @@ class Bounds(unittest.TestCase):
         with patch.object(S, "_rule", side_effect=RecursionError("deep")):
             (evidence,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
         self.assertEqual((evidence["status"], evidence["details"]["says"]), (plain["status"], plain["details"]["says"]))
-        self.assertNotIn("shows", evidence["details"])
+        self.assertEqual(evidence["details"]["shows"], {k: v for k, v in plain["details"]["shows"].items() if k != "rule"})
 
     def test_a_rule_is_the_same_where_numpy_and_the_maths_library_differ_in_their_last_bit(self):
         # Linux and a Mac may differ in the last bit of exp or pow. Every number numpy or the maths library gives is moved one
@@ -555,6 +555,293 @@ class Bounds(unittest.TestCase):
         self.assertEqual(R._outward(0.80000049, 1.6, True), 0.80001)
         self.assertEqual(R._outward(1234.5678, 1.6, False), 1234.56)
         self.assertEqual(R._outward(0.0012345, 3.25, False), 0.00123)
+
+
+def _evidence(spec, code=None, id="claim"):
+    """SymPy's evidence on one small model, with SymPy code beside it if given."""
+    from formalgen import milfoil as solving
+    from formalgen.milfoil import Claim, Stage, evaluate
+
+    parameters = dict(model=spec) | (dict(fuller=dict(sympy=dict(code=code))) if code else {})
+    with patch.object(solving, "FULLER", solving.CODE):
+        (evidence,) = evaluate(Claim(id=id, statement="A claim.", parameters=parameters), [Stage(("sympy",))])["evidence"]
+    return evidence
+
+
+def _side(text, m):
+    """Work an inequality SymPy wrote out, with the small model's own reading of formulas."""
+    from formalgen.small_model import _NUMERIC, COMPARE, read_condition
+
+    left, op, right = read_condition(text, m.quantities)
+    return lambda values: COMPARE[op](evaluate(left, values, _NUMERIC), evaluate(right, values, _NUMERIC))
+
+
+class Analysis(unittest.TestCase):
+    """What SymPy brings back from the formula alone: what it comes down to, what drops out, where it tips, what one step
+    more costs and what it takes as given."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.found = {name: _evidence(spec, id=name) for name, spec in MODELS.items()}
+
+    def test_what_it_comes_down_to_holds_exactly_where_the_claim_does(self):
+        expected = {"till": "seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers",
+                    "quarrel": "cool > answer", "heat": "10*gas_price*heat_per_unit_of_electricity > 9*electricity_price"}
+        for name, text in expected.items():
+            with self.subTest(name):
+                details, m = self.found[name]["details"], Model(MODELS[name])
+                self.assertEqual(details["comes_down_to"]["text"], text)
+                self.assertIn(f"It comes down to {text}.", details["says"])
+                holds = _side(text, m)
+                for point in _points(m, 400, seed=11):
+                    if abs(point[m.result] - m.limit) > 1e-6 * m.scale:
+                        self.assertEqual(bool(holds(m.best() | point)), bool(m.holds(point[m.result])), point)
+        self.assertNotIn("comes_down_to", self.found["bill"]["details"], "A sum would only say the claim again")
+        self.assertIn("It comes down to half life below 5.05 hours.", self.found["caffeine"]["details"]["says"])
+
+    def test_what_drops_out_changes_how_big_never_whether(self):
+        details, m = self.found["heat"]["details"], Model(MODELS["heat"])
+        self.assertEqual(details["comes_down_to"]["drops"], ["heat_needed"])
+        self.assertIn("Heat needed drops out: it changes how big extra cost of heat pump is, never whether it is below 0 euros a year.",
+                      details["says"])
+        rng = np.random.default_rng(5)
+        for point in _points(m, 100, seed=3):
+            sizes = m.at({**point, "heat_needed": rng.uniform(14, 18, 50)})
+            self.assertEqual(len(set(map(bool, m.holds(sizes)))), 1)
+            self.assertGreater(np.ptp(sizes), 0)
+
+    def test_one_step_more_is_the_rule_worked_out_and_its_rate_is_the_derivative(self):
+        for name, one in self.found.items():
+            m, cost = Model(MODELS[name]), one["details"]["shows"]["cost"]
+            for q, entry in cost.items():
+                with self.subTest(name=name, quantity=q):
+                    best = m.best()
+                    self.assertAlmostEqual(entry["adds"], float(m.at({**best, q: best[q] + entry["step"]}) - m.at(best)), delta=1e-5 * m.scale)
+                    if "per" not in entry:
+                        continue
+                    for point in _points(m, 20, seed=2):
+                        h = 1e-6 * (m.quantities[q]["high"] - m.quantities[q]["low"])
+                        slope = (float(m.at({**best, **point, q: point[q] + h})) - float(m.at({**best, **point, q: point[q] - h}))) / (2 * h)
+                        self.assertAlmostEqual(R.work(entry["per"], best | point), slope, delta=1e-4 * (abs(slope) + m.scale / (h * 1e6)))
+        self.assertIn("Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
+                      self.found["till"]["details"]["says"])
+
+    def test_it_names_the_numbers_it_takes_as_given_so_a_doubt_can_be_put_in(self):
+        details, m = self.found["caffeine"]["details"], Model(MODELS["caffeine"])
+        self.assertIn("It takes 120 and 8 as given.", details["says"])
+        leans = details["shows"]["leans"]
+        self.assertEqual(leans["held"], {"held_1": 120, "held_2": 8})
+        for point in _points(m, 50):
+            self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
+            # A doubt about the 120 mg in the cup: worked out again from what SymPy returned, without SymPy.
+            self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"] | {"held_1": 200}), point[m.result] * 200 / 120, delta=1e-9)
+        self.assertNotIn("leans", self.found["till"]["details"]["shows"], "A change of unit is no doubt")
+        self.assertIn("It takes 0.9 as given.", self.found["heat"]["details"]["says"])
+
+    def test_what_it_said_before_still_holds(self):
+        for name, one in self.found.items():
+            with self.subTest(name):
+                details, m = one["details"], Model(MODELS[name])
+                self.assertEqual(one["status"], {"till": "inconclusive", "caffeine": "inconclusive", "bill": "inconclusive",
+                                                 "quarrel": "counterexample", "fall": "inconclusive", "heat": "supported",
+                                                 "loan": "counterexample", "hump": "inconclusive", "fold": "inconclusive",
+                                                 "four": "supported", "savings": "inconclusive", "mortgage": "inconclusive"}[name])
+                self.assertIn(f"At your best guess, {m.result.replace('_', ' ')} is ", details["says"])
+                self.assertLess(len(json.dumps(details["shows"])), 64 << 10)
+
+
+QUEUE = ('arrive = 1/minutes_between_customers\nserve = 60/seconds_to_serve\nbusy = arrive/serve\n'
+         '"One till, customers at random, served at random."\naverage_wait = busy/(serve - arrive)')
+
+
+class OwnStart(unittest.TestCase):
+    """SymPy code beside the model: SymPy works the law out from what the field knows, and the formula is the common check."""
+
+    def test_the_law_it_works_out_stands_beside_the_formula(self):
+        found = _evidence(MODELS["till"], QUEUE)
+        says = found["details"]["says"]
+        self.assertTrue(says.startswith("From the code, SymPy works out the law average_wait = "
+                                        "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))."), says)
+        self.assertIn("The formula is the same law, written another way.", says)
+        self.assertEqual(found["status"], _evidence(MODELS["till"])["status"])
+        self.assertEqual(found["details"]["small"]["status"], found["status"])
+        self.assertEqual(sorted(found["details"]["own"]["uses"]), ["minutes_between_customers", "seconds_to_serve"])
+        self.assertIn("rule", found["details"]["shows"])
+        self.assertEqual(found["limitations"][0], "The law follows from what the code writes down. It cannot show that the world works that way.")
+
+    def test_a_formula_that_is_not_the_law_counts_as_undecided(self):
+        wrong = dict(MODELS["till"], formula="2*(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)")
+        found = _evidence(wrong, QUEUE)
+        self.assertEqual(found["status"], "inconclusive")
+        self.assertIn("The formula gives 4.96 minutes at your best guess, against 2.48 minutes from the law. The two disagree, "
+                      "so this counts as undecided.", found["details"]["says"])
+        self.assertTrue(found["details"]["compared"]["disagree"])
+
+    def test_what_the_mechanism_has_and_the_law_does_not_drops_out(self):
+        quarrel = {"quantities": {"cool_1": {"low": 0.1, "high": 0.9}, "cool_2": {"low": 0.1, "high": 0.9},
+                                  "answer_1": {"low": 0.1, "high": 0.9}, "answer_2": {"low": 0.1, "high": 0.9}},
+                   "result": "margin", "formula": "cool_1*cool_2 - answer_1*answer_2", "claim": [">", 0]}
+        code = ('change = Matrix([-cool_1*anger_1 + answer_1*anger_2, answer_2*anger_1 - cool_2*anger_2])\n'
+                'margin = change.jacobian([anger_1, anger_2]).det()')
+        spec = dict(code=code, quantities={"anger_1": {"low": 0, "high": 10}, "anger_2": {"low": 0, "high": 10}})
+        from formalgen import milfoil as solving
+        from formalgen.milfoil import Claim, Stage, evaluate
+
+        with patch.object(solving, "FULLER", solving.CODE):
+            (found,) = evaluate(Claim(id="q", statement="x", parameters=dict(model=quarrel, fuller=dict(sympy=spec))),
+                                [Stage(("sympy",))])["evidence"]
+        says = found["details"]["says"]
+        self.assertIn("Anger 1 and anger 2 drop out of it.", says)
+        self.assertIn("It comes down to cool_1*cool_2 > answer_1*answer_2.", says)
+        self.assertIn("The formula is the same law, written another way.", says)
+
+    def test_text_can_only_name_symbols_and_nothing_else_runs(self):
+        from formalgen.milfoil import compile_claims
+        from formalgen import milfoil as solving
+
+        for code, why in (('average_wait = simplify("seconds_to_serve")', "text can only name a symbol"),
+                          ('average_wait = sympify("1")', "sympify is not available"),
+                          ("import os\naverage_wait = 1", "leave imports out"),
+                          ('t = symbols("t(x)")\naverage_wait = t', "name symbols with letters"),
+                          ("average_wait = seconds_to_serve.func(1)", ".func is not available"),
+                          ("average_wait = seconds_to_serve.__class__", "__class__ is not available"),
+                          ('average_wait = Symbol("x", **{"positive": True})', "is not an argument that can be named")):
+            with self.subTest(why), patch.object(solving, "FULLER", solving.CODE), self.assertRaisesRegex(ValueError, why):
+                compile_claims(dict(claims=[dict(id="c", stages=[dict(solvers=["sympy"])],
+                                                 parameters=dict(model=MODELS["till"], fuller=dict(sympy=dict(code=code))))]))
+
+    def test_the_law_must_end_as_one_expression_of_the_quantities(self):
+        for code, why in (('t = symbols("t")\naverage_wait = t*seconds_to_serve', "The law still has t in it"),
+                          ("average_wait = Eq(seconds_to_serve, 1)", "not to an equation"),
+                          ('n = symbols("n")\naverage_wait = summation(seconds_to_serve**n, (n, 0, oo))', "could not finish")):
+            with self.subTest(why):
+                found = _evidence(MODELS["till"], code)
+                self.assertEqual(found["status"], "error")
+                self.assertIn(why, json.dumps(found["details"]))
+
+    def test_the_same_code_gives_the_same_evidence_in_a_fresh_process(self):
+        script = ("import json, sys; sys.path.insert(0, 'tests'); from test_solver_sympy import MODELS, QUEUE, _evidence; "
+                  "print(json.dumps(_evidence(MODELS['till'], QUEUE), sort_keys=True))")
+        runs = {subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, check=True,
+                               env=os.environ | {"PYTHONHASHSEED": seed, "PYTHONPATH": str(ROOT)}).stdout for seed in ("3", "4")}
+        self.assertEqual(len(runs), 1)
+
+
+class LawBounds(unittest.TestCase):
+    """SymPy simplifies a law, finds what it comes down to and works out its rate only within counts read from the law
+    before any of those steps. A valid claim with a high power then gets its law as written, and never hangs the check."""
+
+    LOAN = {"quantities": {"rate": {"low": 0.03, "high": 0.05}}, "result": "payment", "unit": "EUR",
+            "formula": "240000*rate/12/(1 - (1 + rate/12)**-360)", "claim": ["<", 1200]}
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import sympy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("SymPy is not installed")
+
+    def steps(self, *names):
+        """SymPy's steps that multiply out, cancel, factor or simplify, each made to fail the test if it is taken."""
+        import sympy as sp
+
+        def taken(name):
+            def fail(*args, **kwargs):
+                raise AssertionError(f"sp.{name} was called")
+            return fail
+        return [patch.object(sp, name, taken(name)) for name in names or ("cancel", "factor", "factor_list", "simplify")]
+
+    def test_heavy_is_read_from_the_law_before_any_step(self):
+        import sympy as sp
+        from formalgen.solvers._sympy_code import heavy
+
+        r, a, b, c, d, e, f = sp.symbols("r a b c d e f", positive=True)
+        steps = self.steps("cancel", "factor", "simplify", "expand", "together")
+        for step in steps:
+            step.start()
+        try:
+            self.assertTrue(heavy(sp, (1 + r / 12)**-360))
+            self.assertTrue(heavy(sp, r**13 + a))
+            self.assertTrue(heavy(sp, (a + b + c + d + e + f)**12))  # 6,188 terms once multiplied out
+            self.assertTrue(heavy(sp, sum((a + k) / (b + k) for k in range(1, 40))))
+            self.assertFalse(heavy(sp, (a + b)**12 / (c - d)))
+            self.assertFalse(heavy(sp, 120 * sp.Rational(1, 2)**(8 / a)))
+        finally:
+            for step in steps:
+                step.stop()
+
+    def test_a_law_with_a_high_power_is_given_as_written(self):
+        import sympy as sp
+
+        def payment(rate):
+            return 240_000 * rate / 12 / (1 - (1 + rate / 12)**-360)
+
+        steps = self.steps()
+        for step in steps:
+            step.start()
+        try:
+            status, says, _, details = S._analysis(sp, Model(self.LOAN).narrowed())
+        finally:
+            for step in steps:
+                step.stop()
+        self.assertEqual((status, details["law"]), ("inconclusive", details["formula"]))
+        self.assertEqual(says[0], "payment = 20000*rate/(1 - 1/(rate/12 + 1)**360).")
+        (flip,) = details["flips"]["rate"]
+        self.assertAlmostEqual(payment(flip), 1200, delta=0.01)
+        # No rate tree: SymPy's checks of signs on a power of 360 take minutes. One step more is still worked out.
+        self.assertEqual(set(details["shows"]["cost"]["rate"]), {"step", "adds"})
+
+    def test_nor_does_it_look_for_what_such_a_law_comes_down_to(self):
+        import sympy as sp
+
+        two = {**self.LOAN, "quantities": {**self.LOAN["quantities"], "fee": {"low": 0, "high": 100}},
+               "formula": "240000*rate/12/(1 - (1 + rate/12)**-360) + fee"}
+        # The thread's rule as well: it keeps to bounds of its own, read before any of these steps.
+        steps = self.steps()
+        for step in steps:
+            step.start()
+        try:
+            _, says, _, details = S._analysis(sp, Model(two).narrowed())
+        finally:
+            for step in steps:
+                step.stop()
+        self.assertNotIn("comes_down_to", details)
+        self.assertTrue(any(line.startswith("Moving one quantity at a time, the answer flips at") for line in says), says)
+
+    def test_what_it_shows_stays_within_its_budget_without_changing_what_it_says(self):
+        import sympy as sp
+
+        m = Model(MODELS["till"]).narrowed()
+        status, says, _, details = S._analysis(sp, m)
+        whole = details["shows"]
+        self.assertTrue(whole["rule"] and any("per" in entry for entry in whole["cost"].values()))
+        rateless = {**whole, "cost": {q: {k: v for k, v in e.items() if k != "per"} for q, e in whole["cost"].items()}}
+        # One byte short of the whole, the rates go. One byte short of what is left, the rule goes too.
+        for shown, gone in ((whole, ("per",)), (rateless, ("per", "rule"))):
+            budget = len(json.dumps(_tidied(shown))) - 1
+            with self.subTest(gone=gone), patch.object(S, "SHOWS", budget):
+                again_status, again_says, _, again = S._analysis(sp, m)
+                self.assertEqual((again_status, again_says), (status, says))
+                shows = again["shows"]
+                self.assertTrue(all("per" not in entry for entry in shows["cost"].values()))
+                self.assertEqual("rule" in shows, "rule" not in gone)
+                self.assertLessEqual(len(json.dumps(_tidied(shows))), budget)
+
+    def test_code_that_leads_to_a_high_power_keeps_its_law_as_it_came(self):
+        import sympy as sp
+        from formalgen.solvers._sympy_code import _scaled, _simplest
+
+        rate = sp.Symbol("rate", positive=True)
+        law = 240000 * rate / 12 / (1 - (1 + rate / 12)**-360)
+        steps = self.steps("cancel", "factor", "simplify", "expand", "together")
+        for step in steps:
+            step.start()
+        try:
+            self.assertIs(_simplest(sp, law), law)
+            self.assertEqual(_scaled(sp, law), [])
+        finally:
+            for step in steps:
+                step.stop()
 
 
 def _numbers(tree):

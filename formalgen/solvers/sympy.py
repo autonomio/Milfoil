@@ -1,16 +1,22 @@
-"""SymPy writes the formula out, finds where the answer flips and which quantity moves it most."""
+"""SymPy asks what the answer is made of. It brings back the law in one line, what drops out of it, the exact point where
+it tips and what one step more of each quantity costs. Code beside the model writes down what the field knows, and SymPy
+works the law out from it. The shared formula then stands beside it as the common check."""
 
 import json
+import math
 import operator
 
 import numpy as np
 
-from ..small_model import evaluate, label, sentence, show
-from ..solver_minimums import _Unreadable, _solver, _start
-from . import Card
+from ..small_model import DRAWS, Model, evaluate, label, names, sentence, show
+from ..solver_minimums import _Unreadable, _listed, _solver, _start, _tidied
+from . import Card, Code
+from . import _sympy_rule as R
 from ._sympy_rule import rule as _rule
+from ._sympy_code import FORMAT, KEYS, PARTS, WORDS, checked, heavy, numbers as _written_numbers, said, work as _work
 
 RULE_BYTES = 64 << 10  # The most the thread's rule may add to details.shows, well inside its 256 KB.
+SHOWS = 192 << 10  # The most details.shows may hold in all, well inside the 256 KB Milfoil takes.
 
 
 def _breaks(sp, m, name):
@@ -103,16 +109,279 @@ def _thread_rule(sp, m):
     return forward if len(json.dumps(forward)) <= RULE_BYTES else None
 
 
-@_solver("derivation")
-def sympy(sp, model):
-    """Give the formula, where the answer flips and what moves it most."""
-    m = model.narrowed()
+# ---------------------------------------------------------------- What it comes down to
+
+_FLIPPED = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}
+_WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
+# Numbers that give a law its shape, such as a square or a half, and the plainest changes of unit. Any other number the
+# formula holds fixed is something it takes as given.
+_SHAPE = {0.0, 1.0, -1.0, 2.0, -2.0, 3.0, 0.5, -0.5}
+_UNITS = {60.0, 3600.0, 24.0, 7.0, 12.0, 52.0, 365.0, 100.0, 1000.0, 1e6, 0.01, 0.001, 86400.0, 1440.0, 8760.0, 168.0, 3.6,
+          31536000.0, 180.0}
+
+
+def _exact(sp, m):
+    """The formula exactly, over symbols that know the sign of their range. Held quantities are numbers."""
+    syms = {name: R.symbol(sp, name, m.quantities[name]["low"], m.quantities[name]["high"]) for name in m.free}
+    values = {name: syms.get(name, sp.Rational(repr(row["low"]))) for name, row in m.quantities.items()}
+    return R.exact(sp, m.formula, values), syms, values
+
+
+def _law(sp, formula, written):
+    """The law in one line: the formula as SymPy writes it most simply, with roots of numbers worked out, or as it came
+    where that is no shorter, or where simplifying it would go past what SymPy may do."""
+    forms = [written]
+    try:
+        if heavy(sp, formula, 200):
+            pass
+        elif formula.is_rational_function(*formula.free_symbols):
+            forms.append(said(sp, sp.factor(sp.cancel(formula))))
+        elif sp.count_ops(formula) <= 60:
+            forms.append(said(sp, sp.simplify(formula)))
+        numeric = formula.xreplace({part: part.evalf(6) for part in formula.atoms(sp.Pow) if part.is_number and not part.is_Rational})
+        if numeric != formula:
+            forms.append(said(sp, numeric))
+    except (sp.PolynomialError, TypeError, ValueError):
+        pass
+    return min(forms, key=len)
+
+
+def _cancelled(sp, formula):
+    """The formula with what cancels taken out, so that a length on the top and the bottom is seen to drop out."""
+    try:
+        return formula if heavy(sp, formula, 300) else sp.cancel(formula)
+    except (sp.PolynomialError, TypeError, ValueError, NotImplementedError):
+        return formula
+
+
+def _sign(sp, part, m, syms):
+    """1 or -1 where a part keeps one sign over the whole ranges, proved with interval arithmetic. 0 where it may not."""
+    if not part.free_symbols:
+        return int(sp.sign(part)) if part.is_real and part != 0 else 0
+    if sp.count_ops(part) > 80:
+        return 0
+    if part.is_positive or part.is_negative:  # Each symbol knows the sign of its range.
+        return 1 if part.is_positive else -1
+    try:
+        bounds = part.subs({syms[name]: sp.AccumBounds(*(sp.Rational(repr(m.quantities[name][end])) for end in ("low", "high")))
+                            for name in m.free if syms[name] in part.free_symbols})
+        low, high = (bounds.min, bounds.max) if isinstance(bounds, sp.AccumBounds) else (bounds, bounds)
+        return 1 if low.is_positive else -1 if high.is_negative else 0
+    except (TypeError, ValueError, AttributeError, NotImplementedError, ZeroDivisionError):
+        return 0
+
+
+def _plain(sp, side):
+    """One side as short as SymPy writes it, with long fractions as decimals."""
+    if side.free_symbols and not heavy(sp, side):
+        factored = sp.factor(side)
+        side = factored if len(said(sp, factored)) < len(said(sp, side)) else side
+    decimals = {part: sp.Float(part, 4) for part in side.atoms(sp.Rational) if part.q > 1000 or abs(part.p) > 10**6}
+    return said(sp, side.xreplace(decimals))
+
+
+def _sides(sp, core, op, first):
+    """An inequality as a reader writes it, with no minus signs where it can: what adds on one side, what takes away on the
+    other, the quantity that moves the answer most on the left, and a number alone on its side."""
+    expanded = core if heavy(sp, core) else sp.expand(core)
+    terms = sp.Add.make_args(expanded) if len(sp.Add.make_args(expanded)) <= 6 else (core,)
+    left = sp.Add(*[t for t in terms if t.as_coeff_Mul()[0] > 0])
+    right = -sp.Add(*[t for t in terms if t.as_coeff_Mul()[0] < 0])
+    if left == 0 or first in right.free_symbols and first not in left.free_symbols:
+        left, right, op = right, left, _FLIPPED[op]
+    coeff, rest = left.as_coeff_Mul()
+    if not right.free_symbols and left.is_Mul and coeff > 0 and coeff != 1:
+        left, right = rest, right / coeff
+    return f"{_plain(sp, left)} {op} {_plain(sp, right)}", bool(left.free_symbols and right.free_symbols)
+
+
+def _core(sp, m, formula, syms, first):
+    """What the claim comes down to: the limit moved over, and every factor that keeps one sign over the whole ranges taken
+    out. Those factors change how big the result is, never whether the claim holds, so what is only in them drops out.
+    A root is squared away first where both sides are positive, since that keeps their order."""
+    if len(m.free) < 2 or m.occasions > 1 or heavy(sp, formula, 300):
+        return None
+    limit = sp.Rational(repr(m.limit))
+    found = _cored(sp, m, formula, limit, syms, first)
+    rooted = any(power.exp.is_Rational and not power.exp.is_Integer for power in formula.atoms(sp.Pow))
+    if found is None and limit > 0 and rooted and not heavy(sp, formula**2, 300) and _sign(sp, formula, m, syms) == 1:
+        found = _cored(sp, m, sp.expand(formula**2), limit**2, syms, first, squared=True)
+    return found
+
+
+def _cored(sp, m, formula, limit, syms, first, squared=False):
+    try:
+        top, bottom = sp.fraction(sp.together(formula - limit))
+        sign, kept, gone, taken = 1, [], set(), 0
+        for part, below in ((top, False), (bottom, True)):
+            coeff, factors = sp.factor_list(part)
+            sign *= 1 if coeff > 0 else -1
+            for factor, power in factors:
+                signed = _sign(sp, factor, m, syms)
+                if signed:
+                    sign *= signed ** power
+                    gone |= factor.free_symbols
+                    taken += bool(factor.free_symbols)
+                elif below or power % 2 == 0:
+                    return None
+                else:
+                    kept.append(factor)
+    except (sp.PolynomialError, TypeError, ValueError, NotImplementedError):
+        return None
+    if len(kept) != 1:
+        return None
+    (core,) = kept
+    drops = [name for name in m.free if syms[name] not in core.free_symbols]
+    text, weighed = _sides(sp, core, m.op if sign > 0 else _FLIPPED[m.op], syms[first])
+    if not (taken or weighed or squared):
+        return None  # Nothing came out and nothing is weighed against anything, so it would only say the claim again.
+    return dict(text=text, drops=drops) if len(text) <= 160 else None
+
+
+def _step(m, name):
+    """One step of a quantity: one of its unit where the range spans two, else a round tenth or hundredth."""
+    row = m.quantities[name]
+    width = row["high"] - row["low"]
+    return 1.0 if width >= 2 else 10.0 ** math.floor(math.log10(width / 2))
+
+
+def _cost(sp, m, formula, syms):
+    """What one step more of each quantity adds to the result at the best guess, and the rate at any world, as a tree. No
+    rate where SymPy would have to work through a high power for it: SymPy's checks of signs can then take minutes."""
+    best, found, rated = m.best(), {}, not heavy(sp, formula, 300)
+    here = float(m.at(best))
+    for name in m.free:
+        step = _step(m, name)
+        there = float(m.at({**best, name: best[name] + step}))
+        if not (math.isfinite(here) and math.isfinite(there)):
+            continue
+        found[name] = dict(step=step, adds=there - here)
+        if not rated:
+            continue
+        try:
+            per = R.tree(sp, sp.diff(formula, syms[name]))
+            if R.size(per) <= R.NODES:
+                found[name]["per"] = per
+        except (R.Unwritable, TypeError, ValueError):
+            pass
+    return found
+
+
+def _value(node):
+    """The number a part of the formula is made of numbers only: 9.81, -8 or 22/10."""
+    kind, *rest = node
+    if kind == "num":
+        return float(rest[0])
+    if kind == "neg" and (inner := _value(rest[0])) is not None:
+        return -inner
+    if kind == "/" and (top := _value(rest[0])) is not None and (bottom := _value(rest[1])):
+        return top / bottom
+    return None
+
+
+def _shape(value):
+    """Whether a number only gives the law its shape or changes a unit, as a square, a half or 1/60 do."""
+    value = abs(value)
+    return value in _SHAPE or any(math.isclose(value, unit, rel_tol=1e-12) or math.isclose(value * unit, 1, rel_tol=1e-12)
+                                  for unit in _UNITS)
+
+
+def _numbers(node, found):
+    value = _value(node)
+    if value is not None:
+        if not _shape(value) and abs(value) not in found:
+            found.append(abs(value))
+        return found
+    kind, *rest = node
+    if kind != "name":
+        for part in rest:
+            if isinstance(part, tuple):
+                _numbers(part, found)
+    return found
+
+
+def _leans(sp, m, values, written=None):
+    """The numbers the formula holds fixed and the law depends on, and the formula with each as a name, so that a doubt
+    about one can be put in and the result worked out again without SymPy. Given the numbers the code wrote, only those."""
+    numbers = [n for n in _numbers(m.formula, []) if written is None or any(math.isclose(n, w, rel_tol=1e-12) for w in written)][:6]
+    if not numbers:
+        return None
+    held = {f"held_{i + 1}": value for i, value in enumerate(numbers)}
+    slot = {value: name for name, value in held.items()}
+
+    def named(node):
+        value = _value(node)
+        if value is not None:
+            if abs(value) not in slot:
+                return node
+            return ("name", slot[abs(value)]) if value > 0 else ("neg", ("name", slot[abs(value)]))
+        kind, *rest = node
+        return (kind, *[named(part) if isinstance(part, tuple) else part for part in rest])
+
+    symbols = {name: sp.Symbol(name, positive=True) for name in held}
+    try:
+        law = R.exact(sp, named(m.formula), values | symbols)
+        gives = R.tree(sp, law)
+    except (R.Unwritable, TypeError, ValueError, ZeroDivisionError):
+        return None
+    held = {name: value for name, value in held.items() if symbols[name] in law.free_symbols}  # What cancels is not leaned on.
+    return dict(held=held, gives=gives) if held and R.size(gives) <= R.NODES else None
+
+
+def _unit(unit, one):
+    """A unit after a number: 1 second, 0.1 minutes."""
+    if not unit:
+        return ""
+    first, *rest = unit.split(" ")
+    if one and first.endswith("s") and not first.endswith("ss") and len(first) > 3:
+        first = first[:-1]
+    return " " + " ".join([first, *rest])
+
+
+def _more(m, name, step):
+    """One step more of a quantity, in words: one second more, 0.01 euros per kWh more, a step of 0.1 in cool."""
+    unit = m.quantities[name]["unit"] or m.spec["quantities"].get(name, {}).get("unit", "")
+    if not unit:
+        return f"a step of {show(step)} in {label(name)}"
+    if step == 1 and len(unit.split(" ")[0]) > 3:
+        return f"one{_unit(unit, True)} more"
+    return f"{show(step)}{_unit(unit, step == 1)} more"
+
+
+def _analysis(sp, m, coded=None):
+    """What SymPy brings back from one small model: the law, what it comes down to, what drops out, where it tips and what
+    one step more costs. Given the numbers code wrote, it names only those as taken as given."""
     result, written = float(m.at(m.best())), _written(sp, m)
     swings = {name: m.swing(name) for name in m.free}
     order = sorted(m.free, key=swings.get, reverse=True)
     found = {name: _flips(sp, m, name) for name in order}
     flips = {name: places for name, (places, _) in found.items() if places}
-    says = [f"{m.result} = {written}."] if len(written) <= 120 else []
+    try:
+        formula, syms, values = _exact(sp, m)
+    except (TypeError, ValueError, ZeroDivisionError):
+        formula = syms = values = None
+    law = _law(sp, formula, written) if formula is not None else written
+    core = _core(sp, m, formula, syms, order[0]) if formula is not None and order else None
+    cost = _cost(sp, m, formula, syms) if formula is not None else {}
+    leans = _leans(sp, m, values, coded) if formula is not None else None
+    says = [f"{m.result} = {law}."] if len(law) <= 120 else []
+    absent = [name for name in m.free if formula is not None and syms[name] not in _cancelled(sp, formula).free_symbols]
+    if absent:
+        one = len(absent) == 1
+        says.append(f"{sentence(_listed([label(name) for name in absent]))} {'drops' if one else 'drop'} out altogether: the law "
+                    f"does not depend on {'it' if one else 'them'}.")
+    if core:
+        says.append(f"It comes down to {core['text']}.")
+        if size := [name for name in core["drops"] if name not in absent]:
+            one = len(size) == 1
+            says.append(f"{sentence(_listed([label(name) for name in size]))} {'drops' if one else 'drop'} out: "
+                        f"{'it changes' if one else 'they change'} how big {label(m.result)} is, never whether it is "
+                        f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}.")
+    elif len(m.free) == 1 and len(flips.get(m.free[0], [])) == 1:
+        (name,), (place,) = m.free, flips[m.free[0]]
+        below = bool(m.holds(m.at({**m.best(), name: place - 1e-6 * (m.quantities[name]["high"] - m.quantities[name]["low"])})))
+        row = m.quantities[name]
+        says.append(f"It comes down to {label(name)} {'below' if below else 'above'} {show(m.snap(name, place), 6)}{_unit(row['unit'], False)}.")
     says.append(f"At {_start(m)}, {label(m.result)} is {m.reading(result)}.")
     if flips:
         turns = [m.say_one(name, *places[:3]) + (f" and {len(places) - 3} more places" if len(places) > 3 else "")
@@ -121,22 +390,169 @@ def sympy(sp, model):
         says.append(f"{'Moving one quantity at a time, the' if len(m.free) > 1 else 'The'} answer flips at {', at '.join(turns)}{more}.")
     elif m.free:
         says.append("No single quantity flips the answer within its range.")
-    if len(order) > 1:
-        says.append(f"{sentence(label(order[0]))} moves it most, by {show(swings[order[0]], 3)}{m.suffix} across its range.")
+    if order and order[0] in cost and cost[order[0]]["adds"]:
+        top = order[0]
+        step, adds = cost[top]["step"], cost[top]["adds"]
+        lead = f"{sentence(label(top))} moves it most, by {show(swings[top], 3)}{m.suffix} across its range: " if len(order) > 1 else ""
+        said = f"{_more(m, top, step)}{'' if lead or _more(m, top, step).startswith('a step') else ' of ' + label(top)}"
+        says.append(f"{lead}{said} {'adds' if adds > 0 else 'takes off'} {show(abs(adds), 3)}{m.suffix}.")
+        says[-1] = says[-1][0].upper() + says[-1][1:]
+    if leans:
+        says.append(f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given.")
     limits = ["Moves one quantity at a time. The others stay at their best values."]
     if not all(exact for _, exact in found.values()):
         limits.append("Looks for flips at 401 points along each range, so a narrower gap can be missed.")
     if any(len(places) > 20 for places in flips.values()):
         limits.append("Lists the first 20 flips along each range.")
     status = "counterexample" if not m.holds(result) else "inconclusive" if flips else "supported"
-    details = dict(formula=written[:1000], at_best=result, flips={name: places[:20] for name, places in flips.items()}, swings=swings)
-    # The rule turned every way, for the claim's thread. The page works it out and never derives one.
+    details = dict(formula=written[:1000], law=law[:1000], at_best=result, flips={name: places[:20] for name, places in flips.items()},
+                   swings=swings)
+    if core:
+        details["comes_down_to"] = core
+    if absent:
+        details["absent"] = absent
+    # What the page draws: the rule turned every way, for the claim's thread, and what the form says beside it. The page
+    # works these out and never derives one.
+    best = m.best()
+    shows = dict(result=m.result, law=law[:300], claim=[m.op, m.limit], unit=m.unit, moves=order,
+                 at={name: [m.quantities[name]["low"], best[name], m.quantities[name]["high"]] for name in m.free},
+                 flips=details["flips"], cost={name: dict(one) for name, one in cost.items()})
+    if units := {name: m.quantities[name]["unit"] for name in m.free if m.quantities[name]["unit"]}:
+        shows["units"] = units
+    if absent:
+        shows["absent"] = absent
     if found_rule := _thread_rule(sp, m):
-        details["shows"] = dict(rule=found_rule)
+        shows["rule"] = found_rule
+    if core:
+        shows["comes_down_to"] = core
+    if leans:
+        shows["leans"] = leans
+    details["shows"] = _within(shows)
+    return status, says, limits, details
+
+
+def _within(shows):
+    """details.shows within its budget, whatever the law: without the rates as trees, then without the thread's rule, then
+    without the law with its numbers as names. What SymPy says never depends on them."""
+    def fits():
+        return len(json.dumps(_tidied(shows))) <= SHOWS
+
+    for name in shows.get("cost", {}) if not fits() else ():
+        shows["cost"][name].pop("per", None)
+    if not fits():
+        shows.pop("rule", None)
+    if not fits() and "leans" in shows:
+        shows["leans"].pop("gives", None)
+    return shows
+
+
+@_solver("derivation")
+def sympy(sp, model):
+    """Give the law, what it comes down to, where the answer flips and what one step more costs."""
+    status, says, limits, details = _analysis(sp, model.narrowed())
     return status, " ".join(says), limits, details
 
 
+# ---------------------------------------------------------------- Its own start: the law worked out from code beside the model
+
+
+def _prepare(spec, m, job, nodes, drawn):
+    """What the code's process needs: each quantity the code uses, with its range, so that its symbol knows its sign."""
+    from ..fuller_model import _extra
+
+    checked(nodes)
+    known = m.quantities | _extra(spec, m)
+    used = [*drawn, *job["fixed"]]
+    return job | dict(rows={name: {key: known[name][key] for key in ("low", "high", "best", "unit")} for name in used})
+
+
+def _read(model, m, job, got):
+    """The law the code led to, as SymPy reads any formula, and how the shared formula compares with it."""
+    import sympy as sp
+
+    uses, spec = got["uses"], model.spec
+    if not uses:
+        raise ValueError(f"The law SymPy worked out is one number everywhere, {got['shown'][:60]}. Check the code")
+    rows = {name: dict(spec["quantities"][name]) if name in spec["quantities"] else
+            {key: value for key, value in job["rows"][name].items() if value != ""} for name in uses}
+    kept = [text for text, (left, _, right) in zip(model.within, model.conditions) if set(names(left) + names(right)) <= set(uses)]
+    kept = list(dict.fromkeys([*kept, *got.get("cases", [])]))[:6]  # Where the law applies: the formula's and its own case.
+    seen = [row for row in spec.get("data", []) if row.get("of") in (*uses, model.result)]
+    law = Model({key: value for key, value in spec.items() if key not in ("while", "data")} | dict(formula=got["law"], quantities=rows)
+                | (dict(data=seen) if seen else {}) | ({"while": kept} if kept else {}))
+    status, says, limits, details = _analysis(sp, law.narrowed(), _written_numbers(job["code"]))
+    if says and says[0].startswith(f"{model.result} = "):
+        says = says[1:]
+    shown = got["shown"]
+    head = (f"From the code, SymPy works out the law {model.result} = {shown}." if len(shown) <= 160 else
+            f"From the code, SymPy works out a law of {_listed(uses)}.")
+    dropped = [name for name in [*job["rows"], *model.free] if name not in uses]
+    dropped = list(dict.fromkeys(dropped))
+    if got.get("cases_shown"):
+        head += f" It holds where {_listed(got['cases_shown'])}, the case at your best guess."
+    if dropped:
+        head += f" {sentence(_listed(dropped))} {'drops' if len(dropped) == 1 else 'drop'} out of it."
+    # The shared formula is the common check, at the same draws where both can be worked out.
+    small = np.broadcast_to(model.at(model.draws), DRAWS).astype(float)
+    if set(uses) <= set(model.quantities):
+        values = {name: model.draws[name] if name in model.free else model.quantities[name]["low"] for name in uses}
+        own = np.broadcast_to(law.at(values), DRAWS).astype(float)
+        both = np.isfinite(small) & np.isfinite(own)
+        same = bool(both.mean() > 0.99 and np.all(np.abs(own[both] - small[both]) <= 1e-9 * (np.abs(small[both]) + model.scale)))
+    else:
+        own, same = np.broadcast_to(law.at(law.draws), DRAWS).astype(float), False
+    low, high = (float(v) for v in np.nanquantile(small, [0.025, 0.975]))
+    typical, slack = float(np.nanmedian(own)), 0.01 * model.scale
+    formula_at, law_at = float(model.at(model.best())), float(law.at(law.best()))
+    disagree = not same and (not low - slack <= typical <= high + slack or bool(model.holds(formula_at)) != bool(law.holds(law_at)))
+    if same and "leans" not in details["shows"]:
+        # SymPy may fold the code's numbers into one, so what it takes as given is read where they stand apart.
+        narrow = model.narrowed()
+        try:
+            leans = _leans(sp, narrow, _exact(sp, narrow)[2])
+        except (TypeError, ValueError, ZeroDivisionError):
+            leans = None
+        if leans:
+            details["shows"]["leans"] = leans
+            says.append(f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given.")
+    if same:
+        says.append("The formula is the same law, written another way.")
+    else:
+        says.append(f"The formula gives {model.reading(formula_at)} at {_start(model)}, against {law.reading(law_at)} from the law.")
+        if disagree:
+            says.append("The two disagree, so this counts as undecided.")
+            status = "inconclusive"
+    details["shows"]["from_code"] = shown[:300]
+    details |= dict(own=dict(law=got["law"], shown=shown, uses=uses, drops=dropped),
+                    compared=dict(same=same, disagree=disagree, allowed=[low, high], typical=typical, formula_at_best=formula_at))
+    return status, " ".join([head, *says]), details, None, False
+
+
+# What the agent is told. It goes wherever SymPy runs.
+GUIDE = (
+    "SymPy asks what the answer is made of: what it depends on, how, and what does not matter at all. First find the law or "
+    "mechanism that people who know the field would use, and write the formula as that law, not as a rough fit. Go as deep "
+    "as one line you could say aloud and the exact point where it tips. Bring back that line, what drops out of it and the "
+    "tipping point, from its sentence. Printing back the formula it was given is going through the motions. Name each number "
+    "the law holds fixed that the reader never said, since the answer may lean on it. When the topic resists numbers, write "
+    "the mechanism anyway, such as two people who each cool down and answer the other's sharpness, and ask where it tips. It "
+    "cannot say how likely anything is.")
+# Sent after it only where code runs beside the model.
+CODE_GUIDE = (
+    "Write SymPy code beside the model, so that SymPy works the law out itself from what the field knows, and the formula "
+    "stays as the common check. Send it in the same claim as \"fuller\":{\"sympy\":{\"code\":\"...\"}}. Write down the "
+    "mechanism, such as a balance, a rate of change, a conservation law or two sides answering each other, and let solve, "
+    "dsolve, summation or a determinant give the law. Writing the formula again as code is going through the motions.")
+
 CARD = Card(
     name="sympy", kind="derivation", order=1, library="SymPy", asks="What does it come down to?",
-    always="Always gives the formula, where the answer flips and what moves it most.", cannot="Can't give odds.",
-    model=sympy, packages=("sympy",))
+    always="Always brings back the law in one line, what drops out of it and the exact point where it tips.",
+    cannot="Can't say how likely anything is.", model=sympy, guide=GUIDE,
+    code=Code(
+        format=FORMAT, also="Can also work the law out from what the field knows, written as SymPy beside the model.",
+        guide=CODE_GUIDE,
+        words=WORDS, parts=PARTS, keys=KEYS, prepare=_prepare, work=_work, read=_read,
+        limits=("The law follows from what the code writes down. It cannot show that the world works that way.",
+                "Moves one quantity at a time. The others stay at their best values."),
+        compares=False),
+    packages=("sympy",))
