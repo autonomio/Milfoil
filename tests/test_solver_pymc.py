@@ -203,6 +203,18 @@ print(sorted(name for name in sys.modules if name.split(".")[0] in ("matplotlib"
         heavy = np.where(results > 0, 3.0, 1.0)
         self.assertGreater(np.mean(results[_picked(results, heavy)] > 0), 0.7)
 
+    def test_what_a_stranger_says_is_usual_keeps_its_share_below_each_of_the_five_points(self):
+        grid = np.linspace(-100, 300, 400_001)
+
+        def below(five):
+            weight = draws.usual(grid, five)
+            return [float(weight[grid < point].sum() / weight.sum()) for point in five]
+        for five in ([-9, -3.5, 0, 3.5, 10], [80, 86, 90, 95, 104], [1, 2, 5, 8, 20]):
+            np.testing.assert_allclose(below(five), [0.05, 0.25, 0.5, 0.75, 0.95], atol=2e-3, err_msg=str(five))
+        self.assertEqual(draws.usual(np.array([-0.5]), [1, 2, 5, 8, 20]).tolist(), [0.0], "A spread of counts never goes below 0")
+        # The cases at exactly 0 have no draws to stand on: the rest keep their shares among themselves.
+        np.testing.assert_allclose(below([0, 1, 2, 4, 9]), [0, 0.2 / 0.95, 0.45 / 0.95, 0.7 / 0.95, 0.9 / 0.95], atol=2e-3)
+
 
 @unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
 class WorkedQuestionTests(unittest.TestCase):
@@ -272,7 +284,17 @@ class WorkedQuestionTests(unittest.TestCase):
         model = dict(quantities=dict(share_i_start=dict(low=0.2, high=0.9)), result="share_of_calls_i_start", claim=[">", 0.6],
                      formula="share_i_start", data=[dict(of="share_i_start", yes=22, total=30)])
         beta = stats.beta(23, 9)
-        self.agrees(model, (beta.cdf(0.9) - beta.cdf(0.6)) / (beta.cdf(0.9) - beta.cdf(0.2)))
+        row = self.agrees(model, (beta.cdf(0.9) - beta.cdf(0.6)) / (beta.cdf(0.9) - beta.cdf(0.2)))
+        # The push. A doubter: is a friendship where one side starts 85% of the calls as common as an even one? A stranger,
+        # asked cold how many of 100 calls the friend picked by a coin starts: 20, 37, 50, 63 or 80 at the five points.
+        # Put in from the draws PyMC handed over, it lands inside the room the answer left itself.
+        shows, five = row["details"]["shows"], [0.2, 0.37, 0.5, 0.63, 0.8]
+        pushed = draws.weigh(shows, draws.usual(draws.unpack(shows)[0]["share_i_start"], five))["odds"]
+        grid = np.linspace(0.2, 0.9, 70001)
+        weight = beta.pdf(grid) * draws.usual(grid, five)
+        self.assertAlmostEqual(pushed, weight[grid > 0.6].sum() / weight.sum(), delta=0.03)
+        low, high = draws.room(shows)
+        self.assertTrue(low - 0.02 <= pushed <= high + 0.02)
 
     def test_taste_do_people_like_the_new_recipe_better(self):
         # Eight people rated the old recipe and eight others the new one, from 1 to 10.

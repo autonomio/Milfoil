@@ -28,9 +28,10 @@ def ring(values, value, give):
 
 
 def _ends(five):
-    """The values at 0, 5, 25, 50, 75, 95 and 100 percent, with tails as the stranger's spread suggests."""
+    """The values at 0, 5, 25, 50, 75, 95 and 100 percent, with tails as the stranger's spread suggests. A spread that
+    starts at exactly 0 stays there, and one of values that cannot go below 0 does not go below it."""
     five = np.asarray(five, float)
-    ends = np.maximum.accumulate(np.concatenate([[2 * five[0] - five[1] if five[0] > 0 else five[0]], five, [2 * five[4] - five[3]]]))
+    ends = np.maximum.accumulate(np.concatenate([[2 * five[0] - five[1] if five[0] != 0 else five[0]], five, [2 * five[4] - five[3]]]))
     return np.maximum(ends, 0) if five.min() >= 0 else ends
 
 
