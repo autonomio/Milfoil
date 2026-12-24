@@ -133,9 +133,9 @@
 .solver-form[data-solver="pyagrum"] .pyagrum-period .pyagrum-value { white-space: normal; overflow-wrap: anywhere }
 .solver-form[data-solver="pyagrum"] .pyagrum-period.acted .pyagrum-when { color: var(--pa-blue); font-weight: 600 }
 .solver-form[data-solver="pyagrum"] .pyagrum-chance {
-  width: 14px; height: 36px; border-radius: 2px;
-  background: linear-gradient(to top, var(--pa-pink) 0 calc(var(--chance, 0) * 100%), var(--pa-faint) calc(var(--chance, 0) * 100%) 100%);
+  position: relative; width: 14px; height: 36px; overflow: hidden; border-radius: 2px; background: var(--pa-faint);
 }
+.solver-form[data-solver="pyagrum"] .pyagrum-chance-fill { position: absolute; right: 0; bottom: 0; left: 0; background: var(--pa-pink) }
 .solver-form[data-solver="pyagrum"] .pyagrum-period:last-of-type .pyagrum-chance { background: none; border: 1px dashed var(--pa-line) }
 .solver-form[data-solver="pyagrum"] .pyagrum-doing { min-height: 1.2em; color: var(--pa-muted); font-size: 11px }
 .solver-form[data-solver="pyagrum"] .pyagrum-period.acted .pyagrum-doing { color: var(--pa-blue); font-weight: 600 }

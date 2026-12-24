@@ -646,7 +646,8 @@ function wait(place, s) {
     el("span", "pyagrum-when", k < n ? s.periods[k] : "after", cell);
     const chance = el("span", "pyagrum-chance", "", cell);
     if (k < n) {
-      chance.setAttribute("style", "--chance:" + s.chance[k]);
+      // A height set on the element, not a style attribute: the desk's content policy refuses those.
+      el("span", "pyagrum-chance-fill", "", chance).style.height = (100 * s.chance[k]).toFixed(2) + "%";
       chance.title = `Chance that ${s.risk} in ${s.periods[k]}: ${pct(s.chance[k])}`;
       el("span", "pyagrum-value", pct(s.chance[k]), cell);
     } else el("span", "pyagrum-value", s.after === "act anyway" ? "then " + s.act : "nothing more", cell);

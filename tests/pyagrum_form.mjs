@@ -47,6 +47,8 @@ function form(name) {
   expect(made && typeof made.move === "function" && typeof made.pull === "function", `${name}: show gives move and pull`);
   expect(sentence.textContent === words, `${name}: the glyph leaves the words of the sentence as they were`);
   expect(all(sentence, node => node.classes().includes("pyagrum-glyph")).length === 1, `${name}: one glyph`);
+  expect(![sentence, place].some(root => all(root, node => node.nodeType === 1 && node.hasAttribute("style")).length),
+    `${name}: no style attribute, which the desk's content policy refuses`);
   return {check, sentence, place, made, head: () => text(place, "pyagrum-head")[0]};
 }
 
@@ -205,6 +207,8 @@ const buttons = place => all(place, node => node.tagName === "button");
 { // The boiler: the plan, and another plan when pressed. One cost moved toward where the choice turns, and past it, is a world.
   const {check, place, made, head} = form("boiler");
   expect(check.details.says.startsWith(head()), "boiler head is pyAgrum's own sentence: " + head());
+  const chances = all(place, node => node.classes().includes("pyagrum-chance-fill")).map(node => node.style.height);
+  expect(JSON.stringify(chances) === '["3.00%","5.00%","12.00%","30.00%"]', "boiler: the chance in each winter: " + chances);
   const plans = buttons(place).filter(node => node.classes().includes("pyagrum-row"));
   press(plans[0]);
   expect(head() === "Replace the boiler now: 2,380 pounds on average, 819 pounds more than the best plan.", "boiler plan 0: " + head());
