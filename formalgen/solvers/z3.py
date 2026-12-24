@@ -647,13 +647,16 @@ CARD = Card(
     cannot="Can't say whether a statement is true.", model=z3, run=_binding,
     binding='Besides the model, for rules over whole numbers. variables maps names to "real" or "int". assumptions is an array of comparisons. '
             'target is a comparison. Each comparison has coefficients (variable to integer or rational string), op (<, <=, ==, !=, >=, >) and rhs.',
-    guide='Z3 asks whether everything that was said can be true together, and if not, what has to give. First find the rules '
-          'really in force, above all the one nobody mentioned, and write them as code beside the model, in the same claim as '
-          '"fuller":{"z3":{"code":"..."}}. Put each thing a person said in said and each rule in rule. One sum anybody can see, '
-          'such as 20 shifts for 21 places, needs no Z3. It does not know whether a statement is true, so tell the reader which '
-          'statements clash and the smallest change that frees them, not who is right.',
+    guide='Z3 asks whether everything in the model can be true at once, and brings back one actual case to look at, or proves '
+          'there is none. Give it ranges that are real limits, not a usual spread: it counts every mix of values inside them as '
+          'possible, and a proof rests on their ends. One sum anybody can see, such as 20 shifts for 21 places, needs no Z3. It '
+          'does not know whether a statement is true, so tell the reader what cannot all stand and the smallest change that '
+          'frees it, not who is right.',
     code=Code(
         format=FORMAT, also="Can also take what was said and the rules in force, and find which statements cannot all stand.",
+        guide='Write code beside the model for it when people said things that may not all hold, or when a rule is in force '
+              'that the formula leaves out. First find the rules really in force, above all the one nobody mentioned. Put each '
+              'thing a person said in said and each rule in rule, and send it in the same claim as "fuller":{"z3":{"code":"..."}}.',
         words=frozenset(_PYTHON | _MATHS | _WORDS), parts=frozenset(_LISTS), keys=frozenset({"low", "high"}),
         prepare=_prepare, work=_work, read=_read,
         limits=("Covers every case that fits what the code says, and none outside it.",

@@ -37,6 +37,16 @@ const quote = words => `“${words}”`;
 const listed = (items, last = "and") => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`;
 const percent = share => `${Math.floor(share * 100 + 1e-7)}%`;
 const after = unit => unit && unit.length <= 24 ? ` ${unit}` : "";
+const COMPARE = {"<": (a, b) => a < b, "<=": (a, b) => a <= b, ">": (a, b) => a > b, ">=": (a, b) => a >= b, "==": (a, b) => a === b,
+  "!=": (a, b) => a !== b};
+
+// A result with its unit and enough digits to tell it from the claimed limit, as the sentence gives one.
+function reading(shows, value) {
+  const holds = COMPARE[shows.op], limit = Number(shows.limit);
+  let n = 4;
+  if (holds && Number.isFinite(limit)) while (n < 12 && holds(Number(Number(value).toPrecision(n)), limit) !== holds(value, limit)) n++;
+  return digits(value, n) + after(shows.unit);
+}
 
 // Everything the drawing needs from one answer, looked up once.
 function read(shows) {
@@ -99,38 +109,42 @@ const same = (rows, a, b) => rows.every(({name}) => Math.abs(a[name] - b[name]) 
 // One case in words, as the sentence names one: the quantities, then the result there.
 function caseWords(shows, rows, found) {
   const parts = rows.slice(0, 4).map(({name, unit}) => `${label(name)} ${digits(found.at[name], 6)}${after(unit)}`);
-  if (rows.length > 4) parts.push(`${rows.length - 4} more`);
-  return `${listed(parts)}, where ${label(shows.result)} is ${digits(found.value, 4)}${after(shows.unit)}`;
+  return `${parts.join(", ")}${rows.length > 4 ? ` and ${rows.length - 4} more` : ""}, where ${label(shows.result)} is ${reading(shows, found.value)}`;
 }
 
-// The number in the sentence the glyph goes under: the share proved, the smallest change, or the result in its case.
+// The number in the sentence the glyph goes under, and where it stands in the sentence: the share proved, the smallest
+// change, or the result in its case.
+const SHARE = /(moves less than )(\d+%)/, CHANGE = /()(-?\d[\d,]*(?:\.\d+)?) in place of/, VALUE = /(, where [^.]*? is )(-?\d[\d,]*(?:\.\d+)?)/;
 function token(check, shows) {
   const says = String(check?.details?.says ?? "");
-  const share = /moves less than (\d+%)/.exec(says), change = /(-?[\d,]*\.?\d+) in place of/.exec(says);
-  const value = /, where [^.]*? is (-?[\d,]*\.?\d+)/.exec(says);
-  const found = shows.kind === "statements" ? change ?? value : share ?? value ?? change;
-  return found ? found[1] : null;
-}
-
-function wrap(sentence, text, mark) {
-  if (!text || typeof document.createTreeWalker !== "function") return false;
-  const pattern = new RegExp("(^|[^\\d.,])(" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")(?![\\d])");
-  const walk = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    const found = pattern.exec(node.data);
-    if (!found) continue;
-    const rest = node.splitText(found.index + found[1].length);
-    rest.splitText(text.length);
-    const holder = el("span", "z3-number");
-    rest.replaceWith(holder);
-    holder.append(rest, mark);
-    return true;
+  for (const pattern of shows.kind === "statements" ? [CHANGE, VALUE] : [SHARE, VALUE, CHANGE]) {
+    const found = pattern.exec(says);
+    if (found) return {says, text: found[2], at: found.index + found[1].length};
   }
-  return false;
+  return null;
 }
 
-// Ten pixels: the share Z3 proved around the best guess, hatched, and a stroke where the nearest exception it found lies.
-// For statements, one square each: pink where it is part of the clash, ink where the answer rests on it.
+// Put the glyph under that number, in the sentence's own words: the words stay as they are.
+function wrap(sentence, found, mark) {
+  if (!found || typeof document.createTreeWalker !== "function") return false;
+  const walk = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT), nodes = [];
+  let full = "";
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) { nodes.push([node, full.length]); full += node.data; }
+  const from = full.indexOf(found.says), start = from + found.at, end = start + found.text.length;
+  if (from < 0 || full.slice(start, end) !== found.text) return false;
+  const hit = nodes.find(([node, offset]) => offset <= start && end <= offset + node.data.length);
+  if (!hit) return false;
+  const rest = hit[0].splitText(start - hit[1]);
+  rest.splitText(found.text.length);
+  const holder = el("span", "z3-number");
+  rest.replaceWith(holder);
+  holder.append(rest, mark);
+  return true;
+}
+
+// Ten pixels: your ranges as one line with your best guess in the middle, the share Z3 proved around it hatched, and a
+// stroke as far out as the nearest exception it found. For statements, one square each: pink where it is part of the
+// clash, ink where the answer rests on it.
 export function glyph(sentence, check) {
   const shows = shown(check);
   if (!sentence || !shows) return null;
@@ -141,13 +155,13 @@ export function glyph(sentence, check) {
     const pattern = draw("pattern", {id, width: 2.6, height: 2.6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"},
       draw("defs", {}, svg));
     draw("line", {x1: 0, y1: 0, x2: 0, y2: 2.6, class: "z3-g-hatch"}, pattern);
-    const at = share => 1 + Math.min(share, FAR) * 17;
+    const out = share => 14 * Math.min(share, 17 / 14);  // How far from the middle a share lies: 14 px to the ends.
     const proved = Math.max(0, ...starts.filter(start => same(rows, start.center, best)).map(start => start.share));
-    draw("line", {x1: 1, y1: 9.3, x2: 35, y2: 9.3, class: "z3-g-track"}, svg);
-    draw("line", {x1: at(1), y1: 6, x2: at(1), y2: 10, class: "z3-g-end"}, svg);
-    if (proved > 0) draw("rect", {x: 1, y: 2, width: Math.max(1, at(proved) - 1), height: 6.6, fill: `url(#${id})`, class: "z3-g-proved"}, svg);
+    draw("line", {x1: 4, y1: 9.3, x2: 32, y2: 9.3, class: "z3-g-track"}, svg);
+    for (const end of [4, 32]) draw("line", {x1: end, y1: 7, x2: end, y2: 10, class: "z3-g-end"}, svg);
+    if (proved > 0) draw("rect", {x: 18 - out(proved), y: 2, width: Math.max(1, 2 * out(proved)), height: 6.6, fill: `url(#${id})`, class: "z3-g-proved"}, svg);
     const nearest = cases.map(found => reach(rows, found.at, best)).filter(Number.isFinite).sort((a, b) => a - b)[0];
-    if (nearest !== undefined) draw("line", {x1: at(nearest), y1: 0.5, x2: at(nearest), y2: 9.5, class: "z3-g-case"}, svg);
+    if (nearest !== undefined) draw("line", {x1: 18 + out(nearest), y1: 0.5, x2: 18 + out(nearest), y2: 9.5, class: "z3-g-case"}, svg);
   } else {
     const clash = new Set((shows.clash ?? []).map(item => item.words).filter(Boolean));
     const rests = new Set([...(shows.said ?? []), ...(shows.needs ?? [])]);
@@ -176,17 +190,28 @@ export function show(place, check, context = {}) {
   line.setAttribute("aria-live", "polite");
 
   // One track for each quantity: its range, the box Z3 proved around the point, hatched, the jaws, and the exception.
-  const span = rows.map(row => {
+  // With one quantity, every box it proved from its other starting points is drawn too, lighter: on one line each is
+  // exactly what was proved.
+  const base = rows.map(row => {
     let lo = row.low, hi = row.high;
     const widest = around(rows, best, most)[row.name];
     for (const value of [widest[0], widest[1], ...cases.map(found => found.at[row.name]),
       ...starts.flatMap(start => start.box?.[row.name] ?? [])]) {
       if (Number.isFinite(value)) { lo = Math.min(lo, value); hi = Math.max(hi, value); }
     }
-    const pad = (hi - lo) * 0.03 || 1;
+    return [lo, hi];
+  });
+  let span = base;
+  const scaled = center => rows.map(({name}, k) => {  // The scale stretches to keep a pulled world on it.
+    const value = center[name], lo = Math.min(base[k][0], value), hi = Math.max(base[k][1], value), pad = (hi - lo) * 0.03 || 1;
     return [lo - pad, hi + pad];
   });
   const x = (k, value) => 100 * (Math.min(Math.max(value, span[k][0]), span[k][1]) - span[k][0]) / (span[k][1] - span[k][0]);
+  const put = (node, k, lo, hi) => {
+    node.style.left = `${x(k, lo)}%`;
+    if (hi !== undefined) node.style.width = `${Math.max(0, x(k, hi) - x(k, lo))}%`;
+  };
+  const boxes = starts.filter(start => start.box).map(start => start.box);
   const tracks = el("div", "z3-tracks", undefined, proof ? root : undefined);
   const drawn = rows.slice(0, 6).map((row, k) => {
     const item = el("div", "z3-track", undefined, tracks);
@@ -194,22 +219,18 @@ export function show(place, check, context = {}) {
     const bar = el("div", "z3-bar", undefined, item);
     bar.setAttribute("aria-hidden", "true");
     const range = el("span", "z3-range", undefined, bar);
+    const elsewhere = rows.length === 1 ? boxes.map(() => el("span", "z3-proved z3-elsewhere", undefined, bar)) : [];
     const proved = el("span", "z3-proved", undefined, bar);
     const asked = el("span", "z3-asked", undefined, bar);
     const bestMark = el("span", "z3-best", undefined, bar);
     const here = el("span", "z3-here", undefined, bar);
     const exception = el("span", "z3-exception", undefined, bar);
     const walls = (shows.rests ?? []).filter(wall => wall.name === row.name && (wall.side === "low" || wall.side === "high"))
-      .map(wall => Object.assign(el("span", `z3-rests z3-rests-${wall.side}`, undefined, bar), {side: wall.side}));
+      .map(wall => [wall.side, el("span", `z3-rests z3-rests-${wall.side}`, undefined, bar)]);
     const ends = el("p", "z3-ends", undefined, item);
     ends.setAttribute("aria-hidden", "true");
     const low = el("span", "", `${digits(row.low, 6)}`, ends), high = el("span", "", `${digits(row.high, 6)}${after(row.unit)}`, ends);
-    low.style.left = `${x(k, row.low)}%`;
-    high.style.left = `${x(k, row.high)}%`;
-    range.style.left = `${x(k, row.low)}%`;
-    range.style.width = `${x(k, row.high) - x(k, row.low)}%`;
-    for (const wall of walls) wall.style.left = `${x(k, row[wall.side])}%`;
-    return {row, k, head, proved, asked, bestMark, here, exception};
+    return {row, k, head, range, elsewhere, proved, asked, bestMark, here, exception, walls, low, high};
   });
   if (rows.length > drawn.length) el("p", "z3-note", `and ${rows.length - drawn.length} more quantities, not drawn`, tracks);
 
@@ -248,6 +269,10 @@ export function show(place, check, context = {}) {
     return [item, button];
   });
 
+  if (!proof && !buttons.length) {  // Nothing proved and no statements: the sentence says it all.
+    root.remove();
+    return null;
+  }
   const note = el("p", "z3-note", "", root);
   const back = el("button", "z3-back", "Back to the answer given", root);
   back.type = "button";
@@ -294,14 +319,15 @@ export function show(place, check, context = {}) {
     if (outside(center)) {
       if (starts.some(start => start.box && inside(start.box, center))) return "Proved: no exception here, past the ends of your ranges.";
       const past = cases.find(item => item.past);
-      return "These values lie past the ends of your ranges, past what Z3 proved." +
-        (past ? ` The first exception it found out there is ${caseWords(shows, rows, past)}.` : " It found no exception out there.");
+      return "These values lie past the ends of your ranges, past what Z3 proved." + (past
+        ? ` The first exception it found past them, going out from your best guess, is ${caseWords(shows, rows, past)}.`
+        : " It found no exception out there either.");
     }
     const proved = proven(center), hit = nearest(center, asked);
     if (hit && hit.far <= EPS) return `It fails right here: ${caseWords(shows, rows, hit.found)}.`;
     const upTo = proved >= 1 && !where ? (proved > 1 + EPS ? `inside your ranges, nor ${percent(proved - 1)} further out` : "anywhere inside your ranges")
       : `while each quantity moves less than ${percent(proved)} of the way to its limits${where}`;
-    if (asked <= proved + EPS) return `Proved: no exception ${upTo}.`;
+    if (asked <= proved + EPS || (!hit && percent(asked) === percent(proved))) return `Proved: no exception ${upTo}.`;
     if (hit) {
       const past = hit.found.past ? "past your ranges" : `${percent(hit.far)} of the way out`;
       return (proved > 0 ? `Proved: no exception ${upTo}. Past that, the` : `Z3 proved nothing${where || " here"}. The`) +
@@ -340,32 +366,39 @@ export function show(place, check, context = {}) {
     const outer = outside(center), proved = proof && !outer ? proven(center) : 0;
     const hit = proof && !outer && !away.length ? nearest(center, asked) : null;
     const past = proof && outer ? cases.find(item => item.past) : null;
-    const holder = proof && outer ? starts.find(start => start.box && inside(start.box, center)) : null;
+    // Past the ends: the box that holds these values, if one does, or else the widest Z3 proved around your best guess.
+    const holder = proof && outer ? starts.find(start => start.box && inside(start.box, center)) ??
+      starts.filter(start => start.box && same(rows, start.center, best)).sort((a, b) => b.share - a.share)[0] : null;
+    const holds = !!holder && inside(holder.box, center);
+    span = scaled(center);
     slider.max = String(Math.max(Math.ceil(most * 100), Math.ceil(asked * 100)));
     slider.value = String(Math.round(asked * 100));
     share.textContent = percent(asked);
     slider.disabled = outer || away.length > 0;
-    for (const {row, k, head, proved: box, asked: jaws, bestMark, here, exception} of drawn) {
+    for (const {row, k, head, range, elsewhere, proved: box, asked: jaws, bestMark, here, exception, walls, low, high} of drawn) {
       const value = center[row.name];
       head.textContent = `${label(row.name)} ${digits(value, 6)}${after(row.unit)}`;
+      put(range, k, row.low, row.high);
+      put(low, k, row.low);
+      put(high, k, row.high);
+      for (const [side, node] of walls) put(node, k, row[side]);
+      elsewhere.forEach((node, i) => { put(node, k, ...boxes[i][row.name]); node.hidden = away.length > 0; });
       const [lo, hi] = holder ? holder.box[row.name] : around(rows, center, proved)[row.name];
-      box.style.left = `${x(k, lo)}%`;
-      box.style.width = `${Math.max(0, x(k, hi) - x(k, lo))}%`;
+      put(box, k, lo, hi);
       box.hidden = away.length > 0 || (!holder && !(proved > 0));
-      const [alo, ahi] = around(rows, center, asked)[row.name];
-      jaws.style.left = `${x(k, alo)}%`;
-      jaws.style.width = `${Math.max(0, x(k, ahi) - x(k, alo))}%`;
+      put(jaws, k, ...around(rows, center, asked)[row.name]);
       jaws.hidden = outer || away.length > 0;
-      bestMark.style.left = `${x(k, row.best)}%`;
-      here.style.left = `${x(k, value)}%`;
-      const mark = (hit?.found ?? (holder ? null : past))?.at?.[row.name];
+      put(bestMark, k, row.best);
+      put(here, k, value);
+      const mark = (hit?.found ?? (holds ? null : past))?.at?.[row.name];
       exception.hidden = mark === undefined || away.length > 0;
-      if (mark !== undefined) exception.style.left = `${x(k, mark)}%`;
+      if (mark !== undefined) put(exception, k, mark);
     }
     line.textContent = say(state);
-    root.dataset.found = (hit && (asked > proved + EPS || hit.far <= EPS)) || (past && !holder) ? "exception" : "none";
+    root.dataset.found = (hit && (asked > proved + EPS || hit.far <= EPS)) || (past && !holds) ? "exception" : "none";
     root.dataset.away = away.length ? "true" : "false";
-    note.textContent = proof ? "Hatched: proved by Z3. Dashed: how far you look. The pink stroke: the nearest case it found where the claim fails." +
+    note.textContent = proof ? `Hatched: proved by Z3${drawn.some(track => track.elsewhere.length) ? "; lighter, proved from its other starting points" : ""}. ` +
+      "Dashed: how far you look. The pink stroke: the nearest case it found where the claim fails." +
       (statements.length ? " Press a statement to read what it does." : "")
       : statements.length ? (clash.length || all ? "Press a statement to read what giving it up does." : "Press a statement to read what it does.") : "";
     for (const [item, button] of buttons) button.setAttribute("aria-pressed", String(pressed === item));

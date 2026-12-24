@@ -53,8 +53,10 @@ class CardTests(unittest.TestCase):
         self.assertIn("one actual case to look at, or the shortest list of statements that cannot all stand", z3.always)
         self.assertIn("smallest change that frees it", z3.always)
         self.assertEqual(z3.cannot, "Can't say whether a statement is true.")
-        self.assertIn("the one nobody mentioned", z3.guide)
-        self.assertIn("One sum anybody can see", z3.guide)
+        self.assertIn("One sum anybody can see", z3.guide)  # How to use it well, wherever it runs.
+        self.assertIn("real limits", z3.guide)
+        self.assertIn("the one nobody mentioned", z3.code.guide)  # When to write code, only where code runs.
+        self.assertIn('"fuller":{"z3":{"code":"..."}}', z3.code.guide)
         for word in ("said(", "rule(", "number(", "whole(", "fact(", "claim that it cannot"):
             self.assertIn(word, z3.code.format)
         self.assertFalse(z3.code.compares)  # A comparison in Z3 code is part of the model.
