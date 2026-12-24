@@ -89,6 +89,22 @@ BLUFF = dict(me="me", unit="thousand euros", numbers=dict(rival_chance={"value":
                                         't "" 5 "" { 300 30 }']))
 SCORES = {("natural side", "natural side"): F("0.704"), ("natural side", "other side"): F("0.907"),
           ("other side", "natural side"): F("0.894"), ("other side", "other side"): F("0.640")}
+# The cafés as the desk's own agent wrote them in a real turn: moves as numbers, sides in another order, and a range on
+# your own regulars that it called hypothetical.
+DESK_CAFES = {
+    "claim": [">", "now"], "me": "owner", "move": 2.8, "now": {"far": 3.6, "near": 3.6, "owner": 3.6},
+    "numbers": {"cost": {"from": "person", "value": 1.1, "note": "Common cost per cup."},
+                "far_regulars": {"from": "person", "value": 120}, "near_regulars": {"from": "person", "value": 60},
+                "owner_regulars": {"from": "person", "high": 120, "low": 60, "value": 90,
+                                   "note": "Your stated count is 90. The two rival counts provide hypothetical sensitivity bounds only."},
+                "walkers": {"from": "person", "value": 150}},
+    "table": {"let": {"cheapest": "min(owner,min(near,far))",
+                      "share": "walkers / ((owner == cheapest) + (near == cheapest) + (far == cheapest))"},
+              "moves": {"far": [2.4, 2.8, 3.2, 3.6], "near": [2.4, 2.8, 3.2, 3.6], "owner": [2.4, 2.8, 3.2, 3.6]},
+              "pays": {"far": "(far - cost) * (far_regulars + share * (far == cheapest))",
+                       "near": "(near - cost) * (near_regulars + share * (near == cheapest))",
+                       "owner": "(owner - cost) * (owner_regulars + share * (owner == cheapest))"}},
+    "times": "days", "unit": "money per day"}
 BATHROOM = dict(  # Written by one of the blind writers, from the guide and the format alone.
     me="me", move="check", unit="points a week", times="weeks",
     numbers=dict(no_time={"value": 0.3, "from": "person"}, clean_cost={"value": 4, "from": "person"}, check_cost={"value": 2, "from": "person"},
@@ -140,6 +156,21 @@ class WorkedQuestions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.cafes, cls.bluff, cls.kicks = once(CAFES), once(BLUFF), once(KICKS)
+
+    def test_the_cafes_as_the_desk_agent_wrote_them_settle_in_the_same_place(self):
+        evidence = once(DESK_CAFES)
+        says = evidence.details["says"]
+        self.assertEqual(evidence.status, "counterexample")
+        for part in ("Moving to 2.8 earns 58 money per day more while the others stay where they are",
+                     "to 2.8 they answer far 3.6 and near 2.4, and you get 153 money per day",
+                     "You get 225 money per day, against 350 money per day now",
+                     "With owner regulars at 60 you get 175.5 money per day; at 120 it can settle in 2 ways, each paying you 300 money per day."):
+            self.assertIn(part, says)
+        # The same place as the cafés written here: the sides come in another order, the shares are the same.
+        same = {side: shares(self.cafes)[(side, side)] for side in ("me", "near", "far")}
+        theirs = {side: shares(evidence)[(side, side)] for side in ("owner", "near", "far")}
+        self.assertEqual([list(theirs[side].values()) for side in ("owner", "near", "far")],
+                         [list(same[side].values()) for side in ("me", "near", "far")])
 
     def test_three_cafes_cutting_earns_until_they_answer_and_then_no_price_rests(self):
         evidence, says = self.cafes, self.cafes.details["says"]

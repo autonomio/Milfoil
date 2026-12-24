@@ -50,7 +50,8 @@ _COMPARE = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b
 
 FORMAT = (
     '{"me":"...","game":"EFG 2 R ...","numbers":{...},"unit":"...","times":"..."}, or "table" in place of "game". me is the side '
-    "whose question it is. game is the tree of moves in Gambit's text format. The first line is "
+    "whose question it is, and is always in the game: what the others do back to each move of yours is worked out too, so give "
+    "the move asked about in move rather than fixing it as a number. game is the tree of moves in Gambit's text format. The first line is "
     'EFG 2 R "title" { "side one" "side two" } "". Then comes one line per place, from the top, each followed by everything under '
     'its first move, then everything under its second, and so on. c "" 1 "is there a rival" { "rival" 1/5 "none" 4/5 } 0 is luck, '
     'with chances that add up to 1. p "" 2 1 "hears the claim" { "raise" "hold" } 0 is a move of side 2 at its information set 1, '
@@ -1098,8 +1099,13 @@ def _room(spec, work, found):
         if not got:
             parts.append(f"at {value} no way to settle was found")
         else:
-            ways = len({place["group"] for place in row["places"]})
-            parts.append(f"at {value} you get {_span(got, spec['unit'])}" + (f", as it can settle in {ways} ways" if ways > 1 else ""))
+            ways, span = len({place["group"] for place in row["places"]}), _span(got, spec["unit"])
+            if ways < 2:
+                parts.append(f"at {value} you get {span}")
+            elif max(got) - min(got) <= 1e-9 * (1 + abs(max(got))):
+                parts.append(f"at {value} it can settle in {ways} ways, each paying you {span}")
+            else:
+                parts.append(f"at {value} you get {span}, as it can settle in {ways} ways")
     name = widest.replace("_", " ")
     lead = f"With {name}" if len(ends) == 1 else f"Of the numbers with a range, {name} moves what you get most. With it"
     says = f"{lead} {parts[0]}; {parts[1]}."
