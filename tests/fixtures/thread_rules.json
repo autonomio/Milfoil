@@ -1,0 +1,3074 @@
+{
+ "bill": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "gives": {
+        "drinks": [
+         [
+          "+",
+          "total",
+          [
+           "-",
+           "food"
+          ]
+         ]
+        ],
+        "food": [
+         [
+          "+",
+          "total",
+          [
+           "-",
+           "drinks"
+          ]
+         ]
+        ],
+        "total": [
+         [
+          "+",
+          "drinks",
+          "food"
+         ]
+        ]
+       },
+       "names": [
+        "food",
+        "drinks"
+       ],
+       "order": [
+        "food",
+        "total",
+        "drinks"
+       ],
+       "reach": [
+        25.0,
+        90.0
+       ],
+       "result": "total",
+       "scales": {
+        "drinks": [
+         1,
+         [
+          "+",
+          [
+           "/",
+           -1,
+           5
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            25
+           ],
+           "drinks"
+          ]
+         ]
+        ],
+        "food": [
+         0,
+         [
+          "+",
+          [
+           "/",
+           -1,
+           2
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            40
+           ],
+           "food"
+          ]
+         ]
+        ],
+        "total": [
+         [
+          "/",
+          5,
+          13
+         ],
+         [
+          "+",
+          [
+           "/",
+           -5,
+           13
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            65
+           ],
+           "total"
+          ]
+         ]
+        ]
+       }
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "drinks": {
+     "best": 17.5,
+     "high": 30.0,
+     "low": 5.0
+    },
+    "food": {
+     "best": 40.0,
+     "high": 60.0,
+     "low": 20.0
+    }
+   },
+   "id": "bill",
+   "statement": "Total is at most 70 euros",
+   "units": {
+    "drinks": "euros",
+    "food": "euros",
+    "total": "euros"
+   }
+  },
+  "model": {
+   "claim": [
+    "<=",
+    70
+   ],
+   "formula": "food + drinks",
+   "quantities": {
+    "drinks": {
+     "high": 30,
+     "low": 5,
+     "unit": "euros"
+    },
+    "food": {
+     "high": 60,
+     "low": 20,
+     "unit": "euros"
+    }
+   },
+   "result": "total",
+   "unit": "euros"
+  },
+  "points": [
+   {
+    "drinks": 17.5,
+    "food": 40.0,
+    "total": 57.5
+   },
+   {
+    "drinks": 27.430345024239386,
+    "food": 45.00381866418668,
+    "total": 72.43416368842607
+   },
+   {
+    "drinks": 10.630179749764796,
+    "food": 51.02742760980774,
+    "total": 61.65760735957254
+   },
+   {
+    "drinks": 26.838836134906547,
+    "food": 32.006651396449016,
+    "total": 58.84548753135556
+   },
+   {
+    "drinks": 25.530710459569157,
+    "food": 20.210612182622988,
+    "total": 45.741322642192145
+   },
+   {
+    "drinks": 16.698373821093018,
+    "food": 51.88277715008185,
+    "total": 68.58115097117486
+   },
+   {
+    "drinks": 11.960640302519334,
+    "food": 32.12129707277254,
+    "total": 44.08193737529187
+   },
+   {
+    "drinks": 16.126907647066165,
+    "food": 30.194783506164985,
+    "total": 46.32169115323115
+   },
+   {
+    "drinks": 18.83743380186231,
+    "food": 40.181930358318134,
+    "total": 59.019364160180444
+   },
+   {
+    "drinks": 24.816547980343827,
+    "food": 59.8200113373757,
+    "total": 84.63655931771953
+   },
+   {
+    "drinks": 29.724003692047123,
+    "food": 44.887169177646506,
+    "total": 74.61117286969363
+   },
+   {
+    "drinks": 9.005300846446113,
+    "food": 28.612347929423958,
+    "total": 37.61764877587007
+   },
+   {
+    "drinks": 6.098550199034584,
+    "food": 44.501584170921234,
+    "total": 50.60013436995582
+   },
+   {
+    "drinks": 17.872220506784256,
+    "food": 21.427211150943847,
+    "total": 39.29943165772811
+   },
+   {
+    "drinks": 27.929194329821307,
+    "food": 38.648241013011564,
+    "total": 66.57743534283287
+   },
+   {
+    "drinks": 17.852941164987847,
+    "food": 45.169050179640415,
+    "total": 63.02199134462826
+   },
+   {
+    "drinks": 11.18787305068327,
+    "food": 39.87493741574017,
+    "total": 51.06281046642344
+   },
+   {
+    "drinks": 9.810053599632766,
+    "food": 20.471761021700235,
+    "total": 30.281814621333
+   },
+   {
+    "drinks": 10.015168099674879,
+    "food": 47.681284835273566,
+    "total": 57.69645293494845
+   },
+   {
+    "drinks": 5.093356051301899,
+    "food": 34.78145242408827,
+    "total": 39.87480847539017
+   },
+   {
+    "drinks": 8.861527026535997,
+    "food": 53.20190919206982,
+    "total": 62.063436218605815
+   },
+   {
+    "drinks": 27.008303849520715,
+    "food": 30.703972182551418,
+    "total": 57.71227603207213
+   },
+   {
+    "drinks": 26.178756159146733,
+    "food": 40.39163239473693,
+    "total": 66.57038855388366
+   },
+   {
+    "drinks": 23.544273684046427,
+    "food": 45.58868667770105,
+    "total": 69.13296036174748
+   },
+   {
+    "drinks": 18.52859553441222,
+    "food": 23.659824202521825,
+    "total": 42.188419736934044
+   },
+   {
+    "drinks": 26.783484417322015,
+    "food": 40.310889452013996,
+    "total": 67.09437386933601
+   },
+   {
+    "drinks": 19.95460168018033,
+    "food": 34.4505623605663,
+    "total": 54.40516404074663
+   },
+   {
+    "drinks": 14.690795027768218,
+    "food": 22.370065693820145,
+    "total": 37.06086072158836
+   },
+   {
+    "drinks": 8.754993226761297,
+    "food": 32.92145385032826,
+    "total": 41.67644707708956
+   },
+   {
+    "drinks": 14.486154288757811,
+    "food": 52.653524152763026,
+    "total": 67.13967844152084
+   },
+   {
+    "drinks": 19.749792325265258,
+    "food": 59.14991537644887,
+    "total": 78.89970770171412
+   },
+   {
+    "drinks": 20.949914519708305,
+    "food": 44.20225015319405,
+    "total": 65.15216467290236
+   },
+   {
+    "drinks": 8.769700479209218,
+    "food": 47.05800975251153,
+    "total": 55.82771023172075
+   },
+   {
+    "drinks": 10.989099045738083,
+    "food": 37.612538687527504,
+    "total": 48.60163773326559
+   },
+   {
+    "drinks": 7.417602348293641,
+    "food": 36.099931924159264,
+    "total": 43.517534272452906
+   },
+   {
+    "drinks": 10.375100933897,
+    "food": 58.71312204195286,
+    "total": 69.08822297584986
+   },
+   {
+    "drinks": 12.510502036976757,
+    "food": 46.870606504451395,
+    "total": 59.38110854142815
+   },
+   {
+    "drinks": 21.555368458461345,
+    "food": 54.963081045980175,
+    "total": 76.51844950444152
+   },
+   {
+    "drinks": 26.12685802186382,
+    "food": 25.26463263233223,
+    "total": 51.39149065419605
+   },
+   {
+    "drinks": 27.59791970489817,
+    "food": 57.79792684579918,
+    "total": 85.39584655069736
+   },
+   {
+    "drinks": 8.636498844023173,
+    "food": 42.78876591437109,
+    "total": 51.42526475839426
+   }
+  ]
+ },
+ "caffeine": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "gives": {
+        "caffeine_left_at_11pm": [
+         [
+          "*",
+          120,
+          [
+           "^",
+           2,
+           [
+            "*",
+            -8,
+            [
+             "/",
+             1,
+             "half_life"
+            ]
+           ]
+          ]
+         ]
+        ],
+        "half_life": [
+         [
+          "*",
+          -8,
+          [
+           "/",
+           1,
+           [
+            "log",
+            [
+             "*",
+             [
+              "/",
+              1,
+              120
+             ],
+             "caffeine_left_at_11pm"
+            ]
+           ]
+          ],
+          [
+           "log",
+           2
+          ]
+         ]
+        ]
+       },
+       "names": [
+        "half_life"
+       ],
+       "order": [
+        "half_life",
+        "caffeine_left_at_11pm"
+       ],
+       "reach": [
+        18.8988,
+        54.3435
+       ],
+       "result": "caffeine_left_at_11pm",
+       "scales": {
+        "caffeine_left_at_11pm": [
+         1,
+         [
+          "+",
+          [
+           "/",
+           -3,
+           4
+          ],
+          [
+           "*",
+           -2,
+           [
+            "/",
+            1,
+            [
+             "log",
+             [
+              "*",
+              [
+               "/",
+               1,
+               120
+              ],
+              "caffeine_left_at_11pm"
+             ]
+            ]
+           ],
+           [
+            "log",
+            2
+           ]
+          ]
+         ]
+        ],
+        "half_life": [
+         0,
+         [
+          "+",
+          [
+           "/",
+           -3,
+           4
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            4
+           ],
+           "half_life"
+          ]
+         ]
+        ]
+       }
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "half_life": {
+     "best": 5.0,
+     "high": 7.0,
+     "low": 3.0
+    }
+   },
+   "id": "caffeine",
+   "statement": "Caffeine left at 11pm is below 40 mg",
+   "units": {
+    "caffeine_left_at_11pm": "mg",
+    "half_life": "hours"
+   }
+  },
+  "model": {
+   "claim": [
+    "<",
+    40
+   ],
+   "formula": "120*0.5**(8/half_life)",
+   "quantities": {
+    "half_life": {
+     "high": 7,
+     "low": 3,
+     "unit": "hours"
+    }
+   },
+   "result": "caffeine_left_at_11pm",
+   "unit": "mg"
+  },
+  "points": [
+   {
+    "caffeine_left_at_11pm": 39.585237323186824,
+    "half_life": 5.0
+   },
+   {
+    "caffeine_left_at_11pm": 43.78746799782293,
+    "half_life": 5.500381866418667
+   },
+   {
+    "caffeine_left_at_11pm": 51.72246496291723,
+    "half_life": 6.5888552038783015
+   },
+   {
+    "caffeine_left_at_11pm": 48.368792039468836,
+    "half_life": 6.1027427609807745
+   },
+   {
+    "caffeine_left_at_11pm": 28.96109718205446,
+    "half_life": 3.9008287599623674
+   },
+   {
+    "caffeine_left_at_11pm": 32.053951068487976,
+    "half_life": 4.200665139644902
+   },
+   {
+    "caffeine_left_at_11pm": 51.091974048958534,
+    "half_life": 6.494213781585048
+   },
+   {
+    "caffeine_left_at_11pm": 19.143921730928245,
+    "half_life": 3.021061218262299
+   },
+   {
+    "caffeine_left_at_11pm": 49.659615800477006,
+    "half_life": 6.284913673531065
+   },
+   {
+    "caffeine_left_at_11pm": 48.98009925220633,
+    "half_life": 6.188277715008185
+   },
+   {
+    "caffeine_left_at_11pm": 38.44613786519454,
+    "half_life": 4.8717398113748835
+   },
+   {
+    "caffeine_left_at_11pm": 32.16932703071131,
+    "half_life": 4.2121297072772546
+   },
+   {
+    "caffeine_left_at_11pm": 31.171819359206633,
+    "half_life": 4.113702448403093
+   },
+   {
+    "caffeine_left_at_11pm": 30.20221753007176,
+    "half_life": 4.019478350616499
+   },
+   {
+    "caffeine_left_at_11pm": 37.618157677978694,
+    "half_life": 4.780305223530586
+   },
+   {
+    "caffeine_left_at_11pm": 39.74471866750241,
+    "half_life": 5.018193035831813
+   },
+   {
+    "caffeine_left_at_11pm": 41.428647886861036,
+    "half_life": 5.213989408297969
+   },
+   {
+    "caffeine_left_at_11pm": 54.23255695410077,
+    "half_life": 6.982001133737571
+   },
+   {
+    "caffeine_left_at_11pm": 48.85486244109947,
+    "half_life": 6.170647676855012
+   },
+   {
+    "caffeine_left_at_11pm": 43.69375080558558,
+    "half_life": 5.48871691776465
+   },
+   {
+    "caffeine_left_at_11pm": 54.07080695226902,
+    "half_life": 6.95584059072754
+   },
+   {
+    "caffeine_left_at_11pm": 28.541999828632974,
+    "half_life": 3.861234792942396
+   },
+   {
+    "caffeine_left_at_11pm": 26.165617035170968,
+    "half_life": 3.640848135431378
+   },
+   {
+    "caffeine_left_at_11pm": 43.38256210819554,
+    "half_life": 5.450158417092123
+   },
+   {
+    "caffeine_left_at_11pm": 20.93456332625567,
+    "half_life": 3.1757680318455335
+   },
+   {
+    "caffeine_left_at_11pm": 20.553695062297134,
+    "half_life": 3.1427211150943846
+   },
+   {
+    "caffeine_left_at_11pm": 40.105382310633075,
+    "half_life": 5.059555281085482
+   },
+   {
+    "caffeine_left_at_11pm": 38.383979096556764,
+    "half_life": 4.864824101301156
+   },
+   {
+    "caffeine_left_at_11pm": 52.24609421347684,
+    "half_life": 6.668671092771409
+   },
+   {
+    "caffeine_left_at_11pm": 43.919879476903745,
+    "half_life": 5.516905017964042
+   },
+   {
+    "caffeine_left_at_11pm": 40.07857672582624,
+    "half_life": 5.0564705863980555
+   },
+   {
+    "caffeine_left_at_11pm": 39.47530636849102,
+    "half_life": 4.987493741574017
+   },
+   {
+    "caffeine_left_at_11pm": 29.896569744066046,
+    "half_life": 3.9900596881093233
+   },
+   {
+    "caffeine_left_at_11pm": 19.447449004990123,
+    "half_life": 3.0471761021700234
+   },
+   {
+    "caffeine_left_at_11pm": 27.562872387137126,
+    "half_life": 3.7696085759412425
+   },
+   {
+    "caffeine_left_at_11pm": 45.88526192541024,
+    "half_life": 5.768128483527357
+   },
+   {
+    "caffeine_left_at_11pm": 27.915047778014756,
+    "half_life": 3.802426895947981
+   },
+   {
+    "caffeine_left_at_11pm": 34.786043723564205,
+    "half_life": 4.478145242408827
+   },
+   {
+    "caffeine_left_at_11pm": 19.07267710105179,
+    "half_life": 3.014936968208304
+   },
+   {
+    "caffeine_left_at_11pm": 49.90477815543281,
+    "half_life": 6.320190919206983
+   },
+   {
+    "caffeine_left_at_11pm": 25.913447517492042,
+    "half_life": 3.6178443242457594
+   }
+  ]
+ },
+ "fall": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "fixed": {
+        "g": 9.81
+       },
+       "gives": {
+        "height": [
+         [
+          "*",
+          [
+           "/",
+           50,
+           981
+          ],
+          [
+           "^",
+           "speed",
+           2
+          ]
+         ]
+        ],
+        "speed": [
+         [
+          "*",
+          [
+           "/",
+           3,
+           10
+          ],
+          [
+           "sqrt",
+           218
+          ],
+          [
+           "sqrt",
+           "height"
+          ]
+         ]
+        ]
+       },
+       "names": [
+        "height"
+       ],
+       "order": [
+        "height",
+        "speed"
+       ],
+       "reach": [
+        4.42944,
+        19.8091
+       ],
+       "result": "speed",
+       "scales": {
+        "height": [
+         0,
+         [
+          "+",
+          [
+           "/",
+           -1,
+           19
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            19
+           ],
+           "height"
+          ]
+         ]
+        ],
+        "speed": [
+         1,
+         [
+          "+",
+          [
+           "/",
+           -1,
+           19
+          ],
+          [
+           "*",
+           [
+            "/",
+            50,
+            18639
+           ],
+           [
+            "^",
+            "speed",
+            2
+           ]
+          ]
+         ]
+        ]
+       }
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "g": {
+     "best": 9.81,
+     "high": 9.81,
+     "low": 9.81
+    },
+    "height": {
+     "best": 10.5,
+     "high": 20.0,
+     "low": 1.0
+    }
+   },
+   "id": "fall",
+   "statement": "Speed is below 15 m/s",
+   "units": {
+    "g": "m/s2",
+    "height": "m",
+    "speed": "m/s"
+   }
+  },
+  "model": {
+   "claim": [
+    "<",
+    15
+   ],
+   "formula": "sqrt(2*g*height)",
+   "quantities": {
+    "g": {
+     "high": 9.81,
+     "low": 9.81,
+     "unit": "m/s2"
+    },
+    "height": {
+     "high": 20,
+     "low": 1,
+     "unit": "m"
+    }
+   },
+   "result": "speed",
+   "unit": "m/s"
+  },
+  "points": [
+   {
+    "height": 10.5,
+    "speed": 14.353048456686825
+   },
+   {
+    "height": 12.876813865488673,
+    "speed": 15.894750329617883
+   },
+   {
+    "height": 18.047062218421935,
+    "speed": 18.81710287811167
+   },
+   {
+    "height": 15.738028114658677,
+    "speed": 17.572140211414297
+   },
+   {
+    "height": 5.278936609821246,
+    "speed": 10.17706914021384
+   },
+   {
+    "height": 6.7031594133132835,
+    "speed": 11.468042016369083
+   },
+   {
+    "height": 17.597515462528975,
+    "speed": 18.581260812302766
+   },
+   {
+    "height": 1.1000407867459199,
+    "speed": 4.645729246948744
+   },
+   {
+    "height": 16.60333994927256,
+    "speed": 18.048754245230548
+   },
+   {
+    "height": 16.14431914628888,
+    "speed": 17.797515041437325
+   },
+   {
+    "height": 9.890764104030694,
+    "speed": 13.930426831977627
+   },
+   {
+    "height": 6.757616109566957,
+    "speed": 11.514531170208524
+   },
+   {
+    "height": 6.290086629914693,
+    "speed": 11.109072854155125
+   },
+   {
+    "height": 5.842522165428368,
+    "speed": 10.706553361642793
+   },
+   {
+    "height": 9.456449811770284,
+    "speed": 13.621143318640069
+   },
+   {
+    "height": 10.586416920201113,
+    "speed": 14.41199153393957
+   },
+   {
+    "height": 11.516449689415357,
+    "speed": 15.031724548644753
+   },
+   {
+    "height": 19.91450538525346,
+    "speed": 19.766704218424298
+   },
+   {
+    "height": 16.06057646506131,
+    "speed": 17.751296015911144
+   },
+   {
+    "height": 12.82140535938209,
+    "speed": 15.860516169125034
+   },
+   {
+    "height": 19.790242805955813,
+    "speed": 19.70493755008762
+   },
+   {
+    "height": 5.09086526647638,
+    "speed": 9.994137107738045
+   },
+   {
+    "height": 4.044028643299047,
+    "speed": 8.907516038802697
+   },
+   {
+    "height": 12.638252481187585,
+    "speed": 15.746825511222903
+   },
+   {
+    "height": 1.8348981512662839,
+    "speed": 6.00005847703541
+   },
+   {
+    "height": 1.6779252966983267,
+    "speed": 5.737673249778273
+   },
+   {
+    "height": 10.782887585156036,
+    "speed": 14.545111014384231
+   },
+   {
+    "height": 9.857914481180494,
+    "speed": 13.907274431777108
+   },
+   {
+    "height": 18.426187690664193,
+    "speed": 19.01372668602427
+   },
+   {
+    "height": 12.955298835329199,
+    "speed": 15.943116481703283
+   },
+   {
+    "height": 10.768235285390764,
+    "speed": 14.535225361148234
+   },
+   {
+    "height": 10.440595272476582,
+    "speed": 14.312389012530039
+   },
+   {
+    "height": 5.702783518519285,
+    "speed": 10.577741376747136
+   },
+   {
+    "height": 1.2240864853076112,
+    "speed": 4.900671060348301
+   },
+   {
+    "height": 4.655640735720902,
+    "speed": 9.557388306166287
+   },
+   {
+    "height": 14.148610296754944,
+    "speed": 16.661204458931895
+   },
+   {
+    "height": 4.811527755752909,
+    "speed": 9.716078147476587
+   },
+   {
+    "height": 8.021189901441927,
+    "speed": 12.544949018082562
+   },
+   {
+    "height": 1.0709505989894432,
+    "speed": 4.583890351238004
+   },
+   {
+    "height": 16.770906866233165,
+    "speed": 18.139602881967804
+   },
+   {
+    "height": 3.9347605401673573,
+    "speed": 8.786353156918036
+   }
+  ]
+ },
+ "heat": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "gives": {
+        "electricity_price": [
+         [
+          "*",
+          "heat_per_unit_of_electricity",
+          [
+           "+",
+           [
+            "*",
+            [
+             "/",
+             10,
+             9
+            ],
+            "gas_price"
+           ],
+           [
+            "*",
+            [
+             "/",
+             1,
+             1000
+            ],
+            "extra_cost_of_heat_pump",
+            [
+             "/",
+             1,
+             "heat_needed"
+            ]
+           ]
+          ]
+         ]
+        ],
+        "extra_cost_of_heat_pump": [
+         [
+          "*",
+          1000,
+          "heat_needed",
+          [
+           "+",
+           [
+            "*",
+            [
+             "/",
+             -10,
+             9
+            ],
+            "gas_price"
+           ],
+           [
+            "*",
+            "electricity_price",
+            [
+             "/",
+             1,
+             "heat_per_unit_of_electricity"
+            ]
+           ]
+          ]
+         ]
+        ],
+        "gas_price": [
+         [
+          "+",
+          [
+           "*",
+           [
+            "/",
+            -9,
+            10000
+           ],
+           "extra_cost_of_heat_pump",
+           [
+            "/",
+            1,
+            "heat_needed"
+           ]
+          ],
+          [
+           "*",
+           [
+            "/",
+            9,
+            10
+           ],
+           "electricity_price",
+           [
+            "/",
+            1,
+            "heat_per_unit_of_electricity"
+           ]
+          ]
+         ]
+        ],
+        "heat_needed": [
+         [
+          "*",
+          "extra_cost_of_heat_pump",
+          [
+           "/",
+           1,
+           [
+            "+",
+            [
+             "*",
+             [
+              "/",
+              -10000,
+              9
+             ],
+             "gas_price"
+            ],
+            [
+             "*",
+             1000,
+             "electricity_price",
+             [
+              "/",
+              1,
+              "heat_per_unit_of_electricity"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        "heat_per_unit_of_electricity": [
+         [
+          "*",
+          "electricity_price",
+          [
+           "/",
+           1,
+           [
+            "+",
+            [
+             "*",
+             [
+              "/",
+              10,
+              9
+             ],
+             "gas_price"
+            ],
+            [
+             "*",
+             [
+              "/",
+              1,
+              1000
+             ],
+             "extra_cost_of_heat_pump",
+             [
+              "/",
+              1,
+              "heat_needed"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       },
+       "names": [
+        "heat_needed",
+        "electricity_price",
+        "heat_per_unit_of_electricity",
+        "gas_price"
+       ],
+       "reach": [
+        -1642.11,
+        71.4286
+       ],
+       "result": "extra_cost_of_heat_pump"
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "electricity_price": {
+     "best": 0.21000000000000002,
+     "high": 0.26,
+     "low": 0.16
+    },
+    "gas_price": {
+     "best": 0.1,
+     "high": 0.12,
+     "low": 0.08
+    },
+    "heat_needed": {
+     "best": 16.0,
+     "high": 18.0,
+     "low": 14.0
+    },
+    "heat_per_unit_of_electricity": {
+     "best": 3.3,
+     "high": 3.8,
+     "low": 2.8
+    }
+   },
+   "id": "heat",
+   "statement": "Extra cost of heat pump is below 0 euros a year",
+   "units": {
+    "electricity_price": "euros per kWh",
+    "extra_cost_of_heat_pump": "euros a year",
+    "gas_price": "euros per kWh",
+    "heat_needed": "MWh a year"
+   }
+  },
+  "model": {
+   "claim": [
+    "<",
+    0
+   ],
+   "formula": "1000*heat_needed*(electricity_price/heat_per_unit_of_electricity - gas_price/0.9)",
+   "quantities": {
+    "electricity_price": {
+     "high": 0.26,
+     "low": 0.16,
+     "unit": "euros per kWh"
+    },
+    "gas_price": {
+     "high": 0.12,
+     "low": 0.08,
+     "unit": "euros per kWh"
+    },
+    "heat_needed": {
+     "high": 18,
+     "low": 14,
+     "unit": "MWh a year"
+    },
+    "heat_per_unit_of_electricity": {
+     "high": 3.8,
+     "low": 2.8
+    }
+   },
+   "result": "extra_cost_of_heat_pump",
+   "unit": "euros a year"
+  },
+  "points": [
+   {
+    "electricity_price": 0.21000000000000002,
+    "extra_cost_of_heat_pump": -759.5959595959596,
+    "gas_price": 0.1,
+    "heat_needed": 16.0,
+    "heat_per_unit_of_electricity": 3.3
+   },
+   {
+    "electricity_price": 0.24972138009695755,
+    "extra_cost_of_heat_pump": -479.4905073024292,
+    "gas_price": 0.08900828759962368,
+    "heat_needed": 16.500381866418667,
+    "heat_per_unit_of_electricity": 3.5756856902451934
+   },
+   {
+    "electricity_price": 0.2473553445396262,
+    "extra_cost_of_heat_pump": -565.6554512126438,
+    "gas_price": 0.11284913673531065,
+    "heat_needed": 15.2006651396449,
+    "heat_per_unit_of_electricity": 2.8052653045655744
+   },
+   {
+    "electricity_price": 0.20679349528437208,
+    "extra_cost_of_heat_pump": -595.074866815972,
+    "gas_price": 0.09113702448403094,
+    "heat_needed": 17.188277715008184,
+    "heat_per_unit_of_electricity": 3.1030324268193135
+   },
+   {
+    "electricity_price": 0.20450763058826466,
+    "extra_cost_of_heat_pump": -775.0359919800007,
+    "gas_price": 0.1021398940829797,
+    "heat_needed": 15.019478350616499,
+    "heat_per_unit_of_electricity": 3.3045482589579533
+   },
+   {
+    "electricity_price": 0.23926619192137533,
+    "extra_cost_of_heat_pump": -1131.5416825198313,
+    "gas_price": 0.11955840590727539,
+    "heat_needed": 17.98200113373757,
+    "heat_per_unit_of_electricity": 3.4221792294411624
+   },
+   {
+    "electricity_price": 0.17602120338578445,
+    "extra_cost_of_heat_pump": -583.4693263144511,
+    "gas_price": 0.08175768031845533,
+    "heat_needed": 14.861234792942396,
+    "heat_per_unit_of_electricity": 3.4125396042730305
+   },
+   {
+    "electricity_price": 0.21148888202713703,
+    "extra_cost_of_heat_pump": -917.8806447152044,
+    "gas_price": 0.11668671092771409,
+    "heat_needed": 14.142721115094385,
+    "heat_per_unit_of_electricity": 3.266206025325289
+   },
+   {
+    "electricity_price": 0.2114117646599514,
+    "extra_cost_of_heat_pump": -590.7209342174598,
+    "gas_price": 0.08990059688109324,
+    "heat_needed": 16.516905017964042,
+    "heat_per_unit_of_electricity": 3.296873435393504
+   },
+   {
+    "electricity_price": 0.17924021439853108,
+    "extra_cost_of_heat_pump": -652.8622119039433,
+    "gas_price": 0.0880242689594798,
+    "heat_needed": 14.047176102170024,
+    "heat_per_unit_of_electricity": 3.492032120881839
+   },
+   {
+    "electricity_price": 0.1603734242052076,
+    "extra_cost_of_heat_pump": -798.2760549051525,
+    "gas_price": 0.08617844324245759,
+    "heat_needed": 15.478145242408827,
+    "heat_per_unit_of_electricity": 3.6300477298017455
+   },
+   {
+    "electricity_price": 0.24803321539808287,
+    "extra_cost_of_heat_pump": -777.6440806124529,
+    "gas_price": 0.11388600985463478,
+    "heat_needed": 15.070397218255142,
+    "heat_per_unit_of_electricity": 3.309790809868423
+   },
+   {
+    "electricity_price": 0.23417709473618573,
+    "extra_cost_of_heat_pump": -529.0807097271571,
+    "gas_price": 0.10164575285505954,
+    "heat_needed": 16.558868667770106,
+    "heat_per_unit_of_electricity": 2.8914956050630454
+   },
+   {
+    "electricity_price": 0.24713393766928807,
+    "extra_cost_of_heat_pump": -597.946421812829,
+    "gas_price": 0.10392736268828852,
+    "heat_needed": 16.0310889452014,
+    "heat_per_unit_of_electricity": 3.161264059014157
+   },
+   {
+    "electricity_price": 0.19876318011107288,
+    "extra_cost_of_heat_pump": -454.44842037033385,
+    "gas_price": 0.08600798916281807,
+    "heat_needed": 14.237006569382014,
+    "heat_per_unit_of_electricity": 3.1230363462582065
+   },
+   {
+    "electricity_price": 0.19794461715503125,
+    "extra_cost_of_heat_pump": -1083.0052996818804,
+    "gas_price": 0.10359966772042441,
+    "heat_needed": 17.265352415276304,
+    "heat_per_unit_of_electricity": 3.7787478844112217
+   },
+   {
+    "electricity_price": 0.22379965807883323,
+    "extra_cost_of_heat_pump": -512.55183514496,
+    "gas_price": 0.08603152076673475,
+    "heat_needed": 16.420225015319406,
+    "heat_per_unit_of_electricity": 3.476450243812788
+   },
+   {
+    "electricity_price": 0.18395639618295234,
+    "extra_cost_of_heat_pump": -563.3910703276817,
+    "gas_price": 0.08386816375726983,
+    "heat_needed": 15.76125386875275,
+    "heat_per_unit_of_electricity": 3.2024982981039813
+   },
+   {
+    "electricity_price": 0.181500403735588,
+    "extra_cost_of_heat_pump": -892.884616427641,
+    "gas_price": 0.09201680325916281,
+    "heat_needed": 17.871312204195284,
+    "heat_per_unit_of_electricity": 3.471765162611285
+   },
+   {
+    "electricity_price": 0.2262214738338454,
+    "extra_cost_of_heat_pump": -862.2462060882059,
+    "gas_price": 0.11380297283498211,
+    "heat_needed": 17.496308104598018,
+    "heat_per_unit_of_electricity": 2.9316158158083057
+   },
+   {
+    "electricity_price": 0.2503916788195927,
+    "extra_cost_of_heat_pump": -374.2180827945873,
+    "gas_price": 0.08581839815043708,
+    "heat_needed": 17.779792684579917,
+    "heat_per_unit_of_electricity": 3.369719147859277
+   },
+   {
+    "electricity_price": 0.25279056847445247,
+    "extra_cost_of_heat_pump": -317.63961910869,
+    "gas_price": 0.08722209993795646,
+    "heat_needed": 14.769853979873329,
+    "heat_per_unit_of_electricity": 3.3523264876672636
+   },
+   {
+    "electricity_price": 0.2241571705222481,
+    "extra_cost_of_heat_pump": -685.5135303546116,
+    "gas_price": 0.0950515134451968,
+    "heat_needed": 17.53622757678588,
+    "heat_per_unit_of_electricity": 3.3696942744738076
+   },
+   {
+    "electricity_price": 0.1839489212681845,
+    "extra_cost_of_heat_pump": -985.824534195277,
+    "gas_price": 0.11504875232437084,
+    "heat_needed": 15.64382112862852,
+    "heat_per_unit_of_electricity": 2.838057286691239
+   },
+   {
+    "electricity_price": 0.21476351992137355,
+    "extra_cost_of_heat_pump": -849.0044467401246,
+    "gas_price": 0.11005299679419711,
+    "heat_needed": 15.870920867256384,
+    "heat_per_unit_of_electricity": 3.122163309780225
+   },
+   {
+    "electricity_price": 0.1972185272565204,
+    "extra_cost_of_heat_pump": -347.87854640754205,
+    "gas_price": 0.08491568408820037,
+    "heat_needed": 14.100787483207041,
+    "heat_per_unit_of_electricity": 2.8303502943841115
+   },
+   {
+    "electricity_price": 0.22577607300385144,
+    "extra_cost_of_heat_pump": -754.5545411810888,
+    "gas_price": 0.10094960431641921,
+    "heat_needed": 17.86859294158947,
+    "heat_per_unit_of_electricity": 3.228220246389481
+   },
+   {
+    "electricity_price": 0.19442106669960263,
+    "extra_cost_of_heat_pump": -1083.2049458606114,
+    "gas_price": 0.10734737493358175,
+    "heat_needed": 17.491236834259098,
+    "heat_per_unit_of_electricity": 3.3902909822897147
+   },
+   {
+    "electricity_price": 0.21190984864959903,
+    "extra_cost_of_heat_pump": -1077.3449532112572,
+    "gas_price": 0.116367172559622,
+    "heat_needed": 15.421655108094049,
+    "heat_per_unit_of_electricity": 3.5652473832785225
+   },
+   {
+    "electricity_price": 0.2533419392307429,
+    "extra_cost_of_heat_pump": -467.95420939535046,
+    "gas_price": 0.11011910014391016,
+    "heat_needed": 14.604249112307262,
+    "heat_per_unit_of_electricity": 2.805178865815432
+   },
+   {
+    "electricity_price": 0.17367640515425817,
+    "extra_cost_of_heat_pump": -1227.0752373705761,
+    "gas_price": 0.11261025111980182,
+    "heat_needed": 17.242107321268982,
+    "heat_per_unit_of_electricity": 3.2189036509131848
+   },
+   {
+    "electricity_price": 0.2228461947866291,
+    "extra_cost_of_heat_pump": -698.1751514323544,
+    "gas_price": 0.10052014331288833,
+    "heat_needed": 14.057084758738442,
+    "heat_per_unit_of_electricity": 3.593023658098034
+   },
+   {
+    "electricity_price": 0.1826423482697144,
+    "extra_cost_of_heat_pump": -745.7281368687902,
+    "gas_price": 0.09452507802201407,
+    "heat_needed": 16.90339768220435,
+    "heat_per_unit_of_electricity": 2.9985211479926726
+   },
+   {
+    "electricity_price": 0.19460614391124784,
+    "extra_cost_of_heat_pump": -919.106763135813,
+    "gas_price": 0.10293330870444484,
+    "heat_needed": 14.717624110268586,
+    "heat_per_unit_of_electricity": 3.7481240614108144
+   },
+   {
+    "electricity_price": 0.18715246198087854,
+    "extra_cost_of_heat_pump": -902.6199931818901,
+    "gas_price": 0.09777912838588453,
+    "heat_needed": 15.36027226968336,
+    "heat_per_unit_of_electricity": 3.752039490707522
+   },
+   {
+    "electricity_price": 0.21155226691062712,
+    "extra_cost_of_heat_pump": -1165.5647596373155,
+    "gas_price": 0.11586162094864003,
+    "heat_needed": 17.921579003522357,
+    "heat_per_unit_of_electricity": 3.3211661290262238
+   },
+   {
+    "electricity_price": 0.21806528638528228,
+    "extra_cost_of_heat_pump": -1023.9814636996452,
+    "gas_price": 0.11512751437673122,
+    "heat_needed": 16.971069672860157,
+    "heat_per_unit_of_electricity": 3.226649503836258
+   },
+   {
+    "electricity_price": 0.25227595761684674,
+    "extra_cost_of_heat_pump": -313.86214400967225,
+    "gas_price": 0.09719987447604653,
+    "heat_needed": 15.646584599627554,
+    "heat_per_unit_of_electricity": 2.8687153521218614
+   },
+   {
+    "electricity_price": 0.255093819558185,
+    "extra_cost_of_heat_pump": -660.8552734024944,
+    "gas_price": 0.11224156589048435,
+    "heat_needed": 16.078059279511436,
+    "heat_per_unit_of_electricity": 3.050999246664758
+   },
+   {
+    "electricity_price": 0.23170859042811232,
+    "extra_cost_of_heat_pump": -1077.6698659789683,
+    "gas_price": 0.1188624283384632,
+    "heat_needed": 16.705884799994372,
+    "heat_per_unit_of_electricity": 3.4296221828402036
+   },
+   {
+    "electricity_price": 0.19982755596793705,
+    "extra_cost_of_heat_pump": -377.1021933127164,
+    "gas_price": 0.08202816221089082,
+    "heat_needed": 15.3307258368453,
+    "heat_per_unit_of_electricity": 3.002911752213516
+   }
+  ]
+ },
+ "loan": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "gives": {
+        "monthly": [
+         [
+          "*",
+          [
+           "/",
+           50000,
+           3
+          ],
+          "rate",
+          [
+           "/",
+           1,
+           [
+            "+",
+            1,
+            [
+             "-",
+             [
+              "^",
+              [
+               "+",
+               1,
+               [
+                "*",
+                [
+                 "/",
+                 1,
+                 12
+                ],
+                "rate"
+               ]
+              ],
+              [
+               "*",
+               -12,
+               "years"
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ],
+        "years": [
+         [
+          "*",
+          [
+           "/",
+           -1,
+           12
+          ],
+          [
+           "/",
+           1,
+           [
+            "log",
+            [
+             "+",
+             1,
+             [
+              "*",
+              [
+               "/",
+               1,
+               12
+              ],
+              "rate"
+             ]
+            ]
+           ]
+          ],
+          [
+           "log",
+           [
+            "+",
+            1,
+            [
+             "*",
+             [
+              "/",
+              -50000,
+              3
+             ],
+             "rate",
+             [
+              "/",
+              1,
+              "monthly"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       },
+       "names": [
+        "rate",
+        "years"
+       ],
+       "reach": [
+        739.238,
+        2220.42
+       ],
+       "result": "monthly"
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "rate": {
+     "best": 0.04,
+     "high": 0.06,
+     "low": 0.02
+    },
+    "years": {
+     "best": 20.0,
+     "high": 30.0,
+     "low": 10.0
+    }
+   },
+   "id": "loan",
+   "statement": "Monthly is below 1,200 euros",
+   "units": {
+    "monthly": "euros"
+   }
+  },
+  "model": {
+   "claim": [
+    "<",
+    1200
+   ],
+   "formula": "200000*(rate/12)/(1 - (1 + rate/12)**(-12*years))",
+   "quantities": {
+    "rate": {
+     "high": 0.06,
+     "low": 0.02
+    },
+    "years": {
+     "high": 30,
+     "low": 10
+    }
+   },
+   "result": "monthly",
+   "unit": "euros"
+  },
+  "points": [
+   {
+    "monthly": 1211.960658598819,
+    "rate": 0.04,
+    "years": 20.0
+   },
+   {
+    "monthly": 1049.0481270955815,
+    "rate": 0.04500381866418668,
+    "years": 27.94427601939151
+   },
+   {
+    "monthly": 1628.6385409594293,
+    "rate": 0.05102742760980774,
+    "years": 14.504143799811837
+   },
+   {
+    "monthly": 912.7713101418612,
+    "rate": 0.032006651396449017,
+    "years": 27.471068907925236
+   },
+   {
+    "monthly": 814.5868394817176,
+    "rate": 0.02021061218262299,
+    "years": 26.424568367655326
+   },
+   {
+    "monthly": 1366.1941472634485,
+    "rate": 0.05188277715008185,
+    "years": 19.358699056874414
+   },
+   {
+    "monthly": 1361.8347047612203,
+    "rate": 0.03212129707277254,
+    "years": 15.568512242015466
+   },
+   {
+    "monthly": 1158.2713019187995,
+    "rate": 0.030194783506164984,
+    "years": 18.90152611765293
+   },
+   {
+    "monthly": 1173.8069211610375,
+    "rate": 0.04018193035831813,
+    "years": 21.06994704148985
+   },
+   {
+    "monthly": 1268.130661339566,
+    "rate": 0.0598200113373757,
+    "years": 25.853238384275063
+   },
+   {
+    "monthly": 1015.5919499617272,
+    "rate": 0.044887169177646506,
+    "years": 29.779202953637697
+   },
+   {
+    "monthly": 1517.121555664696,
+    "rate": 0.028612347929423958,
+    "years": 13.204240677156891
+   },
+   {
+    "monthly": 1935.4633529553932,
+    "rate": 0.044501584170921225,
+    "years": 10.878840159227668
+   },
+   {
+    "monthly": 1013.2922744721391,
+    "rate": 0.021427211150943846,
+    "years": 20.297776405427406
+   },
+   {
+    "monthly": 968.6100965455354,
+    "rate": 0.038648241013011564,
+    "years": 28.343355463857044
+   },
+   {
+    "monthly": 1256.2684906932554,
+    "rate": 0.045169050179640416,
+    "years": 20.282352931990278
+   },
+   {
+    "monthly": 1481.7150421188924,
+    "rate": 0.03987493741574017,
+    "years": 14.950298440546616
+   },
+   {
+    "monthly": 1383.2067923024051,
+    "rate": 0.020471761021700233,
+    "years": 13.848042879706213
+   },
+   {
+    "monthly": 1632.9847076490316,
+    "rate": 0.04768128483527356,
+    "years": 14.012134479739904
+   },
+   {
+    "monthly": 1963.4219066633775,
+    "rate": 0.03478145242408827,
+    "years": 10.074684841041519
+   },
+   {
+    "monthly": 1770.4158606748256,
+    "rate": 0.05320190919206982,
+    "years": 13.089221621228797
+   },
+   {
+    "monthly": 896.0345904784152,
+    "rate": 0.030703972182551418,
+    "years": 27.606643079616575
+   },
+   {
+    "monthly": 1016.0098631878909,
+    "rate": 0.04039163239473693,
+    "years": 26.943004927317386
+   },
+   {
+    "monthly": 1122.3394294491245,
+    "rate": 0.045588686677701044,
+    "years": 24.83541894723714
+   },
+   {
+    "monthly": 1014.4643020957129,
+    "rate": 0.023659824202521825,
+    "years": 20.822876427529774
+   },
+   {
+    "monthly": 1005.1989657029743,
+    "rate": 0.040310889452014,
+    "years": 27.426787533857613
+   },
+   {
+    "monthly": 1082.8186934882906,
+    "rate": 0.0344505623605663,
+    "years": 21.963681344144263
+   },
+   {
+    "monthly": 1138.4145872561728,
+    "rate": 0.022370065693820145,
+    "years": 17.752636022214574
+   },
+   {
+    "monthly": 1577.2491201821201,
+    "rate": 0.03292145385032826,
+    "years": 13.003994581409037
+   },
+   {
+    "monthly": 1455.0589131879183,
+    "rate": 0.052653524152763025,
+    "years": 17.58892343100625
+   },
+   {
+    "monthly": 1362.1989422635302,
+    "rate": 0.05914991537644886,
+    "years": 21.799833860212207
+   },
+   {
+    "monthly": 1162.6184999038742,
+    "rate": 0.044202250153194046,
+    "years": 22.759931615766643
+   },
+   {
+    "monthly": 1714.8648519160022,
+    "rate": 0.04705800975251153,
+    "years": 13.015760383367374
+   },
+   {
+    "monthly": 1470.86216011789,
+    "rate": 0.0376125386875275,
+    "years": 14.791279236590466
+   },
+   {
+    "monthly": 1720.9949305993428,
+    "rate": 0.036099931924159265,
+    "years": 11.934081878634913
+   },
+   {
+    "monthly": 1725.133370144969,
+    "rate": 0.05871312204195285,
+    "years": 14.300080747117601
+   },
+   {
+    "monthly": 1482.0401096496412,
+    "rate": 0.04687060650445139,
+    "years": 16.008401629581407
+   },
+   {
+    "monthly": 1271.4559207565087,
+    "rate": 0.054963081045980175,
+    "years": 23.244294766769077
+   },
+   {
+    "monthly": 854.3778796935469,
+    "rate": 0.025264632632332227,
+    "years": 26.901486417491057
+   },
+   {
+    "monthly": 1201.2732764639882,
+    "rate": 0.05779792684579917,
+    "years": 28.078335763918535
+   },
+   {
+    "monthly": 1682.545877620754,
+    "rate": 0.042788765914371085,
+    "years": 12.909199075218538
+   }
+  ]
+ },
+ "norule": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence."
+    },
+    "solver": "z3",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "minutes_between_customers": {
+     "best": 2.5,
+     "high": 3.0,
+     "low": 2.0
+    },
+    "seconds_to_serve": {
+     "best": 92.5,
+     "high": 110.0,
+     "low": 75.0
+    }
+   },
+   "id": "norule",
+   "statement": "Average wait is below 3 minutes while seconds to serve/60 < minutes between customers",
+   "units": {
+    "average_wait": "minutes"
+   }
+  },
+  "model": {
+   "claim": [
+    "<",
+    3
+   ],
+   "formula": "(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
+   "quantities": {
+    "minutes_between_customers": {
+     "high": 3,
+     "low": 2,
+     "unit": "minutes"
+    },
+    "seconds_to_serve": {
+     "high": 110,
+     "low": 75,
+     "unit": "seconds"
+    }
+   },
+   "result": "average_wait",
+   "unit": "minutes",
+   "while": [
+    "seconds_to_serve/60 < minutes_between_customers"
+   ]
+  },
+  "points": [
+   {
+    "average_wait": 2.480072463768116,
+    "minutes_between_customers": 2.5,
+    "seconds_to_serve": 92.5
+   },
+   {
+    "average_wait": 2.032676156659382,
+    "minutes_between_customers": 2.8972138009695754,
+    "seconds_to_serve": 96.87834133116334
+   },
+   {
+    "average_wait": 5.5448959098658825,
+    "minutes_between_customers": 2.225207189990592,
+    "seconds_to_serve": 102.14899915858177
+   },
+   {
+    "average_wait": 1.4021142740411456,
+    "minutes_between_customers": 2.873553445396262,
+    "seconds_to_serve": 85.50581997189289
+   },
+   {
+    "average_wait": 1.0012951586598313,
+    "minutes_between_customers": 2.8212284183827663,
+    "seconds_to_serve": 75.18428565979511
+   },
+   {
+    "average_wait": 3.9059294155361792,
+    "minutes_between_customers": 2.467934952843721,
+    "seconds_to_serve": 102.89743000632161
+   },
+   {
+    "average_wait": 2.390246618291486,
+    "minutes_between_customers": 2.278425612100773,
+    "seconds_to_serve": 85.60613493867598
+   },
+   {
+    "average_wait": 1.8695377509612359,
+    "minutes_between_customers": 2.4450763058826466,
+    "seconds_to_serve": 83.92043556789436
+   },
+   {
+    "average_wait": 2.3632350287683095,
+    "minutes_between_customers": 2.5534973520744924,
+    "seconds_to_serve": 92.65918906352836
+   },
+   {
+    "average_wait": 3.484049784041049,
+    "minutes_between_customers": 2.792661919213753,
+    "seconds_to_serve": 109.84250992020374
+   },
+   {
+    "average_wait": 1.8906442762532705,
+    "minutes_between_customers": 2.988960147681885,
+    "seconds_to_serve": 96.77627303044069
+   },
+   {
+    "average_wait": 2.4117123502469875,
+    "minutes_between_customers": 2.1602120338578445,
+    "seconds_to_serve": 82.53580443824596
+   },
+   {
+    "average_wait": 5.916856617203319,
+    "minutes_between_customers": 2.0439420079613835,
+    "seconds_to_serve": 96.43888614955608
+   },
+   {
+    "average_wait": 1.2981263352156447,
+    "minutes_between_customers": 2.5148888202713704,
+    "seconds_to_serve": 76.24880975707586
+   },
+   {
+    "average_wait": 1.6602055828713072,
+    "minutes_between_customers": 2.917167773192852,
+    "seconds_to_serve": 91.31721088638511
+   },
+   {
+    "average_wait": 2.9148776034696424,
+    "minutes_between_customers": 2.514117646599514,
+    "seconds_to_serve": 97.02291890718537
+   },
+   {
+    "average_wait": 3.3505856947579367,
+    "minutes_between_customers": 2.2475149220273307,
+    "seconds_to_serve": 92.39057023877265
+   },
+   {
+    "average_wait": 1.6886256587015682,
+    "minutes_between_customers": 2.1924021439853107,
+    "seconds_to_serve": 75.4127908939877
+   },
+   {
+    "average_wait": 5.000125821028087,
+    "minutes_between_customers": 2.2006067239869953,
+    "seconds_to_serve": 99.22112423086438
+   },
+   {
+    "average_wait": 3.991060253567873,
+    "minutes_between_customers": 2.003734242052076,
+    "seconds_to_serve": 87.93377087107723
+   },
+   {
+    "average_wait": 7.15600715240356,
+    "minutes_between_customers": 2.1544610810614397,
+    "seconds_to_serve": 104.05167054306109
+   },
+   {
+    "average_wait": 1.3411154544291142,
+    "minutes_between_customers": 2.8803321539808286,
+    "seconds_to_serve": 84.36597565973248
+   },
+   {
+    "average_wait": 1.8421523812611946,
+    "minutes_between_customers": 2.847150246365869,
+    "seconds_to_serve": 92.84267834539482
+   },
+   {
+    "average_wait": 2.3553275166682455,
+    "minutes_between_customers": 2.7417709473618572,
+    "seconds_to_serve": 97.39010084298842
+   },
+   {
+    "average_wait": 1.3724502990905723,
+    "minutes_between_customers": 2.5411438213764885,
+    "seconds_to_serve": 78.20234617720659
+   },
+   {
+    "average_wait": 1.8041398430819313,
+    "minutes_between_customers": 2.8713393766928808,
+    "seconds_to_serve": 92.77202827051225
+   },
+   {
+    "average_wait": 1.8759152922058162,
+    "minutes_between_customers": 2.598184067207213,
+    "seconds_to_serve": 87.64424206549552
+   },
+   {
+    "average_wait": 1.4959211621623467,
+    "minutes_between_customers": 2.3876318011107287,
+    "seconds_to_serve": 77.07380748209263
+   },
+   {
+    "average_wait": 2.9070165416670166,
+    "minutes_between_customers": 2.1501997290704518,
+    "seconds_to_serve": 86.30627211903723
+   },
+   {
+    "average_wait": 4.561441534940739,
+    "minutes_between_customers": 2.3794461715503124,
+    "seconds_to_serve": 103.57183363366765
+   },
+   {
+    "average_wait": 4.311534341522824,
+    "minutes_between_customers": 2.58999169301061,
+    "seconds_to_serve": 109.25617595439276
+   },
+   {
+    "average_wait": 2.482444558748299,
+    "minutes_between_customers": 2.6379965807883323,
+    "seconds_to_serve": 96.1769688840448
+   },
+   {
+    "average_wait": 5.343220931577491,
+    "minutes_between_customers": 2.1507880191683686,
+    "seconds_to_serve": 98.67575853344759
+   },
+   {
+    "average_wait": 3.09888185866494,
+    "minutes_between_customers": 2.239563961829523,
+    "seconds_to_serve": 90.41097135158657
+   },
+   {
+    "average_wait": 3.6028027382477377,
+    "minutes_between_customers": 2.096704093931746,
+    "seconds_to_serve": 89.08744043363936
+   },
+   {
+    "average_wait": 8.222630631227652,
+    "minutes_between_customers": 2.21500403735588,
+    "seconds_to_serve": 108.87398178670875
+   },
+   {
+    "average_wait": 4.0933645261587355,
+    "minutes_between_customers": 2.3004200814790705,
+    "seconds_to_serve": 98.51178069139497
+   },
+   {
+    "average_wait": 3.432390910594055,
+    "minutes_between_customers": 2.662214738338454,
+    "seconds_to_serve": 105.59269591523265
+   },
+   {
+    "average_wait": 1.159412560950127,
+    "minutes_between_customers": 2.845074320874553,
+    "seconds_to_serve": 79.6065535532907
+   },
+   {
+    "average_wait": 2.942233980326348,
+    "minutes_between_customers": 2.903916788195927,
+    "seconds_to_serve": 108.07318599007428
+   },
+   {
+    "average_wait": 4.446247563913063,
+    "minutes_between_customers": 2.145459953760927,
+    "seconds_to_serve": 94.9401701750747
+   }
+  ]
+ },
+ "quarrel": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "gives": {
+        "answer": [
+         [
+          "sqrt",
+          [
+           "+",
+           [
+            "^",
+            "cool",
+            2
+           ],
+           [
+            "-",
+            "margin"
+           ]
+          ]
+         ]
+        ],
+        "cool": [
+         [
+          "sqrt",
+          [
+           "+",
+           "margin",
+           [
+            "^",
+            "answer",
+            2
+           ]
+          ]
+         ]
+        ],
+        "margin": [
+         [
+          "+",
+          [
+           "^",
+           "cool",
+           2
+          ],
+          [
+           "-",
+           [
+            "^",
+            "answer",
+            2
+           ]
+          ]
+         ]
+        ]
+       },
+       "names": [
+        "cool",
+        "answer"
+       ],
+       "order": [
+        "answer",
+        "cool",
+        "margin"
+       ],
+       "reach": [
+        -0.800001,
+        0.800001
+       ],
+       "result": "margin",
+       "scales": {
+        "answer": [
+         0,
+         [
+          "+",
+          [
+           "/",
+           -1,
+           80
+          ],
+          [
+           "*",
+           [
+            "/",
+            5,
+            4
+           ],
+           [
+            "^",
+            "answer",
+            2
+           ]
+          ]
+         ]
+        ],
+        "cool": [
+         [
+          "/",
+          800001,
+          1200001
+         ],
+         [
+          "+",
+          [
+           "/",
+           790001,
+           2400002
+          ],
+          [
+           "*",
+           [
+            "/",
+            500000,
+            1200001
+           ],
+           [
+            "^",
+            "cool",
+            2
+           ]
+          ]
+         ]
+        ],
+        "margin": [
+         1,
+         [
+          "+",
+          [
+           "/",
+           1,
+           2
+          ],
+          [
+           "*",
+           [
+            "/",
+            500000,
+            800001
+           ],
+           "margin"
+          ]
+         ]
+        ]
+       }
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "answer": {
+     "best": 0.5,
+     "high": 0.9,
+     "low": 0.1
+    },
+    "cool": {
+     "best": 0.5,
+     "high": 0.9,
+     "low": 0.1
+    }
+   },
+   "id": "quarrel",
+   "statement": "Margin is above 0",
+   "units": {}
+  },
+  "model": {
+   "claim": [
+    ">",
+    0
+   ],
+   "formula": "cool**2 - answer**2",
+   "quantities": {
+    "answer": {
+     "high": 0.9,
+     "low": 0.1
+    },
+    "cool": {
+     "high": 0.9,
+     "low": 0.1
+    }
+   },
+   "result": "margin"
+  },
+  "points": [
+   {
+    "answer": 0.5,
+    "cool": 0.5,
+    "margin": 0.0
+   },
+   {
+    "answer": 0.8177710407756604,
+    "cool": 0.6000763732837336,
+    "margin": -0.30865782135794806
+   },
+   {
+    "answer": 0.2801657519924735,
+    "cool": 0.7205485521961549,
+    "margin": 0.44069736748246674
+   },
+   {
+    "answer": 0.7988427563170095,
+    "cool": 0.34013302792898037,
+    "margin": -0.5224592726320205
+   },
+   {
+    "answer": 0.756982734706213,
+    "cool": 0.10421224365245979,
+    "margin": -0.5621626689162172
+   },
+   {
+    "answer": 0.47434796227497666,
+    "cool": 0.737655543001637,
+    "margin": 0.3191297108066173
+   },
+   {
+    "answer": 0.3227404896806187,
+    "cool": 0.34242594145545086,
+    "margin": 0.013094101702366329
+   },
+   {
+    "answer": 0.4560610447061173,
+    "cool": 0.3038956701232997,
+    "margin": -0.11563909817874572
+   },
+   {
+    "answer": 0.542797881659594,
+    "cool": 0.5036386071663627,
+    "margin": -0.04097769370566878
+   },
+   {
+    "answer": 0.7341295353710025,
+    "cool": 0.8964002267475142,
+    "margin": 0.26458719180895096
+   },
+   {
+    "answer": 0.891168118145508,
+    "cool": 0.5977433835529301,
+    "margin": -0.43688346221770086
+   },
+   {
+    "answer": 0.22816962708627564,
+    "cool": 0.2722469585884792,
+    "margin": 0.022057027735987014
+   },
+   {
+    "answer": 0.1351536063691067,
+    "cool": 0.5900316834184246,
+    "margin": 0.32987089012300463
+   },
+   {
+    "answer": 0.5119110562170962,
+    "cool": 0.1285442230188769,
+    "margin": -0.24552931220577626
+   },
+   {
+    "answer": 0.8337342185542819,
+    "cool": 0.4729648202602313,
+    "margin": -0.4714170259845262
+   },
+   {
+    "answer": 0.5112941172796112,
+    "cool": 0.6033810035928084,
+    "margin": 0.10264696113192795
+   },
+   {
+    "answer": 0.2980119376218647,
+    "cool": 0.49749874831480345,
+    "margin": 0.158693889609658
+   },
+   {
+    "answer": 0.2539217151882485,
+    "cool": 0.10943522043400469,
+    "margin": -0.05250016997270279
+   },
+   {
+    "answer": 0.2604853791895962,
+    "cool": 0.6536256967054714,
+    "margin": 0.3593739186221653
+   },
+   {
+    "answer": 0.10298739364166076,
+    "cool": 0.3956290484817654,
+    "margin": 0.14591594075348469
+   },
+   {
+    "answer": 0.2235688648491519,
+    "cool": 0.7640381838413965,
+    "margin": 0.5337713090377213
+   },
+   {
+    "answer": 0.8042657231846629,
+    "cool": 0.31407944365102836,
+    "margin": -0.5481974565656094
+   },
+   {
+    "answer": 0.7777201970926955,
+    "cool": 0.5078326478947386,
+    "margin": -0.3469547066981195
+   },
+   {
+    "answer": 0.6934167578894858,
+    "cool": 0.611773733554021,
+    "margin": -0.10655969905533946
+   },
+   {
+    "answer": 0.532915057101191,
+    "cool": 0.17319648405043653,
+    "margin": -0.2540014359977326
+   },
+   {
+    "answer": 0.7970715013543046,
+    "cool": 0.50621778904028,
+    "margin": -0.37906652833037574
+   },
+   {
+    "answer": 0.5785472537657704,
+    "cool": 0.38901124721132607,
+    "margin": -0.18338717438300334
+   },
+   {
+    "answer": 0.410105440888583,
+    "cool": 0.1474013138764029,
+    "margin": -0.1464593253139292
+   },
+   {
+    "answer": 0.2201597832563615,
+    "cool": 0.35842907700656534,
+    "margin": 0.08000107308029027
+   },
+   {
+    "answer": 0.40355693724025,
+    "cool": 0.7530704830552606,
+    "margin": 0.4042569508543524
+   },
+   {
+    "answer": 0.5719933544084882,
+    "cool": 0.8829983075289773,
+    "margin": 0.45250961361156405
+   },
+   {
+    "answer": 0.6103972646306658,
+    "cool": 0.5840450030638811,
+    "margin": -0.03147625506471019
+   },
+   {
+    "answer": 0.22063041533469496,
+    "cool": 0.6411601950502307,
+    "margin": 0.36240861554608983
+   },
+   {
+    "answer": 0.2916511694636187,
+    "cool": 0.45225077375055006,
+    "margin": 0.11947035770847479
+   },
+   {
+    "answer": 0.17736327514539652,
+    "cool": 0.4219986384831853,
+    "margin": 0.14662511951136048
+   },
+   {
+    "answer": 0.27200322988470405,
+    "cool": 0.8742624408390571,
+    "margin": 0.6903490583941547
+   },
+   {
+    "answer": 0.34033606518325626,
+    "cool": 0.637412130089028,
+    "margin": 0.29046558632021025
+   },
+   {
+    "answer": 0.629771790670763,
+    "cool": 0.7992616209196036,
+    "margin": 0.24220663035037276
+   },
+   {
+    "answer": 0.7760594566996424,
+    "cool": 0.2052926526466446,
+    "margin": -0.5601232071022483
+   },
+   {
+    "answer": 0.8231334305567415,
+    "cool": 0.8559585369159837,
+    "margin": 0.05511637241924139
+   },
+   {
+    "answer": 0.21636796300874153,
+    "cool": 0.5557753182874218,
+    "margin": 0.26207110900093283
+   }
+  ]
+ },
+ "till": {
+  "checks": [
+   {
+    "details": {
+     "says": "A sentence.",
+     "shows": {
+      "rule": {
+       "gives": {
+        "average_wait": [
+         [
+          "*",
+          [
+           "/",
+           1,
+           3600
+          ],
+          [
+           "^",
+           "seconds_to_serve",
+           2
+          ],
+          [
+           "/",
+           1,
+           [
+            "+",
+            "minutes_between_customers",
+            [
+             "*",
+             [
+              "/",
+              -1,
+              60
+             ],
+             "seconds_to_serve"
+            ]
+           ]
+          ]
+         ]
+        ],
+        "minutes_between_customers": [
+         [
+          "+",
+          [
+           "*",
+           [
+            "/",
+            1,
+            60
+           ],
+           "seconds_to_serve"
+          ],
+          [
+           "*",
+           [
+            "/",
+            1,
+            3600
+           ],
+           [
+            "/",
+            1,
+            "average_wait"
+           ],
+           [
+            "^",
+            "seconds_to_serve",
+            2
+           ]
+          ]
+         ]
+        ],
+        "seconds_to_serve": [
+         [
+          "+",
+          [
+           "*",
+           -30,
+           "average_wait"
+          ],
+          [
+           "*",
+           30,
+           [
+            "sqrt",
+            "average_wait"
+           ],
+           [
+            "sqrt",
+            [
+             "+",
+             "average_wait",
+             [
+              "*",
+              4,
+              "minutes_between_customers"
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       },
+       "names": [
+        "seconds_to_serve",
+        "minutes_between_customers"
+       ],
+       "order": [
+        "minutes_between_customers",
+        "seconds_to_serve",
+        "average_wait"
+       ],
+       "reach": [
+        0.892857,
+        20.1667
+       ],
+       "result": "average_wait",
+       "scales": {
+        "average_wait": [
+         1,
+         [
+          "+",
+          [
+           "/",
+           11200000,
+           10704133
+          ],
+          [
+           "*",
+           [
+            "/",
+            -10000000,
+            10704133
+           ],
+           [
+            "/",
+            1,
+            "average_wait"
+           ]
+          ]
+         ]
+        ],
+        "minutes_between_customers": [
+         0,
+         [
+          "+",
+          -2,
+          "minutes_between_customers"
+         ]
+        ],
+        "seconds_to_serve": [
+         [
+          "*",
+          10704133,
+          [
+           "^",
+           "seconds_to_serve",
+           2
+          ],
+          [
+           "/",
+           1,
+           [
+            "+",
+            36000000000,
+            [
+             "*",
+             10704133,
+             [
+              "^",
+              "seconds_to_serve",
+              2
+             ]
+            ]
+           ]
+          ]
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           [
+            "+",
+            36000000000,
+            [
+             "*",
+             10704133,
+             [
+              "^",
+              "seconds_to_serve",
+              2
+             ]
+            ]
+           ]
+          ],
+          [
+           "+",
+           -72000000000,
+           [
+            "*",
+            11200000,
+            [
+             "^",
+             "seconds_to_serve",
+             2
+            ]
+           ],
+           [
+            "*",
+            600000000,
+            "seconds_to_serve"
+           ]
+          ]
+         ]
+        ]
+       },
+       "while": [
+        [
+         [
+          "*",
+          [
+           "/",
+           1,
+           60
+          ],
+          "seconds_to_serve"
+         ],
+         "<",
+         "minutes_between_customers"
+        ]
+       ]
+      }
+     }
+    },
+    "solver": "sympy",
+    "status": "supported"
+   }
+  ],
+  "claim": {
+   "domain": {
+    "minutes_between_customers": {
+     "best": 2.5,
+     "high": 3.0,
+     "low": 2.0
+    },
+    "seconds_to_serve": {
+     "best": 92.5,
+     "high": 110.0,
+     "low": 75.0
+    }
+   },
+   "id": "till",
+   "statement": "Average wait is below 3 minutes while seconds to serve/60 < minutes between customers",
+   "units": {
+    "average_wait": "minutes"
+   }
+  },
+  "model": {
+   "claim": [
+    "<",
+    3
+   ],
+   "formula": "(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
+   "quantities": {
+    "minutes_between_customers": {
+     "high": 3,
+     "low": 2,
+     "unit": "minutes"
+    },
+    "seconds_to_serve": {
+     "high": 110,
+     "low": 75,
+     "unit": "seconds"
+    }
+   },
+   "result": "average_wait",
+   "unit": "minutes",
+   "while": [
+    "seconds_to_serve/60 < minutes_between_customers"
+   ]
+  },
+  "points": [
+   {
+    "average_wait": 2.480072463768116,
+    "minutes_between_customers": 2.5,
+    "seconds_to_serve": 92.5
+   },
+   {
+    "average_wait": 2.032676156659382,
+    "minutes_between_customers": 2.8972138009695754,
+    "seconds_to_serve": 96.87834133116334
+   },
+   {
+    "average_wait": 5.5448959098658825,
+    "minutes_between_customers": 2.225207189990592,
+    "seconds_to_serve": 102.14899915858177
+   },
+   {
+    "average_wait": 1.4021142740411456,
+    "minutes_between_customers": 2.873553445396262,
+    "seconds_to_serve": 85.50581997189289
+   },
+   {
+    "average_wait": 1.0012951586598313,
+    "minutes_between_customers": 2.8212284183827663,
+    "seconds_to_serve": 75.18428565979511
+   },
+   {
+    "average_wait": 3.9059294155361792,
+    "minutes_between_customers": 2.467934952843721,
+    "seconds_to_serve": 102.89743000632161
+   },
+   {
+    "average_wait": 2.390246618291486,
+    "minutes_between_customers": 2.278425612100773,
+    "seconds_to_serve": 85.60613493867598
+   },
+   {
+    "average_wait": 1.8695377509612359,
+    "minutes_between_customers": 2.4450763058826466,
+    "seconds_to_serve": 83.92043556789436
+   },
+   {
+    "average_wait": 2.3632350287683095,
+    "minutes_between_customers": 2.5534973520744924,
+    "seconds_to_serve": 92.65918906352836
+   },
+   {
+    "average_wait": 3.484049784041049,
+    "minutes_between_customers": 2.792661919213753,
+    "seconds_to_serve": 109.84250992020374
+   },
+   {
+    "average_wait": 1.8906442762532705,
+    "minutes_between_customers": 2.988960147681885,
+    "seconds_to_serve": 96.77627303044069
+   },
+   {
+    "average_wait": 2.4117123502469875,
+    "minutes_between_customers": 2.1602120338578445,
+    "seconds_to_serve": 82.53580443824596
+   },
+   {
+    "average_wait": 5.916856617203319,
+    "minutes_between_customers": 2.0439420079613835,
+    "seconds_to_serve": 96.43888614955608
+   },
+   {
+    "average_wait": 1.2981263352156447,
+    "minutes_between_customers": 2.5148888202713704,
+    "seconds_to_serve": 76.24880975707586
+   },
+   {
+    "average_wait": 1.6602055828713072,
+    "minutes_between_customers": 2.917167773192852,
+    "seconds_to_serve": 91.31721088638511
+   },
+   {
+    "average_wait": 2.9148776034696424,
+    "minutes_between_customers": 2.514117646599514,
+    "seconds_to_serve": 97.02291890718537
+   },
+   {
+    "average_wait": 3.3505856947579367,
+    "minutes_between_customers": 2.2475149220273307,
+    "seconds_to_serve": 92.39057023877265
+   },
+   {
+    "average_wait": 1.6886256587015682,
+    "minutes_between_customers": 2.1924021439853107,
+    "seconds_to_serve": 75.4127908939877
+   },
+   {
+    "average_wait": 5.000125821028087,
+    "minutes_between_customers": 2.2006067239869953,
+    "seconds_to_serve": 99.22112423086438
+   },
+   {
+    "average_wait": 3.991060253567873,
+    "minutes_between_customers": 2.003734242052076,
+    "seconds_to_serve": 87.93377087107723
+   },
+   {
+    "average_wait": 7.15600715240356,
+    "minutes_between_customers": 2.1544610810614397,
+    "seconds_to_serve": 104.05167054306109
+   },
+   {
+    "average_wait": 1.3411154544291142,
+    "minutes_between_customers": 2.8803321539808286,
+    "seconds_to_serve": 84.36597565973248
+   },
+   {
+    "average_wait": 1.8421523812611946,
+    "minutes_between_customers": 2.847150246365869,
+    "seconds_to_serve": 92.84267834539482
+   },
+   {
+    "average_wait": 2.3553275166682455,
+    "minutes_between_customers": 2.7417709473618572,
+    "seconds_to_serve": 97.39010084298842
+   },
+   {
+    "average_wait": 1.3724502990905723,
+    "minutes_between_customers": 2.5411438213764885,
+    "seconds_to_serve": 78.20234617720659
+   },
+   {
+    "average_wait": 1.8041398430819313,
+    "minutes_between_customers": 2.8713393766928808,
+    "seconds_to_serve": 92.77202827051225
+   },
+   {
+    "average_wait": 1.8759152922058162,
+    "minutes_between_customers": 2.598184067207213,
+    "seconds_to_serve": 87.64424206549552
+   },
+   {
+    "average_wait": 1.4959211621623467,
+    "minutes_between_customers": 2.3876318011107287,
+    "seconds_to_serve": 77.07380748209263
+   },
+   {
+    "average_wait": 2.9070165416670166,
+    "minutes_between_customers": 2.1501997290704518,
+    "seconds_to_serve": 86.30627211903723
+   },
+   {
+    "average_wait": 4.561441534940739,
+    "minutes_between_customers": 2.3794461715503124,
+    "seconds_to_serve": 103.57183363366765
+   },
+   {
+    "average_wait": 4.311534341522824,
+    "minutes_between_customers": 2.58999169301061,
+    "seconds_to_serve": 109.25617595439276
+   },
+   {
+    "average_wait": 2.482444558748299,
+    "minutes_between_customers": 2.6379965807883323,
+    "seconds_to_serve": 96.1769688840448
+   },
+   {
+    "average_wait": 5.343220931577491,
+    "minutes_between_customers": 2.1507880191683686,
+    "seconds_to_serve": 98.67575853344759
+   },
+   {
+    "average_wait": 3.09888185866494,
+    "minutes_between_customers": 2.239563961829523,
+    "seconds_to_serve": 90.41097135158657
+   },
+   {
+    "average_wait": 3.6028027382477377,
+    "minutes_between_customers": 2.096704093931746,
+    "seconds_to_serve": 89.08744043363936
+   },
+   {
+    "average_wait": 8.222630631227652,
+    "minutes_between_customers": 2.21500403735588,
+    "seconds_to_serve": 108.87398178670875
+   },
+   {
+    "average_wait": 4.0933645261587355,
+    "minutes_between_customers": 2.3004200814790705,
+    "seconds_to_serve": 98.51178069139497
+   },
+   {
+    "average_wait": 3.432390910594055,
+    "minutes_between_customers": 2.662214738338454,
+    "seconds_to_serve": 105.59269591523265
+   },
+   {
+    "average_wait": 1.159412560950127,
+    "minutes_between_customers": 2.845074320874553,
+    "seconds_to_serve": 79.6065535532907
+   },
+   {
+    "average_wait": 2.942233980326348,
+    "minutes_between_customers": 2.903916788195927,
+    "seconds_to_serve": 108.07318599007428
+   },
+   {
+    "average_wait": 4.446247563913063,
+    "minutes_between_customers": 2.145459953760927,
+    "seconds_to_serve": 94.9401701750747
+   }
+  ]
+ }
+}

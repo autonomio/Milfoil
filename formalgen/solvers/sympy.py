@@ -7,6 +7,7 @@ import numpy as np
 from ..small_model import evaluate, label, sentence, show
 from ..solver_minimums import _Unreadable, _solver, _start
 from . import Card
+from ._sympy_rule import rule as _rule
 
 
 def _breaks(sp, m, name):
@@ -111,8 +112,11 @@ def sympy(sp, model):
     if any(len(places) > 20 for places in flips.values()):
         limits.append("Lists the first 20 flips along each range.")
     status = "counterexample" if not m.holds(result) else "inconclusive" if flips else "supported"
-    return status, " ".join(says), limits, dict(
-        formula=written[:1000], at_best=result, flips={name: places[:20] for name, places in flips.items()}, swings=swings)
+    details = dict(formula=written[:1000], at_best=result, flips={name: places[:20] for name, places in flips.items()}, swings=swings)
+    # The rule turned every way, for the claim's thread. The page works it out and never derives one.
+    if found_rule := _rule(sp, m):
+        details["shows"] = dict(rule=found_rule)
+    return status, " ".join(says), limits, details
 
 
 CARD = Card(
