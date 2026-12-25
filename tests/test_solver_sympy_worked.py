@@ -219,7 +219,8 @@ class WorkedQuestions(unittest.TestCase):
 
     def test_caffeine(self):
         details = self.details("caffeine")
-        self.assertIn("It comes down to half life below 5.05 hours.", details["says"])
+        # The tip, 5.047436..., to six digits on the side where the claim holds: it holds at 5.04743 and fails at 5.04744.
+        self.assertIn("It comes down to half life at most 5.04743 hours.", details["says"])
         _close(self, caffeine_stepped(5.0), details["at_best"])
         _close(self, _bisect(lambda h: caffeine_stepped(h, steps=2000) - 40, 3, 7), details["flips"]["half_life"][0])
 
@@ -234,13 +235,13 @@ class WorkedQuestions(unittest.TestCase):
     def test_ice(self):
         details = self.details("ice")
         self.assertIn("ice = 3.5231*sqrt(days)*sqrt(degrees_below_freezing). It comes down to "
-                      "days*degrees_below_freezing >= 8.057.", details["says"])
+                      "days*degrees_below_freezing >= 8.05656.", details["says"])
         self.assertLess(abs(ice_stepped(5.5, 3.75) / details["at_best"] - 1), 2e-3)
         self.assertLess(abs(_bisect(lambda d: ice_stepped(5.5, d) - 10, 0.5, 7) / details["flips"]["days"][0] - 1), 2e-3)
         for world in _worlds("ice", 40):
             degrees, days = world["degrees_below_freezing"], world["days"]
-            if abs(degrees * days / 8.057 - 1) > 0.01:
-                self.assertEqual(ice_stepped(degrees, days) >= 10, degrees * days >= 8.057, world)
+            if abs(degrees * days / 8.05656 - 1) > 0.01:
+                self.assertEqual(ice_stepped(degrees, days) >= 10, degrees * days >= 8.05656, world)
         self.assertIn("It takes 2.2, 917 and 334,000 as given.", details["says"])
         self.assertIn("It takes 2.2, 917 and 334,000 as given.", self.code["ice"]["details"]["says"])
 

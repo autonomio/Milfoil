@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from formalgen.small_model import Model, evaluate, sentence, tidy
+from formalgen.small_model import Model, evaluate, label, sentence, tidy
 from formalgen.solver_minimums import _tidied
 from formalgen.solvers import _sympy_rule as R
 from formalgen.solvers import sympy as S
@@ -635,7 +635,7 @@ class Analysis(unittest.TestCase):
                     if abs(point[m.result] - m.limit) > 1e-6 * m.scale:
                         self.assertEqual(bool(holds(m.best() | point)), bool(m.holds(point[m.result])), point)
         self.assertNotIn("comes_down_to", self.found["bill"]["details"], "A sum would only say the claim again")
-        self.assertIn("It comes down to half life below 5.05 hours.", self.found["caffeine"]["details"]["says"])
+        self.assertIn("It comes down to half life at most 5.04743 hours.", self.found["caffeine"]["details"]["says"])
 
     def test_a_root_is_squared_away_where_that_says_it_more_plainly(self):
         # The blind test's stone: SymPy could keep the roots, but with both sides positive the squares keep their order.
@@ -772,6 +772,64 @@ class Analysis(unittest.TestCase):
                 "claim": ["<", 1000]}
         self.assertEqual(_evidence(flux)["details"]["shows"]["leans"]["held"], {"held_1": 5.67e-08, "held_2": 3.5})
         self.assertEqual(self.found["mortgage"]["details"]["shows"]["leans"]["held"], {"held_1": 240000, "held_2": 360})
+
+    def test_where_it_tips_is_said_true_at_every_value_of_the_digits_shown(self):
+        import re
+        from decimal import Decimal
+
+        # From the review: parcels above 167 for a tip at 166.667, and half life below 5.05 hours where the claim already
+        # fails at 5.048. Each tip is said at the value its digits show, on the side the words give, and the claim agrees
+        # there, one step of the last digit inside and one step outside. Past the digits shown, the sentence still never
+        # says the claim holds where it fails, unless the tip is a short number such as 5.
+        worked = json.loads((ROOT / "tests" / "fixtures" / "sympy_worked.json").read_text())
+        one = {"x": {"low": 1, "high": 9}}
+        specs = {**MODELS, **{f"worked {name}": q["model"] for name, q in worked.items()},
+                 "parcels": {"quantities": {"parcels": {"low": 90, "high": 260, "unit": "parcels a month"}}, "result": "extra_cost",
+                             "unit": "euros a month", "formula": "600 - (250 + 2.10*parcels)", "claim": ["<", 0]},
+                 "exactly five": {"quantities": one, "result": "r", "formula": "2*x", "claim": ["<", 10]},
+                 "five or less": {"quantities": one, "result": "r", "formula": "2*x", "claim": ["<=", 10]},
+                 "below zero": {"quantities": {"x": {"low": -5, "high": 5}}, "result": "r", "formula": "3*x + 7", "claim": ["<", 0]},
+                 "millions": {"quantities": {"x": {"low": 1e6, "high": 9e6}}, "result": "r", "formula": "3*x", "claim": [">", 10000001]},
+                 "millionths": {"quantities": {"x": {"low": 1e-6, "high": 9e-6}}, "result": "r", "formula": "3*x", "claim": [">", 1.0000001e-5]}}
+        said = {}
+        for name, spec in specs.items():
+            says, m = _evidence(spec, id="tip")["details"]["says"], Model(spec).narrowed()
+            found = re.search(r"It comes down to (.+?) (at most|below|at least|above) (-?[\d,]+(?:\.\d+)?(?:e[+-]?\d+)?)\b", says)
+            if not found or len(m.free) != 1:
+                continue
+            (q,), words, value = m.free, found.group(2), Decimal(found.group(3).replace(",", ""))
+            said[name] = found.group(0)
+            step = Decimal(1).scaleb(value.as_tuple().exponent)
+            inside, outside = (value - step, value + step) if words in ("at most", "below") else (value + step, value - step)
+            with self.subTest(name, said=found.group(0)):
+                self.assertEqual(found.group(1), label(q))
+                holds = [bool(m.holds(m.at(m.best() | {q: float(v)}))) for v in (inside, value, outside)]
+                self.assertEqual(holds, [True, words in ("at most", "at least"), False])
+        self.assertEqual(said["parcels"], "It comes down to parcels at least 166.667")
+        self.assertEqual(said["caffeine"], "It comes down to half life at most 5.04743")
+        self.assertEqual(said["exactly five"], "It comes down to x below 5")
+        self.assertEqual(said["five or less"], "It comes down to x at most 5")
+        self.assertEqual(said["millions"], "It comes down to x at least 3,333,334")
+        self.assertEqual(len(said), 10, said)
+
+    def test_what_it_comes_down_to_keeps_six_digits_and_a_lone_bound_on_the_side_where_the_claim_holds(self):
+        # From the review: a horizon's 37.98 for 37.9846..., and ice's 8.057 for 8.0565...: four digits put the bound on
+        # the wrong side for a product between them. Six digits, rounded toward where the claim holds, never do.
+        horizon = {"quantities": {"lamp_height": {"low": 30, "high": 45, "unit": "metres"}, "bending_of_light": {"low": 1.0, "high": 1.3}},
+                   "result": "distance_to_horizon", "unit": "km", "formula": "sqrt(2*6371*bending_of_light*lamp_height/1000)",
+                   "claim": [">=", 22]}
+        ice = json.loads((ROOT / "tests" / "fixtures" / "sympy_worked.json").read_text())["ice"]["model"]
+        for spec, text, bound in ((horizon, "bending_of_light*lamp_height >= 37.9847", 22**2 * 1000 / (2 * 6371)),
+                                  (ice, "days*degrees_below_freezing >= 8.05656", 0.1**2 * 917 * 334000 / (2 * 2.2 * 86400))):
+            with self.subTest(text):
+                core, m = _evidence(spec)["details"]["comes_down_to"], Model(spec)
+                self.assertEqual(core["text"], text)
+                written = float(text.split(" >= ")[1])
+                self.assertTrue(0 < written - bound < 1e-4, (written, bound))
+                holds = _side(text, m)
+                for point in _points(m, 400, seed=11):
+                    if abs(point[m.result] - m.limit) > 1e-6 * m.scale:
+                        self.assertEqual(bool(holds(m.best() | point)), bool(m.holds(point[m.result])), point)
 
     def test_a_quantity_keeps_its_case_where_it_starts_a_sentence(self):
         # From the review: t, a time beside T, a temperature, read as T; and pH as PH.

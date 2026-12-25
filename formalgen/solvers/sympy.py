@@ -2,6 +2,7 @@
 it tips and what one step more of each quantity costs. Code beside the model writes down what the field knows, and SymPy
 works the law out from it. The shared formula then stands beside it as the common check."""
 
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 import json
 import math
 import operator
@@ -211,8 +212,25 @@ def _plain(sp, side):
     if side.free_symbols and not heavy(sp, side) and len(back) <= ATOMS:
         factored = sp.factor(plain).xreplace(back)
         side = factored if len(said(sp, factored)) < len(said(sp, side)) else side
-    decimals = {part: sp.Float(part, 4) for part in side.atoms(sp.Rational) if part.q > 1000 or abs(part.p) > 10**6}
+    decimals = {part: sp.Float(part, 6) for part in side.atoms(sp.Rational) if _long(part)}
     return said(sp, side.xreplace(decimals))
+
+
+def _long(number):
+    """Whether a fraction is written as a decimal: 22/7 stays as it is, 37.9846153... does not."""
+    return number.q > 1000 or abs(number.p) > 10**6
+
+
+def _bound(sp, number, op):
+    """A number alone on its side of an inequality, as the sentence writes it: exact where it is short, else six
+    significant digits rounded toward where the claim holds, and the inequality then takes in its own bound. So every
+    value it names holds: a product of at least 37.9847 where the claim needs more than 37.98461538."""
+    if not number.is_Rational or not _long(number):
+        return number, op
+    up = op in (">", ">=")
+    scale = sp.Rational(10) ** (math.floor(math.log10(abs(float(number)))) - 5)
+    rounded = (sp.ceiling if up else sp.floor)(number / scale) * scale
+    return (number, op) if rounded == number else (sp.Float(rounded, 6), ">=" if up else "<=")
 
 
 def _sides(sp, core, op, first):
@@ -227,6 +245,8 @@ def _sides(sp, core, op, first):
     coeff, rest = left.as_coeff_Mul()
     if not right.free_symbols and left.is_Mul and coeff > 0 and coeff != 1:
         left, right = rest, right / coeff
+    if not right.free_symbols:
+        right, op = _bound(sp, right, op)
     return f"{_plain(sp, left)} {op} {_plain(sp, right)}", bool(left.free_symbols and right.free_symbols)
 
 
@@ -295,6 +315,31 @@ def _cored(sp, m, formula, limit, syms, first, squared=False):
     if not (taken or weighed or squared):
         return None  # Nothing came out and nothing is weighed against anything, so it would only say the claim again.
     return dict(text=text, drops=drops) if len(text) <= 160 else None
+
+
+def _tip(m, name, place):
+    """Where one quantity tips the claim, in words the small model bears out at every value of the digits they show: the
+    words, the value and its digits. Of the two values beside the tip at six significant digits, or at the unit where it is
+    larger, the shorter one, as below 5; where both are as long, the one on the side where the claim holds, so the sentence
+    never says it holds where it fails: at least 166.667 for 500/3, at most 5.04743 for a claim that holds up to 5.047436.
+    More digits where the claim turns closer than that, and None where twelve do not do."""
+    best, row = m.best(), m.quantities[name]
+
+    def holds(value):
+        return bool(m.holds(m.at({**best, name: float(value)})))
+
+    below = holds(place - 1e-6 * (row["high"] - row["low"]))
+    exact = Decimal(repr(float(place)))
+    for digits in range(min(max(6, exact.adjusted() + 1), 12), 13):
+        step = Decimal(1).scaleb(exact.adjusted() - digits + 1)
+        down, up = exact.quantize(step, rounding=ROUND_FLOOR), exact.quantize(step, rounding=ROUND_CEILING)
+        inner = down if below else up
+        for value in sorted({down, up}, key=lambda v: (len(v.normalize().as_tuple().digits), v != inner)):
+            inside, outside = (value - step, value + step) if below else (value + step, value - step)
+            if holds(inside) and not holds(outside):
+                words = ("at most" if below else "at least") if holds(value) else ("below" if below else "above")
+                return words, float(value), digits
+    return None
 
 
 def _step(m, name):
@@ -445,11 +490,9 @@ def _analysis(sp, m, coded=None):
             says.append(f"{sentence(_listed([label(name) for name in size]))} {'drops' if one else 'drop'} out: "
                         f"{'it changes' if one else 'they change'} how big {label(m.result)} is, never whether it is "
                         f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}.")
-    elif len(m.free) == 1 and len(flips.get(m.free[0], [])) == 1:
-        (name,), (place,) = m.free, flips[m.free[0]]
-        below = bool(m.holds(m.at({**m.best(), name: place - 1e-6 * (m.quantities[name]["high"] - m.quantities[name]["low"])})))
-        row = m.quantities[name]
-        says.append(f"It comes down to {label(name)} {'below' if below else 'above'} {show(m.snap(name, place), 6)}{_unit(row['unit'], False)}.")
+    elif len(m.free) == 1 and len(flips.get(m.free[0], [])) == 1 and (tip := _tip(m, m.free[0], flips[m.free[0]][0])):
+        (name,), (words, value, digits) = m.free, tip
+        says.append(f"It comes down to {label(name)} {words} {show(value, digits)}{_unit(m.quantities[name]['unit'], False)}.")
     says.append(f"At {_start(m)}, {label(m.result)} is {m.reading(result)}.")
     if flips:
         turns = [m.say_one(name, *places[:3]) + (f" and {len(places) - 3} more places" if len(places) > 3 else "")

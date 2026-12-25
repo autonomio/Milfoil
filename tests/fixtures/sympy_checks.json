@@ -11,7 +11,7 @@
     },
     "formula": "120/2**(8/half_life)",
     "law": "120/2**(8/half_life)",
-    "says": "caffeine_left_at_11pm = 120/2**(8/half_life). It comes down to half life below 5.05 hours. At your best guess, caffeine left at 11pm is 39.59 mg. The answer flips at half life 5.05 hours. One hour more of half life adds 8.04 mg. It takes 120 and 8 as given.",
+    "says": "caffeine_left_at_11pm = 120/2**(8/half_life). It comes down to half life at most 5.04743 hours. At your best guess, caffeine left at 11pm is 39.59 mg. The answer flips at half life 5.05 hours. One hour more of half life adds 8.04 mg. It takes 120 and 8 as given.",
     "shows": {
      "at": {
       "half_life": [
@@ -860,7 +860,7 @@
     "at_best": 16.0001,
     "comes_down_to": {
      "drops": [],
-     "text": "days*degrees_below_freezing >= 8.057"
+     "text": "days*degrees_below_freezing >= 8.05656"
     },
     "flips": {
      "days": [
@@ -872,7 +872,7 @@
     },
     "formula": "0.0015672*sqrt(5053587)*sqrt(days*degrees_below_freezing)",
     "law": "3.5231*sqrt(days)*sqrt(degrees_below_freezing)",
-    "says": "ice = 3.5231*sqrt(days)*sqrt(degrees_below_freezing). It comes down to days*degrees_below_freezing >= 8.057. At your best guess, ice is 16 cm. Moving one quantity at a time, the answer flips at days 1.46, at degrees below freezing 2.15 degrees C. Days moves it most, by 16 cm across its range: one day more adds 2.01 cm. It takes 2.2, 917 and 334,000 as given.",
+    "says": "ice = 3.5231*sqrt(days)*sqrt(degrees_below_freezing). It comes down to days*degrees_below_freezing >= 8.05656. At your best guess, ice is 16 cm. Moving one quantity at a time, the answer flips at days 1.46, at degrees below freezing 2.15 degrees C. Days moves it most, by 16 cm across its range: one day more adds 2.01 cm. It takes 2.2, 917 and 334,000 as given.",
     "shows": {
      "at": {
       "days": [
@@ -892,7 +892,7 @@
      ],
      "comes_down_to": {
       "drops": [],
-      "text": "days*degrees_below_freezing >= 8.057"
+      "text": "days*degrees_below_freezing >= 8.05656"
      },
      "cost": {
       "days": {
