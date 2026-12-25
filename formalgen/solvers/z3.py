@@ -11,6 +11,7 @@ Limits count Z3's own resource units, never seconds, so a busy computer gives th
 
 import ast
 from copy import copy
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
 from functools import reduce
 import math
@@ -19,7 +20,7 @@ import operator
 import numpy as np
 
 from ..fuller_run import _LISTS, _MATHS, _PYTHON
-from ..small_model import COMPARE, DRAWS, SEED, evaluate, label, show, size
+from ..small_model import COMPARE, DRAWS, SEED, _after, evaluate, label, show, size, tidy
 from ..solver_bounds import z3 as _binding
 from ..solver_minimums import _Unreadable, _solver, _start
 from . import Card, Code
@@ -126,6 +127,15 @@ class _Exact:
         """Where the claim fails, or where a result reaches past another limit."""
         m = self.m
         return self.engine.Not(COMPARE[op or m.op](self.result, self.number(m.limit if limit is None else limit)))
+
+    def fails_at(self, point):
+        """Whether the claim fails at this point, exactly: True, False, or None where Z3 cannot tell."""
+        engine = self.engine
+        solver = engine.Solver(ctx=self.context)
+        solver.add(*(self.values[name] == self.number(value) for name, value in point.items() if name in self.m.free))
+        solver.add(*self.inside, *self.sides, *self.defined, self.failing())
+        answer = self._check(solver)
+        return True if answer == engine.sat else False if answer == engine.unsat else None
 
     def search(self, share, center=None, op=None, limit=None):
         return self.ask(_around(self.m, center or self.m.best(), share), *self.sides, *self.defined, self.failing(op, limit))
@@ -306,15 +316,89 @@ def _enclosed(m, share, work=WORK, center=None, spent=None):
     return "none", None
 
 
-def _readable(m, point, box=None):
-    """Round a failing case as far as it still fails, inside the ranges or another box."""
-    box = box or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
-    for extra in range(12):
-        rounded = {name: min(max(m.snap(name, value, extra), box[name][0]), box[name][1]) for name, value in point.items()}
-        result = float(m.at({**m.best(), **rounded}))
-        if math.isfinite(result) and not m.holds(result):
+def _written(value, places, way=ROUND_HALF_EVEN):
+    """A value rounded to a number of decimal places, or to fewer where it would have more than six significant digits:
+    up, down or to the nearest, on the decimal Z3 reads. The page's six-digit copy of it is the same number."""
+    exact = Decimal(repr(float(value)))
+    if exact:
+        places = min(places, 5 - exact.adjusted())
+    return float(exact.quantize(Decimal(1).scaleb(-places), rounding=way)) + 0.0
+
+
+def _fails(m, point, page=True):
+    """Whether the claim fails at a point, and with page, whether the six digits the page shows of the result there
+    still read as failing. Where floating point leaves the result close to the limit, Z3 judges it exactly, if it can."""
+    result = float(m.at({**m.best(), **point}))
+    if not math.isfinite(result) or page and m.holds(tidy(result)):
+        return False
+    if abs(result - m.limit) > 1e-6 * max(m.scale, abs(m.limit), abs(result)):
+        return not m.holds(result)
+    exactly = getattr(m, "exactly", None)
+    found = exactly(point) if exactly else None
+    return not m.holds(result) if found is None else found
+
+
+def _readable(m, point, bounds=None, away=None, own=False):
+    """A failing case as the page may hold it, and the extra digits it needs: at most six significant ones, so that the
+    page's six-digit copy is the case itself, and inside the ranges or other bounds. A value past the box proved around
+    it that no longer fails rounded to the nearest is rounded away from the box. With own, the point's own six digits
+    come first. None where no such case fails."""
+    bounds = bounds or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
+
+    def candidates():
+        if own:
+            yield {name: tidy(value) for name, value in point.items()}, 0
+        for extra in range(12):
+            for outward in (False, True):
+                rounded = {}
+                for name, value in point.items():
+                    row, (low, high), side = m.quantities[name], bounds[name], (away or {}).get(name)
+                    places = 2 + extra - math.floor(math.log10(row["high"] - row["low"]))
+                    way = ROUND_HALF_EVEN
+                    if outward and side:
+                        way = ROUND_CEILING if value > side[1] else ROUND_FLOOR if value < side[0] else ROUND_HALF_EVEN
+                    rounded[name] = min(max(_written(value, places, way), _written(low, places, ROUND_CEILING)),
+                                        _written(high, places, ROUND_FLOOR))
+                yield rounded, extra
+
+    tried = set()
+    for rounded, extra in candidates():
+        key = tuple(rounded.values())
+        if key in tried or any(not bounds[name][0] <= value <= bounds[name][1] for name, value in rounded.items()):
+            continue
+        tried.add(key)
+        if _fails(m, rounded):
             return rounded, extra
-    return point, extra
+    return None, None
+
+
+def _said(m, point, bounds=None):
+    """A failing case as the sentence names it where six digits hold none: rounded as far as it still fails, to the
+    digits the sentence prints. Where no rounding fails, every digit it has, and extra None."""
+    bounds = bounds or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
+    for extra in range(12):
+        rounded = {name: float(f"{min(max(m.snap(name, value, extra), bounds[name][0]), bounds[name][1]):.12g}")
+                   for name, value in point.items()}
+        if all(bounds[name][0] <= value <= bounds[name][1] for name, value in rounded.items()) and _fails(m, rounded, page=False):
+            return rounded, extra
+    return point, None
+
+
+def _named(m, point, extra):
+    """A case in the sentence's words: rounded as _said found it, or with every digit it has where extra is None."""
+    if extra is not None:
+        return m.say(point, extra)
+    order = sorted(m.free, key=m.swing, reverse=True) if len(m.free) > 4 else m.free
+    words = [f"{label(name)} {Decimal(repr(float(point[name]))).normalize():,f}{_after(m.quantities[name]['unit'])}" for name in order[:4]]
+    return ", ".join(words) + (f" and {len(order) - 4} more" if len(order) > 4 else "")
+
+
+def _value(m, result):
+    """The result at a failing case in words. Where it passes an at most or at least limit by less than floating point
+    can show, as at a case only Z3's exact reading tells from the limit, it says so."""
+    if m.op in ("<=", ">=") and m.holds(result):
+        return f"just {'above' if m.op == '<=' else 'below'} {show(m.limit, 12)}{m.suffix}"
+    return m.reading(result)
 
 
 def _reach(m, point, center=None):
@@ -346,25 +430,25 @@ def _bisect(search, m, point, center, steps):
 
 def _starts(m):
     """The other starting points: each quantity at a few settings across its range, the others at their best values.
-    The quantities that move the answer most come first."""
+    The quantities that move the answer most come first. Each setting is a number six digits hold, so that the page
+    starts from it too, and one the page cannot tell from the best value or from another setting is left out."""
     best, count = m.best(), 15 if len(m.free) <= 4 else max(5, 60 // len(m.free))
     starts = []
     for name in sorted(m.free, key=m.swing, reverse=True):
         row = m.quantities[name]
+        low, high, seen = _written(row["low"], 12, ROUND_CEILING), _written(row["high"], 12, ROUND_FLOOR), {tidy(row["best"])}
         for value in np.linspace(row["low"], row["high"], count):
-            if abs(value - row["best"]) > 1e-9 * (row["high"] - row["low"]):
-                starts.append((name, float(value)))
+            value = min(max(tidy(value), low), high)
+            if row["low"] <= value <= row["high"] and value not in seen:
+                seen.add(value)
+                starts.append((name, value))
     return [best | {name: value} for name, value in starts]
 
 
 def _inner(low, high, width):
-    """A proved range rounded inwards, to digits that survive six significant ones."""
+    """A proved range rounded inwards, to digits that survive six significant ones, on the decimals Z3 reads."""
     digits = 3 - math.floor(math.log10(width))
-    for end in (low, high):
-        if end:
-            digits = min(digits, 5 - math.floor(math.log10(abs(end))))
-    scale = 10.0 ** digits
-    return math.ceil(low * scale - 1e-9) / scale, math.floor(high * scale + 1e-9) / scale
+    return _written(low, digits, ROUND_CEILING), _written(high, digits, ROUND_FLOOR)
 
 
 def _box_shown(m, box):
@@ -386,8 +470,9 @@ def _start_shown(m, center, share, case, rounded=False):
     row = dict(at=moved, share=math.floor(share * 10_000) / 10_000)
     if share > 0 and (box := _box_shown(m, _around(m, center, share))):
         row["box"] = box
-    if case is not None:
-        point = case if rounded else _readable(m, case)[0]
+    own = case is not None and all(case[name] == center[name] for name in case)  # The starting point fails itself.
+    point = case if rounded or case is None else _readable(m, case, away=_around(m, center, share), own=own)[0]
+    if point is not None:  # Left out where no case six digits can hold fails.
         row["case"] = dict(at=point, value=float(m.at({**m.best(), **point})))
     return row
 
@@ -447,6 +532,16 @@ def _closest(m, search, start=None):
     return rounded, value, never
 
 
+def _level(m, never):
+    """The level a proved result never reaches, as six digits can hold it: rounded away from where the result goes. None
+    where six digits put it past the limit, so they cannot name one."""
+    if never is None:
+        return None
+    upper = m.op in ("<", "<=")
+    shown = _written(never, 12, ROUND_CEILING if upper else ROUND_FLOOR)
+    return None if (shown > m.limit if upper else shown < m.limit) else shown
+
+
 def _touched(m, case):
     """The ends of the ranges a case lies on."""
     found = []
@@ -504,11 +599,11 @@ def _beyond(m, search, clear=None):
             high, point = min(middle, max(1.0, _reach(m, nearer))), nearer
         else:
             safe = middle
-    point, _ = _readable(m, point, _around(m, m.best(), FAR))
-    found = dict(at=point, value=float(m.at({**m.best(), **point})))
+    point, _ = _readable(m, point, _around(m, m.best(), FAR), away=_around(m, m.best(), safe))
+    found = dict(at=point, value=float(m.at({**m.best(), **point}))) if point else {}
     if safe > 1 and (clear is None or clear(safe)) and (box := _box_shown(m, _around(m, m.best(), safe))):
         found |= dict(share=math.floor(safe * 10_000) / 10_000, box=box)  # Proved too: no exception this far out.
-    return found
+    return found or None
 
 
 @_solver("constraint")
@@ -516,6 +611,7 @@ def z3(engine, model):
     """Find the nearest case where the answer fails, or prove that there is none in the ranges."""
     m = model.narrowed()
     best, exact, used = m.best(), _exact(engine, m), set()
+    m.exactly = exact.fails_at if exact else None  # How the cases it hands over are judged where floats leave them close.
 
     def search(share, work, center=None, op=None, limit=None, spent=None, method=used):
         if exact:
@@ -542,17 +638,21 @@ def z3(engine, model):
         used.add("exact")
         found, point, safe = "case", {name: best[name] for name in m.free}, 0.0
         says = f"It already fails at {_start(m)}, where {label(m.result)} is {m.reading(result)}."
+    written = None  # The case as the page may hold it, in six digits. None where none that six digits can hold fails.
+    if found == "case":
+        if m.holds(result):
+            safe, high = 0.0, _reach(m, point)
+            for _ in range(8):
+                middle = (safe + high) / 2
+                answer, nearer = search(middle, 2_000_000)
+                if answer == "open":
+                    break
+                safe, high, point = (safe, min(middle, _reach(m, nearer)), nearer) if answer == "case" else (middle, high, point)
+        written, extra = _readable(m, point, away=_around(m, best, safe), own=not m.holds(result))
     if found == "case" and m.holds(result):
-        safe, high = 0.0, _reach(m, point)
-        for _ in range(8):
-            middle = (safe + high) / 2
-            answer, nearer = search(middle, 2_000_000)
-            if answer == "open":
-                break
-            safe, high, point = (safe, min(middle, _reach(m, nearer)), nearer) if answer == "case" else (middle, high, point)
-        point, extra = _readable(m, point)
+        point, extra = (written, extra) if written else _said(m, point)
         result = float(m.at({**best, **point}))
-        says = f"The nearest case where it fails is {m.say(point, extra)}, where {label(m.result)} is {m.reading(result)}."
+        says = f"The nearest case where it fails is {_named(m, point, extra)}, where {label(m.result)} is {_value(m, result)}."
         if len(m.free) > 1 and safe > 0.005:
             says += f" It is safe while each quantity moves less than {math.floor(safe * 100)}% of the way to its limits."
     if "enclosure" in used:
@@ -572,8 +672,7 @@ def z3(engine, model):
                  units={name: m.quantities[name]["unit"] for name in m.free if m.quantities[name]["unit"]})
     if found == "case":
         nearest = m.holds(float(m.at(best)))
-        first = point if nearest else {name: best[name] for name in m.free}
-        rows, left = _spread(m, further, _start_shown(m, best, safe, first, rounded=nearest), [first], budget)
+        rows, left = _spread(m, further, _start_shown(m, best, safe, written, rounded=True), [point], budget)
         shows |= dict(proved="some", starts=rows, left=left)
         if nearest and len(m.free) > 1:
             says += " It counts every mix of values inside your ranges as possible."
@@ -585,16 +684,18 @@ def z3(engine, model):
             says += f" It comes closest at {m.say(closest, 1)}, where {label(m.result)} is {m.reading(reached)}."
         if walls:
             says += " " + _wall_words(m, walls)
-        whole = {name: [m.quantities[name]["low"], m.quantities[name]["high"]] for name in m.free}
-        shows |= dict(proved="all", starts=[dict(at={}, share=1.0, box=whole)], left=0,
-                      closest=dict(at=closest, value=reached, never=never), rests=[dict(name=n, side=s) for n, s in walls],
+        whole = _box_shown(m, {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in m.free})
+        shows |= dict(proved="all", starts=[dict(at={}, share=1.0) | (dict(box=whole) if whole else {})], left=0,
+                      closest=dict(at=closest, value=reached, never=_level(m, never)), rests=[dict(name=n, side=s) for n, s in walls],
                       beyond=_beyond(m, further, lambda share: bool(exact) and exact.undefined(share)[0] == "none"))
     else:
         shows |= dict(proved="none", starts=[], left=0)
     shows["method"] = " and ".join(sorted(spread | used))
     details["shows"] = shows
     if found == "case":
-        return "counterexample", says, limits, dict(details, safe_share=safe), dict(assignments=point, value=result)
+        if written is None:  # The sentence alone names the case: no copy six digits can hold fails.
+            return "counterexample", says, limits, dict(details, safe_share=safe)
+        return "counterexample", says, limits, dict(details, safe_share=safe), dict(assignments=written, value=float(m.at({**best, **written})))
     if found == "none":
         return "supported", says, limits, details
     if found == "gap":

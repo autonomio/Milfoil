@@ -8,7 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import z3 as engine
+
 from formalgen import milfoil as solving
+from formalgen.small_model import Model
+from formalgen.solvers.z3 import _exact
 from milfoil import agent
 
 HERE = Path(__file__).parent
@@ -20,6 +24,51 @@ TILL = {"quantities": {"minutes_between_customers": {"low": 2, "high": 3, "unit"
                        "seconds_to_serve": {"low": 75, "high": 110, "unit": "seconds"}},
         "result": "average_wait", "unit": "minutes", "formula": "(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
         "while": ["seconds_to_serve/60 < minutes_between_customers"], "claim": ["<", 3]}
+# Where the page's six digits are not the numbers Z3 worked with. An at most claim whose limit is met at a corner, past
+# which the first exception lies a hair out; another met where a range ends on a number six digits cannot hold; x times y
+# at most 1 on the unit square; and a range only a millionth wide, which six digits shrink to one value.
+EDGES = {
+    "corner": {"quantities": {"a": {"low": 0, "high": 1}, "b": {"low": 0, "high": 1}}, "result": "y",
+               "formula": "a**2 - 2*a*b + b**2 - 1", "claim": ["<=", 0]},
+    "corner_end": {"quantities": {"x": {"low": 0.3333333333333333, "high": 1, "best": 0.4},
+                                  "y": {"low": 0.14285714285714285, "high": 2, "best": 1.0714285714285714}},
+                   "result": "r", "formula": "-2*y**4 + 3*x + -2*x*y + 0.5*x*y", "claim": ["<=", 2.7848812994585592]},
+    "product": {"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r", "formula": "x*y",
+                "claim": ["<=", 1]},
+    "collapsed": {"quantities": {"x": {"low": 1.0, "high": 1.000001}, "y": {"low": 0, "high": 1}}, "result": "r",
+                  "formula": "(x - 1)*1e6 + y", "claim": ["<", 1.5]},
+}
+
+
+def untrue(model, check):
+    """What the answer shows that Z3, reading the user's own numbers and the page's six digits exactly, finds untrue: a
+    case that holds, a box that holds a failing case, or a level the result is said never to reach that it reaches."""
+    m, shows, wrong = Model(model), check["details"]["shows"], []
+    exact = _exact(engine, m)
+    if exact is None:
+        return wrong
+    def fails(at):
+        solver = engine.Solver(ctx=exact.context)
+        solver.add(*(exact.values[name] == exact.number(value) for name, value in ({**best, **at}).items()))
+        solver.add(*exact.inside, *exact.sides, *exact.defined, exact.failing())
+        return solver.check() == engine.sat
+
+    best = {name: m.quantities[name]["best"] for name in m.free}
+    cases = [start["case"]["at"] for start in shows.get("starts", []) if start.get("case")]
+    cases += [shows["beyond"]["at"]] if (shows.get("beyond") or {}).get("at") else []
+    cases += [check["counterexample"]["assignments"]] if check.get("counterexample") else []
+    wrong += [f"the case {at} holds" for at in cases if not fails(at)]
+    boxes = [start["box"] for start in shows.get("starts", []) if start.get("box")]
+    boxes += [shows["beyond"]["box"]] if (shows.get("beyond") or {}).get("box") else []
+    for box in boxes:
+        found, point = exact.ask({name: tuple(ends) for name, ends in box.items()}, *exact.sides, *exact.defined, exact.failing())
+        wrong += [] if found == "none" else [f"the box {box} holds {point}"]
+    never = (shows.get("closest") or {}).get("never")
+    if never is not None:
+        ranges = {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in m.free}
+        found, point = exact.ask(ranges, *exact.sides, *exact.defined, exact.failing("<" if m.op in ("<", "<=") else ">", never))
+        wrong += [] if found == "none" else [f"it reaches {never} at {point}"]
+    return wrong
 
 
 def answer(model, code=None):
@@ -40,11 +89,14 @@ class LivingFormTests(unittest.TestCase):
                     till_alone=(TILL, None, []))
         asks |= {name: (WORKED[name]["model"], WORKED[name]["code"], []) for name in ("tenancy", "doses", "seating", "circuits", "thermometers")}
         asks |= {f"thread_{name}": (case["model"], None, RULES[name]) for name, case in THREADS.items() if RULES[name] and name != "till"}
+        asks |= {name: (model, None, []) for name, model in EDGES.items()}
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", ("z3",)):
             files = []
             for name, (model, code, rules) in asks.items():
                 check, claim = answer(model, code)
                 self.assertIn("shows", check["details"], name)
+                if code is None:
+                    self.assertEqual(untrue(model, check), [], name)
                 claim["domain"]["tip"] = dict(low=1, best=1, high=1)  # A quantity it held fixed, for the thread to move.
                 claim.setdefault("statement", model.get("result", name))
                 path = Path(box) / f"{name}.json"

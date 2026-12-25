@@ -74,17 +74,21 @@ for (const file of process.argv.slice(2)) {
     // The hatched box never claims more than a box Z3 proved, wherever the jaws and the thread go.
     const boxes = [...shows.starts.filter(s => s.box).map(s => [{...best, ...s.at}, s.share, s.box]),
                    ...(shows.beyond?.box ? [[best, shows.beyond.share, shows.beyond.box]] : [])];
+    const owns = shows.starts.map(s => [{...best, ...s.at}, s.share]);  // A share proved around a start, with its box or not.
     const proved = (center, text) => {
       const m = /less than (\d+)% of the way/.exec(text);
       if (!m) return true;
       const share = Number(m[1]) / 100, jaws = around(rows, center, share);
-      return boxes.some(([at, s, box]) => within(jaws, box) || (rows.every(([key]) => Math.abs(at[key] - center[key]) < EPS) && s >= share - EPS));
+      return boxes.some(([, , box]) => within(jaws, box)) ||
+        owns.some(([at, s]) => rows.every(([key]) => Math.abs(at[key] - center[key]) < EPS) && s >= share - EPS);
     };
     for (let i = 0; i <= 12; i++) {
       const world = Object.fromEntries(rows.map(([key, [low, , high]], k) => [key, low + (high - low) * ((i * (k + 3) * 7) % 13) / 12]));
       form.pull(world);
       const text = says();
       expect(proved(world, text), `${name}: around ${JSON.stringify(world)} it claims no more than was proved: ${text}`);
+      const held = boxes.some(([, , box]) => rows.every(([key]) => !box[key] || (world[key] >= box[key][0] - EPS && world[key] <= box[key][1] + EPS)));
+      expect(!(held && text.startsWith("It fails right here")), `${name}: at ${JSON.stringify(world)}, inside a box Z3 proved, it fails right here: ${text}`);
       expect(namesACase(text, shows), `${name}: around ${JSON.stringify(world)} the exception is one Z3 found: ${text}`);
       expect(text.includes("Proved") || text.includes("fails right here") || text.includes("proved nothing"), `${name}: a pulled world is answered: ${text}`);
       const moved = rows.some(([key]) => Math.abs(world[key] - best[key]) > EPS);
@@ -95,8 +99,8 @@ for (const file of process.argv.slice(2)) {
     expect(root.querySelector("button.z3-back").hidden === true, `${name}: back is hidden on the answer given`);
     form.pull({...best});
     expect(says() === first && root.querySelector("button.z3-back").hidden, `${name}: the claim's own world, pulled, is the answer given: ${says()}`);
-    // Past the ends of the ranges.
-    const [key, [low, , high]] = rows[0];
+    // Past the ends of the ranges, along one that six digits leave wider than a point.
+    const [key, [low, , high]] = rows.find(([, [lo, , hi]]) => hi > lo) ?? rows[0];
     form.pull({[key]: high + (high - low) * 3});
     expect(says().includes("past the ends of your ranges"), `${name}: a world past the ends says so: ${says()}`);
     if (shows.beyond?.at) expect(namesACase(says(), shows), `${name}: past the ends it names the case Z3 found there: ${says()}`);

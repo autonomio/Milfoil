@@ -19,8 +19,8 @@ import z3 as engine
 
 from ..fuller_run import _PYTHON, STEPS, Stopped, _compiled, _counter
 from ..small_model import COMPARE, Model, label, show
-from .z3 import (LIMIT, _beyond, _bisect, _counted, _end_words, _exact, _joined, _points, _readable, _reach, _spread,
-                 _start_shown, _touched, _around)
+from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _named, _points, _readable, _reach,
+                 _said, _spread, _start_shown, _touched, _value, _around)
 
 
 BUDGET = 6_000_000  # Z3's own units for every question about the code together.
@@ -105,7 +105,7 @@ class _Code:
         # The code's own model, read the way the small model is, so that the same searches work on it.
         w = self.w = copy(self.fm)
         w.quantities, w.free = rows, list(rows)
-        w.at = self.at
+        w.at, w.exactly = self.at, self.fails_at
         w.swing = lambda name: self.fm.swing(name) if name in self.fm.free else 0.0
         self.cache = {}
 
@@ -358,6 +358,12 @@ class _Code:
             self.cache[key] = found
         return np.float64(self.cache[key])
 
+    def fails_at(self, point):
+        """Whether some case at this point that fits what was said fails the claim: True, False, or None where Z3
+        cannot tell."""
+        answer, _ = self.check([*self.fixed(point), *self.everything(), self.failing()])
+        return True if answer == "sat" else False if answer == "unsat" else None
+
     def completion(self, point, goal=()):
         """The code's own unknowns in a case at this point, as a person would write them down."""
         answer, solver = self.check([*self.fixed(point), *self.everything(), *goal])
@@ -479,7 +485,7 @@ class _Code:
     def case_words(self, point, extra=0, own=None):
         w = self.w
         own = (self.completion(point, [self.failing()]) or self.completion(point)) if own is None else own
-        parts = [w.say(point, extra)] if w.free else []
+        parts = [_named(w, point, extra)] if w.free else []
         def shown(value):
             if isinstance(value, list):
                 return ", ".join(map(shown, value))
@@ -575,8 +581,8 @@ class _Code:
             says += f" The smallest change that frees it is {change}."
         point, value, case = self.nearest()
         if point is not None:
-            words, own = self.case_words(point)
-            says += f" One case that fits what was said is {words}, where {label(self.fm.result)} is {self.w.reading(value)}."
+            words, own = self.case_words(point, self.extra)
+            says += f" One case that fits what was said is {words}, where {label(self.fm.result)} is {_value(self.w, value)}."
         shows |= dict(clash=[self._key(key) for key, _ in found], shortest=shortest, needs=[key for key, _ in needs], frees=moves, claimed=True)
         return dict(status="counterexample", says=says, shows=self.spread(shows, point, 0.0), case=case, formula=self.formula(point, value))
 
@@ -603,9 +609,9 @@ class _Code:
             says += f" It comes closest at {words}, where {label(fm.result)} is {w.reading(reached)}."
         if change:
             says += f" The smallest change that lets it fail is {change}."
-        whole = {name: [row["low"], row["high"]] for name, row in w.quantities.items()}
-        shows |= dict(kind="proof", proved="all", starts=[dict(at={}, share=1.0, box=whole)] if w.free else [], left=0,
-                      closest=dict(at=closest, value=reached, never=never, own=own),
+        whole = _box_shown(w, {name: (row["low"], row["high"]) for name, row in w.quantities.items()})
+        shows |= dict(kind="proof", proved="all", starts=[dict(at={}, share=1.0) | (dict(box=whole) if whole else {})] if w.free else [], left=0,
+                      closest=dict(at=closest, value=reached, never=_level(w, never), own=own),
                       rests=[dict(name=key[0], side=key[1]) for key in said if isinstance(key, tuple)],
                       said=[key for key in said if isinstance(key, str)], needs=needs, frees=moves,
                       beyond=_beyond(w, self.further) if w.free else None)
@@ -657,8 +663,11 @@ class _Code:
         return point, reached, never, self.own_values(found)
 
     def nearest(self):
-        """The nearest case from the best guess where the claim fails: point, value and the case as the evidence keeps it."""
+        """The nearest case from the best guess where the claim fails: the point the sentence names, the value there and
+        the case as the evidence keeps it. The evidence and the page keep it in six digits that still fail, self.written,
+        and no case where none do; the sentence then names it with the digits it needs, self.extra."""
         w = self.w
+        self.written, self.extra = None, 0
         if not w.free:
             answer, solver = self.check([*self.everything(), self.failing()])
             if answer != "sat":
@@ -668,15 +677,18 @@ class _Code:
         if math.isfinite(w.at(best)) and not w.holds(float(w.at(best))):
             point, safe = {name: best[name] for name in w.free}, 0.0
             self.safe, self.first = 0.0, True
+            self.written, _ = _readable(w, point, own=True)
+            point = self.written or point
         else:
             found, point = self.search(1.0)
             if found != "case":
                 return None, None, None
             safe, point = _bisect(self.further, w, point, None, 8)
-            point, _ = _readable(w, point)
+            self.written, extra = _readable(w, point, away=_around(w, best, safe))
+            point, self.extra = (self.written, extra) if self.written else _said(w, point)
             self.safe, self.first = safe, False
         value = float(w.at({**best, **point}))
-        return point, value, dict(assignments=point, value=value)
+        return point, value, dict(assignments=point, value=value) if self.written else None
 
     def further(self, share, center=None, op=None, limit=None):
         return self.search(share, center, op, limit)
@@ -687,26 +699,27 @@ class _Code:
         if point is None:
             return dict(status="inconclusive", says="No failing case turned up in what was said, but one cannot be ruled out." +
                         self.hard_for_z3(), shows=shows)
-        words, own = self.case_words(point)
+        words, own = self.case_words(point, self.extra)
         if w.free and self.first:
             says = f"It can fail even at your best guess, as at {words}, where {label(fm.result)} is {w.reading(value)}."
         else:
-            says = f"The nearest case where it fails is {words}, where {label(fm.result)} is {w.reading(value)}."
+            says = f"The nearest case where it fails is {words}, where {label(fm.result)} is {_value(w, value)}."
             if len(w.free) > 1 and self.safe > 0.005:
                 says += f" It is safe while each quantity moves less than {math.floor(self.safe * 100)}% of the way to its limits."
         if not self.first and len(w.free) + len(self.own) > 1:
             says += " It counts every mix of values that fits what was said as possible."
         shows |= dict(kind="proof", proved="some")
-        return dict(status="counterexample", says=says, shows=self.spread(shows, point, self.safe), case=case | dict(own=own),
+        return dict(status="counterexample", says=says, shows=self.spread(shows, point, self.safe), case=case and case | dict(own=own),
                     formula=self.formula(point, value))
 
     def spread(self, shows, point, safe):
-        """The ranges proved from other starting points, with a failing case just outside each."""
+        """The ranges proved from other starting points, with a failing case just outside each. The best guess's own row
+        keeps the case as the evidence does."""
         w = self.w
         if not w.free or point is None:
             return shows | dict(starts=[], left=0)
         best = w.best()
-        rows, left = _spread(w, self.further, _start_shown(w, best, safe, point, rounded=True), [point], lambda: BUDGET - self.spent)
+        rows, left = _spread(w, self.further, _start_shown(w, best, safe, self.written, rounded=True), [point], lambda: BUDGET - self.spent)
         return shows | dict(starts=rows, left=left)
 
     # The formula beside the code.
@@ -716,15 +729,15 @@ class _Code:
         reading = _exact(engine, fm, self.ctx)
         if reading is None:
             return dict(says="Z3 cannot read the formula exactly, so it is not compared.", disagree=False)
-        best = fm.best()
+        fm.exactly, best = reading.fails_at, fm.best()
         answer, found = reading.search(1.0) if fm.holds(float(fm.at(best))) else ("best", None)
         if answer == "best":
             alone = f"The formula alone already fails at your best guess, where {label(fm.result)} is {fm.reading(float(fm.at(best)))}."
             found = {name: best[name] for name in fm.free}
         elif answer == "case":
             safe, found = _bisect(lambda share, center: reading.search(share), fm, found, None, 8)
-            found, extra = _readable(fm, found)
-            alone = f"The formula alone fails at {fm.say(found, extra)}, where {label(fm.result)} is {fm.reading(float(fm.at({**best, **found})))}."
+            found, extra = _said(fm, found)
+            alone = f"The formula alone fails at {_named(fm, found, extra)}, where {label(fm.result)} is {_value(fm, float(fm.at({**best, **found})))}."
         elif answer == "none":
             alone = "The formula alone finds no exception inside your ranges."
         else:

@@ -313,18 +313,21 @@ export function show(place, check, context = {}) {
     return most;
   }
 
-  // The nearest exception Z3 found within the jaws around a point. One it found from this very point comes first.
+  // The nearest exception Z3 found within the jaws around a point. One it found from this very point comes first. None
+  // lies inside what Z3 proved around the point: where six digits put one there, as where a range shrinks to one value
+  // in six digits, they cannot place it, so it is left out.
   function nearest(center, share) {
     let found = null, far = Infinity;
+    const proved = proven(center);
     for (const start of starts) {
       if (!start.case || !same(rows, start.center, center)) continue;
       const own = reach(rows, start.case.at, center);
-      if (own <= share + EPS && own < far) { found = start.case; far = own; }
+      if (own <= share + EPS && own < far && own >= proved - EPS) { found = start.case; far = own; }
     }
     if (found) return {found, far};
     for (const item of cases) {
       const there = reach(rows, item.at, center);
-      if (there <= share + EPS && there < far - EPS) { found = item; far = there; }
+      if (there <= share + EPS && there < far - EPS && there >= proved - EPS) { found = item; far = there; }
     }
     return found ? {found, far} : null;
   }
@@ -345,9 +348,10 @@ export function show(place, check, context = {}) {
         : " It found no exception out there either.");
     }
     const proved = proven(center), hit = nearest(center, asked);
-    if (hit && hit.far <= EPS) return `It fails right here: ${caseWords(shows, rows, hit.found)}.`;
+    if (hit && hit.far <= EPS && proved <= EPS) return `It fails right here: ${caseWords(shows, rows, hit.found)}.`;
     const upTo = proved >= 1 && !where ? (proved > 1 + EPS ? `inside your ranges, nor ${percent(proved - 1)} further out` : "anywhere inside your ranges")
       : `while each quantity moves less than ${percent(proved)} of the way to its limits${where}`;
+    if (proved <= EPS && !hit && asked <= EPS) return `Z3 proved nothing${where || " here"}.`;
     if (asked <= proved + EPS || (!hit && percent(asked) === percent(proved))) return `Proved: no exception ${upTo}.`;
     if (hit) {
       const past = hit.found.past ? "past your ranges" : `${percent(hit.far)} of the way out`;
