@@ -96,7 +96,47 @@ BUNCHED = (dict(quantities=dict(minutes_at_desk=dict(low=0.15, high=0.25, unit="
             "steps": [{"name": "desk", "takes": "minutes_at_desk"}], "measure": {"of": "wait", "take": "average"}})
 
 
+# Issue 227: a door that closes 22/3 min in. In six digits, the eighths of the day the early sign is read at come to a day
+# a little longer than every day there is. Pulled to 9 min, the strip must take longer days.
+DOOR = (dict(quantities=dict(minutes_open=dict(low=6, high=9, best=22 / 3, unit="min"), minutes_between=dict(low=0.5, high=1.5, unit="min"),
+                             minutes_at_desk=dict(low=0.3, high=0.6, unit="min")),
+             result="average_wait", unit="min", formula="minutes_at_desk / minutes_between + 0 * minutes_open", claim=["<", 0.2]),
+        {"unit": "min", "come": {"every": "minutes_between", "until": "minutes_open"}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 1}],
+         "measure": {"of": "wait", "take": "average"}})
+
+
+# Every day ends alike, with no set length: 81 people a minute apart, nobody uneven, at a desk of 0.01 min. Each day ends at
+# 81.01 min, and in six digits the eighths of that come to 81.0104.
+FLAT = (dict(quantities=dict(minutes_at_desk=dict(low=0.009, high=0.011, best=0.01, unit="min")), result="longest_wait", unit="min",
+             formula="minutes_at_desk * 0", claim=["<", 1]),
+        {"unit": "min", "come": {"every": 1, "uneven": 0, "count": 81}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 1, "uneven": 0}],
+         "measure": {"of": "wait", "take": "longest"}})
+
+# A pull past 1,000 (finding 1 of the fifth review). Customers come every 5 min until the till shuts, at 600 to 1,200 min,
+# 900 at the best guess, to one till of 2 to 6 min. At the best guess a time of coming reads in three characters, and
+# pulled to 1,200 in five.
+BIG_PULL = (dict(quantities=dict(minutes_open=dict(low=600, high=1200, best=900, unit="min"), minutes_at_till=dict(low=2, high=6, best=4, unit="min")),
+                 result="longest_wait", unit="min", formula="minutes_at_till * minutes_open / 100", claim=["<", 30]),
+            {"unit": "min", "come": {"every": 5, "until": "minutes_open", "who": "customers"},
+             "steps": [{"name": "till", "takes": "minutes_at_till", "places": 1}], "measure": {"of": "wait", "take": "longest"}})
+
+
 # Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
+# Exact values past six digits (finding 4 of the fourth review). Ten come half a minute apart, with no unevenness, to a desk
+# that takes exactly 1 min, so each waits half a minute longer than the one before. The claim's limit, the time a count is
+# over and p each have seven digits or more, and so do runs of code, and draws of a formula, beside a limit.
+EXACT = {"unit": "min", "come": {"every": 0.5, "uneven": 0, "count": 10},
+         "steps": [{"name": "desk", "takes": "1 + 0 * minutes_spare", "places": 1, "uneven": 0}]}
+EXACTLY = dict(quantities=dict(minutes_spare=dict(low=0, high=1, unit="min")), formula="6 + 4 * minutes_spare")
+CLOSE = dict(quantities=dict(minutes_between=dict(low=1.5, high=2.5, unit="min")), result="result", unit="min", claim=["<", 3])
+EXACT_CASES = [
+    ("over 0.9999999", EXACTLY | dict(result="waiting_long", unit="", claim=["<", 9]), EXACT | {"measure": {"of": "wait", "take": "count over", "than": 0.9999999}}),
+    ("below 6.0000001", EXACTLY | dict(result="waiting_long", unit="", claim=["<", 6.0000001]), EXACT | {"measure": {"of": "wait", "take": "count over", "than": 1.5}}),
+    ("50.00004th", EXACTLY | dict(result="middle_wait", unit="min", claim=["<", 2.25], formula="2 + minutes_spare / 2"),
+     EXACT | {"measure": {"of": "wait", "take": "percentile", "p": 50.00004}}),
+]
+
+
 GIVEUP = """desks = Resource(env, 1)
 waits = []
 def visitor():
@@ -113,9 +153,77 @@ def door():
 env.process(door())
 env.run(until=480)
 longest_wait = max(waits)
+average_wait = mean(waits)
 """
+# The busier runs miss, as their waits run long, so the runs show which way the claim misses and the line is told.
 GIVING = dict(quantities=dict(minutes_between=dict(low=0.9, high=1.1, unit="min"), minutes_to_serve=dict(low=1.0, high=1.4, unit="min")),
-              result="longest_wait", unit="min", formula="5 + 0 * minutes_between * minutes_to_serve", claim=["<", 5.5])
+              result="average_wait", unit="min", formula="2.5 * minutes_to_serve / minutes_between", claim=["<", 3])
+
+
+# Issue 227: the same giving up without a with block. The code can't call cancel(), but it can take the request out of the
+# line itself, as SimPy's own cancel() does.
+LEAVE = GIVEUP.replace("""    with desks.request() as turn:
+        got = yield turn | env.timeout(5)
+        waits.append(env.now - came)
+        if turn in got:
+            yield env.timeout(exponential(minutes_to_serve))
+""", """    turn = desks.request()
+    got = yield turn | env.timeout(5)
+    waits.append(env.now - came)
+    if turn in got:
+        yield env.timeout(exponential(minutes_to_serve))
+        desks.release(turn)
+    else:
+        desks.queue.remove(turn)
+""")
+
+# A desk with two places, granted at once, then one nurse, slower than people come. Patient k asks for the nurse at k + 0.5
+# and waits k times as long as the nurse's time goes past a minute, so the nurse's line forms at 1.5, behind the first.
+NURSE = """desk = Resource(env, capacity=2)
+nurse = Resource(env, capacity=1)
+waits = []
+def patient():
+    with desk.request() as turn:
+        yield turn
+        yield env.timeout(0.5)
+    asked = env.now
+    with nurse.request() as turn:
+        yield turn
+        waits.append(env.now - asked)
+        yield env.timeout(3.5 if minutes_with_nurse > 3 else 2.5)
+def door():
+    for k in range(31):
+        env.process(patient())
+        yield env.timeout(1)
+env.process(door())
+env.run(until=200)
+average_nurse_wait = mean(waits)
+"""
+NURSING = dict(quantities=dict(minutes_with_nurse=dict(low=2.5, high=3.5, unit="min")), result="average_nurse_wait", unit="min",
+               formula="10 * minutes_with_nurse", claim=["<", 30])
+# A till that a customer comes to every 1.5 to 2.5 min. Code does not say what its result measures: a claim may miss on
+# the busy runs, as an average wait held below a limit does, or on the quiet ones, with little waiting.
+TILL = """till = Resource(env, capacity=1)
+waits = []
+served = [0.0]
+def customer():
+    came = env.now
+    with till.request() as turn:
+        yield turn
+        waits.append(env.now - came)
+        took = exponential(minutes_per_customer)
+        yield env.timeout(took)
+        served[0] = served[0] + took
+def door():
+    while True:
+        yield env.timeout(exponential(minutes_between))
+        env.process(customer())
+env.process(door())
+env.run(until=120)
+idle_minutes = 120 - served[0]
+average_wait = mean(waits)
+"""
+TILLING = dict(quantities=dict(minutes_between=dict(low=1.5, high=2.5, unit="min"), minutes_per_customer=dict(low=0.8, high=1.2, unit="min")), unit="min")
 
 
 def request(model, **fuller):
@@ -167,6 +275,21 @@ def tie():
 @cache
 def bunched():
     return ask(BUNCHED[0], steps=BUNCHED[1])
+
+
+@cache
+def door():
+    return ask(DOOR[0], steps=DOOR[1])
+
+
+@cache
+def flat():
+    return ask(FLAT[0], steps=FLAT[1])
+
+
+@cache
+def big_pull():
+    return ask(BIG_PULL[0], steps=BIG_PULL[1])
 
 
 @cache
@@ -222,8 +345,9 @@ def coded():
 
 
 def holds(claim, value):
-    """The claim's test as the page and the small model make it: a gap below a billionth of the scale is the limit."""
-    op, limit, scale = claim
+    """The claim's test as the page and the small model make it: a gap below a billionth of the scale is the limit. The
+    limit comes as text."""
+    op, limit, scale = claim[0], float(claim[1]), claim[2]
     if abs(value - limit) <= 1e-9 * scale:
         return op in ("<=", ">=")
     return value < limit if op == "<" else value <= limit if op == "<=" else value > limit if op == ">" else value >= limit
@@ -604,6 +728,26 @@ class CapTests(unittest.TestCase):
             for day in kept:
                 steps.replay(plan, world, day)  # Too few people drawn, where the luck runs out.
 
+    def test_a_count_that_peaks_between_the_worlds_drawn_keeps_luck_for_its_peak(self):
+        # Finding 7 of the fourth review: a count, or all at once, brings exactly its number, so luck was kept for the most
+        # that any world drawn brings. floor() of this hump reaches 240 only at its top, x = 1.5, where no world drawn lands:
+        # 239 were kept, and the page said that world brings more people than the luck holds. With too little luck, Python's
+        # replay played the count short without a word, and all at once raised an IndexError.
+        hump = "floor(40 + 200 * (1 - 4 * (x - 1.5)**2))"
+        model = dict(quantities=dict(x=dict(low=1, high=2, best=1.1), minutes_at_desk=dict(low=0.3, high=0.5, unit="min")),
+                     result="average_wait", unit="min", formula="minutes_at_desk * x", claim=["<", 1])
+        for come in ({"every": 0.3, "count": hump}, {"together": hump}):
+            with self.subTest(come=come):
+                spec = {"unit": "min", "come": come, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 2}],
+                        "measure": {"of": "wait", "take": "average"}}
+                sent = handed(model, spec, 100)
+                got, plan = steps.work(sent), steps.parse(spec, list(model["quantities"]))
+                day = steps.unpacked(got["luck"], got["people"], len(got["columns"]))[0]
+                top = steps.numbers(plan, sent["fixed"] | sent["best"] | {"x": 1.5})
+                self.assertEqual(len(steps.replay(plan, top, day)["came"]), 240)
+                with self.assertRaisesRegex(ValueError, "Too few people drawn"):
+                    steps.replay(plan, top, [column[:239] for column in day])
+
     def test_the_luck_kept_for_the_page_never_passes_its_cap(self):
         with patch.object(steps, "KEPT", 2_000):
             got = steps.work(job("till", 20))
@@ -723,10 +867,29 @@ class WordsTests(unittest.TestCase):
                 self.assertRegex(says, "; the biggest miss gives ")
                 self.assertEqual(details["shows"]["began"], {})
                 self.assertNotRegex(says, " it began | ran long from the start| Its longest gap began| Its (longest|shortest) was one at")
-        # A time held below a limit misses where times run long, and so does a share or count within a time held above one.
+        # A time held below a limit misses where times run long, and so does a share within a time held above one. A count
+        # within a time falls when fewer come as well as when they wait longer, so it misses neither way for sure.
         for take, op, long in (("average", "<", True), ("longest", "<=", True), ("percentile", ">", False), ("share within", ">=", True),
-                               ("share within", "<", False), ("count over", "<", True), ("share over", ">", False), ("count within", ">", True)):
+                               ("share within", "<", False), ("count over", "<", True), ("share over", ">", False), ("count within", ">", False),
+                               ("count within", "<=", False)):
             self.assertEqual(steps._misses_long({"measure": {"take": take}}, op), long, (take, op))
+
+    def test_a_count_within_a_time_held_above_a_limit_is_not_read_as_missing_long(self):
+        # Finding 1 of the fourth review: at a quiet till, the days with fewer than 180 served within 1 min are those when
+        # fewer came, with less waiting at every eighth than the days that hold. Yet the biggest miss was told as a line that
+        # formed, and those days were said to look like the rest. The share within 1 min does miss on more waiting.
+        quantities = dict(minutes_between=dict(low=2, high=3, unit="min"), seconds_at_till=dict(low=25, high=35, unit="s"))
+        for take, unit, claim, long in (("count within", "", [">=", 180], False), ("share within", "%", [">=", 97], True)):
+            with self.subTest(take):
+                model = dict(quantities=quantities, result="served_soon", unit=unit, claim=claim,
+                             formula="480 / minutes_between * (1 - seconds_at_till / 60 / minutes_between)")
+                spec = {"unit": "min", "come": {"every": "minutes_between", "until": 480, "who": "customers"},
+                        "steps": [{"name": "till", "takes": "seconds_at_till / 60", "places": 1}], "measure": {"of": "wait", "take": take, "than": 1}}
+                says = ask(model, steps=spec)["details"]["says"]
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertEqual(" it began " in says, long, says)
+                if not long:
+                    self.assertNotIn(" No early sign stands out", says)
 
     def test_no_sign_is_said_to_stand_out_where_none_was_looked_for(self):
         # Issue 214: the levels of waiting are weighed at or past a level, which cannot show runs that miss with less waiting,
@@ -874,20 +1037,116 @@ class RecordTests(unittest.TestCase):
         with patch.object(solving, "FULLER", ("simpy", "pymc")):
             row = ask(GIVING, code=GIVEUP)
         says, shows = row["details"]["says"], row["details"]["shows"]
-        self.assertTrue(any(granted is None and left is not None for _, granted, left in shows["lines"][str(shows["worst"])]))
+        rows, = shows["lines"][str(shows["worst"])]
+        self.assertTrue(any(granted is None and left is not None for _, granted, left in rows))
         longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
         self.assertLessEqual(longest, 5)
         # Waiting at each mark: one who gave up at 6 min, one granted a place at 7, and one still waiting when the run ends.
-        got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]], [480.0])
+        got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]]], [480.0])
         self.assertEqual(got["signs"], [[1] * 7])
+
+    def test_someone_who_leaves_the_line_by_the_queue_waits_only_until_they_leave(self):
+        # Issue 227: one who left by taking their request out of the queue was read as waiting to the end of the run. The
+        # longest wait read 118 where a with block read 5, and 94 rows of the worst run were never closed.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(GIVING, code=LEAVE)
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
+        self.assertLessEqual(longest, 5)
+        # Only those still within their 5 min when the run ends are still waiting then.
+        rows, = shows["lines"][str(shows["worst"])]
+        self.assertTrue(any(granted is None and left is not None for _, granted, left in rows))
+        self.assertEqual([asked for asked, granted, left in rows if granted is None and left is None and asked < 480 - 5], [])
+
+    def test_code_tells_how_a_bad_run_began_only_where_its_runs_show_the_way_it_misses(self):
+        # Finding 1 of the fourth review: the line behind the biggest miss was told, and the lack of a sign said, as if a
+        # miss came with more waiting. Idle time held below 50 min misses on the quiet runs, which had a third of the
+        # waiting of the rest, yet they were said to look much like it. An average wait held above 1 min misses there too.
+        slow = "minutes_per_customer**2 / (minutes_between - minutes_per_customer)"
+        for result, claim, formula, told in (("idle_minutes", ["<", 50], "120 * (1 - minutes_per_customer / minutes_between)", False),
+                                             ("average_wait", [">", 1], slow, False), ("average_wait", ["<", 1.5], slow, True)):
+            with self.subTest(result=result, claim=claim), patch.object(solving, "FULLER", ("simpy", "pymc")):
+                says = ask(TILLING | dict(result=result, formula=formula, claim=claim), code=TILL)["details"]["says"]
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertEqual(" Its longest wait, " in says, told, says)
+                if not told:
+                    self.assertNotIn(" No early sign stands out", says)
+
+    def test_the_line_behind_the_longest_wait_is_walked_back_within_its_own_place(self):
+        # Finding 2 of the fourth review: the line was walked back over every place's requests at once. Each patient's turn
+        # at the desk, granted at once, stopped it where the one who waited longest asked for the nurse, at 30.5.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(NURSING, code=NURSE)
+        self.assertIn(" Its longest wait, 75, came at the end of a line that formed at 1.5 on its clock: 30 asked for a place in that "
+                      "stretch, where 4.5 is usual.", row["details"]["says"])
+
+    def test_what_a_run_noted_is_kept_as_it_was_when_the_run_ended(self):
+        import gc
+        from formalgen.solvers import simpy as solver
+
+        # Python closes the with block of one still waiting after the run, at no set time, and that takes their request
+        # out of the line. What the runs hand over is the same whenever the collector comes, or if it never does.
+        whole = fuller_model._job("simpy", dict(code=GIVEUP), Model(GIVING).decided())
+        job = whole | dict(runs=3, drawn={name: values[:3] for name, values in whole["drawn"].items()})
+        found, before = [], gc.get_threshold()
+        try:
+            for threshold in (0, 1):
+                gc.collect()
+                gc.set_threshold(threshold)
+                found.append(solver._play(job))
+        finally:
+            gc.set_threshold(*before)
+        self.assertEqual(found[0], found[1])
+        self.assertTrue(any(granted is None and left is None for places in found[0]["lines"].values() for rows in places for _, granted, left in rows))
+
+    def test_a_request_that_leaves_the_queue_by_any_means_leaves_the_line_then(self):
+        import simpy
+        from formalgen.solvers import simpy as solver
+
+        # One holds the only place from 0 to 10, and nine wait for it. The code takes them out of the queue each way a list
+        # allows. One taken out and put back at once, as when the line is put in another order, is still in it.
+        env, places = simpy.Environment(), []
+        desk = solver._logged(simpy.Resource, places, env)(env, 1)
+        rows, = places
+        holding, asked, queue = desk.request(), [desk.request() for _ in range(9)], desk.queue
+
+        def leaving():
+            yield env.timeout(1)
+            queue.remove(asked[0])
+            yield env.timeout(1)
+            queue.pop(0)
+            yield env.timeout(1)
+            queue[0:1] = []
+            yield env.timeout(1)
+            queue[0] = queue[0]
+            queue.insert(0, queue.pop(1))
+            yield env.timeout(1)
+            kept = [queue.pop(0), queue.pop(0)]
+            queue.clear()
+            queue.extend(kept)
+            yield env.timeout(1)
+            moved = [queue.pop(), queue.pop()]
+            queue.append(moved[1])
+            queue.append(moved[0])
+
+        def ending():
+            yield env.timeout(10)
+            desk.release(holding)
+        env.process(leaving())
+        env.process(ending())
+        env.run(until=20)
+        self.assertEqual([row[2] for row in rows[1:]], [1, 2, 3, None, None, 5, 5, 5, 5])
+        self.assertEqual([row[1] for row in rows[1:]], [None] * 4 + [10] + [None] * 4)
+        queue *= 0
+        self.assertEqual((list(desk.queue), rows[4][2]), ([], 20))
 
     def test_each_run_of_code_keeps_the_digits_its_verdict_needs(self):
         # In four digits a run of 2.99996 read 3, which misses a claim below 3 on the page and holds in the sentence.
         with patch.object(solving, "FULLER", ("simpy", "pymc")):
             row = ask(WAIT, code="average_wait = 2.99996 + 0 * minutes_between * minutes_to_serve\n")
         shows = row["details"]["shows"]
-        self.assertEqual(set(shows["runs"]), {2.99996})
-        self.assertTrue(all(holds(shows["claim"], value) for value in shows["runs"]))
+        self.assertEqual({float(value) for value in shows["runs"]}, {2.99996})
+        self.assertTrue(all(holds(shows["claim"], float(value)) for value in shows["runs"]))
 
     def test_a_doubt_worked_in_reruns_from_what_was_returned(self):
         # The answer names what it takes for granted. Worked in as a quantity of its own, the rerun no longer takes it.
@@ -931,10 +1190,12 @@ class FormTests(unittest.TestCase):
             # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
             # and the page says so.
             also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
-            # Days on which nobody came and count 0, days at a tie with the claim's limit, and a bunched day that would have gone
-            # back in time.
+            # Days on which nobody came and count 0, days at a tie with the claim's limit, a bunched day that would have gone back
+            # in time, and a pull that takes the times past 1,000.
             more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie()),
-                          ("bunched", *BUNCHED, {}, bunched())]
+                          ("bunched", *BUNCHED, {}, bunched()), ("door", *DOOR, {}, door()), ("flat", *FLAT, {}, flat()),
+                          ("big pull", *BIG_PULL, {}, big_pull()),
+                          *((name, model, spec, {}, ask(model, steps=spec)) for name, model, spec in EXACT_CASES)]
             for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
                 if name in also:
@@ -942,7 +1203,10 @@ class FormTests(unittest.TestCase):
                 kinds += [pull["expect"] if isinstance(pull["expect"], str) else "count" for pull in pulls]
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=model, pulls=pulls)))
-            for name, row in (("code", coded()), ("formula", drawn())):
+            with patch.object(solving, "FULLER", ("simpy", "pymc")):
+                close = ask(CLOSE | dict(formula="minutes_between + 1"), code="result = 3 - 1e-7 if chance(0.5) else 3 + 1e-7\n")
+            for name, row in (("code", coded()), ("formula", drawn()), ("code, close", close),
+                              ("formula, close", ask(CLOSE | dict(formula="3 + (minutes_between - 2) / 1000000")))):
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=WORKED["till"]["model"], pulls=[])))
             run = subprocess.run([shutil.which("node"), "tests/solver_simpy_form.mjs", *map(str, files)], cwd=ROOT, capture_output=True, text=True)

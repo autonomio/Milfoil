@@ -319,30 +319,6 @@ def _steady(pieces, time):
     return piece[1] + (time - piece[0]) * piece[2]
 
 
-def comings(world, luck):
-    """When each person comes, and when the event that brings them was made: the rule SimPy's door follows."""
-    if "together" in world:
-        n = world["together"]
-        return [0.0] * n, [-1.0] * n
-    gaps, pieces, every = luck[0], _clock(world), world["every"]
-    came, made, steady, before = [], [], 0.0, 0.0
-    limit = world.get("count", PEOPLE + 1)
-    for i in range(len(gaps)):
-        if i == limit:
-            break
-        steady = steady + int(gaps[i]) / GRAIN * every
-        at = _day_time(pieces, steady)
-        if "until" in world and at >= world["until"]:
-            break
-        made.append(before)
-        before = before + max(0.0, at - before)  # As SimPy's clock goes on: never back.
-        came.append(before)
-    else:
-        if "until" in world:  # The next one might still have come.
-            raise ValueError("Too few people drawn")
-    return came, made
-
-
 def replay(plan, world, luck):
     """Every time again from the luck, by SimPy's own rule: first come, first served at each step, with events at one
     moment taken in the order they were made, and a person's start before anything else at that moment."""
@@ -378,6 +354,9 @@ def replay(plan, world, luck):
             later(int(takes[k][i]) / GRAIN * steps[k]["takes"], False, "done", i, k)
 
     if "together" in world:
+        # Where the luck holds fewer than all of them, as the page does.
+        if world["together"] > (len(luck[0]) if luck else 0):
+            raise ValueError("Too few people drawn")
         for i in range(world["together"]):
             later(0, True, "comes", i)
     else:
@@ -385,9 +364,9 @@ def replay(plan, world, luck):
 
         def knock():  # The door works out the next coming and waits for it.
             nonlocal steady
-            i = next(door, None)
-            if i is None:
-                if "until" in world:
+            i = next(door, len(gaps))
+            if i == len(gaps):  # The luck has run out: too soon, before the door closed or the count came, as the page has it.
+                if "until" in world or i < world.get("count", PEOPLE + 1):
                     raise ValueError("Too few people drawn")
                 return
             if i == world.get("count", PEOPLE + 1):
@@ -660,7 +639,9 @@ def work(job):
     # run's own world, as a rate can be busiest inside its range. A corner that is no world, such as a door that closes at
     # 0, is one no run draws: it is passed over. The best guess is among the corners, and is a world, as read above.
     near = [_world(plan, values) for values in _corners(plan, job)]
-    need = max(expected(world, 3) for world in [*near, *worlds] if isinstance(world, dict))
+    # A count, or all at once, brings just its number. Where floor() of it peaks between the worlds drawn, a pull there brings
+    # one more than any of them, so one more is kept.
+    need = max(expected(world, 3) + ("count" in world or "together" in world) for world in [*near, *worlds] if isinstance(world, dict))
     # As many days as KEPT values hold for the people the busiest world is likely to bring, so that a pulled world nearly
     # always replays. The days that turn out not to fit are let go below.
     days = max(1, min(DAYS, KEPT // (need * len(cols)))) if cols else DAYS
@@ -803,14 +784,23 @@ def began(plan, world, record, unit):
 
 def claim(m):
     """The claim as the page tests it: its operator, its limit, and the scale below a billionth of which a gap from the
-    limit is rounding and counts as the limit, as in the small model's own test."""
-    return [m.op, m.limit, m.scale if math.isfinite(m.scale) else 0.0]
+    limit is rounding and counts as the limit, as in the small model's own test. The limit goes as text, which the rounding
+    of details leaves exact. Six digits of the scale are plenty for a billionth of it."""
+    return [m.op, repr(float(m.limit)), m.scale if math.isfinite(m.scale) else 0.0]
+
+
+def _exact(measure):
+    """The measure as the page reads it, with the time a share or count is over or within, and p, as text, which the
+    rounding of details leaves exact."""
+    return measure | {key: repr(float(measure[key])) for key in ("than", "p") if key in measure}
 
 
 def _misses_long(plan, op):
-    """Whether the claim misses where times run long: a time, or a count or share over a time, held below a limit; or a
-    count or share within a time, held above one. Only then does more waiting, or a longer gap, go with a miss."""
-    return (op in ("<", "<=")) != plan["measure"]["take"].endswith("within")
+    """Whether the claim misses where times run long: a time, or a count or share over a time, held below a limit; or a share
+    within a time, held above one. Only then does more waiting, or a longer gap, go with a miss. A count within a time falls
+    when fewer come as well as when they wait longer, so it misses neither way for sure."""
+    take = plan["measure"]["take"]
+    return take != "count within" and (op in ("<", "<=")) != take.endswith("within")
 
 
 def sign(m, results, signs, marks, when, gaps, unit="", toward=True):
@@ -974,7 +964,7 @@ def read(model, m, job, got):
     if checked["differ"]:
         says += f" The replay rule differs from SimPy in {checked['differ']:,} of {checked['runs']:,} runs."
     shows = dict(kind="steps", unit=unit, run=run, plural=runs_called, who=plan["who"], names=[step["name"] for step in plan["steps"]],
-                 measure=plan["measure"], whole=job["whole"], claim=claim(m), rule=_rule(plan),
+                 measure=_exact(plan["measure"]), whole=job["whole"], claim=claim(m), rule=_rule(plan),
                  world={name: repr(float(job["best"].get(name, job["fixed"].get(name)))) for name in used(plan)}, ranges=job["ranges"],
                  luck=dict(grain=GRAIN, columns=got["columns"], people=got["people"], days=count, data=got["luck"]),
                  days=got["days"], ordinary=ordinary, worst=worst, began=how, sign=early, marks=got["marks"], checked=checked)

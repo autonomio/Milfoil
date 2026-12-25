@@ -11,14 +11,37 @@ Text.prototype.replaceWith ??= function (...nodes) {
   for (const node of parent.childNodes) node.parentNode = parent;
 };
 globalThis.matchMedia = () => ({matches: true});  // Reduced motion: the one move shows the day still.
+// The page's voice listens to the window for where the reader works.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+const flush = () => new Promise(done => setTimeout(done, 5));
+// A browser finds the nearest element, itself or above it, that matches: the claim's item a readout belongs to.
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
 
 const {decode, each, glyph, holds, numbersAt, replay, show, taken} = await import("../milfoil/web/solvers/simpy.js");
-const {keepFocus} = await import("../milfoil/web/solver-forms.js");
+const {keepFocus, voice} = await import("../milfoil/web/solver-forms.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
 const near = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
 const paths = (root, cls) => root.querySelectorAll("path").filter(path => path.classList.contains(cls));
+// Where the first of the day's people stands on the strip, if anyone came: the x a press there picks them by.
+const firstStroke = place => ["simpy-strokes", "simpy-capped", "simpy-none"]
+  .map(cls => Number(/^M([-\d.]+)/.exec(paths(place, cls)[0]?.getAttribute("d") ?? "")?.[1])).find(Number.isFinite);
+// An event sent as a browser sends it: down the tree to the listeners that capture, then to the target's own, then up.
+const send = (target, event) => {
+  const above = [];
+  for (let node = target.parentNode; node; node = node.parentNode) above.unshift(node);
+  const capture = options => options === true || !!options?.capture;
+  const call = (node, when) => (node.listeners[event.type] ?? []).forEach((listen, k) => { if (when(capture(node.listenerOptions[event.type][k]))) listen(event); });
+  above.forEach(node => call(node, yes => yes));
+  call(target, () => true);
+  [...above].reverse().forEach(node => call(node, yes => !yes));
+};
 
 // The claim is tested as SimPy's sentence tests it, ties and all (issue 213): 7 of 100 is 7.000000000000001, at most 7%,
 // and 29 of 100 is 28.999999999999996, at least 29%. Below 7 it is not.
@@ -31,14 +54,32 @@ for (const file of process.argv.slice(2)) {
   const host = new Element("div");
   const form = show(host, check, {claim, checks: [check], model});
   const root = host.children[0], text = cls => root.querySelector(`p.${cls}`)?.textContent ?? "";
+  // Every line the form can show has its place from the start (figures never jump while used): under any pull, the title
+  // and the tally, and the legend and the note, each say no more than one of the unseen pairs laid in their place.
+  const pairsOf = (there, cls) => (there.querySelector(`div.${cls}`)?.querySelector("div.simpy-unseen")?.children ?? [])
+    .map(pair => pair.children.map(line => line.textContent));
+  const inRoom = (there, cls, lines, what) => {
+    const both = lines.map(line => there.querySelector(`p.${line}`)?.textContent ?? "");
+    expect(pairsOf(there, cls).some(pair => pair.length === 2 && both.every((said, k) => said.length <= pair[k].length)),
+      `${name}: no room laid for the ${lines.join(" and ")} holds what they say ${what}: "${both.join('" / "')}"`);
+  };
+  const laid = there => JSON.stringify(["simpy-head", "simpy-foot"].map(cls => pairsOf(there, cls)));
+  const given = laid(root);
 
   if (shows.kind !== "steps") {
     // Code and the formula alone: the runs as returned, and nothing for a pulled world.
     expect(form && paths(root, "simpy-run").length === 2, `${name}: the runs are drawn`);
     expect(typeof form.mark !== "function", `${name}: no mark on the thread where no run can be replayed for its world`);
+    // Each run is marked as SimPy's sentence holds it, to the last digit its verdict needs (issue 214).
+    const told = /\b[Ii]n ([\d,]+) of ([\d,]+) runs\b/.exec(check.details.says);
+    const held = (paths(root, "simpy-run").find(path => !path.classList.contains("simpy-miss"))?.getAttribute("d").match(/M/g) ?? []).length;
+    expect(!told || Number(told[1].replaceAll(",", "")) === held, `${name}: the page holds the claim on ${held} runs, SimPy's sentence on ${told?.[1]}`);
     expect(glyph(new Element("p"), check) === null, `${name}: no glyph where no day can be replayed`);
+    inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], "at the best guess");
     form.pull({anything: 1});
     expect(/Nothing was played for this world[.]$/.test(text("simpy-note")), `${name}: a pull says nothing was played: ${text("simpy-note")}`);
+    inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], "in a pulled world");
+    expect(laid(root) === given, `${name}: the room laid for the form's lines changed under a pull`);
     form.pull(null);
     expect(text("simpy-note") === "", `${name}: a pull of null goes back`);
     continue;
@@ -64,6 +105,10 @@ for (const file of process.argv.slice(2)) {
   const nobody = "at" in shows.measure ? `nobody reached the ${shows.rule.steps[shows.measure.at].name}` : "nobody came";
   const tallied = (holding, known = numbered.length) => ` on ${holding} of ${known} ${shows.plural}` +
     (known < total ? `; on ${total - known} more, ${nobody}.` : ".");
+  // A pulled world's tally keeps the shape it has at the best guess, and its note says the rest: that the world is the one
+  // pulled, the runs with no number, and the tally at the best guess.
+  const pulledTally = (holding, known) => ` on ${holding} of ${known} ${shows.plural}.`;
+  const pulledNote = known => `In the world you pulled. ${known < total ? `On ${total - known} more, ${nobody}. ` : ""}At your best guess, `;
 
   // The glyph goes under the count of runs at the best guess, and the words stay as they are.
   const sentence = new Element("p");
@@ -126,6 +171,77 @@ for (const file of process.argv.slice(2)) {
     heard.push(live(there), live(root));
     expect(heard.join() === "off,polite,polite,off,polite",
       `${name}: a copy's readout speaks as ${heard.slice(0, 4).join(", then ")} as the reader comes, moves within and leaves; the reading's as ${heard[4]}`);
+    // A press that picks someone in the copy's strip comes before the focus does, and its pick is written at once.
+    const pressed = new Element("div");
+    show(pressed, check, {claim, checks: [check], model, copy: true});
+    const readout = pressed.children[0].querySelector("p.simpy-readout"), replace = readout.replaceChildren, stroke = firstStroke(pressed);
+    let spoken = null;
+    readout.replaceChildren = function (...nodes) { replace.apply(this, nodes); spoken = this.getAttribute("aria-live") === "off" ? null : this.textContent; };
+    if (stroke !== undefined) {
+      send(pressed.children[0].querySelector("svg"), {type: "pointerdown", clientX: stroke});
+      expect(spoken !== null && / The \d+(st|nd|rd|th) (came|started) /.test(spoken), `${name}: a copy's first pick in its strip, by a press, is written while its readout keeps quiet`);
+    }
+  }
+  // The readout speaks where the reader works, by the page's voice: on the reading, in the claim's item, and in a copy, in
+  // the copy, and only when it changes. A claim put back for another claim's pull says nothing. A drag on the thread is
+  // read out once, at its end, by the reading's readout, even with the focus left in the copy. A key in the copy reads out
+  // the copy's alone, and so does a pick in the copy's strip, once, when the pointer lets go (milfoil/web/solvers/README.md).
+  const pulled = pulls.filter(one => typeof one.expect === "number").map(one => one.world);
+  if (pulled.length) {
+    const page = new Element("div"), item = new Element("li"), elsewhere = new Element("li"), record = new Element("div");
+    const reading = new Element("div"), knob = new Element("button"), away = new Element("button"), copied = new Element("div");
+    page.connected = true;
+    page.append(item, elsewhere, record);
+    item.append(reading, knob);
+    elsewhere.append(away);
+    record.append(copied);
+    const near = show(reading, check, {claim, checks: [check], model, voice}), far = show(copied, check, {claim, checks: [check], model, copy: true, voice});
+    const readoutOf = place => place.children[0].querySelector("p.simpy-readout"), strip = copied.children[0].querySelector("svg");
+    const heard = [];
+    for (const [where, node] of [["reading", readoutOf(reading)], ["copy", readoutOf(copied)]]) {
+      const replace = node.replaceChildren, append = node.append;
+      let inside = false;
+      node.replaceChildren = function (...nodes) {
+        inside = true;
+        try { replace.apply(this, nodes); } finally { inside = false; }
+        if (this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+      node.append = function (...nodes) {
+        append.apply(this, nodes);
+        if (!inside && this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+    }
+    const told = () => JSON.stringify(heard.splice(0)), once = where => JSON.stringify([[where, readoutOf(where === "copy" ? copied : reading).textContent]]);
+    const both = world => { near.pull(world); far.pull(world); };
+    tellWindow("keydown", away);
+    both(pulled[0]);
+    both(null);
+    const put = told();
+    expect(put === "[]", `${name}: a claim pulled and put back while the reader works on another claim read out ${put}`);
+    tellWindow("keydown", knob);
+    both(pulled[0]);
+    expect(told() === once("reading"), `${name}: a key on the claim's thread did not read out the reading's readout once`);
+    tellWindow("focusin", strip);
+    tellWindow("pointerdown", knob);
+    for (const world of [null, pulled.at(-1), null]) both(world);
+    const dragged = told();
+    expect(dragged === "[]", `${name}: a drag on the thread, with the focus in the copy, was read out at its steps: ${dragged}`);
+    tellWindow("pointerup", knob);
+    await flush();
+    expect(told() === once("reading"), `${name}: a drag on the thread, with the focus in the copy, was not read out once, by the reading's readout, at its end`);
+    tellWindow("keydown", strip);
+    strip.listeners.keydown.forEach(listen => listen({key: "ArrowUp", preventDefault() {}}));
+    expect(told() === once("copy"), `${name}: a key in the copy did not read out the copy's readout alone`);
+    const stroke = firstStroke(copied);
+    if (stroke !== undefined) {
+      tellWindow("pointerdown", strip);
+      strip.listeners.pointerdown.forEach(listen => listen({clientX: stroke}));
+      const held = told();
+      tellWindow("pointerup", strip);
+      await flush();
+      expect(held === "[]" && told() === once("copy") && / The \d+(st|nd|rd|th) (came|started) /.test(readoutOf(copied).textContent),
+        `${name}: a pick in the copy's strip was not read out once, by the copy's readout, when the pointer let go: ${held}`);
+    }
   }
   // The biggest miss, or the closest call, is a run with a number, and is called what it is.
   const worstButton = root.querySelectorAll("button").find(one => /^The (biggest miss|closest call)$/.test(one.textContent));
@@ -133,9 +249,18 @@ for (const file of process.argv.slice(2)) {
     Number.isFinite(shows.days[shows.worst]), `${name}: the button for ${shows.plural}[${shows.worst}] reads ${worstButton?.textContent}`);
   // Every run in turn: nothing is drawn from a number that is not there, and a run with no number says why.
   const svg = root.querySelector("svg"), press = key => svg.listeners.keydown.forEach(listen => listen({key, preventDefault() {}}));
+  // The readout's room holds the longest words it says, so the buttons under it keep their place: on every run, with the
+  // first and the last one picked, while the clock runs, and in a pulled world (figures never jump while used).
+  const roomOf = there => (there.querySelector("div.simpy-spoken")?.querySelector("div.simpy-unseen")?.querySelectorAll("p") ?? []).map(line => line.textContent);
+  const fits = (there, what) => {
+    const said = there.querySelector("p.simpy-readout").textContent, widest = Math.max(0, ...roomOf(there).map(line => line.length));
+    expect(said.length <= widest, `${name}: the readout's room, ${widest} long, is shorter than what it says ${what}: "${said}"`);
+  };
   for (let d = 0; d < total; d++) {
     press("ArrowUp");
     const at = (shows.ordinary + d + 1) % total, said = text("simpy-readout");
+    fits(root, `on ${shows.run} ${at + 1}`);
+    for (const key of ["End", "Home"]) { press(key); fits(root, `on ${shows.run} ${at + 1}, with ${key === "End" ? "the last" : "the first"} one picked`); }
     // Also from a run in which nobody came, the arrow key goes on to the next (issue 214).
     expect(said.startsWith(`${Run} ${at + 1} of ${total}`), `${name}: the arrow key did not go on to ${shows.run} ${at + 1}: ${said}`);
     const broken = root.querySelectorAll("path").filter(path => /NaN|undefined|Infinity/.test(path.getAttribute("d") ?? "")).length;
@@ -143,6 +268,25 @@ for (const file of process.argv.slice(2)) {
     expect(Number.isFinite(shows.days[at]) || said === `${Run} ${at + 1} of ${total}: ${nobody}, so it gives no number.`,
       `${name}: ${shows.run} ${at + 1}, with no number, says ${said}`);
   }
+  // Back to the run the loop ended on, with nobody picked.
+  press("ArrowDown");
+  press("ArrowUp");
+  {
+    const frames = [], raf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    const play = root.querySelector('[data-figure-control="simpy-play"]'), begun = performance.now();
+    for (const control of ["simpy-ordinary", "simpy-worst"]) {
+      root.querySelector(`[data-figure-control="${control}"]`)?.listeners.click.forEach(listen => listen({}));
+      play.listeners.click.forEach(listen => listen({}));
+      for (const share of [.01, .3, .6, .9, 1.1]) { frames.splice(0).forEach(fn => fn(begun + share * 2600)); fits(root, `while the clock runs, at ${share}`); }
+      press("End");
+      fits(root, "when the clock has run, with the last one picked");
+    }
+    globalThis.requestAnimationFrame = raf;
+    press("ArrowDown");
+    press("ArrowUp");
+  }
+  const givenRoom = roomOf(root).join(" | ");
 
   // The mark on the claim's thread: one stroke for each kept run, on the inner side of the result's scale, muted where it
   // misses, with an arrow where runs go past the scale's end. A thread places values on an upright scale here.
@@ -168,25 +312,43 @@ for (const file of process.argv.slice(2)) {
   form.pull(null);
 
   // Pulled worlds: the same people with the same luck live the run again, as Python's replay says.
+  inRoom(root, "simpy-head", ["simpy-title", "simpy-tally"], "at the best guess");
+  inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], "at the best guess");
   for (const pull of pulls) {
     form.pull(pull.world);
     const tally = text("simpy-tally"), where = `${name}: ${JSON.stringify(pull.world)}`;
+    // Above the strip and under the buttons, as in the readout, nothing says more than its room holds, and no room changes.
+    inRoom(root, "simpy-head", ["simpy-title", "simpy-tally"], `in ${where}`);
+    if (Object.keys(pull.world).every(key => key in (model?.quantities ?? {}))) inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], `in ${where}`);
+    expect(laid(root) === given && roomOf(root).join(" | ") === givenRoom, `${where}: a room laid for the form's lines changed under the pull`);
     if (pull.expect === "nothing") {
-      expect(root.dataset.state === "nothing" && tally.endsWith("The page replays only what SimPy kept."), `${where} has nothing to replay: ${tally}`);
-      expect(!tally.includes("more people") || (shows.who ?? "people") === "people", `${where} calls them by the steps' own name: ${tally}`);
+      // The strip's own place says why, so that the form keeps its size.
+      const why = text("simpy-why");
+      expect(root.dataset.state === "nothing" && why.endsWith("The page replays only what SimPy kept.") && tally === "", `${where} has nothing to replay: "${why}" / "${tally}"`);
+      expect(!why.includes("more people") || (shows.who ?? "people") === "people", `${where} calls them by the steps' own name: ${why}`);
       expect(marked().strokes.length === 0, `${where} leaves no mark where nothing was played`);
     } else if (pull.expect === "unused") {
       expect(root.dataset.state === "given" && text("simpy-note").startsWith("The steps do not use "), `${where} is unused: ${text("simpy-note")}`);
     } else {
-      expect(root.dataset.state === "pulled" && tally.includes(tallied(pull.expect, pull.known ?? total)), `${where} gives ${pull.expect}: ${tally}`);
+      expect(root.dataset.state === "pulled" && tally.endsWith(pulledTally(pull.expect, pull.known ?? total)), `${where} gives ${pull.expect}: ${tally}`);
+      expect(text("simpy-note").startsWith(pulledNote(pull.known ?? total)) && text("simpy-note").includes(` on ${fine} of ${numbered.length} ${shows.plural}.`),
+        `${where}: the note says the world is the one pulled, the runs with no number, and the tally at the best guess: ${text("simpy-note")}`);
       // The early sign was read at the best guess, so a pulled world draws none and its legend names none.
       expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
       marks(marked(), pull.expect, `${where}, its mark`, pull.known ?? total);
+      for (let d = 0; d < total; d++) { press("ArrowUp"); fits(root, `${where}, on ${shows.run} ${d + 1} along`); press("End"); fits(root, `${where}, with the last one picked`); }
+      // The clock runs in a pulled world as well, as far as its days go, and its words stay within the room laid at the start.
+      const frames = [], raf = globalThis.requestAnimationFrame, begun = performance.now();
+      globalThis.requestAnimationFrame = fn => frames.push(fn);
+      root.querySelector('[data-figure-control="simpy-play"]').listeners.click.forEach(listen => listen({}));
+      for (const share of [.5, .99, 1.1]) { frames.splice(0).forEach(fn => fn(begun + share * 2600)); fits(root, `${where}, while the clock runs, at ${share}`); }
+      globalThis.requestAnimationFrame = raf;
     }
   }
   // The last pull named a quantity the steps do not use. A pull of null, as on Reset, takes back what it said.
   form.pull(null);
   expect(root.dataset.state === "given" && text("simpy-tally").endsWith(tallied(fine)), `${name}: a pull of null goes back`);
+  expect(roomOf(root).join(" | ") === givenRoom, `${name}: letting the pulls go did not give back the readout's room`);
   expect(text("simpy-note") === "", `${name}: a pull of null takes back the note: ${text("simpy-note")}`);
   const signed = Boolean(shows.sign && "level" in shows.sign);
   expect(paths(root, "simpy-sign").length === Number(signed) && text("simpy-legend").includes("early sign") === signed,
@@ -270,15 +432,16 @@ for (const file of process.argv.slice(2)) {
     expect(!crossed.length, `${name}: "early sign" is crossed: ${crossed.slice(0, 3).join("; ")}${crossed.length > 3 ? `, and ${crossed.length - 3} more` : ""}`);
   }
 
-  // One clock under every day. A day ends at its set length, or else when the last of them left. Where a run has no set
-  // length, the strip is as long as the longest day among the runs played, and a faint line marks where a shorter one
-  // ended. The hours under the strip and the early sign's line keep their place on every day and while the clock runs,
-  // narrow and wide, still and in motion. A pull lengthens the strip once, only where the new world's days do not fit
-  // it, and letting the pull go shortens nothing.
+  // One clock under every day. A day ends at its set length, or else when the last of them left. The strip is as long as
+  // the longest day among the runs played, and as far as the early sign where it is read past every day's end, and a
+  // faint line marks where a shorter day ended. Days that all end alike draw no line, whatever the marks of the early
+  // sign come to in the six digits details keep (issue 227). The hours under the strip and the early sign's line keep their
+  // place on every day and while the clock runs, narrow and wide, still and in motion. A pull lengthens the strip only
+  // where the new world's days do not fit it, and letting the pull go gives back the strip at the best guess.
   {
     const ended = (here, record) => here.until ?? Math.max(0, ...record.came,
       ...record.steps.flatMap(step => step.flatMap(row => (row && Number.isFinite(row[2]) ? [row[2]] : []))));
-    const ends = records.map(record => ended(world, record)), longest = Math.max(...ends, shows.marks?.[0] * 8 || 0);
+    const ends = records.map(record => ended(world, record)), longest = Math.max(...ends, signed ? shows.sign.at : 0);
     const firstX = d => Number(/^M([-\d.]+)/.exec(d ?? "")?.[1]);
     const frames = [], raf = globalThis.requestAnimationFrame, media = globalThis.matchMedia;
     globalThis.requestAnimationFrame = fn => frames.push(fn);
@@ -336,18 +499,36 @@ for (const file of process.argv.slice(2)) {
       expect(lines.every(([, x], i) => !i || x >= lines[i - 1][1]), `${where}: the lines where the ${shows.plural} ended are not in the order of their ends`);
       if (!calm || wide !== 720) continue;
       const best = hours();
-      for (const pull of pulls.filter(one => typeof one.expect === "number")) {
+      // Every run in turn as the strip shows it: the hours under it, the line where it ended, and the legend.
+      const seenAll = one => {
+        const all = [];
+        for (let k = 0; k < total; k++) { one.press(); all.push(`${one.hours()} | ${paths(one.strip, "simpy-end").map(path => path.getAttribute("d")).join()}`); }
+        return [...all, one.there.querySelector("p.simpy-legend").textContent].join("\n");
+      };
+      const given = seenAll(drawn()), numbered = pulls.filter(one => typeof one.expect === "number");
+      const lengths = numbered.map(pull => {
         const moved = Object.fromEntries(Object.entries(pull.world).filter(([key]) => key in shows.world && key !== model?.result));
         const here = numbersAt(shows.rule, {...shows.world, ...moved});
-        const fits = luck.every(day => ended(here, replay(shows.rule, here, day, shows.luck.grain)) <= longest * (1 + 1e-9));
+        return Math.max(...luck.map(day => ended(here, replay(shows.rule, here, day, shows.luck.grain))));
+      });
+      numbered.forEach((pull, p) => {
         const pulled = drawn(pull.world), seen = new Set();
         for (let k = 0; k < total; k++) { pulled.press(); seen.add(pulled.hours()); }
         const pulledWhere = `${where}, under ${JSON.stringify(pull.world)}`;
         expect(seen.size === 1, `${pulledWhere}: the hours moved from one ${shows.run} to the next, to ${seen.size} places`);
-        expect(!fits || pulled.hours() === best, `${pulledWhere}: the new world's ${shows.plural} fit the strip, yet its hours changed`);
-        const kept = pulled.hours();
+        expect(!(lengths[p] <= longest * (1 + 1e-9)) || pulled.hours() === best, `${pulledWhere}: the new world's ${shows.plural} fit the strip, yet its hours changed`);
+        // Letting the pull go, which is the reader's own act, gives back the figure they began from (issue 227).
         pulled.form.pull(null);
-        expect(pulled.hours() === kept, `${pulledWhere}: letting the pull go changed the hours`);
+        expect(seenAll(pulled) === given, `${pulledWhere}: letting the pull go did not give back the figure at the best guess`);
+      });
+      // A pulled world looks the same whatever pull came before it: here, the one with the longest days.
+      const far = lengths.indexOf(Math.max(...lengths));
+      for (const [p, pull] of numbered.entries()) {
+        if (p === far) continue;
+        const after = drawn(numbered[far].world);
+        after.form.pull(pull.world);
+        expect(seenAll(after) === seenAll(drawn(pull.world)), `${where}: under ${JSON.stringify(pull.world)} after ${JSON.stringify(numbered[far].world)}, the strip is not as it is under that pull alone`);
+        break;
       }
     }
     globalThis.requestAnimationFrame = raf;
@@ -367,7 +548,7 @@ for (const file of process.argv.slice(2)) {
     redrawn.pull(pull.world);
     const pulledView = view();
     redrawn.move();
-    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").includes(tallied(pull.expect, pull.known ?? total)),
+    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").endsWith(pulledTally(pull.expect, pull.known ?? total)),
       `${where}, the page's move undid a pull the thread still shows: ${said("simpy-tally")}`);
     expect(said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}: `), `${where}, the move shows the ordinary ${shows.run} in that world: ${said("simpy-readout")}`);
     expect(layer() === (pull.known ?? total) - pull.expect, `${where}, the mark left the pulled world: ${layer()} muted`);
