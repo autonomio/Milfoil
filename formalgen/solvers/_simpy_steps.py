@@ -583,11 +583,15 @@ def work(job):
     plan, whole = parse(job["steps"], job["known"]), job["whole"]
     cols, called = columns(plan), plan["run"]
     best = numbers(plan, job["fixed"] | job["best"])
-    # A corner of the ranges that is no world, such as a door that closes at 0, is one no run draws: it is passed over. The
-    # best guess is among them, and is a world, as it was read on the line above.
-    need = max(expected(world, 3) for world in (_world(plan, values) for values in _corners(plan, job)) if isinstance(world, dict))
-    # As many days as KEPT values hold for the people the busiest corner of the ranges is likely to bring, so that a pulled
-    # world nearly always replays. The days that turn out not to fit are let go below.
+    # Each run's own world, read before any is played. One that is no world stops the claim where its run comes, as before.
+    worlds = [_world(plan, job["fixed"] | {name: values[run] for name, values in job["drawn"].items()}) for run in range(job["runs"])]
+    # The busiest world is looked for at the best guess, at each corner of the ranges that decide how many come, and in each
+    # run's own world, as a rate can be busiest inside its range. A corner that is no world, such as a door that closes at
+    # 0, is one no run draws: it is passed over. The best guess is among the corners, and is a world, as read above.
+    near = [_world(plan, values) for values in _corners(plan, job)]
+    need = max(expected(world, 3) for world in [*near, *worlds] if isinstance(world, dict))
+    # As many days as KEPT values hold for the people the busiest world is likely to bring, so that a pulled world nearly
+    # always replays. The days that turn out not to fit are let go below.
     days = max(1, min(DAYS, KEPT // (need * len(cols)))) if cols else DAYS
     checked, differ, met, spent = 0, 0, 0, [0]
 
@@ -640,8 +644,9 @@ def work(job):
     length = best.get("until") or float(np.median(ends))
     marks = [length * j / 8 for j in range(1, 8)]
     results, signs = [], []
-    for run in range(job["runs"]):
-        world = numbers(plan, job["fixed"] | {name: values[run] for name, values in job["drawn"].items()})
+    for run, world in enumerate(worlds):
+        if not isinstance(world, dict):
+            raise world
         record, _, value, _ = one(world, run, expected(world))
         results.append(value if math.isfinite(value) else None)
         signs.append(_waiting(plan, world, record, marks))

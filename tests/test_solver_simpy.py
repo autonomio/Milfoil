@@ -56,6 +56,13 @@ XRAY = (dict(quantities=dict(minutes_at_xray=dict(low=4, high=6, unit="min"), mi
          "measure": {"of": "wait", "take": "average", "at": "x-ray"}})
 
 
+# A rate busiest inside its range, at x 1.5, and at neither end.
+INSIDE = (dict(quantities=dict(x=dict(low=1, high=2, best=1.1), minutes_at_desk=dict(low=0.5, high=1.0, unit="min")), result="average_wait",
+               unit="min", formula="minutes_at_desk / (0.2 + (x - 1.5)**2)", claim=["<", 5]),
+          {"unit": "min", "come": {"every": "0.2 + (x - 1.5)**2", "until": 60}, "steps": [{"name": "desk", "takes": "minutes_at_desk"}],
+           "measure": {"of": "wait", "take": "average"}})
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -85,6 +92,11 @@ def once(name):
 @cache
 def xray():
     return ask(XRAY[0], steps=XRAY[1])
+
+
+@cache
+def inside():
+    return ask(INSIDE[0], steps=INSIDE[1])
 
 
 @cache
@@ -425,6 +437,20 @@ class CapTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^come until must be above 0$"):
             steps.work(handed(model, spec, 20))
 
+    def test_a_rate_busiest_inside_its_range_replays_there_too(self):
+        # The review's rate is busiest at x 1.5, inside its range from 1 to 2. Luck kept for the corners alone held 47 days
+        # of 212 people, and a pull to 1.5, which brings about 300, ran out on every day. The runs' own worlds count too now.
+        model, spec = INSIDE
+        shows = inside()["details"]["shows"]
+        luck, plan = shows["luck"], steps.parse(spec, list(model["quantities"]))
+        self.assertLessEqual(luck["days"] * luck["people"] * len(luck["columns"]), steps.KEPT)
+        kept = steps.unpacked(luck["data"], luck["people"], len(luck["columns"]))
+        best = {key: float(text) for key, text in shows["world"].items()}
+        for x in np.linspace(1, 2, 21):
+            world = steps.numbers(plan, best | {"x": float(x)})
+            for day in kept:
+                steps.replay(plan, world, day)  # Too few people drawn, where the luck runs out.
+
     def test_the_luck_kept_for_the_page_never_passes_its_cap(self):
         with patch.object(steps, "KEPT", 2_000):
             got = steps.work(job("till", 20))
@@ -649,25 +675,25 @@ class FormTests(unittest.TestCase):
     """The living form, driven in node on checks SimPy has just returned. Each kept run replays there to SimPy's own
     number, and a pulled world gives what Python's replay gives for it: the same people with the same luck live it again."""
 
-    def pulls(self, model, spec, more, row):
+    def pulls(self, model, spec, more, row, also=()):
+        """Each end of each range, and any other pulls asked for, with what Python's replay of the kept luck gives there."""
         shows = row["details"]["shows"]
         plan = steps.parse(spec, {name: {} for name in [*model["quantities"], *more]})
         luck = steps.unpacked(shows["luck"]["data"], shows["luck"]["people"], len(shows["luck"]["columns"]))
         best = {name: float(text) for name, text in shows["world"].items()}
         uneven = lambda world: [world.get("uneven"), *(step["uneven"] for step in world["steps"])]
         found = []
-        for name, ends in shows["ranges"].items():
-            for value in ends if name in best else ():
-                world = steps.numbers(plan, best | {name: value})
-                try:
-                    if uneven(world) != uneven(steps.numbers(plan, best)):
-                        raise ValueError("Too few people drawn: the luck was kept for another unevenness")
-                    days = [steps.taken(plan, steps.each(plan, world, steps.replay(plan, world, day)), shows["whole"]) for day in luck]
-                    found.append(dict(world={name: value}, expect=sum(holds(shows["claim"], day) for day in days),
-                                      known=sum(math.isfinite(day) for day in days)))
-                except ValueError as error:
-                    self.assertIn("Too few people drawn", str(error))
-                    found.append(dict(world={name: value}, expect="nothing"))
+        ends = [{name: value} for name, both in shows["ranges"].items() for value in (both if name in best else ())]
+        for moved in [*ends, *also]:
+            world = steps.numbers(plan, best | moved)
+            try:
+                if uneven(world) != uneven(steps.numbers(plan, best)):
+                    raise ValueError("Too few people drawn: the luck was kept for another unevenness")
+                days = [steps.taken(plan, steps.each(plan, world, steps.replay(plan, world, day)), shows["whole"]) for day in luck]
+                found.append(dict(world=moved, expect=sum(holds(shows["claim"], day) for day in days), known=sum(math.isfinite(day) for day in days)))
+            except ValueError as error:
+                self.assertIn("Too few people drawn", str(error))
+                found.append(dict(world=moved, expect="nothing"))
         unused = next((name for name in model["quantities"] if name not in best), "nobody_uses_this")
         return found + [dict(world={unused: 1.0}, expect="unused")]
 
@@ -675,8 +701,13 @@ class FormTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             files, kinds = [], []
             cases = [(name, WORKED[name]["model"], WORKED[name]["steps"], {}, once(name)) for name in ("till", "friend", "bookclub", "server")]
-            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), ("x-ray", *XRAY, {}, xray())]:
-                pulls = self.pulls(model, spec, more, row)
+            # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
+            # and the page says so.
+            also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
+            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), ("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside())]:
+                pulls = self.pulls(model, spec, more, row, also.get(name, ()))
+                if name in also:
+                    self.assertEqual([pull["expect"] == "nothing" for pull in pulls[-1 - len(also[name]):-1]], [name == "till"] * len(also[name]))
                 kinds += [pull["expect"] if isinstance(pull["expect"], str) else "count" for pull in pulls]
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=model, pulls=pulls)))
