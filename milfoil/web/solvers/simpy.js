@@ -332,7 +332,13 @@ function steps(place, check, shows, context) {
   const root = make("div", "simpy-form");
   const title = make("p", "simpy-title");
   const readout = make("p", "simpy-readout");
-  readout.setAttribute("aria-live", "polite");
+  // Where the page draws the sentence a second time, as the full record does, the copy speaks only while the reader works
+  // in it, so that a pull both forms answer is read out once, by the reading's.
+  readout.setAttribute("aria-live", context?.copy ? "off" : "polite");
+  if (context?.copy) {
+    root.addEventListener("focusin", () => readout.setAttribute("aria-live", "polite"));
+    root.addEventListener("focusout", event => { if (!root.contains(event.relatedTarget ?? null)) readout.setAttribute("aria-live", "off"); });
+  }
   const tally = make("p", "simpy-tally");
   const figure = make("div", "simpy-figure");
   const svg = draw("svg", {class: "simpy-svg", role: "img"});

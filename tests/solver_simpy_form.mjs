@@ -110,6 +110,23 @@ for (const file of process.argv.slice(2)) {
     globalThis.requestAnimationFrame = raf;
     globalThis.matchMedia = media;
   }
+  // Where the page draws the sentence a second time, the copy's readout speaks only while the reader works in it, so that a
+  // pull both forms answer is read out once (milfoil/web/solvers/README.md). Moving between its own controls keeps it on.
+  {
+    const copied = new Element("div");
+    show(copied, check, {claim, checks: [check], model, copy: true});
+    const there = copied.children[0], live = node => node.querySelector("p.simpy-readout").getAttribute("aria-live");
+    const tell = (type, event = {}) => (there.listeners[type] ?? []).forEach(listen => listen(event));
+    const heard = [live(there)];
+    tell("focusin");
+    heard.push(live(there));
+    tell("focusout", {relatedTarget: there.querySelector("button")});
+    heard.push(live(there));
+    tell("focusout", {relatedTarget: null});
+    heard.push(live(there), live(root));
+    expect(heard.join() === "off,polite,polite,off,polite",
+      `${name}: a copy's readout speaks as ${heard.slice(0, 4).join(", then ")} as the reader comes, moves within and leaves; the reading's as ${heard[4]}`);
+  }
   // The biggest miss, or the closest call, is a run with a number, and is called what it is.
   const worstButton = root.querySelectorAll("button").find(one => /^The (biggest miss|closest call)$/.test(one.textContent));
   expect(worstButton?.textContent === (holds(shows.claim, shows.days[shows.worst]) ? "The closest call" : "The biggest miss") &&
