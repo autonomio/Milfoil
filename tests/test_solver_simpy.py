@@ -96,6 +96,23 @@ BUNCHED = (dict(quantities=dict(minutes_at_desk=dict(low=0.15, high=0.25, unit="
             "steps": [{"name": "desk", "takes": "minutes_at_desk"}], "measure": {"of": "wait", "take": "average"}})
 
 
+# Issue 227: a door that closes 22/3 min in. In six digits, the eighths of the day the early sign is read at come to a day
+# a little longer than every day there is. Pulled to 9 min, the strip must take longer days.
+DOOR = (dict(quantities=dict(minutes_open=dict(low=6, high=9, best=22 / 3, unit="min"), minutes_between=dict(low=0.5, high=1.5, unit="min"),
+                             minutes_at_desk=dict(low=0.3, high=0.6, unit="min")),
+             result="average_wait", unit="min", formula="minutes_at_desk / minutes_between + 0 * minutes_open", claim=["<", 0.2]),
+        {"unit": "min", "come": {"every": "minutes_between", "until": "minutes_open"}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 1}],
+         "measure": {"of": "wait", "take": "average"}})
+
+
+# Every day ends alike, with no set length: 81 people a minute apart, nobody uneven, at a desk of 0.01 min. Each day ends at
+# 81.01 min, and in six digits the eighths of that come to 81.0104.
+FLAT = (dict(quantities=dict(minutes_at_desk=dict(low=0.009, high=0.011, best=0.01, unit="min")), result="longest_wait", unit="min",
+             formula="minutes_at_desk * 0", claim=["<", 1]),
+        {"unit": "min", "come": {"every": 1, "uneven": 0, "count": 81}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 1, "uneven": 0}],
+         "measure": {"of": "wait", "take": "longest"}})
+
+
 # Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
 GIVEUP = """desks = Resource(env, 1)
 waits = []
@@ -185,6 +202,16 @@ def tie():
 @cache
 def bunched():
     return ask(BUNCHED[0], steps=BUNCHED[1])
+
+
+@cache
+def door():
+    return ask(DOOR[0], steps=DOOR[1])
+
+
+@cache
+def flat():
+    return ask(FLAT[0], steps=FLAT[1])
 
 
 @cache
@@ -1024,7 +1051,7 @@ class FormTests(unittest.TestCase):
             # Days on which nobody came and count 0, days at a tie with the claim's limit, and a bunched day that would have gone
             # back in time.
             more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie()),
-                          ("bunched", *BUNCHED, {}, bunched())]
+                          ("bunched", *BUNCHED, {}, bunched()), ("door", *DOOR, {}, door()), ("flat", *FLAT, {}, flat())]
             for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
                 if name in also:

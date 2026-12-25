@@ -326,11 +326,13 @@ function steps(place, check, shows, context) {
     return {record, values, mine, value: taken(measure, values, whole), xs, end: ended(world, record, xs)};
   });
   let days = live(best);
-  // One clock under every day, as long as the longest day among the runs played, so that the strip, the hours under it
-  // and the early sign keep their place as the day changes and the clock runs. A pull lengthens it once, where the new
-  // world's days do not fit it. Nothing shortens it.
+  const signed = Boolean(shows.sign && "level" in shows.sign);
+  // One clock under every day, as long as the longest day among the runs played, and as far as the early sign where it is
+  // read past every day's end, so that the strip, the hours under it and the early sign keep their place as the day
+  // changes and the clock runs. Only the days and the sign say how long it is: the marks come in six digits. A pull
+  // lengthens it once, where the new world's days do not fit it. Nothing shortens it.
   let clockSpan = 0;
-  const fit = () => { clockSpan = days.reduce((most, one) => Math.max(most, one.end), Math.max(clockSpan, shows.marks?.[0] * 8 || 0, 1e-9)); };
+  const fit = () => { clockSpan = days.reduce((most, one) => Math.max(most, one.end), Math.max(clockSpan, signed ? shows.sign.at : 0, 1e-9)); };
   fit();
   const given = days.map(day => day.value);
   const off = given.filter((value, d) => Math.abs(value - shows.days[d]) > 1e-5 * Math.max(1, Math.abs(shows.days[d]))).length;
@@ -390,7 +392,7 @@ function steps(place, check, shows, context) {
     : `Each stroke is one of the ${who}: where along the ${run} they ${allThere ? "started" : "came"}, and how high, their ${words.what}. `) +
     `On the right, each of the ${total} ${runs} leaves one stroke at its ${words.day}` + (none ? `, but for the ${none} on which ${nobody}.` : ".") +
     (words.sameScale ? " The pink line is the claim." : "") +
-    (shows.sign && "level" in shows.sign && !pulled ? " The dotted line is when the early sign is read." : "") +
+    (signed && !pulled ? " The dotted line is when the early sign is read." : "") +
     (days.some(one => one.end > 0 && one.end < clockSpan * (1 - 1e-9)) ? ` The strip keeps one length for all the ${runs}. A faint line marks where a shorter one ended.` : "") +
     ` The same ${total} ${runs} are replayed from the luck SimPy kept for each of the ${who}: ${kept}, as multiples of the average.`;
   const givenNote = off ? `The replay here differs from SimPy's on ${count(off, run, runs)}.` : "";
@@ -439,7 +441,7 @@ function steps(place, check, shows, context) {
     const width = Math.max(260, Math.round(root.clientWidth || place.clientWidth || 640)), small = width < 520;
     // A form with an early sign gives its words a row of their own above the strip, where no stroke reaches. The row is
     // there for the form's whole life, under a pull too, so the figure never changes its height.
-    const raised = shows.sign && "level" in shows.sign ? 16 : 0;
+    const raised = signed ? 16 : 0;
     const height = (small ? 200 : 230) + raised, top = 26 + raised, bottom = height - 24, column = Math.round(width * (small ? .28 : .24));
     const left = 4, right = width - column - 14, days_x = right + 14;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -492,7 +494,7 @@ function steps(place, check, shows, context) {
     }
     // A day that ended before the strip does has a faint line where it ended, so that it reads as short, not squeezed.
     if (today.end > 0 && today.end < span * (1 - 1e-9)) draw("path", {d: `M${f(x(today.end))} ${top}V${bottom}`, class: "simpy-end"}, svg);
-    const sign = shows.sign && !pulled && "level" in shows.sign ? x(shows.sign.at) : null;
+    const sign = signed && !pulled ? x(shows.sign.at) : null;
     if (sign !== null) draw("path", {d: `M${f(sign)} ${top - 20}V${bottom}`, class: "simpy-sign"}, svg);
     draw("path", {d: strokes, class: "simpy-strokes"}, svg);
     draw("path", {d: none, class: "simpy-none"}, svg);

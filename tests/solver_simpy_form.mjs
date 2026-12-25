@@ -270,15 +270,16 @@ for (const file of process.argv.slice(2)) {
     expect(!crossed.length, `${name}: "early sign" is crossed: ${crossed.slice(0, 3).join("; ")}${crossed.length > 3 ? `, and ${crossed.length - 3} more` : ""}`);
   }
 
-  // One clock under every day. A day ends at its set length, or else when the last of them left. Where a run has no set
-  // length, the strip is as long as the longest day among the runs played, and a faint line marks where a shorter one
-  // ended. The hours under the strip and the early sign's line keep their place on every day and while the clock runs,
-  // narrow and wide, still and in motion. A pull lengthens the strip once, only where the new world's days do not fit
-  // it, and letting the pull go shortens nothing.
+  // One clock under every day. A day ends at its set length, or else when the last of them left. The strip is as long as
+  // the longest day among the runs played, and as far as the early sign where it is read past every day's end, and a
+  // faint line marks where a shorter day ended. Days that all end alike draw no line, whatever the marks of the early
+  // sign come to in the six digits details keep (issue 227). The hours under the strip and the early sign's line keep their
+  // place on every day and while the clock runs, narrow and wide, still and in motion. A pull lengthens the strip once,
+  // only where the new world's days do not fit it, and letting the pull go shortens nothing.
   {
     const ended = (here, record) => here.until ?? Math.max(0, ...record.came,
       ...record.steps.flatMap(step => step.flatMap(row => (row && Number.isFinite(row[2]) ? [row[2]] : []))));
-    const ends = records.map(record => ended(world, record)), longest = Math.max(...ends, shows.marks?.[0] * 8 || 0);
+    const ends = records.map(record => ended(world, record)), longest = Math.max(...ends, signed ? shows.sign.at : 0);
     const firstX = d => Number(/^M([-\d.]+)/.exec(d ?? "")?.[1]);
     const frames = [], raf = globalThis.requestAnimationFrame, media = globalThis.matchMedia;
     globalThis.requestAnimationFrame = fn => frames.push(fn);
