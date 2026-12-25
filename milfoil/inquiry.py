@@ -159,8 +159,9 @@ class NoRun(Record):
 
 class Pause(Record):
     """A chosen solver given up on this turn, once it read its claim for this question and could not take it, with one
-    solver that is not selected to take its place. Where every solver this desk runs is chosen, one it cannot run or one
-    not installed on it has none: the person runs the question where it runs or installs it, or answers without it."""
+    solver that is not selected to take its place. Where every solver this desk runs is chosen, one it cannot run, one
+    not installed on it or one Milfoil itself failed on has none: the person runs the question where it runs or installs
+    it, or answers without it."""
     solver: str
     tried: str = Field(max_length=600)
     why: str = Field(max_length=600)
@@ -169,23 +170,25 @@ class Pause(Record):
 
 class _Pause(Pause):
     solver: str = Field(description="A chosen solver that read its claim for this question this turn and found a "
-                                    "counterexample or could not decide, one not installed here, or one this desk "
-                                    "cannot run")
+                                    "counterexample or could not decide, one not installed here, one Milfoil itself "
+                                    "failed on with two different claims, or one this desk cannot run")
     tried: str = Field(max_length=600, description="What you sent it for this question, in plain words")
     why: str = Field(max_length=600, description="Why it cannot take this question, in plain words")
     alternative: str | None = Field(description="One solver from solvers that is not selected, whose kind of answer this "
                                                 "question needs. Null only once every solver this desk runs is chosen, "
-                                                "for one it cannot run or one not installed here")
+                                                "for one it cannot run, one not installed here or one Milfoil itself "
+                                                "failed on")
 
 
 class Paused(Pause):
     """A pause as its turn keeps it: what Milfoil saw of the attempt, the saved check it ran in if it ran, what the
     attempt came to and how the researcher answered. attempt: counterexample or inconclusive where the solver read its
-    claim, unavailable where it is not installed on the desk, and none where the desk cannot run it. accepted: the
-    alternative runs in the solver's place, or with none the turn answers without it. reply: their own words instead."""
+    claim, unavailable where it is not installed on the desk, error where Milfoil itself failed on two different claims
+    it read, and none where the desk cannot run it. accepted: the alternative runs in the solver's place, or with none
+    the turn answers without it. reply: their own words instead."""
     seen: str = Field(max_length=600)
     check: int | None = Field(default=None, ge=0)
-    attempt: Literal["counterexample", "inconclusive", "unavailable"] | None = None
+    attempt: Literal["counterexample", "inconclusive", "unavailable", "error"] | None = None
     accepted: bool = False
     reply: str = Field(default="", max_length=16000)
 
@@ -799,17 +802,20 @@ reader why they differ. If it fails twice, send the model without it and say wha
 nonintegral bounds. Bind to the actual question: find the part of it this solver decides and
 write that, never a toy that merely runs. Simulation alone is not verification.
 When a chosen solver fails or the engine refuses what you sent, read what it said, correct its
-input and send it again: a request it could not read is no attempt. When it does not fit, put the
+input and send it again: a request it could not read is no attempt. Where Milfoil says it itself
+failed, nothing you sent is at fault: put the question to that solver another way, in a claim that
+differs. When it does not fit, put the
 question to it another way: another quantity, another claim, its own shape. One that held the claim
 you sent has taken the question: its finding says what it found, and it is not paused. Only after
 it has read a claim you wrote for this question and found a counterexample, could not decide or
-could not run here, you may send pause alone, with checks [] and answer null:
+could not run here, or Milfoil itself failed on two different claims it read, you may send pause
+alone, with checks [] and answer null:
 pause={"solver":"ID","tried":"what you sent it, in plain words","why":"why it cannot take this
 question","alternative":"ID"}. Write tried and why as plain sentences of six words or more. A
 chosen solver this desk cannot run takes no input here: pause it before the last batch, saying so
 in tried. The alternative is one solver from solvers that is not selected and runs here, whose kind
 of answer this question needs. Where every solver this desk runs is chosen, none is left for one it
-cannot run or one not installed here: send alternative null. The
+cannot run, one not installed here or one Milfoil itself failed on: send alternative null. The
 person then runs the question where that one runs, on a local desk or with the command line,
 installs it with Milfoil's solvers extra, or answers without it. A pause never drops a solver by
 itself: the researcher decides. Ask the person; never resume on your own. Either the alternative takes the
@@ -1359,15 +1365,32 @@ def _said(name, text):
     return _cut(f"{CARDS[name].library if name in CARDS else name} {text}")
 
 
+def _input(claim, solver):
+    """What a solver reads of a claim: the one model with what goes beside it, or its own binding."""
+    parameters = claim.get("parameters") or {}
+    return parameters if "model" in parameters else parameters.get(solver)
+
+
+class _Faulted(ValueError):
+    """A check on which Milfoil itself failed running a solver on what it read. The batch is not saved, so this carries
+    what Milfoil saw, by solver and by what each one read, for the desk to keep through the turn."""
+
+    def __init__(self, message, seen):
+        super().__init__(message)
+        self.seen = seen
+
+
 # A saved run is an attempt a pause may cite only where the solver read the claim and could not take it, or could not
 # run on this desk at all because it is not installed. One that held it took the question as it was sent, and a skipped
 # stage never put it to work. A request it could not read is no attempt: the engine refuses it, or the solver's row is
 # an error, and every parse, schema or name it does not know comes back so. Such a batch is not saved, and the agent
-# corrects it and sends it again.
+# corrects it and sends it again. Only an error row that names a fault is Milfoil itself failing on what the solver
+# read, and two of them, on two different claims, are an attempt the turn keeps though their batches are not saved.
 _UNFIT = ("counterexample", "inconclusive", "unavailable")
 # What the researcher can do about a chosen solver with nothing left to take its place, by what its attempt came to.
 _INSTEAD = {None: "runs this question where it runs, on a local desk or with the command line",
-            "unavailable": "installs it with Milfoil's solvers extra"}
+            "unavailable": "installs it with Milfoil's solvers extra",
+            "error": "tells you how to go on"}
 # Where a solver worked on the question: it held the claim, found a counterexample or could not decide.
 _WORKED = ("supported", "counterexample", "inconclusive")
 
@@ -1413,10 +1436,25 @@ def _calculate(check, request, activity, index, **links):
         raise ValueError(f"Correct the {request['operation']} request. {response['message']}" +
                          ("." if mend and response["message"][-1:].isalnum() else "") + mend)
     result = response["result"]
-    for row in evidence_rows(result):
+    rows = list(evidence_rows(result))
+    # Where Milfoil itself failed on what a solver read, by what it read, in its own words. A request the engine refused
+    # or a solver could not read never comes back so.
+    faults = {}
+    for row in rows:
+        if row["status"] == "error" and row["details"].get("fault"):
+            claim = next((claim for claim in _claims(request) if claim.get("id") == row["claim_id"]), {})
+            faults.setdefault(row["solver"], {})[digest(_input(claim, row["solver"]))] = (
+                f"{row['details']['fault']}: {row['details'].get('error', '')}")
+    for row in rows:
         if row["status"] == "error":
-            activity.report("check_failed", index=index, reason="solver_error", **summary)
-            raise ValueError(f"Correct {row['solver']} for {row['claim_id']}. {row['details']}")
+            name, fault = row["solver"], row["details"].get("fault")
+            activity.report("check_failed", index=index, reason="solver_fault" if fault else "solver_error", **summary)
+            message = (f"Milfoil itself failed running {name} for {row['claim_id']}: {fault}: "
+                       f"{row['details'].get('error', '')}. That is Milfoil's own failure, not something to correct in "
+                       f"what you sent. Put the question to {name} another way and send it again. Once Milfoil has "
+                       f"failed on two different claims {name} read, you may pause it." if fault else
+                       f"Correct {name} for {row['claim_id']}. {row['details']}")
+            raise _Faulted(message, faults) if faults else ValueError(message)
     activity.report("executed", index=index, **summary)
     return record
 
@@ -1853,6 +1891,8 @@ class Inquiry:
             self.book["id"] = thread_id
         self._stored = row[0] if row else None
         self.layout = Layout().model_dump()
+        # Where Milfoil itself failed on the open turn, which its unsaved batches cannot keep.
+        self.failed = {}
         if self.research:
             self.research.inquiry = self
             self.agent_label = self.research.label
@@ -2161,11 +2201,21 @@ class Inquiry:
                     Thread(target=self._advance, daemon=True).start()
             return self.state()
 
+    def _faults(self):
+        """Where Milfoil itself failed on the open turn, by solver and by what each one read, until a pause cites it. A
+        batch it failed on is not saved, so only this desk keeps them, and only for that turn."""
+        turn = self.book["turns"][-1]
+        key = (self.book["id"], len(self.book["turns"]), turn["at"])
+        if self.failed.get("turn") != key:
+            self.failed = dict(turn=key, solvers={})
+        return self.failed["solvers"]
+
     def _paused(self, turn, pause):
         """A pause the researcher can answer: for a chosen solver still to run, once on this turn it read a claim of this
-        question and found a counterexample or could not decide, or could not run because it is not installed here, or
-        for one this desk cannot run. Where every solver this desk runs is chosen, only one that cannot run here has no
-        alternative: the person runs the question where it runs, installs it, or answers without it."""
+        question and found a counterexample or could not decide, or could not run because it is not installed here, once
+        Milfoil itself failed on two different claims it read, or for one this desk cannot run. Where every solver this
+        desk runs is chosen, only one that cannot run here or that Milfoil fails on has no alternative: the person runs
+        the question where it runs, installs it, or answers without it."""
         design, excused = _design(turn), _excused(turn)
         waiting = [name for name in design["solvers"] if name not in excused]
         if pause.solver not in waiting:
@@ -2181,6 +2231,7 @@ class Inquiry:
         seen = check = attempt = None
         held = any(row["solver"] == pause.solver and row["status"] == "supported"
                    for saved in turn["checks"] for row in evidence_rows(saved["response"]["result"]))
+        failed = self._faults().get(pause.solver, {})
         if away:
             # Nothing can be sent to a solver this desk cannot run, so its pause waits on no attempt.
             seen = _said(pause.solver, "runs only on a local desk or the command line, not on this one.")
@@ -2201,6 +2252,12 @@ class Inquiry:
                     check, attempt = index, row["status"]
                     seen = _said(pause.solver, _OUTCOMES[attempt] + (f": {says}" if says else ""))
                     break
+            # Milfoil itself failed on two different claims it read, where it never held one: what Milfoil saw, in its
+            # own words.
+            if seen is None and len(failed) >= 2 and not held:
+                attempt = "error"
+                seen = _said(pause.solver, f"failed on {len(failed)} different claims it read: "
+                                           + "; ".join(dict.fromkeys(failed.values())))
         if seen is None:
             raise ValueError(f"{pause.solver} held the claim you sent it, so it takes this question. Say in a finding what "
                              "it found about the question. Pause it only once it reads a claim of this question and "
@@ -2208,7 +2265,8 @@ class Inquiry:
                              f"Before pausing {pause.solver}, send it this question's own claim, written as bindings gives "
                              "it, for it to read. A request it refused or could not read is no attempt: correct it as its "
                              "error says and send it again. Pause only once it has read the claim and found a "
-                             "counterexample or could not decide, or could not run on this desk.")
+                             "counterexample or could not decide, could not run on this desk, or Milfoil itself failed on "
+                             "two different claims it read.")
         if not offered and (away or attempt in _INSTEAD):
             if pause.alternative is not None:
                 raise ValueError(f"Every solver this desk runs is chosen, so none is left to take {pause.solver}'s place. "
@@ -2323,7 +2381,13 @@ class Inquiry:
                 for index, (c, request, refs) in enumerate(zip(reply.checks, requests, links), len(saved) + 1):
                     activity.check()
                     activity.report("checking", index=index, count=total, request_id=digest(request))
-                    turn["checks"].append(_calculate(c, request, activity, index, **refs))
+                    try:
+                        turn["checks"].append(_calculate(c, request, activity, index, **refs))
+                    except _Faulted as fault:
+                        # Milfoil's own failure on what a solver read is an attempt, though the batch is not saved.
+                        for name, reads in fault.seen.items():
+                            self._faults().setdefault(name, {}).update(reads)
+                        raise
                 complete = turn.get("replayed", True)
                 for index, check in enumerate(turn["checks"][len(saved):], len(saved) + 1):
                     activity.check()
@@ -2394,6 +2458,10 @@ class Inquiry:
             activity.check()
             self._commit(self.book | dict(turns=[*turns[:-1], turn], phase=phase), self.layout)
             if reply.pause:
+                if turn["pauses"][-1]["attempt"] == "error":
+                    # Once saved, the pause answers for the failures it cites. After a reply in words, Milfoil fails
+                    # on two more before another.
+                    self._faults().pop(reply.pause.solver, None)
                 # The researcher answers a pause, so this attempt ends here.
                 activity.report("paused", solver=reply.pause.solver, alternative=reply.pause.alternative)
                 self.activity = None

@@ -1,12 +1,15 @@
 // A chosen solver the agent could not use on this question waits for the researcher: the solver it offers in its
 // place, or a reply in words. With no solver this desk runs left to offer, one it cannot run waits for the researcher
-// to answer without it or to run the question where it runs, and one not installed here to install it or answer
-// without it. Solvers an answer suggests wait in its setup, to add for the next turn.
+// to answer without it or to run the question where it runs, one not installed here to install it or answer without
+// it, and one Milfoil itself failed on to answer without it. Solvers an answer suggests wait in its setup, to add for
+// the next turn.
 
 // What the researcher can do where nothing is left to take a paused solver's place, by what its attempt came to.
 const INSTEAD = {
   unavailable: name => `${name} isn’t installed on this desk, and no solver this desk runs is left to take its place. ` +
     `Install it with Milfoil’s solvers extra, python -m pip install '.[solvers]', or answer without it.`,
+  error: name => `No solver this desk runs is left to take its place. Answer without ${name}, or reply in your own ` +
+    "words.",
 };
 const AWAY = name => "No solver this desk runs is left to take its place. Run this question where " +
   `${name} runs, on a local desk or with the command line, or answer without it.`;
@@ -36,7 +39,9 @@ export function pauses(body, turn, open, {add, button, icon, solverName, onAccep
         `${name} was left out of this question${setup ? ", and stays in your setup" : ""}.`);
       continue;
     }
-    add(body, "p", "nb-text", `${name} can’t take this question. ${pause.why}`);
+    // Where Milfoil itself failed, the card says so, and what it saw is in its own words.
+    add(body, "p", "nb-text", `${pause.attempt === "error" ? `Milfoil itself failed running ${name} on` :
+      `${name} can’t take`} this question. ${pause.why}`);
     add(body, "p", "nb-note", pause.tried);
     add(body, "p", "nb-note", pause.seen);
     if (!other) add(body, "p", "nb-note", (INSTEAD[pause.attempt] || AWAY)(name));

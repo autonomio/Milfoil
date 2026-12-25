@@ -52,7 +52,7 @@ def _expand(terms, names):
 
 def _comparison(row, names):
     terms, op, rhs = _fields(row, "coefficients", "op", "rhs")
-    if not isinstance(terms, dict) or not terms or op not in _OPS:
+    if not isinstance(terms, dict) or not terms or not isinstance(op, str) or op not in _OPS:
         raise ValueError("Provide information coefficients and one of ==, >=, <=.")
     return {"coefficients": _expand(terms, names), "op": op, "rhs": str(_rational(rhs))}
 

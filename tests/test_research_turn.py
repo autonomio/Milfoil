@@ -5,6 +5,8 @@ from copy import deepcopy
 from importlib import import_module
 import json
 from pathlib import Path
+import re
+import sqlite3
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 import unittest
@@ -645,6 +647,64 @@ class SolversAlwaysWork(unittest.TestCase):
                 send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(BLOOD)))
                 entry, = send(desk, "respond", reply=pause())["thread"]["turns"][0]["pauses"]
                 self.assertEqual(entry["check"], 2)
+
+    def test_a_solver_milfoil_itself_fails_on_pauses_after_two_different_claims(self):
+        # A fault in Milfoil once CoolProp has read the whole binding: it cannot ask the library which version it is.
+        broken = AttributeError("module 'CoolProp.CoolProp' has no attribute 'get_global_param_string'")
+        failing = "Milfoil itself failed running coolprop for {}: AttributeError: " + str(broken)
+        coolprop = BLOOD["parameters"]["coolprop"]
+        room = BLOOD | dict(id="room", statement="Water at room temperature is as thick as blood: 3 to 4 mPa s.",
+                            parameters=dict(coolprop=coolprop | dict(state=dict(T=298.15, P=101325))))
+        with patch("formalgen.solver_thermo._source", side_effect=broken):
+            desk = self.desk(dict(lenses=["balance"], solvers=["sympy", "coolprop"], rubric=RISE))
+            # A request that CoolProp or the engine could not read is still no attempt.
+            for malformed in (BLOOD | dict(parameters=dict(coolprop=coolprop | dict(fluid="Nope"))),
+                              BLOOD | dict(parameters=dict(coolprop={k: v for k, v in coolprop.items() if k != "state"})),
+                              BLOOD | dict(stages=[dict(solvers=["coolprop", "coolprop"])])):
+                with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, "^Correct "):
+                    send(desk, "respond", reply=run(evaluate(malformed), CAFFEINE, evaluate(model("sympy"))))
+            with self.assertRaisesRegex(ValueError, "Before pausing coolprop"):
+                send(desk, "respond", reply=pause())
+            # A claim it read that Milfoil failed on is no fault of what was sent. One alone is no attempt yet, nor the
+            # same claim again under another name.
+            for claim in (BLOOD, BLOOD | dict(id="again")):
+                with self.assertRaisesRegex(ValueError, re.escape(failing.format(claim["id"]))):
+                    send(desk, "respond", reply=run(evaluate(claim), CAFFEINE, evaluate(model("sympy"))))
+                with self.assertRaisesRegex(ValueError, "Before pausing coolprop"):
+                    send(desk, "respond", reply=pause())
+            # Once Milfoil fails on a second claim it read, the pause stands, with the error in Milfoil's own words. One
+            # whose save fails answers for none of them.
+            with self.assertRaisesRegex(ValueError, re.escape(failing.format("room"))):
+                send(desk, "respond", reply=run(evaluate(room), CAFFEINE, evaluate(model("sympy"))))
+            with patch.object(Inquiry, "_commit", side_effect=sqlite3.OperationalError("database is locked")):
+                with self.assertRaises(sqlite3.OperationalError):
+                    send(desk, "respond", reply=pause())
+            entry, = send(desk, "respond", reply=pause())["thread"]["turns"][0]["pauses"]
+            self.assertEqual((entry["attempt"], entry["check"], entry["alternative"], entry["seen"]),
+                             ("error", None, "z3", f"CoolProp failed on 2 different claims it read: AttributeError: {broken}"))
+            # A reply in words keeps it chosen, and another pause waits on two more failures.
+            send(desk, "turn", text="Keep CoolProp: the update that mends it is out.")
+            with self.assertRaisesRegex(ValueError, "Before pausing coolprop"):
+                send(desk, "respond", reply=pause())
+            # Where every solver this desk runs is chosen, none is left to take its place, and the person may answer
+            # without it.
+            runs = [name for name, card in CARDS.items() if card.offered and card.hosted]
+            desk = self.desk(dict(lenses=["balance"], solvers=runs, rubric=RISE))
+            for claim in (BLOOD, room):
+                with self.assertRaisesRegex(ValueError, re.escape(failing.format(claim["id"]))):
+                    send(desk, "respond", reply=run(evaluate(claim)) | dict(partial=True))
+            with self.assertRaisesRegex(ValueError, "none is left to take coolprop's place. Send alternative null: the "
+                                                    "person then tells you how to go on"):
+                send(desk, "respond", reply=pause())
+            entry, = send(desk, "respond", reply=pause(alternative=None))["thread"]["turns"][0]["pauses"]
+            self.assertEqual((entry["attempt"], entry["alternative"]), ("error", None))
+            send(desk, "resume")
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(model(*(name for name in runs if name in GENERAL))),
+                                            evaluate(THROUGH)))
+            found = said(1, CUP_SAID + " Z3, SciPy and SimPy find it above 0 across the ranges, and PyMC could not "
+                                       "decide on them alone.")
+            self.assertEqual(send(desk, "respond", reply=concluded(found, said(2, THROUGH_SAID)))["thread"]["phase"],
+                             "ready")
 
     def test_a_researcher_can_answer_a_pause_in_words(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"

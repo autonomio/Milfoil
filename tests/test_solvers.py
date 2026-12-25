@@ -192,6 +192,42 @@ class ShowsTests(unittest.TestCase):
                                  ("error", {"error": "details.shows must be a JSON object of at most 256 KB"}))
 
 
+class FaultTests(unittest.TestCase):
+    """A solver that says what to correct answers the request. Anything else it raises is Milfoil failing on its own."""
+
+    def evidence(self, backend):
+        name = next(name for name, one in CARDS.items() if one.run and not one.files)
+        stub = SimpleNamespace(**{CARDS[name].run.__name__: backend})
+        with patch("formalgen.milfoil.import_module", return_value=stub):
+            return evaluate(Claim("faulty", "A claim", parameters={name: {}}), (Stage((name,)),))["evidence"][0]
+
+    def test_milfoil_names_its_own_failure_and_never_a_request_to_correct(self):
+        def raising(error):
+            def backend(claim):
+                raise error
+            return backend
+
+        self.assertEqual(self.evidence(raising(ValueError("Supply the fluid")))["details"], {"error": "Supply the fluid"})
+        for error in (AttributeError("module 'CoolProp' has no attribute 'PropsSI'"), KeyError("version"),
+                      ZeroDivisionError("division by zero")):
+            with self.subTest(type(error).__name__):
+                self.assertEqual(self.evidence(raising(error))["details"],
+                                 {"error": str(error), "fault": type(error).__name__})
+        # A backend that answers outside its contract has failed too, whatever it was sent.
+        self.assertEqual(self.evidence(lambda claim: "supported")["details"],
+                         {"error": "Backend returned evidence outside its contract", "fault": "RuntimeError"})
+
+    def test_a_binding_a_solver_cannot_read_is_never_milfoil_failing(self):
+        # An operator that is not text at all is a binding to correct, as one Information does not know is.
+        for op in ("=>", {}, []):
+            target = dict(coefficients={"I(X;Y)": 1}, op=op, rhs=0)
+            claim = Claim("odd", "A claim", parameters={"information": dict(variables="XY", unit="bits", assumptions=[],
+                                                                          target=target)})
+            with self.subTest(op=op):
+                self.assertEqual(evaluate(claim, (Stage(("information",)),))["evidence"][0]["details"],
+                                 {"error": "Provide information coefficients and one of ==, >=, <=."})
+
+
 class FormTests(unittest.TestCase):
     def test_living_forms_keep_to_the_rule(self):
         node = shutil.which("node")

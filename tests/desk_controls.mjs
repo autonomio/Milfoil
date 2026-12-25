@@ -647,6 +647,19 @@ const waiter = () => {
                       "'.[solvers]', or answer without it.", "Answer without A"])
     expect(page.textContent.includes(says), `a pause for a solver not installed here should say "${says}"`);
   expect(!page.textContent.includes("local desk"), "a solver not installed here is sent to a local desk");
+  // Where Milfoil itself failed, the card says so, with the error Milfoil saw in its own words.
+  const failed = {...pause, seen: "A failed on 2 different claims it read: AttributeError: no attribute 'x'", check: null,
+                  attempt: "error"};
+  log.update({turn: {...turn, pauses: [failed]}, phase: "waiting"});
+  for (const says of ["Milfoil itself failed running A on this question. It reads fluids.",
+                      "A failed on 2 different claims it read: AttributeError: no attribute 'x'", "Use B from now on"])
+    expect(page.textContent.includes(says), `a pause Milfoil failed on should say "${says}"`);
+  expect(!page.textContent.includes("A can’t take"), "a pause Milfoil failed on blames A");
+  log.update({turn: {...turn, pauses: [{...failed, alternative: null}]}, phase: "waiting"});
+  for (const says of ["No solver this desk runs is left to take its place. Answer without A, or reply in your own words.",
+                      "Answer without A"])
+    expect(page.textContent.includes(says), `a pause Milfoil failed on, with nothing to offer, should say "${says}"`);
+  expect(!page.textContent.includes("local desk"), "a solver Milfoil failed on is sent to a local desk");
 }
 
 // An answer's suggestions join the solvers its turn worked with, for the next turn, until the setup holds them.
