@@ -116,11 +116,16 @@ function forms() {
     }};
   };
   const entries = [entry("a"), entry("b")];
+  // A third solver's sentence, with no form and so no mark.
+  const quiet = {solver:"c", sentence:new Element("p"), place:null};
   // Like the loader, it answers only for the claim it was drawn for: the claim itself, not another with its id.
   let own = null;
-  return {pulls, seen, entries, own:claim => { own = claim; },
+  return {pulls, seen, entries, quiet, own:claim => { own = claim; },
     pull(claim, world) { if (claim === own) pulls.push({claim, world}); else pulls.push({stray:claim, world}); },
-    marks(claim) { return claim === own ? entries : []; }};
+    marks(claim) { return claim === own ? entries : []; },
+    sentences(claim) {
+      return claim === own ? [...entries.map(({solver, sentence, place}) => ({solver, sentence, place, marks:true})), {...quiet, marks:false}] : [];
+    }};
 }
 
 function draw(name, extra = {}) {
@@ -253,9 +258,20 @@ for (const name of Object.keys(cases)) {
   for (const fn of holder.listeners.pointerover ?? []) fn({type:"pointerover", target:b.place});
   runFrames();
   expect(JSON.stringify(shownMarks()) === '["b"]', `${label} marks inked while pointing at b: ${shownMarks()}`);
+  // Pointing at a sentence whose solver has no mark inks none: not the mark nearest the eye line, as if that were read.
+  for (const fn of holder.listeners.pointerover ?? []) fn({type:"pointerover", target:loader.quiet.sentence});
+  runFrames();
+  expect(JSON.stringify(shownMarks()) === "[]", `${label} marks inked while pointing at a sentence with no mark: ${shownMarks()}`);
   for (const fn of holder.listeners.pointerleave ?? []) fn({type:"pointerleave", target:holder});
   runFrames();
   expect(JSON.stringify(shownMarks()) === '["a"]', `${label} marks inked after pointing away: ${shownMarks()}`);
+  // The keyboard on b's sentence inks b. Once the focus leaves the claim's item, the sentence being read is inked again.
+  for (const fn of holder.listeners.focusin ?? []) fn({type:"focusin", target:b.sentence});
+  runFrames();
+  expect(JSON.stringify(shownMarks()) === '["b"]', `${label} marks inked with the focus on b: ${shownMarks()}`);
+  for (const fn of holder.listeners.focusout ?? []) fn({type:"focusout", target:b.sentence, relatedTarget:null});
+  runFrames();
+  expect(JSON.stringify(shownMarks()) === '["a"]', `${label} marks inked after the focus left the claim's item: ${shownMarks()}`);
   handle.dispose();
 }
 

@@ -59,7 +59,7 @@ export function keepFocus(page) {
 
 // cards: the catalog's cards, {name: {asks, library, order, form, style}}. load: how a form arrives, for tests.
 export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"), base="/solvers/"}={}) {
-  const modules=new Map(), shown=new Set(), moves=new WeakMap();
+  const modules=new Map(), shown=new Set(), moves=new WeakMap(), said=new Set();
   const has=name=>typeof name==="string" && Object.hasOwn(cards,name) && !!cards[name]?.form;
   const watch=typeof IntersectionObserver==="function" ? new IntersectionObserver(entries=>{
     for (const {target,isIntersecting} of entries) {
@@ -78,6 +78,7 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
       watch?.unobserve(entry.sentence);
       shown.delete(entry);
     }
+    for (const entry of said) if (!entry.sentence.isConnected && (all || now-entry.born>=1000)) said.delete(entry);
   }
   function module(name) {
     if (!modules.has(name)) {
@@ -94,8 +95,10 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
   // Give a solver's sentence its glyph, and its form after it, once its module is in. Without one the sentence stays alone.
   function attach(sentence, check, context={}) {
     const name=check?.solver;
-    if (!has(name) || !fits(check) || !sentence?.parentNode) return Promise.resolve(null);
     forget(false);
+    // Every solver's sentence is known, with a form or without, so that the thread can tell which solver is being read.
+    if (typeof name==="string" && sentence?.parentNode) said.add({sentence,claim:context.claim ?? null,solver:name,born:Date.now()});
+    if (!has(name) || !fits(check) || !sentence?.parentNode) return Promise.resolve(null);
     const place=document.createElement("div");
     place.className="solver-form";
     place.dataset.solver=name;
@@ -132,5 +135,14 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
     return [...shown].filter(({made,claim:own})=>ours(own,claim) && typeof made.mark==="function")
       .map(({made,solver,sentence,place})=>({solver,sentence,place,mark:(layer,chart)=>made.mark(layer,chart)}));
   }
-  return {attach, pull, marks, has};
+  // Every solver's sentence on the page for one claim, with its form where it has one, and whether that form marks the
+  // thread. A sentence with no mark is still a solver's being read.
+  function sentences(claim) {
+    forget(true);
+    return [...said].filter(({claim:own})=>ours(own,claim)).map(({sentence,solver})=>{
+      const entry=[...shown].find(entry=>entry.sentence===sentence);
+      return {solver,sentence,place:entry?.place ?? null,marks:typeof entry?.made.mark==="function"};
+    });
+  }
+  return {attach, pull, marks, sentences, has};
 }

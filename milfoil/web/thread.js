@@ -607,14 +607,16 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
       const d = eye < top ? top - eye : eye > bottom ? eye - bottom : 0;
       if (d < least) { least = d; best = entry.solver; }
     }
-    const now = hovering ?? (least < view * .45 ? best : null);
+    // A pointer or the focus on a solver's sentence or form inks that solver's mark, or none where it has no mark.
+    const now = hovering !== null ? (found.some(entry => entry.solver === hovering) ? hovering : null) : least < view * .45 ? best : null;
     if (now !== reading) { reading = now; ink(); }
   }
   const watch = () => { if (!frameRequest) frameRequest = requestAnimationFrame(look); };
   addEventListener("scroll", watch, {capture:true, passive:true});
   addEventListener("resize", watch, {passive:true});
+  // Every solver sentence on the claim, with a mark or without, so that one without a mark is told from none at all.
   const hover = e => {
-    const found = forms?.marks?.(claim) ?? [];
+    const found = forms?.sentences?.(claim) ?? forms?.marks?.(claim) ?? [];
     const entry = found.find(entry => entry.sentence?.contains?.(e.target) || entry.place?.contains?.(e.target));
     hovering = e.type === "pointerleave" || e.type === "focusout" ? null : entry?.solver ?? null;
     watch();
@@ -622,6 +624,8 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   const scope = holder;
   for (const type of ["pointerover", "focusin"]) scope.addEventListener(type, hover);
   scope.addEventListener("pointerleave", hover);
+  // The focus that leaves the claim's item leaves its sentences too. Within the item, the focus that arrives says where.
+  scope.addEventListener("focusout", e => { if (!scope.contains(e.relatedTarget ?? null)) hover(e); });
   // Where the figure stays at the top while its claim is read, it covers what scrolls under it. A control the keyboard
   // reaches there is scrolled out below the figure, so the reader sees where the focus is. That waits a frame, for the
   // browser to bring the control into view first.
