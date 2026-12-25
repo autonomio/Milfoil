@@ -16,7 +16,7 @@ from ._sympy_rule import rule as _rule
 from ._sympy_code import FORMAT, KEYS, PARTS, WORDS, checked, heavy, numbers as _written_numbers, said, work as _work
 
 RULE_BYTES = 64 << 10  # The most the thread's rule may add to details.shows, well inside its 256 KB.
-SHOWS = 192 << 10  # The most details.shows may hold in all, well inside the 256 KB Milfoil takes.
+SHOWS = 64 << 10  # The most details.shows may hold in all, rule and form together, as json.dumps measures it.
 
 
 def _breaks(sp, m, name):
@@ -104,9 +104,15 @@ def _thread_rule(sp, m):
         return None
     if found is None or len(json.dumps(found)) <= RULE_BYTES:
         return found
+    forward = _forward(found)
+    return forward if len(json.dumps(forward)) <= RULE_BYTES else None
+
+
+def _forward(found):
+    """The rule without the chart's scales and the turned forms. It still gives the result in any world."""
     forward = {key: value for key, value in found.items() if key not in ("scales", "order")}
     forward["gives"] = {found["result"]: found["gives"][found["result"]]}
-    return forward if len(json.dumps(forward)) <= RULE_BYTES else None
+    return forward
 
 
 # ---------------------------------------------------------------- What it comes down to
@@ -442,17 +448,31 @@ def _analysis(sp, m, coded=None):
 
 
 def _within(shows):
-    """details.shows within its budget, whatever the law: without the rates as trees, then without the thread's rule, then
-    without the law with its numbers as names. What SymPy says never depends on them."""
-    def fits():
-        return len(json.dumps(_tidied(shows))) <= SHOWS
+    """details.shows within its budget, rule and form together, as json.dumps measures it once tidied. Past it, what the form
+    needs least goes first: the rates as trees, since the form works one step more out from the rule; then the rule's turned
+    forms and the chart's scales, so that a pull still moves the result but finds no tips; then the law with its held
+    numbers as names; then the rule; and last every flip past the first three. What SymPy says never depends on them."""
+    def rates():
+        for entry in shows.get("cost", {}).values():
+            entry.pop("per", None)
 
-    for name in shows.get("cost", {}) if not fits() else ():
-        shows["cost"][name].pop("per", None)
-    if not fits():
+    def turned():
+        if "rule" in shows:
+            shows["rule"] = _forward(shows["rule"])
+
+    def named():
+        shows.get("leans", {}).pop("gives", None)
+
+    def rule():
         shows.pop("rule", None)
-    if not fits() and "leans" in shows:
-        shows["leans"].pop("gives", None)
+
+    def flips():
+        shows["flips"] = {name: places[:3] for name, places in shows.get("flips", {}).items()}
+
+    for step in (rates, turned, named, rule, flips):
+        if len(json.dumps(_tidied(shows))) <= SHOWS:
+            break
+        step()
     return shows
 
 
@@ -533,6 +553,7 @@ def _read(model, m, job, got):
             says.append("The two disagree, so this counts as undecided.")
             status = "inconclusive"
     details["shows"]["from_code"] = shown[:300]
+    details["shows"] = _within(details["shows"])  # Again, with what the code added.
     details |= dict(own=dict(law=got["law"], shown=shown, uses=uses, drops=dropped),
                     compared=dict(same=same, disagree=disagree, allowed=[low, high], typical=typical, formula_at_best=formula_at))
     return status, " ".join([head, *says]), details, None, False

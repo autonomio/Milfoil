@@ -863,21 +863,45 @@ class LawBounds(unittest.TestCase):
     def test_what_it_shows_stays_within_its_budget_without_changing_what_it_says(self):
         import sympy as sp
 
-        m = Model(MODELS["till"]).narrowed()
+        # Rates, a rule with ways back, the law with its held 3.7 as a name, and seven flips along x.
+        m = Model({"quantities": {"x": {"low": 0, "high": 20, "best": 3}, "y": {"low": 1, "high": 2}}, "result": "r",
+                   "formula": "3.7*sin(x) + y", "claim": ["<", 4]}).narrowed()
         status, says, _, details = S._analysis(sp, m)
-        whole = details["shows"]
-        self.assertTrue(whole["rule"] and any("per" in entry for entry in whole["cost"].values()))
-        rateless = {**whole, "cost": {q: {k: v for k, v in e.items() if k != "per"} for q, e in whole["cost"].items()}}
-        # One byte short of the whole, the rates go. One byte short of what is left, the rule goes too.
-        for shown, gone in ((whole, ("per",)), (rateless, ("per", "rule"))):
-            budget = len(json.dumps(_tidied(shown))) - 1
-            with self.subTest(gone=gone), patch.object(S, "SHOWS", budget):
+        shown, order = details["shows"], ["rates", "turned", "named", "rule", "flips"]
+
+        def gone(shows):
+            rule = shows.get("rule", {})
+            kept = dict(rates=any("per" in entry for entry in shows["cost"].values()), turned=len(rule.get("gives", {})) > 1,
+                        named="gives" in shows.get("leans", {}), rule=bool(rule), flips=len(shows["flips"]["x"]) > 3)
+            return [name for name in order if not kept[name]]
+
+        self.assertEqual(gone(shown), [])
+        # At its own size all of it stays. One byte short, the part the form needs least goes too, and SymPy says the same.
+        for count in range(1, len(order) + 1):
+            size = len(json.dumps(_tidied(shown)))
+            with patch.object(S, "SHOWS", size):
+                self.assertEqual(S._analysis(sp, m)[3]["shows"], shown)
+            with self.subTest(order[count - 1]), patch.object(S, "SHOWS", size - 1):
                 again_status, again_says, _, again = S._analysis(sp, m)
                 self.assertEqual((again_status, again_says), (status, says))
-                shows = again["shows"]
-                self.assertTrue(all("per" not in entry for entry in shows["cost"].values()))
-                self.assertEqual("rule" in shows, "rule" not in gone)
-                self.assertLessEqual(len(json.dumps(_tidied(shows))), budget)
+                shown = again["shows"]
+                self.assertLessEqual(len(json.dumps(_tidied(shown))), size - 1)
+                self.assertEqual(gone(shown), order[:count])
+        self.assertEqual(shown["flips"]["x"], details["shows"]["flips"]["x"][:3])
+        self.assertEqual(shown["law"], details["shows"]["law"])
+
+    def test_what_the_code_adds_is_kept_within_the_budget_too(self):
+        whole = _evidence(MODELS["till"], QUEUE)
+        size = len(json.dumps(whole["details"]["shows"]))
+        self.assertTrue(whole["details"]["shows"]["from_code"] and any("per" in e for e in whole["details"]["shows"]["cost"].values()))
+        # What the code adds comes after the law's own budget: one byte short of the whole, the rates still go.
+        with patch.object(S, "SHOWS", size - 1):
+            found = _evidence(MODELS["till"], QUEUE)
+        shows = found["details"]["shows"]
+        self.assertLessEqual(len(json.dumps(shows)), size - 1)
+        self.assertEqual(shows["from_code"], whole["details"]["shows"]["from_code"])
+        self.assertFalse(any("per" in entry for entry in shows["cost"].values()))
+        self.assertEqual((found["status"], found["details"]["says"]), (whole["status"], whole["details"]["says"]))
 
     def test_code_that_leads_to_a_high_power_keeps_its_law_as_it_came(self):
         import sympy as sp
