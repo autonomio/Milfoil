@@ -121,8 +121,77 @@ def _luck(r):
 
 
 def _logged(kind, rows, env):
-    """A place in SimPy that notes when each request came, was granted and let go. Nothing it notes changes the run."""
+    """A place in SimPy that notes when each request came, was granted and let go, or left the line without a place. Nothing
+    it notes changes the run."""
+    def gone(request):  # It left the line without a place: by the end of its with block, or taken out of the queue.
+        row = getattr(request, "noted", None)
+        if row is not None and row[2] is None and not request.triggered:
+            row[2] = env.now
+
+    def back(request):  # It is in the line again, as when the line is put in another order.
+        row = getattr(request, "noted", None)
+        if row is not None and row[1] is None:
+            row[2] = None
+
+    class Line(kind.PutQueue):
+        """The queue, which code may change as a list. A request it lets go without a place has left the line then."""
+        def pop(self, *at):
+            request = super().pop(*at)
+            gone(request)
+            return request
+
+        def remove(self, request):
+            super().remove(request)
+            gone(request)
+
+        def clear(self):
+            out = list(self)
+            super().clear()
+            for request in out:
+                gone(request)
+
+        def __delitem__(self, at):
+            out = self[at] if isinstance(at, slice) else [self[at]]
+            super().__delitem__(at)
+            for request in out:
+                gone(request)
+
+        def __setitem__(self, at, value):
+            out, value = (self[at], list(value)) if isinstance(at, slice) else ([self[at]], value)
+            super().__setitem__(at, value)
+            for request in out:
+                gone(request)
+            for request in value if isinstance(at, slice) else [value]:
+                back(request)
+
+        def __imul__(self, times):
+            out = list(self) if times < 1 else []
+            super().__imul__(times)
+            for request in out:
+                gone(request)
+            return self
+
+        def append(self, request):
+            super().append(request)
+            back(request)
+
+        def insert(self, at, request):
+            super().insert(at, request)
+            back(request)
+
+        def extend(self, more):
+            more = list(more)
+            super().extend(more)
+            for request in more:
+                back(request)
+
+        def __iadd__(self, more):
+            self.extend(more)
+            return self
+
     class Logged(kind):
+        PutQueue = Line
+
         def request(self, *args, **kwargs):
             event = super().request(*args, **kwargs)
             event.noted = row = [env.now, None, None]
@@ -180,7 +249,9 @@ def _play(job):
         if type(value) not in (int, float, bool):
             return dict(error=f"{job['result']} must end as one number, set outside any function")
         results.append(float(value) if math.isfinite(value) else None)
-        logs.append(rows)
+        # As they stand when the run ends. Python closes the with block of one still waiting later, at no set time, and
+        # that takes their request out of the line.
+        logs.append([list(row) for row in rows])
         ends.append(env.now)
     return dict(results=results) | _record(job, results, logs, ends)
 

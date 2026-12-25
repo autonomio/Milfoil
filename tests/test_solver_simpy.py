@@ -118,6 +118,24 @@ GIVING = dict(quantities=dict(minutes_between=dict(low=0.9, high=1.1, unit="min"
               result="longest_wait", unit="min", formula="5 + 0 * minutes_between * minutes_to_serve", claim=["<", 5.5])
 
 
+# Issue 227: the same giving up without a with block. The code can't call cancel(), but it can take the request out of the
+# line itself, as SimPy's own cancel() does.
+LEAVE = GIVEUP.replace("""    with desks.request() as turn:
+        got = yield turn | env.timeout(5)
+        waits.append(env.now - came)
+        if turn in got:
+            yield env.timeout(exponential(minutes_to_serve))
+""", """    turn = desks.request()
+    got = yield turn | env.timeout(5)
+    waits.append(env.now - came)
+    if turn in got:
+        yield env.timeout(exponential(minutes_to_serve))
+        desks.release(turn)
+    else:
+        desks.queue.remove(turn)
+""")
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -880,6 +898,78 @@ class RecordTests(unittest.TestCase):
         # Waiting at each mark: one who gave up at 6 min, one granted a place at 7, and one still waiting when the run ends.
         got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]], [480.0])
         self.assertEqual(got["signs"], [[1] * 7])
+
+    def test_someone_who_leaves_the_line_by_the_queue_waits_only_until_they_leave(self):
+        # Issue 227: one who left by taking their request out of the queue was read as waiting to the end of the run. The
+        # longest wait read 118 where a with block read 5, and 94 rows of the worst run were never closed.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(GIVING, code=LEAVE)
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
+        self.assertLessEqual(longest, 5)
+        # Only those still within their 5 min when the run ends are still waiting then.
+        rows = shows["lines"][str(shows["worst"])]
+        self.assertTrue(any(granted is None and left is not None for _, granted, left in rows))
+        self.assertEqual([asked for asked, granted, left in rows if granted is None and left is None and asked < 480 - 5], [])
+
+    def test_what_a_run_noted_is_kept_as_it_was_when_the_run_ended(self):
+        import gc
+        from formalgen.solvers import simpy as solver
+
+        # Python closes the with block of one still waiting after the run, at no set time, and that takes their request
+        # out of the line. What the runs hand over is the same whenever the collector comes, or if it never does.
+        whole = fuller_model._job("simpy", dict(code=GIVEUP), Model(GIVING).decided())
+        job = whole | dict(runs=3, drawn={name: values[:3] for name, values in whole["drawn"].items()})
+        found, before = [], gc.get_threshold()
+        try:
+            for threshold in (0, 1):
+                gc.collect()
+                gc.set_threshold(threshold)
+                found.append(solver._play(job))
+        finally:
+            gc.set_threshold(*before)
+        self.assertEqual(found[0], found[1])
+        self.assertTrue(any(granted is None and left is None for rows in found[0]["lines"].values() for _, granted, left in rows))
+
+    def test_a_request_that_leaves_the_queue_by_any_means_leaves_the_line_then(self):
+        import simpy
+        from formalgen.solvers import simpy as solver
+
+        # One holds the only place from 0 to 10, and nine wait for it. The code takes them out of the queue each way a list
+        # allows. One taken out and put back at once, as when the line is put in another order, is still in it.
+        env, rows = simpy.Environment(), []
+        desk = solver._logged(simpy.Resource, rows, env)(env, 1)
+        holding, asked, queue = desk.request(), [desk.request() for _ in range(9)], desk.queue
+
+        def leaving():
+            yield env.timeout(1)
+            queue.remove(asked[0])
+            yield env.timeout(1)
+            queue.pop(0)
+            yield env.timeout(1)
+            queue[0:1] = []
+            yield env.timeout(1)
+            queue[0] = queue[0]
+            queue.insert(0, queue.pop(1))
+            yield env.timeout(1)
+            kept = [queue.pop(0), queue.pop(0)]
+            queue.clear()
+            queue.extend(kept)
+            yield env.timeout(1)
+            moved = [queue.pop(), queue.pop()]
+            queue.append(moved[1])
+            queue.append(moved[0])
+
+        def ending():
+            yield env.timeout(10)
+            desk.release(holding)
+        env.process(leaving())
+        env.process(ending())
+        env.run(until=20)
+        self.assertEqual([row[2] for row in rows[1:]], [1, 2, 3, None, None, 5, 5, 5, 5])
+        self.assertEqual([row[1] for row in rows[1:]], [None] * 4 + [10] + [None] * 4)
+        queue *= 0
+        self.assertEqual((list(desk.queue), rows[4][2]), ([], 20))
 
     def test_each_run_of_code_keeps_the_digits_its_verdict_needs(self):
         # In four digits a run of 2.99996 read 3, which misses a claim below 3 on the page and holds in the sentence.
