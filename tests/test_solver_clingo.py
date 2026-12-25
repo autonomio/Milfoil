@@ -822,6 +822,11 @@ class SecondReviewTests(unittest.TestCase):
             self.stopped(binding([], ["a(Y) :- X = 1..600, Y = X*2."], ask=[]),
                          "The ranges in the rules go through 1,200 values before the search begins, more than the 1,000 counted: "
                          "600 as written, and 600 in Milfoil's own checks of them")
+            # A range in a choice's elements, in their condition or in what an aggregate counts is counted once, as written.
+            self.stopped(binding([], ["{ p(1..1001) }."], ask=[]),
+                         "The ranges written in the rules go through 1,001 values before the search begins, more than the 1,000 counted")
+            for rules in (["{ p(X) : X = 1..600 }."], ["c(C) :- C = #count { X : X = 1..600 }."]):
+                self.assertEqual(run(binding([], rules, ask=[])).status, "supported", rules)
 
     # E. Smaller.
 

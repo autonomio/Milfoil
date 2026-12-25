@@ -751,18 +751,18 @@ class Counts:
     def __init__(self, number):
         self.number, self.rules, self.seen, self.spread = number, [], {}, itertools.count()
 
-    def literal(self, given, body=False):
+    def literal(self, given):
         """The atom that makes a join counted first, or None where the join cannot grow past what clingo counts anyway:
-        a join over one atom goes through no more combinations than clingo made of that atom, and a range alone in a
-        rule's body, with numbers for its bounds, goes through the values counted before clingo starts. The count goes
-        over the atoms that give a value, and an assignment one of them needs a value from, as in a(X), Y = X+1, b(Y,Z).
-        An atom or a test that gives nothing new only throws combinations away, so it is left out, as is an assignment
-        that only works out a value from them."""
+        a join over one atom goes through no more combinations than clingo made of that atom, and a range alone, with
+        numbers for its bounds, goes through the values _ranges counts before clingo starts. The count goes over the
+        atoms that give a value, and an assignment one of them needs a value from, as in a(X), Y = X+1, b(Y,Z). An atom
+        or a test that gives nothing new only throws combinations away, so it is left out, as is an assignment that only
+        works out a value from them."""
         growing = {id(literal) for literal, new in given if new and (literal.atom.ast_type.name == "SymbolicAtom" or _ranged(literal))}
         ranged = any(_ranged(literal) for literal, _ in given if id(literal) in growing)
         if len(growing) < 2 and not ranged:
             return None
-        if body and len(growing) == 1 and all(_bounded(literal) for literal, _ in given if id(literal) in growing):
+        if len(growing) == 1 and all(_bounded(literal) for literal, _ in given if id(literal) in growing):
             return None  # _ranges counts it before clingo starts, and a count of its own would only go through it again
         kept, needs = [], set()
         for literal, new in reversed(given):
@@ -800,7 +800,7 @@ class Counts:
         head = statement.head
         if head.ast_type.name in ("Aggregate", "Disjunction"):
             head = head.update(elements=[self._element(item, body) for item in head.elements])
-        count = self.literal(_binding(body)[0], body=True)
+        count = self.literal(_binding(body)[0])
         return statement.update(head=head, body=[*body, *([count] if count is not None else [])])
 
     def _element(self, item, rest):
@@ -869,15 +869,16 @@ class Counter:
 
 
 def _ranges(statement):
-    """How many values the ranges in a statement's body and conditions go through where both bounds are numbers, as in
-    X = 1..1000. clingo narrows the comparisons over such ranges before it grounds anything, a step for each value at
-    worst, and makes no statement while it does, so these are counted before it starts. A range in an atom the statement
-    makes is made one statement for each value, and counted as clingo makes them."""
+    """How many values the ranges in a statement's body, its conditions and the elements of a choice go through where
+    both bounds are numbers, as in X = 1..1000 or { p(1..1000) }. clingo narrows the comparisons over such ranges before
+    it grounds anything, a step for each value at worst, and makes all of a choice's elements in one statement, so these
+    are counted before it starts. A range in the one atom a rule makes is made one statement for each value, and counted
+    as clingo makes them."""
     if statement.ast_type.name != "Rule":
         return 0
     parts, head = list(statement.body), statement.head
     if head.ast_type.name in ("Aggregate", "Disjunction"):
-        parts += [literal for item in head.elements for literal in item.condition]
+        parts += [literal for item in head.elements for literal in [item.literal, *item.condition]]
     total = 0
     for part in parts:
         for node in _nodes(part):
