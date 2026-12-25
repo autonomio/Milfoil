@@ -6,9 +6,10 @@ down just outside each, and says what a proof rests on. Code beside the model st
 brings back one actual case to look at, or the shortest list it finds of statements that cannot all stand and the
 smallest change that frees it.
 
-Limits count Z3's own resource units, never seconds, so a busy computer gives the same answer. The arithmetic beside Z3
-is made of + - * / and square roots alone, so every computer finds the same cases and the same digits. Only another
-build of Z3 could count a question near a limit differently.
+Limits count Z3's own resource units, never seconds, so a busy computer gives the same answer, and a repeat the same
+evidence. The arithmetic beside Z3 is made of + - * / and square roots alone, so every computer computes the same points.
+Another build of Z3 may count differently: one question was seen to take ten times the units in one context that it
+takes in a fresh one. Where a question runs into its limit, a detail of the page can then differ between builds.
 """
 
 import ast
@@ -212,7 +213,7 @@ def _series(coefficients, x):
 
 
 def _exp(x):
-    """e to the x, within two units in the last place."""
+    """e to the x, within two units in the last place: 0.94 at worst, measured against 200-bit arithmetic."""
     x = np.asarray(x, dtype=float)
     with np.errstate(all="ignore"):
         kept = np.where(np.isnan(x), 0.0, np.clip(x, -746.0, 710.0))
@@ -223,7 +224,8 @@ def _exp(x):
 
 
 def _log(x):
-    """The natural logarithm, within two units in the last place. -inf at 0 and nan below it."""
+    """The natural logarithm, within three units in the last place: 2.4 at worst, near 1, measured against 200-bit
+    arithmetic. -inf at 0 and nan below it."""
     x = np.asarray(x, dtype=float)
     with np.errstate(all="ignore"):
         good = np.isfinite(x) & (x > 0)
@@ -274,7 +276,8 @@ def _quarter_turns(x):
 
 
 def _sin(x, shift=0):
-    """The sine, or with shift 1 the cosine, within two units in the last place. nan at an infinite angle."""
+    """The sine, or with shift 1 the cosine, within two units in the last place: 1.9 at worst, measured against 200-bit
+    arithmetic. nan at an infinite angle."""
     x = np.asarray(x, dtype=float)
     r, turns = _quarter_turns(x)
     turns = (turns + shift) % 4
@@ -308,7 +311,8 @@ def _defined(function):
 
 
 def _real_power(x, y):
-    """x to the power y as numpy's power gives it, from the exp and log above."""
+    """x to the power y, from the exp and log above, with the signs and the nan numpy's power gives. It can miss by
+    up to 56 units in the last place, so it serves points alone: the intervals widen log and exp themselves."""
     x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
     with np.errstate(all="ignore"):
         whole = y == np.floor(y)
@@ -365,7 +369,8 @@ def _enclosure(gaps):
         return np.nextafter(low, -inf), np.nextafter(high, inf)
 
     def wide(low, high, margin=1e-14):
-        # The functions above can miss the last digits.
+        # The functions above can miss the last digits: exp and log by at most three units in the last place, a whole
+        # power by count units. 1e-14 is about 45 units, and a whole power's margin count + 1. The sine's below is 1e-11.
         return low - margin * abs(low) - 1e-300, high + margin * abs(high) + 1e-300
 
     def times(a, b):
