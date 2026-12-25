@@ -601,20 +601,20 @@ def _watch(process, given):
         watch.register(pipe.fileno(), selectors.EVENT_WRITE if end == "job" else selectors.EVENT_READ, end)
 
     def read(key):
-        """One read from AEON; False at the end of its stream, or where nothing more is waiting."""
+        """One read from AEON: how many bytes it took, 0 at the end of its stream or where nothing more is waiting."""
         try:
             chunk = os.read(key.fd, 1 << 16)
         except BlockingIOError:
-            return False
+            return 0
         if not chunk:
             watch.unregister(key.fd)
-            return False
+            return 0
         if key.data == "answer":
             answer.extend(chunk)
         else:
             said.extend(chunk)
             del said[:-4096]  # Only the end of it is ever shown.
-        return True
+        return len(chunk)
     computed, moved, looked = 0.0, time.monotonic(), 0.0
     try:
         while True:
@@ -638,10 +638,13 @@ def _watch(process, given):
             pid, status, usage = os.wait4(process.pid, os.WNOHANG)
             if pid:
                 process.returncode = os.waitstatus_to_exitcode(status)
-                # It has ended, so all it wrote is waiting. Nothing that outlives it is waited for.
+                # It has ended, so all it wrote is waiting, and no more than a pipe holds. Nothing that outlives it is
+                # waited for, nor read for long: something it left behind, still writing, would always have more waiting,
+                # so each stream is read for at most ANSWER bytes more.
                 for key in [key for key in watch.get_map().values() if key.data != "job"]:
-                    while len(answer) <= ANSWER and read(key):
-                        pass
+                    took = 0
+                    while took <= ANSWER and len(answer) <= ANSWER and (chunk := read(key)):
+                        took += chunk
                 return answer, said, "long" if len(answer) > ANSWER else None, usage.ru_utime + usage.ru_stime
             now = time.monotonic()
             if now - looked >= 0.5:

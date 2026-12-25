@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import random
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -15,6 +16,7 @@ import tempfile
 import textwrap
 import time
 import tracemalloc
+import types
 import unittest
 from unittest.mock import patch
 
@@ -773,6 +775,16 @@ class DeskTests(unittest.TestCase):
             aeon._isolated(aeon._job(aeon.binding(QUARREL))[0])
         return str(caught.exception), time.monotonic() - started
 
+    def gone(self, pid):
+        """Fails unless the process pid, a helper the stand-in left, is gone within five seconds."""
+        for _ in range(50):
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        self.fail(f"the helper {pid} is still there")
+
     def test_what_the_process_writes_is_read_only_so_far(self):
         # The review's stand-ins drove the desk to a 1,554 MB peak with a 300 MB error, which then came back whole, and to
         # 746 MB with 200 MB on the error stream. Now the answer is read up to its limit and the error stream's end kept.
@@ -944,14 +956,31 @@ class DeskTests(unittest.TestCase):
             print(json.dumps({"error": str(helper)}))
             """, r"^\d+$")
         self.assertLess(waited, 10)
-        for _ in range(50):
-            try:
-                os.kill(int(message), 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
-            self.fail(f"the helper {message} is still there")
+        self.gone(message)
+
+    def test_a_helper_left_writing_is_read_no_further_once_the_process_has_ended(self):
+        # Issue 201: once the process had ended, its streams were read while more was waiting, but only the answer was
+        # capped. A helper left writing to the error stream kept the desk reading for as long as it wrote, and what was
+        # left of the process group was stopped only after that. Here each read waits until something is there, as a busy
+        # desk finds it, and the helper writes for 20 seconds. Each stream is now read for at most ANSWER bytes more.
+        read = os.read
+
+        def waiting(fd, size):
+            select.select([fd], [], [], 1)
+            return read(fd, size)
+        with patch.object(aeon, "os", types.SimpleNamespace(**vars(os) | dict(read=waiting))):
+            message, waited = self.stopped("""
+                helper = os.fork()
+                if helper == 0:
+                    ends = time.monotonic() + 20
+                    while time.monotonic() < ends:
+                        os.write(2, b"z" * 65536)
+                    os._exit(0)
+                time.sleep(0.5)
+                print(json.dumps({"error": str(helper)}))
+                """, r"^\d+$")
+        self.assertLess(waited, 10)
+        self.gone(message)
 
 
 if __name__ == "__main__":
