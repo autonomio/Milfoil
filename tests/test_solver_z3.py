@@ -815,6 +815,19 @@ class CodeTests(unittest.TestCase):
             found = ask(model, head + code)
             self.assertEqual((found["status"], found["details"]["says"]), (kept["status"], kept["details"]["says"]), code)
 
+    def test_code_with_no_value_anywhere_is_named_for_what_it_does(self):
+        """From the third review. Code that divides by zero in every case blamed a sound rule, "The rules cannot all hold
+        at once: “the diners are the people”", or with no rule gave a raw "ValueError: not enough values to unpack". What
+        the code needs to have a value is now asked first, alone."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 100]}
+        head, said = 'n = whole("diners", 1, 4)\nrule("the diners are the people", people == n)\n', 'said("the price is as stated", price >= 10)\n'
+        for code in (head + "bill = price * n / (n - n)", head + "bill = price * n / If(n > 10, 1, 0)", said + "bill = price * people / (people - people)"):
+            self.failed("^The z3 code failed. The code divides by zero in every case it allows. Correct it", model, code)
+        self.failed("The code takes the square root of a number below zero in every case it allows", model,
+                    head + "bill = price * n + sqrt(-1 - price ** 2)")
+        self.failed("The ends of diners leave no number between them", model, said + 'n = whole("diners", 4, 1)\nbill = price * n')
+
     def test_a_hosted_desk_refuses_the_code(self):
         with patch.object(solving, "FULLER", ()):
             response = agent.run(request(TILL, RULE))

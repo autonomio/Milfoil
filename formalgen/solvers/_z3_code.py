@@ -86,7 +86,7 @@ class _Code:
         rows = {name: dict(row) for name, row in job["rows"].items()}
         self.terms = {name: engine.Real(name, self.ctx) for name in rows}
         self.own, self.parts, self.kinds, self.defs, self.known = {}, {}, {}, [], set(job["known"])
-        self.safe, self.first, self.lists = 0.0, False, {}
+        self.safe, self.first, self.lists, self.needs = 0.0, False, {}, {}
         space = {"__builtins__": {}, "_step": _counter()} | self._ready() | self.terms | job["fixed"]
         with self._python() as made:
             exec(_compiled(job), space)
@@ -233,6 +233,7 @@ class _Code:
                 return math.sqrt(value)
             found = engine.FreshReal("root", ctx)
             self.defs += [value >= 0, found >= 0, found * found == value]
+            self.needs |= {need.get_id(): "root" for need in self.defs[-3:]}
             return found
 
         def floor(value):
@@ -275,6 +276,7 @@ class _Code:
                         if not _plain(end):
                             raise ValueError(f"The ends of {name} must be numbers")
                         self.defs.append(term >= self.value(end) if side == "low" else term <= self.value(end))
+                        self.needs[self.defs[-1].get_id()] = ("ends", name)
                 return term
             return made
 
@@ -324,13 +326,26 @@ class _Code:
             if (engine.is_div(node) or engine.is_idiv(node) or engine.is_mod(node)) and not engine.is_rational_value(node.arg(1)) \
                     and not engine.is_int_value(node.arg(1)):
                 found.append(node.arg(1) != 0)
+                self.needs[found[-1].get_id()] = "zero"
             if engine.is_app_of(node, engine.Z3_OP_POWER):
                 base, exponent = node.arg(0), node.arg(1)
                 needs = [engine.Or(base != 0, exponent >= 0)]
                 needs += [engine.Or(base >= 0, engine.IsInt(exponent))] if engine.is_real(exponent) else []
                 found += [need for need in needs if not engine.is_true(engine.simplify(need))]
+                self.needs |= {need.get_id(): "power" for need in needs}
             todo += [node.arg(i) for i in range(node.num_args())]
         return found
+
+    def nowhere(self):
+        """Words for code that has no value in any case it allows, from what it needs there that cannot hold: a divisor
+        that is zero in every case, say."""
+        needs = [(self.needs.get(need.get_id(), "zero"), need) for need in self.defs]
+        kinds = {kind for kind, _ in self.core(needs, []) or needs}
+        for kind, words in (("zero", "divides by zero"), ("root", "takes the square root of a number below zero"),
+                            ("power", "has no number for a power, such as 0 to a power below zero")):
+            if kind in kinds:
+                return f"The code {words} in every case it allows"
+        return f"The ends of {_joined(sorted(kind[1] for kind in kinds if isinstance(kind, tuple)))} leave no number between them"
 
     # Questions to Z3, each within LIMIT and all within BUDGET.
     def check(self, conditions, marks=()):
@@ -543,6 +558,8 @@ class _Code:
                      ranges={name: [row["low"], row["best"], row["high"]] for name, row in w.quantities.items()},
                      units={name: row["unit"] for name, row in w.quantities.items() if row.get("unit")},
                      statements=[dict(words=words, kind=kind) for words, kind in self.kinds.items()])
+        if self.check(self.defs)[0] == "unsat":  # Before the rules, which are not to blame where the code has no value anywhere.
+            return dict(error=self.nowhere())
         answer, _ = self.check(self.defs + [condition for _, condition in rules])
         if answer == "unsat":
             clash = self.core([(words, condition) for words, condition in rules], self.defs)
