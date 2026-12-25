@@ -121,18 +121,52 @@ for (const file of process.argv.slice(2)) {
   // Now wait while the thread is pulled, since PyMC kept no worlds from before your results for another world.
   const state = () => [line.textContent, places(root), lines(root)].join("|");
   const clear = root.querySelector("button.pymc-clear"), toggles = root.querySelectorAll("button.pymc-side");
+  const note = root.querySelector("p.pymc-note"), noteWas = note.textContent, where = root.querySelector("input.pymc-where");
+  const option = c => which.querySelectorAll("option").find(node => node.value === String(c));
+  // The page draws the claim again on every pull. Each control has a name of its own there, to get the focus back by.
+  const named = [which, where, spread, clear, ...toggles].map(node => node.getAttribute("data-figure-control"));
+  expect(named.every(Boolean) && new Set(named).size === named.length, `${name}: the form's controls have no names of their own to get the focus back by: ${named}`);
+  // With Now in focus, a pull leaves it there. A browser takes the focus off a button that is disabled.
+  toggles.at(-1)?.focus();
   form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
   const onPull = state(), saidOnPull = line.textContent;
+  if (toggles.length) expect(document.activeElement === toggles.at(-1) && !toggles.at(-1).disabled, `${name}: a pull took the keyboard off Now`);
+  // While the move plays under a pull, the words stay on the pulled world: the line is read out each time it changes.
+  const writes = [], text = Object.getOwnPropertyDescriptor(Element.prototype, "textContent");
+  Object.defineProperty(line, "textContent", {configurable: true, get() { return text.get.call(this); },
+                                              set(value) { writes.push(String(value)); text.set.call(this, value); }});
   fire(host, "pymc-move");
+  const during = [line.textContent];
+  frames.shift()?.(performance.now() + 450);
+  during.push(line.textContent);
   settle();
+  delete line.textContent;
   expect(state() === onPull, `${name}: a press on the beads left the pulled world: ${line.textContent}`);
+  expect([...during, ...writes].every(words => words === saidOnPull),
+         `${name}: while the move played under a pull, the words said another world: ${[...during, ...writes].find(words => words !== saidOnPull)}`);
   which.value = "1";
   fire(which, "change");
   expect(line.textContent !== saidOnPull, `${name}: a ring under a pull is weighed with it: ${line.textContent}`);
   fire(clear, "click");
   expect(state() === onPull, `${name}: Clear took the pull away with the ring: ${line.textContent}`);
+  // The thread holds what it pulled. The form offers no ring on it, and a press on its scale rings nothing: the words
+  // would name two values for it and answer for a third. The note says so, and that Reset brings it back.
+  expect(option(0).disabled && !option(1).disabled, `${name}: under a pull the form offers a ring on what the thread holds`);
+  which.value = "0";
+  fire(which, "change");
+  expect(state() === onPull && which.value === "", `${name}: a ring on what the thread holds was weighed: ${line.textContent}`);
+  const hit = root.querySelector(`.pymc-scale[data-column="${first.name}"]`)?.querySelector(".pymc-hit");
+  if (hit) {
+    (hit.listeners.click ?? []).forEach(press => press({clientX: 100}));
+    expect(state() === onPull, `${name}: a press on the scale the thread holds rang it: ${line.textContent}`);
+  }
+  expect(!note.hidden && note.textContent.includes(`The thread holds ${first.name.replaceAll("_", " ")}`) && note.textContent.includes("Reset on the thread"),
+         `${name}: the note does not say what the thread holds: ${note.textContent}`);
   if (toggles.length) {
-    expect(toggles.every(button => button.disabled), `${name}: Before and Now are open under a pull`);
+    // Before and Now stay in the keyboard's reach and point to the note, which says why they wait.
+    expect(toggles.every(button => !button.disabled && button.getAttribute("aria-disabled") === "true" && button.getAttribute("aria-describedby") === note.id),
+           `${name}: under a pull Before and Now are out of the keyboard's reach, or nothing says why they wait`);
+    expect(note.textContent.includes("Before your results and Now wait"), `${name}: the note does not say why Before and Now wait: ${note.textContent}`);
     fire(toggles[0], "click");
     settle();
     expect(state() === onPull, `${name}: Before your results left the pulled world: ${line.textContent}`);
@@ -140,6 +174,15 @@ for (const file of process.argv.slice(2)) {
     settle();
     expect(state() === onPull, `${name}: Now left the pulled world: ${line.textContent}`);
   }
+  // A ring already on what a pull then holds goes, and the keyboard goes from its controls, which hide, to the choice of
+  // what to ring.
+  form.pull(null);
+  which.value = "0";
+  fire(which, "change");
+  where.focus();
+  form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
+  expect(state() === onPull && which.value === "", `${name}: a ring on what the thread now holds stayed: ${line.textContent}`);
+  expect(document.activeElement === which, `${name}: the keyboard stayed in the ring's controls, which the pull hid`);
   // A world PyMC has nothing for is said so whatever the reader rings, and Clear does not take that away.
   form.pull({[first.name]: "high"});
   const words = line.textContent;
@@ -150,8 +193,9 @@ for (const file of process.argv.slice(2)) {
   expect(line.textContent === words, `${name}: and so did Clear: ${line.textContent}`);
   // Back on the claim's own world, the form is as it was, and every control is open again.
   form.pull(null);
-  expect(line.textContent.includes(`In ${filled} of 100 worlds`) && places(root) === drawn[0] && toggles.every(button => !button.disabled),
-         `${name}: back from the pull the form is not as it was: ${line.textContent}`);
+  expect(line.textContent.includes(`In ${filled} of 100 worlds`) && places(root) === drawn[0] && note.textContent === noteWas && !option(0).disabled &&
+         toggles.every(button => button.getAttribute("aria-disabled") === "false" && !button.hasAttribute("aria-describedby")),
+         `${name}: back from the pull the form is not as it was: ${line.textContent} | ${note.textContent}`);
 
   // Before the results, where there were results.
   const sides = root.querySelectorAll("button.pymc-side");
@@ -266,9 +310,13 @@ for (const file of process.argv.slice(2)) {
   await flush();
   expect(calls > before && marked() === "", `${name}: under a pull the mark still shows the claim's own band`);
   expect(line.textContent !== lineWas, `${name}: the pull did not reach the form: ${line.textContent}`);
+  // What the real thread moved, and the result it passes with it, are what the form offers no ring on.
+  const holds = Object.keys(sent ?? {}).map(scale => shows.columns.findIndex(column => column.name === scale)).filter(c => c >= 0);
+  expect(holds.length && holds.every(c => option(c).disabled), `${name}: under the thread's pull of ${JSON.stringify(sent)} the form offers a ring on it`);
   step?.onkeydown({key: "ArrowDown", shiftKey: false, preventDefault() {}});
   await flush();
   expect(line.textContent === lineWas && marked() === was, `${name}: back on the claim's world, the band is not back as it was: ${line.textContent}`);
+  expect(holds.every(c => !option(c).disabled), `${name}: back on the claim's world, the form still offers no ring on what the thread held`);
   // A choice pulled alone on the real thread, which passes the result along with it: PyMC's odds at that step, or the
   // steps it worked out, and never the words for a world that moves something else too.
   if (choice) {

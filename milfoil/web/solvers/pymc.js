@@ -6,6 +6,7 @@
 const SVG = "http://www.w3.org/2000/svg";
 const STEPS = 65535;
 const DRAWN = 4; // Unknowns drawn as scales. The rest can still be ringed.
+let notes = 0; // Each form's note has its own id, for the buttons that point to it.
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -152,7 +153,8 @@ export function show(place, check, context = {}) {
   const small = check.details.small, code = columns.some(column => column.own);
   // The thread's world is the thread's: only a pull sets told, pulled, said and elsewhere, and only the move sets them
   // aside, for as long as it plays. The reader's own controls change the ring and which odds to show, and nothing else.
-  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null;
+  // hush: while the move plays under a pull, the words stay on the pulled world.
+  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null, hush = false;
   const give = columns.map(column => tenth(column.high - column.low));
   // The result's scale fits the beads on show, before your results or now, so that they spread out instead of piling into a
   // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a pink arrow at the
@@ -175,6 +177,7 @@ export function show(place, check, context = {}) {
   line.setAttribute("aria-live", "polite");
   const art = shape("svg", {class: "pymc-art", role: "img"});
   const note = make("p", "pymc-note");
+  note.id = `pymc-note-${++notes}`;
   const controls = make("div", "pymc-controls");
   root.append(head, art, line, controls, note);
   place.append(root);
@@ -204,7 +207,8 @@ export function show(place, check, context = {}) {
     button.type = "button";
     button.setAttribute("role", "radio");
     // From before your results to now, the beads travel there as in the move. Each side has its own scale for the result.
-    // While the thread is pulled they wait: PyMC kept no worlds from before your results for another world.
+    // While the thread is pulled they wait: PyMC kept no worlds from before your results for another world. They stay
+    // in reach, so that the keyboard keeps its place, and the note says why.
     button.addEventListener("click", () => {
       if (told) return;
       if (side === "now" && when === "before") return move();
@@ -216,12 +220,31 @@ export function show(place, check, context = {}) {
   details.append(make("span", "pymc-at", "at"), where, make("span", "pymc-pm", "give or take"), spread, clear);
   ring.append(which, details);
   controls.append(ring, sides);
+  // The page draws the claim again on every pull. Each control has a name it is found by then, to get the focus back.
+  for (const [node, name] of [[which, "ring"], [where, "at"], [spread, "give"], [clear, "clear"], [before, "before"], [now, "now"]]) {
+    node.dataset.figureControl = `pymc-${name}`;
+  }
 
   function own() {
     const c = which.value === "" ? null : Number(which.value);
     return c == null ? [] : [{column: c, value: Number(where.value), give: Math.max(Number(spread.value) || give[c], 1e-12)}];
   }
+  // What the thread holds while it is pulled. A ring on one of these would name two values for it and answer for neither,
+  // so the form offers no ring on them, and a pull takes away a ring that is on one.
+  const held = () => new Set(Object.keys(told ?? {}).map(name => columns.findIndex(column => column.name === name)).filter(c => c >= 0));
+  // While the thread is pulled, what waits in the form and why, said in the form itself: a title reaches neither touch
+  // nor the keyboard. Reset is on the thread's own bar while it is pulled.
+  function waiting(holds) {
+    if (!told) return "";
+    const names = [...holds].map(c => label(columns[c].name)), words = [];
+    if (names.length) words.push(`The thread holds ${names.join(" and ")} while it is pulled, so ${names.length > 1 ? "they" : "it"} cannot be ringed here.`);
+    if (shows.before) words.push(`Before your results and Now wait ${names.length ? "too" : "while the thread is pulled"}: ` +
+      "PyMC kept no worlds from before your results for this world.");
+    if (words.length) words.push(`Reset on the thread brings ${names.length > 1 || shows.before ? "them" : "it"} back.`);
+    return words.join(" ");
+  }
   function choose(c, value) {
+    if (c != null && held().has(c)) { which.value = rings.length ? String(rings[0].column) : ""; return; }
     which.value = c == null ? "" : String(c);
     if (c != null) {
       const column = columns[c], step = (column.high - column.low) / 200 || 1;
@@ -256,6 +279,7 @@ export function show(place, check, context = {}) {
   function draw() {
     const {width, pad, y, x, base} = layout();
     let off = 0; // Where the reader's limit lies when it is off the result's scale: -1 to the left, 1 to the right.
+    const holds = held();
     art.replaceChildren();
     const weighed = when === "now" && (rings.length || pulled.length) ? weigh(model, [...rings, ...pulled]) : null;
     const lost = weighed && weighed.odds == null;
@@ -271,7 +295,8 @@ export function show(place, check, context = {}) {
     art.append(threads);
     // Scales: a name above, the ends below, the reader's limit in pink on the result.
     drawn.forEach((c, k) => {
-      const column = columns[c], group = shape("g", {class: c === result ? "pymc-scale pymc-result" : "pymc-scale", "data-column": column.name});
+      const column = columns[c], group = shape("g", {class: ["pymc-scale", c === result && "pymc-result", holds.has(c) && "pymc-held"].filter(Boolean).join(" "),
+                                                     "data-column": column.name});
       const name = shape("text", {x: pad, y: y[k] - 8, class: "pymc-name"});
       name.textContent = label(column.name) + (c === result ? "" : column.own ? " (the code's own)" : "");
       const [first, last] = span(c), low = shape("text", {x: pad, y: y[k] + 14, class: "pymc-end"});
@@ -320,26 +345,31 @@ export function show(place, check, context = {}) {
       const c = columns[column];
       return `${label(c.name)} near ${coarse(value, c.high - c.low)}${unit(c)}, give or take ${Number(g.toPrecision(2)).toLocaleString("en", {maximumSignificantDigits: 2})}`;
     });
-    if (said) line.textContent = said;
-    else if (when === "before") line.textContent = `Before your results: in ${filled} of 100 worlds ${claimed}, ${odds(shows.before.odds)} in all.`;
-    else if (lost) line.textContent = `Too few of the ${model.count.toLocaleString("en")} worlds PyMC ` +
+    let text;
+    if (said) text = said;
+    else if (when === "before") text = `Before your results: in ${filled} of 100 worlds ${claimed}, ${odds(shows.before.odds)} in all.`;
+    else if (lost) text = `Too few of the ${model.count.toLocaleString("en")} worlds PyMC ` +
       (model.drawn > model.count ? `handed over, of the ${model.drawn.toLocaleString("en")} it drew,` : "drew") + ` fit ${ringed.join(" and ")}: ` +
       `under ${model.enough} draws' worth. PyMC has to draw again to say what that would do.`;
-    else if (weighed) line.textContent = `With ${ringed.join(" and ")}, ${filled} of 100 worlds that fit have ${claimed.replace(" is ", " ")}: ${odds(weighed.odds)}.`;
-    else line.textContent = `In ${filled} of 100 worlds that fit what you know, ${claimed}: ${odds(shows.odds)}.`;
+    else if (weighed) text = `With ${ringed.join(" and ")}, ${filled} of 100 worlds that fit have ${claimed.replace(" is ", " ")}: ${odds(weighed.odds)}.`;
+    else text = `In ${filled} of 100 worlds that fit what you know, ${claimed}: ${odds(shows.odds)}.`;
     if (code && small && when === "now" && !weighed && !said) {
       const alone = small.after ?? small.before;
-      if (alone != null) line.textContent += ` The formula alone gives ${odds(alone)}.`;
+      if (alone != null) text += ` The formula alone gives ${odds(alone)}.`;
     }
-    if (off && !lost && !said) line.textContent += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
-    note.textContent = drawn.length - 1 < columns.length - 1 ?
-      `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.` : "";
+    if (off && !lost && !said) text += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
+    // The line is read out whenever it changes, so it is written only when it says something new.
+    if (!hush && line.textContent !== text) line.textContent = text;
+    for (const option of which.querySelectorAll("option")) option.disabled = option.value !== "" && holds.has(Number(option.value));
+    note.textContent = [drawn.length - 1 < columns.length - 1 &&
+      `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.`, waiting(holds)].filter(Boolean).join(" ");
     note.hidden = !note.textContent;
     before.setAttribute("aria-checked", String(when === "before"));
     now.setAttribute("aria-checked", String(when === "now"));
     for (const button of [before, now]) {
-      button.disabled = !!told;
-      button.title = told ? "PyMC kept no worlds from before your results for the world the thread is pulled to." : "";
+      button.setAttribute("aria-disabled", String(!!told));
+      if (told) button.setAttribute("aria-describedby", note.id);
+      else button.removeAttribute("aria-describedby");
     }
     details.hidden = which.value === "";
   }
@@ -347,11 +377,13 @@ export function show(place, check, context = {}) {
   // The one move. With results: the worlds from before them gather where your results put them, on the old scale, and then
   // the scale opens up around them. Without: the worlds fan out from your best guesses. The page is drawn as it ends first,
   // and only the beads and threads travel there.
-  // Where the thread is pulled, the move ends on that world, as the thread shows it.
+  // Where the thread is pulled, the move ends on that world, as the thread shows it, and the words stay on that world
+  // while the beads travel: they answer the world the thread shows, and a screen reader reads out each change.
   function move() {
     cancelAnimationFrame(moving);
+    hush = !!told;
     rings = []; pulled = []; said = null; elsewhere = false; which.value = "";
-    const end = () => told && pull(told);
+    const end = () => { hush = false; if (told) pull(told); };
     if (still()) { when = "now"; draw(); return end(); }
     const places = () => [...art.querySelectorAll(".pymc-bead")].map(bead => [+bead.getAttribute("cx"), +bead.getAttribute("cy")]);
     const {y, x, base} = layout();
@@ -412,10 +444,15 @@ export function show(place, check, context = {}) {
   // A choice's odds were worked out at each step with everything else as PyMC drew it, so they answer only a world that
   // moves that one choice and nothing else. The thread passes the result it works out along with every pull, and that
   // result is not something else moved: the step's odds are for the worlds PyMC drew with the choice there.
+  // A ring on what the thread now holds goes. If the keyboard was in its controls, which hide with it, it goes back to
+  // the choice of what to ring rather than off the page.
   function pull(world) {
+    hush = false;
     pulled = []; said = null; when = "now"; elsewhere = false;
     const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
     told = named.length ? world : null;
+    const inside = details.contains(globalThis.document?.activeElement ?? null), holds = held();
+    if (rings.some(ring => holds.has(ring.column))) { rings = []; which.value = ""; }
     for (const [name, value] of named) {
       const c = columns.findIndex(column => column.name === name);
       const quantity = quantities[name];
@@ -442,6 +479,7 @@ export function show(place, check, context = {}) {
     }
     if (said) { elsewhere = true; pulled = []; }
     draw();
+    if (inside && details.hidden) which.focus?.();
   }
 
   // Its mark on the claim's thread: on each scale of a quantity it drew, and on the result's, the band its worlds make now.
