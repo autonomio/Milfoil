@@ -243,37 +243,37 @@ $("close-left").onclick=()=>view({left:false});
 $("close-right").onclick=()=>view({right:false});
 $("finish").onclick=()=>send(state.thread.phase==="finished"?"resume":"finish");
 $("retry-sync").onclick=()=>send("sync");
-const lensTip=add(document.body,"div","lens-tip");
-lensTip.role="tooltip";
-lensTip.hidden=true;
-let lensTimer, lensTarget;
-function hideLensTip() {
-  clearTimeout(lensTimer);
-  lensTarget=null;
-  lensTip.hidden=true;
+const itemTip=add(document.body,"div","item-tip");
+itemTip.role="tooltip";
+itemTip.hidden=true;
+let tipTimer, tipTarget;
+function hideItemTip() {
+  clearTimeout(tipTimer);
+  tipTarget=null;
+  itemTip.hidden=true;
 }
-function showLensTip(item,lines) {
-  hideLensTip();
-  lensTarget=item;
-  lensTimer=setTimeout(()=>{
+function showItemTip(item,lines) {
+  hideItemTip();
+  tipTarget=item;
+  tipTimer=setTimeout(()=>{
     const row=item.getBoundingClientRect();
     if (!row.height) return;
-    lensTip.replaceChildren();
-    for (const line of lines) add(lensTip,"p","",line);
-    lensTip.hidden=false;
-    const {width,height}=lensTip.getBoundingClientRect();
+    itemTip.replaceChildren();
+    for (const line of lines) add(itemTip,"p","",line);
+    itemTip.hidden=false;
+    const {width,height}=itemTip.getBoundingClientRect();
     const beside=row.left>width+20;
     const top=beside ? row.top+(row.height-height)/2 :
       row.bottom+height+14<innerHeight ? row.bottom+6 : row.top-height-6;
-    lensTip.style.left=(beside ? row.left-width-12 : Math.min(row.left,innerWidth-width-8))+"px";
-    lensTip.style.top=Math.max(8,Math.min(top,innerHeight-height-8))+"px";
+    itemTip.style.left=(beside ? row.left-width-12 : Math.min(row.left,innerWidth-width-8))+"px";
+    itemTip.style.top=Math.max(8,Math.min(top,innerHeight-height-8))+"px";
   },500);
 }
-$("options").onscroll=hideLensTip;
-window.addEventListener("resize",hideLensTip);
+$("options").onscroll=hideItemTip;
+window.addEventListener("resize",hideItemTip);
 document.addEventListener("keydown",ev=>{
   if ($("preview").open || $("delete-dialog").open) return;
-  if (ev.key==="Escape" && !lensTip.hidden) return hideLensTip();
+  if (ev.key==="Escape" && !itemTip.hidden) return hideItemTip();
   if (ev.key==="Escape" && state && (state.layout.left || state.layout.right)) view({left:false,right:false});
 });
 
@@ -511,23 +511,21 @@ function options() {
   $("rubric").value=design.rubric;
   list.hidden=$("filter").hidden=rubric;
   list.classList.toggle("lenses",section==="lenses");
-  hideLensTip();
+  hideItemTip();
   $("filter").placeholder="Filter "+section;
   for(const b of document.querySelectorAll("[data-section]")) b.ariaPressed=b.dataset.section===section;
   list.replaceChildren();
   if (rubric) return;
   const query=$("filter").value.trim().toLowerCase();
-  // Solvers come by the question each one answers, in their cards' order. A saved inquiry may still select one that is
-  // no longer offered.
-  const names=section==="lenses" ? Object.keys(catalog.lenses).sort((a,b)=>a.localeCompare(b)) :
-    Object.keys(catalog.cards).filter(id=>catalog.guide[id] || design.solvers.includes(id))
-      .sort((a,b)=>catalog.cards[a].order-catalog.cards[b].order);
-  for (const id of names) {
-    const card=section==="lenses"?null:catalog.cards[id];
-    const name=card?card.asks:catalog.lenses[id].name;
-    const {question,standing}=section==="lenses"?catalog.lenses[id]:{};
-    const detail=question?[question]:catalog.guide[id]||[];
-    if (!(id+" "+name+" "+(card?.library||"")+" "+detail.join(" ")+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
+  // Each list shows names alone, in alphabetical order. The tip says the rest. A saved inquiry may still select a solver
+  // that is no longer offered.
+  const lenses=section==="lenses", nameOf=id=>lenses ? catalog.lenses[id].name : catalog.cards[id].library;
+  const ids=lenses ? Object.keys(catalog.lenses) :
+    Object.keys(catalog.cards).filter(id=>catalog.guide[id] || design.solvers.includes(id));
+  for (const id of ids.sort((a,b)=>nameOf(a).localeCompare(nameOf(b)))) {
+    const name=nameOf(id), standing=lenses ? catalog.lenses[id].standing : null;
+    const about=lenses ? [catalog.lenses[id].question] : [catalog.cards[id].asks,...catalog.guide[id]||[]];
+    if (!(id+" "+name+" "+about.join(" ")+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
     const item=add(list,"label","item");
     const box=add(item,"input");
     box.type="checkbox";
@@ -539,28 +537,27 @@ function options() {
       setupNote();
     };
     const copy=add(item,"div","",name);
-    if (card) add(copy,"small","library",card.library);
     if (used.includes(id)) add(copy,"span","used","Turn "+(index+1));
     if (standing) {
-      const lines=[question,...standing.lines];
       const grade=add(item,"small","",standing.grade);
       // A check mark for the great ones leaves the others readable.
       if (standing.grade==="great") grade.replaceChildren(icon("check"));
-      box.setAttribute("aria-description",lines.join(" "));
-      item.onpointerenter=()=>showLensTip(item,lines);
-      item.onpointerleave=box.onblur=ev=>{
-        if (lensTarget===item && ev.pointerType!=="touch") hideLensTip();
-      };
-      item.ontouchend=ev=>{
-        if (lensTarget===item && !lensTip.hidden) ev.preventDefault();
-        hideLensTip();
-      };
-      item.onpointercancel=hideLensTip;
-      // Tab may scroll the row into view before the next frame.
-      box.onfocus=()=>requestAnimationFrame(()=>{
-        if (box.matches(":focus-visible")) showLensTip(item,lines);
-      });
-    } else for (const line of detail) add(copy,"p","",line);
+    }
+    const lines=[...about,...standing?.lines||[]];
+    box.setAttribute("aria-description",lines.join(" "));
+    item.onpointerenter=()=>showItemTip(item,lines);
+    item.onpointerleave=box.onblur=ev=>{
+      if (tipTarget===item && ev.pointerType!=="touch") hideItemTip();
+    };
+    item.ontouchend=ev=>{
+      if (tipTarget===item && !itemTip.hidden) ev.preventDefault();
+      hideItemTip();
+    };
+    item.onpointercancel=hideItemTip;
+    // Tab may scroll the row into view before the next frame.
+    box.onfocus=()=>requestAnimationFrame(()=>{
+      if (box.matches(":focus-visible")) showItemTip(item,lines);
+    });
   }
   if (!list.childElementCount) add(list,"p","muted","No matches");
 }
@@ -1371,7 +1368,7 @@ function render(next) {
   if (!old || l.left && !old.layout.left) sharing?.refresh();
   $("left").hidden=!l.left;
   $("right").hidden=!l.right;
-  if (!l.right) hideLensTip();
+  if (!l.right) hideItemTip();
   if (l.left) {
     library();
     if (!old?.layout.left) $("questions").querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest"});
