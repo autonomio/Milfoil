@@ -35,8 +35,8 @@ TURNS = 30              # Rounds in which the moves answer each other.
 NOTHING = 1e-3          # Gain left, as a share of what a side's endings span, that counts as nothing.
 SAME = 0.01             # Shares this close are the same way to play.
 LONGEST = 12_000        # Bits in the top or bottom of an exact number written out, about 3,600 digits.
-SHORT = 30              # Digits up to which counting's numbers are short: no steps on long numbers are paid for them.
-BASE = 100              # Digits at which a step of exact arithmetic costs about twice what one on short numbers does.
+SHORT = 30              # Digits up to which counting's numbers are short: no operations on long numbers are paid for them.
+BASE = 100              # Digits at which an operation of exact arithmetic costs about twice what one on short numbers does.
 # The purse. A tick is about a millionth of a second of this process's work at the dearest rate each kind of work was measured
 # to cost, on a computer busy with other work. Ticks are counted, never timed: the same job always pays the same.
 PURSE = 45_000_000      # Ticks the whole job may spend, the game and all its variants together.
@@ -50,21 +50,25 @@ RESERVE = 0.15          # Of the game's ticks, what its counting keeps for the a
 # pair of mixes exactly.
 COUNTING, AGAIN, SEARCH, PASS, MIXING = 1.2, 1.0, 0.85, 1.8, 1.8
 FROM, PER = 10, 25      # From FROM digits, an operation costs 1 / PER more for every digit, up to SHORT; past it, long steps.
-LONGER = 1.8            # A step on long numbers, for each step on short ones it is worth.
+LONGER = 1.4            # An operation on long numbers, for each operation on short ones it is worth: adding up six sides at
+                        # endings whose every chance is long, from 100 to 2,900 digits, it cost at most 0.9 of this a microsecond.
 PAIR = 50               # A pair of mixes tried in floating point.
-TIE = 2_600, 5          # A pair of mixes worked out with linear programs, one for each side; and that much more for each move of
-                        # either side, a row of a program.
+TIE = 1_800, 5          # A linear program, run for one side of a pair of mixes where its moves tie, and the corner it lands on; and
+                        # that much more for each move of either side, a row of it. One took 0.6 to 0.9 ms on a computer at rest,
+                        # and the first in a process brings in SciPy's, 0.3 s once, which ticks do not pay for.
 ROUND = 0.44            # A round of learning, at one place it learns at, for each side.
 ONCE = 14, 3            # What each solve does once at each place: building the tree and its floating twin, the gains there, how
                         # likely each place is, and the passes in floating point that check the way learning found; and that
                         # much more for each side.
 LEARNED = 7, 8          # At each place OpenSpiel learns at: reading the game in and its play back; and its own measure of what
                         # is left to gain, for each side. The first round is paid for with these.
-LEDGER = 5_000_000, 1_000_000, 3_000_000  # Steps counting may spend on long numbers beyond what short ones cost: for the game, for the
-                                          # answers to your moves, and for all variants together.
+LEDGER = 5_000_000, 1_000_000, 3_000_000  # Operations counting may spend on long numbers beyond what short ones cost, each weighed by
+                                          # its length: for the game, for the answers to your moves, and for all variants together.
 EXACT = 20_000_000, 16_000_000, 12_000_000  # Operations on exact numbers counting may take, whatever their length: for the game,
                                              # for all variants together, and for the answers to your moves.
 LOOSE = 1e-6            # How far a floating point mix may miss before counting no longer checks it exactly.
+RECURSION = 4_000       # Calls deep OpenSpiel's measure of what is left to gain may go: the deepest tree the desk lets through took
+                        # 2,192, and 4,000 took less than 2 MB of stack, of the 8 MB a process is given.
 LONG = ("Counting this game exactly needs numbers of more than 3,600 digits. Round its chances and payoffs, say to 4 decimal places, "
         "and ask again")
 
@@ -82,20 +86,25 @@ class Account:
 
     def take(self, ticks, keep=0.0):
         """Pay ticks, if keep more could still be paid after them. False, and nothing paid, where they cannot."""
-        if self.left - ticks < keep + self.floor:
+        if not self.can(ticks, keep):
             return False
         self.left -= ticks
         return True
 
+    def can(self, ticks, keep=0.0):
+        """Whether take would pay these ticks now."""
+        return self.left - ticks >= keep + self.floor
+
 
 class Ledger:
     """What counting may still spend. Every operation on exact numbers is paid for from work, whatever their length: a step
-    that adds up what each of six sides gets is six of them. A step on numbers of d digits also costs about (d / BASE)**1.5
-    steps on short ones more than a step on short ones does, and that extra is paid for from left. So a game whose numbers are
-    long is counted less far, never for longer. Steps are counted, never seconds. long says, once a payment is refused, whether
-    it was the length of the numbers that refused it. Every payment is also made in ticks from the solve's account: an
-    operation costs its rate, and 1 / PER more for each digit past FROM up to SHORT, and a step on long numbers costs LONGER
-    for each step on short ones it is worth. What is kept back for later is kept for passes through the tree."""
+    that adds up what each of six sides gets is six of them. An operation on numbers of d digits also costs about
+    (d / BASE)**1.5 operations on short ones more than an operation on short ones does, and that extra is paid for from left:
+    at an ending of six sides, six times. So a game whose numbers are long is counted less far, never for longer. Operations
+    are counted, never seconds. long says, once a payment is refused, whether it was the length of the numbers that refused
+    it. Every payment is also made in ticks from the solve's account: an operation costs its rate, and 1 / PER more for each
+    digit past FROM up to SHORT, and an operation on long numbers LONGER for each operation on short ones it is worth. What is
+    kept back for later is kept for passes through the tree, in operations."""
 
     def __init__(self, digits=0, steps=0, work=math.inf, account=None):
         # (digits / BASE) ** 1.5, from a square root, which every computer rounds the same, never from its own power function.
@@ -105,8 +114,15 @@ class Ledger:
         self.account = Account() if account is None else account
 
     def ticks(self, steps, work=None, rate=PASS):
-        """What steps taking work operations cost in ticks, at rate for an operation."""
-        return (steps if work is None else work) * rate * self.length + steps * self.weight * LONGER
+        """What steps taking work operations cost in ticks, at rate for an operation, and on long numbers LONGER more for each
+        operation on short ones an operation is worth: the length of the numbers weighs on every operation, not on every step."""
+        return (steps if work is None else work) * (rate * self.length + self.weight * LONGER)
+
+    def can(self, steps, keep=0, work=None, rate=PASS):
+        """Whether spend would pay for this now. Nothing is paid, and nothing marked."""
+        work = steps if work is None else work
+        return (self.work >= work + keep and not (self.weight and self.left < (work + keep) * self.weight)
+                and self.account.can(self.ticks(steps, work, rate), self.ticks(keep)))
 
     def spend(self, steps, keep=0, work=None, rate=PASS):
         """Pay for this many steps, if keep more could still be paid for after them. work is how many operations on exact
@@ -115,13 +131,13 @@ class Ledger:
         work = steps if work is None else work
         if self.work < work + keep:
             return False
-        if self.weight and self.left < (steps + keep) * self.weight:
+        if self.weight and self.left < (work + keep) * self.weight:
             self.long = True
             return False
         if not self.account.take(self.ticks(steps, work, rate), self.ticks(keep)):
             return False
         self.work -= work
-        self.left -= steps * self.weight
+        self.left -= work * self.weight
         return True
 
     def pay(self, ticks, keep=0):
@@ -481,6 +497,22 @@ class Tree:
             return [dict(item for part in combo for item in part.items()) for combo in product(*options)]
         return every(roots)
 
+    def dearest(self):
+        """The most places outcome can visit for one plan of each side, and the most operations: one a place, and one for
+        each side at an ending. Where a side chooses, the dearest move is taken, whether or not one plan makes them all, so no
+        combination of plans costs more. Worked out once, from the endings back, without any arithmetic on the chances."""
+        places, work = [0] * len(self.kind), [0] * len(self.kind)
+        for index in range(len(self.kind) - 1, -1, -1):
+            if self.kind[index] == "t":
+                places[index], work[index] = 1, 1 + self.n
+            elif self.kind[index] == "c":
+                below = [child for child, p in zip(self.children[index], self.chance[index]) if p]
+                places[index], work[index] = 1 + sum(places[c] for c in below), 1 + sum(work[c] for c in below)
+            else:
+                below = self.children[index]
+                places[index], work[index] = 1 + max(places[c] for c in below), 1 + max(work[c] for c in below)
+        return places[0], work[0]
+
     def path(self, chosen):
         """The places outcome visits for one plan of each side, and of them the endings, found without any arithmetic: what
         working it out costs."""
@@ -625,15 +657,17 @@ def _feasible(equal, below):
     return (list(found.x), True) if found.status == 0 else (None, found.status == 2)
 
 
-def _one_side(equal, below):
+def _one_side(equal, below, program=None):
     """One side's mix for a pair of supports, exactly. (mix, False) where the rows pin it down and it holds; (None, False) where
     no mix meets them; (corner, True) where they leave a whole range and one corner of it is taken; (None, True) where they
-    leave a range whose corner could not be pinned down, or where the program for it did not finish: that is open, never no
-    mix."""
+    leave a range whose corner could not be pinned down, where the program for it did not finish, or where program, which pays
+    for the linear program before it is run, could not pay: that is open, never no mix."""
     point = _solve(equal)
     if point is not None:
         holds = min(point[:-1]) >= 0 and all(sum(c * z for c, z in zip(row[:-1], point)) <= row[-1] for row in below)
         return (point if holds else None), False
+    if program is not None and not program():
+        return None, True
     z, told = _feasible(equal, below)
     return (None, not told) if z is None else (_corner(equal, below, z), True)
 
@@ -701,7 +735,7 @@ def _mixes(A, B, smallest, budget, most=PLACES):
                         continue
                     if (a[:, Ji] @ y).max() > v + LOOSE or (x @ b[Ii, :]).max() > u + LOOSE:
                         continue
-            elif budget.ties <= 0 or not budget.ledger.pay(TIE[0] + TIE[1] * (m + n), budget.held + len(found) * budget.place):
+            elif budget.ties <= 0:
                 open_ += 1
                 continue
             else:
@@ -710,13 +744,18 @@ def _mixes(A, B, smallest, budget, most=PLACES):
             # size of mix counts as not gone through.
             if not budget.ledger.spend((k + 1) ** 4, budget.held + len(found) * budget.place, rate=MIXING):
                 return found, tried, empty, open_, k - 1
+
+            def program():
+                # A linear program is run only where a side's rows leave a whole range of mixes, and paid for before it is run,
+                # each one: where it cannot be, the pair is left open.
+                return budget.ledger.pay(TIE[0] + TIE[1] * (m + n), budget.held + len(found) * budget.place)
             eq_y, ub_y = _side(A, Ii, Ji, unit_a)
-            ys, wide_y = _one_side(eq_y, ub_y)
+            ys, wide_y = _one_side(eq_y, ub_y, program)
             if ys is None and not wide_y:
                 empty += careful
                 continue
             eq_x, ub_x = _side(BT, Ji, Ii, unit_b)
-            xs, wide_x = _one_side(eq_x, ub_x)
+            xs, wide_x = _one_side(eq_x, ub_x, program)
             if xs is None and not wide_x:
                 empty += careful
                 continue
@@ -756,16 +795,27 @@ class Counted:
         cells = math.prod(map(len, self.plans)) if all(p is not None for p in self.plans) else None
         self.ok, self.grid, visits = cells is not None and cells <= CELLS, {}, [0, 0]
         self.why = None if self.ok else "plans"
+        most = tree.dearest() if self.ok else (0, 0)
         for cell in product(*(range(len(p)) for p in self.plans)) if self.ok else ():
-            places, ends = visits
-            self.grid[cell] = tree.outcome([self.plans[k][c] for k, c in enumerate(cell)], visits)
-            # A place visited is a step; at an ending, what each side gets is added up, one operation for each side.
-            places, ends = visits[0] - places, visits[1] - ends
-            if visits[0] > COUNT or not tree.ledger.spend(places, work=places + tree.n * ends, rate=COUNTING):
-                self.ok, self.large = False, visits[0] > COUNT
+            chosen = [self.plans[k][c] for k, c in enumerate(cell)]
+            # A combination is never worked out before it is sure to be paid for, so the one that cannot be costs nothing. A
+            # place visited is a step; at an ending, what each side gets is added up, one operation for each side. Where even
+            # the dearest combination could be paid for, this one is worked out at once and paid for as it went. Else the
+            # places it visits, and of them the endings, are found first, without any arithmetic, and it is worked out only
+            # once they are paid for.
+            if visits[0] + most[0] <= COUNT and tree.ledger.can(most[0], work=most[1], rate=COUNTING):
+                seen = [0, 0]
+                outcome = tree.outcome(chosen, seen)
+                places, ends = seen
+            else:
+                outcome, (places, ends) = None, tree.path(chosen)
+            if visits[0] + places > COUNT or not tree.ledger.spend(places, work=places + tree.n * ends, rate=COUNTING):
+                self.ok, self.large = False, visits[0] + places > COUNT
                 self.long = not self.large and tree.ledger.long
                 self.why = "long" if self.long else "work"
                 break
+            self.grid[cell] = tree.outcome(chosen) if outcome is None else outcome
+            visits[0], visits[1] = visits[0] + places, visits[1] + ends
         self.visits, self.work = visits[0], visits[0] + tree.n * visits[1]
         if not self.ok:
             self.grid = None
@@ -899,11 +949,11 @@ class Counted:
 
                 def cell(p, q):
                     return tuple(p if k == i else q if k == j else base[k] for k in range(n))
-                A = [[self.grid[cell(p, q)][i] for q in range(sizes[j])] for p in range(sizes[i])]
-                B = [[self.grid[cell(p, q)][j] for q in range(sizes[j])] for p in range(sizes[i])]
                 if len(found) >= PLACES or not ledger.spend(sizes[i] * sizes[j], (len(found) + 1) * budget.place, rate=SEARCH):
                     cut = True
                     break
+                A = [[self.grid[cell(p, q)][i] for q in range(sizes[j])] for p in range(sizes[i])]
+                B = [[self.grid[cell(p, q)][j] for q in range(sizes[j])] for p in range(sizes[i])]
                 budget.held = (len(found) + 1) * budget.place  # What _mixes keeps, besides one for each mix it finds itself.
                 pairs, count, nothing, unresolved, top = _mixes(A, B, 2, budget, PLACES - len(found))
                 tried, empty, open_ties = tried + count, empty + nothing, open_ties + unresolved
@@ -1011,7 +1061,17 @@ def learn(efg, tree, rounds, numbers=None):
         solver.evaluate_and_update_policy()
     # OpenSpiel's average policy reads the solver as it goes on learning, so it is read at once.
     average = solver.average_policy()
-    gains = [float(x) for x in exploitability.nash_conv(game, average, return_only_nash_conv=False).player_improvements]
+    # Its measure of what is left to gain goes down the tree in Python, seven calls deep at each of a side's own places and four
+    # at any other; and where a set of that side's spans two depths, it goes down from each. The deepest tree the desk lets
+    # through took 2,192 calls; the limit Python starts with is 1,000.
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(limit, RECURSION))
+    try:
+        gains = [float(x) for x in exploitability.nash_conv(game, average, return_only_nash_conv=False).player_improvements]
+    except RecursionError:
+        raise Plain("The game is too deep for OpenSpiel to measure what is left to gain. Leave out moves that change nothing") from None
+    finally:
+        sys.setrecursionlimit(limit)
     play = read(average)
     return [shares if shares is not None else [1 / len(spec["moves"])] * len(spec["moves"]) for shares, spec in zip(play, tree.sets)], gains
 
@@ -1285,10 +1345,12 @@ def solve(job, variant, full=True, game=None, share=None):
                                                       fixed={k: best for k, best in firm.items() if k != me} | {me: plan},
                                                       check=tree.answer)
                     every, cut, loose = how["every"] or how["at_most_two"], how["cut"], how["open_ties"]
-                found, seen = [], set()
+                found, seen, half = [], set(), tree.answer // 2
                 for mix in mixes:
-                    # Each answer goes through the whole tree in exact numbers, twice, so it is paid for.
-                    if not tree.ledger.spend(tree.answer // ANSWER, work=tree.answer):
+                    # Each answer goes through the whole tree in exact numbers twice, and each pass is paid for before it is made:
+                    # first how likely each place is, which tells it from the answers found before it; then, only for one not
+                    # found before, how likely they are to choose. So a copy costs one pass, never the budget of a new answer.
+                    if not tree.ledger.spend(half, work=half):
                         every, cut = False, True
                         break
                     behaviour = counted.behaviour(mix)
@@ -1297,10 +1359,17 @@ def solve(job, variant, full=True, game=None, share=None):
                     key = tuple(tuple(tidy(x) for x in r) for r, w in zip(behaviour, reach) if r is not None and w > 1e-6)
                     if key in seen:
                         continue
+                    if not tree.ledger.spend(tree.answer - half, work=tree.answer - half):
+                        every, cut = False, True
+                        break
                     seen.add(key)
                     found.append(dict(play=[[tidy(x) for x in r] if r is not None else None for r in behaviour],
                                       reach=_reach(reach), chooses=tree.arrive(behaviour, theirs), gets=[tidy(x) for x in counted.get(mix)],
                                       mix=[{str(k): text(v) for k, v in part.items()} for part in mix]))
+                if found and all(row["chooses"] is None for row in found):
+                    # Play never comes to a choice of theirs, whatever they would choose: so every answer is the one found, and
+                    # nothing more was left to find, however soon counting stopped.
+                    every, cut, loose = True, False, 0
                 replies.append(dict(plan=plan, every=every, cut=cut, open_ties=loose, places=found))
                 if job["now"] is not None:
                     cell, first = [plan if k == me else job["now"][k] for k in range(tree.n)], (me + 1) % tree.n

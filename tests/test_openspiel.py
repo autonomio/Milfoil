@@ -984,8 +984,8 @@ class TheGuardReview(unittest.TestCase):
     @unittest.skipUnless(HAS, "OpenSpiel is not installed")
     def test_counting_spends_less_on_long_numbers_and_says_why(self):
         from formalgen.solvers import _openspiel_run as child
-        # Up to 30 digits nothing is paid, so the games the old bound let through count as far as ever. Past that a step pays what
-        # it costs beyond a short one: as much again at 100 digits, 125 times as much at 2,500.
+        # Up to 30 digits nothing is paid, so the games the old bound let through count as far as ever. Past that an operation
+        # pays what it costs beyond a short one: as much again at 100 digits, 125 times as much at 2,500.
         self.assertEqual([child.Ledger(digits, 1).weight for digits in (0, 30, 100)], [0, 0, 1])
         self.assertAlmostEqual(child.Ledger(2_500, 1).weight, 125)
         # Chance tree 6 needs 508 digits. On a small ledger its grid cannot be paid for, so it is not counted, and the reader learns
@@ -2021,7 +2021,7 @@ class TheFourthPass(unittest.TestCase):
         from formalgen.solvers import _openspiel_run as child
         # Below 31 digits a number's length was free, yet the review measured operations on 30 digits at 2.3 times the cost of
         # those on one, and on 10 at 1.3 times. From 10 digits an operation now costs 1/25 more for every digit, 1.8 times as
-        # much at 30, and past 30 long steps add their own.
+        # much at 30, and past 30 long operations add their own.
         one, ten, twenty, thirty, more = (child.Ledger(digits).ticks(1) for digits in (1, 10, 20, 30, 40))
         self.assertEqual(one, ten)
         self.assertAlmostEqual(twenty / ten, 1.4)
@@ -2093,6 +2093,244 @@ class TheFourthPass(unittest.TestCase):
                       "take more work than counting may do, so there may be more ways to settle.", says)
 
 
+def jump(you=198, deep=200):
+    """The deepest tree for OpenSpiel's measure of what is left to gain: luck picks left or right. Left, the rival moves you
+    times, then you at your set; right, you at that set at once, and below its first move you again at every place down to deep.
+    Your best answer at the set is weighed from both places in it, so the measure goes down left, then from the set on the right
+    down again."""
+    lines, number = ['c "" 1 "" { "left" 1/2 "right" 1/2 } 0'], [0]
+
+    def end(a, b):
+        number[0] += 1
+        return f't "" {number[0]} "" {{ {a} {b} }}'
+    stops = []
+    for j in range(you):
+        lines.append(f'p "" 2 {j + 1} "t{j}" {{ "on" "off" }} 0')
+        stops.append(end(j % 3, 2 + j % 5))
+    lines += ['p "" 1 1 "set" { "a" "b" } 0', end(3, 1), end(0, 4)] + stops[::-1] + ['p "" 1 1 "set" { "a" "b" } 0']
+    stops = []
+    for i in range(deep - 2):
+        lines.append(f'p "" 1 {i + 2} "u{i}" {{ "on" "off" }} 0')
+        stops.append(end(i % 4, (i * 7) % 5))
+    lines += [end(9, 9)] + stops[::-1] + [end(2, 2)]
+    return dict(me="me", game=efg(["me", "rival"], lines))
+
+
+def unanswered(ways=3):
+    """You stay out, and nobody else moves, or go in, where luck picks one of ways places and b and c each choose there, each
+    seeing only the place: so each has 2**ways plans, and every combination of them answers your staying out alike."""
+    lines = ['p "" 1 1 "you" { "out" "in" } 0', 't "" 1 "" { 1 1 1 }', 'c "" 1 "" { ' + " ".join(f'"w{i}" 1/{ways}' for i in range(ways)) + ' } 0']
+    end = 1
+    for i in range(ways):
+        lines.append(f'p "" 2 {i + 1} "b{i}" {{ "x" "y" }} 0')
+        for b in range(2):
+            lines.append(f'p "" 3 {i + 1} "c{i}" {{ "x" "y" }} 0')
+            for c in range(2):
+                end += 1
+                lines.append(f't "" {end} "" {{ {(i + b + c) % 3} {b + c} {2 - b - c} }}')
+    return dict(me="me", game=efg(["me", "b", "c"], lines))
+
+
+class TheFifthPass(unittest.TestCase):
+    """What the review's fifth pass found, of baaee48: the purse still did not bound the total, as a combination of plans was
+    worked out before it was paid for and a long number was paid for once a step, whatever the step's operations."""
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_combination_of_plans_is_never_worked_out_before_it_is_paid_for(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The review's bigcell_112_384: six sides, 6,845 places, 2,918 digits. A combination was worked out first and paid for
+        # after, so the one counting could not pay for was worked out anyway: 65.5 s of 99.1 s were paid for by nothing.
+        work = openspiel.job(openspiel.binding(chance_tree(6)))
+        variant = work["variants"][0]
+        tree = child.Tree(work, variant)
+        cells = [[tree.plans(k)[c] for k, c in enumerate(cell)] for cell in product(*(range(len(tree.plans(k))) for k in range(tree.n)))]
+        costs = [(places, places + tree.n * ends) for places, ends in map(tree.path, cells)]
+        outcome, path = child.Tree.outcome, child.Tree.path
+        for name, steps, work_, worked in (("long", 0, math.inf, 0), ("operations", 10**12, 1, 0),
+                                           ("three paid for", 10**12, sum(w for _, w in costs[:3]), 3),
+                                           ("all paid for", 10**12, math.inf, len(cells))):
+            calls = dict(outcome=0, path=0)
+
+            def counting(self, *args, which, real):
+                calls[which] += 1
+                return real(self, *args)
+            tree.ledger = child.Ledger(variant["digits"], steps, work_, child.Account(10**12))
+            with patch.object(child.Tree, "outcome", lambda self, *a: counting(self, *a, which="outcome", real=outcome)), \
+                    patch.object(child.Tree, "path", lambda self, *a: counting(self, *a, which="path", real=path)):
+                counted = child.Counted(tree)
+            with self.subTest(ledger=name):
+                self.assertEqual(calls["outcome"], worked)
+                self.assertEqual(counted.ok, worked == len(cells))
+                # Where even the dearest combination can be paid for, each is gone through once, its arithmetic and all.
+                if worked == len(cells):
+                    self.assertEqual(calls["path"], 0)
+        # No combination costs more than the dearest the tree allows.
+        most = tree.dearest()
+        self.assertTrue(all(places <= most[0] and work_ <= most[1] for places, work_ in costs))
+
+    def test_a_long_number_weighs_on_every_operation_not_on_every_step(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The review's long6_26_12_12_6: six sides, every ending under chances of 680 digits. Adding up what six sides get at an
+        # ending is six operations on long numbers, yet the length was paid for once a step: 68.3 s of child CPU. Each
+        # operation is now weighed by the length, from the long allowance and in ticks.
+        ledger = child.Ledger(200, 10**6, math.inf, child.Account(10**9))
+        self.assertAlmostEqual(ledger.weight, 2**1.5)
+        self.assertTrue(ledger.spend(10, work=70, rate=child.COUNTING))
+        self.assertAlmostEqual(ledger.left, 10**6 - 70 * ledger.weight)
+        self.assertAlmostEqual(10**9 - ledger.account.left, 70 * (child.COUNTING * ledger.length + ledger.weight * child.LONGER))
+        # What is kept for later is kept in operations too.
+        self.assertFalse(ledger.spend(1, keep=(ledger.left // ledger.weight)))
+        # A whole count pays for every operation it makes: a place visited, and what each side gets at every ending.
+        work = openspiel.job(openspiel.binding(chance_tree(6)))
+        digits = work["variants"][0]["digits"]
+        tree = child.Tree(work, work["variants"][0])
+        tree.ledger = child.Ledger(digits, 10**6, math.inf, child.Account(10**12))
+        counted = child.Counted(tree)
+        self.assertTrue(counted.ok)
+        self.assertGreater(counted.work, counted.visits)
+        self.assertAlmostEqual((10**6 - tree.ledger.left) / tree.ledger.weight, counted.work)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_the_deepest_tree_the_desk_lets_through_is_measured_to_its_end(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The review's deep_185_2 came back as "RecursionError": OpenSpiel's measure of what is left to gain goes down the tree
+        # in Python, and Python stops at 1,000 calls. The deepest tree the desk lets through is measured to its end, and the
+        # limit is put back after.
+        work = openspiel.job(openspiel.binding(jump()))
+        before = sys.getrecursionlimit()
+        with patch.object(child, "PURSE", 4_000_000, create=True):
+            found = child.solve_all(work)
+        self.assertEqual(sys.getrecursionlimit(), before)
+        self.assertTrue(all(math.isfinite(g) for g in found["learned"]["openspiel"]))
+        # One move deeper, and the desk refuses it.
+        with self.assertRaisesRegex(ValueError, "more than 200 moves deep"):
+            openspiel.job(openspiel.binding(jump(deep=201)))
+        # Where Python's stack would run out all the same, the reader is told so in plain words.
+        from open_spiel.python.algorithms import exploitability
+        with patch.object(exploitability, "nash_conv", side_effect=RecursionError("maximum recursion depth exceeded")), \
+                patch.object(child, "PURSE", 4_000_000, create=True):
+            with self.assertRaisesRegex(child.Plain, "too deep for OpenSpiel to measure what is left to gain"):
+                child.solve_all(work)
+        self.assertEqual(sys.getrecursionlimit(), before)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_where_no_way_is_found_the_reader_is_told_why_counting_found_none_and_what_the_ends_gave(self):
+        from formalgen.solvers import _openspiel_run as child
+        # bigcell read only "No way to play was found … There is no answer to show.", although counting was not done, its
+        # numbers too long; and the ends of the ranges went unsaid.
+        binding = fan(sides=3, moves=4, ranged=2)
+        solved = child.solve_all(openspiel.job(openspiel.binding(binding)))
+        learned = dict(solved["learned"], gains=[0.25, 0.1, 0.0], place=None, calm=False)
+        for looked, said in ((dict(counted=False, why="long"), "Counting was not done, as its numbers are too long to count every "
+                                                               "combination of plans exactly."),
+                             (dict(counted=False, why="work"), "Counting was not done, as working out what every combination of "
+                                                               "plans gives would take more work than counting may do."),
+                             (dict(counted=True, cut=True), "Counting stopped before it found one."),
+                             (dict(counted=True, open_ties=3), "Where moves pay the same, counting could not check every mix."),
+                             (dict(counted=True, at_most_two=True), "Counting found none in which at most two sides mix.")):
+            found = dict(solved, places=[], ranges=[], looked=looked, learned=learned)
+            with patch.object(openspiel, "_isolated", return_value=found):
+                evidence = run(binding)
+            with self.subTest(looked=looked):
+                self.assertEqual(evidence.status, "inconclusive")
+                self.assertIn("a side could still gain 0.25. " + said + " There is no answer to show.", evidence.details["says"])
+                self.assertIn(evidence.details["room"]["says"], evidence.details["says"])
+                self.assertIn(" at 0.5 ", evidence.details["says"])
+                self.assertIn(" at 1.5 ", evidence.details["says"])
+        # The form says it in the same words.
+        script = ("import {unfound} from './milfoil/web/solvers/openspiel.js';"
+                  "process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).map(unfound)));")
+        cases = [dict(counted=False, why="long"), dict(counted=False, long=True), dict(counted=False), dict(counted=False, why="work"),
+                 dict(counted=True, cut=True), dict(counted=True, open_ties=2), dict(counted=True, at_most_two=True), dict(counted=True)]
+        if shutil.which("node"):
+            done = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script, json.dumps(cases)], cwd=ROOT,
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(json.loads(done.stdout), [openspiel._unfound(looked) for looked in cases])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_where_the_others_never_get_to_move_their_answer_is_every_answer(self):
+        from formalgen.solvers import _openspiel_run as child
+        # chain_6r read "to a they answer nothing, as they never get to move (counting stopped early)": every combination of
+        # their plans answers alike, and each copy was paid for twice over before it was found to be a copy, until the plan's
+        # budget ran out. A copy now costs one pass, and where play never comes to a choice of theirs, nothing is left to find.
+        work = openspiel.job(openspiel.binding(unanswered()))
+        found = child.solve_all(work)
+        out = next(reply for reply in found["answers"] if reply["plan"] == 0)
+        self.assertEqual(len(out["places"]), 1)
+        self.assertIsNone(out["places"][0]["chooses"])
+        self.assertEqual((out["every"], out["cut"], out["open_ties"]), (True, False, 0))
+        says = run(unanswered()).details["says"]
+        self.assertIn("to out they answer nothing, as they never get to move, and you get 1", says)
+        self.assertNotIn("never get to move (counting stopped early)", says)
+        # A copy costs the first pass alone, how likely each place is, which tells it from the answers before it: the second, how
+        # likely they are to choose, is made for a new answer only.
+        events, spend, behaviour = [], child.Ledger.spend, child.Counted.behaviour
+
+        def spent(self, steps, keep=0, work=None, rate=child.PASS):
+            events.append(("spend", steps if work is None else work))
+            return spend(self, steps, keep, work, rate)
+
+        def played(self, mix):
+            events.append(("behaviour", None))
+            return behaviour(self, mix)
+        tree = child.Tree(work, work["variants"][0])
+        with patch.object(child.Ledger, "spend", spent), patch.object(child.Counted, "behaviour", played):
+            again = child.solve_all(work)
+        first, whole = tree.answer // 2, tree.answer
+        paid = [events[i - 1][1] for i, (what, _) in enumerate(events) if what == "behaviour" and events[i - 1][0] == "spend"
+                and events[i - 1][1] in (first, whole)]
+        answers = sum(len(reply["places"]) for reply in again["answers"])
+        self.assertGreater(len(paid), answers)
+        self.assertEqual(set(paid), {first})
+        self.assertEqual(sum(1 for what, work_ in events if what == "spend" and work_ == first), len(paid) + answers)
+
+    def test_a_linear_program_is_paid_for_before_it_is_run_each_one(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The review measured the mixes at 1.43 microseconds a tick on chain_6r, where a pair with tied moves paid for two programs
+        # whether it ran them or not. Most of it was SciPy's own import, 0.3 s, on the first program the process ran; one program
+        # takes 0.6 to 0.9 ms. So each program is paid for alone, before it is run, and a pair that runs none pays for none.
+        tie, clear = [[F(1), F(1)], [F(1), F(1)]], ([[F(1), F(0)], [F(0), F(1)]], [[F(0), F(1)], [F(1), F(0)]])
+        runs, real = [], child._feasible
+
+        def feasible(equal, below):
+            runs.append(len(equal))
+            return real(equal, below)
+
+        def search(A, B, ticks):
+            budget = child.Budget(10**6, 10**6)
+            budget.ledger = child.Ledger(0, 0, math.inf, child.Account(ticks))
+            runs.clear()
+            with patch.object(child, "_feasible", feasible):
+                found, _, _, open_, _ = child._mixes(A, B, 2, budget)
+            return ticks - budget.ledger.account.left, found, open_
+        # Setting up the mixes of two moves each, and the one pair of them, worked out exactly; then a program for each side.
+        setup = (1 + child.BATCH) * child.PAIR + 3**4 * child.MIXING
+        price = child.TIE[0] + child.TIE[1] * 4
+        spent, found, open_ = search(tie, tie, 10**9)
+        self.assertEqual(len(runs), 2)
+        self.assertAlmostEqual(spent, setup + 2 * price)
+        self.assertEqual((len(found), open_), (1, 1))
+        # Where the purse holds one program, the second side's is never run, and the pair is open: neither found nor ruled out.
+        spent, found, open_ = search(tie, tie, setup + price + 1)
+        self.assertEqual((len(runs), len(found), open_), (1, 0, 1))
+        self.assertAlmostEqual(spent, setup + price)
+        spent, found, open_ = search(tie, tie, setup + price - 1)
+        self.assertEqual((runs, len(found), open_), ([], 0, 1))
+        self.assertAlmostEqual(spent, setup)
+        # A pair whose rows pin both mixes down runs no program, and pays for none.
+        spent, found, open_ = search(*clear, 10**9)
+        self.assertEqual((runs, len(found), open_), ([], 1, 0))
+        self.assertAlmostEqual(spent, setup)
+
+    def test_ends_that_four_digits_write_alike_are_written_with_the_digits_to_tell_them_apart(self):
+        # random_4_11 read "you get 3 to 3", in the form and the desk alike.
+        self.assertEqual(openspiel._span([2.99999, 3.00001], "euros"), "2.99999 to 3.00001 euros")
+        self.assertEqual(openspiel._span([3.0, 3.0], ""), "3")
+        self.assertEqual(openspiel._span([1.25, 3.5], "euros"), "1.25 to 3.5 euros")
+        self.assertEqual(openspiel._span([F(3), F(3) + F(1, 10**40)], ""), "3")
+
+
 @unittest.skipUnless(HAS, "OpenSpiel is not installed")
 class PlatformTests(unittest.TestCase):
     """Where floating point decides, pinned. NumPy's determinant and solve set pairs of mixes aside against 1e-8 and LOOSE;
@@ -2116,7 +2354,7 @@ class PlatformTests(unittest.TestCase):
 
 # kicks and flu go through NumPy's thresholds, col_zero through HiGHS and a way learning found beside the counted ones, and
 # dealt through learning alone.
-FLOATED = {("Darwin", "arm64"): dict(kicks="21c3200019766496", flu="802a9fdc27bcf4fc", col_zero="e62c325091056795", dealt="ad3ebbe940bf0dd7")}
+FLOATED = {("Darwin", "arm64"): dict(kicks="4b9d93937a67e33d", flu="d2eab3eb2305450b", col_zero="2be73608bcef617b", dealt="ad3ebbe940bf0dd7")}
 
 
 if __name__ == "__main__":

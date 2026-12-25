@@ -51,6 +51,17 @@ function same(x, v) {
 function listed(parts) {
   return parts.length<2 ? parts.join("") : parts.slice(0,-1).join(", ")+" and "+parts.at(-1);
 }
+// Where learning found no way to settle, why counting found none either, in the solver's own sentence.
+const UNCOUNTED={plans:"the game has too many plans to go through them all",
+  long:"its numbers are too long to count every combination of plans exactly",
+  work:"working out what every combination of plans gives would take more work than counting may do"};
+export function unfound(looked) {
+  if (!looked.counted) return "Counting was not done, as "+UNCOUNTED[looked.why||(looked.long?"long":"plans")]+".";
+  if (looked.cut) return "Counting stopped before it found one.";
+  if (looked.open_ties) return "Where moves pay the same, counting could not check every mix.";
+  if (looked.at_most_two) return "Counting found none in which at most two sides mix.";
+  return "Counting found none either.";
+}
 function make(tag, cls, text) {
   const node=document.createElement(tag);
   if (cls) node.className=cls;
@@ -339,7 +350,8 @@ export function show(place, check, context) {
         draw(learned.play);
         tell(learned.gets||[],learned.gains);
         say.textContent="No way to settle was found: "+sides.map((_,k)=>learned.gains?.[k]>0?read.who(k)+" could still gain "+
-          number(learned.gains[k]):"").filter(Boolean).join(", ")+". There is no answer to show; the bars are where learning stopped.";
+          number(learned.gains[k]):"").filter(Boolean).join(", ")+". "+unfound(shows.looked||{})+
+          " There is no answer to show; the bars are where learning stopped.";
         turning("Way",0,1,()=>{});
       } else {
         const {place:at,also}=way;
@@ -394,8 +406,11 @@ export function show(place, check, context) {
         // Answers that read the same are one; what you get is said over them all, from the least to the most.
         const told=[...new Set(row.places.map(words))];
         const joined=told.length===1 ? told[0] : told.length===2 ? told[0]+", or equally "+told[1] : "in any of "+told.length+" ways";
+        // What you get over the answers, as the sentence writes it: where four digits write both ends alike, with the digits
+        // it takes to tell them apart.
         const got=row.places.map(place=>place.gets[me]), low=Math.min(...got), high=Math.max(...got);
-        const span=high-low<=1e-9*(1+Math.abs(high)) ? read.amount(low) : number(low)+" to "+read.amount(high);
+        const span=row.you!=null ? row.you+(read.unit?" "+read.unit:"") :
+          high-low<=1e-9*(1+Math.abs(high)) ? read.amount(low) : number(low)+" to "+read.amount(high);
         // The sentence's words, and where it stopped early or left ties open, the sentence's words for that; then how many
         // answers there are, which only the form says.
         say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+

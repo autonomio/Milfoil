@@ -1041,8 +1041,14 @@ def _told(values, against=None):
 
 
 def _span(values, unit):
+    """From the least to the most of these amounts, or one where they are the same; where four digits write the two ends alike,
+    with as many places after the point as it takes to tell them apart."""
     low, high = min(values), max(values)
-    return _amount(low, unit) if high - low <= 1e-9 * (1 + abs(high)) else f"{_show(low)} to {_amount(high, unit)}"
+    if high - low <= 1e-9 * (1 + abs(high)):
+        return _amount(low, unit)
+    if _show(low) != _show(high):
+        return f"{_show(low)} to {_amount(high, unit)}"
+    return _told(values) + (f" {unit}" if unit else "")
 
 
 def _spread(values, unit):
@@ -1198,6 +1204,21 @@ def _why(looked):
     return looked.get("why") or ("long" if looked.get("long") else "plans")
 
 
+def _unfound(looked):
+    """Where learning found no way to settle, why counting found none either, in a sentence: it was not done, it stopped, it
+    could not check every mix where moves tie, or it went through the mixes it looks at."""
+    if not looked.get("counted"):
+        why = _UNCOUNTED[_why(looked)]
+        return f"Counting was not done, as {why}."
+    if looked.get("cut"):
+        return "Counting stopped before it found one."
+    if looked.get("open_ties"):
+        return "Where moves pay the same, counting could not check every mix."
+    if looked.get("at_most_two"):
+        return "Counting found none in which at most two sides mix."
+    return "Counting found none either."
+
+
 def _looked(found, choosing, reader=None):
     """How hard counting looked for other places to settle, in a few words. It says there is no other way only where it
     went through every one."""
@@ -1315,8 +1336,12 @@ def _story(spec, work, found):
                      + (", and each of the others also has a move that is best whatever the rest do."
                         if all(dominant[k] is not None for k in choosing) else "."))
     if not places:
+        # Why counting found none either, and what the ends of the ranges gave, which are counted on budgets of their own.
         words.append(f"No way to play was found in which nobody gains by changing: after {found['rounds']:,} rounds of learning, a side "
-                     f"could still gain {_amount(max(learned['gains']), unit)}. There is no answer to show.")
+                     f"could still gain {_amount(max(learned['gains']), unit)}. {_unfound(found['looked'])} There is no answer to show.")
+        room = _room(spec, work, found)
+        if room:
+            words.append(room["says"])
         words.append(RISK)
         return "inconclusive", " ".join(words)
     ways = _ways(places, me)
@@ -1537,6 +1562,10 @@ def _shows(spec, work, found):
         ways = _ways(found["places"], spec["me"])
         said = {found["places"][members[0]]["group"]: text for members, text in zip(ways, _yours(found["places"], ways, spec["me"]))}
         shows["places"] = [row | dict(you=said[row["group"]]) for row in found["places"]]
+    if "answers" in shows:
+        # What you get over the answers to each plan, as the sentence says it, digits and all.
+        shows["answers"] = [row | dict(you=_span([place["gets"][spec["me"]] for place in row["places"]], "")) if row["places"] else row
+                            for row in shows["answers"]]
     shows["numbers"] = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]))
                         for name, row in spec["numbers"].items()]
     shows["room"] = [dict(name=row["name"], end=row["end"], value=float(spec["numbers"][row["name"]][row["end"]]),
