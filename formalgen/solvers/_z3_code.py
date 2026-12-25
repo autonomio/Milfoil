@@ -475,7 +475,19 @@ class _Code:
         end = handle.upper() if op == ">=" else handle.lower()
         if not (engine.is_rational_value(end) or engine.is_int_value(end) or engine.is_algebraic_value(end)):
             return None
-        return _number(number), _number(solver.model().eval(expression, model_completion=True))
+        # z3's optimizer can answer outside what it was given, as with a power. The case it found must fit everything else,
+        # and the plain solver must rule out a number nearer than the one it names.
+        kept, found = [*hard, *(other for name, other in soft if name != key)], solver.model()
+        value = found.eval(expression, model_completion=True)
+        if op == "==":
+            gap = engine.If(value >= number, value - number, number - value)
+            nearer = engine.And(expression - number < gap, number - expression < gap)
+        else:
+            nearer = expression > value if op == ">=" else expression < value
+        fits = found.eval(engine.And([*kept, engine.BoolVal(True, self.ctx)]), model_completion=True)
+        if not engine.is_true(fits) or self.check([*kept, nearer])[0] != "unsat":
+            return None
+        return _number(number), _number(value)
 
     # Words.
     def quoted(self, keys):

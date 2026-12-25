@@ -580,6 +580,17 @@ class CodeTests(unittest.TestCase):
                     'x = number("x")\nrule("x lies between -1 and 1", And(x >= -1, x <= 1))\nr = x ** 0.5 + x + 0 * a')
         self.assertEqual(found["status"], "supported", found["details"]["says"])
 
+    def test_a_smallest_change_stands_only_where_the_plain_solver_confirms_it(self):
+        """z3's optimizer can answer outside what it was given. With two to the n said to be 8, it named price at most
+        32.3333 EUR in place of 20, from a case at n 4, where two to the n is 16. At n 3 that price makes a bill of 97."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 100]}
+        head = 'n = whole("diners", 1, 4)\nrule("the diners are the people", people == n)\n'
+        found = ask(model, head + 'said("two to the n is 8", 2 ** n == 8)\nbill = price * n')
+        self.assertIn("The smallest change that lets it fail is giving up price at most 20 EUR.", found["details"]["says"])
+        found = ask(model, head + 'said("n squared is 9", n ** 2 == 9)\nbill = price * n')  # Where the optimizer's answer stands, it is kept.
+        self.assertIn("The smallest change that lets it fail is price at most 33.3333 EUR in place of 20.", found["details"]["says"])
+
     def test_division_between_whole_numbers_works_as_in_python(self):
         """From the review. 30 guests at 4 tables is 7.5 a table, where z3 alone would divide the whole numbers to 7 and
         prove the claim of at most 7."""
