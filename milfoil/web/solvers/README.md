@@ -76,7 +76,7 @@ names no solver to find it.
 - `gives`: for the result, `[tree]`, the result from the quantities. For a quantity, a list of trees, each one way to
   get it back from the result and the other quantities, the one that holds at the best guess first. A quantity that
   cannot be turned is left out. A rule may give the result alone, as where the formula is too long to turn: the thread
-  then still works the result out as the quantities move, and its result's knob stays still.
+  then still works the result out as the quantities move, and its result's knob stays still, with a line that says why.
 - `reach`: `[low, high]`, the lowest and highest result anywhere in the ranges. The result's scale spans it, so the
   claim's limit is drawn wherever a world inside the ranges can meet it. Find it with a fixed number of steps, never by
   the clock: SymPy works out a fine grid for up to three quantities and, for more, moves the most extreme draws along one

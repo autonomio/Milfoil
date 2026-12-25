@@ -60,6 +60,13 @@ MODELS = {
     # Four quantities whose highest result lies between the corners.
     "four": {"quantities": {name: {"low": 0, "high": 1} for name in "xyzv"}, "result": "r", "formula": "x*(1 - x) + y + z + v",
              "claim": ["<", 3.2]},
+    # Past the power bound: the rule forward, and back for each quantity that occurs once. SymPy looks for no chart there,
+    # so the thread bends.
+    "savings": {"quantities": {"rate": {"low": 0.01, "high": 0.08}, "start": {"low": 1000, "high": 5000, "unit": "euros"}},
+                "result": "value", "unit": "euros", "formula": "start*(1 + rate)**30", "claim": ["<", 20000]},
+    # Past the power bound, with the rate in it twice: the rule gives the payment only, so its knob stays still.
+    "mortgage": {"quantities": {"rate": {"low": 0.03, "high": 0.05}}, "result": "payment", "unit": "euros",
+                 "formula": "240000*rate/12/(1 - (1 + rate/12)**-360)", "claim": ["<", 1200]},
 }
 
 
@@ -234,6 +241,21 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(ways), 2)
         self.assertIn(0.997, [round(R.work(way, {"y": 0.5, "r": 0.504}), 9) for way in ways])
 
+    def test_a_way_that_holds_only_at_corners_where_another_root_gives_the_same_value_is_dropped(self):
+        import sympy as sp
+
+        # Both of b's ways hold only at a = b = 0, where they meet. No b in its range changes r, so the result's knob stays
+        # still, where before a pull of it sent b to an end that gives the same r.
+        power = {"quantities": {q: {"low": 0, "high": 0.01} for q in "ab"}, "result": "r", "formula": "(a + b)**1200 + a",
+                 "claim": ["<", 5]}
+        self.assertEqual(sorted(R.rule(sp, Model(power))["gives"]), ["r"])
+        # acos(1) is 0 either way: b's and d's second ways held only at corners where their cosine is 1, so whether they
+        # were kept hung on the computer's last bits.
+        wave = {"quantities": {q: {"low": 0, "high": 3} for q in "abcde"}, "result": "r", "claim": ["<", 1],
+                "formula": "sin(a)*cos(b) + sin(c) - cos(d)*e/3"}
+        found = R.rule(sp, Model(wave))["gives"]
+        self.assertEqual({q: len(ways) for q, ways in found.items()}, {"r": 1, "a": 2, "b": 1, "c": 2, "d": 1, "e": 1})
+
     def test_every_quantity_gets_the_way_that_holds_at_the_best_guess_before_any_second_way(self):
         import sympy as sp
 
@@ -407,6 +429,22 @@ class Bounds(unittest.TestCase):
         # Only l, which occurs once, comes back. Any other quantity's root would be past NODES once written.
         self.assertEqual(sorted(found["gives"]), ["l", "r"])
         self.assertEqual(R.TERMS, R.NODES // 2)
+
+    def test_sympy_counts_the_terms_it_would_multiply_out_inside_a_function_too(self):
+        import sympy as sp
+
+        names = "abcdefghijk"
+        sums = [" + ".join(n for n in names if n != skip) for skip in names[:10]]
+        ten = sp.sympify(sums[0])
+        # A sum of ten to the sixth has as many terms as there are ways to pick six of ten, repeats allowed: 5,005.
+        self.assertEqual(R._terms(sp.sin(ten**6))[0], math.comb(15, 6))
+        self.assertEqual(R._terms(sp.exp(1 / ten**6))[0], math.comb(15, 6))  # The bottom inside is multiplied out too.
+        # Inside every bound, but multiplying out inside the sines took half a minute, and q got no way back anyway.
+        spec = {"quantities": {q: {"low": 0, "high": 1} for q in "q" + names}, "result": "r", "claim": ["<", 30],
+                "formula": "q**2 + q + " + " + ".join(f"sin(({s})**6)" for s in sums)}
+        with patch.object(sp, "expand", side_effect=AssertionError("multiplied out")):
+            found = R.rule(sp, Model(spec))
+        self.assertEqual(sorted(found["gives"]), ["r"])
 
     def test_a_quantity_has_at_most_four_ways_back(self):
         import sympy as sp

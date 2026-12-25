@@ -173,8 +173,18 @@ for (const name of Object.keys(cases)) {
     expect(figure.querySelector(".thread-note")?.textContent.startsWith("No solver worked out a rule"), `${label} the thread does not say it has no rule`);
     expect(!given(holder, "average_wait"), `${label} the result can be pulled without a rule`);
   }
+  // A bent thread says so, in words true whether or not the solver looked for a chart: past a bound it does not look.
+  const note = figure.querySelector(".thread-note")?.textContent ?? "";
   if (rule && !rule.scales && rule.names.length > 1) {
-    expect(figure.querySelector(".thread-note")?.textContent.includes("bends"), `${label} a bent thread does not say so`);
+    expect(note.startsWith("This rule came without a straight-line chart, so the thread bends from scale to scale."),
+      `${label} a bent thread says ${JSON.stringify(note)}`);
+  }
+  // Where the rule gives no quantity back, the result's knob stays still, and the page says why in one line.
+  if (rule) {
+    const back = rule.names.some(q => rule.gives[q]);
+    const still = holder.querySelector(`.thread-knob[data-name="${result}"]`)?.classes().includes("still");
+    expect(still === !back, `${label} the result's knob is ${still ? "still" : "pullable"} with ways back for ${rule.names.filter(q => rule.gives[q])}`);
+    expect(note.includes(`so the ${label_(result)} knob stays still`) === !back, `${label} the note says ${JSON.stringify(note)}`);
   }
 
   // Pulling a quantity: every form hears the same world, and the result is the rule's.

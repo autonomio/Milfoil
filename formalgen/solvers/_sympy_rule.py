@@ -219,7 +219,8 @@ def _degree(e, q):
 
 
 def _terms(e):
-    """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree."""
+    """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree. A function
+    or a root stays one term, but multiplying out works inside it too, so it counts as many as its longest part."""
     if e.is_Add or e.is_Mul:
         parts = [_terms(part) for part in e.args]
         bottom = min(math.prod(b for _, b in parts), SAFE)
@@ -230,6 +231,8 @@ def _terms(e):
         # A sum of k terms to the n has at most as many terms as there are ways to pick n of them, repeats allowed.
         t, b = (1 if k == 1 else SAFE if n > 64 else min(math.comb(k + n - 1, n), SAFE) for k in (t, b))
         return (t, b) if e.exp > 0 else (b, t)
+    if (e.is_Function or e.is_Pow) and e.args:
+        return min(max(max(_terms(part)) for part in e.args), SAFE), 1
     return 1, 1
 
 
@@ -267,17 +270,27 @@ def _close(a, b, width):
     return math.isfinite(a) and abs(a - b) <= 1e-9 * (width + abs(b))
 
 
-def turned(sp, formula, name, q, w, width, points, multiply=True):
+def turned(sp, formula, name, q, w, width, points, multiply=True, corners=frozenset()):
     """The rule written to give one quantity, each way that holds at one of the points at least. The way that holds at the
-    first point, the best guess, comes first."""
-    kept = []
+    first point, the best guess, comes first. At a corner, given by its place among the points, two roots can meet, as a
+    double root does, or acos(1), or 0**(1/n): a way that holds only at corners is kept only where it gives at one of
+    them a value no other root gives, so that it adds a value somewhere."""
+    roots = []
     for root in solved(sp, formula, q, w, multiply):
         try:
             written = tree(sp, root)
         except Unwritable:
             continue
-        if written not in kept and any(_close(work(written, point), point[name], width) for point in points):
-            kept.append(written)
+        if written not in roots:
+            roots.append(written)
+    kept = []
+    for way in roots:
+        holds = [j for j, point in enumerate(points) if _close(work(way, point), point[name], width)]
+        if holds and set(holds) <= corners:
+            holds = [j for j in holds
+                     if not any(_close(work(other, points[j]), work(way, points[j]), width) for other in roots if other != way)]
+        if holds:
+            kept.append(way)
     first = [way for way in kept if points and _close(work(way, points[0]), points[0][name], width)][:1]
     return first + [way for way in kept if way not in first]
 
@@ -634,7 +647,9 @@ def rule(sp, m):
     w = symbol(sp, m.result, *span)
     gives = {m.result: [forward]}
     if bounded:  # Past the parts or the layers, not even a step that undoes the formula: each can double its ways back.
-        ways = {name: turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points[:CHECKS], within)
+        checked = points[:CHECKS]
+        corners = frozenset(j for j, point in enumerate(checked) if all(point[name] in ranges[name] for name in names))
+        ways = {name: turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], checked, within, corners)
                 for name in names}
         gives |= _spent(ways, TREES - 1, RULE_PARTS - size(forward))
     found = dict(result=m.result, names=names, gives=gives, reach=span)
