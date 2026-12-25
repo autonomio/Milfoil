@@ -354,11 +354,26 @@ for (const file of process.argv.slice(2)) {
       glyph(sentence, check);
       const drawn = show(place, check, {copy});
       drawn.pull({[first]: reach[away][0]});
-      return {sentence, place};
+      return {sentence, place, drawn};
     });
     click(copies[0].sentence.querySelector("button"));
     expect(marked(copies[0].place)[0] === to && marked(copies[1].place)[0] === away,
       `${name}: the reading's glyph played ${marked(copies[0].place)[0] === to ? "its own move" : "the copy's move"}: bars ${marked(copies[0].place)} and ${marked(copies[1].place)}`);
+    // A press on the copy's glyph counts as working in the copy: its reading speaks the move it plays, until the focus
+    // leaves the glyph or the page pulls a thread.
+    const press = copies[1].sentence.querySelector("button"), live = node => node.querySelector("p.scipy-reading").getAttribute("aria-live");
+    const heard = [live(copies[1].place)];
+    click(press);
+    const played = marked(copies[1].place)[0];
+    heard.push(live(copies[1].place));
+    (press.listeners.focusout ?? []).forEach(listen => listen({relatedTarget: null}));
+    heard.push(live(copies[1].place));
+    click(press);
+    document.activeElement = null;
+    copies[1].drawn.pull(null);
+    heard.push(live(copies[1].place), live(copies[0].place));
+    expect(played === to && heard.join() === "off,polite,off,off,polite",
+      `${name}: the copy's glyph played bar ${played} and its reading spoke as ${heard.slice(0, 4).join(", then ")}; the reading's as ${heard[4]}`);
   }
 
   const text = words(host) + " " + words(sentence);

@@ -277,10 +277,11 @@ export function glyph(sentence, check) {
   const shows = check.details.shows;
   if (!wrap(sentence, shows.token ? String(shows.token).split(" ")[0] : "", mark)) sentence.append(" ", mark);
   // The page draws each sentence's form right after it. A sentence drawn twice, as the full record repeats the reading's,
-  // has a form of its own each time, so each glyph plays the move of the form after its own sentence.
+  // has a form of its own each time, so each glyph plays the move of the form after its own sentence. A press on it counts
+  // as working in that form.
   mark.addEventListener("click", () => {
     const siblings = [...(sentence.parentNode?.children ?? [])], at = siblings.indexOf(sentence);
-    (at >= 0 && byPlace.get(siblings[at + 1]) || forms.get(check))?.replay();
+    (at >= 0 && byPlace.get(siblings[at + 1]) || forms.get(check))?.replay(mark);
   });
 }
 
@@ -337,12 +338,19 @@ export function show(place, check, context = {}) {
   const reading = el("p", "scipy-reading", "", place);
   // Where the page draws the sentence a second time, as the full record does, the copy speaks only while the reader works
   // in it, so that a pull both forms answer is read out once, by the reading's.
+  // A press on the copy's glyph counts as working in it too, until the focus leaves the glyph or the page pulls a thread.
   reading.setAttribute("aria-live", context?.copy ? "off" : "polite");
+  const quiet = event => {
+    if (!place.contains(event?.relatedTarget ?? null)) reading.setAttribute("aria-live", "off");
+  };
+  function asked(glyph) {
+    if (!context?.copy || !glyph) return;
+    reading.setAttribute("aria-live", "polite");
+    glyph.addEventListener("focusout", quiet, {once: true});
+  }
   if (context?.copy) {
     place.addEventListener("focusin", () => reading.setAttribute("aria-live", "polite"));
-    place.addEventListener("focusout", event => {
-      if (!place.contains(event.relatedTarget ?? null)) reading.setAttribute("aria-live", "off");
-    });
+    place.addEventListener("focusout", quiet);
   }
   const more = el("button", "scipy-more", "Show the numbers", place);
   more.type = "button";
@@ -761,6 +769,7 @@ export function show(place, check, context = {}) {
 
   function pull(world) {
     stop();
+    if (context?.copy && !place.contains(document.activeElement)) reading.setAttribute("aria-live", "off");
     const pulls = moved(world);
     state.world = pulls.length ? world : null;
     if (!world || !pulls.length) {
@@ -832,7 +841,7 @@ export function show(place, check, context = {}) {
   // The page asks for the one move when the sentence is read. A form drawn again under a pulled thread has been told that
   // world by then, and the move would put back the claim's own, so it leaves the pull on show. Where the reader picked a
   // setting before it, the move leaves it, and the focus, where they are. A press on the glyph plays it.
-  const made = {move: () => { if (!state.world && !state.chosen) move(); }, pull, replay: move, mark};
+  const made = {move: () => { if (!state.world && !state.chosen) move(); }, pull, replay: glyph => { asked(glyph); move(); }, mark};
   forms.set(check, made);
   byPlace.set(place, made);
   choose(0);
