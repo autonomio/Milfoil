@@ -1,4 +1,4 @@
-"""The desk's notebook, rerun and futures controls, driven in node with a small DOM stand-in."""
+"""The desk's notebook, readings, rerun and futures controls, driven in node with a small DOM stand-in."""
 
 from pathlib import Path
 import shutil

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from formalgen.milfoil import main
 from milfoil import __version__
-from test_inquiry import DISCUSSION
+from test_inquiry import DISCUSSION, without_lenses
 from milfoil.inquiry import Inquiry, Reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, replay, unpack
@@ -54,6 +54,7 @@ def study(desk):
 
 class PortableTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.path = self.root / "desk.sqlite"
         self.desk = Inquiry(self.path)

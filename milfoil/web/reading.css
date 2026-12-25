@@ -41,6 +41,14 @@ main:has(#page.doc) #story-tools .section-nav { visibility:hidden }
 .r-notes span { display:block }
 .r-notes a { display:block; padding:0; color:var(--blue); overflow-wrap:anywhere }
 .r-notes:empty { display:none }
+/* What a lens cannot see, and what its quantities are in the topic. */
+.r-blind { margin-top:14px !important; padding-left:14px; border-left:2px solid var(--edge); font-size:16px; line-height:1.5; color:var(--muted); max-width:var(--measure); text-wrap:pretty }
+.r-stands { margin-top:12px !important; display:grid; gap:9px; font-size:15px; line-height:1.4; max-width:var(--measure) }
+.r-stands:not(.r-joins) div { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:14px }
+.r-stands dt { color:var(--muted) }
+.r-stands dd { color:var(--ink); text-wrap:pretty }
+.r-fault { margin-top:12px !important; font-size:15px; line-height:1.5; color:var(--muted); overflow-wrap:anywhere }
+.r-ticket { display:inline-block; margin-top:12px; padding:0; color:var(--blue); font-size:16px }
 
 /* How we know, the setup and the next step close the document. */
 #page.doc .story-section[data-kind=evidence] { margin-top:120px; padding-top:40px; border-top:1px solid var(--rule) }
@@ -59,6 +67,8 @@ main:has(#page.doc) #story-tools .section-nav { visibility:hidden }
 .r-figure { margin-top:14px; max-width:960px }
 /* A figure in a chapter is a step of the story, so it gets the room of the text and its margin. */
 .r-wide .r-figure { margin-top:18px }
+.r-wide .r-figure-copy .mf-visual-note { margin-top:20px !important }
+.r-wide + .r-section .r-calc { margin-top:12px }
 .r-wide .r-figure .mf-drawing, .r-wide .r-figure .mf-chart { width:100% }
 .r-wide .mf-figure > .mf-note { max-width:var(--measure) }
 .r-figure-copy > span:only-child { display:none }

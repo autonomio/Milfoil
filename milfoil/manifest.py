@@ -34,12 +34,32 @@ class Projection(Record):
     terms: dict[str, Tick]
 
 
+class Translation(Record):
+    """Let an earlier output stand for an input in another unit: input = plus + times × output."""
+
+    output: str
+    times: Number = 1
+    plus: Number = 0
+    whole: bool = Field(default=False, description="Round to the nearest whole number, for an input that counts")
+    reason: str = Field(max_length=240, pattern=r"\S", description="Why the one becomes the other in this topic")
+
+    @model_validator(mode="after")
+    def _check(self):
+        if not self.times:
+            raise ValueError("A translation carries the output over, so times is not 0")
+        return self
+
+
 class Step(Record):
-    """Feed an earlier output to a downstream input in the identical unit."""
+    """Feed an earlier output to a downstream input, as it is in the identical unit or through a stated translation."""
 
     name: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$")
     model: str
-    links: dict[str, str] = Field(min_length=1)
+    links: dict[str, str | Translation] = Field(min_length=1)
+
+    def sources(self):
+        """The earlier output that each linked input reads."""
+        return {key: link if isinstance(link, str) else link.output for key, link in self.links.items()}
 
 
 class Search(Record):

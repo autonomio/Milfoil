@@ -253,6 +253,7 @@ NAMED = {
     "formalgen/phenomena/__init__.py": {"information"},
     "formalgen/preferences.py": {"information"},
     "milfoil/follow_up.py": {"information"},
+    "milfoil/looking.py": {"interval"},
     "milfoil/manifest.py": {"information"},
     "milfoil/visuals.py": {"interval"},
     "milfoil/behavior/__init__.py": {"scipy"},

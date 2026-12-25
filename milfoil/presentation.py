@@ -18,11 +18,16 @@ def preference(text):
     return "K" if "kelvin" in text else None
 
 
-def axis(unit, values, prefer=None):
-    """How to show values recorded in unit: dict(unit, scale, offset, digits, duration)."""
+def axis(unit, values, prefer=None, term=None):
+    """How to show values recorded in unit: dict(unit, scale, offset, digits, duration).
+
+    term is what the quantity stands for in a topic. Its own unit counts the same number, so nothing is converted."""
     values = [v for v in values if isinstance(v, (int, float))] or [0]
     lo, hi = min(values), max(values)
     size = max(abs(lo), abs(hi))
+    if term and term["unit"] != unit:
+        # A scale made for the topic is a rough one, so two figures say all it can.
+        return _axis(term["unit"], 1, 0, lo, hi, figures=2)
     if unit == "K" and prefer != "K":
         if prefer == "F":
             return _axis("°F", 1.8, -459.67, lo, hi)
@@ -40,11 +45,11 @@ def axis(unit, values, prefer=None):
     return _axis(unit, 1, 0, lo, hi)
 
 
-def _axis(unit, scale, offset, lo, hi, *, duration=False):
+def _axis(unit, scale, offset, lo, hi, *, duration=False, figures=3):
     span = abs(hi - lo) * scale
     reference = span or abs(lo * scale + offset)
     # Three significant figures across the range shown.
-    digits = 0 if not reference else max(0, min(6, 2 - floor(log10(reference))))
+    digits = 0 if not reference else max(0, min(6, figures - 1 - floor(log10(reference))))
     # Never more than four significant figures: 20.39 °C, not 20.390 °C.
     size = max(abs(lo * scale + offset), abs(hi * scale + offset))
     if size >= 1:
@@ -77,16 +82,17 @@ def count(n):
     return ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")[n] if n < 10 else f"{n:,}"
 
 
-def label(key):
-    return re.sub(r"_(m_s|s|kg|m|K|N|W|rad|Hz)$", "", key).replace("_", " ")
+def label(key, term=None):
+    return term["means"] if term else re.sub(r"_(m_s|s|kg|m|K|N|W|rad|Hz)$", "", key).replace("_", " ")
 
 
-def case_names(hypotheses, inputs, prefer=None):
+def case_names(hypotheses, inputs, prefer=None, terms={}):
     """Readable names for cases, from their own words or the values that set them apart."""
     names = {}
     for case, values in hypotheses.items():
-        if values and re.search(r"\d", case):
-            parts = [label(k) + " " + text(v, axis(inputs.get(k, ""), [v], prefer), compact=True)
+        # A code with a number in it says less than its values. Words written for a reading are kept.
+        if values and re.search(r"\d", case) and not (terms and " " in case.strip()):
+            parts = [label(k, terms.get(k)) + " " + text(v, axis(inputs.get(k, ""), [v], prefer, terms.get(k)), compact=True)
                      for k, v in values.items()]
             names[case] = " · ".join(parts)
         else:

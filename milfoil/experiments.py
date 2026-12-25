@@ -6,7 +6,7 @@ from functools import lru_cache
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, distribution
 import json
-from math import copysign
+from math import copysign, floor
 from pathlib import Path
 import platform
 import sys
@@ -97,11 +97,12 @@ def _bindings(manifest, trusted_base):
 
 
 def _graph(manifest):
-    """Resolve edges in declaration order. No implicit conversions or feedback loops."""
+    """Resolve edges in declaration order. A plain link needs the identical unit. Another unit needs a translation,
+    so no conversion is implicit. No feedback loops."""
     inputs, outputs, nodes = {}, {}, []
     names = set()
     for prefix, ref, links in [("", manifest.model, {})] + [
-        (step.name + ".", step.model, step.links) for step in manifest.steps
+        (step.name + ".", step.model, step.model_dump()["links"]) for step in manifest.steps
     ]:
         if prefix in names:
             raise ValueError(f"Duplicate step name: {prefix}")
@@ -117,8 +118,13 @@ def _graph(manifest):
         external = {}
         for key, unit in spec["inputs"].items():
             if key in links:
-                if links[key] not in outputs or outputs[links[key]] != unit:
-                    raise ValueError(f"{prefix}{key} needs a preceding output in {unit}")
+                link = links[key]
+                if isinstance(link, dict):
+                    if link["output"] not in outputs:
+                        raise ValueError(f"{prefix}{key} needs a preceding output. Choose from {sorted(outputs)}")
+                elif link not in outputs or outputs[link] != unit:
+                    raise ValueError(f"{prefix}{key} needs a preceding output in {unit}. For one in another unit give a "
+                                     'translation: {"output":"NAME","times":1,"plus":0,"reason":"why it stands for this"}')
             else:
                 external[key] = prefix + key
                 inputs[prefix + key] = unit
@@ -128,6 +134,14 @@ def _graph(manifest):
     if len(set(manifest.displays)) != len(manifest.displays) or not set(manifest.displays) <= outputs.keys():
         raise ValueError("Expected distinct displays from the declared model outputs")
     return nodes, inputs, {name: outputs[name] for name in manifest.displays}
+
+
+def _fed(link, outputs):
+    """What a link hands to its input."""
+    if isinstance(link, str):
+        return outputs[link]
+    value = link["plus"] + link["times"] * outputs[link["output"]]
+    return floor(value + 0.5) if link["whole"] else value
 
 
 def _neutral(m, nodes):
@@ -364,7 +378,7 @@ class _Experiment:
                 outputs = {}
                 for node in plan["nodes"]:
                     args = {k: supplied[v] for k, v in node["external"].items()}
-                    args.update({k: outputs[v] for k, v in node["links"].items()})
+                    args.update({k: _fed(v, outputs) for k, v in node["links"].items()})
                     name = node["model"]
                     try:
                         values_in_order = tuple(args[k] for k in inputs[name])
@@ -372,7 +386,8 @@ class _Experiment:
                         signs = tuple(i for i, v in enumerate(values_in_order) if v == 0 and copysign(1, v) < 0)
                         result = compute(name, signs, *values_in_order)
                     except (ArithmeticError, ValueError, TypeError) as error:
-                        raise ValueError(f"Point {index}, case {case}, model {name}: {error}") from error
+                        fed = ", ".join(f"{k} {args[k]:.6g}" for k in node["links"])
+                        raise ValueError(f"Point {index}, case {case}, model {name}{fed and f' fed {fed}'}: {error}") from error
                     outputs.update({node["prefix"] + k: v for k, v in result.items()})
                 prediction = {d: outputs[d] for d in m.displays}
                 if m.worlds:

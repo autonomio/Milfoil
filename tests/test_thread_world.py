@@ -18,7 +18,7 @@ from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.resolvent import contribution, record_for, validate
 from milfoil.world import continuation, size, WORLD_BYTES
-from test_inquiry import answer, send
+from test_inquiry import answer, send, without_lenses
 from test_research_turn import batch, prepare
 
 
@@ -39,6 +39,7 @@ def finish(desk, *supersedes):
 
 class ThreadWorldTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.home = Path(self.enterContext(TemporaryDirectory()))
         self.desk = Inquiry(self.home / "desk.sqlite")
         self.addCleanup(self.desk.db.close)

@@ -12,8 +12,10 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import Mock, patch
 
+from formalgen.phenomena import model
+from milfoil import looking, presentation
 from milfoil.activity import Cancelled
-from milfoil.inquiry import Inquiry, Reply, _calculate, codex_turn, context_for, parse_reply
+from milfoil.inquiry import Inquiry, Reply, _calculate, _design, codex_turn, context_for, parse_reply
 from milfoil.manifest import digest
 from milfoil.workbench import API, experiments, inquiry_view, serve
 
@@ -24,6 +26,13 @@ ACTIONS = ["Raise inflow", "Lower outflow", "Extend the run", "Change initial vo
 
 
 DISCUSSION = dict(kind="discussion", reason="Review the existing setup.")
+# Two lenses in one run. What the tank holds is what the heater has to warm.
+JOINED = dict(version="milfoil/experiment/v1", kind="simulation", model="balance", question="How warm is the tank after an hour?",
+              fixed={"initial": 12, "outflow": 2, "duration": 4, "capacity": 20, "water.initial_K": 290, "water.bath_K": 330,
+                     "water.G": 20, "water.power_W": 0, "water.time_s": 3600},
+              controls=dict(inflow=["2", "3", "4"]), displays=["water.temperature_K"],
+              steps=[dict(name="water", model="heat", links=dict(C=dict(
+                  output="volume", times=4186, plus=0, whole=False, reason="Each litre takes 4186 J to warm by one kelvin.")))])
 # Shared by the local and hosted CLI fixtures.
 RPC = r'''
 def emit(**data):
@@ -138,6 +147,40 @@ def assert_session_stopped(test, home):
                 sleep(.01)
 
 
+def reading(lens, check, display, quantities):
+    """What an agent writes for one lens. The quantities keep their own names and units, given as a dict."""
+    return dict(lens=lens, check=check, display=display, blind="It cannot see what nobody measured.",
+                stands=[dict(quantity=key, means=presentation.label(key), unit=unit[:24]) for key, unit in quantities.items()],
+                sees=f"When we look at this topic through {lens}, what we see is that {presentation.label(display)} follows "
+                     "what goes in and what comes out.")
+
+
+# The one reading a turn about the tank owes.
+TANK = reading("balance", 0, "volume", dict(inflow="L/s", outflow="L/s", initial="L", duration="s", capacity="L", volume="L"))
+
+
+def readings(turn):
+    """Every reading a turn owes, from its own runs, for tests about something else."""
+    alone, together = {}, None
+    due = _design(turn)["lenses"]
+    for check, lenses, receipt in looking.runs(turn["checks"]):
+        plan = receipt["plan"]
+        display = next(iter(plan["displays"]))
+        if len(lenses) == 1:
+            alone.setdefault(lenses[0], reading(lenses[0], check, display, plan["inputs"] | model(lenses[0]).SPEC["outputs"]))
+        elif set(due) <= set(lenses):
+            together = dict(check=check, display=display, sees="When we look through all of them at once, what we see is that "
+                                                               "each one sets the limits of the next.")
+    return dict(through=[alone[lens] for lens in due if lens in alone], together=together)
+
+
+def without_lenses():
+    """Let a turn answer without looking, as any could before every lens had to run. Saved inquiries hold such turns.
+
+    For tests about something else: a saved thread, the provider's process, the page."""
+    return patch.multiple("milfoil.looking", require=Mock(), cover=Mock(), account=Mock())
+
+
 def answer(*elements, choices=("Inflow", "Duration"), discussion=True):
     return dict(checks=[], no_run=DISCUSSION if discussion else None, answer=dict(
         title="Tank capacity", insight="Check the upper inflow.", elements=list(elements),
@@ -151,8 +194,12 @@ def answer(*elements, choices=("Inflow", "Duration"), discussion=True):
 def automatic(*elements, discussion=True):
     """A native reply: four actions and disclosed derivations."""
     reply = answer(*elements, choices=ACTIONS, discussion=discussion)
-    reply["answer"]["derivations"] = []
+    reply["answer"].update(derivations=[], through=[] if discussion else [TANK], together=None)
     return reply
+
+
+def prepare(design):
+    return dict(checks=[], answer=None, prepare=dict(**design, basis="Compare outcomes under the stated inputs."))
 
 
 def checks():
@@ -161,7 +208,17 @@ def checks():
     return dict(checks=[dict(purpose="Test the limit", request_json=json.dumps(request))], answer=None)
 
 
+def look(desk):
+    """Look at the open turn through one lens, as its answer requires."""
+    send(desk, "respond", reply=prepare(DESIGN))
+    send(desk, "respond", reply=checks())
+
+
 def send(desk, action, **data):
+    """An answer that says nothing of the lenses gets the readings of its turn's own runs."""
+    reply = data.get("reply")
+    if isinstance(reply, dict) and reply.get("answer") and "through" not in reply["answer"]:
+        data["reply"] = reply | dict(answer=reply["answer"] | readings(desk.book["turns"][-1]))
     return desk.update(dict(action=action, revision=desk.revision, **data))
 
 
@@ -182,9 +239,10 @@ class InquiryTests(unittest.TestCase):
         from milfoil import chat
         from milfoil.hosted import Workspace, Shares
 
-        bad = automatic()
+        bad = automatic(discussion=False)
         del bad["answer"]["elements"]
-        home = fake_codex(self, *[dict(reply=r) for r in (bad, automatic()) * 3])
+        turn = (prepare(DESIGN), checks(), bad, automatic(discussion=False))
+        home = fake_codex(self, *[dict(reply=r) for r in turn * 3])
         self.enterContext(patch.dict(os.environ, PATH=str(home) + os.pathsep + os.environ["PATH"]))
         cli = home / ".codex"
         cli.mkdir()
@@ -221,17 +279,18 @@ class InquiryTests(unittest.TestCase):
             chat.main(["--thread", "parity"])
         self.assertEqual(json.loads(out.getvalue())["title"], bad["answer"]["title"])
         calls = codex_calls(home)
-        self.assertEqual(len(calls), 6)
-        for call in calls:
+        self.assertEqual(len(calls), 12)
+        contexts = [json.loads(call["prompt"].splitlines()[-1]) for call in calls]
+        for call, context in zip(calls, contexts):
             self.assertEqual(call["model"], change["model"])
             self.assertIn('model_reasoning_effort="high"', call["args"])
-            context = json.loads(call["prompt"].splitlines()[-1])
             self.assertEqual(context["researcher_preferences"], dict(language="French", instructions="Use SI"))
-        corrections = {json.loads(c["prompt"].splitlines()[-1])["correction"] for c in calls[1::2]}
-        self.assertEqual(len(corrections), 1)
+        corrections = [context["correction"] for context in contexts if "correction" in context]
+        self.assertEqual((len(corrections), len(set(corrections))), (3, 1))
         self.assertEqual((cli / "auth.json").read_text(), "private")
 
     def test_sections_preserve_element_indices_and_old_decisions(self):
+        self.enterContext(without_lenses())
         desk = Inquiry()
         self.addCleanup(desk.db.close)
         send(desk, "turn", text="Trace the path")
@@ -252,13 +311,14 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(past["thread"]["turns"][0]["answer"]["choices"], options)
 
     def test_long_inquiry_keeps_the_decision_path_across_sessions(self):
+        self.enterContext(without_lenses())
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         desk = Inquiry(path)
         with closing(desk.db):
             send(desk, "turn", text="How much will the tank hold?")
             send(desk, "respond", reply=answer())
             self.assertEqual(desk.book["design"]["lenses"], [])
-            lenses = ["balance", "heat", "diffusion", "advection", "phase", "delay", "feedback", "radiation"]
+            lenses = ["balance", "heat", "diffusion", "advection", "phase", "delay"]
             design = DESIGN | dict(lenses=lenses, solvers=["interval", "z3"])
             send(desk, "configure", design=design)
             for i in range(40):
@@ -337,6 +397,7 @@ class InquiryTests(unittest.TestCase):
             send(desk, "turn", choice=2)
 
     def test_generated_journal_is_required_but_legacy_turns_stay_intact(self):
+        self.enterContext(without_lenses())
         desk = Inquiry()
         self.addCleanup(desk.db.close)
         send(desk, "turn", text="How does the volume change?")
@@ -485,6 +546,7 @@ class InquiryTests(unittest.TestCase):
             write(220)
 
     def test_local_codex_reports_progress_and_cancel_stops_its_whole_session(self):
+        self.enterContext(without_lenses())
         home = fake_codex(self, dict(events=2, silent=30, orphan=True), dict(reply=automatic()))
         database = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         server = self.enterContext(serve(0, database=database, responder=codex_turn))
@@ -586,6 +648,7 @@ class InquiryTests(unittest.TestCase):
         self.assertNotIn("Test the limit", json.dumps(desk.events.read()))
 
     def test_silent_active_turn_and_missed_probe_keep_running_until_confirmed_stall(self):
+        self.enterContext(without_lenses())
         home = fake_codex(self, dict(probes=["active", "idle", None, "idle", "active", "active", "active"],
                                      reply=automatic()), dict(probes=["idle", "idle"], orphan=True))
         desk = Inquiry(responder=codex_turn, monitored=True)
@@ -622,6 +685,7 @@ class InquiryTests(unittest.TestCase):
         self.assertLess(monotonic()-start, 5)
 
     def test_desktop_progress_observes_only_its_own_turn_without_retrying(self):
+        self.enterContext(without_lenses())
         from contextlib import redirect_stdout
         from io import StringIO
         from milfoil import chat
@@ -658,6 +722,7 @@ class InquiryTests(unittest.TestCase):
             codex_turn({})
 
     def test_motion_is_data_and_the_playhead_is_shared(self):
+        self.enterContext(without_lenses())
         desk = Inquiry()
         self.addCleanup(desk.db.close)
         send(desk, "turn", text="Show the motion")
@@ -677,6 +742,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual(context_for(desk.book)["inspected"], dict(title="Travel", element=0, progress=50))
 
     def test_delete_removes_an_inquiry_and_its_history_but_never_its_forks(self):
+        self.enterContext(without_lenses())
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         desk = Inquiry(path)
         self.enterContext(closing(desk.db))
@@ -719,6 +785,7 @@ class InquiryTests(unittest.TestCase):
         self.assertEqual((state["library"], state["thread"]["id"]), ([], desk.book["id"]))
 
     def test_waiting_turn_can_be_reopened_and_retried_under_codex(self):
+        self.enterContext(without_lenses())
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         attached = Inquiry(path)
         with closing(attached.db):
@@ -738,6 +805,7 @@ class InquiryTests(unittest.TestCase):
         respond.assert_called_once()
 
     def test_an_interrupted_question_can_be_asked_again_in_other_words(self):
+        self.enterContext(without_lenses())
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
         attached = Inquiry(path)
         with closing(attached.db):
@@ -800,15 +868,16 @@ class InquiryTests(unittest.TestCase):
         preview = checked["previews"]["0"]
         self.assertEqual(preview.keys(), {"case", "x", "y", "note"})
         self.assertRegex(preview["note"], r"^Volume rises from [\d.]+ L to [\d.]+ L as inflow goes from ")
-        ready = request(data=dict(action="respond", revision=checked["revision"], reply=answer(PLOT, discussion=False)))
+        ready = request(data=dict(action="respond", revision=checked["revision"], reply=automatic(PLOT, discussion=False)))
         self.assertEqual(ready["thread"]["phase"], "ready")
         self.assertEqual(ready["drawings"]["0"]["figure"]["y"], "volume")
         # The canvas reads in the asker's units. The receipt keeps the lens's own.
         figure = ready["drawings"]["0"]["figure"]
         self.assertEqual((figure["display"]["x"]["unit"], figure["display"]["y"]["unit"]), ("L/s", "L"))
         self.assertRegex(figure["note"], r"^Volume rises from [\d.]+ L to [\d.]+ L as inflow goes from [\d.]+ L/s ")
-        self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "evidence", "setup"])
-        self.assertEqual(ready["sections"][0]["element"], 0)
+        self.assertEqual([s["kind"] for s in ready["sections"]], ["lead", "lens", "evidence", "setup"])
+        # The plot is the reading's own, so it stands with the reading and not under the headline.
+        self.assertEqual([s["element"] for s in ready["sections"][:2]], [None, 0])
         self.assertEqual(request()["drawings"], ready["drawings"])
         # A rerun asks the engine again with other givens. The saved turn and the revision stay as they were.
         thread = ready["thread"]["id"]

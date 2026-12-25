@@ -137,7 +137,7 @@ def _previous(root, sha, incoming, api, legacy):
                 current.pop("sources", None)
             if "justifications" in prior:
                 current["justifications"] = current.get("justifications", [])[:len(prior["justifications"])]
-            for key in ("id", "formulation", "limits", "no_run", "replayed", "justifications"):
+            for key in ("id", "formulation", "limits", "broken", "no_run", "replayed", "justifications", "follow_up"):
                 if key not in prior:
                     current.pop(key, None)
         if canonical(current) != canonical(prior):

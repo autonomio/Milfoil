@@ -14,6 +14,7 @@ import {board} from "./board.js";
 import {watch, seen, stale, returned, arrived} from "./renew.js";
 import {solverForms, keepFocus} from "./solver-forms.js";
 import {drawThread, settles} from "./thread.js";
+import {used, counts, account, claimed} from "./used.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -480,11 +481,13 @@ $("delete-inquiry").onclick=async()=>{
   // The deleted row took the focus with it.
   if (state.layout.left) $("find").focus();
 };
-// The status bar and the Setup panel say the same thing: what the shown turn used, and what the next one will.
+// The status bar and the Setup panel say the same thing: what ran in the shown turn, and what the next one is asked to use.
 const counted=spec=>[plural(spec.lenses.length,"lens"), plural(spec.solvers.length,"solver")].join(" · ");
 function setupSummary(turn,index) {
   const {design:next}=state.thread;
-  if (turn?.formulation) return "Turn "+(index+1)+" used "+counted(turn.formulation);
+  const ran=turn?.answer && counts(used(turn));
+  if (ran) return "Turn "+(index+1)+" ran "+ran;
+  if (turn?.formulation) return counted(turn.formulation);
   if (next.lenses.length || next.solvers.length) return counted(next);
   return "Lenses chosen per turn";
 }
@@ -496,15 +499,26 @@ function setupNote() {
   const section=state.layout.setup, note=$("setup-note");
   note.hidden=section==="rubric";
   if (note.hidden) return;
-  const {turn,index}=shownTurn(), used=turn?.formulation?.[section];
-  const names=used?.map(id=>section==="lenses"?catalog.lenses[id]?.name||id:solverNames[id]||id).join(", ");
-  note.textContent=(used ? "Turn "+(index+1)+" used "+(names||"no "+section)+". " : "")+
-    (design[section].length ? "The next turn uses the "+section+" checked here." :
-      "With none checked, Milfoil chooses the "+section+" for each turn.");
+  const {turn,index}=shownTurn(), rows=turn?.answer ? used(turn)[section] : [];
+  const names=rows.filter(row=>row.ran).map(nameOf).join(", ");
+  const lenses=section==="lenses", most=words[catalog.most]||catalog.most, extra=design.lenses.length-catalog.most;
+  note.textContent=(rows.length ? "Turn "+(index+1)+" ran "+(names||"none of its "+section)+". " : "")+
+    (lenses && extra>0 ? "A turn looks through "+most+" lenses at most. Uncheck "+extra+" to apply this setup." :
+      design[section].length ? lenses ? "The next turn looks through every lens checked here, "+most+" at most." :
+        "The next turn is asked to use the solvers checked here." :
+      "With none checked, Milfoil chooses "+(lenses ? "up to "+most+" lenses" : "the solvers")+" for each turn.");
+}
+const words=["no","one","two","three","four","five","six","seven","eight","nine"];
+// A full setup takes no further lens until one is unchecked. A saved one may hold more than a turn looks through.
+function capLenses() {
+  const n=design.lenses.length, full=state.layout.setup==="lenses" && n>=catalog.most;
+  for (const box of $("options").querySelectorAll("input")) box.disabled=full && !box.checked;
+  $("save").disabled=n>catalog.most;
 }
 function options() {
   const section=state.layout.setup, rubric=section==="rubric", list=$("options");
-  const {turn,index}=shownTurn(), used=turn?.formulation?.[section]||[];
+  const {turn,index}=shownTurn();
+  const ran=turn?.answer && !rubric ? used(turn)[section].filter(row=>row.ran).map(row=>row.id) : [];
   setupNote();
   $("grades").hidden=section!=="lenses";
   $("criterion").hidden=!rubric;
@@ -535,9 +549,10 @@ function options() {
       else design[section]=design[section].filter(v=>v!==id);
       countSetup();
       setupNote();
+      capLenses();
     };
     const copy=add(item,"div","",name);
-    if (used.includes(id)) add(copy,"span","used","Turn "+(index+1));
+    if (ran.includes(id)) add(copy,"span","ran-in","Ran in turn "+(index+1));
     if (standing) {
       const grade=add(item,"small","",standing.grade);
       // A check mark for the great ones leaves the others readable.
@@ -560,6 +575,7 @@ function options() {
     });
   }
   if (!list.childElementCount) add(list,"p","muted","No matches");
+  capLenses();
 }
 function countSetup() {
   for (const b of document.querySelectorAll("[data-section]")) {
@@ -675,11 +691,8 @@ function draftAbout(text, from) {
   if (source) setTimeout(()=>source.scrollIntoView({block:"nearest",behavior:motionOK()?"smooth":"auto"}),460);
 }
 const motionOK=()=>!matchMedia("(prefers-reduced-motion: reduce)").matches && document.documentElement.dataset.motion!=="reduced";
-function approach(parent, spec) {
-  if (spec.lenses.length) add(parent,"p","",spec.lenses.map(id=>catalog.lenses[id].name).join(" · "));
-  if (spec.solvers.length) add(parent,"p","",spec.solvers.map(id=>solverNames[id]||id).join(" · "));
-  if (spec.rubric) add(parent,"p","",spec.rubric);
-}
+const nameOf=({id,kind})=>(kind==="lens" ? catalog.lenses[id]?.name : solverNames[id])||id;
+const whatRan=(parent,turn)=>account(parent,turn,{add,icon,nameOf});
 function details(parent, name) {
   const node=add(parent,"details");
   add(node,"summary","",name);
@@ -702,11 +715,12 @@ function files(parent,answer,index) {
   }
 }
 function runLabel(turn) {
-  if (!turn.checks.length) return "No calculation · "+(turn.no_run?.reason||"None recorded");
+  // The account of what ran gives the reason, where the turn had any lens or solver to run.
+  if (!turn.checks.length) return "No calculation"+(counts(used(turn)) ? "" : " · "+(turn.no_run?.reason||"None recorded"));
   const count=turn.checks.filter(c=>c.response.ok && c.request.operation==="experiment").length;
   return (count?plural(count,"experiment"):plural(turn.checks.length,"check"))+
     (turn.replayed?" · Replay matched checks":turn.replayed===false?" · Incomplete solver check":"")+
-    (turn.limits?.length?" · Partial setup":"")+(turn.answer?.derivations?.length?" · Outside work":"");
+    (turn.answer?.derivations?.length?" · Outside work":"");
 }
 function executionLog(parent, index) {
   const thread=state.thread.id, log=details(parent,"Recent events on this desk");
@@ -735,7 +749,6 @@ function verdict(check) {
     (at?": "+Object.entries(at).map(([k,v])=>k+" = "+v).join(", "):"")+
     (check.counterexample?.value!=null?" gives "+check.counterexample.value:"")+".";
 }
-const claimed=({result})=>Object.values(result?.result?.evidence?.profiles || result?.profiles || {}).flat();
 // A claim whose solvers each say what they found. Say once what they were asked, with what it rests on and its ranges,
 // if it has any, then what each one found. A claim with neither leaves its second line empty.
 function told({claim,evidence}) {
@@ -778,7 +791,7 @@ function targetLines(receipt) {
   });
 }
 function evidence(parent, turn, index) {
-  const {checks,formulation,limits}=turn;
+  const {checks,formulation}=turn;
   const record=state.execution[index];
   const block=add(parent,"section","evidence");
   label(block,runLabel(turn));
@@ -813,9 +826,6 @@ function evidence(parent, turn, index) {
       for (const [i,side] of ["explanation","alternative"].entries())
         add(block,"p","","Hypothesis "+(i+1)+" · "+contrast.predictions[side]);
     }
-  }
-  for (const {item,reason} of limits||[]) {
-    add(block,"p","",(catalog.lenses[item]?.name||solverNames[item]||item)+" omitted · "+reason);
   }
   const outside=turn.answer.derivations;
   if (checks.length) {
@@ -1009,7 +1019,7 @@ function canvas(parent,turn,index,anchor) {
           }});
       }
       if (several) futures({key:thread.id+":"+index+":"+i,stage:scene,drawing:drawings[i],saved,reading:selected.reading??null,
-        ask:$("composer").hidden?null:draftAbout,add,button,icon});
+        compare:sections.some(section=>section.element===i && section.sees),ask:$("composer").hidden?null:draftAbout,add,button,icon});
       scene.paint();
       steady(scene.node());
       return;
@@ -1029,6 +1039,8 @@ function canvas(parent,turn,index,anchor) {
     }
   }
   const built=readAnswer(parent,{turn,answer,sections,add,button,details,runLabel,parts:{
+    // The readings say what each lens showed. A turn from before them, or one with an idle solver, says what ran.
+    used:holder=>(answer.through?.length || turn.broken?.length) && used(turn).solvers.every(row=>row.ran) ? null : whatRan(holder,turn),
     // A figure's notes and controls go above it.
     figure:(holder,i)=>{
       const copy=add(holder,"div","r-figure-copy");
@@ -1182,9 +1194,9 @@ function thread(parent) {
       files(step,answer,i);
       const spec=turn.formulation||turn.design;
       if(spec.rubric||spec.lenses.length||spec.solvers.length||turn.checks.length||answer.contrast) {
-        const d=details(step,[plural(spec.lenses.length,"lens"),plural(spec.solvers.length,"solver"),
-          runLabel(turn)].join(" · "));
-        approach(d,spec);
+        const d=details(step,[counts(used(turn)),runLabel(turn)].filter(Boolean).join(" · "));
+        whatRan(d,turn);
+        if (spec.rubric) add(d,"p","",spec.rubric);
         evidence(d,turn,i);
       } else add(step,"p","run-note",runLabel(turn));
       if(answer.question) add(step,"div","ask",answer.question);

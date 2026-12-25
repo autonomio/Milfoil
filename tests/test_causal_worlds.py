@@ -7,6 +7,7 @@ import unittest
 from milfoil import compile_experiment, fork, replay, run_experiment
 from milfoil.agent import run
 from milfoil.findings import excerpt
+from milfoil.looking import _chances, compared
 from milfoil.manifest import read_document
 
 
@@ -49,6 +50,29 @@ class CausalWorldTests(unittest.TestCase):
         self.assertEqual(rows["none=0.35|reminder=0.75"], dict(reminder=.60, none=.50))
         self.assertEqual(rows["none=0.65|reminder=0.45"], dict(reminder=.45, none=.65))
         self.assertIsNone(result["worlds"]["next_intervention"])
+
+    def test_the_figure_keeps_to_the_explanations_still_open(self):
+        doc = couple()
+        doc["worlds"]["actions"]["listen"].update(successes=8)
+        first = run_experiment(doc)
+        rows = _chances(first, 0)["items"]
+        self.assertEqual((rows[0]["values"], rows[0]["detail"]), ([70.8, 85.4, 100], "8 of 8 assumed."))
+        failed = run_experiment(fork(first, observation=dict(test="0:listen", value=0)))
+        rows = _chances(failed, 0)["items"]
+        self.assertEqual((rows[0]["values"], rows[0]["detail"]), ([70.8] * 3, "8 of 8 assumed, then 0 of 1 more."))
+        self.assertTrue(compared(failed).startswith("The chance is 70.8% with listen, 62.5 to 70.8% with "))
+        # Results no explanation allows leave no average. The marks return to the records.
+        for action in doc["worlds"]["actions"].values():
+            action.update(successes=action["total"])
+        doc["design"]["observations"] = [dict(test="0:listen", value=0)]
+        contradicted = run_experiment(doc)
+        self.assertIsNone(contradicted["result"]["worlds"]["decision"])
+        figure = _chances(contradicted, 0)
+        self.assertEqual([row["values"] for row in figure["items"]], [[100] * 3] * 3)
+        self.assertIn("nearest its own record", figure["description"])
+        # An inquiry saved before studies held a decision still opens.
+        del contradicted["result"]["worlds"]["decision"]
+        self.assertEqual(_chances(contradicted, 0), figure)
 
     def test_counterfactual_rates_in_scientific_notation(self):
         doc = couple()

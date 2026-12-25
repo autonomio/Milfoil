@@ -121,7 +121,7 @@ def _adjust(v, unit, shown, example=None):
     return dict(step=step, min=low, max=high, whole=whole)
 
 
-def refusal(message, receipt, prefer=None, fixed=None):
+def refusal(message, receipt, prefer=None, fixed=None, terms={}):
     """An engine refusal in the reader's words: where the sweep left the lens, then the lens's own domain.
     The place is the setting along the sweep. Givens held at one value, changed or not, are the same everywhere."""
     found = _POINT.fullmatch(message or "")
@@ -135,8 +135,8 @@ def refusal(message, receipt, prefer=None, fixed=None):
         controls = row["controls"] | {k: v for k, v in (fixed or {}).items() if k in row["controls"]}
         moving = [k for k in controls if len({r["controls"][k] for r in rows}) > 1] or list(controls)
         where = " at " + ", ".join(
-            presentation.label(k).replace(".", " ") + " " +
-            presentation.text(controls[k], presentation.axis(units.get(k, ""), [controls[k]], prefer), compact=True)
+            presentation.label(k, terms.get(k)).replace(".", " ") + " " +
+            presentation.text(controls[k], presentation.axis(units.get(k, ""), [controls[k]], prefer, terms.get(k)), compact=True)
             for k in moving)
     return f"Outside the {FAMILIES[lens]['name'] if lens in FAMILIES else lens} lens{where}. {domain}"
 
@@ -146,14 +146,19 @@ def adjustable(saved):
     return list(held(saved))[:_GIVENS]
 
 
-def givens(saved, receipt, prefer=None):
+def givens(saved, receipt, prefer=None, terms={}):
     """What an experiment held fixed, in the reader's units, and how to adjust each value."""
     units, examples = receipt["plan"]["inputs"], _examples(receipt["plan"])
     values, found = held(saved), []
     for key in adjustable(saved):
         v = values[key]
         unit = units.get(key, "")
-        shown = presentation.axis(unit, [v], prefer)
-        found.append(dict(key=key, label=presentation.label(key).replace(".", " "), value=v, unit=unit,
-                          shown=shown | dict(unit=_inline(shown["unit"])), **_adjust(v, unit, shown, examples.get(key))))
+        term = terms.get(key)
+        # A figure in the topic's words leaves out what was set to nothing and has no meaning there.
+        if terms and not term and not v:
+            continue
+        shown = presentation.axis(unit, [v], prefer, term)
+        found.append(dict(key=key, label=presentation.label(key, term).replace(".", " "), value=v, unit=unit,
+                          shown=shown if term else shown | dict(unit=_inline(shown["unit"])),
+                          **_adjust(v, unit, shown, examples.get(key))))
     return found

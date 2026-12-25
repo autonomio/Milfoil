@@ -9,7 +9,8 @@ const capitals = {
   Y:"002340 2326", Z:"00400646", 0:"103041453616050110 0541", 1:"122026 1636",
   2:"01103041420646", 3:"004023334445361605", 4:"3036 300444", 5:"4000033344453606",
   6:"4030100105163645443303", 7:"004016", 8:"130201103041423313041636454433",
-  9:"430301103041453606", "/":"0640", "-":"0343", ".":"2526", "·":"2323", "°":"1020211110", " ":""
+  9:"430301103041453606", "/":"0640", "-":"0343", ".":"2526", "·":"2323", "°":"1020211110",
+  "'":"2021", "’":"2021", ",":"2617", "%":"0640 0010110100 3545463635", " ":""
 };
 import {axis as tickStyle, figures, group} from "./visual-kit.js";
 
@@ -37,6 +38,13 @@ function letters(parent, text, x, y, end = false) {
   });
   svg("path",{d, transform:"translate("+(x-(end?chars.length*10:0))+" "+(y-10)+") scale(1.66667)",
     "stroke-width":.6},parent);
+}
+// An axis says what it shows and its unit. A name too long for the pen is set in type, and cut with its full text at hand.
+function title(plot, text, x, y, room, end = false) {
+  if (text.length*10 <= room) return letters(plot,text,x,y,end);
+  const most = Math.max(8,Math.floor(room/7.2)), cut = text.length > most;
+  const node = svg("text",{x,y,"text-anchor":end?"end":"start"},plot,cut ? text.slice(0,most-1).trimEnd()+"…" : text);
+  if (cut) svg("title",{},node,text);
 }
 // Pen lettering that scales with CSS height, for stamps and small labels.
 export function lettering(parent, text, cls = "") {
@@ -67,14 +75,16 @@ export function shown(v, a, unit = true) {
   text = text.replace("-","−");
   return unit && a.unit ? text+" "+a.unit : text;
 }
-export const name = key => key.replace(/_(m_s|s|kg|m|K|N|W|rad|Hz)$/,"").replaceAll("_"," ");
+// What a quantity is called: by what it stands for in the topic where a reading says so, else by its own name.
+export const name = (key, terms) => terms?.[key]?.means ?? key.replace(/_(m_s|s|kg|m|K|N|W|rad|Hz)$/,"").replaceAll("_"," ");
 // A figure runs along a control, or along a model input that adds up several controls.
 export const axis = (row, x) => x === null ? row.index+1 : row.controls[x] ?? row.inputs?.[x];
 // Without one axis, each setting is named by the controls that change from setting to setting.
 export const varied = rows => Object.keys(rows[0]?.controls ?? {}).filter(k => rows.some(r => r.controls[k] !== rows[0].controls[k]));
-export const setting = (row, keys, plan) => keys.length ?
-  keys.map(k => name(k)+" "+number(row.controls[k])+(plan.inputs[k] ? " "+plan.inputs[k] : "")).join(" · ") :
-  "Setting "+(row.index+1);
+export const setting = (row, keys, plan, terms) => keys.length ? keys.map(k => {
+  const unit = terms?.[k]?.unit ?? plan.inputs[k];
+  return name(k,terms)+" "+number(row.controls[k])+(unit ? " "+unit : "");
+}).join(" · ") : "Setting "+(row.index+1);
 
 function ticks(lo,hi,n) {
   const width = (hi-lo)/n, power = 10**Math.floor(Math.log10(width));
@@ -126,8 +136,9 @@ export function draw(plot, state) {
     }
     const path = (d,pen) => svg("path",{d,class:pen},plot);
     path("M"+left+" "+top+"V"+bottom+"H"+right,"p2");
-    letters(plot,name(y)+" / "+(sy?.unit ?? plan.displays[y]),left,14);
-    letters(plot,x===null?"SETTING":name(x)+" / "+(sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,true);
+    const {terms} = figure, measure = (key,unit) => name(key,terms)+(unit || !terms?.[key] ? " / "+unit : "");
+    title(plot,measure(y,sy?.unit ?? plan.displays[y]),left,14,w-left);
+    title(plot,x===null?"SETTING":measure(x,sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,right,true);
     // Ticks fall on round values of the shown unit, then map back to engine units.
     const back = (v,a) => a ? (v-a.offset)/a.scale : v;
     // Tick numbers are written as on every figure, in one style per axis.

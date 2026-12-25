@@ -57,6 +57,9 @@
 .mf-readout :is(span,output) { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .mf-readout span { flex:none; max-width:45% }
 .mf-readout output { flex:0 1 auto; margin-left:auto; font-size:24px; line-height:1.45; color:var(--ink) }
+/* With no case picker in the line, the name takes all the room the value leaves. */
+:is(.mf-readout:not(:has(select)), .mf-figure:has(.futures-line) .mf-readout) span { flex:0 1 auto; max-width:none }
+:is(.mf-readout:not(:has(select)), .mf-figure:has(.futures-line) .mf-readout) output { flex:none; max-width:55% }
 .mf-readout { min-height:calc(24px * 1.45) }
 .mf-readout select { flex:none; max-width:40%; background:var(--paper); color:var(--ink); font:inherit; cursor:pointer }
 .mf-chart { width:100%; height:clamp(248px,40cqw,344px); --danger:#24324a }

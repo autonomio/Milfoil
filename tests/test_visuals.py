@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks
+from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks, without_lenses
 from milfoil.execution import Derivation
 from milfoil.inquiry import Inquiry, Reply, _Completion, _read, _stated, context_for, parse_reply
 from milfoil.manifest import canonical, digest
@@ -52,6 +52,9 @@ def answer(desk, elements):
 
 
 class VisualTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(without_lenses())
+
     def test_all_forms_survive_selection_portability_and_fork(self):
         self.assertEqual((len(CATALOG), len(OFFERED)), (36, 27))
         for form, info in CATALOG.items():
@@ -186,6 +189,9 @@ HERE = Path(__file__).parent
 
 class RenderTests(unittest.TestCase):
     """Every form drawn as a reader would see it, at four widths."""
+
+    def setUp(self):
+        self.enterContext(without_lenses())
 
     def test_fixture_covers_every_form_within_the_contract(self):
         cases = json.loads((HERE / "fixtures" / "visuals.json").read_text())

@@ -108,6 +108,9 @@ function picture(answer) {
   return {element:at,description:answer.elements[at].description,goal:items[root],branches};
 }
 
+// What the topic looks like through each lens, and through all of them at once.
+const LOOKS=new Set(["lens","broken","together"]);
+
 // Text sections keep their order. A label starts a chapter, and the sections after it belong to it.
 // A figure titled with a chapter's label is read in that chapter wherever the agent put it: before
 // its passages it opens the chapter, after them it closes it. Any other figure stays among the text.
@@ -115,7 +118,7 @@ function chapters(order, labels) {
   const list=[], later=[];
   let current=null;
   order.forEach((section,i)=>{
-    if (i===0 || section.kind!=="text" && section.element==null) return;
+    if (i===0 || LOOKS.has(section.kind) || section.kind!=="text" && section.element==null) return;
     const told=section.kind==="text", key=group(section.title);
     if (!told && labels.some(label=>near(label,key))) { later.push([i,key]); return; }
     if (!current || told && key && key!==fold(current.label)) list.push(current={label:told?eyebrow(section.title)[0]:"",sections:[]});
@@ -144,7 +147,8 @@ function arrange(sections, answer, hero, labels) {
     if (section.kind==="lead") {
       order.push({...section,element:null});
       if (section.element!=null) place(section.element);
-    } else if (section.element!=null) place(section.element);
+    } else if (LOOKS.has(section.kind)) order.push(section);
+    else if (section.element!=null) place(section.element);
     else order.push(section.kind==="evidence"?{...section,plots}:section);
   }
   return order;
@@ -191,6 +195,13 @@ export function reading(page, {turn, answer, sections, add, button, details, run
   const branches=pic?.branches ?? (labelled.length>1 ?
     labelled.map(c=>(c.branch={label:c.label,detail:"",gist:said(c.sections.find(i=>order[i].kind==="text") ?? c.sections[0]),options:[],chapter:c})) :
     parts_.flatMap(c=>c.sections).map(i=>({label:eyebrow(order[i].title)[1],detail:"",gist:said(i),options:[],chapter:{sections:[i]},plain:true})));
+  // The lenses open the answer as a chapter of their own, ahead of what is made of them.
+  const looks=order.flatMap((s,i)=>LOOKS.has(s.kind)?[i]:[]);
+  if (looks.length) {
+    const chapter={label:"Through the lenses",sections:looks,looks:true};
+    parts_.unshift(chapter);
+    branches.unshift({label:chapter.label,detail:"",gist:looks.map(i=>order[i].title).join(" · "),options:[],chapter});
+  }
   const at=kind=>order.findIndex(s=>s.kind===kind);
   const proof=at("evidence"), next=at("review");
   const slides=[], threads=[];
@@ -254,6 +265,34 @@ export function reading(page, {turn, answer, sections, add, button, details, run
     else parts.figure(slide,element);
   }
 
+  // One lens at a time and then all of them: what we see, what stands for what, and the figure of that run.
+  function look(slide, i) {
+    const {kind,title,element,sees,blind,stands,joins,fault,url,number}=order[i];
+    const body=add(slide,"div","r-section"), words=add(body,"div","r-words"), margin=add(body,"div","r-margin");
+    add(words,"h3","r-head",title);
+    if (kind==="broken") {
+      add(words,"p","r-lede","This lens is broken, so this turn could not look through it. It fails on its own worked example.");
+      add(words,"p","r-fault",fault);
+      const link=add(words,"a","r-ticket",number ? "Ticket "+number+" on GitHub" : "Post its ticket on GitHub. It is filled in");
+      link.href=url;
+      link.target="_blank";
+      link.rel="noopener";
+      return;
+    }
+    prose(words,sees,notesList(margin));
+    if (blind) add(words,"p","r-blind",blind);
+    if (element!=null) parts.figure(add(add(slide,"div","r-section r-wide"),"div","r-words"),element);
+    const box=details(add(add(slide,"div","r-section"),"div","r-words"),stands ? "What stands for what" : "How one lens feeds the next");
+    box.classList.add("r-calc");
+    const list=add(box,"dl",stands ? "r-stands" : "r-stands r-joins");
+    for (const [term,meaning] of stands ? stands.map(({quantity,means,unit})=>[quantity,means+(unit?" ("+unit+")":"")]) :
+        joins.map(({from,to,reason})=>[from+" → "+to,reason || "The same quantity in both"])) {
+      const row=add(list,"div");
+      add(row,"dt","",term);
+      add(row,"dd","",meaning);
+    }
+  }
+
   function lead(holder) {
     const slide=section(holder,0);
     slide.classList.add("r-lead");
@@ -261,9 +300,10 @@ export function reading(page, {turn, answer, sections, add, button, details, run
     if (asked) add(slide,"p","r-asked",asked);
     add(slide,"h1","r-title",answer.title);
     add(slide,"p","r-insight",answer.insight);
-    const meta=add(slide,"p","r-meta");
-    if (proof>=0) button(meta,runLabel(turn),()=>jump(proof),"link");
-    else meta.textContent=runLabel(turn);
+    const accounted=parts.used(slide), meta=add(slide,"p","r-meta");
+    const says=accounted && !turn.checks.length ? "How we know" : runLabel(turn);
+    if (proof>=0) button(meta,says,()=>jump(proof),"link");
+    else if (!accounted || turn.checks.length) meta.textContent=says;
     return slide;
   }
 
@@ -350,7 +390,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
       }
       parts.record(details(slide,answer.contrast?"Competing explanations and how to test them":"The full record"));
     } else if (kind==="setup") {
-      add(slide,"h2","r-part","Research setup");
+      add(slide,"h2","r-part","Setup for the next turn");
       parts.setup(slide);
     } else if (kind==="review") {
       add(slide,"p","r-part","Your next step");
@@ -397,6 +437,7 @@ export function reading(page, {turn, answer, sections, add, button, details, run
   parts_.forEach(chapter=>chapter.sections.forEach((i,k)=>{
     const slide=section(column,i);
     if (k===0 && chapter.label) opener(slide,chapter);
+    if (chapter.looks) return look(slide,i);
     // A figure takes the margin's width too. Its sources are in its stamp.
     const told=order[i].kind==="text";
     const body=add(slide,"div","r-section"+(told?"":" r-wide"));
