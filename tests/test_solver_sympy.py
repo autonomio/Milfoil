@@ -327,6 +327,23 @@ class Bounds(unittest.TestCase):
         for got, want in zip(found, [(-1.5 - math.sqrt(1.5**2 + 16)) / 2, (-1.5 + math.sqrt(1.5**2 + 16)) / 2]):
             self.assertAlmostEqual(got, want, places=12)
 
+    def test_sympy_never_multiplies_out_more_terms_than_one_tree_can_write(self):
+        import sympy as sp
+
+        spec = {"quantities": {q: {"low": 0, "high": 1} for q in "abcdefghijkl"}, "result": "r", "claim": ["<", 5000],
+                "formula": "(a+b+c+d)**2*(e+f+g+h)**2*(i+j+k)**2 + a*b*c*d*e*f*g*h*i*j*k + l"}
+        steps = [patch.object(sp, name, side_effect=AssertionError(f"sp.{name} was called")) for name in ("expand", "together", "Poly")]
+        for step in steps:
+            step.start()
+        try:
+            found = R.rule(sp, Model(spec))
+        finally:
+            for step in steps:
+                step.stop()
+        # Only l, which occurs once, comes back. Any other quantity's root would be past NODES once written.
+        self.assertEqual(sorted(found["gives"]), ["l", "r"])
+        self.assertEqual(R.TERMS, R.NODES // 2)
+
     def test_a_quantity_has_at_most_four_ways_back(self):
         import sympy as sp
 

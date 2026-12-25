@@ -26,7 +26,9 @@ PARTS = 300  # The most parts a formula may have.
 POWER = 12  # The highest power of a sum: turning a higher one would mean multiplying it out.
 LAYERS = 3  # The most abs, sin, cos and even powers around one quantity. Each can double its ways back.
 ROOTS = 4  # The most ways back one quantity may have.
-TERMS = 1000  # The most terms SymPy may multiply out to turn the rule for one quantity.
+# The most terms SymPy may multiply out to turn the rule for one quantity. A root writes the middle coefficient twice and
+# the others once, so a top with more terms cannot be written in one tree of NODES parts.
+TERMS = NODES // 2
 OPERATIONS = 120  # The most operations SymPy cancels or simplifies at once.
 CHECKS = 64  # The worlds each way back is checked at.
 TREES, RULE_PARTS = 24, 4000  # The most trees one rule may have, and the most parts in them together.
