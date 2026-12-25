@@ -41,9 +41,23 @@ def climbed(arrows, rules):
 
 
 # The second review's drawing of 12 things and 826,686 ways, where its climb on AEON's control stopped: its single changes
-# take 73.8M nodes of work, under the control's 80M gate, and two held together 47.4M more.
+# take 73.8M nodes of work, under the control's 80M gate, and two held together 47.4M more, or 24.5M without the pairs
+# that hold t10, which leads nowhere near calm.
 PAST_ONE_BUDGET = climbed("9>0 0>0 6>0 0>1 8|1 7>1 9>2 5>2 6>2 7|3 3>3 11|3 5|4 3>4 11>4 3>5 6|5 11>5 2|6 6>6 9|6 3|7 5|7 6>7 4>8 "
                           "7|8 11>8 6>?9 3|9 0>?9 2|10 6>10 7>10 1|11 2>11 7>11", {0: "all", 1: "any", 10: "all", 11: "any", 2: "all", 3: "all"})
+# The same with one arrow changed: point 30 of that climb. Its single changes take 71.1M.
+POINT_30 = copy.deepcopy(PAST_ONE_BUDGET)
+POINT_30["arrows"][11]["arrow"] = "t1 -| t3"
+
+
+def with_leaves(binding, *arrows):
+    """binding with a thing added for each arrow, pushed by it alone, given the rule "all" and read by nothing: the third
+    review's leaves. Each adds no way, as its rule has one form."""
+    grown = copy.deepcopy(binding)
+    for text in arrows:
+        grown["arrows"].append(dict(arrow=text, basis="told", source="x"))
+        grown["rules"][text.split()[-1]] = dict(rule="all", basis="told", source="x")
+    return grown
 
 
 def claim(binding, name="c"):
@@ -513,6 +527,21 @@ class RunTests(unittest.TestCase):
         self.assertGreaterEqual(named, 5)
         self.assertGreaterEqual(none_better, 20)
 
+    def test_pairs_holding_what_leads_nowhere_near_calm_agree_with_every_pair_by_hand(self):
+        # The pairs that hold a thing with no path of arrows to calm's things are not worked out, as they can never be
+        # named. Quarrel with two such things, silence on a doubted arrow, so that its forms count among the ways, and
+        # resentment: by hand, where every pair is worked out, the same pairs come back.
+        import biodivine_aeon as ba
+        binding = copy.deepcopy(QUARREL)
+        binding["arrows"] += [arrow("shut_down ->? silence"), arrow("criticised -> resentment")]
+        job = aeon._job(aeon.binding(binding))[0]
+        moving = _aeon_run._leading_to(ba.BooleanNetwork.from_aeon(job["aeon"]), job["calm"])
+        self.assertEqual(sorted(set(job["order"]) - moving), ["resentment", "silence"])
+        found, hand = aeon.run(claim(binding)).details, aeon_by_hand.from_binding(binding, pairs=True)
+        self.assertEqual((found["ways"], found["pairs"]), (hand["ways"], hand["pairs"]))
+        self.assertGreater(found["ways"], aeon.run(claim(QUARREL)).details["ways"])
+        self.assertTrue(found["pairs"])
+
     def test_a_long_list_of_loops_keeps_the_main_one_and_those_through_the_trouble(self):
         # Five things that each push every other make 84 loops; x and a push each other, one loop more and the only one
         # through x. The search finds it 65th, so a list cut at the first 40 found would leave it out.
@@ -660,24 +689,32 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(_aeon_run.Stopped, "worked through"):
             _aeon_run.run(job | dict(work=whole["work"] - 1))
 
+    # Holding t9 off and t1 off together ends it in every way in each drawing below, as does t6 off with t1 off.
+    BOTH_PAIRS = [dict(things=[thing, "t1"], on=[False, False], ends=826_686) for thing in ("t9", "t6")]
+    SAID = ("Holding t6 off for good ends it from anywhere in 290,934 of 826,686, but no one change does in all 826,686; holding "
+            "t9 off and t1 off together does, as does one other pair.")
+
     def test_two_held_together_have_a_budget_of_their_own(self):
-        # The second review's two drawings, where its climb on AEON's control stopped four times. The single changes take
-        # 73.8M and 71.1M nodes of work, under the control's 80M gate, and two held together 47.4M and 77.3M more. Sharing
-        # the job's 120M, they ran out and the answer said the pairs were not tried, though holding t9 off and t1 off
-        # together ends it in every way. Now the pairs count in a budget of their own.
-        other = copy.deepcopy(PAST_ONE_BUDGET)
-        other["arrows"][11]["arrow"] = "t1 -| t3"
-        for binding, best in [(PAST_ONE_BUDGET, "t1 off for good ends it from anywhere in 285,768"),
-                              (other, "t6 off for good ends it from anywhere in 290,934")]:
-            with self.subTest(arrow=binding["arrows"][11]["arrow"]):
-                found = aeon.run(claim(binding)).details
-                self.assertEqual(found["pairs"], [dict(things=[thing, "t1"], on=[False, False], ends=826_686) for thing in ("t9", "t6")])
-                self.assertIn(f"Holding {best} of 826,686, but no one change does in all 826,686; holding t9 off and t1 off "
-                              "together does, as does one other pair.", found["says"])
-                self.assertEqual((found["ways"], found["checked_by_control"]), (826_686, True))
-                self.assertLessEqual(found["work"], _aeon_run.CONTROL)
-                self.assertGreater(found["work"] + found["pair_work"], _aeon_run.WORK)
-                self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
+        # The second review's drawings ran out when the single changes and the pairs shared the job's 120M, and the answer
+        # said the pairs were not tried. Since the pairs holding a thing that leads nowhere near calm are known without being
+        # worked out, those fit even a shared budget; point 30 with the third review's leaf, which t1 pushes, still does
+        # not. Its single changes take 94.3M nodes of work, and its pairs 35.7M more: 130M in all.
+        found = aeon.run(claim(with_leaves(POINT_30, "t1 -> s0"))).details
+        self.assertEqual(found["pairs"], self.BOTH_PAIRS)
+        self.assertIn(self.SAID, found["says"])
+        self.assertEqual(found["ways"], 826_686)
+        self.assertGreater(found["work"] + found["pair_work"], _aeon_run.WORK)
+        self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
+
+    def test_pairs_holding_what_leads_nowhere_near_calm_are_known_without_being_worked_out(self):
+        # The third review's: point 30 with two things that nothing reads, pushed by t1 and t9. Working out every pair took
+        # 255M nodes, past the pairs' 120M, so the answer said they were not tried. A thing with no path of arrows to calm's
+        # things cannot change whether every start comes to rest in calm, so each of the pairs holding one ends it just as
+        # its other thing held alone does, and is never named. The rest take 36.1M.
+        found = aeon.run(claim(with_leaves(POINT_30, "t1 -> s0", "t9 -> s1"))).details
+        self.assertEqual(found["pairs"], self.BOTH_PAIRS)
+        self.assertIn(self.SAID, found["says"])
+        self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
         job = self.job()

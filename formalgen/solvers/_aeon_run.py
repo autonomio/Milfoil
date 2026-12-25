@@ -17,10 +17,11 @@ import sys
 STEPS = 400_000  # One step is one predecessor computation for one thing.
 NODES = 250_000  # The largest symbolic set allowed, in BDD nodes.
 WORK = 120_000_000  # The sizes of the sets the steps started from, added up, in BDD nodes.
-# Two held together count the same way, in a budget of their own, so the single changes never leave them too little. In 83
-# dense drawings of 10 to 14 things they needed at most 77.3 million, in the second review's drawing whose pairs ran out
-# while they shared WORK; 30 steps of a climb on their work from it reached 111.3 million. A node of theirs took at most
-# 0.146 microseconds of computing, so the whole of this budget is about 18 seconds.
+# Two held together count the same way, in a budget of their own, so the single changes never leave them too little. Only
+# the pairs of things that lead to calm are worked out. In 83 dense drawings of 10 to 14 things and the third review's
+# drawings they needed at most 49.2 million, in a drawing that needed 113.4 million while every pair was worked out; 60
+# steps of a climb on their work from it reached 106.0 million, once all its things led to calm. A node of theirs took at
+# most 0.155 microseconds of computing, so the whole of this budget is about 19 seconds.
 PAIRS = 120_000_000
 CONTROL = 80_000_000  # AEON's own control, the cross-check of each single change, runs only when the work stayed under this.
 PER_WAY = 64  # Up to this many ways, each way is reported on its own.
@@ -100,6 +101,18 @@ def _ends(graph, universe, movers, calm, budget):
     out the same way and counted in the same budget."""
     settled = _trap(graph, universe.intersect_vertices(calm), universe, movers, budget)
     return universe.colors().minus(_never(graph, settled, universe, movers, budget).colors())
+
+
+def _leading_to(net, names):
+    """The things named, and every thing from which a path of arrows, doubted ones too, leads to one of them."""
+    found = {net.find_variable(name) for name in names}
+    todo = list(found)
+    while todo:
+        for source in net.predecessors(todo.pop()):
+            if source not in found:
+                found.add(source)
+                todo.append(source)
+    return {net.get_variable_name(variable) for variable in found}
 
 
 def _value(expression, row):
@@ -243,10 +256,16 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=N
         # Two held together, worked out like everything above and counted in a budget of their own, so that no answer
         # ever rests on work nobody counted, and the single changes never leave the pairs too little. Where their
         # budget runs out, no pair is named rather than some.
+        # Calm's things and all that leads to them move on their own, as nothing else has an arrow into them. A thing
+        # outside them cannot change whether every start comes to rest in calm, so held with another it ends it in just
+        # as many ways as the other held alone, or as holding nothing if both are outside. That is never more than beat,
+        # so such a pair is never named, and is known without being worked out.
+        moving = _leading_to(named, calm)
+        ahead = [name for name in order if name in moving]
         try:
             counted = []
-            for i, first in enumerate(order):
-                for second in order[i + 1:]:
+            for i, first in enumerate(ahead):
+                for second in ahead[i + 1:]:
                     pinned = [named.find_variable(first), named.find_variable(second)]
                     movers = [v for v in every if v not in pinned]
                     for a in (False, True):
