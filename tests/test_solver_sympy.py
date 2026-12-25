@@ -234,6 +234,21 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(ways), 2)
         self.assertIn(0.997, [round(R.work(way, {"y": 0.5, "r": 0.504}), 9) for way in ways])
 
+    def test_a_way_that_holds_only_at_corners_where_another_root_gives_the_same_value_is_dropped(self):
+        import sympy as sp
+
+        # Both of b's ways hold only at a = b = 0, where they meet. No b in its range changes r, so the result's knob stays
+        # still, where before a pull of it sent b to an end that gives the same r.
+        power = {"quantities": {q: {"low": 0, "high": 0.01} for q in "ab"}, "result": "r", "formula": "(a + b)**1200 + a",
+                 "claim": ["<", 5]}
+        self.assertEqual(sorted(R.rule(sp, Model(power))["gives"]), ["r"])
+        # acos(1) is 0 either way: b's and d's second ways held only at corners where their cosine is 1, so whether they
+        # were kept hung on the computer's last bits.
+        wave = {"quantities": {q: {"low": 0, "high": 3} for q in "abcde"}, "result": "r", "claim": ["<", 1],
+                "formula": "sin(a)*cos(b) + sin(c) - cos(d)*e/3"}
+        found = R.rule(sp, Model(wave))["gives"]
+        self.assertEqual({q: len(ways) for q, ways in found.items()}, {"r": 1, "a": 2, "b": 1, "c": 2, "d": 1, "e": 1})
+
     def test_every_quantity_gets_the_way_that_holds_at_the_best_guess_before_any_second_way(self):
         import sympy as sp
 
