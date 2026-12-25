@@ -1035,6 +1035,8 @@ def _straight(root, function, decide):
             return level
 
         def level_of(node):
+            """The level of a value. Every part is read before the level is decided, so that what a part changes in place is
+            never left unread."""
             if isinstance(node, ast.Constant):
                 return 0
             if isinstance(node, ast.Name):
@@ -1052,15 +1054,18 @@ def _straight(root, function, decide):
                 found = level_of(node.operand)
                 return 2 if found and isinstance(node.op, ast.Not) else found
             if isinstance(node, ast.IfExp):
-                return 2 if level_of(node.test) else max(level_of(node.body), level_of(node.orelse))
+                test, body, orelse = level_of(node.test), level_of(node.body), level_of(node.orelse)
+                return 2 if test else max(body, orelse)
             if isinstance(node, (ast.List, ast.Tuple)):
-                return max((level_of(item) for item in node.elts), default=0)
+                return max([level_of(item) for item in node.elts], default=0)
             if isinstance(node, ast.Set):
-                return 2 if any(level_of(item) for item in node.elts) else 0  # Equal values become one.
+                return 2 if any([level_of(item) for item in node.elts]) else 0  # Equal values become one.
             if isinstance(node, ast.Dict):
-                return 2 if any(level_of(key) for key in node.keys if key is not None) else max((level_of(item) for item in node.values), default=0)
+                keys, values = [level_of(key) for key in node.keys if key is not None], [level_of(item) for item in node.values]
+                return 2 if any(keys) else max(values, default=0)
             if isinstance(node, ast.Subscript):
-                return 2 if level_of(node.slice) else level_of(node.value)
+                where, whole = level_of(node.slice), level_of(node.value)
+                return 2 if where else whole
             if isinstance(node, ast.Call):
                 if isinstance(node.func, ast.Name) and node.func.id == "need":
                     condition = node.args[0] if node.args else None
@@ -1084,16 +1089,20 @@ def _straight(root, function, decide):
                 bent.append(node)  # A function the reading cannot see into, such as one written inside another.
                 return 2
             if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                # Which items there are, and how many, turn on a choice that touches what is looped over or a test. Each
+                # name looped with is still given its items, and the element read, for what it changes in place.
+                touched = 0
                 for part in node.generators:
-                    if level_of(part.iter) or any(level_of(test) for test in part.ifs):
-                        return 2
-                    bind(part.target, 0, part.iter, True)
+                    over = level_of(part.iter)
+                    bind(part.target, over, part.iter, True)
+                    touched = max(touched, over, *[level_of(test) for test in part.ifs])
                 if isinstance(node, ast.DictComp):
-                    return 2 if level_of(node.key) else level_of(node.value)
+                    key, found = level_of(node.key), level_of(node.value)
+                    return 2 if touched or key else found
                 found = level_of(node.elt)
-                return 2 if found and isinstance(node, ast.SetComp) else found
+                return 2 if touched or found and isinstance(node, ast.SetComp) else found
             # Comparisons, and/or and everything else: straight only where no choice touches them.
-            return 2 if any(level_of(part) for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)) else 0
+            return 2 if any([level_of(part) for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)]) else 0
 
         def steps(statements):
             for statement in statements:

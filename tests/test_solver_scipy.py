@@ -888,11 +888,28 @@ BENT = {
     "a set of choices": "def plan(x):\n    return len({x, 3.0}) * 1000 + 0 * u\nprofit = plan(x=0)",
     "a helper needs abs": "def check(v):\n    need(abs(v - 3) <= 1)\n    return v\ndef plan(x):\n    return check(x) + 0 * u\nprofit = plan(x=0)",
     "a helper keyed by name": f"def add(v, *, store):\n    store.append(v)\n    return 0.0\ndef plan(x):\n    parts = [0.0]\n    add({BUMP}, store=parts)\n    return x + sum(parts) + 0 * u\nprofit = plan(x=0)",
+    # The fourth review's: a change made in a part the reading left unread once another part was bent.
+    "a copy made by a comprehension": f"def plan(x):\n    parts = [[10.0 * x], [0.0]]\n    view = [part for part in parts]\n    view[1].append({SWEET})\n"
+                                      "    return sum(parts[1]) + sum(parts[0]) + 0 * u\nprofit = plan(x=0)",
+    **{name: f"def plan(x):\n    parts = [[0.0]]\n    done = {part}\n    return 10.0 * x + sum(parts[0]) + 0 * u\nprofit = plan(x=0)" for name, part in (
+        ("the rest of an if-else", f"parts[0].append({SWEET}) if x >= 0 else None"), ("the rest of an or", f"x < 0 or parts[0].append({SWEET})"),
+        ("the rest of an and", f"x and parts[0].append({SWEET})"), ("a dict's value after its key", f"{{x: parts[0].append({SWEET})}}"),
+        ("a set", f"{{x, parts[0].append({SWEET})}}"), ("a list read at an index", f"[parts[0].append({SWEET}), 0][0 * round(x)]"),
+        ("a chained comparison", f"x < 0 < len([parts[0].append({SWEET})])"))},
+    "a comprehension over a touched list": f"def plan(x):\n    parts = [[0.0 * x]]\n    done = [part.append({SWEET}) for part in parts]\n"
+                                           "    return 10.0 * x + sum(parts[0]) + 0 * u\nprofit = plan(x=0)",
+    "a comprehension with a touched filter": f"def plan(x):\n    parts = [[0.0]]\n    done = [part.append({SWEET}) for part in parts if x >= 0]\n"
+                                             "    return 10.0 * x + sum(parts[0]) + 0 * u\nprofit = plan(x=0)",
+    "a comprehension over a dict's values": f"def plan(x):\n    books = {{'bonus': [0.0 * x]}}\n    done = [part.append({SWEET}) for part in books.values()]\n"
+                                            "    return 10.0 * x + sum(books['bonus']) + 0 * u\nprofit = plan(x=0)",
+    "a dict comprehension": f"def plan(x):\n    books = {{'bonus': [0.0 * x]}}\n    named = {{k: v for k, v in books.items()}}\n    named['bonus'].append({SWEET})\n"
+                            "    return 10.0 * x + sum(books['bonus']) + 0 * u\nprofit = plan(x=0)",
 }
 # Lists and a helper that look as if they could bend the plan, and do not: milp still proves it.
 STRAIGHT = {
     "lists kept straight": "def plan(x):\n    parts = {'s': [x]}\n    parts['s'].append(2 * x)\n    rows = [[x]]\n    rows[0].append(x)\n    return sum(parts['s']) + sum(rows[0]) + 0 * u\nprofit = plan(x=0)",
     "a helper kept straight": "def add(store, v):\n    store.append(v)\n    return 0.0\ndef plan(x):\n    parts = [x]\n    add(parts, 2 * x)\n    need(sum(parts) <= 20)\n    return sum(parts) + 0 * u\nprofit = plan(x=0)",
+    "a comprehension of numbers": "def plan(x):\n    parts = [1.0, 2.0]\n    return 10.0 * x + sum([p * 2 for p in parts]) + 0 * u\nprofit = plan(x=0)",
 }
 
 
@@ -919,6 +936,10 @@ class StraightTests(unittest.TestCase):
                 self.assertEqual(row["details"]["shows"]["plan"]["how"], "search")
                 self.assertIn("the best plan a search found is x 2.5, for profit 325 EUR", row["details"]["says"])
                 self.assertNotIn("No plan reaches", row["details"]["says"])
+        # The fourth review's: a change through a copy that a comprehension made, which the reading once left unread.
+        row = evidence(PROFIT, scipy=dict(code=BENT["a copy made by a comprehension"], decide=dict(x=dict(low=0, high=10))))
+        self.assertEqual(row["details"]["shows"]["plan"]["how"], "search")
+        self.assertIn("the best plan a search found is x 2.5, for profit 325 EUR", row["details"]["says"])
         # By hand, x 6.67 gives 20 EUR, the most the need allows: a straight plan is still proved.
         row = evidence(PROFIT, scipy=dict(code=STRAIGHT["a helper kept straight"], decide=dict(x=dict(low=0, high=10))))
         self.assertEqual(row["details"]["shows"]["plan"]["how"], "proved")
