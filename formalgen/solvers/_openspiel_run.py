@@ -27,6 +27,7 @@ PAIRS = 300_000, 100_000, 30_000, 240_000  # Pairs of mixes that counting may tr
 TIES = 2_000, 500, 200, 1_200  # Of these, pairs with tied moves that are worked out with a linear program.
 BATCH = 4               # Pairs that setting up the mixes of one size for one table costs, as much as trying that many does.
 ANSWERS = 24            # Plans of yours that the others answer one by one.
+ANSWER = 2              # Operations at each place that working out one answer to one of your plans takes: two passes.
 PLACES = 48             # Ways to settle that counting keeps before it stops looking.
 TURNS = 30              # Rounds in which the moves answer each other.
 NOTHING = 1e-3          # Gain left, as a share of what a side's endings span, that counts as nothing.
@@ -701,13 +702,15 @@ class Counted:
         here = self.get(mix)
         return all(self.get(mix, k, q, only=k)[k] <= here[k] for k in sides for q in range(len(self.plans[k])))
 
-    def search(self, budget, fixed=None):
+    def search(self, budget, fixed=None, check=None):
         """Every place to settle that counting finds. Every one in which no side mixes. For two choosing sides, every mix;
-        for more, every way in which at most two of them mix. fixed holds the plans of sides that do not choose."""
+        for more, every way in which at most two of them mix. fixed holds the plans of sides that do not choose. check is what
+        each way found will cost to check, where that is not the whole check of a way to settle: an answer to one of your
+        plans costs less."""
         n, sizes, ledger = self.tree.n, [len(p) for p in self.plans], self.tree.ledger
         # What checking a way to settle will cost, through the whole tree: the search keeps that much for every way it has
         # found and one more, so that what it finds can always be checked.
-        budget.ledger, budget.place = ledger, self.tree.check
+        budget.ledger, budget.place = ledger, self.tree.check if check is None else check
         # A side with one plan, such as one whose play is taken as given, has nothing to choose.
         fixed = dict(fixed or {}) | {k: 0 for k in range(n) if sizes[k] == 1 and k not in (fixed or {})}
         free = [k for k in range(n) if k not in fixed]
@@ -1074,14 +1077,17 @@ def solve(job, variant, full=True, game=None):
                     else:
                         mixes, every, cut = [], False, True
                 else:
-                    # Each plan has a budget of its own, so what is found for one never hangs on the plans listed before it.
+                    # Each plan has a budget of its own, so what is found for one never hangs on the plans listed before it. The
+                    # search keeps back what each answer it finds costs below, two passes through the tree, never the whole
+                    # check of a way to settle: that would leave it a ninth of the answers it can pay for in a game of six.
                     mixes, _, _, how = counted.search(Budget(PAIRS[1] // count, TIES[1] // count),
-                                                      fixed={k: best for k, best in firm.items() if k != me} | {me: plan})
+                                                      fixed={k: best for k, best in firm.items() if k != me} | {me: plan},
+                                                      check=ANSWER * size)
                     every, cut, loose = how["every"] or how["at_most_two"], how["cut"], how["open_ties"]
                 found, seen = [], set()
                 for mix in mixes:
                     # Each answer goes through the whole tree in exact numbers, twice, so it is paid for.
-                    if not tree.ledger.spend(size, work=2 * size):
+                    if not tree.ledger.spend(size, work=ANSWER * size):
                         every, cut = False, True
                         break
                     behaviour = counted.behaviour(mix)

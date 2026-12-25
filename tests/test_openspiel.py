@@ -1840,14 +1840,37 @@ class TheThirdPass(unittest.TestCase):
         self.assertEqual({reply["cut"] for reply in full["answers"]}, {False})
         starts, search = [], child.Counted.search
 
-        def counted(self, budget, fixed=None):
+        def counted(self, budget, fixed=None, check=None):
             if fixed and 0 in fixed:
                 starts.append(self.tree.ledger.work)
-            return search(self, budget, fixed)
+            return search(self, budget, fixed, check)
         with patch.object(child, "EXACT", (20_000_000, 16_000_000, 4 * 5_000), create=True), patch.object(child.Counted, "search", counted):
             short = child.solve(work, work["variants"][0])
         self.assertEqual([reply["cut"] for reply in short["answers"]], [True] * 4)
         self.assertEqual(starts, [5_000] * 4)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_the_search_for_answers_keeps_back_what_an_answer_costs_not_a_whole_check(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The search for the others' answers to each of your plans kept back, for each answer it found, the whole check of a way
+        # to settle, n + 3 passes through the tree, where an answer is then charged two. In a game of six sides (s6u, 7,509
+        # places) that stopped it at 22 answers a plan, where its share pays for 48. It now keeps back what an answer costs;
+        # the search for where the game settles keeps back the whole check, as before.
+        work = openspiel.job(openspiel.binding(fan(sides=3, moves=4)))
+        tree = child.Tree(work, work["variants"][0])
+        kept, search = [], child.Counted.search
+
+        def counted(self, budget, fixed=None, **check):
+            found = search(self, budget, fixed, **check)
+            kept.append(budget.place)
+            return found
+        with patch.object(child.Counted, "search", counted):
+            found = child.solve(work, work["variants"][0])
+        self.assertEqual(len(found["answers"]), 4)
+        size = len(tree.kind)
+        # Two passes through the tree for each answer; six, of two operations at each place, for each way to settle.
+        self.assertEqual(kept, [tree.check] + [2 * size] * 4)
+        self.assertEqual(tree.check, 2 * size * (3 + 3))
 
 
 if __name__ == "__main__":
