@@ -56,6 +56,68 @@ XRAY = (dict(quantities=dict(minutes_at_xray=dict(low=4, high=6, unit="min"), mi
          "measure": {"of": "wait", "take": "average", "at": "x-ray"}})
 
 
+# A rate busiest inside its range, at x 1.5, and at neither end.
+INSIDE = (dict(quantities=dict(x=dict(low=1, high=2, best=1.1), minutes_at_desk=dict(low=0.5, high=1.0, unit="min")), result="average_wait",
+               unit="min", formula="minutes_at_desk / (0.2 + (x - 1.5)**2)", claim=["<", 5]),
+          {"unit": "min", "come": {"every": "0.2 + (x - 1.5)**2", "until": 60}, "steps": [{"name": "desk", "takes": "minutes_at_desk"}],
+           "measure": {"of": "wait", "take": "average"}})
+
+
+# The review's light first day: a day at the best guess of 1 min between plays well within the budget, but the runs come
+# as often as every 0.45 min, and six steps nobody needs leave each one three events.
+LIGHT = (dict(quantities=dict(minutes_between=dict(low=0.45, high=1.0, best=1.0, unit="min"), minutes_per_step=dict(low=0.001, high=0.002, unit="min")),
+              result="longest_gap", unit="min", formula="3 * minutes_per_step * minutes_between", claim=["<", 9]),
+         {"unit": "min", "come": {"every": "minutes_between", "until": 1300},
+          "steps": [{"name": f"s{k}", "takes": "minutes_per_step", "places": 0, "share": 0.00001} for k in range(6)],
+          "measure": {"of": "gap", "take": "longest"}})
+
+
+# Issue 213's count: fewer than 1 waits over 10 min, on a stretch so short that on many days nobody comes. Such a day
+# counts 0, and a count of people in minutes would be held against a limit in minutes.
+QUIET = (dict(quantities=dict(minutes_between=dict(low=15, high=25, unit="min"), minutes_at_desk=dict(low=4, high=6, unit="min")),
+              result="people_waiting_over_10", formula="minutes_at_desk / minutes_between", claim=["<", 1]),
+         {"unit": "min", "come": {"every": "minutes_between", "until": 30}, "steps": [{"name": "desk", "takes": "minutes_at_desk"}],
+          "measure": {"of": "wait", "take": "count over", "than": 10}})
+
+
+# A hundred each day, so that a share in percent is k / 100 * 100, a rounding step off k for some k: 28 of 100 is
+# 28.000000000000004, which is at most 28%.
+TIE = (dict(quantities=dict(minutes_at_desk=dict(low=4, high=6, unit="min")), result="share_waiting_over_1", unit="%",
+            formula="minutes_at_desk * 10", claim=["<=", 28]),
+       {"unit": "min", "come": {"together": 100}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 60}],
+        "measure": {"of": "wait", "take": "share over", "than": 1}})
+
+
+# Bunched comings in a busier stretch. A time read from the stretch's clock can land SimPy's clock one rounding step past
+# it, and a gap of 0 then brings the next one at a time just before the clock, as on day 9.
+BUNCHED = (dict(quantities=dict(minutes_at_desk=dict(low=0.15, high=0.25, unit="min")), result="average_wait", unit="min",
+                formula="minutes_at_desk * 2", claim=["<", 3]),
+           {"unit": "min", "come": {"every": 0.7, "until": 60, "uneven": 2, "busier": [[0, 60, 3]]},
+            "steps": [{"name": "desk", "takes": "minutes_at_desk"}], "measure": {"of": "wait", "take": "average"}})
+
+
+# Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
+GIVEUP = """desks = Resource(env, 1)
+waits = []
+def visitor():
+    came = env.now
+    with desks.request() as turn:
+        got = yield turn | env.timeout(5)
+        waits.append(env.now - came)
+        if turn in got:
+            yield env.timeout(exponential(minutes_to_serve))
+def door():
+    while True:
+        yield env.timeout(exponential(minutes_between))
+        env.process(visitor())
+env.process(door())
+env.run(until=480)
+longest_wait = max(waits)
+"""
+GIVING = dict(quantities=dict(minutes_between=dict(low=0.9, high=1.1, unit="min"), minutes_to_serve=dict(low=1.0, high=1.4, unit="min")),
+              result="longest_wait", unit="min", formula="5 + 0 * minutes_between * minutes_to_serve", claim=["<", 5.5])
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -88,17 +150,42 @@ def xray():
 
 
 @cache
+def inside():
+    return ask(INSIDE[0], steps=INSIDE[1])
+
+
+@cache
+def quiet():
+    return ask(QUIET[0], steps=QUIET[1])
+
+
+@cache
+def tie():
+    return ask(TIE[0], steps=TIE[1])
+
+
+@cache
+def bunched():
+    return ask(BUNCHED[0], steps=BUNCHED[1])
+
+
+@cache
 def drawn():
     """The till's model without steps: draws of the formula."""
     return ask(WORKED["till"]["model"])
+
+
+def handed(model, spec, runs):
+    """What these steps beside this model hand SimPy's child, with fewer runs."""
+    whole = fuller_model._job("simpy", dict(steps=spec), Model(model).decided())
+    return whole | dict(runs=runs, drawn={name: values[:runs] for name, values in whole["drawn"].items()})
 
 
 def job(name, runs, model=None, **change):
     """What a worked question hands its child, with fewer runs: enough to see what a cap does, at a fraction of the cost.
     Another model, or a change to the steps, may stand in for its own."""
     case = WORKED[name]
-    whole = fuller_model._job("simpy", dict(steps=case["steps"] | change), Model(model or case["model"]).decided())
-    return whole | dict(runs=runs, drawn={name: values[:runs] for name, values in whole["drawn"].items()})
+    return handed(model or case["model"], case["steps"] | change, runs)
 
 
 def played(name, runs, model=None, **change):
@@ -135,7 +222,10 @@ def coded():
 
 
 def holds(claim, value):
-    op, limit = claim
+    """The claim's test as the page and the small model make it: a gap below a billionth of the scale is the limit."""
+    op, limit, scale = claim
+    if abs(value - limit) <= 1e-9 * scale:
+        return op in ("<=", ">=")
     return value < limit if op == "<" else value <= limit if op == "<=" else value > limit if op == ">" else value >= limit
 
 
@@ -238,6 +328,42 @@ class ReplayTests(unittest.TestCase):
                 runs, people = runs + 1, people + len(real["came"])
         self.assertGreater(people, 10_000)
 
+    def test_the_events_of_a_run_are_counted_from_its_luck_as_simpy_plays_them(self):
+        import simpy
+
+        r = random.Random(5)
+        for case in range(80):
+            rows = [{"name": f"step {k}", "takes": r.choice([0, 0.5, 1, 2, 5]), "places": r.choice([0, 1, 1, 2]),
+                     "uneven": r.choice([0, 0.5, 1, 2])} | ({"share": r.choice([0.01, 0.3, 1])} if r.random() < 0.4 else {})
+                    for k in range(r.randint(1, 4))]
+            come = r.choice([{"together": r.choice([1, 20])}, {"every": r.choice([0.5, 2]), "count": r.choice([1, 50]), "uneven": r.choice([0, 1, 2])},
+                             {"every": r.choice([0.5, 1, 4]), "uneven": r.choice([0, 1, 2]), "until": r.choice([1, 60, 240]),
+                              "busier": r.choice([[], [[30, 90, 0.5]], [[30, 90, 3], [100, 140, 2]]])}])
+            plan = steps.parse({"unit": "min", "come": come, "steps": rows, "measure": {"of": "time in", "take": "average"}}, {})
+            world = steps.numbers(plan, {})
+            for run in range(2):
+                _, events = steps.play(simpy, plan, world, steps.draw(plan, world, run, steps.expected(world)))
+                self.assertEqual(steps.count_events(plan, world, run), events, (case, run, come, rows))
+
+    def test_a_bunched_run_never_waits_back_in_time(self):
+        import simpy
+
+        # Issue 213: a time read from a busier stretch's clock can land SimPy's clock one rounding step past it. A gap of 0
+        # after it then asked SimPy for a negative delay, which it refuses, and that one run failed the whole claim.
+        model, spec = BUNCHED
+        plan = steps.parse(spec, list(model["quantities"]))
+        world = steps.numbers(plan, {"minutes_at_desk": 0.2})
+        luck = steps.draw(plan, world, 9, steps.expected(world))
+        record, _ = steps.play(simpy, plan, world, luck)
+        pieces, steady, door = steps._clock(world), 0.0, []
+        for gap in luck[0][:len(record["came"])]:
+            steady = steady + int(gap) / steps.GRAIN * world["every"]
+            door.append(steps._day_time(pieces, steady))
+        self.assertTrue(any(came > at for came, at in zip(record["came"], door)))  # One came a rounding step after the door's time.
+        self.assertEqual(record["came"], sorted(record["came"]))
+        self.assertTrue(steps.same(record, steps.replay(plan, world, luck)))
+        self.assertEqual(steps.work(handed(model, spec, 20))["checked"]["differ"], 0)
+
     def test_each_person_keeps_their_luck_whatever_else_changes(self):
         plan = steps.parse(WORKED["till"]["steps"], {"minutes_between": {}, "seconds_at_till": {}})
         one = steps.draw(plan, steps.numbers(plan, {"minutes_between": 2.5, "seconds_at_till": 92.5}), 3, 200)
@@ -315,6 +441,25 @@ class ShapeTests(unittest.TestCase):
             response = agent.run(request(appeals["model"], steps=appeals["steps"] | {"unit": unit}))
             self.assertEqual((response["ok"], response.get("message")), (False, f"{words}. Write it as {known}"))
 
+    def test_a_count_is_a_number_of_people_never_a_time_or_a_share(self):
+        # Issue 213: a count of people in min was held against a limit in minutes, and reported in minutes.
+        model, spec = QUIET
+        for unit in ("min", "minutes", "h.", "%", "percent"):
+            with self.subTest(unit):
+                response = agent.run(request(model | {"unit": unit}, steps=spec))
+                self.assertEqual((response["ok"], response.get("message")),
+                                 (False, f"The steps count people, but the result is in {unit.removesuffix('.')}. Let the result be the count itself"))
+        self.assertTrue(agent.run(request(model, steps=spec))["ok"])
+
+    def test_p_runs_from_0_to_100_with_both_ends(self):
+        # Issue 213: the format says p from 0 to 100, and 0 and 100 were refused.
+        for p, at in ((0, 1.0), (50, 2.0), (100, 3.0)):
+            plan = steps.parse(self.STEPS | {"measure": {"of": "wait", "take": "percentile", "p": p}}, {})
+            self.assertEqual(steps.taken(plan, [3.0, 1.0, 2.0]), at)
+        for p in (-1, 100.5, "50", True):
+            with self.subTest(p):
+                self.refused("^measure p must be a number from 0 to 100$", measure={"of": "wait", "take": "percentile", "p": p})
+
     def test_a_result_whose_name_says_its_unit_is_still_in_it(self):
         # Its words leave the unit out. The review's average_wait_minutes in minutes was told to give the result a unit of time.
         till = WORKED["till"]["model"]
@@ -376,6 +521,31 @@ class CapTests(unittest.TestCase):
                 steps.work(busy)
         self.assertLess(sum(counted), budget)
 
+    def test_runs_that_would_take_the_claim_past_its_budget_are_refused_before_they_are_played(self):
+        # The review's light first day passed the check after that day, so the runs went ahead, and the budget stopped them
+        # after about 15 CPU-s. Their luck says so before any is played: the claim is refused after the one day at the best
+        # guess, in the words the budget stops a claim with.
+        played, counted = counting()
+        with played, self.assertRaisesRegex(ValueError, f"^These steps play more than {steps.BUDGET:,} events in all[.] Play a shorter stretch, "
+                                                        "such as the busiest hour, or fewer people$"):
+            steps.work(handed(*LIGHT, 1000))
+        self.assertEqual(len(counted), 1)
+        # Only where the count shows it. Runs that end on the budget's last event answer as before, and with one event less
+        # the claim is refused before any run across the ranges is played.
+        busy = job("till", 20)
+        busy["drawn"]["minutes_between"] = [1.2] * 20
+        with played:
+            counted.clear()
+            got = steps.work(busy)
+        total, days = sum(counted), len(counted) - 20
+        with played, patch.object(steps, "BUDGET", total):
+            self.assertEqual(steps.work(busy), got)
+        with played, patch.object(steps, "BUDGET", total - 1):
+            counted.clear()
+            with self.assertRaisesRegex(ValueError, f"^These steps play more than {total - 1:,} events in all[.]"):
+                steps.work(busy)
+        self.assertEqual(len(counted), days)
+
     def test_a_busier_stretch_brings_more_only_until_the_door_closes(self):
         def bound(until, *busier):
             plan = steps.parse({"unit": "min", "come": {"every": 1, "until": until, "busier": list(busier)}, "steps": [{"name": "till", "takes": 0.5}],
@@ -386,6 +556,53 @@ class CapTests(unittest.TestCase):
         self.assertEqual(bound(5, [10_000, 999_999_999, 999_999]), bound(5))
         # Twice as often from 3 min, with the door closing at 5, brings as many as 7 min at the usual rate.
         self.assertEqual(bound(5, [3, 10, 2]), bound(7))
+
+    def test_a_corner_of_the_ranges_that_is_no_world_is_passed_over(self):
+        # No run draws the very end of a range, so a corner that is no world refused the claim for nothing. The review's
+        # three: a rush whose times as often may start at 0, a rush whose start and end may meet at 20 min, and a door
+        # that may close at 0. In the last, no corner at all is a world, and the best guess alone sizes the luck.
+        desk, wait = [{"name": "desk", "takes": "minutes_at_desk"}], {"of": "wait", "take": "average"}
+
+        def claim(more, come, formula="minutes_at_desk / minutes_between"):
+            quantities = dict(minutes_at_desk=dict(low=0.3, high=0.5, unit="min")) | more
+            used = "".join(f" + 0 * {name}" for name in more if name != "minutes_between")
+            model = dict(quantities=quantities, result="average_wait", unit="min", claim=["<", 2], formula=formula + used)
+            return model, {"unit": "min", "come": come, "steps": desk, "measure": wait}
+        between = dict(minutes_between=dict(low=0.9, high=1.1, unit="min"))
+        cases = {
+            "rush": claim(between | dict(rush=dict(low=0, high=3)), {"every": "minutes_between", "until": 60, "busier": [[30, 40, "rush"]]}),
+            "window": claim(between | dict(rush_from=dict(low=10, high=20), rush_to=dict(low=20, high=30)),
+                            {"every": "minutes_between", "until": 60, "busier": [["rush_from", "rush_to", 2]]}),
+            "door": claim(dict(door=dict(low=0, high=60), gap=dict(low=0.9, high=1.1)), {"every": "gap", "until": "door"}, "minutes_at_desk"),
+            "no corner": claim(dict(x=dict(low=0, high=1)), {"every": 1, "until": "240 * x * (1 - x)"}, "minutes_at_desk"),
+        }
+        for name, (model, spec) in cases.items():
+            with self.subTest(name):
+                sent = handed(model, spec, 200)
+                got = steps.work(sent)
+                status, says = steps.read(Model(model), Model(model).decided(), sent, got)[:2]
+                self.assertIn(status, ("supported", "inconclusive", "counterexample"))
+                self.assertRegex(says, "^Played out one by one, average wait is below 2 min in [\\d,]+ of [\\d,]+ runs")
+                self.assertLessEqual(len(got["days"]) * got["people"] * len(got["columns"]), steps.KEPT)
+        # A best guess that is no world is still refused.
+        model, spec = cases["door"]
+        model["quantities"]["door"]["best"] = 0
+        with self.assertRaisesRegex(ValueError, "^come until must be above 0$"):
+            steps.work(handed(model, spec, 20))
+
+    def test_a_rate_busiest_inside_its_range_replays_there_too(self):
+        # The review's rate is busiest at x 1.5, inside its range from 1 to 2. Luck kept for the corners alone held 47 days
+        # of 212 people, and a pull to 1.5, which brings about 300, ran out on every day. The runs' own worlds count too now.
+        model, spec = INSIDE
+        shows = inside()["details"]["shows"]
+        luck, plan = shows["luck"], steps.parse(spec, list(model["quantities"]))
+        self.assertLessEqual(luck["days"] * luck["people"] * len(luck["columns"]), steps.KEPT)
+        kept = steps.unpacked(luck["data"], luck["people"], len(luck["columns"]))
+        best = {key: float(text) for key, text in shows["world"].items()}
+        for x in np.linspace(1, 2, 21):
+            world = steps.numbers(plan, best | {"x": float(x)})
+            for day in kept:
+                steps.replay(plan, world, day)  # Too few people drawn, where the luck runs out.
 
     def test_the_luck_kept_for_the_page_never_passes_its_cap(self):
         with patch.object(steps, "KEPT", 2_000):
@@ -478,6 +695,57 @@ class WordsTests(unittest.TestCase):
         self.assertIn(f" the biggest miss gives {Model(XRAY[0]).decided().reading(days[shows['worst']])}. ", says)
         # How that day began speaks of the x-ray, whose wait is measured.
         self.assertRegex(says, " On that day it began [\\d.]+ min in, when .* at the x-ray")
+
+    def test_a_count_of_nobody_is_0(self):
+        # Issue 213: fewer than 1 waits over 10 min. A run in which nobody came gave no number, so it was left out of the
+        # share, and where such runs were more than half, as when the door shuts after 10 min, the claim was refused.
+        model, spec = QUIET
+        short = ask(model, steps=spec | {"come": spec["come"] | {"until": 10}})
+        self.assertRegex(short["details"].get("says", short["details"].get("error")), "^Played out one by one, people waiting over 10 is below 1 in [\\d,]+ of 1,000 runs[.] ")
+        row = quiet()
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        self.assertRegex(says, "^Played out one by one, people waiting over 10 is below 1 in [\\d,]+ of 1,000 runs[.] At your best guess it holds on [\\d,]+ of 100 days[.] ")
+        self.assertNotIn("nobody came", says)
+        # The days on which nobody came count 0, as the page replays them.
+        plan = steps.parse(spec, list(model["quantities"]))
+        world = steps.numbers(plan, {name: float(text) for name, text in shows["world"].items()})
+        luck = steps.unpacked(shows["luck"]["data"], shows["luck"]["people"], len(shows["luck"]["columns"]))
+        empty = [d for d, day in enumerate(luck) if not steps.replay(plan, world, day)["came"]]
+        self.assertGreater(len(empty), 10)
+        self.assertEqual({shows["days"][d] for d in empty}, {0})
+
+    def test_how_the_biggest_miss_began_is_said_only_the_way_the_claim_misses(self):
+        # Issue 214: for an average wait above 1 min, the biggest miss is the day with the shortest waits, yet it was said to
+        # have begun when a line formed; and the friend's shortest longest silence was said to have lasted twice the usual.
+        for name, claim in (("till", [">", 1.0]), ("friend", [">", 35])):
+            with self.subTest(name):
+                status, says, details = played(name, 100, WORKED[name]["model"] | {"claim": claim})
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertEqual(details["shows"]["began"], {})
+                self.assertNotRegex(says, " it began | ran long from the start| Its longest gap began| Its (longest|shortest) was one at")
+        # A time held below a limit misses where times run long, and so does a share or count within a time held above one.
+        for take, op, long in (("average", "<", True), ("longest", "<=", True), ("percentile", ">", False), ("share within", ">=", True),
+                               ("share within", "<", False), ("count over", "<", True), ("share over", ">", False), ("count within", ">", True)):
+            self.assertEqual(steps._misses_long({"measure": {"take": take}}, op), long, (take, op))
+
+    def test_no_sign_is_said_to_stand_out_where_none_was_looked_for(self):
+        # Issue 214: the levels of waiting are weighed at or past a level, which cannot show runs that miss with less waiting,
+        # as an average wait above 1 min does; and for gaps held above a limit, every level is passed over. Yet runs that miss
+        # were said to look much like the rest.
+        for name, claim in (("till", [">", 1.0]), ("friend", [">", 35])):
+            with self.subTest(name):
+                status, says, details = played(name, 100, WORKED[name]["model"] | {"claim": claim})
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertNotIn(" No early sign stands out", says)
+        # The till's own claim, below 3 min, weighs them the way it misses, and says so where nothing stands out.
+        m = Model(WORKED["till"]["model"]).decided()
+        results = np.where(np.arange(1000) % 10 < 3, 4.0, 1.0)
+        level = [[float(k % 7), 0, 0, 0, 0, 0, 0] for k in range(1000)]
+        marks, when = [60.0 * j for j in range(1, 8)], lambda mark: f"{mark:g} min in"
+        self.assertEqual(steps.sign(m, results, level, marks, when, False, "min")[0][:27], " No early sign stands out: ")
+        self.assertEqual(steps.sign(m, results, level, marks, when, False, "min", toward=False), ("", None))
+        friend = Model(WORKED["friend"]["model"] | {"claim": [">", 35]}).decided()
+        self.assertEqual(steps.sign(friend, np.where(np.arange(1000) % 10 < 3, 20.0, 50.0), level, marks, when, True, "days"), ("", None))
 
     def test_what_is_usual_counts_the_busier_stretches_and_only_the_share_of_that_step(self):
         import simpy
@@ -598,6 +866,29 @@ class RecordTests(unittest.TestCase):
         self.assertRegex(says, "( The early sign: when \\d+ or more are waiting at [\\d.]+ on the clock, | No early sign stands out: )")
         self.assertEqual((shows["kind"], len(shows["runs"]), sorted(shows["lines"])), ("code", 1000, sorted({str(shows["ordinary"]), str(shows["worst"])})))
 
+    def test_someone_who_gives_up_waits_only_until_they_leave(self):
+        from formalgen.solvers import simpy as solver
+
+        # Issue 213: one who gave up after 5 min was read as waiting to the end of the run, so a wait of 471 min was said,
+        # and they were counted as waiting at every mark after they left.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(GIVING, code=GIVEUP)
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        self.assertTrue(any(granted is None and left is not None for _, granted, left in shows["lines"][str(shows["worst"])]))
+        longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
+        self.assertLessEqual(longest, 5)
+        # Waiting at each mark: one who gave up at 6 min, one granted a place at 7, and one still waiting when the run ends.
+        got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]], [480.0])
+        self.assertEqual(got["signs"], [[1] * 7])
+
+    def test_each_run_of_code_keeps_the_digits_its_verdict_needs(self):
+        # In four digits a run of 2.99996 read 3, which misses a claim below 3 on the page and holds in the sentence.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(WAIT, code="average_wait = 2.99996 + 0 * minutes_between * minutes_to_serve\n")
+        shows = row["details"]["shows"]
+        self.assertEqual(set(shows["runs"]), {2.99996})
+        self.assertTrue(all(holds(shows["claim"], value) for value in shows["runs"]))
+
     def test_a_doubt_worked_in_reruns_from_what_was_returned(self):
         # The answer names what it takes for granted. Worked in as a quantity of its own, the rerun no longer takes it.
         before, after = once("till"), doubted()[3]
@@ -611,25 +902,25 @@ class FormTests(unittest.TestCase):
     """The living form, driven in node on checks SimPy has just returned. Each kept run replays there to SimPy's own
     number, and a pulled world gives what Python's replay gives for it: the same people with the same luck live it again."""
 
-    def pulls(self, model, spec, more, row):
+    def pulls(self, model, spec, more, row, also=()):
+        """Each end of each range, and any other pulls asked for, with what Python's replay of the kept luck gives there."""
         shows = row["details"]["shows"]
         plan = steps.parse(spec, {name: {} for name in [*model["quantities"], *more]})
         luck = steps.unpacked(shows["luck"]["data"], shows["luck"]["people"], len(shows["luck"]["columns"]))
         best = {name: float(text) for name, text in shows["world"].items()}
         uneven = lambda world: [world.get("uneven"), *(step["uneven"] for step in world["steps"])]
         found = []
-        for name, ends in shows["ranges"].items():
-            for value in ends if name in best else ():
-                world = steps.numbers(plan, best | {name: value})
-                try:
-                    if uneven(world) != uneven(steps.numbers(plan, best)):
-                        raise ValueError("Too few people drawn: the luck was kept for another unevenness")
-                    days = [steps.taken(plan, steps.each(plan, world, steps.replay(plan, world, day)), shows["whole"]) for day in luck]
-                    found.append(dict(world={name: value}, expect=sum(holds(shows["claim"], day) for day in days),
-                                      known=sum(math.isfinite(day) for day in days)))
-                except ValueError as error:
-                    self.assertIn("Too few people drawn", str(error))
-                    found.append(dict(world={name: value}, expect="nothing"))
+        ends = [{name: value} for name, both in shows["ranges"].items() for value in (both if name in best else ())]
+        for moved in [*ends, *also]:
+            world = steps.numbers(plan, best | moved)
+            try:
+                if uneven(world) != uneven(steps.numbers(plan, best)):
+                    raise ValueError("Too few people drawn: the luck was kept for another unevenness")
+                days = [steps.taken(plan, steps.each(plan, world, steps.replay(plan, world, day)), shows["whole"]) for day in luck]
+                found.append(dict(world=moved, expect=sum(holds(shows["claim"], day) for day in days), known=sum(math.isfinite(day) for day in days)))
+            except ValueError as error:
+                self.assertIn("Too few people drawn", str(error))
+                found.append(dict(world=moved, expect="nothing"))
         unused = next((name for name in model["quantities"] if name not in best), "nobody_uses_this")
         return found + [dict(world={unused: 1.0}, expect="unused")]
 
@@ -637,8 +928,17 @@ class FormTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             files, kinds = [], []
             cases = [(name, WORKED[name]["model"], WORKED[name]["steps"], {}, once(name)) for name in ("till", "friend", "bookclub", "server")]
-            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), ("x-ray", *XRAY, {}, xray())]:
-                pulls = self.pulls(model, spec, more, row)
+            # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
+            # and the page says so.
+            also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
+            # Days on which nobody came and count 0, days at a tie with the claim's limit, and a bunched day that would have gone
+            # back in time.
+            more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie()),
+                          ("bunched", *BUNCHED, {}, bunched())]
+            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
+                pulls = self.pulls(model, spec, more, row, also.get(name, ()))
+                if name in also:
+                    self.assertEqual([pull["expect"] == "nothing" for pull in pulls[-1 - len(also[name]):-1]], [name == "till"] * len(also[name]))
                 kinds += [pull["expect"] if isinstance(pull["expect"], str) else "count" for pull in pulls]
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=model, pulls=pulls)))

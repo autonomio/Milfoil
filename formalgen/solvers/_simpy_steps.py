@@ -101,7 +101,10 @@ def parse(steps, known):
         wanted["than"] = _number(measure["than"], "measure than")
     elif take == "percentile":
         _object(measure, "measure", ("of", "take", "p"), ("at",))
-        wanted["p"] = _number(measure["p"], "measure p", 0, 100)
+        # From 0, the shortest, to 100, the longest, both ends taken.
+        if type(measure["p"]) not in (int, float) or not 0 <= measure["p"] <= 100:
+            raise ValueError("measure p must be a number from 0 to 100")
+        wanted["p"] = float(measure["p"])
     elif {"than", "p"} & set(measure):
         raise ValueError(f"{take} needs no than or p")
     if "at" in measure:
@@ -144,8 +147,9 @@ def matches(plan, m):
         raise ValueError((f"The steps give a time in {unit}, which is not a unit of time they know" if unit else
                           "The steps give their times in no unit") + f". Write it as {_KNOWN}")
     said = unit.removesuffix(".")
-    if take.startswith("count") and given in ("%", "percent"):
-        raise ValueError(f"The steps count people, but the result is in {given}. Let the result be the count itself")
+    # A count of people is no share, and no time either: a limit in minutes would be held against a number of people.
+    if take.startswith("count") and (given in ("%", "percent") or _time(given)):
+        raise ValueError(f"The steps count people, but the result is in {given.removesuffix('.')}. Let the result be the count itself")
     if share and not plain:
         raise ValueError(f"The steps give a share, but the result is in {given.removesuffix('.')}. Let the result be the share, in % or "
                          "with no unit")
@@ -254,20 +258,22 @@ def _uneven(world, column):
 
 def draw(plan, world, run, people):
     """Each person's luck in one run, as whole numbers. Every column of every chunk has its own stream."""
-    luck = []
-    for column, name in enumerate(columns(plan)):
-        parts, cv = [], _uneven(world, name)
-        for chunk in range(-(-people // CHUNK)):
-            rng = np.random.default_rng([SEED, 7, run, chunk, column])
-            if cv is None:  # Whether a person needs a step: below the share of 65,536 they do.
-                parts.append(rng.integers(0, 65536, CHUNK))
-            elif cv == 0:
-                parts.append(np.full(CHUNK, GRAIN))
-            else:
-                shape = 1 / cv**2
-                parts.append(np.minimum(np.rint(rng.standard_gamma(shape, CHUNK) / shape * GRAIN), 65535))
-        luck.append(np.concatenate(parts)[:people].astype(np.uint16) if parts else np.zeros(0, np.uint16))
-    return luck
+    return [_drawn(world, run, people, column, name) for column, name in enumerate(columns(plan))]
+
+
+def _drawn(world, run, people, column, name):
+    """One column of each person's luck in one run, the same whether or not the others are drawn."""
+    parts, cv = [], _uneven(world, name)
+    for chunk in range(-(-people // CHUNK)):
+        rng = np.random.default_rng([SEED, 7, run, chunk, column])
+        if cv is None:  # Whether a person needs a step: below the share of 65,536 they do.
+            parts.append(rng.integers(0, 65536, CHUNK))
+        elif cv == 0:
+            parts.append(np.full(CHUNK, GRAIN))
+        else:
+            shape = 1 / cv**2
+            parts.append(np.minimum(np.rint(rng.standard_gamma(shape, CHUNK) / shape * GRAIN), 65535))
+    return np.concatenate(parts)[:people].astype(np.uint16) if parts else np.zeros(0, np.uint16)
 
 
 def expected(world, margin=8):
@@ -329,7 +335,7 @@ def comings(world, luck):
         if "until" in world and at >= world["until"]:
             break
         made.append(before)
-        before = before + (at - before)
+        before = before + max(0.0, at - before)  # As SimPy's clock goes on: never back.
         came.append(before)
     else:
         if "until" in world:  # The next one might still have come.
@@ -389,7 +395,7 @@ def replay(plan, world, luck):
             steady = steady + int(gaps[i]) / GRAIN * world["every"]
             at = _day_time(pieces, steady)
             if "until" not in world or at < world["until"]:
-                later(at - now, False, "door", i)
+                later(max(0.0, at - now), False, "door", i)  # As SimPy's door waits: never back in time.
         later(0, True, "open")
     while events:
         now, _, _, what, who = heappop(events)
@@ -461,7 +467,9 @@ def play(engine, plan, world, luck, spent=None):
             at = _day_time(pieces, steady)
             if "until" in world and at >= world["until"]:
                 return
-            yield env.timeout(at - env.now)
+            # Read from a busier stretch's clock, a time can land one rounding step past the next one, which a gap of 0 then
+            # brings at the same moment: never before the clock.
+            yield env.timeout(max(0.0, at - env.now))
             env.process(person(i))
         if "until" in world:
             raise ValueError("Too few people drawn")
@@ -481,6 +489,69 @@ def play(engine, plan, world, luck, spent=None):
 
 class Stopped(Exception):
     pass
+
+
+def _past():
+    return ValueError(f"These steps play more than {BUDGET:,} events in all. Play a shorter stretch, such as the busiest hour, "
+                      "or fewer people")
+
+
+def count_events(plan, world, run):
+    """How many events SimPy plays in one run, counted from each person's luck before the run is played. The door is two,
+    and each one who comes is three more: the door's wait for them, their start and their end. Where all are there at the
+    start there is no door, and each is two. Each step they go through is one more, or three where they wait for a place:
+    asking for it, the time there, and letting it go. The last step SimPy takes finds nothing left, and counts too. None
+    where more than PEOPLE come, as that run is refused for it."""
+    door = "together" not in world
+    if not door:
+        came = world["together"]
+    elif "count" in world:
+        came = world["count"]
+    else:
+        # The door's own rule: the steady clock goes on by each gap, and the day's clock is read from it, until the door
+        # closes. Where everyone drawn came, more are drawn, as for the run itself.
+        people, pieces = expected(world), np.array(_clock(world))
+        while True:
+            steady = np.cumsum(_drawn(world, run, people, 0, "gap") / GRAIN * world["every"])
+            piece = np.searchsorted(pieces[:, 1], steady, side="right") - 1
+            late = np.flatnonzero(pieces[piece, 0] + (steady - pieces[piece, 1]) / pieces[piece, 2] >= world["until"])
+            if late.size:
+                came = int(late[0])
+                break
+            if people > PEOPLE:
+                return None
+            people *= 2
+    if came > PEOPLE:
+        return None
+    total, cols = (3 + 3 * came if door else 1 + 2 * came), columns(plan)
+    for k, (step, row) in enumerate(zip(plan["steps"], world["steps"])):
+        through = came
+        if "share" in step:
+            needs = _drawn(world, run, came, cols.index(f"needs {k}"), f"needs {k}")
+            through = int(np.count_nonzero(needs < math.floor(row["share"] * 65536 + 0.5)))
+        total += through * (3 if row["places"] else 1)
+    return total
+
+
+def _past_budget(plan, worlds, spent):
+    """Whether the runs to come take the claim past its budget, counted run by run from their luck before any is played.
+    The count stops at a run it cannot speak for: one that is no world, brings more than PEOPLE, or meets the cap of one
+    run before the budget. That run is played, and refused as before."""
+    for run, world in enumerate(worlds):
+        played = count_events(plan, world, run) if isinstance(world, dict) else None
+        if played is None:
+            return False
+        left = BUDGET - spent
+        if played > min(EVENTS, left):
+            return left <= EVENTS
+        spent += played
+    return False
+
+
+def _most(world):
+    """A rough bound on the events of one run: as many people as a run almost never passes, each through every step."""
+    through = sum(3 if step["places"] else 1 for step in world["steps"])
+    return expected(world) * (2 + through) if "together" in world else 2 + expected(world) * (3 + through)
 
 
 def each(plan, world, record):
@@ -512,8 +583,8 @@ def taken(plan, values, whole=1.0):
     """The run's one number from what each person or gap gave. Sums go in order, as the page adds them."""
     measure = plan["measure"]
     take, n = measure["take"], len(values)
-    if not n:
-        return math.nan
+    if not n:  # Where nobody came, or nobody reached the step, a count is 0, and nothing else has a value.
+        return 0 if take.startswith("count") else math.nan
     if take == "average":
         total = 0.0
         for value in values:
@@ -547,6 +618,14 @@ def unpacked(text, people, width):
     return [[flat[day, :, column] for column in range(width)] for day in range(len(flat))]
 
 
+def _world(plan, values):
+    """The steps at these values, or why they are no world, such as a door that closes at 0."""
+    try:
+        return numbers(plan, values)
+    except ValueError as error:
+        return error
+
+
 def _corners(plan, job):
     """The values at the best guess and at every corner of the ranges that decide how many come."""
     deciding = [name for name in dict.fromkeys(n for tree in _trees(plan["come"]) for n in names(tree)) if name in job["drawn"]]
@@ -575,9 +654,15 @@ def work(job):
     plan, whole = parse(job["steps"], job["known"]), job["whole"]
     cols, called = columns(plan), plan["run"]
     best = numbers(plan, job["fixed"] | job["best"])
-    need = max(expected(numbers(plan, values), 3) for values in _corners(plan, job))
-    # As many days as KEPT values hold for the people the busiest corner of the ranges is likely to bring, so that a pulled
-    # world nearly always replays. The corners count the best guess too. The days that turn out not to fit are let go below.
+    # Each run's own world, read before any is played. One that is no world stops the claim where its run comes, as before.
+    worlds = [_world(plan, job["fixed"] | {name: values[run] for name, values in job["drawn"].items()}) for run in range(job["runs"])]
+    # The busiest world is looked for at the best guess, at each corner of the ranges that decide how many come, and in each
+    # run's own world, as a rate can be busiest inside its range. A corner that is no world, such as a door that closes at
+    # 0, is one no run draws: it is passed over. The best guess is among the corners, and is a world, as read above.
+    near = [_world(plan, values) for values in _corners(plan, job)]
+    need = max(expected(world, 3) for world in [*near, *worlds] if isinstance(world, dict))
+    # As many days as KEPT values hold for the people the busiest world is likely to bring, so that a pulled world nearly
+    # always replays. The days that turn out not to fit are let go below.
     days = max(1, min(DAYS, KEPT // (need * len(cols)))) if cols else DAYS
     checked, differ, met, spent = 0, 0, 0, [0]
 
@@ -596,8 +681,7 @@ def work(job):
                 count *= 2
             except Stopped as stop:
                 if str(stop) == "claim":
-                    raise ValueError(f"These steps play more than {BUDGET:,} events in all. Play a shorter stretch, such as the busiest "
-                                     "hour, or fewer people") from None
+                    raise _past() from None
                 raise ValueError(f"One run played more than {EVENTS:,} events. Play a shorter stretch, such as the busiest hour, "
                                  "or fewer people") from None
         if len(record["came"]) > PEOPLE:
@@ -629,9 +713,15 @@ def work(job):
     kept = [draw(plan, best, day, people) for day in range(days)]
     length = best.get("until") or float(np.median(ends))
     marks = [length * j / 8 for j in range(1, 8)]
+    # Where the runs to come would take the claim past its budget, it is refused now, in the words the budget would stop it
+    # with, rather than after the runs before that. Each run's luck says how many come and so how many events SimPy will
+    # play, before it is played. They are counted only where a rough bound puts them past the budget.
+    if spent[0] + sum(_most(world) for world in worlds if isinstance(world, dict)) > BUDGET and _past_budget(plan, worlds, spent[0]):
+        raise _past()
     results, signs = [], []
-    for run in range(job["runs"]):
-        world = numbers(plan, job["fixed"] | {name: values[run] for name, values in job["drawn"].items()})
+    for run, world in enumerate(worlds):
+        if not isinstance(world, dict):
+            raise world
         record, _, value, _ = one(world, run, expected(world))
         results.append(value if math.isfinite(value) else None)
         signs.append(_waiting(plan, world, record, marks))
@@ -711,9 +801,22 @@ def began(plan, world, record, unit):
     return said + ", when " + " and ".join(parts).replace(",,", ",").rstrip(",") + ".", dict(at=start, until=end, step=k, came=came, usual=usual, longest=longest)
 
 
-def sign(m, results, signs, marks, when, gaps, unit=""):
+def claim(m):
+    """The claim as the page tests it: its operator, its limit, and the scale below a billionth of which a gap from the
+    limit is rounding and counts as the limit, as in the small model's own test."""
+    return [m.op, m.limit, m.scale if math.isfinite(m.scale) else 0.0]
+
+
+def _misses_long(plan, op):
+    """Whether the claim misses where times run long: a time, or a count or share over a time, held below a limit; or a
+    count or share within a time, held above one. Only then does more waiting, or a longer gap, go with a miss."""
+    return (op in ("<", "<=")) != plan["measure"]["take"].endswith("within")
+
+
+def sign(m, results, signs, marks, when, gaps, unit="", toward=True):
     """The earliest mark at which a run that will miss the claim already looks different, with its odds. The sign is picked
-    on every other run, and its odds are counted on the rest, which had no part in picking it. when(mark) says the time."""
+    on every other run, and its odds are counted on the rest, which had no part in picking it. when(mark) says the time.
+    toward says whether more waiting, or a longer gap so far, goes with a miss, the way the levels are weighed."""
     known = np.isfinite(results)
     wrong = ~m.holds(results[known])
     rows = np.asarray(signs, float)[known]
@@ -723,7 +826,7 @@ def sign(m, results, signs, marks, when, gaps, unit=""):
     if bad / total >= 0.9:
         return f" Nearly every run misses the claim, {bad:,} of {total:,}, so no early sign is needed to see it coming.", None
     picks = np.arange(total) % 2 == 0
-    found = _picked(m, wrong[picks], rows[picks], gaps)
+    found, weighed = _picked(m, wrong[picks], rows[picks], gaps)
     if found:
         j, level = found
         held, seen = wrong[~picks], rows[~picks][:, j] >= level
@@ -735,22 +838,27 @@ def sign(m, results, signs, marks, when, gaps, unit=""):
             return (f" The early sign: when {what}, the claim fails in {hit:,} of those {count:,} runs, against {failed:,} of all "
                     f"{others:,}. Those {others:,} runs had no part in picking it."), dict(at=mark, level=level, runs=count, failed=hit,
                                                                                          all=others, all_failed=failed)
-    return " No early sign stands out: until the last eighth, runs that miss the claim look much like the rest.", None
+    # Said only where levels were weighed, and the way the claim misses: levels at or past which runs miss more often
+    # cannot show runs that miss with less waiting, or with shorter gaps.
+    if weighed and toward:
+        return " No early sign stands out: until the last eighth, runs that miss the claim look much like the rest.", None
+    return "", None
 
 
 def _picked(m, wrong, rows, gaps):
     """The earliest mark with a level of waiting, or of the longest gap so far, past which runs miss the claim far more often
-    than the rest: the mark's place and the level, or None."""
+    than the rest: the mark's place and the level, or None; and whether any level was weighed at all."""
     total, bad = len(wrong), int(wrong.sum())
     if not 0 < bad < total:
-        return None
-    base = bad / total
+        return None, False
+    base, weighed = bad / total, False
     for j in range(rows.shape[1]):
         seen, best = rows[:, j], None
         for level in np.unique(seen):
             # A gap so far that already nears the limit tells nothing the claim does not.
             if level <= 0 or gaps and (m.op not in ("<", "<=") or level > 0.75 * m.limit):
                 continue
+            weighed = True
             flagged = seen >= level
             count = int(flagged.sum())
             hit = int(wrong[flagged].sum())
@@ -760,8 +868,8 @@ def _picked(m, wrong, rows, gaps):
             if not best or score > best[0]:
                 best = (score, float(level))
         if best:
-            return j, best[1]
-    return None
+            return (j, best[1]), True
+    return None, weighed
 
 
 def granted(plan, world):
@@ -842,12 +950,15 @@ def read(model, m, job, got):
                  f" An ordinary {run} gives {m.reading(days[ordinary])}, and even the closest call {m.reading(days[worst])}.")
     else:
         says += f" At {_start(m)} no {run} of {count:,} gives a number: on every one, {nobody}."
-    width = len(got["columns"]) if worst is not None else 0
+    # How the biggest miss began is said only where the claim misses when times run long. Where it misses on short waits or
+    # gaps, the line that formed on that run, or its longest gap, is the other way from why it missed.
+    long = _misses_long(plan, m.op)
+    width = len(got["columns"]) if worst is not None and long else 0
     luck = unpacked(got["luck"], got["people"], width)[worst] if width else []
     told, how = began(plan, best, replay(plan, best, luck), unit) if width else ("", {})
     says += told
     hint, early = sign(m, results, got["signs"], got["marks"], lambda mark: f"{_round(mark)} {unit} in",
-                       plan["measure"]["of"] == "gap" or not any(step["places"] for step in best["steps"]), unit)
+                       plan["measure"]["of"] == "gap" or not any(step["places"] for step in best["steps"]), unit, long)
     says += hint
     order = {name: np.argsort(np.array(values)[known], kind="stable") for name, values in job["drawn"].items()}
     thirds = {name: [float(part.mean()) for part in np.array_split(held[rows], 3)] for name, rows in order.items()}
@@ -863,7 +974,7 @@ def read(model, m, job, got):
     if checked["differ"]:
         says += f" The replay rule differs from SimPy in {checked['differ']:,} of {checked['runs']:,} runs."
     shows = dict(kind="steps", unit=unit, run=run, plural=runs_called, who=plan["who"], names=[step["name"] for step in plan["steps"]],
-                 measure=plan["measure"], whole=job["whole"], claim=[m.op, m.limit], rule=_rule(plan),
+                 measure=plan["measure"], whole=job["whole"], claim=claim(m), rule=_rule(plan),
                  world={name: repr(float(job["best"].get(name, job["fixed"].get(name)))) for name in used(plan)}, ranges=job["ranges"],
                  luck=dict(grain=GRAIN, columns=got["columns"], people=got["people"], days=count, data=got["luck"]),
                  days=got["days"], ordinary=ordinary, worst=worst, began=how, sign=early, marks=got["marks"], checked=checked)

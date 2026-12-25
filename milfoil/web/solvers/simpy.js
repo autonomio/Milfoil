@@ -178,7 +178,8 @@ export function replay(rule, world, luck, grain) {
       if (i === count) return;
       steady = steady + gaps[i] / grain * world.every;
       const at = dayTime(pieces, steady);
-      if (!("until" in world) || at < world.until) later(at - now, false, "door", i);
+      // As SimPy's door waits: never back in time, where a busier stretch's clock lands a time one rounding step past the next.
+      if (!("until" in world) || at < world.until) later(Math.max(0, at - now), false, "door", i);
     };
     later(0, true, "open");
   }
@@ -227,7 +228,8 @@ export function each(measure, world, record) {
 
 export function taken(measure, values, whole = 1) {
   const n = values.length;
-  if (!n) return NaN;
+  // Where nobody came, or nobody reached the step, a count is 0, and nothing else has a value.
+  if (!n) return measure.take.startsWith("count") ? 0 : NaN;
   if (measure.take === "average") { let total = 0; for (const value of values) total = total + value; return total / n; }
   if (measure.take === "longest") return Math.max(...values);
   if (measure.take === "shortest") return Math.min(...values);
@@ -249,8 +251,11 @@ export function decode(luck) {
   return days;
 }
 
+// The claim's own test, as SimPy's sentence makes it: a gap from the limit below a billionth of the claim's scale is
+// rounding, so it counts as the limit. 7 of 100 is 7.000000000000001, which is at most 7%.
 export function holds(claim, value) {
-  const [op, limit] = claim;
+  const [op, limit, scale = 0] = claim;
+  if (Math.abs(value - limit) <= 1e-9 * scale) return op === "<=" || op === ">=";
   return op === "<" ? value < limit : op === "<=" ? value <= limit : op === ">" ? value > limit : value >= limit;
 }
 
@@ -280,37 +285,60 @@ function number(value) {
   return value.toLocaleString("en-GB", {maximumFractionDigits: digits, minimumFractionDigits: 0});
 }
 
-// The words for what a day's number is and for the claim, from the record alone.
+// A number the claim itself gives, such as its limit, with the digits it needs, as SimPy's sentence writes it.
+const exact = value => value.toLocaleString("en-GB", {maximumSignificantDigits: 12});
+
+// The words for what a day's number is and for the claim, from the record alone. A day's number is rounded to read; the
+// claim's own numbers, and p, are written in full, so that the claim reads as the one tested.
 function wording(shows) {
   const {measure, unit} = shows, whole = shows.whole ?? 1;
   const what = measure.of === "gap" ? "gap" : measure.of === "time in" ? "time in" : measure.of === "done" ? "time done" : "wait";
   const at = "at" in measure ? ` at the ${shows.rule.steps[measure.at].name}` : "";
   const share = measure.take.startsWith("share"), counted = measure.take.startsWith("count");
   const day = measure.take === "average" ? `average ${what}${at}` : measure.take === "longest" ? (measure.of === "done" ? "last one done" : `longest ${what}${at}`)
-    : measure.take === "shortest" ? `shortest ${what}${at}` : measure.take === "percentile" ? `${nth(Math.round(measure.p))} percentile of ${what}${at}`
-    : `${share ? "share" : "number"} with ${what}${at} ${measure.take.endsWith("over") ? "over" : "within"} ${number(measure.than)} ${unit}`;
+    : measure.take === "shortest" ? `shortest ${what}${at}` : measure.take === "percentile" ? `${nth(measure.p)} percentile of ${what}${at}`
+    : `${share ? "share" : "number"} with ${what}${at} ${measure.take.endsWith("over") ? "over" : "within"} ${exact(measure.than)} ${unit}`;
   const suffix = share ? (whole === 100 ? "%" : "") : counted ? "" : ` ${unit}`;
   const said = value => share && whole !== 100 ? `${Math.round(value * 100)}%` : `${number(value)}${suffix}`;
+  const limit = shows.claim[1], stated = share && whole !== 100 ? `${exact(limit * 100)}%` : `${exact(limit)}${suffix}`;
   const words = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}[shows.claim[0]];
-  return {what, day, said, claim: `${words} ${said(shows.claim[1])}`, sameScale: !share && !counted && measure.of !== "done"};
+  return {what, day, said, claim: `${words} ${stated}`, sameScale: !share && !counted && measure.of !== "done"};
 }
 
 function steps(place, check, shows, context) {
   const luck = decode(shows.luck), grain = shows.luck.grain, rule = shows.rule, measure = shows.measure, whole = shows.whole ?? 1;
   const names = Object.keys(shows.world), words = wording(shows), total = luck.length, unit = shows.unit;
   const best = numbersAt(rule, shows.world);
+  // A day ends at its set length, or else when the last of them left, as the steps engine counts a run's length. Nobody
+  // is drawn past its end.
+  const ended = (world, record, xs) => xs.reduce((end, x) => Math.max(end, x ?? 0), world.until ??
+    record.steps.reduce((last, step) => step.reduce((at, row) => (row && Number.isFinite(row[2]) ? Math.max(at, row[2]) : at), last),
+      record.came.reduce((at, came) => Math.max(at, came), 0)));
   // Each person's own number on the strip as well. A wait at one step is someone's only where they reached it.
   const live = world => luck.map(day => {
     const record = replay(rule, world, day, grain), values = each(measure, world, record);
     const mine = "at" in measure ? record.steps[measure.at].map(row => (row ? row[1] - row[0] : null)) : values;
-    return {record, values, mine, value: taken(measure, values, whole)};
+    // Each one along the strip: where they came, or where everyone is there from the start, where they started.
+    const xs = "together" in world ? record.came.map((came, i) => {
+      const rows = record.steps.map(step => step[i]).filter(row => row);
+      return rows.length ? rows[0][1] : 0;
+    }) : record.came;
+    return {record, values, mine, value: taken(measure, values, whole), xs, end: ended(world, record, xs)};
   });
   let days = live(best);
+  // One clock under every day, as long as the longest day among the runs played, so that the strip, the hours under it
+  // and the early sign keep their place as the day changes and the clock runs. A pull lengthens it once, where the new
+  // world's days do not fit it. Nothing shortens it.
+  let clockSpan = 0;
+  const fit = () => { clockSpan = days.reduce((most, one) => Math.max(most, one.end), Math.max(clockSpan, shows.marks?.[0] * 8 || 0, 1e-9)); };
+  fit();
   const given = days.map(day => day.value);
   const off = given.filter((value, d) => Math.abs(value - shows.days[d]) > 1e-5 * Math.max(1, Math.abs(shows.days[d]))).length;
   // The ordinary run and the biggest miss are among the runs that gave a number. Where none did, there is neither.
   const ordinary = shows.ordinary ?? 0, worst = shows.worst ?? null;
-  let world = best, pulled = null, day = ordinary, person = null, clockAt = 1, playing = null, nothing = null;
+  // chosen: the reader has picked a run, someone on it, or the play button. The page's one move is for a reader who has
+  // not picked yet, so it leaves what they picked as it is.
+  let world = best, pulled = null, day = ordinary, person = null, clockAt = 1, playing = null, nothing = null, chosen = false;
   const run = shows.run ?? "day", runs = shows.plural ?? `${run}s`, who = shows.who ?? "people", Run = run[0].toUpperCase() + run.slice(1);
   // A run gives no number where nobody came, or nobody reached the step whose wait is measured.
   const nobody = "at" in measure ? `nobody reached the ${rule.steps[measure.at].name}` : "nobody came";
@@ -320,28 +348,37 @@ function steps(place, check, shows, context) {
   const root = make("div", "simpy-form");
   const title = make("p", "simpy-title");
   const readout = make("p", "simpy-readout");
-  readout.setAttribute("aria-live", "polite");
+  // Where the page draws the sentence a second time, as the full record does, the copy speaks only while the reader works
+  // in it, so that a pull both forms answer is read out once, by the reading's.
+  readout.setAttribute("aria-live", context?.copy ? "off" : "polite");
+  if (context?.copy) {
+    root.addEventListener("focusin", () => readout.setAttribute("aria-live", "polite"));
+    root.addEventListener("focusout", event => { if (!root.contains(event.relatedTarget ?? null)) readout.setAttribute("aria-live", "off"); });
+  }
   const tally = make("p", "simpy-tally");
   const figure = make("div", "simpy-figure");
   const svg = draw("svg", {class: "simpy-svg", role: "img"});
   figure.append(svg);
   svg.tabIndex = 0;
+  // Each control has its own name, so that the one that had the focus gets it back when the page draws the claim again.
+  svg.dataset.figureControl = "simpy-strip";
   const legend = make("p", "simpy-legend");
   const tools = make("div", "simpy-tools");
-  const button = (text, act, label) => {
+  const button = (name, text, act, label) => {
     const one = make("button", "simpy-button", text);
     one.type = "button";
+    one.dataset.figureControl = `simpy-${name}`;
     if (label) one.setAttribute("aria-label", label);
     one.addEventListener("click", act);
     tools.append(one);
     return one;
   };
-  button("‹", () => { stop(); turn(-1); }, `The ${run} before`);
-  const play = button(`Play the ${run}`, () => (playing ? stop() : start(true)));
-  button("›", () => { stop(); turn(1); }, `The ${run} after`);
-  button(`An ordinary ${run}`, () => { stop(); day = ordinary; person = null; paint(); });
+  button("before", "‹", () => { stop(); turn(-1); }, `The ${run} before`);
+  const play = button("play", `Play the ${run}`, () => { chosen = true; playing ? stop() : start(true); });
+  button("after", "›", () => { stop(); turn(1); }, `The ${run} after`);
+  button("ordinary", `An ordinary ${run}`, () => { stop(); chosen = true; day = ordinary; person = null; paint(); });
   const missed = worst !== null && !holds(shows.claim, shows.days[worst]);
-  if (worst !== null) button(missed ? "The biggest miss" : "The closest call", () => { stop(); day = worst; person = null; paint(); });
+  if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); chosen = true; day = worst; person = null; paint(); });
   const note = make("p", "simpy-note");
   root.append(title, tally, figure, readout, tools, legend, note);
   place.append(root);
@@ -354,19 +391,21 @@ function steps(place, check, shows, context) {
     `On the right, each of the ${total} ${runs} leaves one stroke at its ${words.day}` + (none ? `, but for the ${none} on which ${nobody}.` : ".") +
     (words.sameScale ? " The pink line is the claim." : "") +
     (shows.sign && "level" in shows.sign && !pulled ? " The dotted line is when the early sign is read." : "") +
+    (days.some(one => one.end > 0 && one.end < clockSpan * (1 - 1e-9)) ? ` The strip keeps one length for all the ${runs}. A faint line marks where a shorter one ended.` : "") +
     ` The same ${total} ${runs} are replayed from the luck SimPy kept for each of the ${who}: ${kept}, as multiples of the average.`;
   const givenNote = off ? `The replay here differs from SimPy's on ${count(off, run, runs)}.` : "";
   legend.textContent = describe(given.filter(value => !Number.isFinite(value)).length);
   note.textContent = givenNote;
 
-  function turn(step) { day = (day + step + total) % total; person = null; clockAt = 1; paint(); }
+  function turn(step) { chosen = true; day = (day + step + total) % total; person = null; clockAt = 1; paint(); }
   function stop() { if (playing) cancelAnimationFrame(playing); playing = null; play.textContent = `Play the ${run}`; clockAt = 1; paint(); }
   function start(asked) {
     if (!asked && !motionOK()) { paint(); return; }
     const begun = performance.now(), length = 2600;
     play.textContent = "Stop";
     const tick = time => {
-      clockAt = Math.min(1, (time - begun) / length);
+      // The clock keeps one pace on every day, the whole strip in 2600 ms, and stops when the day is over.
+      clockAt = Math.min(1, (time - begun) / Math.max(1, length * days[day].end / clockSpan));
       paint();
       playing = clockAt < 1 ? requestAnimationFrame(tick) : null;
       if (!playing) play.textContent = `Play the ${run}`;
@@ -375,27 +414,33 @@ function steps(place, check, shows, context) {
   }
 
   svg.addEventListener("keydown", event => {
+    // Up and down go to the next run and the one before, also from a run in which nobody came. The other keys go along
+    // the people of this run, where there are any.
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); stop(); turn(event.key === "ArrowUp" ? 1 : -1); return; }
     const n = days[day]?.record.came.length ?? 0;
     if (!n) return;
     const at = person ?? -1;
     const step = {ArrowRight: 1, ArrowLeft: -1, Home: -at, End: n - 1 - at, PageUp: 10, PageDown: -10}[event.key];
-    if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); stop(); turn(event.key === "ArrowUp" ? 1 : -1); return; }
     if (step === undefined) return;
     event.preventDefault();
     stop();
+    chosen = true;
     person = Math.max(0, Math.min(n - 1, at + step));
     paint();
   });
   svg.addEventListener("pointerdown", event => {
     const box = svg.getBoundingClientRect(), x = event.clientX - box.left;
     const hit = layout.hit?.(x);
-    if (hit !== undefined && hit !== null) { stop(); person = hit; paint(); }
+    if (hit !== undefined && hit !== null) { stop(); chosen = true; person = hit; paint(); }
   });
 
   let layout = {};
   function paint() {
     const width = Math.max(260, Math.round(root.clientWidth || place.clientWidth || 640)), small = width < 520;
-    const height = small ? 200 : 230, top = 26, bottom = height - 24, column = Math.round(width * (small ? .28 : .24));
+    // A form with an early sign gives its words a row of their own above the strip, where no stroke reaches. The row is
+    // there for the form's whole life, under a pull too, so the figure never changes its height.
+    const raised = shows.sign && "level" in shows.sign ? 16 : 0;
+    const height = (small ? 200 : 230) + raised, top = 26 + raised, bottom = height - 24, column = Math.round(width * (small ? .28 : .24));
     const left = 4, right = width - column - 14, days_x = right + 14;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.setAttribute("width", width);
@@ -412,15 +457,9 @@ function steps(place, check, shows, context) {
     root.dataset.state = pulled ? "pulled" : "given";
     const marks = days.map(one => one.value), numbered = marks.flatMap((value, d) => (Number.isFinite(value) ? [{value, d}] : []));
     legend.textContent = describe(total - numbered.length);
-    const today = days[day], values = today.values, mine = today.mine, record = today.record;
-    const length = world.until ?? Math.max(shows.marks?.[0] * 8 || 0, ...record.came, 1);
+    const today = days[day], values = today.values, mine = today.mine, xs = today.xs;
     const together = "together" in world;
-    const xs = record.came.map((came, i) => {
-      if (!together) return came;
-      const rows = record.steps.map(step => step[i]).filter(row => row);
-      return rows.length ? rows[0][1] : 0;
-    });
-    const span = Math.max(length, ...xs, 1e-9);
+    const span = clockSpan;
     const scaleTop = (() => {
       const all = days.flatMap(one => one.values).sort((a, b) => a - b);
       const high = all[Math.floor(all.length * .98)] ?? 1;
@@ -428,8 +467,8 @@ function steps(place, check, shows, context) {
     })();
     const y = value => bottom - (bottom - top) * Math.min(1, Math.max(0, value) / scaleTop);
     const x = time => left + (right - left) * time / span;
-    // The clock: a played day shows only those who have come by now.
-    const until = clockAt * span;
+    // The clock: a played day shows only those who have come by now. It runs to the day's own end.
+    const until = clockAt * today.end;
     let strokes = "", none = "", capped = "";
     const growing = clockAt < 1 && measure.of !== "gap";
     xs.forEach((at, i) => {
@@ -451,13 +490,17 @@ function steps(place, check, shows, context) {
       draw("path", {d: `M${f(x(t))} ${bottom}v4`, class: "simpy-axis"}, svg);
       draw("text", {x: f(x(t)), y: bottom + 16, class: "simpy-small", "text-anchor": t === 0 ? "start" : "middle"}, svg).textContent = t === 0 ? `0 ${unit}` : number(t);
     }
+    // A day that ended before the strip does has a faint line where it ended, so that it reads as short, not squeezed.
+    if (today.end > 0 && today.end < span * (1 - 1e-9)) draw("path", {d: `M${f(x(today.end))} ${top}V${bottom}`, class: "simpy-end"}, svg);
     const sign = shows.sign && !pulled && "level" in shows.sign ? x(shows.sign.at) : null;
-    if (sign !== null) draw("path", {d: `M${f(sign)} ${top + 14}V${bottom}`, class: "simpy-sign"}, svg);
+    if (sign !== null) draw("path", {d: `M${f(sign)} ${top - 20}V${bottom}`, class: "simpy-sign"}, svg);
     draw("path", {d: strokes, class: "simpy-strokes"}, svg);
     draw("path", {d: none, class: "simpy-none"}, svg);
     draw("path", {d: capped, class: "simpy-capped"}, svg);
-    // The line sits behind the strokes, its words over them, rimmed with paper, so they read on a crowded day.
-    if (sign !== null) draw("text", {x: f(sign + 3), y: top + 22, class: "simpy-small simpy-label"}, svg).textContent = "early sign";
+    // The line sits behind the strokes and runs up into the row above the strip. Its words sit there beside it, clear of
+    // every stroke, so they read on a crowded day. As the day changes and the clock runs, they keep their height and their
+    // place by the line.
+    if (sign !== null) draw("text", {x: f(sign + 3), y: top - 10, class: "simpy-small simpy-label"}, svg).textContent = "early sign";
     if (words.sameScale) {
       draw("path", {d: `M${left} ${f(y(shows.claim[1]))}H${width - 2}`, class: "simpy-limit"}, svg);
     }
@@ -517,7 +560,7 @@ function steps(place, check, shows, context) {
       : "at" in measure ? `${n === 1 ? "the only one" : `the ${n.toLocaleString("en-GB")}`} who reached the ${rule.steps[measure.at].name}`
       : n === 1 ? "the only one who came" : `${n.toLocaleString("en-GB")} ${who}`;
     let said = !over ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${number(until)} ${unit} in, ${come.toLocaleString("en-GB")} of the ${who} have come.`
-      : Number.isFinite(today.value) ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${words.day} ${words.said(today.value)}, from ${from}.`
+      : Number.isFinite(today.value) ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${words.day} ${words.said(today.value)}, ${n ? `from ${from}` : `as ${nobody}`}.`
       : `${Run} ${day + 1} of ${total}: ${nobody}, so it gives no number.`;
     if (over && day === worst && shows.began && "until" in shows.began && !pulled) said += ` The bar under the strip marks where it began.`;
     if (held !== null && held < xs.length) {
@@ -535,11 +578,13 @@ function steps(place, check, shows, context) {
   paint();
 
   return {
-    move() { day = ordinary; person = null; start(false); },
+    // The one move, when the sentence is read: the ordinary run, played out. Where the reader picked something before it,
+    // the move leaves it, and the focus, where they are.
+    move() { if (chosen) return; day = ordinary; person = null; start(false); },
     pull(next) {
       stop();
       if (next === null || next === undefined) {
-        world = best; pulled = null; nothing = null; days = live(best);
+        world = best; pulled = null; nothing = null; days = live(best); fit();
         note.textContent = givenNote;
         paint();
         return;
@@ -548,7 +593,7 @@ function steps(place, check, shows, context) {
       const moved = Object.fromEntries(asked.filter(name => names.includes(name)).map(name => [name, next[name]]));
       const unused = asked.filter(name => !names.includes(name));
       if (!Object.keys(moved).length) {
-        world = best; days = live(best); pulled = null;
+        world = best; days = live(best); fit(); pulled = null;
         nothing = null;
         note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}, so the days stay as they were.` : givenNote;
         paint();
@@ -560,6 +605,7 @@ function steps(place, check, shows, context) {
         const uneven = [here.uneven ?? null, ...here.steps.map(step => step.uneven)], was = [best.uneven ?? null, ...best.steps.map(step => step.uneven)];
         if (uneven.some((value, k) => value !== was[k])) throw new Nothing("The luck was kept for the unevenness at your best guess, so another unevenness needs a new run.");
         days = live(here);
+        fit();
         world = here;
         pulled = moved;
         nothing = null;

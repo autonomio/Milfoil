@@ -139,6 +139,12 @@ def _logged(kind, rows, env):
     return Logged
 
 
+def _waited(row, end):
+    """When a wait for a place ended: when it was granted, when they gave up and left, or else at the end of the run."""
+    asked, granted, left = row
+    return granted if granted is not None else left if left is not None else end
+
+
 def _holds(job, value):
     """The small model's own test of the claim, for a process that has no model."""
     (op, limit), scale = job["claim"], job["scale"]
@@ -189,7 +195,8 @@ def _record(job, results, logs, ends):
         return {}
     length = float(np.median([ends[run] for run in known])) or 1.0
     marks = [length * j / 8 for j in range(1, 8)]
-    signs = [[sum(1 for asked, granted, _ in rows if asked <= mark and (granted is None or granted > mark)) for mark in marks] for rows in logs]
+    # Who is waiting at each mark: those who asked by then and were neither granted a place nor gone.
+    signs = [[sum(1 for row in rows if row[0] <= mark < _waited(row, math.inf)) for mark in marks] for rows in logs]
     order = sorted(known, key=lambda run: results[run])
     ordinary = order[(len(order) - 1) // 2]
     failing = [run for run in known if not _holds(job, results[run])]
@@ -239,27 +246,34 @@ def _read(model, m, job, got):
 def _told(m, got, results, known, chance):
     """The code's ordinary run, its biggest miss and how that one's line formed, and the early sign, where the code asked SimPy
     for places. Said as how unusual each is, never why."""
-    everything = [None if value is None else float(f"{value:.4g}") for value in got["results"]]
-    shows = dict(kind="code", runs=everything, claim=[m.op, m.limit])
+    # Each run's result in as few digits as keep the claim's verdict on it, from 4: one rounded onto or past the limit would
+    # be marked on the page the other way from the sentence.
+    kept = lambda value: next(float(f"{value:.{n}g}") for n in range(4, 18) if bool(m.holds(float(f"{value:.{n}g}"))) == bool(m.holds(value)))
+    everything = [None if value is None else kept(value) for value in got["results"]]
+    shows = dict(kind="code", runs=everything, claim=_simpy_steps.claim(m))
     if "lines" not in got or chance:
         return "", shows
     ordinary, worst = got["ordinary"], got["worst"]
     value = lambda run: got["results"][run]
     said = (f" An ordinary run gives {m.reading(value(ordinary))}; the biggest miss gives {m.reading(value(worst))}." if not m.holds(value(worst)) else
             f" An ordinary run gives {m.reading(value(ordinary))}, and even the closest call {m.reading(value(worst))}.")
+    # A wait ends when a place is granted, or when they give up and leave, and only for those still waiting at the end of
+    # the run when it ends. The line goes back as far as everyone before had to wait.
     rows = sorted(got["lines"][str(worst)], key=lambda row: row[0])
-    waits = [((row[1] if row[1] is not None else got["ends"][1]) - row[0], k) for k, row in enumerate(rows)]
+    waits = [(_waited(row, got["ends"][1]) - row[0], k) for k, row in enumerate(rows)]
     longest, k = max(waits, default=(0.0, None))
     if k is not None and longest > 0:
         first = k
-        while first > 0 and (rows[first - 1][1] is None or rows[first - 1][1] > rows[first - 1][0]):
+        while first > 0 and _waited(rows[first - 1], got["ends"][1]) > rows[first - 1][0]:
             first -= 1
         start, end, asked = rows[first][0], rows[k][0], k - first + 1
         usual = len(rows) / got["ends"][1] * (end - start) if got["ends"][1] else 0
         said += f" Its longest wait, {show(longest, 3)}, came at the end of a line that formed at {show(start, 3)} on its clock"
         said += f": {asked:,} asked for a place in that stretch, where {show(usual, 2)} is usual." if usual and asked > 1.2 * usual else "."
+    # Code does not say what its result measures. One held below a limit misses where it runs high, as more waiting makes it;
+    # held above one, the levels of waiting are weighed the other way from a miss, so the lack of a sign goes unsaid.
     hint, early = _simpy_steps.sign(m, np.array([math.nan if v is None else v for v in got["results"]]), got["signs"], got["marks"],
-                                    lambda mark: f"at {show(mark, 3)} on the clock", False)
+                                    lambda mark: f"at {show(mark, 3)} on the clock", False, toward=m.op in ("<", "<="))
     shows |= dict(ordinary=ordinary, worst=worst, lines=got["lines"], sign=early, marks=got["marks"])
     return said + hint, shows
 

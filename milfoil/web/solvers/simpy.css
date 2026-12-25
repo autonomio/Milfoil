@@ -28,6 +28,7 @@
 .solver-form[data-solver="simpy"] .simpy-limit { stroke:var(--pink); stroke-width:1.5; stroke-dasharray:5 4; fill:none }
 .solver-form[data-solver="simpy"] .simpy-mean { stroke:var(--blue); stroke-width:1.6; fill:none }
 .solver-form[data-solver="simpy"] .simpy-sign { stroke:var(--muted); stroke-width:1; stroke-dasharray:1.5 3; fill:none }
+.solver-form[data-solver="simpy"] .simpy-end { stroke:var(--edge); stroke-width:1.2; fill:none }
 .solver-form[data-solver="simpy"] .simpy-began { fill:var(--pink); opacity:.85 }
 .solver-form[data-solver="simpy"] .simpy-day { stroke:var(--ink); stroke-width:1.6; fill:none }
 .solver-form[data-solver="simpy"] .simpy-day.simpy-miss { stroke:var(--muted); stroke-width:1.1 }
