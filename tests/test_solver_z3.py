@@ -953,6 +953,32 @@ class CodeTests(unittest.TestCase):
         found = ask(model, head + "share = If(price / (n - 3) > 100, 1, 0)\nbill = price * n + share")
         self.assertEqual(found["status"], "supported", found["details"]["says"])
 
+    def test_and_and_or_keep_a_case_from_a_division_as_python_reads_them(self):
+        """From the confirming pass of 95f6218 (F1). And and Or kept no case from a division, so
+        If(Or(Not(n > 3), price / (n - 3) > 0), 0, 5) was proved by leaving out 3 diners, where the same condition written
+        with Implies fails there. And and Or now read their parts left to right, as Python's and and or do. all() and
+        any() still work out their whole list, as Python builds it, and each call of a statement counts on its own: a
+        second call that divides by zero at 3 diners keeps them out, whatever the first call says."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 55]}
+        head = 'n = whole("diners", 1, 4)\nrule("the diners are the people", people == n)\nsaid("at most three", n <= 3)\n'
+        fails = "The nearest case where it fails is price 18.4 EUR, people 3, diners 3, where bill is 55.2 EUR."
+        for share in ("If(Or(Not(n > 3), price / (n - 3) > 0), 0, 5)", "If(And(n > 3, price / (n - 3) > 4), 2, 0)",
+                      "If(And(n != 3, price / (n - 3) > 0), 1, 0)", "If(Or(n == 3, price / (n - 3) > 0), 0, 1)",
+                      "If(And(n > 2, n > 3, price / (n - 3) > 4), 2, 0)"):
+            found = ask(model, f"{head}share = {share}\nbill = price * n + share")
+            self.assertEqual(found["status"], "counterexample", share)
+            self.assertIn(fails, found["details"]["says"], share)
+        for share in ("If(all([n != 3, price / (n - 3) > 0]), 1, 0)", "If(any([n == 3, price / (n - 3) > 0]), 0, 1)",
+                      "If(And(price / (n - 3) > 0, n != 3), 1, 0)"):  # The whole list, or the division first: 3 diners stays out.
+            found = ask(model, f"{head}share = {share}\nbill = price * n + share")
+            self.assertEqual(found["status"], "supported", share)
+        model["quantities"]["people"]["high"] = 3
+        found = ask(model, 'n = whole("diners", 1, 3)\nrule("the diners are the people", people == n)\nsaid("few", n != 3)\n'
+                    'said("few", price / (n - 3) < 100)\nbill = price * n')
+        self.assertIn("fails. It rests on price at most 20 EUR. It comes closest at price 20 EUR, people 2, diners 2, where bill is 40 EUR. "
+                      "The smallest change that lets it fail is price at most 27.5 EUR in place of 20.", found["details"]["says"])
+
     def test_code_with_no_value_anywhere_is_named_for_what_it_does(self):
         """From the third review. Code that divides by zero in every case blamed a sound rule, "The rules cannot all hold
         at once: “the diners are the people”", or with no rule gave a raw "ValueError: not enough values to unpack". What

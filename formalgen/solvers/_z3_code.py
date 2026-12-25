@@ -91,7 +91,7 @@ class _Code:
         rows = {name: dict(row) for name, row in job["rows"].items()}
         self.terms = {name: engine.Real(name, self.ctx) for name in rows}
         self.own, self.parts, self.kinds, self.defs, self.known = {}, {}, {}, [], set(job["known"])
-        self.safe, self.first, self.lists, self.needs, self.rooted = 0.0, False, {}, {}, {}
+        self.safe, self.first, self.lists, self.needs, self.rooted, self.eager = 0.0, False, {}, {}, {}, {}
         space = {"__builtins__": {}, "_step": _counter()} | self._ready() | self.terms | job["fixed"]
         with self._python() as made:
             exec(_compiled(job), space)
@@ -107,7 +107,8 @@ class _Code:
         self.rules = [(words, self._joined(words)) for words, kind in self.kinds.items() if kind == "rule"]
         self.walls = [((name, side), self.terms[name] >= self.value(row["low"]) if side == "low" else self.terms[name] <= self.value(row["high"]))
                       for name, row in rows.items() for side in ("low", "high")]
-        self._defined([result, *(condition for _, condition in self.said + self.rules)], made)
+        self._defined([result, *(part for words, _ in self.said + self.rules for part in self.parts[words])], made)  # Each call
+        # of a statement on its own: Python works each out, so one call never keeps a case from another.
         # The code's own model, read the way the small model is, so that the same searches work on it.
         w = self.w = copy(self.fm)
         w.quantities, w.free = rows, list(rows)
@@ -227,11 +228,11 @@ class _Code:
 
         def every(items):
             items = list(items)
-            return builtins.all(items) if all(map(_plain, items)) else And(items)
+            return builtins.all(items) if all(map(_plain, items)) else self._eager(And(items))  # Python builds the list whole.
 
         def some(items):
             items = list(items)
-            return builtins.any(items) if all(map(_plain, items)) else Or(items)
+            return builtins.any(items) if all(map(_plain, items)) else self._eager(Or(items))
 
         def root(value):
             if _plain(value):
@@ -323,9 +324,11 @@ class _Code:
     def _defined(self, roots, made):
         """Every divisor in the code must not be zero: a case that divides by zero is no case. So is one where Python has
         no number for a power: 0 to a power below zero, or a number below zero to a fraction. z3 would give 0 there. So
-        is a square root of a number below zero. Each is needed only where the code reaches it: If is the code's one way
-        to keep a case from a division, so the branch it does not take needs nothing, nor does what Implies says once its
-        condition fails. One that nothing reaches is needed in every case, as Python works it out all the same."""
+        is a square root of a number below zero. Each is needed only where the code reaches it. The branch an If does not
+        take needs nothing, nor does what Implies says once its condition fails. And and Or read their parts left to
+        right, as Python's and and or do: a part after one that settles the answer needs nothing. all() and any() work
+        out every part, as Python builds their list whole. One that nothing reaches is needed in every case, as Python
+        works it out all the same."""
         where = self._where([*roots, *made, *(found for found, _, _ in self.rooted.values())], len(roots))
         seen, todo, found = set(), [*roots, *made], []
         while todo:
@@ -351,16 +354,28 @@ class _Code:
             self.needs |= {need.get_id(): "root" for need in self.defs[at:at + 3]}
         self.defs += found
 
+    def _eager(self, node):
+        """An And or Or whose every part counts wherever it is reached, as Python works out the whole list that all() and
+        any() are given."""
+        self.eager[node.get_id()] = node
+        return node
+
     def _where(self, starts, main):
         """Where the code reaches each of its parts: True for one it reaches in every case, else the condition. The first
-        main starts are the result and the statements. Each start after them, a division, power or square root that was
-        made, is reached in every case unless one of the main starts reaches it. Each part is met once, after every part
-        that holds it, so that the conditions grow with the code and no faster."""
+        main starts are the result and each call of a statement. Each start after them, a division, power or square root
+        that was made, is reached in every case unless one of the main starts reaches it. Each part is met once, after
+        every part that holds it, so that the conditions grow with the code and no faster."""
         def parts(node):
             if engine.is_app_of(node, engine.Z3_OP_ITE):
                 return [(node.arg(0), None), (node.arg(1), node.arg(0)), (node.arg(2), engine.Not(node.arg(0)))]
             if engine.is_app_of(node, engine.Z3_OP_IMPLIES):
                 return [(node.arg(0), None), (node.arg(1), node.arg(0))]
+            if (engine.is_and(node) or engine.is_or(node)) and node.get_id() not in self.eager:  # Left to right, as Python's
+                # and and or: a part is reached only where the parts before it leave the answer open, all holding for And
+                # and all failing for Or.
+                items = [node.arg(i) for i in range(node.num_args())]
+                left = items if engine.is_and(node) else [engine.Not(item) for item in items]
+                return [(item, None if i == 0 else left[0] if i == 1 else engine.And(left[:i])) for i, item in enumerate(items)]
             if node.get_id() in self.rooted:  # A square root's own unknown holds the number it is the root of.
                 return [(self.rooted[node.get_id()][1], None)]
             return [(node.arg(i), None) for i in range(node.num_args())]
