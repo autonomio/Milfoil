@@ -207,6 +207,36 @@ class SmallModelTests(unittest.TestCase):
                              (tie, "It comes closest at y 0.5, x 0.25, where r is 0.2812.")):
             self.assertIn(f"No exception exists inside your ranges. {words}", ask(model)["details"]["says"])
 
+    def test_a_last_question_left_open_leaves_the_case_only_the_closest_found(self):
+        """From the confirming pass of 95f6218 (F3). Where the last question came back open, the sentence still said "It
+        comes closest at", as if Z3 had settled that no case lies a shown digit nearer the limit. Only a last question Z3
+        settles with no case lets it say so now, beside code too, where the question is left open once the budget is
+        spent."""
+        far = {"quantities": {"x": {"low": -1, "high": 0.5, "best": -0.55}, "y": {"low": -1, "high": 3, "best": 2.6},
+                              "z": {"low": 1 / 3, "high": 10, "best": 5.166666666666666}},
+               "result": "r", "formula": "3*x*z + -2*y/(x**2 + 1) + 0.3333333333333333*z/(y**2 + 1)", "claim": ["<=", 18.545]}
+        self.assertIn("No exception exists inside your ranges. The closest case Z3 found is x 0.5, z 10, y -0.281, where r is 18.54.",
+                      ask(far)["details"]["says"])
+        from formalgen import fuller_model
+        from formalgen.solvers import _z3_code
+        model = {"quantities": {"x": {"low": 0, "high": 10}}, "result": "r", "formula": "x * 1", "claim": ["<", 4]}
+        job = fuller_model._job("z3", {"code": 'said("x is at most a third of ten", x <= 10 / 3)\nr = x * 1'}, Model(model))
+        self.assertIn(" It comes closest at x 3.3330078125, where r is 3.333. ", _z3_code.work(job)["says"])
+        check, nearer, armed = _z3_code._Code.check, _z3_code._nearer, [False]
+
+        def asked(*args):  # The last question comes right after its level.
+            found = nearer(*args)
+            armed[0] = found is not None
+            return found
+
+        def last(code, conditions, marks=()):
+            if armed[0]:
+                armed[0] = False
+                return "open", None
+            return check(code, conditions, marks)
+        with patch.object(_z3_code, "_nearer", asked), patch.object(_z3_code._Code, "check", last):
+            self.assertIn(" The closest case Z3 found is x 3.3330078125, where r is 3.333. ", _z3_code.work(job)["says"])
+
     def test_a_closest_result_of_zero_asks_for_no_nearer_digit(self):
         """Found while measuring the confirming pass. 0 has no last digit to step from. Where the result is 0 in most of
         the draws, their scale is 0 too, so the last question took the logarithm of 0 and the claim failed with "math

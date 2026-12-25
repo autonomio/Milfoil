@@ -806,8 +806,8 @@ class _Code:
                 reached = _number(found.eval(self.result, model_completion=True))
         extra = next((more for more in range(1, 12) if _printed(w, point, more)), None) if point == rounded else None
         nearer = _nearer(w, reached, never, op) if settled else None  # Where the halvings left a wide gap, a case nearer the limit
-        if nearer is not None and self.check([*everything, engine.Not(COMPARE[op](self.result, self.value(nearer)))])[0] == "sat":
-            settled = False  # by a digit the sentence shows means the case named is only the closest found.
+        if nearer is not None and self.check([*everything, engine.Not(COMPARE[op](self.result, self.value(nearer)))])[0] != "unsat":
+            settled = False  # by a digit the sentence shows, or a question left open, means the case named is only the closest found.
         return point, reached, never, self.own_values(found), settled, extra
 
     def nearest(self):

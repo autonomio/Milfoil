@@ -855,8 +855,8 @@ def _closest(m, search, start=None):
         rounded = rounded if extra is not None else case
         value = value if extra is not None else float(m.at({**m.best(), **case}))
     nearer = _nearer(m, value, never, op) if settled else None  # Last, so that it changes no case: where the halvings left
-    if nearer is not None and search(1.0, None, op, nearer)[0] == "case":  # a wide gap, a case nearer the limit by a digit
-        settled = False  # the sentence shows means the case named is only the closest found.
+    if nearer is not None and search(1.0, None, op, nearer)[0] != "none":  # a wide gap, a case nearer the limit by a digit
+        settled = False  # the sentence shows, or a question left open, means the case named is only the closest found.
     return rounded, value, never, settled, extra
 
 
