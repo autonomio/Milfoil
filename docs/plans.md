@@ -114,7 +114,7 @@ SimPy also takes steps, on every desk: who comes and how, the steps they go thro
 }
 ```
 
-SimPy plays the steps 1,000 times across the ranges and 100 times at the best guess. It keeps each person's luck at the best guess: the gap before them and their time at each step, as multiples of the average. The desk replays those runs from it, person by person, and in a world you pull the same people with the same luck live the run again. It brings back an ordinary run, the one that misses the claim most and how that began, and the early sign with its odds. It names what the steps take for granted, such as people coming at random, so a doubt can be worked in as a quantity of its own.
+SimPy plays the steps 1,000 times across the ranges and 100 times at the best guess. It keeps each person's luck at the best guess: the gap before them and their time at each step, as multiples of the average. The desk replays those runs from it, person by person, and in a world you pull the same people with the same luck live the run again. On the claim's thread, each kept run leaves one stroke on the result's scale, in the world on show. That spread is luck alone, which no measuring shrinks. It brings back an ordinary run, the one that misses the claim most and how that began, and the early sign with its odds. It names what the steps take for granted, such as people coming at random, so a doubt can be worked in as a quantity of its own.
 
 ```json
 "fuller": {

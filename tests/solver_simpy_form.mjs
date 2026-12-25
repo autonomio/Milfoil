@@ -20,15 +20,16 @@ const near = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || Math.abs(a - b) <
 const paths = (root, cls) => root.querySelectorAll("path").filter(path => path.classList.contains(cls));
 
 for (const file of process.argv.slice(2)) {
-  const {name, check, claim, pulls} = JSON.parse(readFileSync(file, "utf8"));
+  const {name, check, claim, model = null, pulls} = JSON.parse(readFileSync(file, "utf8"));
   const shows = check.details.shows;
   const host = new Element("div");
-  const form = show(host, check, {claim, checks: [check]});
+  const form = show(host, check, {claim, checks: [check], model});
   const root = host.children[0], text = cls => root.querySelector(`p.${cls}`)?.textContent ?? "";
 
   if (shows.kind !== "steps") {
     // Code and the formula alone: the runs as returned, and nothing for a pulled world.
     expect(form && paths(root, "simpy-run").length === 2, `${name}: the runs are drawn`);
+    expect(typeof form.mark !== "function", `${name}: no mark on the thread where no run can be replayed for its world`);
     expect(glyph(new Element("p"), check) === null, `${name}: no glyph where no day can be replayed`);
     form.pull({anything: 1});
     expect(/Nothing was played for this world[.]$/.test(text("simpy-note")), `${name}: a pull says nothing was played: ${text("simpy-note")}`);
@@ -66,6 +67,29 @@ for (const file of process.argv.slice(2)) {
   expect(text("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
     `${name}: the one move shows the ordinary ${shows.run}: ${text("simpy-readout")}`);
 
+  // The mark on the claim's thread: one stroke for each kept run, on the inner side of the result's scale, muted where it
+  // misses, with an arrow where runs go past the scale's end. A thread places values on an upright scale here.
+  const top = Math.max(...shows.days.map(Math.abs)) * .8 || 1, result = model?.result ?? "result";
+  const chart = {result, order: ["a", result], ranges: {[result]: [0, top]}, small: false, width: 640,
+                 at: (scale, v) => (scale === result ? {x: 500, y: 240 - 200 * v / top} : null), along: () => ({x: 0, y: -1})};
+  const marked = () => {
+    const layer = new Element("g");
+    form.mark(layer, chart);
+    const strokes = paths(layer, "simpy-mark");
+    return {strokes, misses: strokes.filter(path => path.classList.contains("simpy-mark-miss")).length, past: paths(layer, "simpy-mark-past").length,
+            inside: strokes.every(path => { const x = Number(/^M([\d.]+)/.exec(path.getAttribute("d"))?.[1]); return x < 500 && x > 500 - 3 - 52 - 1; })};
+  };
+  const marks = (seen, holding, where) => {
+    expect(seen.strokes.length === total && seen.misses === total - holding && seen.inside, `${where}: the mark has ${seen.strokes.length} strokes, ${seen.misses} muted`);
+  };
+  const atBest = marked();
+  marks(atBest, fine, `${name} at the best guess`);
+  expect((atBest.past > 0) === shows.days.some(value => value > top), `${name}: an arrow marks the runs past the scale's end`);
+  // The result is what each run gives, not a setting: a pull that moves it alone changes nothing and names nothing.
+  form.pull({[result]: top / 2});
+  expect(root.dataset.state === "given" && text("simpy-note") === "", `${name}: a pull of the result is no setting: ${text("simpy-note")}`);
+  form.pull(null);
+
   // Pulled worlds: the same people with the same luck live the run again, as Python's replay says.
   for (const pull of pulls) {
     form.pull(pull.world);
@@ -73,12 +97,14 @@ for (const file of process.argv.slice(2)) {
     if (pull.expect === "nothing") {
       expect(root.dataset.state === "nothing" && tally.endsWith("The page replays only what SimPy kept."), `${where} has nothing to replay: ${tally}`);
       expect(!tally.includes("more people") || (shows.who ?? "people") === "people", `${where} calls them by the steps' own name: ${tally}`);
+      expect(marked().strokes.length === 0, `${where} leaves no mark where nothing was played`);
     } else if (pull.expect === "unused") {
       expect(root.dataset.state === "given" && text("simpy-note").startsWith("The steps do not use "), `${where} is unused: ${text("simpy-note")}`);
     } else {
       expect(root.dataset.state === "pulled" && tally.includes(` on ${pull.expect} of ${total} ${shows.plural}.`), `${where} gives ${pull.expect}: ${tally}`);
       // The early sign was read at the best guess, so a pulled world draws none and its legend names none.
       expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
+      marks(marked(), pull.expect, `${where}, its mark`);
     }
   }
   form.pull(null);

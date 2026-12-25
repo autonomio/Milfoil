@@ -321,10 +321,10 @@ class FormTests(unittest.TestCase):
                 pulls = self.pulls(model, spec, more, row)
                 kinds += [pull["expect"] if isinstance(pull["expect"], str) else "count" for pull in pulls]
                 files.append(Path(folder) / f"{len(files)}.json")
-                files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, pulls=pulls)))
+                files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=model, pulls=pulls)))
             for name, row in (("code", coded()), ("formula", ask(WORKED["till"]["model"]))):
                 files.append(Path(folder) / f"{len(files)}.json")
-                files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, pulls=[])))
+                files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=WORKED["till"]["model"], pulls=[])))
             run = subprocess.run([shutil.which("node"), "tests/solver_simpy_form.mjs", *map(str, files)], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual((run.returncode, run.stdout.splitlines()[-1:]), (0, ["0 problems"]), run.stdout + run.stderr)
         self.assertEqual(set(kinds), {"count", "nothing", "unused"})

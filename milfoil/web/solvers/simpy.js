@@ -293,7 +293,7 @@ function wording(shows) {
   return {what, day, said, claim: `${words} ${said(shows.claim[1])}`, sameScale: !share && !counted && measure.of !== "done"};
 }
 
-function steps(place, check, shows) {
+function steps(place, check, shows, context) {
   const luck = decode(shows.luck), grain = shows.luck.grain, rule = shows.rule, measure = shows.measure, whole = shows.whole ?? 1;
   const names = Object.keys(shows.world), words = wording(shows), total = luck.length, unit = shows.unit;
   const best = numbersAt(rule, shows.world);
@@ -306,6 +306,8 @@ function steps(place, check, shows) {
   const off = given.filter((value, d) => Math.abs(value - shows.days[d]) > 1e-5 * Math.max(1, Math.abs(shows.days[d]))).length;
   let world = best, pulled = null, day = shows.ordinary ?? 0, person = null, clockAt = 1, playing = null, nothing = null;
   const run = shows.run ?? "day", runs = shows.plural ?? `${run}s`, who = shows.who ?? "people", Run = run[0].toUpperCase() + run.slice(1);
+  // The claim's result is what each run gives, not a setting, so a pull of the thread that moves it moves nothing here.
+  const resultName = context?.model?.result ?? null;
 
   const root = make("div", "simpy-form");
   const title = make("p", "simpy-title");
@@ -519,8 +521,9 @@ function steps(place, check, shows) {
     pull(next) {
       stop();
       if (next === null || next === undefined) { world = best; pulled = null; nothing = null; days = live(best); paint(); return; }
-      const moved = Object.fromEntries(Object.entries(next).filter(([name]) => names.includes(name)));
-      const unused = Object.keys(next).filter(name => !names.includes(name));
+      const asked = Object.keys(next).filter(name => name !== resultName);
+      const moved = Object.fromEntries(asked.filter(name => names.includes(name)).map(name => [name, next[name]]));
+      const unused = asked.filter(name => !names.includes(name));
       if (!Object.keys(moved).length) {
         world = best; days = live(best); pulled = null;
         nothing = null;
@@ -544,6 +547,56 @@ function steps(place, check, shows) {
       }
       note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}.` : "";
       paint();
+    },
+    // Its mark on the claim's thread is the luck in the world on show. Each kept run leaves one stroke on the result's
+    // scale at what it gave, on the side away from the scale's numbers, stacked outward where strokes meet, as in the
+    // form's column, muted where it misses the claim. Runs past an end of the scale stack just beyond it, under a small
+    // arrow. Where nothing was played for this world, there is no mark. The thread draws it again on every pull.
+    mark(layer, chart) {
+      const name = chart.result, range = chart.ranges?.[name];
+      if (nothing || !name || (resultName && name !== resultName) || !range || !(range[1] > range[0])) return;
+      const [lo, hi] = range, side = chart.order[0] === name && chart.order.length > 1 ? 1 : -1;
+      const inward = v => {
+        const t = chart.along(name, v), n = {x: -t.y, y: t.x};
+        return n.x * side >= 0 ? n : {x: -n.x, y: -n.y};
+      };
+      const placed = [], past = {[hi]: [], [lo]: []};
+      for (const {value} of days) {
+        if (!Number.isFinite(value)) continue;
+        if (value > hi || value < lo) { past[value > hi ? hi : lo].push(value); continue; }
+        const p = chart.at(name, value);
+        if (p) placed.push({value, p});
+      }
+      placed.sort((a, b) => a.value - b.value);
+      const rows = new Map();
+      let along = 0, before = null;
+      for (const one of placed) {
+        if (before) along += Math.hypot(one.p.x - before.x, one.p.y - before.y);
+        before = one.p;
+        const key = Math.round(along / 3);
+        one.k = rows.get(key) ?? 0;
+        rows.set(key, one.k + 1);
+      }
+      // Each run has the same room in a stack, so a stack's length counts its runs. Where many meet, the strokes close
+      // into one bar that still ends inside the lane.
+      const lane = Math.min(chart.small ? 34 : 52, chart.width * .1), most = Math.max(1, ...rows.values());
+      const room = Math.min(9.5, lane / most);
+      const stroke = (p, n, k, gap, value) => {
+        const from = 3 + k * gap, wide = Math.max(2, gap - 1.5);
+        draw("path", {d: `M${f(p.x + n.x * from)} ${f(p.y + n.y * from)}l${f(n.x * wide)} ${f(n.y * wide)}`,
+          class: holds(shows.claim, value) ? "simpy-mark" : "simpy-mark simpy-mark-miss"}, layer);
+      };
+      for (const {value, p, k} of placed) stroke(p, inward(value), k, room, value);
+      for (const end of [hi, lo]) {
+        const p = past[end].length && chart.at(name, end);
+        if (!p) continue;
+        const t = chart.along(name, end), way = end === hi ? 1 : -1, n = inward(end), gap = Math.min(room, lane / past[end].length);
+        const beyond = {x: p.x + t.x * way * 4, y: p.y + t.y * way * 4};
+        past[end].forEach((value, k) => stroke(beyond, n, k, gap, value));
+        const tip = {x: p.x + t.x * way * 13, y: p.y + t.y * way * 13}, base = {x: p.x + t.x * way * 8, y: p.y + t.y * way * 8};
+        draw("path", {d: `M${f(tip.x)} ${f(tip.y)}L${f(base.x + n.x * 3)} ${f(base.y + n.y * 3)}L${f(base.x - n.x * 3)} ${f(base.y - n.y * 3)}Z`,
+          class: "simpy-mark-past"}, layer);
+      }
     },
   };
 }
@@ -622,5 +675,5 @@ export function glyph(sentence, check) {
 export function show(place, check, context = {}) {
   const shows = shown(check);
   if (!shows) return null;
-  return shows.kind === "steps" ? steps(place, check, shows) : runs(place, check, shows);
+  return shows.kind === "steps" ? steps(place, check, shows, context) : runs(place, check, shows);
 }

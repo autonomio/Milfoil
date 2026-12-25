@@ -40,6 +40,12 @@
 .solver-form[data-solver="simpy"] .simpy-button:hover { background:var(--line) }
 .solver-form[data-solver="simpy"] .simpy-button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
 
+/* Its mark on the claim's thread: one stroke for each kept run, at what it gave on the result's scale, as in the form's
+   column. */
+.thread-mark[data-solver="simpy"] .simpy-mark { stroke:var(--ink); stroke-width:1.4; fill:none }
+.thread-mark[data-solver="simpy"] .simpy-mark-miss { stroke:var(--muted); stroke-width:1.1 }
+.thread-mark[data-solver="simpy"] .simpy-mark-past { fill:var(--muted); stroke:none }
+
 .simpy-counted { display:inline-flex; flex-direction:column; align-items:flex-start; vertical-align:top; line-height:inherit }
 .simpy-glyph { display:block; margin-top:1px; overflow:visible }
 .simpy-glyph .simpy-g-base { stroke:currentColor; stroke-width:1; opacity:.45; fill:none }
