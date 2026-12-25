@@ -288,7 +288,7 @@ class _Search:
                 best = self.energy(found, drop), np.array(x, float)
         return best[1]
 
-    def _linear(self, combo, values, drop):
+    def _linear(self, combo, values, drop, named=False):
         """Where the code shows the result and every need to be straight lines in the numeric choices, milp finds the best
         exactly. The code shows it when no branch, comparison, min, max, abs or rounding touches a choice, as SciPy read
         it before the run; the lines' slopes are then probed at a few places and checked at more."""
@@ -338,9 +338,10 @@ class _Search:
         if found.x is None:
             return "none" if found.status == 2 else None
         # Plans that tie go by their values, the lowest of each choice in turn: never by the order the solver met them in.
+        # Only the plan named needs it; elsewhere only its value is read.
         status, x = found.status, found.x
         constraints.append(LinearConstraint(objective, -np.inf, found.fun + 1e-9 * (1 + abs(found.fun))))
-        for i in range(n):
+        for i in range(n if named else 0):
             pick = np.eye(n)[i]
             lowest = milp(pick, integrality=self.whole.astype(int), bounds=bounds, constraints=constraints, options=dict(node_limit=NODES))
             if lowest.x is None:
@@ -380,8 +381,9 @@ class _Search:
                 step = np.where(self.whole, np.maximum(1, np.floor(step / 2)), step / 2)
         return x
 
-    def _numbers(self, combo, values, drop, start, effort):
-        """The best numeric choices for one combination of options."""
+    def _numbers(self, combo, values, drop, start, effort, named=False):
+        """The best numeric choices for one combination of options. Where the plan is the one named, plans that tie go
+        by a fixed rule."""
         def energy(x):
             return self.energy(self.code.run(self.plan(combo, x), values), drop)
 
@@ -389,7 +391,7 @@ class _Search:
             return np.zeros(0), "every"
         if self.whole.all() and math.prod(self.high - self.low + 1) <= (GRID if effort == "full" else 256):
             return self._every(combo, values, drop), "every"
-        linear = self._linear(combo, values, drop)
+        linear = self._linear(combo, values, drop, named)
         if isinstance(linear, tuple):
             return linear
         if effort == "full" or start is None:
@@ -409,7 +411,7 @@ class _Search:
         such as the best at the last setting, stays."""
         found, numbers = [], {}
         for number, combo in enumerate(self.combos):
-            x, how = self._numbers(combo, values, drop, (starts or {}).get(number), effort)
+            x, how = self._numbers(combo, values, drop, (starts or {}).get(number), effort, named=careful)
             numbers[number] = x
             result = self.code.run(self.plan(combo, x), values)
             found.append([self.energy(result, drop), number, x, result, how])
