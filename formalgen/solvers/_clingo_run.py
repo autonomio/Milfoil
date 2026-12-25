@@ -1318,13 +1318,14 @@ def _not(name):
     return A.Literal(_place(), A.Sign.Negation, A.SymbolicAtom(A.Function(_place(), name, [], 0)))
 
 
-def _strict(number, statement, item):
+def _strict(number, statement, item, alone=False):
     """A rule as the search reads it. A rule that can rule a case out by itself holds that part of it only while
     __strict does, as a rule without a head does, so the combinations of the unknowns that can arise are found without
     it: the bounds of a choice, as in { works(P) : person(P) } = 1, and a disjunction whose every part has a condition,
     which holds nothing where no condition holds. A clash between an atom and its classical negation is guarded where
-    the program is grounded (_positive)."""
-    if item["constraint"]:
+    the program is grounded (_positive). A rule on a loop through not, as ok :- not ok, can leave no case at all: alone,
+    where no unknown's condition depends on it, it holds only while __strict does, whole (_looped)."""
+    if item["constraint"] or alone:
         return [_guarded(statement, ("__strict",))]
     head = statement.head
     if head.ast_type.name == "Aggregate" and (head.left_guard is not None or head.right_guard is not None):
@@ -1610,12 +1611,14 @@ def work(job):
     choices = [item["statements"][0] for item in program.unknowns]
     stated = ({signature for item in program.entries if item["section"] == "facts" for signature in item["made"]}
               | {signature for item in program.unknowns for signature in item["made"]})
-    rules, probes = [], []
+    rules, probes, below, looped = [], [], _beneath(program), _looped(program)
     for number, item in enumerate(program.items):
         counts = Counts(number)
         for statement in item["statements"]:
             if item["section"] == "rules":
-                rules += _strict(number, counts.rule(statement), item)
+                # A rule no unknown's condition depends on cannot change whether a condition holds, only leave fewer
+                # cases, so one on a loop through not holds only while __strict does.
+                rules += _strict(number, counts.rule(statement), item, number in looped - below)
             found = _number_probes(number, statement)
             if statement.body:
                 found += _silent_probes(number, statement, stated)
@@ -1623,9 +1626,17 @@ def work(job):
             probes += [counts.rule(probe) for probe in found]
         probes += counts.rules
     probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
-    main = Solver(program, [*facts, *choices, *rules, *probes],
-                  "#external __strict. #show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
-    arises = [main.literal(atom) is not None for atom in unknown]
+    # Where the rules a condition depends on could themselves leave no case, as a loop through not can, each unknown with
+    # a condition may also be taken as so without it, while __given holds: so a combination they leave no case for at
+    # all is told from one whose conditions cannot hold.
+    given = [_moved(item["statements"][0].update(body=[_atom("__given")])) for item in program.unknowns
+             if item["statements"][0].body] if looped & below else []
+    main = Solver(program, [*facts, *choices, *given, *rules, *probes],
+                  "#external __strict. " + ("#external __given. " if given else "") +
+                  "#show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
+    # An unknown arises where its condition can be grounded: read from __open, not from its atom, which a copy without
+    # its condition puts in place whatever the condition.
+    arises = [main.literal(C.Function("__open", [C.Number(k)])) is not None for k in range(len(unknown))]
 
     def fixed(mask):
         """The unknowns as one combination has them. One whose condition never holds is not so, and needs no saying."""
@@ -1648,7 +1659,9 @@ def work(job):
                 found.append(symbol)
         return found
 
-    # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out.
+    # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out, and
+    # where a loop through not that a condition depends on leaves no case, with each unknown so or not whatever its
+    # condition, to tell the rules ruling the combination out from a condition that cannot hold.
     main.ctl.assign_external(C.Function("__strict"), False)
     combos = {}
     for mask in range(1 << len(unknown)):
@@ -1657,6 +1670,14 @@ def work(job):
         seen, found = main.solve(fixed(mask), collect=opened, limit=1)
         if found:
             combos[mask] = seen[0]
+        elif given:
+            # With each unknown so or not as the combination has it, whatever its condition: if the rules leave no case
+            # even so, it is they that rule the combination out, not a condition that cannot hold.
+            main.ctl.assign_external(C.Function("__given"), True)
+            _, found = main.solve([(atom, bool(mask >> k & 1)) for k, atom in enumerate(unknown)], limit=1)
+            main.ctl.assign_external(C.Function("__given"), False)
+            if not found:
+                combos[mask] = mask | sum(1 << k for k, item in enumerate(program.unknowns) if not item["statements"][0].body)
     # Which of them the rules allow, and what follows in each.
     main.ctl.assign_external(C.Function("__strict"), True)
     answers, index, cases, atoms = [], {}, {}, {}
@@ -1678,11 +1699,13 @@ def work(job):
         cases[mask] = index[answer]
     _wrapped(program, sorted(noted["__wrap"]))
     ruled = sorted(set(combos) - set(cases))
-    # Facts nobody stated that a rule reads and finds missing.
+    # Facts nobody stated that a rule reads and finds missing. A declared unknown is missing only where it never arises,
+    # not where the search showed that no case has it so, after which clingo leaves its atom out.
     silent = {}
     for atom in main.ctl.symbolic_atoms.by_signature("__read", 2):
         number, read_atom = atom.symbol.arguments
-        if read_atom.type == C.SymbolType.Function and read_atom.name and main.literal(read_atom) is None:
+        if read_atom.type == C.SymbolType.Function and read_atom.name and (
+                not arises[unknown.index(read_atom)] if read_atom in unknown else main.literal(read_atom) is None):
             silent[read_atom] = min(silent.get(read_atom, number.number), number.number)
     out = dict(unknowns=[dict(atom=str(atom), arises=arises[k]) for k, atom in enumerate(unknown)],
                combos=[[mask, combos[mask], cases.get(mask, -1)] for mask in sorted(combos)],
@@ -1701,6 +1724,89 @@ def work(job):
     out["models"] = MODELS - Solver.models
     out["named"] = NAMED - Solver.named
     return out
+
+
+def _beneath(program):
+    """The rules that make what an unknown's condition reads, the rules that make what those read or make, and so on: the
+    only rules that can change whether a condition holds. Each other rule can only leave fewer cases."""
+    wanted = set().union(*(item["read"] for item in program.unknowns))
+    below, grew = set(), True
+    while grew:
+        grew = False
+        for number, item in enumerate(program.entries):
+            if item["section"] == "rules" and number not in below and item["made"] & wanted:
+                below.add(number)
+                wanted |= item["made"] | item["read"]
+                grew = True
+    return below
+
+
+def _looped(program):
+    """The rules on a loop through not: each that reads, under not, in an aggregate or in a conditional literal, something
+    that depends on what it makes, as ok :- not ok, ok :- #count { 1 : ok } = 0, or works(P) :- person(P),
+    not excused(P) with excused(P) :- works(P), sick(P) do. Only such a loop can leave no case by itself, once a
+    choice's bounds, a clash and a disjunction with no part that holds are left out: rules without one always leave one.
+    Read by kinds of atom, so a loop between two atoms of one kind counts, whichever atoms they are. Each rule stands
+    between what it reads and what it makes, so the graph grows as the rules' text does, and is gone through once."""
+    edges, turns = {}, []
+    for number, item in enumerate(program.entries):
+        if item["section"] != "rules":
+            continue
+        plain, turned = set(), set()
+        for rule in item["statements"]:
+            for literal in rule.body:
+                if (literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "SymbolicAtom"
+                        and literal.sign == A.Sign.NoSign):
+                    plain |= _atoms(literal)
+                else:
+                    turned |= _atoms(literal)  # under not, or in an aggregate or a conditional literal
+            if rule.head.ast_type.name in ("Aggregate", "Disjunction"):
+                for element in rule.head.elements:
+                    for condition in element.condition:
+                        (plain if condition.sign == A.Sign.NoSign else turned).update(_atoms(condition))
+        edges[number] = set(item["made"])  # a rule is a number, a kind of atom a tuple
+        for read in plain | turned:
+            edges.setdefault(read, set()).add(number)
+        turns += [(number, read) for read in turned]
+    part = _components(edges)
+    return {number for number, read in turns if part[read] == part[number]}
+
+
+def _components(edges):
+    """Which strongly connected part of a graph each node is in, named by one of its nodes: two nodes share one where
+    each leads to the other. Tarjan's way, without recursion, going through each node and edge once."""
+    index, low, part, stack, held = {}, {}, {}, [], set()
+
+    def enter(node):
+        index[node] = low[node] = len(index)
+        stack.append(node)
+        held.add(node)
+        return node, iter(edges.get(node, ()))
+
+    for root in edges:
+        if root in index:
+            continue
+        work = [enter(root)]
+        while work:
+            node, after = work[-1]
+            for child in after:
+                if child not in index:
+                    work.append(enter(child))
+                    break
+                if child in held:
+                    low[node] = min(low[node], index[child])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    while True:
+                        member = stack.pop()
+                        held.discard(member)
+                        part[member] = node
+                        if member == node:
+                            break
+    return part
 
 
 def _give_up(program, unknown, arises, ruled, cases, out):

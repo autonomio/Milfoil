@@ -1240,6 +1240,53 @@ class FifthReviewTests(unittest.TestCase):
             # values ran out of memory.
             self.stopped(binding(["a."], ["p(X) : X = 1..600."]), "600 as written, and 600 in Milfoil's own checks of them")
 
+    # L. A rule on a loop through not can leave no case by itself, as a rule without a head does. Where no condition of
+    # an unknown depends on it, it holds only while __strict does, so a combination it rules out is said to be ruled
+    # out. Each of the review's four read "Whether anna is sick does not change it", and then, of that same unknown,
+    # "if it were so that sick(anna), the answer would change": once the search showed it never so, clingo left its
+    # atom out, and it was read as a fact nobody stated.
+
+    LOOPS = (["ok :- not ok, sick(anna)."], ["works(P) :- person(P), not excused(P).", "excused(P) :- works(P), sick(P)."],
+             ["a :- sick(anna), not b.", "b :- not c.", "c :- not a."], ["ok :- sick(anna), #count { 1 : ok } = 0."])
+
+    def test_a_loop_through_not_rules_a_combination_out_as_a_rule_without_a_head_does(self):
+        for rules in ([":- sick(anna)."], *self.LOOPS):
+            with self.subTest(rules=rules):
+                details = run(binding(["person(anna)."], rules, ["{ sick(anna) }."])).details
+                self.assertIn("in 1 of the 2 combinations of the unknowns. It turns on whether unknown 1: if so, no case fits the "
+                              "rules.", details["says"])
+                self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 1, 0], [1, 1, -1]], []))
+
+    def test_a_loop_that_a_condition_depends_on_rules_out_what_it_leaves_no_case_for(self):
+        # The loop makes what the second unknown's condition reads, so it holds while the combinations that can arise
+        # are found. Where it leaves no case even with each unknown taken as so whatever its condition, the rules rule
+        # the combination out; where only a condition cannot hold, the combination cannot arise.
+        unknowns = ["{ sick(anna) } :- person(anna).", "{ home(anna) } :- tired(anna)."]
+        for rule in ("tired(anna) :- sick(anna), not tired(anna).", "tired(anna) :- sick(anna), #count { 1 : tired(anna) } = 0.",
+                     "tired(anna) :- sick(anna), absent(anna) : tired(anna)."):
+            with self.subTest(rule=rule):
+                details = run(binding(["person(anna).", "absent(bob)."], [rule], unknowns)).details
+                self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 1, 0], [1, 1, -1], [3, 3, -1]], []))
+                self.assertIn("It turns on whether unknown 1: if so, no case fits the rules.", details["says"])
+        # tired(anna) can be so only where the loop leaves no case, so home(anna), which needs it, cannot arise.
+        details = run(binding(["person(anna)."], ["{ tired(anna) }.", "ok :- tired(anna), not ok."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- tired(anna), not ok."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0]])
+        # An unknown whose condition is never grounded never arises, though it can then be taken as so.
+        details = run(binding(["person(anna)."], ["tired(anna) :- sick(anna), not tired(anna).", "never :- person(bob)."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- tired(anna).", "{ late(anna) } :- never."])).details
+        self.assertEqual([row["arises"] for row in details["shows"]["unknowns"]], [True, True, False])
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1], [3, 3, -1]])
+
+    def test_an_unknown_the_search_finds_never_so_is_no_fact_nobody_stated(self):
+        # home(anna) needs tired(anna), which home(anna) itself undoes, so no case has it so. Once the search showed that,
+        # clingo left its atom out, and main read it as a fact nobody stated: "if it were so that home(anna), the answer
+        # would change", of a declared unknown.
+        details = run(binding(["person(anna)."], ["tired(anna) :- not rested(anna).", "rested(anna) :- home(anna)."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- tired(anna)."])).details
+        self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 3, 0], [1, 3, 0]], []))
+        self.assertNotIn("nobody stated as not so. Rules read", details["says"])
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
