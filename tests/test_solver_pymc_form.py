@@ -10,6 +10,7 @@ import unittest
 
 import numpy as np
 
+from formalgen.solver_minimums import _odds
 from formalgen.solvers import _pymc_draws as draws
 from milfoil import agent
 
@@ -52,8 +53,11 @@ class PymcFormTests(unittest.TestCase):
                         rings.append(dict(column=c, value=value, give=give, odds=got["odds"], worth=got["worth"], show=got["show"]))
                 self.assertIn(None, [ring["odds"] for ring in rings])
                 self.assertTrue(np.isfinite([ring["odds"] for ring in rings if ring["odds"] is not None]).all())
+                # Every share of the draws PyMC hands over, as the solver's sentences word it, exact halves among them.
+                worded = [[k / shows["count"], _odds(k / shows["count"])] for k in range(shows["count"] + 1)]
                 path = Path(folder, f"{name}.json")
-                path.write_text(json.dumps(dict(name=name, check=check, claim=claim, checks=checks, model=model, rings=rings, choice=choice)))
+                path.write_text(json.dumps(dict(name=name, check=check, claim=claim, checks=checks, model=model, rings=rings, choice=choice,
+                                                worded=worded)))
                 files.append(str(path))
             run = subprocess.run(["node", str(ROOT / "tests/solver_pymc_form.mjs"), *files], capture_output=True, text=True, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr)

@@ -11,6 +11,9 @@
 
 const ONE = {exp:Math.exp, log:Math.log, sqrt:Math.sqrt, sin:Math.sin, cos:Math.cos, tan:Math.tan, asin:Math.asin,
   acos:Math.acos, atan:Math.atan, abs:Math.abs, floor:Math.floor, ceil:Math.ceil};
+// A name from a rule picks a step or a comparison only when it is one of those named here, never one that every object
+// has, such as constructor or toString.
+const own = (table, name) => typeof name === "string" && Object.hasOwn(table, name);
 const DEPTH = 64, PARTS = 4000;
 const real = v => Number.isFinite(v) ? v : NaN;
 
@@ -24,7 +27,7 @@ export function isTree(node, depth = 0, count = {n:0}) {
   if (kind === "pi" || kind === "E") return rest.length === 0;
   if (kind === "e") return rest.length === 2 && rest.every(Number.isSafeInteger) && Math.abs(rest[1]) <= 330;
   const arity = kind === "+" || kind === "*" || kind === "min" || kind === "max" ? rest.length >= 2 :
-    kind === "/" || kind === "^" ? rest.length === 2 : kind === "-" || kind in ONE ? rest.length === 1 : false;
+    kind === "/" || kind === "^" ? rest.length === 2 : kind === "-" || own(ONE, kind) ? rest.length === 1 : false;
   return arity && rest.every(part => isTree(part, depth + 1, count));
 }
 
@@ -46,14 +49,16 @@ export function work(node, values) {
     case "^": return parts[0] < 0 && !Number.isInteger(parts[1]) ? NaN : real(parts[0] ** parts[1]);
     case "min": return Math.min(...parts);
     case "max": return Math.max(...parts);
-    default: return real(ONE[kind](parts[0]));
+    default: return own(ONE, kind) ? real(ONE[kind](parts[0])) : NaN;
   }
 }
 
 const COMPARE = {"<":(a, b) => a < b, "<=":(a, b) => a <= b, ">":(a, b) => a > b, ">=":(a, b) => a >= b};
+// Whether a value is one of the comparisons a rule's conditions may make.
+export const isComparison = op => own(COMPARE, op);
 // Whether a comparison holds, counting a gap below a billionth of the two as none, as people do.
 export function compare(a, op, b) {
-  if (!Number.isFinite(a) || !Number.isFinite(b) || !(op in COMPARE)) return false;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !own(COMPARE, op)) return false;
   if (Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1e-300)) return op === "<=" || op === ">=";
   return COMPARE[op](a, b);
 }

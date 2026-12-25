@@ -165,10 +165,29 @@ Date.now = realNow;
   expect(marking.marks(claim).length === 0, "a form that left the page still marks the thread");
 }
 
-// The page draws a claim again when its thread is pulled, and its forms with it. A form's control that had the focus
-// gets it back in the same form drawn again, found among two forms of the same solver; where that control cannot take
-// it, the form's first named control does. Nothing is taken from where the reader put the focus, and a control with no
-// name is left as the page leaves it.
+// The thread is told every solver's sentence on its claim, with a form or without, so that a sentence with no mark is
+// still a solver's being read.
+{
+  const listing = solverForms({sympy: {form: true}}, {load: async () => ({show() { return {pull() {}, mark() {}}; }})});
+  const claim = {id: "answer"}, room = page();
+  const drawn = add(room, "p", "", "SymPy · Drawn."), plain = add(room, "p", "", "Z3 · Plain.");
+  await listing.attach(drawn, check, {claim, checks: [check]});
+  await listing.attach(plain, {...check, solver: "z3"}, {claim, checks: [check]});
+  const said = listing.sentences(claim);
+  const formOf = sentence => room.children[room.children.indexOf(sentence) + 1];
+  expect(said.length === 2 && said.some(s => s.solver === "sympy" && s.sentence === drawn && s.marks && s.place === formOf(drawn)) &&
+    said.some(s => s.solver === "z3" && s.sentence === plain && !s.marks && s.place === null),
+    `a claim's sentences are not each solver's, with its form where it has one: ${JSON.stringify(said.map(s => [s.solver, s.marks]))}`);
+  expect(listing.marks(claim).length === 1, "a sentence with no form marks the thread");
+  expect(listing.sentences({id: "answer"}).length === 0, "another claim object finds this claim's sentences");
+  room.connected = false;
+  expect(listing.sentences(claim).length === 0, "a sentence that left the page is still listed");
+}
+
+// The page is drawn again for a new turn, or for a view that came from elsewhere, and its forms with it. A form's
+// control that had the focus gets it back in the same form drawn again, found among two forms of the same solver; where
+// that control cannot take it, the form's first named control does. Nothing is taken from where the reader put the
+// focus, and a control with no name is left as the page leaves it.
 {
   const frames = [], raf = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = fn => frames.push(fn);

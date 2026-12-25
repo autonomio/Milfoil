@@ -13,7 +13,7 @@ import {stage} from "./explore.js";
 import {board} from "./board.js";
 import {watch, seen, stale, returned, arrived} from "./renew.js";
 import {solverForms, keepFocus} from "./solver-forms.js";
-import {drawThread} from "./thread.js";
+import {drawThread, settledHere} from "./thread.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -76,6 +76,9 @@ const drafts=new Map();
 const draftKey=book=>book.turns.length ? book.id : "untitled";
 if (returned?.draft) drafts.set(returned.draft.key,{text:returned.draft.text,choice:returned.draft.choice});
 let state, catalog, design, choice=null, writing=false, reading=false, boardView=null, arrival=null;
+// A claim's thread on the page settles its pull into the canvas view itself, and its forms follow the pull themselves.
+// settling is the view it last asked for, until the canvas answers. claimThreads are the threads drawn on the page.
+let settling=null, claimThreads=[];
 
 function notice(message) {
   $("notice").textContent=message;
@@ -856,10 +859,11 @@ function evidence(parent, turn, index) {
       }
       if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
     }
-    // Each solver line says what was checked and what the solver found.
+    // Each solver line says what was checked and what the solver found. The record repeats the reading's sentences, so a
+    // form drawn here is a copy: it keeps its words to itself while the copy in the reading speaks them.
     for (const claim of claimed(response)) {
       const said=claim.claim?.statement?.replace(/[\s.]+$/,"");
-      const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence};
+      const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence,copy:true};
       const lines=shared||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
       lines.forEach((line,i)=>{
         if (!line) return;
@@ -917,12 +921,19 @@ function canvas(parent,turn,index,anchor) {
     const ours=k=>k.check===source && k.claim===id;
     const at=fixed=>({inspect:{check:source,claim:id,fixed}});
     const shelve=action=>fixed=>send(action,{kept:{turn:index,check:source,claim:id,fixed},layout:at(fixed)},{wait:true});
-    return drawThread({holder,context,forms,add,button,icon,key:"claim-"+index+"-"+source+"-"+String(id).replace(/[^\w-]/g,"_"),
-      saved:ours(layout.inspect)?layout.inspect.fixed:null,
-      settle:fixed=>fixed?view(at(fixed)):ours(state.layout.inspect)?view({inspect:{}}):null,
+    const settle=fixed=>{
+      const next=fixed?at(fixed):ours(state.layout.inspect)?{inspect:{}}:null;
+      if (!next) return null;
+      settling=next.inspect;
+      return view(next);
+    };
+    const drawn=drawThread({holder,context,forms,add,button,icon,key:"claim-"+index+"-"+source+"-"+String(id).replace(/[^\w-]/g,"_"),
+      saved:ours(layout.inspect)?layout.inspect.fixed:null, settle,
       kept:(thread.kept??[]).filter(k=>k.turn===index && ours(k)).map(k=>k.fixed),
       keep:shelve("keep"),unkeep:shelve("unkeep"),
       ask:$("composer").hidden?null:draftAbout});
+    if (drawn) claimThreads.push({ours,thread:drawn});
+    return drawn;
   }
   function setup(frame) {
     const plan=answer.proposal;
@@ -1372,9 +1383,15 @@ function render(next) {
   // The board stays where the reader left it and redraws its lanes only when the library changes.
   const stay=onBoard && boardView && old.layout.page==="board";
   if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
-  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+  // A claim's pull that this page settled itself is on show already, in its thread and in the claim's forms. Drawing the
+  // page again would take what the reader did in every form, close the record and drop the focus, so the page stays.
+  const own=!changed && settledHere(old?.layout.inspect,l.inspect,settling);
+  if (own || changed) settling=null;
+  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect) && !own
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
     || turn?.checks.length!==old.thread.turns[index]?.checks.length);
+  // The canvas view keeps one claim's pull. Another claim's thread that the view no longer keeps goes back to its world.
+  if (own && !redraw) for (const {ours,thread:other} of claimThreads) if (!ours(l.inspect)) other.reset();
   if (keep) {
     updateFormed(next.progress);
     // Without live progress, such as with an attached agent, the log times each step as it lands.
@@ -1404,6 +1421,7 @@ function render(next) {
     // A figure on the full canvas stays there through the redraw.
     const whole=leaveFull();
     disposeFigures();
+    claimThreads=[];
     page.replaceChildren();
     page.className=forming?"notebook":current?"answer":path?"timeline":onBoard?"board-page":"journal";
     if (path) thread(page);

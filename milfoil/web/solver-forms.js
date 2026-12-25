@@ -16,11 +16,13 @@
 //                                sentence is read, its answer when the reader pulls its claim's thread to another possible
 //                                world, and its own mark on that thread (milfoil/web/solvers/README.md, "The thread").
 // check is the solver's evidence. context is {claim, checks, model}: the claim it answered, every check on that claim, and
-// the claim's small model as it was asked, if it had one.
+// the claim's small model as it was asked, if it had one. copy is true where the page draws the sentence a second time,
+// and such a form keeps its live words to itself unless the reader is working in it.
 // world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
 // quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
-// from details.shows alone, and says so where it has nothing for that world. Its own controls stay inside it, and one
-// named in data-figure-control gets the focus back when the page draws its claim again.
+// from details.shows alone, and says so where it has nothing for that world. It follows every pull itself, and the page
+// never draws it again for one. Its own controls stay inside it, and one named in data-figure-control gets the focus back
+// when the page is drawn again for something else.
 
 export const SHOWS=256*1024;
 
@@ -32,10 +34,10 @@ export function fits(check) {
   try { return JSON.stringify(shows).length<=SHOWS; } catch { return false; }
 }
 
-// The page draws a claim again when its thread is pulled, and the claim's forms with it. A control that had the focus in
-// a form gets it back in the same form drawn again. The form is found by its solver and its place among that solver's
-// forms on the page, and the control by its name in data-figure-control. Where that control cannot take the focus now,
-// the form's first named control that can gets it. Call this before the page is drawn again, and what it returns after.
+// The page is drawn again for a new turn, or for a view that came from elsewhere, and every form with it. A control that
+// had the focus in a form gets it back in the same form drawn again. The form is found by its solver and its place among
+// that solver's forms on the page, and the control by its name in data-figure-control. Where that control cannot take the
+// focus now, the form's first named control that can gets it. Call this before the page is drawn again, and what it returns after.
 // The forms come in a moment after the page, so the focus goes back in the next frame, and only if it fell off the page.
 export function keepFocus(page) {
   const active=document.activeElement, control=active?.dataset?.figureControl;
@@ -57,7 +59,7 @@ export function keepFocus(page) {
 
 // cards: the catalog's cards, {name: {asks, library, order, form, style}}. load: how a form arrives, for tests.
 export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"), base="/solvers/"}={}) {
-  const modules=new Map(), shown=new Set(), moves=new WeakMap();
+  const modules=new Map(), shown=new Set(), moves=new WeakMap(), said=new Set();
   const has=name=>typeof name==="string" && Object.hasOwn(cards,name) && !!cards[name]?.form;
   const watch=typeof IntersectionObserver==="function" ? new IntersectionObserver(entries=>{
     for (const {target,isIntersecting} of entries) {
@@ -76,6 +78,7 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
       watch?.unobserve(entry.sentence);
       shown.delete(entry);
     }
+    for (const entry of said) if (!entry.sentence.isConnected && (all || now-entry.born>=1000)) said.delete(entry);
   }
   function module(name) {
     if (!modules.has(name)) {
@@ -92,8 +95,10 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
   // Give a solver's sentence its glyph, and its form after it, once its module is in. Without one the sentence stays alone.
   function attach(sentence, check, context={}) {
     const name=check?.solver;
-    if (!has(name) || !fits(check) || !sentence?.parentNode) return Promise.resolve(null);
     forget(false);
+    // Every solver's sentence is known, with a form or without, so that the thread can tell which solver is being read.
+    if (typeof name==="string" && sentence?.parentNode) said.add({sentence,claim:context.claim ?? null,solver:name,born:Date.now()});
+    if (!has(name) || !fits(check) || !sentence?.parentNode) return Promise.resolve(null);
     const place=document.createElement("div");
     place.className="solver-form";
     place.dataset.solver=name;
@@ -130,5 +135,14 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
     return [...shown].filter(({made,claim:own})=>ours(own,claim) && typeof made.mark==="function")
       .map(({made,solver,sentence,place})=>({solver,sentence,place,mark:(layer,chart)=>made.mark(layer,chart)}));
   }
-  return {attach, pull, marks, has};
+  // Every solver's sentence on the page for one claim, with its form where it has one, and whether that form marks the
+  // thread. A sentence with no mark is still a solver's being read.
+  function sentences(claim) {
+    forget(true);
+    return [...said].filter(({claim:own})=>ours(own,claim)).map(({sentence,solver})=>{
+      const entry=[...shown].find(entry=>entry.sentence===sentence);
+      return {solver,sentence,place:entry?.place ?? null,marks:typeof entry?.made.mark==="function"};
+    });
+  }
+  return {attach, pull, marks, sentences, has};
 }

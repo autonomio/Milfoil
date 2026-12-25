@@ -11,7 +11,7 @@
 // that the page works out from the returned rule instead of asking the engine. Every pull passes to the forms drawn for
 // the claim, and each form may put its own mark on the thread (milfoil/web/solvers/README.md, "The thread"). The figure
 // inks only the mark of the solver whose sentence is being read. Its size, scales and place never change.
-import {compare, isTree, work} from "./rule.js";
+import {compare, isComparison, isTree, work} from "./rule.js";
 import {compact, rerun} from "./rerun.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -63,13 +63,25 @@ export function ruleOf(checks, domain) {
     if (!gives || typeof gives !== "object" || !Array.isArray(gives[result]) || !isTree(gives[result][0])) continue;
     if (!Object.entries(gives).every(([k, ways]) => (k === result || names.includes(k)) && Array.isArray(ways) && ways.every(t => isTree(t)))) continue;
     if (!Array.isArray(reach) || reach.length !== 2 || !reach.every(finite) || !(reach[0] < reach[1])) continue;
-    if (rule.while && !(Array.isArray(rule.while) && rule.while.every(c => Array.isArray(c) && c.length === 3 && isTree(c[0]) && isTree(c[2])))) continue;
+    if (rule.while && !(Array.isArray(rule.while) &&
+      rule.while.every(c => Array.isArray(c) && c.length === 3 && isTree(c[0]) && isComparison(c[1]) && isTree(c[2])))) continue;
     const drawn = scales && Array.isArray(order) && order.length === names.length + 1 && new Set(order).size === order.length &&
       order.every(name => name === result || names.includes(name)) &&
       order.every(name => Array.isArray(scales[name]) && scales[name].length === 2 && scales[name].every(t => isTree(t)));
     return {...rule, fixed:rule.fixed ?? {}, scales:drawn ? scales : null, order:drawn ? order : null, solver:check.solver};
   }
   return null;
+}
+
+// Whether the canvas view changed only to the claim's pull that this page settled itself, asked: what it settled into.
+// The thread shows that world already, and has told the claim's forms, so the page need not be drawn again: its forms
+// keep what the reader did in them, and the focus stays where it was. A view that came from elsewhere, or one a figure
+// draws its choice from, still draws the page again. A view is a claim's when it names one, or is empty.
+export function settledHere(was, now, asked) {
+  const claimed = view => !view || typeof view === "object" && !Array.isArray(view) && (!Object.keys(view).length || "claim" in view);
+  const text = view => JSON.stringify(view ?? {}, (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
+    Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
+  return asked != null && claimed(was) && claimed(now) && text(now) === text(asked);
 }
 
 // The claim's world: what each quantity is, and what the rule says the result is there.
@@ -108,7 +120,7 @@ function worlds(rule, domain, names) {
  *   settle    settle(fixed or null), keeps the pull in the canvas view once the reader lets go
  *   kept      pulls kept on the turn, each {name: value}, with keep(fixed) and unkeep(entry) to change them
  *   ask       ask(text), drafts a question about the pull
- * Returns {node, refresh(), dispose()}.
+ * Returns {node, refresh(), reset(), dispose()}.
  */
 export function drawThread({holder, context, forms = null, add, button, icon, ask = null, kept = [], keep = null, unkeep = null,
                         saved = null, settle = null, key = ""}) {
@@ -174,7 +186,11 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     return [name, Array.from({length:241}, (_, i) => { const v = lo + (hi - lo) * i / 240; return {v, ...unit[name](v)}; })
       .filter(p => finite(p.x) && finite(p.y))];
   }));
-  if (order.some(name => traced[name].length < 2)) return null;
+  // A scale with fewer than two places to draw draws no thread, and leaves nothing in the claim's item.
+  if (order.some(name => traced[name].length < 2)) {
+    figure.remove();
+    return null;
+  }
   let box = null, G = null;
   function frameBox() {
     const all = order.flatMap(name => traced[name]);
@@ -337,7 +353,8 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     const labels = [];
     for (const t of steps) {
       const fresh = [];
-      for (let i = Math.ceil(lo / t - 1e-9); i * t <= hi + 1e-9 * span; i++) {
+      // Counted, not only compared: on a range very narrow for its size, i passes 2 to the 53rd, and i++ moves it no more.
+      for (let i = Math.ceil(lo / t - 1e-9), n = Math.min(Math.ceil(span / t), 4096) + 2; n > 0 && i * t <= hi + 1e-9 * span; i++, n--) {
         const v = +(i * t).toPrecision(12);
         if ([...labels, ...stops].some(l => near(l.v, v, span))) continue;
         const c = {v, p:at(name, v), s:t, text:shown(v, t)};
@@ -359,8 +376,9 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     // Small ticks split each space between two labels evenly, as finely as leaves them apart.
     const minors = [];
     let split = null;
+    // Counted as the labels are, so that a step too small to move the value cannot hold the page.
     const fill = (a, b, size) => {
-      for (let v = a + size; v < b - size / 2; v += size) {
+      for (let v = a + size, n = Math.min(Math.ceil((b - a) / size), 4096) + 1; n > 0 && v < b - size / 2; v += size, n--) {
         const p = at(name, v), q = at(name, Math.min(b, v + size));
         if (p && far(p, q, 4.5) && labels.every(l => far(l.p, p, 3))) minors.push({v, p});
       }
@@ -419,27 +437,48 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     }
     svg("path", {d:minor, class:"thread-minor"}, L.scales);
     svg("path", {d:major, class:"thread-scale"}, L.scales);
-    // Each scale's name over its upper end, in a second row where the first has no room, and shortened if even that has none.
+    // Each scale's name over its upper end, in a second row where the first has no room. The scales' ends stand at heights
+    // of their own, so a row is counted from each name's own end, and a name has room only where it meets no other name,
+    // no value's label and no scale. A name with no room gives up its unit, then letters from its end. Where even that
+    // leaves one without room, every name is cut shorter, so that each keeps a part of its own. Its whole name is its title.
     titles.sort((a, b) => a.high.x - b.high.x);
-    const rows = [[], []], width = text => text.length * (G.small ? 6.4 : 7) + 6;
-    for (const {name, high} of titles) {
-      const named = label(name) + (units[name] ? ", " + units[name] : "");
-      const fit = text => {
-        const w = width(text), x = clamp(high.x, w / 2 + 2, G.width - w / 2 - 2), b = {x0:x - w / 2, x1:x + w / 2, x};
-        const row = rows.findIndex(row => row.every(o => b.x0 >= o.x1 || b.x1 <= o.x0));
-        return row < 0 ? null : {box:b, row};
-      };
-      let text = named, found = fit(text);
-      while (!found && text.length > 6) {
-        text = named.slice(0, text.length - 3).trimEnd() + "…";
-        found = fit(text);
+    const width = text => text.length * (G.small ? 6.4 : 7) + 6;
+    const apart = (a, b) => a.x1 <= b.x0 || a.x0 >= b.x1 || a.y1 <= b.y0 || a.y0 >= b.y1;
+    const scales = order.map(name => traced[name].map(p => px(p)));
+    const named = name => label(name) + (units[name] ? ", " + units[name] : "");
+    const texts = name => {
+      const all = [named(name)], plain = label(name);
+      if (units[name]) all.push(plain);
+      for (let n = plain.length - 3; n >= 5; n -= 3) all.push(plain.slice(0, n).trimEnd() + "…");
+      return all;
+    };
+    const lay = (most, loose = false) => {
+      const placed = [];
+      const room = b => loose || placed.every(o => apart(b, o)) && labelled.every(({box}) => apart(b, box)) &&
+        scales.every(line => line.every((p, k) => !k || !cuts(line[k - 1], p, b)));
+      for (const {name, high} of titles) {
+        let found = null;
+        for (const whole of texts(name)) {
+          const text = whole.length <= most ? whole : whole.slice(0, most - 1).trimEnd() + "…";
+          const w = width(text), x = clamp(high.x, w / 2 + 2, G.width - w / 2 - 2);
+          for (const row of loose ? [0] : [0, 1]) {
+            const y = Math.max(12, high.y - 14 - row * 17), b = {x0:x - w / 2, x1:x + w / 2, y0:y - 11, y1:y + 3, x, y, text, name};
+            if (room(b)) { found = b; break; }
+          }
+          if (found) break;
+        }
+        if (!found) return null;
+        placed.push(found);
       }
-      const {box, row} = found ?? {box:{x:clamp(high.x, 2, G.width - 2), x0:0, x1:0}, row:0};
-      rows[row].push(box);
-      const title = svg("text", {x:f(box.x), y:f(Math.max(12, high.y - 14 - row * 17)), class:"thread-name" + (name === result ? " thread-answer" : ""),
+      return placed;
+    };
+    let laid = null;
+    for (const most of [Infinity, 40, 32, 26, 21, 17, 14, 11, 8, 6]) if ((laid = lay(most))) break;
+    for (const {x, y, text, name} of laid ?? lay(6, true)) {
+      const title = svg("text", {x:f(x), y:f(y), class:"thread-name" + (name === result ? " thread-answer" : ""),
         "text-anchor":"middle"}, L.labels);
       title.textContent = text;
-      svg("title", {}, title).textContent = named;
+      svg("title", {}, title).textContent = named(name);
     }
     // The claim's own limit on the result's scale.
     if (result && limit) {
@@ -596,14 +635,16 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
       const d = eye < top ? top - eye : eye > bottom ? eye - bottom : 0;
       if (d < least) { least = d; best = entry.solver; }
     }
-    const now = hovering ?? (least < view * .45 ? best : null);
+    // A pointer or the focus on a solver's sentence or form inks that solver's mark, or none where it has no mark.
+    const now = hovering !== null ? (found.some(entry => entry.solver === hovering) ? hovering : null) : least < view * .45 ? best : null;
     if (now !== reading) { reading = now; ink(); }
   }
   const watch = () => { if (!frameRequest) frameRequest = requestAnimationFrame(look); };
   addEventListener("scroll", watch, {capture:true, passive:true});
   addEventListener("resize", watch, {passive:true});
+  // Every solver sentence on the claim, with a mark or without, so that one without a mark is told from none at all.
   const hover = e => {
-    const found = forms?.marks?.(claim) ?? [];
+    const found = forms?.sentences?.(claim) ?? forms?.marks?.(claim) ?? [];
     const entry = found.find(entry => entry.sentence?.contains?.(e.target) || entry.place?.contains?.(e.target));
     hovering = e.type === "pointerleave" || e.type === "focusout" ? null : entry?.solver ?? null;
     watch();
@@ -611,6 +652,35 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   const scope = holder;
   for (const type of ["pointerover", "focusin"]) scope.addEventListener(type, hover);
   scope.addEventListener("pointerleave", hover);
+  // The focus that leaves the claim's item leaves its sentences too. Within the item, the focus that arrives says where.
+  scope.addEventListener("focusout", e => { if (!scope.contains(e.relatedTarget ?? null)) hover(e); });
+  // Where the figure stays at the top while its claim is read, it covers what scrolls under it. A control the keyboard
+  // reaches there is scrolled out below the figure, so the reader sees where the focus is. That waits a frame, for the
+  // browser to bring the control into view first.
+  // Only the keyboard's focus is scrolled. A pointer press focuses a control where the pointer is, and a scroll then
+  // would take the control from under it: a button would miss its click, and a slider's drag would move with the page.
+  // So a press, anywhere, holds the scroll back until the next key.
+  let byPointer = false;
+  const pointerNote = () => { byPointer = true; }, keyNote = () => { byPointer = false; };
+  addEventListener("pointerdown", pointerNote, {capture:true, passive:true});
+  addEventListener("keydown", keyNote, {capture:true, passive:true});
+  function scroller() {
+    for (let node = figure.parentNode; node && node.nodeType === 1; node = node.parentNode) {
+      const overflow = globalThis.getComputedStyle?.(node)?.overflowY ?? "";
+      if (/auto|scroll/.test(overflow) && node.scrollHeight > node.clientHeight) return node;
+    }
+    return document.scrollingElement ?? null;
+  }
+  scope.addEventListener("focusin", e => {
+    const target = e.target;
+    if (byPointer || !target || figure.contains(target) || typeof target.getBoundingClientRect !== "function") return;
+    requestAnimationFrame(() => {
+      if (byPointer || !figure.isConnected || document.activeElement !== target) return;
+      const t = target.getBoundingClientRect(), f = figure.getBoundingClientRect();
+      if (t.top >= f.bottom || t.bottom <= f.top || t.left >= f.right || t.right <= f.left) return;
+      scroller()?.scrollBy?.({top:t.top - f.bottom - 12});
+    });
+  });
   const resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
     if (figure.isConnected && Math.abs(frame.clientWidth - size) > 1) scene.paint();
   }) : null;
@@ -622,9 +692,18 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     node:figure,
     // A form arrived or left: draw the marks again and pass it the pull on show.
     refresh() { told = "null"; tell(); marks(); watch(); },
+    // The canvas view keeps one claim's pull. Once another claim's pull takes its place there, this thread goes back to the
+    // claim's own world and tells its forms, as Reset does, but leaves the focus where it is and settles nothing.
+    reset() {
+      if (!figure.isConnected || !moved(world)) return;
+      saved = null;
+      handle.reset();
+    },
     dispose() {
       removeEventListener("scroll", watch, {capture:true});
       removeEventListener("resize", watch);
+      removeEventListener("pointerdown", pointerNote, {capture:true});
+      removeEventListener("keydown", keyNote, {capture:true});
       resize?.disconnect();
       clearTimeout(scene.timer);
       if (frameRequest) cancelAnimationFrame(frameRequest);

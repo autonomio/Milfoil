@@ -4,7 +4,7 @@
 import {readFileSync} from "node:fs";
 import {Element} from "./dom.mjs";
 
-const {show, glyph, read, weigh} = await import("../milfoil/web/solvers/pymc.js");
+const {show, glyph, read, weigh, odds} = await import("../milfoil/web/solvers/pymc.js");
 // The claim's thread draws the form's mark itself. It listens to the window and reads its height.
 globalThis.innerHeight = 800;
 globalThis.addEventListener = () => {};
@@ -32,7 +32,6 @@ const close = (a, b) => a === b || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.ab
 const fire = (node, type) => (node.listeners[type] ?? []).forEach(fn => fn({}));
 const beads = root => root.querySelectorAll("circle").filter(node => node.getAttribute("data-bead") !== null);
 const threads = root => root.querySelectorAll("polyline");
-const odds = p => p < 0.005 ? "under 1%" : p >= 0.995 ? "over 99%" : `${Math.round(100 * p)}%`;
 const places = root => beads(root).map(b => `${b.getAttribute("cx")},${b.getAttribute("cy")}`).join(" ");
 const lines = root => threads(root).map(t => t.getAttribute("points")).join(" ");
 // The result's scale: its two ends as numbers, and whether these values sit on it and fill most of it: all but its
@@ -50,8 +49,12 @@ globalThis.cancelAnimationFrame = () => frames.splice(0);
 const settle = () => { for (let n = 0; frames.length && n < 1000; n++) frames.shift()(performance.now() + 60_000); };
 
 for (const file of process.argv.slice(2)) {
-  const {name, check, claim, checks, model: spec, rings, choice} = JSON.parse(readFileSync(file, "utf8"));
+  const {name, check, claim, checks, model: spec, rings, choice, worded = []} = JSON.parse(readFileSync(file, "utf8"));
   const shows = check.details.shows, model = read(shows);
+  // The form words a chance as the solver's sentence does, for every share of the draws, exact halves among them: the
+  // line and the sentence give the same number, and the glyph finds it there. The checks below word chances the same way.
+  const unlike = worded.filter(([p, words]) => odds(p) !== words);
+  expect(worded.length && !unlike.length, `${name}: the form words ${unlike.slice(0, 3).map(([p, words]) => `${p} as ${odds(p)}, not ${words}`).join("; ")}`);
 
   // What the page unpacks is what the solver sent. Where it sent fewer draws than it drew, they give its odds to half a draw.
   const yes = model.holds.reduce((s, h) => s + h, 0), half = 0.5 / model.count + 1e-12;
@@ -117,7 +120,8 @@ for (const file of process.argv.slice(2)) {
   expect(line.textContent.includes(`In ${filled} of 100 worlds`), `${name}: Clear goes back`);
 
   // The form's own controls stay inside the form, and none of them drops a pull the thread still shows. A press on the
-  // beads plays the move and ends on the pulled world. Clear takes away the reader's ring and nothing else. Before and
+  // beads plays no move while the thread is pulled: the move plays the claim's own worlds, and the beads would travel
+  // through them while the words stay on the pulled one. Clear takes away the reader's ring and nothing else. Before and
   // Now wait while the thread is pulled, since PyMC kept no worlds from before your results for another world.
   const state = () => [line.textContent, places(root), lines(root)].join("|");
   const clear = root.querySelector("button.pymc-clear"), toggles = root.querySelectorAll("button.pymc-side");
@@ -129,19 +133,39 @@ for (const file of process.argv.slice(2)) {
   // With Now in focus, a pull leaves it there. A browser takes the focus off a button that is disabled.
   toggles.at(-1)?.focus();
   form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
-  const onPull = state(), saidOnPull = line.textContent;
+  const onPull = state(), saidOnPull = line.textContent, beadsOnPull = places(root);
   if (toggles.length) expect(document.activeElement === toggles.at(-1) && !toggles.at(-1).disabled, `${name}: a pull took the keyboard off Now`);
+  // The line is read out each time it is written, so it is written only when its words change: the same pull again writes
+  // nothing, and a ring that changes the words writes them once.
+  {
+    const written = [], own = Object.getOwnPropertyDescriptor(Element.prototype, "textContent");
+    Object.defineProperty(line, "textContent", {configurable: true, get() { return own.get.call(this); },
+                                                set(value) { written.push(String(value)); own.set.call(this, value); }});
+    form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
+    const again = written.length;
+    which.value = "1";
+    fire(which, "change");
+    const ringed = written.length - again;
+    delete line.textContent;
+    fire(clear, "click");
+    expect(again === 0 && ringed === 1 && state() === onPull,
+           `${name}: the line was written ${again} times for the same pull again and ${ringed} times for a ring: ${written.join(" | ")}`);
+    toggles.at(-1)?.focus();
+  }
   // While the move plays under a pull, the words stay on the pulled world: the line is read out each time it changes.
   const writes = [], text = Object.getOwnPropertyDescriptor(Element.prototype, "textContent");
   Object.defineProperty(line, "textContent", {configurable: true, get() { return text.get.call(this); },
                                               set(value) { writes.push(String(value)); text.set.call(this, value); }});
   fire(host, "pymc-move");
-  const during = [line.textContent];
+  const during = [line.textContent], travelled = [places(root)];
   frames.shift()?.(performance.now() + 450);
   during.push(line.textContent);
+  travelled.push(places(root));
   settle();
   delete line.textContent;
   expect(state() === onPull, `${name}: a press on the beads left the pulled world: ${line.textContent}`);
+  expect(travelled.every(at => at === beadsOnPull), `${name}: a press on the beads under a pull played the claim's own worlds`);
+  expect(note.textContent.includes("The beads' move waits"), `${name}: the note does not say the beads' move waits: ${note.textContent}`);
   expect([...during, ...writes].every(words => words === saidOnPull),
          `${name}: while the move played under a pull, the words said another world: ${[...during, ...writes].find(words => words !== saidOnPull)}`);
   which.value = "1";
@@ -244,6 +268,13 @@ for (const file of process.argv.slice(2)) {
   settle();
   expect(line.textContent.includes(`In ${filled} of 100 worlds`), `${name}: the move ends on the odds now: ${line.textContent}`);
   expect(places(root) === drawn[0] && lines(root) === drawn[1], `${name}: and every bead and world where it is drawn`);
+  // A pull that comes while the move plays stops it, and the pulled world is on show at once.
+  fire(host, "pymc-move");
+  frames.shift()?.(performance.now() + 300);
+  form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
+  expect(!frames.length && !root.classList.contains("pymc-moving") && places(root) === beadsOnPull && line.textContent === saidOnPull,
+         `${name}: a pull left the move playing: ${line.textContent}`);
+  form.pull(null);
   // The page draws a claim again when a pull is let go, and its thread tells the new form that world before the form's
   // sentence is read. The move the page then asks for leaves that world on show, so that the form and the thread agree.
   // Back on the claim's own world, the move plays as before.
@@ -262,6 +293,41 @@ for (const file of process.argv.slice(2)) {
   const mark = glyph(sentence, check);
   expect(mark?.getAttribute("aria-label").startsWith(`${filled} of 100 worlds`), `${name}: the glyph counts the beads`);
   expect(mark.querySelectorAll("circle").filter(c => c.getAttribute("class") === "pymc-glyph-yes").length === filled, `${name}: and draws them`);
+
+  // A ring the reader made before the form's first move is theirs. The move the page asks for when the sentence is read
+  // leaves it, with its words, and the focus where the reader put it.
+  {
+    const place = new Element("div");
+    place.dataset.solver = "pymc";
+    const early = show(place, check, {claim, checks: [check]});
+    const own = place.children[0], ringed = own.querySelector("select.pymc-which"), says = own.querySelector("p.pymc-line");
+    ringed.value = "0";
+    fire(ringed, "change");
+    const words = says.textContent, press = own.querySelector("button.pymc-clear");
+    press.focus();
+    early.move();
+    settle();
+    expect(ringed.value === "0" && says.textContent === words && document.activeElement === press && !own.querySelector(".pymc-detail").hidden,
+           `${name}: the form's first move took away a ring the reader made before it: ${says.textContent}`);
+  }
+  // "The full record" draws the sentence again, as a copy. The copy does not read out a pull, which the reading's own form
+  // reads out already, unless the reader is working in it.
+  {
+    const place = new Element("div");
+    place.dataset.solver = "pymc";
+    show(place, check, {claim, checks: [check], copy: true});
+    const own = place.children[0], says = own.querySelector("p.pymc-line"), inside = own.querySelector("select.pymc-which");
+    const live = () => says.getAttribute("aria-live"), send = (type, event) => (own.listeners[type] ?? []).forEach(fn => fn(event));
+    expect(line.getAttribute("aria-live") === "polite", `${name}: the reading's form does not read out what it says`);
+    expect(live() === "off", `${name}: the record's copy reads out a pull that the reading's form reads out too`);
+    send("focusin", {target: inside});
+    const working = live();
+    send("focusout", {target: inside, relatedTarget: own.querySelector("input.pymc-where")});
+    const within = live();
+    send("focusout", {target: inside, relatedTarget: null});
+    expect(working === "polite" && within === "polite" && live() === "off",
+           `${name}: the record's copy does not speak while the reader works in it, or goes on speaking after: ${working}, ${within}, ${live()}`);
+  }
 
   // Its mark on the claim's thread, drawn by the thread itself while PyMC's sentence is read: on each scale of a quantity
   // PyMC drew, and on the result's, the band its worlds make, from the 5th to the 95th of each hundred and from the 25th
