@@ -57,8 +57,9 @@ function read(shows) {
   // A start's box and case list their values in the order of the ranges. Answers saved before name each one.
   const names = Object.keys(shows.ranges ?? {});
   const named = values => Array.isArray(values) ? Object.fromEntries(names.map((name, k) => [name, values[k]])) : values;
+  // unwritten: Z3 found the answer's own case, but no copy of it six digits can hold fails, so only the sentence names it.
   const starts = (shows.starts ?? []).map(start => ({center: point(start.at), share: start.share ?? 0, box: start.box ? named(start.box) : null,
-    case: start.case ? {at: point(named(start.case.at)), value: start.case.value} : null}));
+    case: start.case ? {at: point(named(start.case.at)), value: start.case.value} : null, unwritten: start.unwritten === true}));
   const beyond = shows.beyond;  // Past the ends: the box proved on the way out from the best guess, and the case past it.
   if (beyond && (beyond.box || beyond.at)) {
     starts.push({center: {...best}, share: beyond.box ? beyond.share : 1, box: beyond.box ?? null,
@@ -361,8 +362,17 @@ export function show(place, check, context = {}) {
       return (proved > 0 ? `Proved: no exception ${upTo}. Past that, the` : `Z3 proved nothing${where || " here"}. The`) +
         ` nearest exception it found is ${caseWords(shows, rows, hit.found)}, ${past}.`;
     }
-    return (proved > 0 ? `Proved: no exception ${upTo}.` : `Z3 proved nothing${where || " here"}.`) +
-      ` Out to ${percent(asked)} it neither proved anything more nor found an exception.`;
+    const head = proved > 0 ? `Proved: no exception ${upTo}.` : `Z3 proved nothing${where || " here"}.`;
+    // Where Z3 found the answer's own case but no six-digit copy of it fails, only the sentence names it. The line then
+    // never says that Z3 found no exception.
+    const unwritten = starts.find(start => start.unwritten);
+    if (unwritten && same(rows, unwritten.center, center)) {
+      return `${head} ${proved > 0 ? "Past that, Z3" : "Z3"} found an exception that six digits cannot hold. The sentence names it.`;
+    }
+    if (unwritten) {
+      return `${head} Out to ${percent(asked)} it proved nothing more. Z3 found an exception that six digits cannot hold, which the sentence names.`;
+    }
+    return `${head} Out to ${percent(asked)} it neither proved anything more nor found an exception.`;
   }
 
   // For statements: the clash, what the answer rests on, and what giving one up does.

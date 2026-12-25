@@ -227,7 +227,7 @@ class SmallModelTests(unittest.TestCase):
     def test_the_sentence_names_only_a_case_z3_checked(self):
         """From the second review. Where no six-digit case fails, the sentence rounded the case Z3 checked, x 0.9999999 at
         the end of its range, once more, and named x 1: past the range, where the claim holds. It now names a case inside
-        the ranges that fails."""
+        the ranges that fails. The page is told that six digits hold none, so that it never says Z3 found no exception."""
         top = {"x": {"low": 0, "high": 0.9999999}}
         for quantities, formula, unwritten in ((top, "abs(x - 0.99999975)", True), (top | {"y": {"low": 0, "high": 1}}, "abs(x - 0.99999975) + y*1e-9", True),
                                                ({"x": {"low": 1e-7, "high": 1}}, "abs(x - 0.00000025)", False),
@@ -241,6 +241,8 @@ class SmallModelTests(unittest.TestCase):
                 self.assertEqual(set(case), set(quantities), says)
                 self.assertTrue(all(row["low"] <= case[name] <= row["high"] for name, row in quantities.items()), says)
                 self.assertFalse(m.holds(float(m.at({**m.best(), **case}))), says)
+                self.assertEqual(found["details"]["shows"]["starts"][0].get("unwritten", False), unwritten)
+                self.assertEqual(found.get("counterexample") is None, unwritten)  # The case as the evidence keeps it, in six digits.
 
     def test_digits_are_counted_on_the_decimal_not_with_the_platforms_log10(self):
         """From the second review. The places of a case and of a box came from math.log10, which is the platform's own:

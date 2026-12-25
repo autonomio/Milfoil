@@ -665,6 +665,8 @@ def _start_shown(m, center, share, case, rounded=False):
     point = case if rounded or case is None else _readable(m, case, away=_around(m, center, share), own=own)[0]
     if point is not None:  # Left out where no case six digits can hold fails.
         row["case"] = dict(at=_listed(m, point), value=float(m.at({**m.best(), **point})))
+    elif rounded:  # Z3 found the answer's own case, but no copy of it six digits can hold fails: the sentence alone names it.
+        row["unwritten"] = True
     return row
 
 

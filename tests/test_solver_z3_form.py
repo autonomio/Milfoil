@@ -26,7 +26,8 @@ TILL = {"quantities": {"minutes_between_customers": {"low": 2, "high": 3, "unit"
         "while": ["seconds_to_serve/60 < minutes_between_customers"], "claim": ["<", 3]}
 # Where the page's six digits are not the numbers Z3 worked with. An at most claim whose limit is met at a corner, past
 # which the first exception lies a hair out; another met where a range ends on a number six digits cannot hold; x times y
-# at most 1 on the unit square; and a range only a millionth wide, which six digits shrink to one value.
+# at most 1 on the unit square; a range only a millionth wide, which six digits shrink to one value; and one that ends
+# on 0.9999999, where the only failing cases lie that six digits cannot hold.
 EDGES = {
     "corner": {"quantities": {"a": {"low": 0, "high": 1}, "b": {"low": 0, "high": 1}}, "result": "y",
                "formula": "a**2 - 2*a*b + b**2 - 1", "claim": ["<=", 0]},
@@ -37,6 +38,7 @@ EDGES = {
                 "claim": ["<=", 1]},
     "collapsed": {"quantities": {"x": {"low": 1.0, "high": 1.000001}, "y": {"low": 0, "high": 1}}, "result": "r",
                   "formula": "(x - 1)*1e6 + y", "claim": ["<", 1.5]},
+    "unwritten": {"quantities": {"x": {"low": 0, "high": 0.9999999}}, "result": "r", "formula": "abs(x - 0.99999975)", "claim": [">", 2e-7]},
 }
 
 

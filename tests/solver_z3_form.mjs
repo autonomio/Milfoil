@@ -60,6 +60,9 @@ for (const file of process.argv.slice(2)) {
   if (proof) {
     const slider = root.querySelector("input.z3-slider");
     const start = shows.starts[0];
+    // Z3 found the answer's own case, but no copy of it six digits can hold fails: the evidence leaves it out.
+    const unwritten = shows.proved === "some" && !start.case;
+    expect(unwritten === (start.unwritten === true), `${name}: the evidence marks a case only the sentence names`);
     // The answer given: what the sentence says, from what Z3 handed over.
     if (shows.proved === "all") {
       const further = shows.beyond?.box ? Math.floor((shows.beyond.share - 1) * 100 + 1e-7) : null;
@@ -95,6 +98,7 @@ for (const file of process.argv.slice(2)) {
       expect(!(held && text.startsWith("It fails right here")), `${name}: at ${JSON.stringify(world)}, inside a box Z3 proved, it fails right here: ${text}`);
       expect(namesACase(text, shows), `${name}: around ${JSON.stringify(world)} the exception is one Z3 found: ${text}`);
       expect(text.includes("Proved") || text.includes("fails right here") || text.includes("proved nothing"), `${name}: a pulled world is answered: ${text}`);
+      expect(!(unwritten && text.includes("nor found an exception")), `${name}: an exception only the sentence names is never denied: ${text}`);
       const moved = rows.some(([key]) => Math.abs(world[key] - best[key]) > EPS);
       expect(root.querySelector("button.z3-back").hidden === !moved, `${name}: a world other than the answer given can go back`);
     }
@@ -117,6 +121,9 @@ for (const file of process.argv.slice(2)) {
     expect(says().startsWith("Proved") || says().startsWith("It fails right here") || says().startsWith("Z3 proved nothing"), `${name}: jaws shut: ${says()}`);
     input(slider, slider.max);
     expect(namesACase(says(), shows), `${name}: jaws open: ${says()}`);
+    // Where Z3 found the answer's own case but six digits hold none, the line says so and leaves the naming to the sentence.
+    if (unwritten) expect(says().includes("found an exception that six digits cannot hold") || says().includes("nearest exception it found"),
+                          `${name}: jaws open, the exception the sentence names: ${says()}`);
     click(root.querySelector("button.z3-back"));
     expect(says() === first, `${name}: back to the answer given`);
   } else {
