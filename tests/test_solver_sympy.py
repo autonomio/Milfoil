@@ -60,6 +60,10 @@ MODELS = {
     # Four quantities whose highest result lies between the corners.
     "four": {"quantities": {name: {"low": 0, "high": 1} for name in "xyzv"}, "result": "r", "formula": "x*(1 - x) + y + z + v",
              "claim": ["<", 3.2]},
+    # Past the power bound: the rule forward, and back for each quantity that occurs once. SymPy looks for no chart there,
+    # so the thread bends.
+    "savings": {"quantities": {"rate": {"low": 0.01, "high": 0.08}, "start": {"low": 1000, "high": 5000, "unit": "euros"}},
+                "result": "value", "unit": "euros", "formula": "start*(1 + rate)**30", "claim": ["<", 20000]},
 }
 
 

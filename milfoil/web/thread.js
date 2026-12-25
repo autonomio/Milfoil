@@ -526,7 +526,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     });
     note.textContent = !rule ? "No solver worked out a rule for this claim, so the thread ends at the last quantity. The page cannot say what this world gives." :
       !finite(world[result]) ? "The formula does not apply in this world." :
-      straight || order.length < 3 ? "" : "No straight line holds this rule, so the thread bends from scale to scale.";
+      straight || order.length < 3 ? "" : "This rule came without a straight-line chart, so the thread bends from scale to scale.";
     note.hidden = !note.textContent;
     chart.setAttribute("aria-label", "The thread: " + order.filter(name => finite(world[name])).map(name =>
       label(name) + " " + say(name, world[name])).join(", ") + ".");

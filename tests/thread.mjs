@@ -173,10 +173,12 @@ for (const name of Object.keys(cases)) {
     expect(figure.querySelector(".thread-note")?.textContent.startsWith("No solver worked out a rule"), `${label} the thread does not say it has no rule`);
     expect(!given(holder, "average_wait"), `${label} the result can be pulled without a rule`);
   }
+  // A bent thread says so, in words true whether or not the solver looked for a chart: past a bound it does not look.
+  const note = figure.querySelector(".thread-note")?.textContent ?? "";
   if (rule && !rule.scales && rule.names.length > 1) {
-    expect(figure.querySelector(".thread-note")?.textContent.includes("bends"), `${label} a bent thread does not say so`);
+    expect(note.startsWith("This rule came without a straight-line chart, so the thread bends from scale to scale."),
+      `${label} a bent thread says ${JSON.stringify(note)}`);
   }
-
   // Pulling a quantity: every form hears the same world, and the result is the rule's.
   const first = quantities[0], step = given(holder, first);
   press(step, "ArrowUp");
