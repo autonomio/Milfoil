@@ -752,8 +752,8 @@ class DeskTests(unittest.TestCase):
 
     def test_an_answer_that_is_not_what_aeon_gives_is_refused_and_says_why(self):
         shaped = dict(ways=1, lasts=0, keeps=0, comes_back=0, calm_lasts=0, calm_anywhere=0, both=0, sure=0, starts=2, steps=0,
-                      work=0, pair_work=0, changes=[], forms=[], variants=[], split={}, marks=None, checked=True,
-                      variants_stopped=False)
+                      work=0, pair_work=0, changes=[], forms=[], variants=[], split=dict(lasts={}, keeps={}, calm_lasts={}),
+                      marks=None, checked=True, variants_stopped=False)
         unread = "^AEON's answer could not be read"
         for answer, words in [("[]", ": it is a list, not an object$"), ('"done"', ": it is text, not an object$"),
                               ("{\"error\": 5}", ": its error is not text$"),
@@ -768,6 +768,56 @@ class DeskTests(unittest.TestCase):
         message, _ = self.stopped('print(json.dumps({"error": "x" * 5000}))', "^x+$")
         self.assertEqual(len(message), 400)
         self.assertEqual(aeon._read(json.dumps(shaped).encode()), shaped)
+
+    def test_each_part_of_the_answer_is_read_before_it_is_used(self):
+        # The review's stand-ins: a change with nothing in it raised KeyError, and an answer nested 100,000 deep raised
+        # RecursionError, each caught only by Milfoil's catch-all. Now every part is read as the desk reads it, against
+        # what was asked, and each fault ends in the one error that names it.
+        job = aeon._job(aeon.binding(QUARREL))[0]
+        real = _aeon_run.run(job)
+        unread = "^AEON's answer could not be read: "
+        for answer, words in [('"[" * 100_000', "it is nested too deep$"),
+                              ("json.dumps(dict(real, changes=[{}]))",
+                               r"changes\[0\]\.thing, changes\[0\]\.on, changes\[0\]\.ends and 8 more are missing or of the wrong kind$")]:
+            with self.subTest(answer=answer), self.stand_in(f"real = json.loads({json.dumps(real)!r})\nsys.stdout.write({answer})"):
+                found = aeon.run(claim(QUARREL))
+                self.assertEqual(found.status, "error")
+                self.assertRegex(found.details["error"], unread + words)
+        # What AEON does give is read whole; each part of it changed, it is not.
+        self.assertEqual(aeon._read(json.dumps(real).encode(), job), real)
+        n, first, asked = real["ways"], real["forms"][0]["thing"], len(job["variants"])
+
+        def changed(change):
+            answer = copy.deepcopy(real)
+            change(answer)
+            return json.dumps(answer).encode()
+        for change, words in [
+                (lambda a: a["changes"].reverse(), "its changes do not hold each thing off and on, in the order asked$"),
+                (lambda a: a.update(ways=0), "it counts 0 ways$"),
+                (lambda a: a.update(keeps=n + 1), f"keeps counts {n + 1} of {n} ways$"),
+                (lambda a: a.update(sure=a["starts"] + 1), f"sure counts {real['starts'] + 1:,} of {real['starts']:,} starts$"),
+                (lambda a: a.update(starts=a["starts"] * 2), f"starts is {real['starts'] * 2:,}, not {real['starts']:,}$"),
+                (lambda a: a["forms"][0].update(inputs=["nobody"]), rf"forms\[0\]\.inputs are not arrows into {first}$"),
+                (lambda a: a["forms"].append(a["forms"][0]), rf"forms\[0\] is for {first}, which is not one thing asked about, once$"),
+                (lambda a: a["forms"][0]["tables"].append([1]), rf"forms\[0\]\.tables are not 1 to {n} rules of \d+ ones and zeros$"),
+                (lambda a: a["split"]["keeps"].clear(), "its split does not count each form of every open rule$"),
+                (lambda a: a.update(lasts=a["lasts"] - 1 if a["lasts"] else 1), "its split does not count each form of every open rule$"),
+                (lambda a: a["marks"].update(keeps="1"), "its marks are not one 0 or 1 for each way$"),
+                (lambda a: a["changes"][3].update(ends=n + 1), rf"changes\[3\]\.ends counts {n + 1} of {n} ways$"),
+                (lambda a: a["changes"][3]["split"][first].append(0), r"changes\[3\]\.split does not count each form of every open rule$"),
+                (lambda a: a["changes"][3].update(lasting="01"), r"changes\[3\] marks are not one 0 or 1 for each way$"),
+                (lambda a: a["variants"].append(a["variants"][0]), f"it has {asked + 1} drawings with an arrow left out, of {asked} asked$"),
+                (lambda a: a["variants"][0]["changes"].pop(), r"variants\[0\] does not hold each thing off and on as the changes do$"),
+                (lambda a: a["variants"][0].update(keeps=-1), r"variants\[0\]\.keeps counts -1 of \d+ ways$"),
+                (lambda a: a["variants"][0]["changes"][0].update(on="off"), r"variants\[0\]\.changes\[0\]\.on is missing or of the wrong kind$"),
+                (lambda a: a["pairs"][0].update(things=["shut_down"]), r"pairs\[0\] is not two things asked about, each held on or off$"),
+                (lambda a: a["pairs"][0].update(things=["shut_down", "nobody"]),
+                 r"pairs\[0\] is not two things asked about, each held on or off$"),
+                (lambda a: a["pairs"][0].update(ends=n + 1), rf"pairs\[0\]\.ends counts {n + 1} of {n} ways$"),
+                (lambda a: a["pairs"].append([]), r"pairs\[4\] is missing or of the wrong kind$")]:
+            with self.subTest(words=words):
+                with self.assertRaisesRegex(ValueError, unread + words):
+                    aeon._read(changed(change), job)
 
     def test_a_stop_says_whether_it_was_the_limit_on_computing_or_something_else(self):
         # Before, any kill read as the limit: "AEON was stopped after 120 seconds of computing".
