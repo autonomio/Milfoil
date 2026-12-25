@@ -345,48 +345,54 @@ def _shape(value):
                                   for unit in _UNITS)
 
 
-def _numbers(node, found, amount=False):
-    """The numbers written in the formula that are more than its shape. One that multiplies or divides can change a unit,
-    as 60 or 1000 do, and one that something is taken from can be a whole, as 100 or 24 are: neither is leaned on. One
-    added on or taken off is an amount, such as 12 L to start or 180 euros of rent, and is."""
+def _numbers(node, found, amount=False, at=()):
+    """Where the formula writes a number that is more than its shape, in the order written, with its size. One that
+    multiplies or divides can change a unit, as 60 or 1000 do, and one that something is taken from can be a whole, as 100
+    or 24 are: neither is leaned on. Nor is the power of a quantity alone, as the 4 in T**4, which gives the law its shape;
+    the power of anything else, as the 360 months of (1 + rate/12)**-360, counts and is. So is one added on or taken off,
+    an amount such as 12 L to start or 180 euros of rent. Each place counts on its own, so two 4s are two numbers."""
     value = _value(node)
     if value is not None:
-        if (abs(value) not in _SHAPE if amount else not _shape(value)) and abs(value) not in found:
-            found.append(abs(value))
+        if abs(value) not in _SHAPE if amount else not _shape(value):
+            found.append((at, abs(value)))
         return found
     kind, *rest = node
     if kind != "name":
         for i, part in enumerate(rest):
-            if isinstance(part, tuple):
-                _numbers(part, found, kind == "+" or kind == "-" and i == 1)
+            if isinstance(part, tuple) and not (kind == "**" and i == 1 and rest[0][0] == "name" and _value(part) is not None):
+                _numbers(part, found, kind == "+" or kind == "-" and i == 1, (*at, i))
     return found
 
 
 def _leans(sp, m, values, written=None):
-    """The numbers the formula holds fixed and the law depends on, and the formula with each as a name, so that a doubt
-    about one can be put in and the result worked out again without SymPy. Given the numbers the code wrote, only those."""
-    numbers = [n for n in _numbers(m.formula, []) if written is None or any(math.isclose(n, w, rel_tol=1e-12) for w in written)][:6]
-    if not numbers:
-        return None
-    held = {f"held_{i + 1}": value for i, value in enumerate(numbers)}
-    slot = {value: name for name, value in held.items()}
+    """The numbers the formula holds fixed and the law depends on, and the formula with each as a name of its own, so that
+    a doubt about one can be put in and the result worked out again without SymPy, changed only where that number stands.
+    The names know no sign, so a doubt may cross zero. Given the numbers the code wrote, only those."""
+    places = [(at, n) for at, n in _numbers(m.formula, []) if written is None or any(math.isclose(n, w, rel_tol=1e-12) for w in written)]
 
-    def named(node):
-        value = _value(node)
-        if value is not None:
-            if abs(value) not in slot:
-                return node
-            return ("name", slot[abs(value)]) if value > 0 else ("neg", ("name", slot[abs(value)]))
+    def named(node, slot, at=()):
+        if at in slot:
+            return ("name", slot[at]) if _value(node) > 0 else ("neg", ("name", slot[at]))
         kind, *rest = node
-        return (kind, *[named(part) if isinstance(part, tuple) else part for part in rest])
+        return (kind, *[named(part, slot, (*at, i)) if isinstance(part, tuple) else part for i, part in enumerate(rest)])
 
-    symbols = {name: sp.Symbol(name, positive=True) for name in held}
+    def law(slot):
+        symbols = {name: sp.Symbol(name, real=True) for name in slot.values()}
+        return R.exact(sp, named(m.formula, slot), values | symbols), symbols
+
     try:
-        law = R.exact(sp, named(m.formula), values | symbols)
-        gives = R.tree(sp, law)
+        # Each value first as one name wherever it stands: one the law then does not keep, as g where two terms with it
+        # cancel, is no doubt. Each place left gets a name of its own.
+        kinds = {value: f"held_{i + 1}" for i, value in enumerate(dict.fromkeys(n for _, n in places))}
+        whole, symbols = law({at: kinds[n] for at, n in places})
+        places = [(at, n) for at, n in places if symbols[kinds[n]] in whole.free_symbols]
+        if not places:
+            return None
+        exact, symbols = law({at: f"held_{i + 1}" for i, (at, _) in enumerate(places)})
+        gives = R.tree(sp, exact)
     except (R.Unwritable, TypeError, ValueError, ZeroDivisionError):
         return None
-    held = {name: value for name, value in held.items() if symbols[name] in law.free_symbols}  # What cancels is not leaned on.
+    held = {f"held_{i + 1}": n for i, (_, n) in enumerate(places) if symbols[f"held_{i + 1}"] in exact.free_symbols}
     return dict(held=held, gives=gives) if held and R.size(gives) <= R.NODES else None
 
 

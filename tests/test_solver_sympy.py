@@ -725,6 +725,54 @@ class Analysis(unittest.TestCase):
             with self.subTest(formula):
                 self.assertNotIn("leans", _evidence(spec)["details"]["shows"])
 
+    def test_a_doubt_about_one_number_changes_the_answer_only_where_that_number_stands(self):
+        # From the review: a taxi's 4 to start and 4 a km were one name, so a doubt about the start moved the fare per km
+        # too, and a club's 12 to join and 12 a month likewise. And each name was taken as positive, so a doubt across zero
+        # wrote the abs of a gain as the gain times an abs. Each doubt, worked out again from what SymPy returned, is the
+        # small model's answer on the formula with that one place changed, to the last digit.
+        taxi = {"quantities": {"km": {"low": 1, "high": 20, "best": 8, "unit": "km"}}, "result": "fare", "unit": "euros",
+                "formula": "4 + 4*km", "claim": ["<", 50]}
+        club = {"quantities": {"fee": {"low": 5, "high": 15, "best": 10, "unit": "euros"}}, "result": "first_year", "unit": "euros",
+                "formula": "12 + 12*fee", "claim": ["<", 150]}
+        gain = {"quantities": {"x": {"low": -1, "high": 1, "best": 0.5}}, "result": "push", "formula": "abs(2.5*x) + 1.5",
+                "claim": ["<", 2.5]}
+        square = {"quantities": {"x": {"low": 1, "high": 4, "best": 2}}, "result": "r", "formula": "sqrt((1.7*x)**2) + 0.4",
+                  "claim": ["<", 4]}
+        three = {"quantities": {"a": {"low": 1, "high": 2}, "b": {"low": 1, "high": 2}}, "result": "r", "formula": "2.5*a - 2.5*b + 2.5",
+                 "claim": [">", 0]}
+        minus = {"quantities": {"a": {"low": 1, "high": 2}}, "result": "r", "formula": "-8*a + 2.5 - 8", "claim": ["<", 9]}
+        cases = [(taxi, {"held_1": lambda d: f"{d} + 4*km", "held_2": lambda d: f"4 + {d}*km"}),
+                 (club, {"held_1": lambda d: f"{d} + 12*fee"}),  # 12 a month is a year's months: no doubt.
+                 (gain, {"held_1": lambda d: f"abs({d}*x) + 1.5", "held_2": lambda d: f"abs(2.5*x) + {d}"}),
+                 (square, {"held_1": lambda d: f"sqrt(({d}*x)**2) + 0.4", "held_2": lambda d: f"sqrt((1.7*x)**2) + {d}"}),
+                 (three, {"held_1": lambda d: f"{d}*a - 2.5*b + 2.5", "held_2": lambda d: f"2.5*a - {d}*b + 2.5",
+                          "held_3": lambda d: f"2.5*a - 2.5*b + {d}"}),
+                 (minus, {"held_1": lambda d: f"-{d}*a + 2.5 - 8", "held_2": lambda d: f"-8*a + {d} - 8", "held_3": lambda d: f"-8*a + 2.5 - {d}"})]
+        for spec, edits in cases:
+            details, m = _evidence(spec)["details"], Model(spec)
+            leans, best = details["shows"]["leans"], m.best()
+            self.assertEqual(sorted(leans["held"]), sorted(edits), spec["formula"])
+            for name, edit in edits.items():
+                value = leans["held"][name]
+                for doubt in (value * 1.5, value + 2, 0.0, -value, -value - 1):
+                    with self.subTest(spec["formula"], name=name, doubt=doubt):
+                        again = Model({**spec, "formula": edit(doubt)})
+                        self.assertEqual(R.work(leans["gives"], best | leans["held"] | {name: doubt}), float(again.at(best)))
+        self.assertIn("It takes 4 and 4 as given.", _evidence(taxi)["details"]["says"])
+
+    def test_every_number_it_takes_as_given_is_counted_and_the_power_of_a_quantity_is_none(self):
+        # From the review: twelve numbers read as three and 3 more, for only six were counted. The 4 of T**4 gives the law
+        # its shape; the 360 months a loan is paid over are a count, and a doubt about them stands.
+        twelve = {"quantities": {q: {"low": 1, "high": 2} for q in "abcdefghijkl"}, "result": "r", "claim": ["<", 999],
+                  "formula": " + ".join(f"{i + 1.5}*{q}" for i, q in enumerate("abcdefghijkl"))}
+        details = _evidence(twelve)["details"]
+        self.assertIn("It takes 1.5, 2.5, 3.5 and 9 more as given.", details["says"])
+        self.assertEqual(list(details["shows"]["leans"]["held"].values()), [i + 1.5 for i in range(12)])
+        flux = {"quantities": {"T": {"low": 290, "high": 300, "unit": "K"}}, "result": "flux", "formula": "5.67e-8*T**4 + 3.5",
+                "claim": ["<", 1000]}
+        self.assertEqual(_evidence(flux)["details"]["shows"]["leans"]["held"], {"held_1": 5.67e-08, "held_2": 3.5})
+        self.assertEqual(self.found["mortgage"]["details"]["shows"]["leans"]["held"], {"held_1": 240000, "held_2": 360})
+
     def test_a_quantity_keeps_its_case_where_it_starts_a_sentence(self):
         # From the review: t, a time beside T, a temperature, read as T; and pH as PH.
         clock = {"quantities": {"t": {"low": 1, "high": 9, "unit": "s"}, "T": {"low": 290, "high": 300, "unit": "K"}}, "result": "r",
