@@ -623,12 +623,13 @@ def _printed(m, point, extra):
     return all(float(f"{m.snap(name, value, extra):.12g}") == value for name, value in point.items())
 
 
-def _readable(m, point, bounds=None, away=None, own=False):
+def _readable(m, point, bounds=None, away=None, own=False, near=None):
     """A failing case as the page may hold it, and the extra digits the sentence needs to print it: at most six
     significant ones, so that the page's six-digit copy is the case itself, and inside the ranges or other bounds. A
     value past the box proved around it that no longer fails rounded to the nearest is rounded away from the box. With
-    own, the point's own six digits come first. None where no such case fails, and extra None where the sentence must
-    print every digit."""
+    own, the point's own six digits come first. With near, only a case no further than that share of the way from the
+    best guess counts, so that a coarse rounding never stands for a case far nearer. None where no such case fails, and
+    extra None where the sentence must print every digit."""
     bounds = bounds or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
 
     def candidates():
@@ -653,7 +654,7 @@ def _readable(m, point, bounds=None, away=None, own=False):
         if key in tried or any(not bounds[name][0] <= value <= bounds[name][1] for name, value in rounded.items()):
             continue
         tried.add(key)
-        if _fails(m, rounded):
+        if (near is None or _reach(m, rounded) <= near) and _fails(m, rounded):
             return rounded, next((more for more in range(extra, extra + 3) if _printed(m, rounded, more)), None)
     return None, None
 
@@ -977,7 +978,8 @@ def _answer(engine, m):
                 if answer == "open":
                     break
                 safe, high, point = (safe, min(middle, _reach(m, nearer)), nearer) if answer == "case" else (middle, high, point)
-        written, extra = _readable(m, point, away=_around(m, best, safe), own=not m.holds(result))
+        own = not m.holds(result)  # The nearest case names one at most twice as far as the case Z3 found.
+        written, extra = _readable(m, point, away=_around(m, best, safe), own=own, near=None if own else 2 * _reach(m, point))
     if found == "case" and m.holds(result):
         point, extra = (written, extra) if written else _said(m, point)
         result = float(m.at({**best, **point}))

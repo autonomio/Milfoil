@@ -813,7 +813,7 @@ class _Code:
             if found != "case":
                 return None, None, None
             safe, point = _bisect(self.further, w, point, None, 8)
-            self.written, extra = _readable(w, point, away=_around(w, best, safe))
+            self.written, extra = _readable(w, point, away=_around(w, best, safe), near=2 * _reach(w, point))
             point, self.extra = (self.written, extra) if self.written else _said(w, point)
             self.safe, self.first = safe, False
         value = float(w.at({**best, **point}))

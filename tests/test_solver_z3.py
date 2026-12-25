@@ -339,6 +339,16 @@ class SmallModelTests(unittest.TestCase):
         past = asked[asked.index(None) + 1:]
         self.assertLessEqual(past.count("unknown"), 2, past)  # One in the halvings and past the ends, one among the ends. It was five.
 
+    def test_the_nearest_case_lies_near_the_case_z3_found(self):
+        """From the confirming pass. A case rounded outward to two digits of its range came before one rounded to the
+        nearest at finer digits, so the nearest case named lay far past the one Z3 found: x 0.51 where 2x < 1.000008 fails
+        from x 0.500004 on, and x 1,499,000 where the sine passes 0.99 near x 1,499,992.55. A rounding now counts only
+        where it lies no more than twice as far from the best guess as the case Z3 found."""
+        small = {"quantities": {"x": {"low": 0, "high": 1, "best": 0.5}}, "result": "r", "formula": "2*x", "claim": ["<", 1.000008]}
+        far = {"quantities": {"x": {"low": 1000000, "high": 2000000}}, "result": "r", "formula": "sin(x)", "claim": ["<", 0.99]}
+        for model, words in ((small, "x 0.500004, where r is 1.00001"), (far, "x 1,499,992.55, where r is 0.9913")):
+            self.assertEqual(ask(model)["details"]["says"], f"The nearest case where it fails is {words}.")
+
     def test_the_sentence_names_only_a_case_z3_checked(self):
         """From the second review. Where no six-digit case fails, the sentence rounded the case Z3 checked, x 0.9999999 at
         the end of its range, once more, and named x 1: past the range, where the claim holds. It now names a case inside
