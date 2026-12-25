@@ -292,7 +292,7 @@ Look under `profiles[question]` for the claim ID. Each profile returns the claim
 | `counterexample` | The solver found a violating case. Inspect the witness and replay its inputs. |
 | `inconclusive` | The check cannot decide. Inspect the reason, assumptions or tolerance. |
 | `unavailable` | A dependency or required resource is missing. Check the [installation](install.md). |
-| `error` | A binding or execution failed. Inspect the details before retrying. |
+| `error` | A binding or execution failed. Inspect the details before retrying. Where `details.fault` names an exception, Milfoil itself failed on a request it accepted, and no correction to the binding mends it. |
 | `skipped` | A prerequisite failed or a binding was omitted. Inspect earlier evidence. |
 
 A failed prerequisite does not erase earlier evidence. Keep conflicting results visible. Different solvers can cover different domains, as in the spring example where the Lean theorem uses integer millimetres and the interval calculation covers continuous extensions.
