@@ -18,6 +18,7 @@ import tracemalloc
 import unittest
 from unittest.mock import patch
 
+from formalgen import milfoil
 from formalgen.solver_evidence import Claim
 from formalgen.solvers import _aeon_run, aeon, cards
 
@@ -855,6 +856,26 @@ class DeskTests(unittest.TestCase):
             with self.subTest(words=words):
                 with self.assertRaisesRegex(ValueError, unread + words):
                     aeon._read(changed(change), job)
+
+    def test_only_what_is_read_of_each_pair_and_of_the_marks_reaches_the_evidence(self):
+        # The third review's: quarrel's real answer with one key more in its marks or in a pair, holding a value nested
+        # 2,000 deep or the number 1e400, which reads as infinite. Both parts were passed on whole, and Milfoil's catch-all
+        # gave the bare error of writing the evidence out: "maximum recursion depth exceeded", or "Out of range float
+        # values are not JSON compliant: inf". Each is now rebuilt from the keys read, and the evidence is as without it.
+        real = _aeon_run.run(aeon._job(aeon.binding(QUARREL))[0])
+        asked = Claim(id="c", statement="it keeps going", parameters={"aeon": QUARREL})
+        with self.stand_in(f"sys.stdout.write({json.dumps(real)!r})"):
+            plain = milfoil._evaluate_backend("aeon", asked)
+        self.assertEqual(plain.status, "inconclusive")
+        for where, value in itertools.product(("marks", "pairs"), ("[" * 2_000 + "]" * 2_000, "1e400")):
+            answer = copy.deepcopy(real)
+            (answer["marks"] if where == "marks" else answer["pairs"][0])["zz"] = "zz-in-place"
+            text = json.dumps(answer)
+            self.assertEqual(text.count('"zz-in-place"'), 1)
+            text = text.replace('"zz-in-place"', value)
+            with self.subTest(where=where, value=value[:5]), self.stand_in(f"sys.stdout.write({text!r})"):
+                found = milfoil._evaluate_backend("aeon", asked)
+                self.assertEqual((found.status, found.details), (plain.status, plain.details))
 
     def test_a_stop_says_whether_it_was_the_limit_on_computing_or_something_else(self):
         # Before, any kill read as the limit: "AEON was stopped after 120 seconds of computing".

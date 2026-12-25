@@ -690,6 +690,12 @@ def _read(answer, job=None):
     fault = _misfits(got, job)
     if fault:
         raise ValueError(f"AEON's answer could not be read: {fault}")
+    # The pairs and the marks are passed on whole, so each is rebuilt from the keys read: nothing else an answer holds,
+    # however deep or large, reaches the evidence.
+    if got.get("pairs") is not None:
+        got["pairs"] = [{key: pair[key] for key in _PAIR} for pair in got["pairs"]]
+    if got["marks"] is not None:
+        got["marks"] = {key: got["marks"][key] for key in _MARKED}
     return got
 
 
@@ -766,7 +772,7 @@ def _misfits(got, job):
     if not all(split(got["split"].get(key), got[key]) for key in ("lasts", "keeps", "calm_lasts")):
         return "its split does not count each form of every open rule"
     if got["marks"] is not None and not all(isinstance(got["marks"].get(key), str) and marks(got["marks"][key])
-                                            for key in ("lasts", "keeps", "calm_lasts", "calm_anywhere")):
+                                            for key in _MARKED):
         return "its marks are not one 0 or 1 for each way"
     for i, row in enumerate(got["changes"]):
         fault = counted(row, _CHANGED, n, f"changes[{i}].") or counted(row, ("sure",), row["starts"], f"changes[{i}].", "starts")
@@ -812,6 +818,7 @@ _HELD = dict(thing=str, on=bool, ends=int, lasts=int, keeps=int, calm_lasts=int)
 _HELD_HERE = _HELD | dict(sure=int, starts=int, split=dict, marks=(str, type(None)), lasting=(str, type(None)))
 _FORM = dict(thing=str, inputs=list, tables=list)
 _PAIR = dict(things=list, on=list, ends=int)
+_MARKED = ("lasts", "keeps", "calm_lasts", "calm_anywhere")  # What the marks give, one 0 or 1 for each way.
 _LEFT_OUT = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, changes=list)
 # Signals that mean AEON itself broke, rather than being stopped from outside.
 _CRASHES = {signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE}
