@@ -16,6 +16,13 @@ QUESTIONS = json.loads((HERE / "fixtures" / "scipy_questions.json").read_text())
 TILL = dict(quantities=dict(minutes_between_customers=dict(low=2, high=3, unit="minutes"), seconds_to_serve=dict(low=75, high=110, unit="seconds")),
             result="average_wait", unit="minutes", formula="(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
             claim=["<", 3])
+# A trough between two settings, which cuts the stretch of a; and cos(14 pi q) turning at every setting, where the
+# searches between the settings run out.
+TROUGH = dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="score",
+              formula="20 + b - 100 * max(0, 1 - 100 * abs(a - 0.53))", claim=[">=", 10])
+WAVY = dict(quantities={f"q{i}": dict(low=0, high=1) for i in range(6)}, result="total",
+            formula=" + ".join(f"cos(43.982297 * q{i})" for i in range(6)), claim=["<", 5])
+THREADS = json.loads((HERE / "fixtures" / "thread_rules.json").read_text())
 
 
 class LivingFormTests(unittest.TestCase):
@@ -24,7 +31,8 @@ class LivingFormTests(unittest.TestCase):
         if not node:
             self.skipTest("node is not installed")
         cases = {name: QUESTIONS[name] for name in ("caffeine", "bakery", "commute", "film_night", "workshop")}
-        cases |= dict(till=dict(model=TILL), till_holds=dict(model=dict(TILL, claim=["<", 25])), till_nowhere=dict(model=dict(TILL, claim=["<", 0.2])))
+        cases |= dict(till=dict(model=TILL), till_holds=dict(model=dict(TILL, claim=["<", 25])), till_nowhere=dict(model=dict(TILL, claim=["<", 0.2])),
+                      trough=dict(model=TROUGH), wavy=dict(model=WAVY))
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", solving.CODE):
             files = []
             for name, case in cases.items():
@@ -34,6 +42,16 @@ class LivingFormTests(unittest.TestCase):
                 path = Path(box) / f"{name}.json"
                 # Sorted keys, as a desk stores a check: the form must not lean on the order of a dict.
                 path.write_text(json.dumps(dict(claim=name, solver=found.solver, status=found.status, details=found.details), sort_keys=True))
+                files.append(str(path))
+            # The thread's own claims, checked by SciPy too, as the desk hands both checks to the page.
+            for name in ("till", "bill"):
+                case = THREADS[name]
+                found = solving._evaluate_backend("scipy", Claim(id=case["claim"]["id"], statement=case["claim"]["statement"],
+                                                                 parameters=dict(model=case["model"])))
+                self.assertNotEqual(found.status, "error", found.details)
+                check = dict(claim=case["claim"]["id"], solver=found.solver, status=found.status, details=found.details)
+                path = Path(box) / f"thread_{name}.json"
+                path.write_text(json.dumps(dict(thread=dict(case, checks=[*case["checks"], check])), sort_keys=True))
                 files.append(str(path))
             run = subprocess.run([node, str(HERE / "solver_scipy_form.mjs"), *files], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

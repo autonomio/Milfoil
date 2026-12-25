@@ -47,11 +47,18 @@ const label = name => String(name).replaceAll("_", " ");
 const cap = text => text ? text[0].toUpperCase() + text.slice(1) : "";
 const finite = value => typeof value === "number" && Number.isFinite(value);
 
-// A result in a few digits, as the sentence reads it.
+// A result in a few digits, as the sentence reads it. Below a thousandth it is written with a power of ten and three
+// significant digits, as 2.07e-11, so that a small number never reads as 0, and 0 is never written -0.
 export function num(value) {
   if (!finite(value)) return "no number";
+  if (value === 0) return "0";
+  if (Math.abs(value) < 1e-3) {
+    const [digits, power] = value.toExponential(2).split("e");
+    const exponent = Number(power);
+    return `${digits.replace(/\.?0+$/, "")}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+  }
   const rounded = Math.abs(value) >= 1000 ? Math.round(value) : Number(value.toPrecision(Math.abs(value) >= 100 ? 4 : 3));
-  return rounded.toLocaleString("en-US", {maximumFractionDigits: 6});
+  return (rounded + 0).toLocaleString("en-US", {maximumFractionDigits: 6});
 }
 
 // A setting rounded as the sentence rounds a quantity: to between a hundredth and a thousandth of its range. Towards
@@ -101,7 +108,7 @@ function read(check) {
     plan: Object.fromEntries(order.map(name => [name, shows.decide[name].anyway])),
     bestPlan: Object.fromEntries(order.map(name => [name, shows.decide[name].best])),
   } : null;
-  return {shows, rows, op, limit, code, result: shows.result, needs: (shows.needs || []).map(need => need.text),
+  return {shows, rows, op, limit, code, result: shows.result, needs: (shows.needs || []).map(need => need.text), rough: new Set(shows.rough || []),
           bad: op === "<" || op === "<=" ? 1 : -1, span: values.length ? Math.max(...values) - Math.min(...values) : 0, anyway};
 }
 
@@ -116,6 +123,10 @@ function planWords(form, which, but) {
   return Object.entries(form.anyway?.[which] || {}).filter(([name]) => name !== but)
     .map(([name, value]) => `${label(name)} ${setting(form.rows.find(row => row.name === name) || {options: true}, value)}`).join(" and ");
 }
+
+// A whole range that holds, and one that nowhere does, rest on the settings searched as a stretch does.
+const everywhere = form => `At every setting searched, even the worst found is ${claimWords(form)}`;
+const nowhere = form => `At none of the settings searched is even the worst found ${claimWords(form)}`;
 
 function claimWords(form) {
   return `${OPS[form.op]} ${num(form.limit)}${form.result.unit ? " " + form.result.unit : ""}`;
@@ -136,7 +147,7 @@ function stretchWords(form, row) {
     return row.holds.length === row.options.length ? null : `${cap(label(row.name))} ${row.holds.join(" or ")} keeps even the worst found ${claimWords(form)}`;
   }
   const parts = stretchParts(row);
-  return parts?.length ? `With ${label(row.name)} at ${parts.join(", or ")}, even the worst found is ${claimWords(form)}` : null;
+  return parts?.length ? `With ${label(row.name)} at ${parts.join(", or ")}, even the worst found at the settings searched is ${claimWords(form)}` : null;
 }
 
 // Each stretch of a range where even the worst found will do, in words. null: the whole range.
@@ -292,7 +303,7 @@ export function show(place, check, context = {}) {
   more.setAttribute("aria-expanded", "false");
   const table = el("div", "scipy-table", "", place);
   table.hidden = true;
-  const state = {row: 0, cursor: null, exact: null, pulled: null, timer: null, nothing: null};
+  const state = {row: 0, cursor: null, exact: null, pulled: null, timer: null, nothing: null, world: null};
 
   const buttons = form.rows.map((row, i) => {
     if (!tabs) return null;
@@ -319,8 +330,8 @@ export function show(place, check, context = {}) {
       }
     }
     if (words) parts.push(words + ".");
-    else if (r.holds.length) parts.push(`Anywhere in its range, even the worst found is ${claimWords(form)}.`);
-    else parts.push(`Nowhere in its range is even the worst found ${claimWords(form)}.`);
+    else if (r.holds.length) parts.push(`${everywhere(form)}.`);
+    else parts.push(`${nowhere(form)}.`);
     if (ownBar && !form.code) {
       parts.push(`At ${r.choice ? "what you lean to" : "the best guess"}, ${setting(r, ownBar.at)}, the worst found is ${num(ownBar.worst)}: ` +
         `${ownBar.meets ? claimWords(form) : "not " + claimWords(form)}.`);
@@ -343,10 +354,14 @@ export function show(place, check, context = {}) {
       `search found with every ${r.decision ? "" : "other "}unknown anywhere in its range. ` +
       (flat ? "Here the best and the worst found are the same, so each bar is a dash. " : "") +
       (broken.length ? `Grey bars break ${broken.join(" or ")}. ` : "") +
-      (r.holds.length && !r.options ? "SciPy found the strip's edges by halving between bars. " : "") +
+      (r.holds.length && !r.options ? (form.code ? "SciPy found the strip's edges by halving between bars. "
+        : "Between two bars that both do, SciPy searched the middle too, and it found the strip's edges by halving, to a thousandth of the range. ") : "") +
+      (form.rough.has(r.name) ? `It ran out of searches before it had searched every point it would between the bars of ${label(r.name)}. ` : "") +
       "The worst is the worst a search found, not a proof.";
     paint();
     fill();
+    // Said aloud as the tab changes: the quantity now held, at the reader's own setting.
+    point(Math.max(0, target(r).from));
   }
 
   function paint() {
@@ -673,15 +688,16 @@ export function show(place, check, context = {}) {
       const bar = r.bars[Math.max(0, to)];
       const start = r.decision ? "what you would do anyway" : r.choice ? "what you lean to" : "the best guess";
       reading.textContent = (bar.meets ? (from === to ? "" : `The nearest setting to ${start} where even the worst found is ${claimWords(form)}. `)
-        : `Nowhere in its range is even the worst found ${claimWords(form)}. `) + barWords(form, r, Math.max(0, to));
+        : `${nowhere(form)}. `) + barWords(form, r, Math.max(0, to));
     });
   }
 
-  // The thread: what the reader moved, apart from what the claim already has.
+  // The thread: what the reader moved, apart from what the claim already has. The thread adds the result it works out
+  // for that world, which is not a quantity anyone moved.
   function moved(world) {
     if (!world || typeof world !== "object") return [];
     return Object.entries(world).filter(([name, value]) => {
-      if (value === null || value === undefined) return false;
+      if (value === null || value === undefined || name === form.result.name) return false;
       const r = form.rows.find(one => one.name === name);
       return !(r && String(r.own) === String(value));
     });
@@ -690,6 +706,7 @@ export function show(place, check, context = {}) {
   function pull(world) {
     stop();
     const pulls = moved(world);
+    state.world = pulls.length ? world : null;
     if (!world || !pulls.length) {
       state.pulled = null;
       state.nothing = null;
@@ -719,9 +736,9 @@ export function show(place, check, context = {}) {
     let lead = "";
     if (!exact) {
       const parts = stretchParts(r), here = `${cap(label(name))} ${setting(r, value)}`;
-      if (!r.holds.length) lead = `Nowhere in its range is even the worst found ${claimWords(form)}.`;
-      else if (parts === null) lead = `Anywhere in its range, even the worst found is ${claimWords(form)}.`;
-      else lead = `${here} lies ${inside(r, value) ? "in" : "outside"} the stretch where even the worst found is ${claimWords(form)}: ${parts.join(", or ")}.`;
+      if (!r.holds.length) lead = `${nowhere(form)}.`;
+      else if (parts === null) lead = `${everywhere(form)}.`;
+      else lead = `${here} lies ${inside(r, value) ? "in" : "outside"} the stretch where even the worst found at the settings searched is ${claimWords(form)}: ${parts.join(", or ")}.`;
       lead += ` No bar stands at ${setting(r, value)}.`;
     }
     state.nothing = null;
@@ -756,7 +773,9 @@ export function show(place, check, context = {}) {
     }
   }
 
-  const made = {move, pull, replay: move, mark};
+  // The page asks for the one move when the sentence is read. A form drawn again under a pulled thread has been told that
+  // world by then, and the move would put back the claim's own, so it leaves the pull on show. A press on the glyph plays it.
+  const made = {move: () => { if (!state.world) move(); }, pull, replay: move, mark};
   forms.set(check, made);
   choose(0);
   point(Math.max(0, target(row()).from), true);

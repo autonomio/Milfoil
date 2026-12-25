@@ -1,10 +1,21 @@
 // Drives SciPy's living form in a small DOM stand-in, on checks the solver has just returned, and fails on anything the
-// reader would be told that the run did not show. Run by tests/test_solver_scipy_form.py with the checks' JSON files.
+// reader would be told that the run did not show. Run by tests/test_solver_scipy_form.py with the checks' JSON files; a
+// file that holds a thread is drawn as the claim's real thread, with SciPy's real form beside it.
 import {readFileSync} from "node:fs";
 import {Element} from "./dom.mjs";
 
 document.documentElement.dataset.motion = "reduced";  // The move then ends at once, so each step can be read.
+// What the claim's thread needs of a window, as tests/thread.mjs gives it.
+globalThis.matchMedia = () => ({matches: true});
+globalThis.innerHeight = 800;
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
+globalThis.cancelAnimationFrame = () => {};
+Element.prototype.setPointerCapture = function (id) { this.captured = id; };
+Element.prototype.hasPointerCapture = function (id) { return this.captured === id; };
 const {show, glyph, num, snap} = await import("../milfoil/web/solvers/scipy.js");
+const {drawThread} = await import("../milfoil/web/thread.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -17,9 +28,49 @@ const press = (node, key) => node.listeners.keydown.forEach(fn => fn({key, preve
 const click = node => node.listeners.click.forEach(fn => fn({}));
 const bars = root => root.querySelectorAll("g").filter(g => g.classes().includes("bar"));
 const marked = root => bars(root).filter(g => g.classes().includes("at")).map(g => Number(g.getAttribute("data-i")));
+const cap = text => text[0].toUpperCase() + text.slice(1);
+
+// A number is never written -0, and one below a thousandth keeps three significant digits with a power of ten.
+for (const [value, written] of [[2.07e-11, "2.07e-11"], [1.6e-7, "1.6e-07"], [-1.4e-15, "-1.4e-15"], [-0, "0"], [0.000999, "9.99e-04"],
+                                [0.001, "0.001"], [0.004616, "0.00462"], [9500, "9,500"]])
+  expect(num(value) === written, `${value} is written ${num(value)}, not ${written}`);
+
+// The claim's real thread with SciPy's real form: a key press on the thread moves one quantity, and the form follows it.
+async function thread({claim, checks, model}) {
+  const scipy = checks.find(one => one.solver === "scipy"), name = `${claim.id}'s thread`, shows = scipy.details.shows;
+  const place = new Element("div"), made = show(place, scipy, {claim, checks, model}), worlds = [];
+  // As the page's loader does: each pull of this claim goes to SciPy's form, and the form gives its mark.
+  const loader = {pull(one, world) { if (one === claim) { worlds.push(world); made.pull(world); } },
+                  marks: one => one === claim ? [{solver: "scipy", sentence: new Element("p"), place, mark: made.mark}] : []};
+  const holder = new Element("div");
+  holder.connected = true;
+  const add = (parent, tag, cls = "", text = "") => { const node = document.createElement(tag); node.className = cls; node.textContent = text; parent.append(node); return node; };
+  const button = (parent, text, run, cls = "") => { const node = add(parent, "button", cls, text); node.onclick = run; return node; };
+  drawThread({holder, context: {claim, checks, model}, forms: loader, add, button, icon: () => document.createElement("span"),
+              ask: () => {}, kept: [], keep: async () => {}, unkeep: async () => {}, saved: null, settle: () => {}, key: "claim-" + claim.id});
+  const rule = checks.find(one => one.details?.shows?.rule).details.shows.rule;
+  for (const moved of rule.names.filter(one => shows.reach[one])) {
+    const control = holder.querySelector(`[data-figure-control="given-${moved}"]`);
+    expect(control, `${name}: the thread gives ${moved} a control`);
+    if (!control) continue;
+    control.onkeydown({key: "ArrowUp", shiftKey: false, preventDefault() {}});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const world = worlds.at(-1), reading = place.querySelector("p.scipy-reading").textContent;
+    expect(world && rule.result in world && moved in world, `${name}: the thread tells the form ${moved} and the result: ${JSON.stringify(world)}`);
+    expect(!place.classes().includes("nothing"), `${name}: the form dims instead of following ${moved}: ${reading}`);
+    expect(reading.startsWith(`${cap(label(moved))} `) || reading.includes(`${cap(label(moved))} `), `${name}: the form reads ${moved} as the thread moved it: ${reading}`);
+    const reach = shows.reach[moved], value = world?.[moved];
+    const nearest = reach.reduce((b, cells, i) => Math.abs(cells[0] - value) < Math.abs(reach[b][0] - value) ? i : b, 0);
+    expect(marked(place).includes(nearest), `${name}: the form marks the bar nearest ${moved} ${value}: ${marked(place)}`);
+    control.onkeydown({key: "ArrowDown", shiftKey: false, preventDefault() {}});
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
 
 for (const file of process.argv.slice(2)) {
-  const check = JSON.parse(readFileSync(file, "utf8")), shows = check.details.shows, name = check.claim;
+  const loaded = JSON.parse(readFileSync(file, "utf8"));
+  if (loaded.thread) { await thread(loaded.thread); continue; }
+  const check = loaded, shows = check.details.shows, name = check.claim;
   const host = new Element("div");
   const made = show(host, check);
   expect(made && typeof made.move === "function" && typeof made.pull === "function", `${name}: the form gives a move and a pull`);
@@ -33,6 +84,8 @@ for (const file of process.argv.slice(2)) {
     if (tabs.length) click(tabs[t]);
     const reach = shows.reach[row], code = !!shows.decide, meets = shows.meets[row];
     expect(tabs.length === 0 || tabs[t].getAttribute("aria-pressed") === "true", `${name}: the tab for ${row} is pressed`);
+    // The reading is said aloud, so a new tab reads the quantity it now holds.
+    expect(reading.textContent.startsWith(`${cap(label(row))} `), `${name}: the tab for ${row} reads ${row}: ${reading.textContent}`);
     expect(bars(host).length === reach.length, `${name}: one bar for each setting of ${row}: ${bars(host).length} of ${reach.length}`);
     bars(host).forEach((g, i) => expect(g.classes().includes(meets[i] ? "meets" : "misses"), `${name}: bar ${i} of ${row} says whether its worst will do`));
     // The verdict names each stretch's edge as the solver found it.
@@ -43,7 +96,14 @@ for (const file of process.argv.slice(2)) {
         if (from > low + 1e-9) expect(verdict.textContent.includes(snap(from, width, 1)), `${name}: the verdict names where ${row}'s stretch starts: ${verdict.textContent}`);
         if (to < high - 1e-9) expect(verdict.textContent.includes(snap(to, width, -1)), `${name}: the verdict names where ${row}'s stretch ends: ${verdict.textContent}`);
       }
-      if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("Nowhere in its range"), `${name}: with no stretch for ${row}, it says so`);
+      if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("At none of the settings searched"), `${name}: with no stretch for ${row}, it says so`);
+      // What holds rests on the settings searched, and a stretch cut by a point that fails never reads as the whole range.
+      const whole = (shows.holds[row] || []).some(([from, to]) => from <= low + 1e-9 && to >= high - 1e-9);
+      if ((shows.holds[row] || []).length && !whole) expect(verdict.textContent.includes("at the settings searched"), `${name}: ${row}'s stretch rests on the settings searched: ${verdict.textContent}`);
+      expect(!verdict.textContent.includes("Anywhere") && verdict.textContent.includes("At every setting searched") === whole,
+             `${name}: ${row} reads as holding at every setting only where its stretch is the whole range: ${verdict.textContent}`);
+      const caption = host.querySelector("p.scipy-caption")?.textContent ?? words(host);
+      expect(caption.includes("It ran out of searches") === (shows.rough || []).includes(row), `${name}: the caption says whether the searches between ${row}'s bars ran out`);
     }
     // Every bar reads its own numbers, and the table agrees.
     press(chart, "Home");
@@ -82,13 +142,17 @@ for (const file of process.argv.slice(2)) {
   const good = meets.map((ok, i) => ok ? i : -1).filter(i => i >= 0);
   const to = good.length ? good.reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a) : at;
   expect(marked(host)[0] === to, `${name}: the move ends at bar ${to}, the nearest that holds, not ${marked(host)[0]}`);
-  if (!good.length) expect(reading.textContent.startsWith("Nowhere in its range"), `${name}: with no bar that holds, the move says so`);
+  if (!good.length) expect(reading.textContent.startsWith("At none of the settings searched"), `${name}: with no bar that holds, the move says so`);
   else if (to !== at) expect(/^The nearest setting to (what you would do anyway|what you lean to|the best guess) where even the worst found is/.test(reading.textContent), `${name}: the move says why it stops there`);
 
   // The thread: one quantity moved walks to its bar; between two bars both are marked; anything else has nothing.
   const numeric = !shows.decide?.[first]?.options;
   made.pull({[first]: reach[2][0]});
   expect(marked(host)[0] === 2 && reading.textContent.startsWith(label(first)[0].toUpperCase()), `${name}: a pull to a bar's own setting reads that bar`);
+  // The thread gives the result it works out with the world: that is not a quantity the reader moved.
+  made.pull(null);
+  made.pull({[first]: reach[2][0], [shows.result.name]: 1.5});
+  expect(marked(host)[0] === 2 && reading.textContent.startsWith(label(first)[0].toUpperCase()), `${name}: a pull that carries the result follows the quantity moved: ${reading.textContent}`);
   if (numeric) {
     const between = (reach[2][0] + reach[3][0]) / 2;
     made.pull({[first]: between});
@@ -154,6 +218,20 @@ for (const file of process.argv.slice(2)) {
   const none = new Element("g");
   made.mark(none, {names: ["something_else"], result: "r", order: ["something_else", "r"], ranges: {something_else: [0, 1]}, at: () => ({x: 1, y: 1}), along: () => ({x: 0, y: -1})});
   expect(none.children.length === 0, `${name}: no mark where the thread has none of SciPy's quantities`);
+
+  // Drawn again under a pulled thread: the thread tells the new form the pulled world, and then the page asks for the
+  // one move as the sentence is read. The form keeps the pull on show; back on its own world the move plays.
+  {
+    const again = new Element("div"), redrawn = show(again, check), line = again.querySelector("p.scipy-reading");
+    const k = [2, 3, 1].find(i => i < reach.length && String(reach[i][0]) !== String(own));
+    redrawn.pull({[first]: reach[k][0], [shows.result.name]: 1.5});
+    const there = [line.textContent, JSON.stringify(marked(again))].join("|");
+    redrawn.move();
+    expect([line.textContent, JSON.stringify(marked(again))].join("|") === there, `${name}: the page's move undid a pull the thread still shows: ${line.textContent}`);
+    redrawn.pull(null);
+    redrawn.move();
+    expect(marked(again)[0] === to, `${name}: back on its own world, the move does not play: ${marked(again)}`);
+  }
 
   const text = words(host) + " " + words(sentence);
   for (const bad of ["NaN", "undefined", "Infinity", "[object"]) expect(!text.includes(bad), `${name}: nothing reads ${bad}`);
