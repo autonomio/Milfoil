@@ -193,7 +193,8 @@ class SmallModelTests(unittest.TestCase):
         """From the second review. Past a proof, the closest case and the search past the ends tried Z3's exact way first,
         up to 100,000 units each, and nothing capped them. Where the answer's own exact try had run out of units, so did
         theirs: 21 more questions here, and 178 CPU seconds on a claim main answers in 6. They now take intervals alone
-        there, and every question past the answer comes out of the one budget."""
+        there, and every question past the answer comes out of the one budget. The intervals past a proof have PAST of
+        it: with SPREAD's 40 million, this claim's took 1.6 times main's CPU."""
         import formalgen.solvers.z3 as solver
         asked, check = [], solver._Exact._check
 
@@ -208,11 +209,24 @@ class SmallModelTests(unittest.TestCase):
             with patch.object(solver._Exact, "_check", counted), patch.object(solver, "BUDGET", budget):
                 return ask(model)
 
-        found = units({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r",
-                       "formula": "x**12*x**8*y - 3*x*y**12*y**7 + 0.5*x**9*y**7 + 0.1*x**3", "claim": ["<", 0.979084]})
+        work, enclosed = [], solver._enclosed
+
+        def boxes(m, share, limit=solver.WORK, center=None, spent=None):
+            own = [0]
+            answer = enclosed(m, share, limit, center, own)
+            if spent is not None:  # A question past the answer.
+                spent[0] += own[0]
+                work.append(own[0])
+            return answer
+
+        with patch.object(solver, "_enclosed", boxes):
+            found = units({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r",
+                           "formula": "x**12*x**8*y - 3*x*y**12*y**7 + 0.5*x**9*y**7 + 0.1*x**3", "claim": ["<", 0.979084]})
         self.assertEqual(found["status"], "supported")
         self.assertEqual(len(asked), 1, "The answer's own question, which ran out of units. The rest take intervals alone")
-        self.assertIn("It comes closest at x 1, y 0.836, where r is 0.9789.", found["details"]["says"])
+        # Their work stays within PAST, and the step that ran the last of them out. Without it they take 4 million.
+        self.assertLessEqual(sum(work), solver.PAST + work[-1])
+        self.assertIn(" The closest case Z3 found is x 1, y 0.828, where r is 0.9783.", found["details"]["says"])
         # Where Z3 settles the proof itself, the questions past it share the budget, and none starts once it is spent.
         found = units(TILL | {"claim": ["<", 25]}, 10_000)
         self.assertLess(sum(asked), 20_000)  # Without the budget, they take 46,000.

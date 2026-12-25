@@ -35,6 +35,7 @@ BUDGET = 500_000  # The same for every question about the other starting points 
 WORK = 20_000_000  # Intervals: parts of the formula times boxes, for the whole ranges.
 STEP = 2_000_000  # Intervals: the same for one smaller box.
 SPREAD = 40_000_000  # Intervals: the same for the other starting points together.
+PAST = 1_000_000  # Intervals: the same for every question past a proof together.
 FAR = 2.0  # A proof over the whole ranges looks for its first exception up to twice as far out.
 
 
@@ -865,17 +866,19 @@ def _answer(engine, m):
         limits.append("Z3 cannot settle this formula, so intervals rounded outward covered the ranges. Gaps below a billionth of a typical result do not count.")
     details = dict(method=" and ".join(sorted(used)))
     # What the form needs, worked out here with a method of its own, so the answer above stays as it was. Every question
-    # past the answer comes out of one budget: BUDGET of Z3's units and SPREAD of the intervals' work.
-    spread, spent, base = set(), [0], exact.spent if exact else 0
+    # past the answer comes out of one budget: BUDGET of Z3's units, and of the intervals' work SPREAD for the other
+    # starting points or PAST for what lies past a proof.
+    spread, spent, base, room = set(), [0], exact.spent if exact else 0, SPREAD if found == "case" else PAST
 
     def budget():
-        return min(BUDGET - ((exact.spent - base) if exact else 0), SPREAD - spent[0])
+        return min(BUDGET - ((exact.spent - base) if exact else 0), room - spent[0])
 
-    def further(share, center, op=None, limit=None, exactly=True):  # From the other starting points, while the budget lasts.
-        return search(share, STEP, center, op, limit, spent, spread, exactly) if budget() > 0 else ("open", None)
+    def further(share, center, op=None, limit=None, exactly=True, work=STEP):  # From the other starting points, while the budget lasts.
+        return search(share, work, center, op, limit, spent, spread, exactly) if budget() > 0 else ("open", None)
 
-    def past(share, center, op=None, limit=None):  # Where a proof comes closest and past the ends. Where Z3 ran out of
-        return further(share, center, op, limit, exactly="enclosure" not in used)  # units on the answer, intervals alone.
+    def past(share, center, op=None, limit=None):  # Where a proof comes closest and past the ends: intervals alone where Z3
+        # ran out of units on the answer, and never more of their work than PAST has left.
+        return further(share, center, op, limit, "enclosure" not in used, min(STEP, room - spent[0]))
 
     shows = dict(kind="proof", result=m.result, unit=m.unit, op=m.op, limit=m.limit,
                  ranges={name: [m.quantities[name][key] for key in ("low", "best", "high")] for name in m.free},
