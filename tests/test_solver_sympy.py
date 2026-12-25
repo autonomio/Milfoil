@@ -678,6 +678,32 @@ class Analysis(unittest.TestCase):
         self.assertTrue(R.steep(sp, sp.exp(-rate)))
         self.assertEqual(sp.fraction(R.tamed(sp, dose * sp.exp(-rate) - 5, sp.together)), (dose - 5 * sp.exp(rate), sp.exp(rate)))
 
+    def test_a_core_is_kept_as_short_as_it_was_where_its_parts_could_go_below_the_line(self):
+        # The fourth review's: putting steep parts below the line found cores where there were none, but where there was
+        # one it multiplied through by every steep exponential, with rates found nowhere in the claim. A logistic came down
+        # to L*exp(173*t/1000 - 173*t0/1000) < 80*exp(173*t/1000 - 173*t0/1000) + 80, and two rates to
+        # dose*exp(0.0862*t) + 50*exp(487*t/625) > dose*exp(693*t/1000), where 0.7792 is the two added. The core is also
+        # worked out with each steep part as it stands, and the shorter of the two is kept.
+        days = {"t": {"low": 0, "high": 100, "unit": "days"}, "t0": {"low": 40, "high": 60, "unit": "days"}}
+        cases = {"80*exp(173*t0/1000 - 173*t/1000) + 80 > L":
+                     {"quantities": {"L": {"low": 50, "high": 150}} | days, "result": "share",
+                      "formula": "L/(1 + exp(-0.173*(t - t0)))", "claim": ["<", 80]},
+                 "dose*exp(-693*t/1000) + 50 > dose*exp(-0.0862*t)":
+                     {"quantities": {"dose": {"low": 100, "high": 500, "unit": "mg"}, "t": {"low": 1, "high": 30, "unit": "hours"}},
+                      "result": "c", "formula": "dose*(exp(-0.0862*t) - exp(-0.693*t))", "claim": ["<", 50]},
+                 "b + exp(-0.0862*t) > a + exp(-173*t/1000)":
+                     {"quantities": {"a": {"low": 0, "high": 1}, "b": {"low": 0, "high": 1}, "t": {"low": 0, "high": 50}},
+                      "result": "r", "formula": "(a + exp(-0.173*t))/(b + exp(-0.0862*t))", "claim": ["<", 1]}}
+        for text, spec in cases.items():
+            with self.subTest(spec["formula"]):
+                details, m = _evidence(spec)["details"], Model(spec)
+                self.assertEqual(details.get("comes_down_to", {}).get("text"), text)
+                self.assertIn(f"It comes down to {text}.", details["says"])
+                holds = _side(text, m)
+                for point in _points(m, 200, seed=11):
+                    if abs(point[m.result] - m.limit) > 1e-6 * m.scale:
+                        self.assertEqual(bool(holds(m.best() | point)), bool(m.holds(point[m.result])), point)
+
     def test_a_root_is_squared_away_where_that_says_it_more_plainly(self):
         # The blind test's stone: SymPy could keep the roots, but with both sides positive the squares keep their order.
         stone = {"quantities": {"drop_height": {"low": 18, "high": 22, "unit": "m"}, "gravity": {"low": 9.78, "high": 9.83, "unit": "m/s^2"}},

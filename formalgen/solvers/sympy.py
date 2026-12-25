@@ -267,11 +267,17 @@ def _core(sp, m, formula, syms, first):
     """What the claim comes down to: the limit moved over, and every factor that keeps one sign over the whole ranges taken
     out. Those factors change how big the result is, never whether the claim holds, so what is only in them drops out.
     A root is also squared away where both sides are positive, since that keeps their order, and the shorter of the two is
-    kept: sqrt(2)*sqrt(drop_height) < 2*sqrt(gravity) comes down to drop_height < 2*gravity."""
+    kept: sqrt(2)*sqrt(drop_height) < 2*sqrt(gravity) comes down to drop_height < 2*gravity. So are steep parts taken
+    both below the line and as they stand: below the line, dose*exp(-0.173*t) < 5 comes down to 5*exp(173*t/1000) > dose,
+    but L/(1 + exp(-0.173*(t - t0))) < 80 would be multiplied through by the exponential, where as it stands it comes
+    down to 80*exp(173*t0/1000 - 173*t/1000) + 80 > L."""
     if len(m.free) < 2 or m.occasions > 1 or heavy(sp, formula, 300):
         return None
     limit = sp.Rational(repr(m.limit))
     found = _cored(sp, m, formula, limit, syms, first)
+    kept = _cored(sp, m, formula, limit, syms, first, inverted=False)
+    if kept is not None and (found is None or len(kept["text"]) < len(found["text"])):
+        found = kept
     rooted = any(power.exp.is_Rational and not power.exp.is_Integer for power in formula.atoms(sp.Pow))
     if limit > 0 and rooted and not heavy(sp, formula**2, 300) and _sign(sp, formula, m, syms) == 1:
         squared = _cored(sp, m, R.tamed(sp, formula**2, sp.expand), limit**2, syms, first, squared=True)
@@ -301,9 +307,9 @@ def _factors(sp, part):
     return coeff, found
 
 
-def _cored(sp, m, formula, limit, syms, first, squared=False):
+def _cored(sp, m, formula, limit, syms, first, squared=False, inverted=True):
     try:
-        top, bottom = sp.fraction(R.tamed(sp, formula - limit, sp.together))
+        top, bottom = sp.fraction(R.tamed(sp, formula - limit, sp.together, inverted))
         sign, kept, gone, taken = 1, [], set(), 0
         for part, below in ((top, False), (bottom, True)):
             coeff, factors = _factors(sp, part)
