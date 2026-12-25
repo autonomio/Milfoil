@@ -204,8 +204,9 @@ async function send(action, data={}, {wait=false, asked=null}={}) {
   }
 }
 const view=layout => send("view",{layout});
-// A view the page settles itself, as a claim's pull or a figure's rerun, is never dropped. One asked for while a write is
-// in flight waits behind the actions asked for before it, and takes the place of one that waited, so the newest goes.
+// A view the page settles itself, as a claim's pull or a figure's rerun, is never dropped while the page shows the
+// inquiry, page and turn it was asked on. One asked for while a write is in flight waits behind the actions asked for
+// before it, and takes the place of one that waited, so the newest goes.
 function settleView(inspect, thread=null) {
   const asked=settling.ask(inspect,thread,writing);
   if (!writing) return send("view",{layout:{inspect}},{asked});
@@ -1407,7 +1408,9 @@ function render(next) {
   if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
   // A claim's pull that this page settled itself is on show already, in its thread and in the claim's forms. Drawing the
   // page again would take what the reader did in every form, close the record and drop the focus, so the page stays.
-  if (changed) settling.drop();
+  // A view still waiting to go belongs to what the page showed when it was asked. The desk clears what is inspected on
+  // another inquiry, page or turn, so one asked before the page moved never goes.
+  settling.shows([book.id,l.page,l.focus,turns.length].join("\n"));
   const own=!changed && settling.own(old?.layout.inspect,l.inspect);
   const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect) && !own
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
