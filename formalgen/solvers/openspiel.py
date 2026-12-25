@@ -47,6 +47,7 @@ NOTE = 300  # Characters in a remark on a number.
 NUMBERS, RANGED, SHOWS = 40, 6, 256_000
 STEPS = 2_000_000  # Steps of arithmetic this process may take to work out every ending, for every set of numbers.
 DIGITS = 3_000  # Digits after the point that counting's exact sums may need: chances multiplied along each path, and payoffs.
+RARE = 1e-4  # Places play comes to less often than this go unnamed; a side that gets a choice less often than this moves rarely.
 ANSWER, TAIL = 64 << 20, 4096  # Bytes of the process's answer read at most, and of what it says on its error stream kept.
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[\w ,.;:'()\[\]/&+=*#@!?%€£$-]*")
@@ -966,6 +967,18 @@ def _show(value, digits=4):
     return f"{float(f'{float(value):.{digits}g}') + 0.0:,.12g}"
 
 
+def _once(power, times=None):
+    """How rarely, from its chance as a power of 10, as a reader says it: about once in 17 million nights."""
+    tail = f" {times}" if times else ""
+    if power > -15:
+        every = float(f"{10 ** -power:.2g}")
+        for word, size in (("trillion", 1e12), ("billion", 1e9), ("million", 1e6)):
+            if every >= size:
+                return f"about once in {_show(every / size, 2)} {word}{tail}"
+        return f"about once in {_show(every, 2)}{tail}"
+    return f"about once in 10^{round(-power)}{tail}"
+
+
 def _percent(share):
     share = float(share)
     return "under 1%" if 0 < share < 0.005 else "over 99%" if 0.995 < share < 1 else f"{round(100 * share)}%"
@@ -1016,12 +1029,13 @@ class _Reader:
     def often(self, share):
         return f"on {_percent(share)} of {self.times}" if self.times else f"{_percent(share)} of the time"
 
-    def moves(self, play, side, always=True, reach=None, most=6):
-        """How one side plays, set by set, without its name. With reach, only where play gets, and a set that is not always
-        reached says how often of the times it comes to that. Past the most sets play comes to most often, it only counts them."""
+    def moves(self, play, side, always=True, reach=None, most=6, floor=RARE):
+        """How one side plays, set by set, without its name. With reach, only where play comes at least as often as floor, and
+        a set that is not always reached says how often of the times it comes to that. Past the most sets play comes to most
+        often, it only counts them."""
         parts = []
         for s, spec in enumerate(self.sets):
-            if spec["side"] != side or len(spec["moves"]) < 2 or play[s] is None or reach is not None and reach[s] < 1e-4:
+            if spec["side"] != side or len(spec["moves"]) < 2 or play[s] is None or reach is not None and (reach[s] < floor or not reach[s]):
                 continue
             sometimes = reach is not None and reach[s] < 0.999
             used = [(move, share) for move, share in zip(spec["moves"], play[s]) if share >= 0.005]
@@ -1040,13 +1054,22 @@ class _Reader:
         rest = len(parts) - len(kept)
         return "; ".join(part[2] for part in kept) + (f"; and at {rest} more {'place' if rest == 1 else 'places'}" if rest else "")
 
-    def way(self, play, side, reach=None):
-        said = self.moves(play, side, reach=reach)
+    def way(self, play, side, reach=None, floor=RARE):
+        said = self.moves(play, side, reach=reach, floor=floor)
         return f"{self.who(side)}: {said}" if said else None
 
-    def place(self, play, sides=None, reach=None):
+    def place(self, play, sides=None, reach=None, chooses=None):
+        """How the sides play, you first. chooses is how likely play is to give one of them a choice at all, as a power of 10,
+        None where it never does. Where play comes to each place too rarely to name it, that says how rarely; where it comes
+        to one of many such places often enough, they are named after all."""
         order = [self.me] + [k for k in range(len(self.sides)) if k != self.me]
-        return "; ".join(filter(None, (self.way(play, side, reach) for side in order if sides is None or side in sides))) or "nobody has a choice to make"
+        sides = [side for side in order if sides is None or side in sides]
+        said = "; ".join(filter(None, (self.way(play, side, reach) for side in sides)))
+        if said or chooses is None:
+            return said or "nobody has a choice to make"
+        if chooses < math.log10(RARE):
+            return f"choices come up only rarely, {_once(chooses, self.times)}"
+        return "; ".join(filter(None, (self.way(play, side, reach, floor=0) for side in sides)))
 
     def plan(self, plan):
         """One of your plans: a move at each of your information sets that your own moves lead to."""
@@ -1147,9 +1170,17 @@ def _answers_said(reader, replies):
             continue
         ways = []
         for row in reply["places"]:
-            said = [(k, reader.moves(row["play"], k, always=False, reach=row.get("reach"))) for k in others]
-            way = (" and ".join(f"{reader.sides[k]} {text}" for k, text in said if text) if len(others) > 1 else said[0][1]) or (
-                "nothing, as it never gets to move" if len(others) == 1 else "nothing, as they never get to move")
+            reach, chooses = row.get("reach"), row.get("chooses")
+            said = [(k, reader.moves(row["play"], k, always=False, reach=reach)) for k in others]
+            if not any(text for _, text in said) and chooses is not None and chooses >= math.log10(RARE):
+                # Play gives them a choice often enough, only never often at any one place: those places are named after all.
+                said = [(k, reader.moves(row["play"], k, always=False, reach=reach, floor=0)) for k in others]
+            way = " and ".join(f"{reader.sides[k]} {text}" for k, text in said if text) if len(others) > 1 else said[0][1]
+            if not way:
+                # Never only where no way down comes to a choice of theirs; otherwise how rarely one does.
+                it, gets = ("it", "gets") if len(others) == 1 else ("they", "get")
+                way = (f"nothing, as {it} never {gets} to move" if chooses is None else
+                       f"only rarely, as {it} {gets} to move {_once(chooses, reader.times)}")
             if way not in ways:
                 ways.append(way)
         count = len(ways)
@@ -1212,7 +1243,7 @@ def _story(spec, work, found):
 
     def said(members):
         row = places[members[0]]
-        return reader.place(row["play"], reach=row["reach"])
+        return reader.place(row["play"], reach=row["reach"], chooses=row.get("chooses"))
     if len(ways) == 1:
         row = places[ways[0][0]]
         if choosing != [me]:
@@ -1221,7 +1252,9 @@ def _story(spec, work, found):
             words.append(f"Best for you: {said(ways[0])}.")
         words.append(f"You get {_amount(row['gets'][me], unit)}" + (f", against {_amount(now[me], unit)} now." if now is not None else "."))
         if len(ways[0]) > 1:
-            words.append(f"It settles there in {len(ways[0])} ways that differ only in moves nobody gets to make.")
+            apart = row.get("apart")
+            words.append(f"It settles there in {len(ways[0])} ways that differ only in moves "
+                         + ("nobody gets to make." if apart is None else f"made rarely, {_once(apart, reader.times)}."))
     else:
         shown = ways[:4]
         listed = "; ".join(f"({k}) {said(members)}, and you get {_amount(places[members[0]]['gets'][me], unit)}" for k, members in enumerate(shown, 1))

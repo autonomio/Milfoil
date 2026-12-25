@@ -489,11 +489,12 @@ class LivingForm(unittest.TestCase):
     def test_the_form_only_looks_up_and_replays_what_the_solver_returned(self):
         checks = {name: dict(solver=e.solver, claim_id=e.claim_id, kind=e.kind, status=e.status, details=e.details)
                   for name, e in (("cafes", once(CAFES)), ("bluff", once(BLUFF)), ("entry", once(ENTRY)), ("flu", once(FLU)),
-                                  ("kicks", once(KICKS)), ("auction", once(AUCTION)), ("rare", once(RARE)))}
+                                  ("kicks", once(KICKS)), ("auction", once(AUCTION)), ("rare", once(RARE)),
+                                  ("stopping", once(STOPPING)), ("storm", once(STORM)), ("left", once(LEFT)))}
         done = subprocess.run([shutil.which("node"), str(ROOT / "tests/openspiel_form.mjs")], input=json.dumps(checks),
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(done.stdout.strip(), "ok 7")
+        self.assertEqual(done.stdout.strip(), "ok 10")
 
 
 class Binding(unittest.TestCase):
@@ -1103,6 +1104,34 @@ def spine(length, depth):
     return dict(me="me", game=efg(["me", "rival"], lines))
 
 
+def stopping(q, length, sides=("me", "rival")):
+    """You choose a or b; then, step after step, luck of 1 in q stops play, and at each stop one of the others has a choice, in
+    turn. Under a the others take 1 and leave you nothing; under b they leave you 2. Where nothing stops play, you get a's 0
+    or b's 1."""
+    lines, others = ['p "" 1 1 "" { "a" "b" } 0'], len(sides) - 1
+    for mine in range(2):
+        for step in range(length):
+            lines.append(f'c "" {mine * length + step + 1} "" {{ "stop" 1/{q} "go" {q - 1}/{q} }} 0')
+            lines.append(f'p "" {2 + step % others} {step + 1} "stop {step + 1}" {{ "x" "y" }} 0')
+            lines.append(f't "" {1 + mine} "" {{ {" ".join([str(1 + mine)] + ["0"] * others)} }}')
+            lines.append(f't "" {3 + mine} "" {{ {" ".join(["0"] + [str(1 + mine)] * others)} }}')
+        lines.append(f't "" {5 + mine} "" {{ {" ".join([str(mine)] + [str(1 - mine)] * others)} }}')
+    return dict(me="me", game=efg(list(sides), lines))
+
+
+# Play stops at one of three chances of 1 in 1,000,003, and only then does the rival choose: about once in 333,334 nights.
+STOPPING = stopping(1_000_003, 3) | dict(times="nights")
+# Luck first: once in 1,000,003 a storm, and only then do you and the rival choose. You get 0 whatever you do then, so the two
+# ways to settle differ only in your move in the storm.
+STORM = dict(me="me", game=efg(["me", "rival"], [
+    'c "" 1 "" { "calm" 1000002/1000003 "storm" 1/1000003 } 0', 't "" 1 "" { 1 1 }', 'p "" 1 1 "" { "a" "b" } 0',
+    'p "" 2 1 "after a" { "x" "y" } 0', 't "" 2 "" { 2 0 }', 't "" 3 "" { 0 2 }', 'p "" 2 2 "after b" { "x" "y" } 0',
+    't "" 4 "" { 0 1 }', 't "" 5 "" { 1 0 }']))
+# Left ends the game, so after it the rival never moves; its x and y, which pay it the same, are never made either.
+LEFT = dict(me="me", game=efg(["me", "rival"], ['p "" 1 1 "" { "left" "right" } 0', 't "" 1 "" { 2 2 }',
+                                                'p "" 2 1 "after right" { "x" "y" } 0', 't "" 2 "" { 0 0 }', 't "" 3 "" { 0 0 }']))
+
+
 class TheSecondPass(unittest.TestCase):
     """What the review's second pass found, each held by a test that fails without its fix, on the review's own input."""
 
@@ -1305,6 +1334,86 @@ class TheSecondPass(unittest.TestCase):
         play, _ = tree.backward()
         self.assertEqual(tree.back(play), tree.values(play))
         self.assertEqual([tree.back(play, k) for k in range(2)], [tree.best(play, k)[0] for k in range(2)])
+
+
+class RareMoves(unittest.TestCase):
+    """A side that gets to move rarely is told how rarely; never is said only where no way down comes to a choice of its."""
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_side_that_moves_rarely_is_told_how_rarely_never_that_it_never_moves(self):
+        says = once(STOPPING).details["says"]
+        self.assertIn("to a it answers only rarely, as it gets to move about once in 330,000 nights, and you get 0", says)
+        self.assertIn("to b it answers only rarely, as it gets to move about once in 330,000 nights, and you get 1", says)
+        self.assertNotIn("never", says)
+        # Two others, in turn: one of them gets to move about once in 250,000, at one of four stops.
+        says = run(stopping(1_000_003, 4, ("me", "b", "c"))).details["says"]
+        self.assertIn("to a they answer only rarely, as they get to move about once in 250,000, and you get 0", says)
+        self.assertNotIn("never", says)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_side_that_moves_twice_on_one_way_down_has_got_to_move_once(self):
+        # Luck of 1 in 1,000,003 gives the rival a choice, and after x a second one, which it takes: it gets to move once in
+        # 1,000,003, though its two places are reached once in 1,000,003 each.
+        lines = ['p "" 1 1 "" { "a" "b" } 0']
+        for mine in range(2):
+            lines += [f'c "" {mine + 1} "" {{ "storm" 1/1000003 "calm" 1000002/1000003 }} 0', 'p "" 2 1 "first" { "x" "y" } 0',
+                      'p "" 2 2 "second" { "u" "v" } 0', f't "" {1 + 4 * mine} "" {{ 0 3 }}', f't "" {2 + 4 * mine} "" {{ 0 2 }}',
+                      f't "" {3 + 4 * mine} "" {{ 0 1 }}', f't "" {4 + 4 * mine} "" {{ {mine} 0 }}']
+        says = run(dict(me="me", game=efg(["me", "rival"], lines))).details["says"]
+        self.assertIn("to a it answers only rarely, as it gets to move about once in 1 million, and you get 0", says)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_chance_too_small_for_a_float_is_never_taken_for_none(self):
+        # Twelve chances of 1 in 10^29 in a row before the rival moves: once in 10^348, which a float holds as 0.
+        tiny, rest = "1/1" + "0" * 29, "9" * 29 + "/1" + "0" * 29
+        lines = ['p "" 1 1 "" { "a" "b" } 0']
+        for mine in range(2):
+            lines += [f'c "" {12 * mine + step + 1} "" {{ "on" {tiny} "off" {rest} }} 0' for step in range(12)]
+            lines += ['p "" 2 1 "r" { "x" "y" } 0', f't "" {1 + 4 * mine} "" {{ {1 + mine} 0 }}', f't "" {2 + 4 * mine} "" {{ 0 {1 + mine} }}']
+            lines += [f't "" {3 + 4 * mine} "" {{ {mine} {1 - mine} }}'] * 12
+        evidence = run(dict(me="me", game=efg(["me", "rival"], lines)))
+        # A float would hold the rival's reach as 0, so the least float above 0 stands for it, and the form says rarely too.
+        self.assertEqual(evidence.details["shows"]["places"][0]["reach"][1], 5e-324)
+        self.assertIn("to a it answers only rarely, as it gets to move about once in 10^348, and you get 0", evidence.details["says"])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_places_too_rare_to_name_one_by_one_are_named_where_together_they_are_not(self):
+        # Three places of the rival, each reached 6 times in 100,000: none is named alone, but together play comes to one of
+        # them about once in 5,600, so what it does there is said.
+        lines = ['p "" 1 1 "" { "a" "b" } 0']
+        for mine in range(2):
+            lines.append(f'c "" {mine + 1} "" {{ "to 0" 6/100000 "to 1" 6/100000 "to 2" 6/100000 "on" 99982/100000 }} 0')
+            for k in range(3):
+                lines += [f'p "" 2 {k + 1} "r{k}" {{ "x" "y" }} 0', f't "" {1 + 3 * mine} "" {{ {1 + mine} 0 }}', f't "" {2 + 3 * mine} "" {{ 0 {1 + mine} }}']
+            lines.append(f't "" {3 + 3 * mine} "" {{ {mine} {1 - mine} }}')
+        says = run(dict(me="me", game=efg(["me", "rival"], lines))).details["says"]
+        self.assertIn("to a it answers (r0) y; (r1) y; (r2) y, and you get 0", says)
+        self.assertNotIn("never", says)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_where_everyone_chooses_rarely_the_way_to_settle_says_how_rarely(self):
+        says = once(STORM).details["says"]
+        self.assertIn("Where it settles: choices come up only rarely, about once in 1 million.", says)
+        self.assertIn("It settles there in 2 ways that differ only in moves made rarely, about once in 1 million.", says)
+        self.assertIn("to a it answers only rarely, as it gets to move about once in 1 million, and you get 1", says)
+        self.assertNotIn("nobody", says.split("Nobody can gain")[0])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_never_is_said_where_play_never_comes(self):
+        says = once(LEFT).details["says"]
+        self.assertIn("to left it answers nothing, as it never gets to move, and you get 2", says)
+        self.assertIn("It settles there in 2 ways that differ only in moves nobody gets to make.", says)
+        self.assertIn("to stay out it answers nothing, as it never gets to move", once(ENTRY).details["says"])
+
+    def test_how_rarely_is_said_in_words(self):
+        once_in = openspiel._once
+        self.assertEqual(once_in(math.log10(1 - (1 - F(1, 1_000_000_007)) ** 60)), "about once in 17 million")
+        self.assertEqual(once_in(-5.99999), "about once in 1 million")
+        self.assertEqual(once_in(-4.5, "nights"), "about once in 32,000 nights")
+        self.assertEqual(once_in(-9.4), "about once in 2.5 billion")
+        self.assertEqual(once_in(-14.99), "about once in 980 trillion")
+        self.assertEqual(once_in(-15), "about once in 10^15")
+        self.assertEqual(once_in(-348.2, "kicks"), "about once in 10^348 kicks")
 
 
 if __name__ == "__main__":

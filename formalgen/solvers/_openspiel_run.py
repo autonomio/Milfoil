@@ -71,6 +71,14 @@ def tidy(value):
     return float(f"{float(value):.6g}") + 0.0
 
 
+def _power(value):
+    """A chance or a share above 0 as a power of 10, however small: an exact one too small for a float is taken apart."""
+    near = float(value)
+    if near > 1e-300 or not isinstance(value, F):
+        return math.log10(near)
+    return math.log10(value.numerator) - math.log10(value.denominator)
+
+
 def text(value):
     """An exact number written out. Past LONGEST bits it is a plain reason, never Python's own limit on long numbers."""
     if abs(value.numerator).bit_length() > LONGEST or value.denominator.bit_length() > LONGEST:
@@ -103,6 +111,8 @@ class Tree:
         self.perfect = all(len(places) == 1 for places in self.places)
         self.opposed = self.n == 2 and len({sum(row) for row in rows}) == 1
         self.ledger, self.twin = Ledger(), None
+        # The exact chances as powers of 10, worked out as arrive comes to them. The floating point twin shares both.
+        self.exact, self.powers = self.chance, {}
 
     def floating(self):
         """The same tree in floating point, for passes over a way to play that learning found: its numbers are floats anyway, and
@@ -182,6 +192,52 @@ class Tree:
             for child, w in zip(self.children[index], weights):
                 reach[child] = weight * w
         return sets
+
+    def arrive(self, play, sets):
+        """How likely play is to come, at least once, to one of these information sets: the chance as a power of 10, worked
+        out in powers so that none is too small to say, and None only where play never comes to one, as a chance or a share
+        on the way is 0. Past the first such place on a way down nothing more is counted, so a way that passes two counts once.
+        It goes only as far down as play comes, in floating point, so it costs less than the pass that finds each set's reach."""
+        stack, found, shares = [(0, 0.0)], [], {}
+        while stack:
+            index, here = stack.pop()
+            kind, s = self.kind[index], self.set[index]
+            if kind == "t":
+                continue
+            if kind == "p" and s in sets:
+                found.append(here)
+                continue
+            if kind == "c":
+                if index not in self.powers:
+                    self.powers[index] = [_power(x) if x else None for x in self.exact[index]]
+                powers = self.powers[index]
+            else:
+                if s not in shares:
+                    shares[s] = [_power(x) if x else None for x in play[s] or ()]
+                powers = shares[s]
+            stack.extend((child, here + power) for child, power in zip(self.children[index], powers) if power is not None)
+        if not found:
+            return None
+        top = max(found)
+        return tidy(top + math.log10(sum(10 ** (power - top) for power in found)))
+
+    def reached(self, play):
+        """Which information sets play comes to at all: those on a way down along which no chance and no share is 0. The
+        chances are the exact ones, so a long line of small chances, which a float makes 0, is never taken for none."""
+        sets, stack = [False] * len(self.sets), [0]
+        while stack:
+            index = stack.pop()
+            if self.kind[index] == "t":
+                continue
+            if self.kind[index] == "p":
+                sets[self.set[index]] = True
+            weights = self.exact[index] if self.kind[index] == "c" else play[self.set[index]] or ()
+            stack.extend(child for child, w in zip(self.children[index], weights) if w)
+        return sets
+
+    def choices(self, sides):
+        """The information sets at which one of these sides has more than one move."""
+        return {s for s, spec in enumerate(self.sets) if spec["side"] in sides and len(spec["moves"]) > 1}
 
     def gains(self, play):
         """How much each side could still gain by changing alone, and what each gets as it is."""
@@ -727,11 +783,20 @@ def _turns(counted, start, first):
     return steps, dict(settles=None)
 
 
+def _reach(values, seen=None):
+    """How likely play is to come to each information set, in six digits, but never 0 where it does come: past what a float
+    holds, the least float above 0. seen says where it comes, for reaches worked out in floats."""
+    return [tidy(x) or (5e-324 if (x if seen is None else seen[s]) else 0.0) for s, x in enumerate(values)]
+
+
 def _place(tree, counted, play, mix, exact, how):
+    # How likely anyone is to have a choice to make, and where play comes at all, with the chances of the exact tree: a float
+    # would make a long line of small chances 0, and say that play never comes where it does.
+    chooses, seen = tree.arrive(play, tree.choices(range(tree.n))), None if exact else tree.reached(play)
     tree = tree if exact else tree.floating()
     gains, gets = tree.gains(play)
-    row = dict(play=[[tidy(x) for x in r] if r is not None else None for r in play], reach=[tidy(x) for x in tree.reach(play)],
-               gets=[tidy(x) for x in gets], gains=[tidy(max(0, g)) for g in gains], exact=exact, how=how)
+    row = dict(play=[[tidy(x) for x in r] if r is not None else None for r in play], reach=_reach(tree.reach(play), seen),
+               gets=[tidy(x) for x in gets], gains=[tidy(max(0, g)) for g in gains], exact=exact, how=how, chooses=chooses)
     if exact:
         row["fractions"] = [[text(x) for x in r] if r is not None else None for r in play]
         row["gets_exact"] = [text(x) for x in gets]
@@ -742,14 +807,28 @@ def _place(tree, counted, play, mix, exact, how):
     return row
 
 
-def _groups(places):
-    """Ways to settle that differ only where nobody ever gets end the same way. Each place gets the number of its group."""
+def _groups(tree, places):
+    """Ways to settle that differ only where play comes at most once in a million end the same way. Each place gets the
+    number of its group; in a group of more than one, apart says how likely play is, at most, to come where they differ."""
     keys = []
     for row in places:
         key = tuple((s, tuple(shares)) for s, (shares, reach) in enumerate(zip(row["play"], row["reach"])) if shares is not None and reach > 1e-6)
         if key not in keys:
             keys.append(key)
         row["group"] = keys.index(key)
+    for group in range(len(keys)):
+        members = [row for row in places if row["group"] == group]
+        if len(members) < 2:
+            continue
+        # Exactly where the way was counted, so a share too small for a float still counts as one.
+        plays = [[[F(x) for x in r] if r is not None else None for r in row["fractions"]] if row["exact"] else row["play"] for row in members]
+        powers = []
+        for row, play in zip(members[1:], plays[1:]):
+            differ = {s for s, (shares, first) in enumerate(zip(row["play"], members[0]["play"])) if shares != first}
+            powers += [tree.arrive(play, differ), tree.arrive(plays[0], differ)]
+        apart = max((power for power in powers if power is not None), default=None)
+        for row in members:
+            row["apart"] = apart
 
 
 def _moves_once(tree, cell):
@@ -819,7 +898,7 @@ def solve(job, variant, full=True):
             learned_at = len(places) - 1
         # Where counting went through every way to settle, a play learning ends at that is none of them is no way to settle:
         # a side could still gain by changing, if only a little against what its endings span.
-    _groups(places)
+    _groups(tree, places)
     answer = dict(rounds=rounds, sides=tree.n, perfect=tree.perfect, opposed=tree.opposed, span=[tidy(x) for x in tree.span],
                   learned=dict(play=[[tidy(x) for x in r] for r in learned], gains=[tidy(max(0.0, g)) for g in ours],
                                openspiel=[tidy(max(0.0, g)) for g in theirs], gets=[tidy(x) for x in got], calm=calm, place=learned_at),
@@ -844,6 +923,7 @@ def solve(job, variant, full=True):
         tree.ledger = Ledger(variant.get("digits", 0), LEDGER[1])
         if len(counted.plans[me]) <= ANSWERS:
             replies, starts, count = [], [], len(counted.plans[me])
+            theirs = tree.choices([k for k in range(tree.n) if k != me])
             for plan in range(count):
                 if tree.n == 2:
                     other = 1 - me
@@ -867,13 +947,13 @@ def solve(job, variant, full=True):
                         break
                     behaviour = counted.behaviour(mix)
                     reach = tree.reach(behaviour)
-                    # Answers that differ only where play never gets are one answer.
+                    # Answers that differ only where play comes at most once in a million are one answer.
                     key = tuple(tuple(tidy(x) for x in r) for r, w in zip(behaviour, reach) if r is not None and w > 1e-6)
                     if key in seen:
                         continue
                     seen.add(key)
                     found.append(dict(play=[[tidy(x) for x in r] if r is not None else None for r in behaviour],
-                                      reach=[tidy(x) for x in reach], gets=[tidy(x) for x in counted.get(mix)],
+                                      reach=_reach(reach), chooses=tree.arrive(behaviour, theirs), gets=[tidy(x) for x in counted.get(mix)],
                                       mix=[{str(k): text(v) for k, v in part.items()} for part in mix]))
                 replies.append(dict(plan=plan, every=every, cut=cut, open_ties=loose, places=found))
                 if job["now"] is not None:

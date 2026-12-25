@@ -63,11 +63,11 @@ function reader(shows) {
     });
     return play.map((row,s)=>row.some(Boolean)?row:null);
   }
-  // How one side plays in a way to settle, place by place, in words.
-  function plays(play, side, reach) {
+  // How one side plays in a way to settle, place by place, in words: only where play comes at least as often as floor.
+  function plays(play, side, reach, floor=1e-4) {
     const parts=[];
     for (const set of lanes) {
-      if (set.side!==side || !play[set.s] || reach && reach[set.s]<1e-4) continue;
+      if (set.side!==side || !play[set.s] || reach && (reach[set.s]<floor || !reach[set.s])) continue;
       const used=set.moves.map((move,m)=>[move,play[set.s][m]]).filter(([,x])=>x>=.005);
       const said=used.length===1 ? (rare(play[set.s])?"almost always ":"")+used[0][0] :
         used.slice(0,-1).map(([move,x])=>move+" "+percent(x)).join(", ")+", otherwise "+used.at(-1)[0];
@@ -230,9 +230,10 @@ export function show(place, check, context) {
   // Draw shares at every place: a lane of yours that you set is pinned, a lane that changed lights up.
   function draw(play, {reach=null, pinned=false, changed=null, threats=[]}={}) {
     for (const {set,row,bar,parts,words,note} of rows) {
-      // A place play never comes to is a thin dash, unless a way to settle rests on a threat made there.
+      // A place play never or rarely comes to is a thin dash, unless a way to settle rests on a threat made there. Never only
+      // where it comes with a chance of 0: the solver writes no chance above 0 as 0.
       const shares=play?.[set.s], threat=threats.find(t=>t.set===set.s), unreached=!!reach && reach[set.s]<1e-4;
-      const gone=!shares || unreached && !threat;
+      const gone=!shares || unreached && !threat, rarely=!!shares && unreached && reach[set.s]>0;
       row.classList.toggle("os-gone",gone);
       row.classList.toggle("os-threat",!!threat);
       row.classList.toggle("os-pinned",pinned && set.side===me);
@@ -246,10 +247,11 @@ export function show(place, check, context) {
         part.title=set.moves[m]+" "+percent(x);
       });
       bar.setAttribute("aria-label",read.who(set.side)+(read.where(set)?" ("+read.where(set)+")":"")+": "+
-        (gone?"never comes to this":set.moves.map((move,m)=>shares[m]>=.005?move+" "+percent(shares[m]):"").filter(Boolean).join(", ")));
+        (gone?(rarely?"comes to this rarely":"never comes to this"):
+          set.moves.map((move,m)=>shares[m]>=.005?move+" "+percent(shares[m]):"").filter(Boolean).join(", ")));
       words.textContent=gone?"":read.share(set,shares,!unreached && !!reach && reach[set.s]<.999);
       note.textContent=gone ? "" : threat ? "A threat it would not carry out: "+set.moves[threat.better]+" pays it "+number(threat.gain)+
-        " more"+(unreached?". Play never comes to this.":".") :
+        " more"+(rarely?". Play comes to this rarely.":unreached?". Play never comes to this.":".") :
         reach && reach[set.s]<.999 ? "comes to this "+percent(reach[set.s])+(read.times?" of "+read.times:" of the time") : "";
     }
   }
@@ -317,7 +319,8 @@ export function show(place, check, context) {
         tell(at.gets,at.gains);
         say.textContent=(settled.length>1 ? "It can settle in "+settled.length+" ways, and these numbers alone do not say which. Way "+
           (view.way+1)+": " : "Where it settles: ")+"nobody gains by changing alone"+(at.exact?", counted exactly":", as learning found it")+
-          "."+(also?" "+also+" more like it "+(also>1?"differ":"differs")+" only in moves nobody gets to make.":"")+
+          "."+(also?" "+also+" more like it "+(also>1?"differ":"differs")+" only in moves "+
+            (at.apart==null?"nobody gets to make.":"made rarely."):"")+
           ((at.threats||[]).length?" It rests on a threat that would not be carried out.":"");
         turning("Way",view.way,settled.length,i=>{ stop(); view={mode:"settled",way:i}; render(); });
       }
@@ -346,10 +349,16 @@ export function show(place, check, context) {
         tell(reply.gets);
         const others=sides.map((_,k)=>k).filter(k=>k!==me);
         const many=row.places.length;
-        const answer=k=>read.plays(reply.play,k,reply.reach)||"nothing";
+        // As the sentence says it: where no place of theirs is reached often enough to name, either play never gives them a
+        // choice, or it does rarely, or often enough at places that are each rare, which are then named after all.
+        const named=others.some(k=>read.plays(reply.play,k,reply.reach)), chooses=reply.chooses??null;
+        const floor=!named && chooses!==null && chooses>=-4 ? 0 : 1e-4;
+        const answer=k=>read.plays(reply.play,k,reply.reach,floor)||"nothing";
+        const none=!others.some(k=>read.plays(reply.play,k,reply.reach,floor));
+        const unnamed=chooses===null ? (others.length>1?"nothing, as they never get to move":"nothing, as it never gets to move") : "only rarely";
         say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
-          read.plan(me,view.plan)+(others.length>1?" they answer "+listed(others.map(k=>read.who(k)+" "+answer(k))):" it answers "+
-          answer(others[0]))+", and you get "+read.amount(reply.gets[me])+"."+(many<2?"":others.length===1?" "+many+
+          read.plan(me,view.plan)+(others.length>1?" they answer "+(none?unnamed:listed(others.map(k=>read.who(k)+" "+answer(k)))):
+          " it answers "+(none?unnamed:answer(others[0])))+", and you get "+read.amount(reply.gets[me])+"."+(many<2?"":others.length===1?" "+many+
           " answers pay "+read.who(others[0])+" the same.":" After it they can settle in "+many+" ways.")+(row.every?"":" There may be more.");
         strip(t);
       }

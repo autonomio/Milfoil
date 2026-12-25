@@ -86,9 +86,21 @@ function cell(shows, chosen) {
   chosen.forEach((k, side) => { for (const [s, m] of Object.entries(shows.plans[side][k])) play[+s][m] = 1; });
   return play.map(row => row.some(Boolean) ? row : null);
 }
-const lanesOf = (shows, play) => shows.sets.map((set, s) => ({...set, s})).filter(set => set.moves.length > 1)
-  .sort((a, b) => (a.side !== shows.me) - (b.side !== shows.me) || a.side - b.side || a.s - b.s)
+const ordered = shows => shows.sets.map((set, s) => ({...set, s})).filter(set => set.moves.length > 1)
+  .sort((a, b) => (a.side !== shows.me) - (b.side !== shows.me) || a.side - b.side || a.s - b.s);
+const lanesOf = (shows, play) => ordered(shows)
   .map(set => set.side + ":" + set.moves.map((_, m) => (play[set.s] ? play[set.s][m] : 0) < .005 ? 0 : Number(play[set.s][m]).toFixed(4)).join("/"));
+// Never only where play comes to a place with a chance of 0, which the solver writes as 0 and nothing above 0 as; rarely where
+// it comes less than once in 10,000 times. A place a threat is made at is drawn, however rarely play comes to it.
+function nevers(root, shows, place, name) {
+  const labels = root.querySelectorAll(".os-bar").map(bar => bar.getAttribute("aria-label"));
+  ordered(shows).forEach((set, i) => {
+    const reach = place.play[set.s] == null ? 0 : place.reach[set.s];
+    if (reach >= 1e-4 || (place.threats ?? []).some(t => t.set === set.s)) return;
+    expect((reach === 0 ? /: never comes to this$/ : /: comes to this rarely$/).test(labels[i]),
+           name + ": a place play comes to " + (reach === 0 ? "never" : "rarely") + " is labelled " + labels[i]);
+  });
+}
 
 for (const [name, check] of Object.entries(evidence)) {
   const shows = check.details.shows, page = new Element("div");
@@ -129,6 +141,12 @@ for (const [name, check] of Object.entries(evidence)) {
   const first = [...groups.values()].sort((a, b) => b.gets[shows.me] - a.gets[shows.me])[0];
   expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
          name + ": the bars are not where it settles");
+  nevers(root, shows, first, name);
+  // Ways alike but for moves nobody gets to make, only where play never comes to where they differ.
+  const opening = root.querySelector(".os-say").textContent;
+  if (/more like it/.test(opening)) expect(/only in moves (nobody gets to make|made rarely)\./.test(opening) &&
+                                           /nobody gets to make/.test(opening) === (first.apart == null),
+                                           name + ": the ways like it are said to differ as they do not: " + opening);
   looked();
   // Your move: each plan of yours brings back what the others answer, worked out in advance. A few plans are buttons, many a list.
   const radios = root.querySelectorAll(".os-move"), list = root.querySelector(".os-list");
@@ -142,6 +160,15 @@ for (const [name, check] of Object.entries(evidence)) {
     expect(list ? list.value === String(i + 1) : radios[i + 1].getAttribute("aria-checked") === "true", name + ": the plan picked is not marked");
     expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(reply))),
            name + ": plan " + row.plan + " does not draw the answer worked out for it");
+    nevers(root, shows, reply, name);
+    // Where play comes to no place of theirs often enough to name it, the others never move, or move rarely, as the solver
+    // counted it.
+    const told = root.querySelector(".os-say").textContent;
+    const unnamed = ordered(shows).every(set => set.side === shows.me || reply.play[set.s] == null || reply.reach[set.s] < 1e-4);
+    expect(/never gets? to move/.test(told) === (unnamed && reply.chooses === null),
+           name + ": plan " + row.plan + " says the others never move where they do, or not where they never do: " + told);
+    expect(/only rarely/.test(told) === (unnamed && reply.chooses !== null && reply.chooses < -4),
+           name + ": plan " + row.plan + " says the others move rarely where they do not, or not where they do: " + told);
     looked();
   });
   // Keys move through your plans.
