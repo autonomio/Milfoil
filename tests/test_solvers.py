@@ -300,6 +300,7 @@ SHARED = {
     "milfoil/web/thread.css": (),
     "milfoil/web/rule.js": (),
     "milfoil/web/rerun.js": (),
+    "milfoil/web/writes.js": (),
     "milfoil/portable.py": (),
 }
 

@@ -59,7 +59,7 @@ ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css":
           "boot.js": "text/javascript", "renew.js": "text/javascript", "renew.css": "text/css",
           "desk.js": "text/javascript", "field.js": "text/javascript", "app.js": "text/javascript", "plot.js": "text/javascript",
           "causation.js": "text/javascript", "solver-forms.js": "text/javascript",
-          "thread.js": "text/javascript", "thread.css": "text/css", "rule.js": "text/javascript",
+          "thread.js": "text/javascript", "thread.css": "text/css", "rule.js": "text/javascript", "writes.js": "text/javascript",
           "used.js": "text/javascript",
           "style.css": "text/css", "finlandica.woff2": "font/woff2", "OFL.txt": "text/plain",
           "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}

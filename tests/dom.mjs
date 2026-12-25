@@ -60,6 +60,11 @@ export class Element {
     this.parentNode?.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1);
     this.parentNode = null;
   }
+  before(...nodes) { for (const node of nodes) this.parentNode.insertBefore(node, this); }
+  after(...nodes) {
+    const parent = this.parentNode, next = parent.childNodes[parent.childNodes.indexOf(this) + 1] ?? null;
+    for (const node of nodes) parent.insertBefore(node, next);
+  }
   get childElementCount() { return this.children.length; }
   get lastElementChild() { return this.children.at(-1) ?? null; }
   click() { this.onclick?.({target: this, preventDefault() {}}); }

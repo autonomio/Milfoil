@@ -132,6 +132,9 @@ export function settles() {
     others(threads, now) {
       for (const {ours, thread} of threads) if (!ours(now) && waiting?.thread !== thread) thread.reset();
     },
+    // A view the server refused because the inquiry changed goes again only while it is the newest asked for, and the page
+    // it was asked on is still the one drawn.
+    again(asked) { return flying === asked && !waiting && asked.page === drawn; },
     // The page is drawn again: what it showed is gone.
     redrawn() { drawn++; },
     // What the page shows now, as one key of its inquiry, page and turn. A view waiting that was asked while the page

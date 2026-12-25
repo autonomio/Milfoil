@@ -15,6 +15,7 @@ import {watch, seen, stale, returned, arrived} from "./renew.js";
 import {solverForms, keepFocus} from "./solver-forms.js";
 import {drawThread, settles} from "./thread.js";
 import {used, counts, account, claimed} from "./used.js";
+import {writes} from "./writes.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -79,7 +80,7 @@ const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking
 const drafts=new Map();
 const draftKey=book=>book.turns.length ? book.id : "untitled";
 if (returned?.draft) drafts.set(returned.draft.key,{text:returned.draft.text,choice:returned.draft.choice});
-let state, catalog, design, choice=null, writing=false, reading=false, boardView=null, arrival=null;
+let state, catalog, design, choice=null, reading=false, boardView=null, arrival=null;
 // A claim's thread on the page settles its pull into the canvas view itself, and its forms follow the pull themselves.
 // settling holds the views the page settles itself, in flight or waiting to go. claimThreads are the threads on the page.
 const settling=settles();
@@ -126,7 +127,7 @@ function canAnswer() {
   return false;
 }
 async function read() {
-  if (reading || writing || document.hidden) return;
+  if (reading || writer.busy() || document.hidden) return;
   reading=true;
   const before=state?.revision;
   try {
@@ -156,7 +157,7 @@ async function read() {
       const progress=await request(api+"/progress");
       if (progress.ok) {
         const next=await progress.json();
-        if (writing || state.revision!==before || stale()) return;
+        if (writer.busy() || state.revision!==before || stale()) return;
         if (next.revision===before && next.progress) {
           showProgress(next.progress);
           updateFormed(next.progress);
@@ -168,7 +169,7 @@ async function read() {
     if (res.status===304) return;
     if (!res.ok) throw new Error("Cannot open the inquiry");
     const next=await res.json();
-    if (!writing && state?.revision===before && !stale()) {
+    if (!writer.busy() && state?.revision===before && !stale()) {
       render(next);
       if (first && !next.library.length) canAnswer();
     }
@@ -176,49 +177,64 @@ async function read() {
   } catch (error) { notice(error.message+" · Retrying"); }
   finally { reading=false; }
 }
-// Actions a reader cannot repeat, such as keeping a rerun, wait for the one in flight instead of being dropped.
-// asked is the view the page settles itself that this write sends, if it is one.
-const queued=[];
-async function send(action, data={}, {wait=false, asked=null}={}) {
-  if (writing && wait) {
-    const later=settling.later(data);
-    return new Promise(done => queued.push(() => send(action,later(),{wait}).then(done)));
-  }
-  if (writing || !state || (action==="turn" || action==="retry" || action==="fork" && data.choice!=null) && !canAnswer()) return;
-  writing=true;
-  notice("");
-  try {
-    const sync=action==="sync";
-    const res=await request(sync?api+"/sync":api,{method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({revision:state.revision,action:sync?undefined:action,...data})});
-    const result=await res.json();
-    if (!res.ok) throw new Error(result.error);
-    if (action==="turn") {
-      drafts.delete(draftKey(state.thread));
-      $("input").value="";
-      rewordFor=null;
-    }
-    settling.answer(asked);
-    render(result);
-  } catch (error) { notice(error.message); }
-  finally {
-    settling.done(asked);
-    writing=false;
-    queued.shift()?.();
-  }
+// Every write waits for the one out, and goes in the order the reader asked for it (writes.js). A sent question leaves
+// the reply, and the next turn starts with none.
+const writer=writes({request,api,state:()=>state,render,notice,settling,stale,sent:action=>{
+  if (action!=="turn") return;
+  drafts.delete(draftKey(state.thread));
+  $("input").value="";
+  rewordFor=null;
+}});
+// Where the reader last asked for something: the control they used, or the form they sent.
+let acted=null;
+for (const type of ["click","submit"]) addEventListener(type,ev=>{
+  const at=(type==="submit" ? ev.submitter??ev.target.querySelector?.('[type="submit"]') :
+    ev.target.closest?.("button,a,select,input,[role=button]"))??null;
+  acted=at;
+  setTimeout(()=>{ if (acted===at) acted=null; });
+},true);
+// A write that has to wait for the one before it says so beside the control the reader used, until it goes. A wait too
+// short to see says nothing. A dialog says so in its own words.
+const WAITS="Goes once the change before it is saved.";
+const waits=add(document.body,"div","waits-note");
+waits.role="status";
+const waitingAt=[];
+let waitsTimer=0;
+function waitHere(at) {
+  return ()=>{
+    if (!at?.isConnected || at.closest("dialog")) return null;
+    waitingAt.push(at);
+    placeWaits();
+    return ()=>{
+      waitingAt.splice(waitingAt.indexOf(at),1);
+      if (!waitingAt.includes(at)) at.classList.remove("waits-turn");
+      placeWaits();
+    };
+  };
+}
+// The words are written once, so they are read out once, however many writes wait.
+function placeWaits() {
+  clearTimeout(waitsTimer);
+  if (!waitingAt.length) return void (waits.textContent="");
+  waitsTimer=setTimeout(()=>{
+    const at=waitingAt.findLast(n=>n.isConnected);
+    if (!at) return void (waits.textContent="");
+    for (const n of waitingAt) n.classList.add("waits-turn");
+    if (waits.textContent!==WAITS) waits.textContent=WAITS;
+    const box=at.getBoundingClientRect(), {width,height}=waits.getBoundingClientRect();
+    waits.style.left=Math.max(8,Math.min(box.left+(box.width-width)/2,innerWidth-width-8))+"px";
+    waits.style.top=(box.top-height-8>=8 ? box.top-height-8 : box.bottom+8)+"px";
+  },150);
+}
+function send(action, data={}) {
+  if (state && (action==="turn" || action==="retry" || action==="fork" && data.choice!=null) && !canAnswer()) return Promise.resolve();
+  return writer.send(action,data,{wait:waitHere(acted)});
 }
 const view=layout => send("view",{layout});
-// A view the page settles itself, as a claim's pull or a figure's rerun, is never dropped while the page shows the
-// inquiry, page and turn it was asked on. One asked for while a write is in flight waits behind the actions asked for
-// before it, and takes the place of one that waited, so the newest goes.
-function settleView(inspect, thread=null) {
-  const asked=settling.ask(inspect,thread,writing);
-  if (!writing) return send("view",{layout:{inspect}},{asked});
-  const older=queued.findIndex(run=>run.settle);
-  if (older>=0) queued.splice(older,1);
-  const run=()=>settling.next()===asked ? send("view",{layout:{inspect}},{asked}) : queued.shift()?.();
-  queued.push(Object.assign(run,{settle:true}));
-}
+// A view the page settles itself, as a claim's pull or a figure's rerun, waits behind the writes asked for before it,
+// and takes the place of one of its own that waits, so the newest goes. It goes only while the page shows the inquiry,
+// page and turn it was asked on.
+const settleView=(inspect, thread=null) => writer.settle(inspect,thread);
 const show=focus => view({page:"current",focus});
 const setup=setup => view({setup,right:true,left:false});
 const pending=() => ["thinking","waiting","checking"].includes(state.thread.phase);
@@ -309,9 +325,14 @@ function reply() {
   if (label && (text===label || text.startsWith(label+"\n"))) return {choice,text:text.slice(label.length+1)};
   return {text};
 }
-$("composer").onsubmit=e=>{
+// A question stays as it was sent until it has gone, and goes once however often Send is pressed.
+$("composer").onsubmit=async e=>{
   e.preventDefault();
-  if (!$("send").disabled) send("turn",reply());
+  const input=$("input");
+  if ($("send").disabled || input.readOnly) return;
+  input.readOnly=true;
+  try { await send("turn",reply()); }
+  finally { input.readOnly=false; }
 };
 for(const b of document.querySelectorAll("[data-setup]")) b.onclick=()=>setup(b.dataset.setup);
 for(const b of document.querySelectorAll("[data-section]")) b.onclick=()=>setup(b.dataset.section);
@@ -359,15 +380,23 @@ $("import-file").onclick=()=>fileAction("import");
 async function fileAction(action) {
   const file=selectedFile, importing=action==="import";
   const status=$("verification"), open=$("import-file"), replay=$("replay-checks");
-  const headers={"Content-Type":"application/json"};
-  if (importing) {
-    if (writing) return;
-    writing=true;
-    headers["If-Match"]='"'+state.revision+'"';
-  }
+  const words={verify:"Checking file integrity…",replay:"Rechecking calculations…",import:"Opening a copy…"}[action];
   $("cancel-file").disabled=importing;
   open.disabled=replay.disabled=true;
-  status.textContent={verify:"Checking file integrity…",replay:"Rechecking calculations…",import:"Opening a copy…"}[action];
+  status.textContent=words;
+  // An import writes the inquiry, so it takes its turn among the desk's writes: it waits for one out, saying so here, and
+  // the writes asked for while it runs go once it is done.
+  if (!importing) return checkFile(file,action);
+  return writer.run(()=>checkFile(file,action),{wait:()=>{
+    status.textContent=WAITS;
+    return ()=>{ status.textContent=words; };
+  }});
+}
+async function checkFile(file, action) {
+  const importing=action==="import";
+  const status=$("verification"), open=$("import-file"), replay=$("replay-checks");
+  const headers={"Content-Type":"application/json"};
+  if (importing) headers["If-Match"]='"'+state.revision+'"';
   try {
     if (file.size>128*1024**2) throw new Error("Use the Milfoil command line for files larger than 128 MiB.");
     const response=await request(api+"/"+action,{method:"POST",headers,body:file});
@@ -394,7 +423,6 @@ async function fileAction(action) {
   } catch (error) {
     if (file===selectedFile) status.textContent=error.message;
   } finally {
-    if (importing) writing=false;
     if (file===selectedFile) $("cancel-file").disabled=open.disabled=replay.disabled=false;
   }
 }
@@ -474,7 +502,7 @@ $("delete-inquiry").onclick=async()=>{
   const entry=removing;
   removal.close();
   if (!entry) return;
-  await send("delete",{thread:entry.id},{wait:true});
+  await send("delete",{thread:entry.id});
   if (state.library.some(e=>e.id===entry.id)) return;
   drafts.delete(entry.id);
   sharing?.refresh();
@@ -644,7 +672,7 @@ function decision(answer) {
         choices.style.setProperty("--choices",Math.min(answer.choices.length,4));
         answer.choices.forEach((value,i)=>{
           const b=button(choices,"",()=>{
-            if (writing) return;
+            if (input.readOnly) return;
             const {text}=reply();
             const draft=text.trim()?value+"\n"+text:value;
             if (draft.length>input.maxLength) return notice("Shorten your reply before adding this choice.");
@@ -951,7 +979,7 @@ function canvas(parent,turn,index,anchor) {
     const {claim,source}=context, id=claim.id;
     const ours=k=>k.check===source && k.claim===id;
     const at=fixed=>({inspect:{check:source,claim:id,fixed}});
-    const shelve=action=>fixed=>send(action,{kept:{turn:index,check:source,claim:id,fixed},layout:at(fixed)},{wait:true});
+    const shelve=action=>fixed=>send(action,{kept:{turn:index,check:source,claim:id,fixed},layout:at(fixed)});
     // Back at the claim's own world, the thread empties the canvas view if that holds its pull, or will once the views
     // in flight and waiting have gone.
     const settle=fixed=>{
@@ -1003,7 +1031,7 @@ function canvas(parent,turn,index,anchor) {
     if (saved && (givens || several)) {
       const settle=explored=>({inspect:{element:i,index:drawn.index,case:drawn.case,...explored}});
       // Keeping a rerun also keeps the view, so the figure still shows it once the shelf redraws.
-      const shelve=action=>fixed=>send(action,{kept:{turn:index,element:i,fixed},layout:settle(scene.explored())},{wait:true});
+      const shelve=action=>fixed=>send(action,{kept:{turn:index,element:i,fixed},layout:settle(scene.explored())});
       scene=stage(frame,make,{saved:{...(selected.fixed && {fixed:selected.fixed}),...(selected.reading && {reading:selected.reading})},
         keep:explored=>settleView(settle(explored).inspect),notes:[drawings[i].figure?.note,...drawings[i].notes??[]]});
       if (givens) {
@@ -1505,7 +1533,7 @@ const kept=["page","focus","left","right","theme"];
 // to the same place with the reply as it was. A new server starts on the latest turn, so the view
 // the reader had is asked for again before the page is shown.
 watch({
-  quiet:()=>!writing && !state?.progress && !["thinking","checking"].includes(state?.thread.phase) && !document.querySelector("dialog[open]"),
+  quiet:()=>!writer.busy() && !state?.progress && !["thinking","checking"].includes(state?.thread.phase) && !document.querySelector("dialog[open]"),
   save:()=>({place:reader ? reader.position() : {top:$("surface").scrollTop}, reply:replyMode,
     view:state && {thread:state.thread.id,...Object.fromEntries(kept.map(k=>[k,state.layout[k]]))},
     draft:state && $("input").value ? {key:draftKey(state.thread),text:$("input").value,choice} : null,
