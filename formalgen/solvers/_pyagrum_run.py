@@ -913,13 +913,33 @@ def _chance(drawing, tables):
                                           for name in drawing.names)].sum())
 
 
-def _possible(drawing, tables, seen):
+def _seeable(drawing, tables, seen):
+    """Whether what is seen can happen together, by these chances."""
+    signs = {name: state for name, state in seen.items() if isinstance(state, str)}
+    return not signs or _chance(drawing, tables)(signs) > 0
+
+
+def _possible(drawing, tables, seen, job):
     """Stop, in plain words, where what is seen cannot happen together by these chances, naming what to drop. pyAgrum
-    would stop too, in its own words."""
+    would stop too, in its own words. With ranges these are the chances at the best of each, and the words say whether
+    some low or high of the ranges would let it be seen: a combination where it could not is only left out."""
     signs = {name: state for name, state in seen.items() if isinstance(state, str)}
     chance = _chance(drawing, tables)
     if not signs or chance(signs) > 0:
         return
+    if job["ranges"]:
+        one, together = len(signs) == 1, _listed([f"{name} {state}" for name, state in signs.items()])
+        if any(_seeable(Drawing(changed), _tables(Drawing(changed), _joint(Drawing(changed), changed["counts"]))[0], seen)
+               for changed in _corners(job)):
+            raise Problem(f"At the best of each range, {together} cannot be seen{'' if one else ' together'}, though at some of "
+                          f"their lows or highs {'it' if one else 'they'} can. Move a best to where {'it' if one else 'they'} "
+                          f"can be seen, or drop {_listed(signs) if one else 'some of them'} from seen")
+        if one:
+            name = next(iter(signs))
+            raise Problem(f"By the chances given, at every low, middle and high of the ranges, {name} is never {signs[name]}, so it "
+                          f"cannot be seen. Drop {name} from seen, or give it a chance above 0")
+        raise Problem(f"By the chances given, at every low, middle and high of the ranges, {together} never happen together, so "
+                      "they cannot all be seen. Drop some of them from seen, or check the chances")
     # Named as the binding names them, so what to drop from seen is plain.
     if never := [name for name in signs if chance({name: signs[name]}) == 0]:
         one = len(never) == 1
@@ -938,7 +958,10 @@ def _possible(drawing, tables, seen):
 def diagnose(job, main=False):
     drawing, ask = Drawing(job), job["question"]
     tables = _tables(drawing, _joint(drawing, job["counts"]))[0]
-    _possible(drawing, tables, ask["seen"])
+    if not main:
+        _possible(drawing, tables, ask["seen"], job)
+    elif not _seeable(drawing, tables, ask["seen"]):
+        return None  # At this combination of the ranges what is seen could not happen. It is left out, and counted.
     bn = _network(drawing, tables)
     now, checks, first = _checks(bn, drawing, ask, ask["seen"])
     found = dict(belief=_belief(bn, drawing, ask["cause"], ask["seen"]), now=now, first=first)
@@ -990,7 +1013,7 @@ def diagnose_redraws(job, found):
         tables, gaps = _tables(drawing, _joint(drawing, counts))
         # A group the records did hold came out empty, or what is seen never happens in the counts drawn. That draw is
         # left out.
-        if set(gaps) - known or ask["seen"] and not _chance(drawing, tables)(ask["seen"]) > 0:
+        if set(gaps) - known or not _seeable(drawing, tables, ask["seen"]):
             continue
         bn = _network(drawing, tables)
         beliefs.append(_belief(bn, drawing, ask["cause"], ask["seen"])[ask["claim"][0]])
@@ -1144,14 +1167,22 @@ def put(job, where, value):
     return job
 
 
-def _grid(job, solve, main):
-    """The number the claim is about at every combination of low, middle and high of the ranges."""
-    found = []
+def _corners(job):
+    """The job at each combination of low, middle and high of its ranges, one at a time."""
     for corner in product(range(3), repeat=len(job["ranges"])):
         changed = job
         for spec, k in zip(job["ranges"], corner):
             changed = put(changed, spec["where"], (spec["low"], spec["mid"], spec["high"])[k])
-        found.append(main(solve(changed, main=True), changed["question"]))
+        yield changed
+
+
+def _grid(job, solve, main):
+    """The number the claim is about at every combination of low, middle and high of the ranges. None at one where what is
+    seen could not happen: there is no answer there, so it is left out, and counted."""
+    found = []
+    for changed in _corners(job):
+        at = solve(changed, main=True)
+        found.append(None if at is None else main(at, changed["question"]))
     return found
 
 

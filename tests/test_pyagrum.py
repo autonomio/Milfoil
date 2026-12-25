@@ -138,6 +138,57 @@ class Binding(unittest.TestCase):
         waiting["wait"]["after"] = "later"
         refused(self, waiting, "act anyway")
 
+    def test_a_list_or_object_where_a_name_or_operator_belongs_says_what_to_change(self):
+        # Issues 191 and 198: each was looked up among names, and raised "unhashable type" out of run().
+        refused(self, simple(of=["smokes"]), 'effect of: ["smokes"] is not one of the things: x and y')
+        refused(self, simple(claim=[[">"], 0]), 'Write the claim of the effect as [">", 0], with <, <=, > or >=')
+        refused(self, simple(on={"name": "y"}), 'effect on: {"name": "y"} is not one of the things: x and y')
+        refused(self, simple(outcome=["yes"]), 'effect outcome: ["yes"] is not a state of y: no or yes')
+        refused(self, {**simple(), "hidden": {"h": [["x"], "y"]}}, "hidden h lists 2 to 6 different things it could influence")
+        refused(self, {**simple(), "hidden": {"h": {"affects": ["x", {"y": 1}], "strength": {"common": 2, "changes": 2}}}},
+                "hidden h lists 2 to 6 different things it could influence, from x and y")
+        for where, value, words in ((("chances", 0, "of"), ["fault"], 'chances of ["fault"]: that is not one of the things: '),
+                                    (("diagnose", "cause"), ["fault"], 'diagnose cause: ["fault"] is not one of the things'),
+                                    (("diagnose", "claim", 1), [">"], 'Write the claim of the diagnosis as ["fuse", ">", 0.5]'),
+                                    (("diagnose", "claim", 0), ["mesh"], 'The claim names ["mesh"], which is not a state of the cause')):
+            question = wifi()
+            *path, last = where
+            place = question
+            for key in path:
+                place = place[key]
+            place[last] = value
+            refused(self, question, words)
+        waiting = boiler()
+        waiting["wait"]["claim"] = [{"op": ">"}, 0]
+        refused(self, waiting, 'Write the claim of waiting as [">", 0], with <, <=, > or >=')
+
+    def test_no_value_of_a_binding_is_looked_up_before_it_is_known_to_be_text(self):
+        # Each value of an effect, with chances and with a strength, a diagnosis and a wait, written in turn as a list or an
+        # object: each is refused in words, and none raises anything else.
+        strong = {**simple(), "hidden": {"h": {"affects": ["x", "y"], "strength": {"common": 2, "changes": 2}}}}
+        ranged = boiler()
+        ranged["wait"].update(act_cost={"low": 2000, "high": 3000}, gain={"low": 100, "high": 150})
+
+        def places(value, path=()):
+            yield path
+            for key, item in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+                yield from places(item, (*path, key))
+
+        for binding in (simple(), whickham(), strong, wifi(), car(), boiler(), ranged):
+            for path in list(places(binding))[1:]:
+                for value in (["smokes"], [[">"], 0], {"a": 1}):
+                    changed = deepcopy(binding)
+                    place = changed
+                    for key in path[:-1]:
+                        place = place[key]
+                    place[path[-1]] = value
+                    try:
+                        engine.check(changed)
+                    except engine._Wrong as wrong:
+                        self.assertNotIn("unhashable", str(wrong))
+                    except Exception as error:
+                        self.fail(f"{'/'.join(map(str, path))} as {json.dumps(value)}: {type(error).__name__}: {error}")
+
     def test_nothing_that_reads_a_file_or_runs_code_gets_through(self):
         refused(self, {**simple(), "file": "/etc/passwd"}, "file is not part of it")
         refused(self, {**simple(), "code": "import os"}, "code is not part of it")

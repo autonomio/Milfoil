@@ -139,6 +139,17 @@ def _keys(required, optional):
     return (", ".join(required) or "nothing") + (f", and optionally {', '.join(optional)}" if optional else "")
 
 
+def _among(value, names):
+    """Whether a value from the binding is one of names. Names are text: a list or an object written in their place never is
+    one, and cannot even be looked up among them."""
+    return isinstance(value, str) and value in names
+
+
+def _shown(value, longest=40):
+    """A value from the binding as it was written: text in quotes, anything else as JSON."""
+    return repr(value[:longest]) if isinstance(value, str) else json.dumps(value)[:longest]
+
+
 def _object(value, what, required, optional=()):
     if not isinstance(value, dict):
         raise _Wrong(f"{what} is an object with {_keys(required, optional)}")
@@ -196,10 +207,10 @@ class _Ranges:
 
 def _claim(value, what, states=None):
     shape = '["fuse", ">", 0.5]' if states else '[">", 0]'
-    if not isinstance(value, list) or len(value) != (3 if states else 2) or value[-2] not in _OPS:
+    if not isinstance(value, list) or len(value) != (3 if states else 2) or not _among(value[-2], _OPS):
         raise _Wrong(f"Write the claim of {what} as {shape}, with <, <=, > or >=")
-    if states and value[0] not in states:
-        raise _Wrong(f"The claim names {str(value[0])[:40]!r}, which is not a state of the cause: {_listed(states, 'or')}")
+    if states and not _among(value[0], states):
+        raise _Wrong(f"The claim names {_shown(value[0])}, which is not a state of the cause: {_listed(states, 'or')}")
     return [*value[:-1], _number(value[-1], "The number in the claim")]
 
 
@@ -295,7 +306,7 @@ def _hidden(value, things):
         spec = dict(affects=spec) if isinstance(spec, list) else _object(spec, f"hidden {name}", ("affects",), ("strength",))
         affects = spec["affects"]
         if (not isinstance(affects, list) or not 2 <= len(affects) <= LIMITS["affects"] or len(set(map(str, affects))) < len(affects)
-                or any(thing not in things for thing in affects)):
+                or not all(_among(thing, things) for thing in affects)):
             raise _Wrong(f"hidden {name} lists 2 to {LIMITS['affects']} different things it could influence, from {_listed(things)}")
         # A strength is read with the question, which names the groups its refusal speaks of.
         hidden[name] = dict(affects=sorted(affects), strength=spec.get("strength"))
@@ -324,8 +335,8 @@ def _counts(value, things, parents):
     for row in value:
         _object(row, "Each row of counts", (*columns, "n"))
         for name in columns:
-            if row[name] not in things[name]:
-                raise _Wrong(f"{str(row[name])[:40]!r} is not a state of {name}: {_listed(things[name], 'or')}")
+            if not _among(row[name], things[name]):
+                raise _Wrong(f"{_shown(row[name])} is not a state of {name}: {_listed(things[name], 'or')}")
         if type(row["n"]) is not int or not 0 <= row["n"] <= 10**9:
             raise _Wrong("Each n is how many were seen, a whole number from 0 to 1,000,000,000")
         key = tuple(row[name] for name in columns)
@@ -359,16 +370,16 @@ def _chances(value, things, parents, needed, ranges):
     for i, row in enumerate(value):
         _object(row, "Each row of chances", ("of", "chances"), ("given",))
         name, given = row["of"], row.get("given", {})
-        if name not in things:
-            raise _Wrong(f"chances of {str(name)[:40]!r}: that is not one of the things")
+        if not _among(name, things):
+            raise _Wrong(f"chances of {_shown(name)}: that is not one of the things: {_listed(things)}")
         if name not in needed:
             raise _Wrong(f"{name} is counted, so it takes no chances. Leave it out of chances")
         if not isinstance(given, dict) or sorted(given, key=str) != parents[name]:
             raise _Wrong(f"Each row of chances of {name} gives the state of exactly its causes in given: "
                          f"{_listed(parents[name]) or 'nothing, so leave given out'}")
         for cause, state in given.items():
-            if state not in things[cause]:
-                raise _Wrong(f"{str(state)[:40]!r} is not a state of {cause}: {_listed(things[cause], 'or')}")
+            if not _among(state, things[cause]):
+                raise _Wrong(f"{_shown(state)} is not a state of {cause}: {_listed(things[cause], 'or')}")
         key = (name, tuple(given[cause] for cause in parents[name]))
         if key in rows:
             raise _Wrong(f"The chances of {name} given {_given(given)} appear twice")
@@ -403,13 +414,13 @@ def _effect(value, things, hidden):
     ask = _object(value, "effect", ("of", "doing", "instead", "on", "outcome", "claim"), ("words",))
     x, y = ask["of"], ask["on"]
     for key in ("of", "on"):
-        if ask[key] not in things:
-            raise _Wrong(f"effect {key}: {str(ask[key])[:40]!r} is not one of the things: {_listed(things)}")
+        if not _among(ask[key], things):
+            raise _Wrong(f"effect {key}: {_shown(ask[key])} is not one of the things: {_listed(things)}")
     if x == y:
         raise _Wrong("effect: of and on must be two different things")
     for key, name in (("doing", x), ("instead", x), ("outcome", y)):
-        if ask[key] not in things[name]:
-            raise _Wrong(f"effect {key}: {str(ask[key])[:40]!r} is not a state of {name}: {_listed(things[name], 'or')}")
+        if not _among(ask[key], things[name]):
+            raise _Wrong(f"effect {key}: {_shown(ask[key])} is not a state of {name}: {_listed(things[name], 'or')}")
     if ask["doing"] == ask["instead"]:
         raise _Wrong("effect: doing and instead must be two different states")
     words = _object(ask.get("words", {}), "effect words", (), ("doing", "instead", "outcome"))
@@ -433,12 +444,12 @@ def _effect(value, things, hidden):
 def _diagnose(value, things, ranges):
     ask = _object(value, "diagnose", ("cause", "checks", "claim"), ("seen", "fixes", "if_it_fails", "unit"))
     cause = ask["cause"]
-    if cause not in things:
-        raise _Wrong(f"diagnose cause: {str(cause)[:40]!r} is not one of the things: {_listed(things)}")
+    if not _among(cause, things):
+        raise _Wrong(f"diagnose cause: {_shown(cause)} is not one of the things: {_listed(things)}")
     seen = _object(ask.get("seen", {}), "diagnose seen", (), tuple(name for name in things if name != cause))
     for name, state in seen.items():
-        if state not in things[name]:
-            raise _Wrong(f"diagnose seen: {str(state)[:40]!r} is not a state of {name}: {_listed(things[name], 'or')}")
+        if not _among(state, things[name]):
+            raise _Wrong(f"diagnose seen: {_shown(state)} is not a state of {name}: {_listed(things[name], 'or')}")
     checks = ask["checks"]
     if not isinstance(checks, dict) or not 1 <= len(checks) <= LIMITS["checks"]:
         raise _Wrong(f"diagnose checks maps 1 to {LIMITS['checks']} things you could still look at to what each costs")
@@ -1106,6 +1117,25 @@ def _drawing(job):
     return dict(nodes=nodes, arrows=arrows)
 
 
+def _left_out(job, got):
+    """The combinations of the ranges' lows, middles and highs left out, of how many, and why: where what is seen could not
+    happen, or where a group the effect needs would be empty. None where none were, or where the answer itself is unknown."""
+    grid = got.get("grid", [])
+    if job["kind"] == "diagnose":
+        left, signs = sum(row is None for row in grid), job["question"]["seen"]
+        why = f"{_given(signs, _sayer(job))} could not be seen{' together' if len(signs) > 1 else ''}"
+    elif job["kind"] == "effect" and got["found"]["fair"] is not None:
+        left, why = sum(row[0] is None for row in grid), "a group the answer needs would be empty"
+    else:
+        return None
+    return dict(left=left, tried=len(grid), why=why) if left else None
+
+
+def _left_out_says(left):
+    return (f"At {left['left']:,} of the {left['tried']:,} combinations of the ranges' lows, middles and highs, {left['why']}, so "
+            f"{'that one was' if left['left'] == 1 else 'those were'} left out.")
+
+
 def _effect_evidence(job, got):
     from ._pyagrum_run import _ratio, tipping
 
@@ -1138,7 +1168,9 @@ def _effect_evidence(job, got):
             # Worked out by a longer formula, which a cause of both left out of it can move past any strength. Where
             # nothing leads from x to y the answer is exact, and the strength changes nothing.
             status = "inconclusive"
-    details = dict(says=_effect_says(job, found, margins, tip, bound, few), question="effect", plain=found["plain"],
+    left = _left_out(job, got)
+    says = _effect_says(job, found, margins, tip, bound, few) + (" " + _left_out_says(left) if left else "")
+    details = dict(says=says, question="effect", plain=found["plain"],
                    fair=found["fair"], difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),
                    hold_sets=found.get("hold_sets"), never_hold=found.get("never_hold"), cannot=None if known else found["why"],
                    knowable_if_measured=found.get("knowable_if_measured"), unseen=found["unseen"], formula=found.get("formula"),
@@ -1155,10 +1187,11 @@ def _effect_evidence(job, got):
 def _diagnose_evidence(job, got):
     ask, found, margins = job["question"], got["found"], got.get("margins")
     few, value = _few(job, margins), found["belief"][ask["claim"][0]]
-    grid = got.get("grid", [])
+    left, grid = _left_out(job, got), [row for row in got.get("grid", []) if row is not None]
     room = _room(value, None if few else margins and margins.get("belief"),
                  grid and [min(r[0] for r in grid), max(r[0] for r in grid)])
-    details = dict(says=_diagnose_says(job, found, margins, few), question="diagnose", belief=found["belief"], now=found["now"],
+    says = _diagnose_says(job, found, margins, few) + (" " + _left_out_says(left) if left else "")
+    details = dict(says=says, question="diagnose", belief=found["belief"], now=found["now"],
                    first=found["first"], checks=found["checks"], flips=found["flips"], margins=margins, room=room,
                    first_in_ranges=sorted({r[1] or "none" for r in grid}) if grid else None)
     shows = dict(kind="diagnose", drawing=_drawing(job), cause=ask["cause"], seen=ask["seen"], unit=ask["unit"], belief=found["belief"],
@@ -1193,7 +1226,10 @@ def _limits(job, got):
     elif job["kind"] != "wait":
         notes.append("The chances are stated, not counted, so the answer has no margin beyond the ranges given.")
     if job["ranges"]:
-        notes.append("Each range was tried at its low, middle and high, with every other range at each of its own.")
+        left = _left_out(job, got)
+        notes.append("Each range was tried at its low, middle and high, with every other range at each of its own." + (
+            f" At {left['left']:,} of those {left['tried']:,} combinations, {left['why']}, and "
+            f"{'it was' if left['left'] == 1 else 'they were'} left out." if left else ""))
     return tuple(notes)
 
 

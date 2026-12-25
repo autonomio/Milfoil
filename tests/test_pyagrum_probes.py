@@ -138,6 +138,33 @@ def sparse_records():
                          "if_it_fails": 30, "unit": "minutes", "claim": ["f0", ">", 0.9]}}
 
 
+def rare_sign():
+    """Made up: a thousand records of two faults, of which just two showed the sign that is seen, one for each fault."""
+    n = {("a", "no", "yes"): 420, ("a", "no", "no"): 180, ("b", "no", "yes"): 120, ("b", "no", "no"): 280, ("a", "yes", "yes"): 1,
+         ("b", "yes", "no"): 1}
+    return {"things": {"fault": ["a", "b"], "sign": ["no", "yes"], "light": ["no", "yes"]}, "arrows": ["fault -> sign", "fault -> light"],
+            "counts": [{"fault": f, "sign": s, "light": k, "n": n.get((f, s, k), 0)}
+                       for f, s, k in product(("a", "b"), ("no", "yes"), ("no", "yes"))],
+            "diagnose": {"cause": "fault", "seen": {"sign": "yes"}, "checks": {"light": 5},
+                         "fixes": {"mend a": {"takes": 10, "works": {"a": 1, "b": 0}}, "mend b": {"takes": 12, "works": {"a": 0, "b": 1}}},
+                         "if_it_fails": 30, "unit": "minutes", "claim": ["a", ">", 0.5]}}
+
+
+def ranged_sign(a, b, prior=None):
+    """Made up: a fault, a sign that was seen, and the chance of the sign under each fault, as a number, [low, high] or
+    [low, high, best], the rest going to no."""
+    def row(fault, chance):
+        best = chance if not isinstance(chance, list) else chance[2] if len(chance) > 2 else sum(chance) / 2
+        yes = chance if not isinstance(chance, list) else dict(zip(("low", "high", "best"), chance))
+        return {"of": "sign", "given": {"fault": fault}, "chances": {"no": round(1 - best, 10), "yes": yes}}
+
+    return {"things": {"fault": ["a", "b"], "sign": ["no", "yes"], "light": ["no", "yes"]}, "arrows": ["fault -> sign", "fault -> light"],
+            "chances": [{"of": "fault", "chances": prior or {"a": 0.6, "b": 0.4}}, row("a", a), row("b", b),
+                        {"of": "light", "given": {"fault": "a"}, "chances": {"no": 0.3, "yes": 0.7}},
+                        {"of": "light", "given": {"fault": "b"}, "chances": {"no": 0.7, "yes": 0.3}}],
+            "diagnose": {"cause": "fault", "seen": {"sign": "yes"}, "checks": {"light": 5}, "claim": ["a", ">", 0.5]}}
+
+
 def big_diagnosis(ranges):
     """make_diag.py: a cause with 12 states, 8 checks, 8 fixes, about 200,000 records, and the first `ranges` of 6 ranges.
     Within every size limit the card checks."""
@@ -410,6 +437,17 @@ class Margins(unittest.TestCase):
         self.few(found)
         self.assertEqual(found.details["belief"]["f0"], 1.0)
 
+    def test_a_redraw_where_what_is_seen_never_happens_is_left_out_and_counted(self):
+        # Issue 191, which main already meets: a redraw where neither of the two records with the sign comes up again, while
+        # each fault keeps its hundreds, is left out and counted. Asked to believe what such counts never show, pyAgrum would
+        # refuse the evidence, and the whole answer would be an error. Drawing 1,002 people 1,002 times misses both of two of
+        # them about e^-2 of the time.
+        found = ask(rare_sign())
+        self.assertNotEqual(found.status, "error", found.details)
+        self.few(found)
+        self.assertEqual(found.details["belief"], {"a": 0.5, "b": 0.5})
+        self.assertAlmostEqual(1 - found.details["margins"]["used"] / 1000, math.exp(-2), delta=0.03)
+
     def test_where_most_redraws_keep_every_group_the_margins_stand(self):
         found = ask(whickham())
         self.assertEqual(found.details["margins"]["used"], 1000)
@@ -649,6 +687,42 @@ class Says(unittest.TestCase):
         found = ask(binding)
         self.assertEqual(found.details["reason"], "By the chances given, k0 yes and k1 yes never happen together, so they cannot "
                                                   "all be seen. Drop k0 or k1 from seen, or check the chances")
+
+    def test_a_combination_of_the_ranges_where_what_is_seen_cannot_happen_is_left_out_and_counted(self):
+        # The sign's chance under each fault reaches 0, so at both lows nothing could show it. The whole answer was an error,
+        # in words wrong about the chances given: "By the chances given, sign is never yes, so it cannot be seen".
+        found = ask(ranged_sign([0.0, 0.2], [0.0, 0.4]))
+        self.assertEqual(found.status, "inconclusive", found.details)
+        self.assertAlmostEqual(found.details["belief"]["a"], 0.06 / 0.14, places=5)  # 0.6 x 0.1 against 0.4 x 0.2, at the bests.
+        self.assertEqual(found.details["room"], [0.0, 1.0])  # Where only a can show it, a; where only b, b.
+        self.assertIn("At 1 of the 9 combinations of the ranges' lows, middles and highs, sign yes could not be seen, so that one "
+                      "was left out.", found.details["says"])
+        self.assertIn("At 1 of those 9 combinations, sign yes could not be seen, and it was left out.", found.limitations[-1])
+        # Where a range for the fault itself reaches 0, and only that fault shows the sign: one of 3 is left out.
+        found = ask(ranged_sign(0.0, 0.3, prior={"a": 0.6, "b": {"low": 0.0, "high": 0.8}}))
+        self.assertEqual((found.status, found.details["belief"]["b"]), ("counterexample", 1.0))
+        self.assertIn("At 1 of the 3 combinations", found.details["says"])
+        # Where every combination can show it, none is.
+        self.assertNotIn("left out", ask(ranged_sign([0.0, 0.2], [0.1, 0.3])).details["says"])
+
+    def test_what_cannot_be_seen_with_ranges_is_refused_in_words_true_of_them(self):
+        found = ask(ranged_sign([0.0, 0.2, 0.0], [0.0, 0.4, 0.0]))  # Not at the bests, but at the highs.
+        self.assertEqual(found.details["reason"], "At the best of each range, sign yes cannot be seen, though at some of their lows "
+                                                  "or highs it can. Move a best to where it can be seen, or drop sign from seen")
+        found = ask(ranged_sign(0.0, 0.0, prior={"a": 0.55, "b": {"low": 0.1, "high": 0.8}}))  # At none.
+        self.assertEqual(found.details["reason"], "By the chances given, at every low, middle and high of the ranges, sign is never "
+                                                  "yes, so it cannot be seen. Drop sign from seen, or give it a chance above 0")
+
+    def test_a_combination_of_the_ranges_where_a_group_an_effect_needs_is_empty_is_said(self):
+        # Nobody has x yes at the low of its range. That combination was left out without a word; now it is counted.
+        found = ask({"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
+                     "chances": [{"of": "x", "chances": {"no": 0.8, "yes": {"low": 0.0, "high": 0.4}}},
+                                 {"of": "y", "given": {"x": "no"}, "chances": {"no": 0.8, "yes": 0.2}},
+                                 {"of": "y", "given": {"x": "yes"}, "chances": {"no": 0.4, "yes": 0.6}}],
+                     "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}})
+        self.assertEqual((found.status, found.details["room"]), ("supported", [0.4, 0.4]))
+        self.assertIn("At 1 of the 3 combinations of the ranges' lows, middles and highs, a group the answer needs would be "
+                      "empty, so that one was left out.", found.details["says"])
 
     def test_the_group_nobody_was_counted_in_that_matters_is_named(self):
         found = ask(unseen(0))  # 121 groups nobody was counted in; only x s0 with z s11 is ever compared.

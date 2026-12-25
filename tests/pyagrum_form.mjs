@@ -1,5 +1,6 @@
 // pyAgrum's living form, driven in node with the small DOM stand-in. Run by tests/test_pyagrum_form.py with a folder of
-// evidence that pyAgrum's solver itself returned: node pyagrum_form.mjs FOLDER. Prints "0 problems" when all is well.
+// evidence that pyAgrum's solver itself returned: node pyagrum_form.mjs FOLDER. Prints how many problems it found, then
+// each one, and leaves with 1 where it found any: "0 problems" alone when all is well.
 import {readFileSync} from "node:fs";
 import {Element, Text} from "./dom.mjs";
 
@@ -294,3 +295,4 @@ const buttons = place => all(place, node => node.tagName === "button");
 }
 console.log(problems.length + " problems");
 for (const problem of problems) console.log(" - " + problem);
+process.exitCode = problems.length ? 1 : 0;
