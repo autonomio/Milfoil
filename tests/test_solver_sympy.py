@@ -637,6 +637,47 @@ class Analysis(unittest.TestCase):
         self.assertNotIn("comes_down_to", self.found["bill"]["details"], "A sum would only say the claim again")
         self.assertIn("It comes down to half life at most 5.04743 hours.", self.found["caffeine"]["details"]["says"])
 
+    def test_an_exponential_comes_down_to_what_it_did_whatever_its_digits(self):
+        import sympy as sp
+
+        # The third review's: an exponential whose exponent holds a number with a top past 12 is one unknown to every step,
+        # so exp(-0.173*t) never became 1/exp(0.173*t), and 10 of 15 ordinary laws lost what they come down to: exp(-12*k)
+        # kept it and exp(-13*k) did not. Such a part stays one unknown, for beside another exponential or in a fraction
+        # SymPy takes exp(1.23457*t) as exp(t/100000) to the 123,457th, but one SymPy writes below the line is one over the
+        # unknown for what stands below.
+        def model(formula, quantities, claim):
+            return {"quantities": quantities, "result": "left", "formula": formula, "claim": claim}
+        dose = {"dose": {"low": 100, "high": 500, "unit": "mg"}, "t": {"low": 5, "high": 30, "unit": "hours"}}
+        hourly = {"c0": {"low": 10, "high": 100}, "k": {"low": 0.01, "high": 0.3}}
+        cases = {"5*exp(173*t/1000) > dose": model("dose*exp(-0.173*t)", dose, ["<", 5]),
+                 "20*exp(0.0862*t) > dose": model("dose*exp(-0.0862*t)", dose | {"t": {"low": 10, "high": 60, "unit": "days"}}, ["<", 20]),
+                 "20*exp(12*k) > c0": model("c0*exp(-12*k)", hourly, ["<", 20]),
+                 "20*exp(13*k) > c0": model("c0*exp(-13*k)", hourly, ["<", 20]),
+                 "exp(5000/T) < 5*A": model("A*exp(-5000/T)", {"A": {"low": 1e6, "high": 1e7, "best": 5e6},
+                                                               "T": {"low": 280, "high": 320, "unit": "K"}}, [">", 0.2]),
+                 "m0*exp(0.000120942*t) + n0*exp(0.086625*t) < 600*exp(0.0867459*t)":
+                     model("n0*exp(-0.693*t/5730) + m0*exp(-0.693*t/8)", {"n0": {"low": 100, "high": 1000}, "m0": {"low": 0, "high": 100},
+                                                                       "t": {"low": 1, "high": 100, "unit": "years"}}, ["<", 600]),
+                 "n0 < 300*exp(0.000121*t)": model("n0*exp(-0.000121*t)", {"n0": {"low": 100, "high": 1000},
+                                                                           "t": {"low": 1000, "high": 10000, "unit": "years"}}, ["<", 300]),
+                 "300*2**(100*t/527) > n0": model("n0*0.5**(t/5.27)", {"n0": {"low": 100, "high": 1000},
+                                                                       "t": {"low": 1, "high": 20, "unit": "years"}}, ["<", 300]),
+                 "peak > 2*exp((x - 30)**2/50)": model("peak*exp(-(x - 30)**2/50)", {"peak": {"low": 1, "high": 10},
+                                                                                   "x": {"low": 20, "high": 40, "unit": "cm"}}, [">", 2])}
+        for text, spec in cases.items():
+            with self.subTest(spec["formula"]):
+                details, m = _evidence(spec)["details"], Model(spec)
+                self.assertEqual(details.get("comes_down_to", {}).get("text"), text)
+                self.assertIn(f"It comes down to {text}.", details["says"])
+                holds = _side(text, m)
+                for point in _points(m, 200, seed=11):
+                    if abs(point[m.result] - m.limit) > 1e-6 * m.scale:
+                        self.assertEqual(bool(holds(m.best() | point)), bool(m.holds(point[m.result])), point)
+        t, dose = sp.symbols("t dose", positive=True)
+        rate = sp.Rational(173, 1000) * t
+        self.assertTrue(R.steep(sp, sp.exp(-rate)))
+        self.assertEqual(sp.fraction(R.tamed(sp, dose * sp.exp(-rate) - 5, sp.together)), (dose - 5 * sp.exp(rate), sp.exp(rate)))
+
     def test_a_root_is_squared_away_where_that_says_it_more_plainly(self):
         # The blind test's stone: SymPy could keep the roots, but with both sides positive the squares keep their order.
         stone = {"quantities": {"drop_height": {"low": 18, "high": 22, "unit": "m"}, "gravity": {"low": 9.78, "high": 9.83, "unit": "m/s^2"}},

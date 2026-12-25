@@ -212,9 +212,16 @@ def opaque(sp, e, kinds=None):
 
 
 def tamed(sp, e, step):
-    """A step of SymPy's on e, with each steep part one unknown of its own, so that the step never works one out."""
+    """A step of SymPy's on e, with each steep part one unknown of its own, so that the step never works one out. A part
+    SymPy writes below the line is one over the unknown for what stands below, as exp(-0.173*t) is one over exp(0.173*t)
+    and 0.5**(t/5.27) one over 2**(t/5.27): so the step still puts it there, and the claim can come down to what is left."""
     plain, back = opaque(sp, e, lambda part: steep(sp, part))
-    return step(plain).xreplace(back)
+    below = {}
+    for name, part in back.items():
+        top, bottom = part.as_numer_denom()
+        if top == 1 and bottom != 1:
+            below[name], back[name] = 1 / name, bottom
+    return step(plain.xreplace(below)).xreplace(back)
 
 
 def _count(e, q):
