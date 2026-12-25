@@ -11,6 +11,7 @@ import aiohttp
 from pydantic import Field
 from yarl import URL
 
+from . import library
 from .manifest import Record
 
 MAX_SOURCES = 4
@@ -45,6 +46,8 @@ def _public_url(value):
             or any(re.search(r"token|password|signature|secret|api[-_]?key|^(key|auth|sig)$", key, re.I)
                    for key in url.query)):
         raise ValueError("Expected a public HTTPS URL without credentials")
+    if library.paper_host(url.raw_host.lower()) and library.lenses():
+        raise ValueError("Papers are read through the lens library")
     return url
 
 
@@ -86,4 +89,8 @@ async def _fetch(urls):
 
 
 def fetch(urls):
-    return [source.model_dump() for source in asyncio.run(_fetch(urls))]
+    """Read public data and library passages, in the order asked."""
+    public = [url for url in urls if not url.startswith(library.PREFIX)]
+    read = iter(asyncio.run(_fetch(public)) if public else ())
+    return [Source.model_validate(library.read(url)).model_dump() if url.startswith(library.PREFIX)
+            else next(read).model_dump() for url in urls]

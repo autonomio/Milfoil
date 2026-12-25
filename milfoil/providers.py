@@ -14,6 +14,7 @@ from time import monotonic
 from urllib.parse import parse_qsl, urlsplit
 
 from formalgen.codex_client import stop_codex
+from . import library
 from .inquiry import INSTRUCTIONS, Recall, Reply, _Completion, parse_reply
 from .manifest import canonical
 from .research_models import MODELS, model_args
@@ -360,7 +361,7 @@ class Providers:
                 self._active.remove(provider)
 
     def _answer(self, provider, options, context, root, stream):
-        prompt = INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
+        prompt = library.instructions(INSTRUCTIONS) + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
         schema = _Completion.model_json_schema()
         if provider == "codex":
             args = options
@@ -368,7 +369,7 @@ class Providers:
         else:
             key = self._key.is_file()
             args = ["--print", "--bare" if key else "--safe-mode", "--no-session-persistence",
-                    "--disable-slash-commands", "--tools", "WebSearch", "--allowedTools", "WebSearch",
+                    "--disable-slash-commands", *(["--tools", ""] if library.lenses() else ["--tools", "WebSearch", "--allowedTools", "WebSearch"]),
                     "--strict-mcp-config",
                     "--permission-mode", "dontAsk", "--setting-sources", "",
                     "--settings", canonical(dict(switchModelsOnFlag=False, availableModels=[stream.model])),

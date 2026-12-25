@@ -1,5 +1,7 @@
 """The model IDs and effort levels used by the workbench and its settings API."""
 
+from . import library
+
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -34,7 +36,7 @@ def model_args(provider, model, effort=None):
         raise ValueError("Choose a supported effort for this model.")
     if provider == "claude":
         return ["--model", model, "--effort", effort]
-    args = ["app-server", "--listen", "stdio://", "-c", "mcp_servers={}", "-c", 'web_search="live"',
+    args = ["app-server", "--listen", "stdio://", "-c", "mcp_servers={}", "-c", 'web_search="disabled"' if library.lenses() else 'web_search="live"',
             "-c", f'model_reasoning_effort="{effort}"']
     # Ultra is a Codex delegation mode. Keep the workbench's other restrictions.
     if effort != "ultra":
