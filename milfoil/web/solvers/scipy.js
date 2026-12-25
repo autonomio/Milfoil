@@ -10,16 +10,20 @@
 // One bar per setting runs from the best to the worst found there. Blue is inside the reader's limit, pink beyond it.
 // The reader's own setting is marked, and so is the stretch where even the worst found will do.
 //
-// Its own move, once, when its sentence is read: the cursor walks from the reader's own setting to the nearest setting
-// where even the worst found will do. Choosing which quantity is held, stepping along the bars and showing the numbers
-// as a table are its own controls, inside it. pull(world) follows the claim's thread: world is {name: value}, only what
-// the reader moved. One moved quantity that SciPy held walks the cursor to the nearest setting it searched, and says what
-// it found there. For any other world it says it has nothing, and shows no other world's answer. null goes back.
+// Its own move, once, when its sentence is read, for a reader who has not picked a setting yet: the cursor walks from
+// the reader's own setting to the nearest setting where even the worst found will do. Choosing which quantity is held,
+// stepping along the bars and showing the numbers as a table are its own controls, inside it, each named in
+// data-figure-control. A copy, where the page draws the sentence a second time, keeps its words to itself until the
+// reader works in it, and its glyph plays the copy's own move. pull(world) follows the claim's thread: world is
+// {name: value}, only what the reader moved. One moved quantity that SciPy held walks the cursor to the nearest setting
+// it searched, and says what it found there. For any other world it says it has nothing, and shows no other world's
+// answer. null goes back.
 // mark(layer, chart) puts SciPy's mark on that thread: along each quantity's own scale, the stretch where even the worst
 // found will do, as SciPy returned it.
 
 const NS = "http://www.w3.org/2000/svg";
-const forms = new WeakMap();
+const forms = new WeakMap();  // The form last drawn for a check.
+const byPlace = new WeakMap();  // Each form by the place the page drew it in.
 const OPS = {"<": "under", "<=": "at most", ">": "over", ">=": "at least"};
 
 function still() {
@@ -272,7 +276,12 @@ export function glyph(sentence, check) {
   draw("line", {x1: 0, x2: 36, y1: y(form.limit), y2: y(form.limit), class: "limit"}, svg);
   const shows = check.details.shows;
   if (!wrap(sentence, shows.token ? String(shows.token).split(" ")[0] : "", mark)) sentence.append(" ", mark);
-  mark.addEventListener("click", () => forms.get(check)?.replay());
+  // The page draws each sentence's form right after it. A sentence drawn twice, as the full record repeats the reading's,
+  // has a form of its own each time, so each glyph plays the move of the form after its own sentence.
+  mark.addEventListener("click", () => {
+    const siblings = [...(sentence.parentNode?.children ?? [])], at = siblings.indexOf(sentence);
+    (at >= 0 && byPlace.get(siblings[at + 1]) || forms.get(check))?.replay();
+  });
 }
 
 // ------------------------------------------------------------------ the form beside the sentence
@@ -318,24 +327,39 @@ export function show(place, check, context = {}) {
     tabs.setAttribute("aria-label", "Which quantity runs along the bottom");
     el("span", "scipy-tabs-label", "Along the bottom:", tabs).setAttribute("aria-hidden", "true");
   }
+  // Each control has a name of its own, so that the one that had the focus gets it back when the page draws the claim again.
   const chart = el("div", "scipy-chart", "", place);
   chart.tabIndex = 0;
+  chart.dataset.figureControl = "scipy-chart";
   const legend = el("ul", "scipy-key", "", place);
   legend.setAttribute("aria-label", "What the marks mean");
   const caption = el("p", "scipy-caption", "", place);
   const reading = el("p", "scipy-reading", "", place);
-  reading.setAttribute("aria-live", "polite");
+  // Where the page draws the sentence a second time, as the full record does, the copy speaks only while the reader works
+  // in it, so that a pull both forms answer is read out once, by the reading's.
+  reading.setAttribute("aria-live", context?.copy ? "off" : "polite");
+  if (context?.copy) {
+    place.addEventListener("focusin", () => reading.setAttribute("aria-live", "polite"));
+    place.addEventListener("focusout", event => {
+      if (!place.contains(event.relatedTarget ?? null)) reading.setAttribute("aria-live", "off");
+    });
+  }
   const more = el("button", "scipy-more", "Show the numbers", place);
   more.type = "button";
+  more.dataset.figureControl = "scipy-numbers";
   more.setAttribute("aria-expanded", "false");
   const table = el("div", "scipy-table", "", place);
   table.hidden = true;
-  const state = {row: 0, cursor: null, exact: null, pulled: null, timer: null, nothing: null, world: null};
+  // chosen: the reader has picked a setting, with the keys or on a bar. The page's one move is for a reader who has not
+  // picked one yet, so it leaves what they picked as it is. A tab only changes which quantity is held, so after one the
+  // move still plays, along that quantity.
+  const state = {row: 0, cursor: null, exact: null, pulled: null, timer: null, nothing: null, world: null, chosen: false};
 
   const buttons = form.rows.map((row, i) => {
     if (!tabs) return null;
     const button = el("button", "scipy-tab", label(row.name), tabs);
     button.type = "button";
+    button.dataset.figureControl = `scipy-tab-${row.name}`;
     button.addEventListener("click", () => { stop(); choose(i); });
     return button;
   });
@@ -469,7 +493,7 @@ export function show(place, check, context = {}) {
       }
       if (bar.worstBroken.length) draw("text", {x: cx, y: (top + bottom) / 2 + 4, class: "broken-mark", "text-anchor": "middle"}, group, "✕");
       const hit = draw("rect", {x: cx - Math.max(barW, plotW / n) / 2, y: SIZE.top, width: Math.max(barW, plotW / n), height: plotH, class: "hit"}, group);
-      hit.addEventListener("click", () => { stop(); state.pulled = null; state.nothing = null; point(i); });
+      hit.addEventListener("click", () => { stop(); state.chosen = true; state.pulled = null; state.nothing = null; point(i); });
     });
     const boxes = [];
     const capsule = (cx, best, worst, value, kind) => {
@@ -680,6 +704,7 @@ export function show(place, check, context = {}) {
     if (go === undefined) return;
     event.preventDefault();
     stop();
+    state.chosen = true;
     state.pulled = null;
     point(Math.min(r.bars.length - 1, Math.max(0, go)));
   });
@@ -805,9 +830,11 @@ export function show(place, check, context = {}) {
   }
 
   // The page asks for the one move when the sentence is read. A form drawn again under a pulled thread has been told that
-  // world by then, and the move would put back the claim's own, so it leaves the pull on show. A press on the glyph plays it.
-  const made = {move: () => { if (!state.world) move(); }, pull, replay: move, mark};
+  // world by then, and the move would put back the claim's own, so it leaves the pull on show. Where the reader picked a
+  // setting before it, the move leaves it, and the focus, where they are. A press on the glyph plays it.
+  const made = {move: () => { if (!state.world && !state.chosen) move(); }, pull, replay: move, mark};
   forms.set(check, made);
+  byPlace.set(place, made);
   choose(0);
   point(Math.max(0, target(row()).from), true);
   reading.textContent = barWords(form, row(), state.cursor);

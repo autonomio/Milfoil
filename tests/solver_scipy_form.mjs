@@ -16,6 +16,7 @@ Element.prototype.setPointerCapture = function (id) { this.captured = id; };
 Element.prototype.hasPointerCapture = function (id) { return this.captured === id; };
 const {show, glyph, num, snap} = await import("../milfoil/web/solvers/scipy.js");
 const {drawThread} = await import("../milfoil/web/thread.js");
+const {keepFocus} = await import("../milfoil/web/solver-forms.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -155,18 +156,21 @@ for (const file of process.argv.slice(2)) {
     }
   });
 
-  // The move: from the reader's own setting to the nearest bar where even the worst found will do.
+  // The move: from the reader's own setting to the nearest bar where even the worst found will do. The page makes it for a
+  // reader who has not picked a setting yet, as in a form just drawn; the keys above picked one in this form.
   if (tabs.length) click(tabs[0]);
   const first = rows[0], meets = shows.meets[first], reach = shows.reach[first];
   const own = shows.decide?.[first] ? shows.decide[first].anyway : shows.quantities[first].best;
   const at = shows.decide?.[first]?.options ? reach.findIndex(cells => String(cells[0]) === String(own))
     : reach.reduce((b, cells, i) => Math.abs(cells[0] - own) < Math.abs(reach[b][0] - own) ? i : b, 0);
-  made.move();
+  const fresh = new Element("div");
+  show(fresh, check).move();
   const good = meets.map((ok, i) => ok ? i : -1).filter(i => i >= 0);
   const to = good.length ? good.reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a) : at;
-  expect(marked(host)[0] === to, `${name}: the move ends at bar ${to}, the nearest that holds, not ${marked(host)[0]}`);
-  if (!good.length) expect(reading.textContent.startsWith("At no setting SciPy tried"), `${name}: with no bar that holds, the move says so`);
-  else if (to !== at) expect(/^The nearest setting to (what you would do anyway|what you lean to|the best guess) where even the worst found is/.test(reading.textContent), `${name}: the move says why it stops there`);
+  const moved = fresh.querySelector("p.scipy-reading").textContent;
+  expect(marked(fresh)[0] === to, `${name}: the move ends at bar ${to}, the nearest that holds, not ${marked(fresh)[0]}`);
+  if (!good.length) expect(moved.startsWith("At no setting SciPy tried"), `${name}: with no bar that holds, the move says so`);
+  else if (to !== at) expect(/^The nearest setting to (what you would do anyway|what you lean to|the best guess) where even the worst found is/.test(moved), `${name}: the move says why it stops there`);
 
   // The thread: one quantity moved walks to its bar; between two bars both are marked; anything else has nothing.
   const numeric = !shows.decide?.[first]?.options;
@@ -199,6 +203,7 @@ for (const file of process.argv.slice(2)) {
   // The glyph under the sentence: one mark per bar of the first quantity, and a press replays the move.
   const sentence = new Element("p");
   sentence.textContent = check.details.says;
+  new Element("div").append(sentence, host);  // As the page puts them: the form right after its own sentence.
   glyph(sentence, check);
   const mark = sentence.querySelector("button");
   expect(mark && mark.classes().includes("scipy-glyph"), `${name}: the glyph sits with the sentence`);
@@ -254,6 +259,106 @@ for (const file of process.argv.slice(2)) {
     redrawn.pull(null);
     redrawn.move();
     expect(marked(again)[0] === to, `${name}: back on its own world, the move does not play: ${marked(again)}`);
+  }
+
+  // A bar with numbers that the move would leave: the furthest from where the move ends, and not where it starts if it can be.
+  const away = reach.map((cells, i) => [cells, i]).filter(([cells, i]) => i !== to && cells[1] !== null && cells[2] !== null).map(([, i]) => i)
+    .sort((a, b) => (b !== at) - (a !== at) || Math.abs(b - to) - Math.abs(a - to))[0];
+
+  // Where the page draws the sentence a second time, the copy's reading speaks only while the reader works in it, so that a
+  // pull both forms answer is read out once (milfoil/web/solvers/README.md). Moving between its own controls keeps it on.
+  {
+    const copied = new Element("div");
+    show(copied, check, {copy: true});
+    const live = node => node.querySelector("p.scipy-reading").getAttribute("aria-live");
+    const tell = (type, event = {}) => (copied.listeners[type] ?? []).forEach(listen => listen(event));
+    const heard = [live(copied)];
+    tell("focusin");
+    heard.push(live(copied));
+    tell("focusout", {relatedTarget: copied.querySelector("button")});
+    heard.push(live(copied));
+    tell("focusout", {relatedTarget: null});
+    heard.push(live(copied), live(host));
+    expect(heard.join() === "off,polite,polite,off,polite",
+      `${name}: a copy's reading speaks as ${heard.slice(0, 4).join(", then ")} as the reader comes, moves within and leaves; the reading's as ${heard[4]}`);
+  }
+
+  // Every control the keyboard reaches has its own name, so the page gives it back the focus when it draws the claim again:
+  // in a form put where the page puts it, the one that had the focus has it again in the form drawn after it.
+  {
+    const frames = [], raf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    const room = new Element("div");
+    room.connected = true;
+    const drawn = () => {
+      const place = new Element("div");
+      place.className = "solver-form";
+      place.dataset.solver = "scipy";
+      room.replaceChildren(place);
+      show(place, check);
+      return [...place.descendants()].filter(node => node.tagName === "button" || node.tabIndex >= 0);
+    };
+    const named = drawn().map(node => node.dataset.figureControl);
+    expect(named.length && named.every(control => control?.startsWith("scipy-")) && new Set(named).size === named.length,
+      `${name}: the form's controls are named ${named}`);
+    for (const control of named.filter(Boolean)) {
+      room.querySelectorAll("[data-figure-control]").find(node => node.dataset.figureControl === control).focus();
+      const back = keepFocus(room);
+      drawn();
+      back();
+      frames.splice(0).forEach(fn => fn());
+      const now = document.activeElement;
+      expect(now?.isConnected && now.dataset.figureControl === control, `${name}: ${control} has not got the focus back in the form drawn again`);
+    }
+    globalThis.requestAnimationFrame = raf;
+  }
+
+  // The page makes the one move when the sentence is read, and the reader may have picked a setting before that, with the
+  // keys or on a bar. The move leaves what they picked, still and in motion, and the focus with it.
+  if (away !== undefined) {
+    const motion = document.documentElement.dataset.motion, media = globalThis.matchMedia, later = globalThis.setTimeout, cancel = globalThis.clearTimeout;
+    const timers = new Map();
+    let count = 0;
+    globalThis.setTimeout = fn => (timers.set(++count, fn), count);
+    globalThis.clearTimeout = key => timers.delete(key);
+    const played = () => { for (let n = 0; timers.size && n < 1000; n++) { const [key, fn] = timers.entries().next().value; timers.delete(key); fn(); } };
+    for (const calm of [true, false]) {
+      document.documentElement.dataset.motion = calm ? "reduced" : "full";
+      globalThis.matchMedia = () => ({matches: calm});
+      for (const way of ["keys", "bar"]) {
+        const again = new Element("div"), drawn = show(again, check), line = again.querySelector("p.scipy-reading");
+        const strip = again.querySelector("div.scipy-chart");
+        strip.focus();
+        if (way === "keys") { press(strip, "Home"); for (let i = 0; i < away; i++) press(strip, "ArrowRight"); }
+        else click(bars(again).find(g => g.getAttribute("data-i") === String(away)).querySelectorAll("rect").find(node => node.classes().includes("hit")));
+        played();
+        const picked = [line.textContent, JSON.stringify(marked(again))].join("|");
+        drawn.move();
+        played();
+        expect([line.textContent, JSON.stringify(marked(again))].join("|") === picked && document.activeElement === strip,
+          `${name}: ${calm ? "still" : "in motion"}, the page's move undid the setting the reader picked on a ${way === "keys" ? "key" : "bar"}: bar ${away}, now ${marked(again)}`);
+      }
+    }
+    Object.assign(globalThis, {matchMedia: media, setTimeout: later, clearTimeout: cancel});
+    document.documentElement.dataset.motion = motion;
+  }
+
+  // A sentence drawn twice, as the full record repeats the reading's, has a form after each. Each glyph plays the move of the
+  // form after its own sentence, not of the one drawn last.
+  if (away !== undefined) {
+    const page = new Element("div");
+    const copies = [false, true].map(copy => {
+      const sentence = new Element("p"), place = new Element("div");
+      sentence.textContent = check.details.says;
+      page.append(sentence, place);
+      glyph(sentence, check);
+      const drawn = show(place, check, {copy});
+      drawn.pull({[first]: reach[away][0]});
+      return {sentence, place};
+    });
+    click(copies[0].sentence.querySelector("button"));
+    expect(marked(copies[0].place)[0] === to && marked(copies[1].place)[0] === away,
+      `${name}: the reading's glyph played ${marked(copies[0].place)[0] === to ? "its own move" : "the copy's move"}: bars ${marked(copies[0].place)} and ${marked(copies[1].place)}`);
   }
 
   const text = words(host) + " " + words(sentence);
