@@ -29,7 +29,8 @@ from . import Card, Code
 
 
 LIMIT = 100_000  # Z3's own resource units for one question.
-BUDGET = 3_000_000  # The same for every question about the other starting points together.
+BUDGET = 500_000  # The same for every question about the other starting points together. An answer that itself took
+# as much leaves them out.
 WORK = 20_000_000  # Intervals: parts of the formula times boxes, for the whole ranges.
 STEP = 2_000_000  # Intervals: the same for one smaller box.
 SPREAD = 40_000_000  # Intervals: the same for the other starting points together.
@@ -831,15 +832,24 @@ def z3(engine, model):
     def budget():
         return min(BUDGET - ((exact.spent - base) if exact else 0), SPREAD - spent[0])
 
+    def spreading(share, center, op=None, limit=None):  # From the other starting points, while the budget lasts.
+        return further(share, center, op, limit) if budget() > 0 else ("open", None)
+
     shows = dict(kind="proof", result=m.result, unit=m.unit, op=m.op, limit=m.limit,
                  ranges={name: [m.quantities[name][key] for key in ("low", "best", "high")] for name in m.free},
                  units={name: m.quantities[name]["unit"] for name in m.free if m.quantities[name]["unit"]})
     if found == "case":
         nearest = m.holds(float(m.at(best)))
-        rows, left = _spread(m, further, _start_shown(m, best, safe, written, rounded=True), [point], budget)
+        first = _start_shown(m, best, safe, written, rounded=True)
+        if base >= BUDGET:  # The answer itself took as much as the other starting points may.
+            rows, left = [first], len(_starts(m))
+        else:
+            rows, left = _spread(m, spreading, first, [point], budget)
         shows |= dict(proved="some", starts=rows, left=left)
         if nearest and len(m.free) > 1:
             says += " It counts every mix of values inside your ranges as possible."
+        if base >= BUDGET and left:
+            says += " Finding it took Z3 so much work that it did not look from other starting points."
     elif found == "none":
         closest, reached, never = _closest(m, further)
         walls = _walls(m, exact.walls() if exact and "enclosure" not in used else None, closest)

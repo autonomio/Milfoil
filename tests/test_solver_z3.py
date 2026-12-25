@@ -157,6 +157,38 @@ class SmallModelTests(unittest.TestCase):
         closest = found["details"]["shows"]["closest"]
         self.assertEqual((closest["at"], closest["value"], closest["never"]), ({"x": 3}, 3, None))
 
+    def test_the_other_starting_points_share_half_a_million_units_and_a_costly_answer_leaves_them_out(self):
+        """From the review: the other starting points took over 3 million of Z3's units on one claim, and 183 of 233 CPU
+        seconds on another, whose answer had itself taken 900,000. They now share 500,000 units, and an answer that took
+        as much leaves them out and says so."""
+        import formalgen.solvers.z3 as solver
+        made, exact = [], solver._exact
+
+        def counted(*args, **kwargs):
+            made.append(exact(*args, **kwargs))
+            return made[-1]
+
+        def units(model):
+            made.clear()
+            with patch.object(solver, "_exact", counted):
+                found = ask(model)
+            return found, sum(reading.spent for reading in made if reading)
+
+        found, spent = units({"quantities": {"x": {"low": -0.3333333333333333, "high": 3, "best": 5.551115123125783e-17},
+                                             "y": {"low": 0.25, "high": 0.3333333333333333, "best": 0.2777777777777778},
+                                             "z": {"low": -0.3333333333333333, "high": 0.14285714285714285, "best": -0.19047619047619047}},
+                              "result": "r", "formula": "0.75*x**3 + 0.5*z*y + 0.5*y*y + 0.75*x*z", "claim": ["<", 10.325396825396828]})
+        self.assertEqual(found["status"], "counterexample")
+        self.assertLess(spent, 750_000, "The answer's own units and half a million for the other starting points, with one question over")
+        self.assertGreater(found["details"]["shows"]["left"], 0)
+        self.assertNotIn("other starting points", found["details"]["says"])
+        found, spent = units({"quantities": {name: {"low": 0, "high": 1} for name in "xyz"}, "result": "r",
+                              "formula": "x**12*y*z**3 - 3*x*y**11 + 0.5*x**7*y**5*z**2 + 0.1*x**3 - 0.2*z**9*y**2", "claim": ["<", 0.05]})
+        self.assertEqual(found["status"], "counterexample")
+        shows = found["details"]["shows"]
+        self.assertEqual((len(shows["starts"]), shows["left"]), (1, 42))
+        self.assertTrue(found["details"]["says"].endswith("Finding it took Z3 so much work that it did not look from other starting points."))
+
     def test_exp_log_sine_and_powers_give_the_same_bits_on_every_computer(self):
         """Z3's arithmetic on the interval path and at a point is made of + - * / and sqrt, which IEEE 754 rounds exactly,
         so every computer gives these bits. Each lies within two units in the last place of the true value."""
@@ -180,12 +212,14 @@ class SmallModelTests(unittest.TestCase):
                 self.assertLessEqual(abs(value - library(x)), 2 * math.ulp(library(x)), f"{name} at {x}")
 
     def test_twelve_long_names_stay_within_what_the_page_reads(self):
-        """From the review: twelve quantities with long names, every starting point worked out. Each start lists its box
-        and its case in the order of the ranges, so the names are sent once."""
+        """From the review: twelve quantities with long names, every starting point worked out, as on a claim cheap enough
+        for all of them. Each start lists its box and its case in the order of the ranges, so the names are sent once."""
+        import formalgen.solvers.z3 as solver
         names = [f"quantity_with_a_long_name_number_{k}".ljust(40, "x") for k in range(12)]
         model = {"quantities": {name: {"low": 0, "high": 1 + k % 3, "unit": "units of something"} for k, name in enumerate(names)},
                  "result": "r", "formula": " + ".join(f"{a}*{b}" for a, b in zip(names, names[1:] + names[:1])), "claim": ["<", 30]}
-        found = ask(model)
+        with patch.object(solver, "BUDGET", 10 ** 9):
+            found = ask(model)
         self.assertEqual(found["status"], "counterexample")
         shows = found["details"]["shows"]
         self.assertEqual(shows["left"], 0, "Every starting point is worked out")
