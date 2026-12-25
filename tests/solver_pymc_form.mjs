@@ -175,16 +175,22 @@ for (const file of process.argv.slice(2)) {
     expect(line.textContent.includes(`PyMC's draws give ${odds(chance)}`), `${name}: a step of the choice is looked up: ${line.textContent}`);
     form.pull({[choice]: (steps[0][0] + steps[1][0]) / 2});
     expect(line.textContent.includes("only at") && line.textContent.includes("Ask again"), `${name}: between steps it says so: ${line.textContent}`);
-    // A step's odds hold everything else as drawn. A world that moves anything else too, an unknown, another choice or
-    // the result as the thread moves it, gets no step's odds, in whichever order it names them.
+    // A step's odds hold everything else as drawn. A world that moves anything else too, an unknown or another choice,
+    // gets no step's odds, in whichever order it names them.
     const [last] = steps.at(-1), other = shows.columns[0], at = other.low + 0.2 * (other.high - other.low);
     const result = shows.columns.at(-1).name;
-    for (const world of [{[choice]: last, [other.name]: at}, {[other.name]: at, [choice]: last}, {[choice]: last, other_choice: 3},
-                         {[choice]: last, [result]: shows.claim[1] * 2}]) {
+    for (const world of [{[choice]: last, [other.name]: at}, {[other.name]: at, [choice]: last}, {[choice]: last, other_choice: 3}]) {
       form.pull(world);
       expect(line.textContent.startsWith(`PyMC worked out the odds at each ${choice} only with everything else as it drew it`) &&
              !/\d+%/.test(line.textContent) && root.querySelector("g.pymc-beads").classList.contains("pymc-lost"),
              `${name}: ${JSON.stringify(world)} is shown another world's odds: ${line.textContent}`);
+    }
+    // The thread passes the result it works out along with every pull. Moving the choice and that result is still the
+    // choice alone: the step's odds are for the worlds PyMC drew with it there.
+    for (const world of [{[choice]: last, [result]: shows.claim[1] * 2}, {[result]: shows.claim[1] * 2, [choice]: last}]) {
+      form.pull(world);
+      expect(line.textContent.startsWith(`At ${choice.replaceAll("_", " ")} `) && line.textContent.includes(`PyMC's draws give ${odds(steps.at(-1)[1])}`),
+             `${name}: ${JSON.stringify(world)} moves the choice alone, but gets: ${line.textContent}`);
     }
     form.pull(null);
   }
@@ -220,8 +226,8 @@ for (const file of process.argv.slice(2)) {
   said.getBoundingClientRect = () => ({top: 330, bottom: 356});
   const holder = new Element("div");
   holder.connected = true;
-  let chart = null, calls = 0;
-  const loader = {pull(own, world) { if (own === claim) form.pull(world); },
+  let chart = null, calls = 0, sent = null;
+  const loader = {pull(own, world) { if (own === claim) { sent = world; form.pull(world); } },
                   marks: own => own === claim ? [{solver: "pymc", sentence: said, place: host,
                                                   mark(layer, given) { chart = given; calls++; form.mark(layer, given); }}] : []};
   const thread = drawThread({holder, context: {claim, checks, model: spec}, forms: loader, add, button, icon, key: `claim-${name}`});
@@ -263,6 +269,24 @@ for (const file of process.argv.slice(2)) {
   step?.onkeydown({key: "ArrowDown", shiftKey: false, preventDefault() {}});
   await flush();
   expect(line.textContent === lineWas && marked() === was, `${name}: back on the claim's world, the band is not back as it was: ${line.textContent}`);
+  // A choice pulled alone on the real thread, which passes the result along with it: PyMC's odds at that step, or the
+  // steps it worked out, and never the words for a world that moves something else too.
+  if (choice) {
+    const knob = holder.querySelector(`[data-figure-control="given-${choice}"]`), result = shows.columns.at(-1).name;
+    const step = () => shows.choices[choice].find(([v]) => Math.abs(v - sent?.[choice]) <= 1e-9 * Math.max(1, Math.abs(v)));
+    const press = async key => { knob.onkeydown({key, shiftKey: false, preventDefault() {}}); await flush(); };
+    let presses = 0;
+    do {
+      await press("ArrowUp");
+      presses++;
+      expect(sent && Object.keys(sent).sort().join() === [choice, result].sort().join(), `${name}: the thread passed ${JSON.stringify(sent)}`);
+      expect(!line.textContent.includes("this world moves") && line.textContent.includes(step() ? "PyMC's draws give" : "only at"),
+             `${name}: a pull of ${choice} alone on the thread, to ${sent?.[choice]}, gets: ${line.textContent}`);
+    } while (!step() && presses < 40);
+    expect(step() && line.textContent.includes(`PyMC's draws give ${odds(step()[1])}: the same worlds, with ${choice.replaceAll("_", " ")} there`),
+           `${name}: at a step PyMC worked out, the thread's pull gets: ${line.textContent}`);
+    for (let n = 0; n < presses; n++) await press("ArrowDown");
+  }
   thread.dispose();
 }
 

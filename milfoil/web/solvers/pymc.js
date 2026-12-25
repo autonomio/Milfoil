@@ -410,7 +410,8 @@ export function show(place, check, context = {}) {
 
   // A pull of the claim's thread: the same draws counted again for that world, or a plain word where there is nothing.
   // A choice's odds were worked out at each step with everything else as PyMC drew it, so they answer only a world that
-  // moves that one choice and nothing else.
+  // moves that one choice and nothing else. The thread passes the result it works out along with every pull, and that
+  // result is not something else moved: the step's odds are for the worlds PyMC drew with the choice there.
   function pull(world) {
     pulled = []; said = null; when = "now"; elsewhere = false;
     const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
@@ -426,7 +427,7 @@ export function show(place, check, context = {}) {
     if (choices.length) {
       const [[name, value]] = choices, steps = shows.choices[name], wide = steps.at(-1)[0] - steps[0][0];
       const shown = `${label(name)} ${coarse(value, wide)}${units[name] ? " " + units[name] : ""}`;
-      const others = named.filter(([other]) => other !== name).map(([other]) => label(other));
+      const others = named.filter(([other]) => other !== name && other !== columns[result].name).map(([other]) => label(other));
       const hit = steps.find(([at]) => Math.abs(at - value) <= 1e-9 * Math.max(1, Math.abs(at)));
       said = others.length ? `PyMC worked out the odds at each ${label(name)} only with everything else as it drew it, and this world ` +
           `moves ${others.join(" and ")} too. Ask again to see it.` :
