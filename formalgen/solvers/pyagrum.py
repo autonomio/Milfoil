@@ -1119,11 +1119,14 @@ def _drawing(job):
 
 def _left_out(job, got):
     """The combinations of the ranges' lows, middles and highs left out, of how many, and why: where what is seen could not
-    happen, or where a group the effect needs would be empty. None where none were, or where the answer itself is unknown."""
+    happen, naming first a sign that could not be seen even on its own at every one of them, or where a group the effect
+    needs would be empty. None where none were, or where the answer itself is unknown."""
     grid = got.get("grid", [])
     if job["kind"] == "diagnose":
-        left, signs = sum(row is None for row in grid), job["question"]["seen"]
-        why = f"{_given(signs, _sayer(job))} could not be seen{' together' if len(signs) > 1 else ''}"
+        out, seen = [row["left_out"] for row in grid if isinstance(row, dict)], job["question"]["seen"]
+        left, never = len(out), [name for name in seen if out and all(name in names for names in out)]
+        why = (f"{_given({name: seen[name] for name in never}, _sayer(job))} could not be seen" if never else
+               f"{_given(seen, _sayer(job))} could not be seen{' together' if len(seen) > 1 else ''}")
     elif job["kind"] == "effect" and got["found"]["fair"] is not None:
         left, why = sum(row[0] is None for row in grid), "a group the answer needs would be empty"
     else:
@@ -1187,7 +1190,7 @@ def _effect_evidence(job, got):
 def _diagnose_evidence(job, got):
     ask, found, margins = job["question"], got["found"], got.get("margins")
     few, value = _few(job, margins), found["belief"][ask["claim"][0]]
-    left, grid = _left_out(job, got), [row for row in got.get("grid", []) if row is not None]
+    left, grid = _left_out(job, got), [row for row in got.get("grid", []) if not isinstance(row, dict)]
     room = _room(value, None if few else margins and margins.get("belief"),
                  grid and [min(r[0] for r in grid), max(r[0] for r in grid)])
     says = _diagnose_says(job, found, margins, few) + (" " + _left_out_says(left) if left else "")
