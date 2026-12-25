@@ -135,16 +135,20 @@ for (const file of process.argv.slice(2)) {
     expect(key.includes("your limit") && key.includes("inside your limit"), `${name}: the key names the limit and the colours`);
     expect(key.includes("where even the worst found at the settings searched is") === (shows.holds[row] || []).length > 0,
            `${name}: the key names the strip, and what it rests on, only where there is one`);
-    // A plan is the best only where every plan was tried or milp proved it; else it is the best a search found.
+    // A plan is the best only where every plan was tried or milp proved it; else it is the best a search found. One that
+    // breaks a need is the closest, as the words call it.
     if (shows.plan && shows.decide?.[row] && String(shows.decide[row].best) !== String(shows.decide[row].anyway)) {
-      const found = !["every", "proved"].includes(shows.plan.how);
-      expect(key.includes("best plan found, as you expect") === found && (found || key.includes("best plan, as you expect")),
-             `${name}: the key says the best plan was ${found ? "found by a search" : "proved"}: ${key.slice(0, 300)}`);
+      const found = !["every", "proved"].includes(shows.plan.how), plan = (shows.plan.broken || []).length ? "closest plan" : "best plan";
+      expect(key.includes(`${plan} found, as you expect`) === found && (found || key.includes(`${plan}, as you expect`)),
+             `${name}: the key says the ${plan} was ${found ? "found by a search" : "proved"}: ${key.slice(0, 300)}`);
     }
+    if ((shows.plan?.broken || []).length) expect(!key.includes("best plan") && !verdict.textContent.includes("best plan"),
+                                                  `${name}: a plan that breaks a need is never called the best: ${verdict.textContent}`);
     // The rest of each plan, named choice by choice with its own value, whatever order the keys of decide came in.
     for (const [other, given] of Object.entries(shows.decide || {})) {
       if (other === row || given.options) continue;
       for (const [whose, value, said] of [["best plan", given.best, "best plan ("], ["best plan", given.best, "best plan found ("],
+                                          ["closest plan", given.best, "closest plan ("], ["closest plan", given.best, "closest plan found ("],
                                           ["anyway", given.anyway, "would do anyway ("]])
         if (Number.isInteger(value) && key.includes(said))
           expect(new RegExp(`\\b${label(other)} ${num(value).replace(".", "\\.")}\\b`).test(key), `${name}: on ${row}'s tab the key gives ${label(other)} its ${whose} value ${num(value)}: ${key.slice(0, 400)}`);

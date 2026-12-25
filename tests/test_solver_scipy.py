@@ -1,6 +1,7 @@
 """SciPy on the shared small model and with a plan written as code: what it finds, what it refuses, and that the same
 input gives the same evidence."""
 
+import ast
 import json
 import math
 from pathlib import Path
@@ -702,7 +703,116 @@ def contract(centre, half):
     return f"def plan(units):\n    need(abs(units - {centre}) <= {half}, \"the contract\")\n    return price * units - 0.8 * units\nprofit = plan(units=3000)"
 
 
+def bounds(floor, ceiling, anyway=0):
+    """A floor and a ceiling on units, each a need of its own."""
+    return (f"def plan(units):\n    need(units >= {floor}, \"the floor\")\n    need(units <= {ceiling}, \"the ceiling\")\n"
+            f"    return price * units - 0.8 * units\nprofit = plan(units={anyway})")
+
+
+def longest():
+    """The reviewer's longest page: names at their 40-character cap, every range near 1e15, so that each number tidied to six
+    digits is written out in full, and 12 needs that break at the worst."""
+    def name(prefix, i):
+        return (prefix + f"{i:02d}" + "q" * 40)[:40]
+
+    m, e, c, big = [name("m", i) for i in range(12)], [name("e", i) for i in range(12)], [name("c", i) for i in range(6)], 3.87654321e14
+    code = (f"def plan({', '.join(c)}):\n" + "".join(f"    need({u} <= {big * 0.5:.6g} + 0 * {x}, \"need {k}\")\n" for k, (u, x) in enumerate(zip(m, c * 2)))
+            + f"    return {' + '.join(f'0.5 * {x}' for x in c)} + {' + '.join(f'0.1 * {u}' for u in m + e)}\n" + f"load = plan({', '.join(f'{x}=1' for x in c)})")
+    model = dict(quantities={u: dict(low=-big, high=big) for u in m}, result="load", formula=" + ".join(f"0.1 * {u}" for u in m), claim=["<=", big])
+    return model, dict(code=code, decide={x: dict(low=-big, high=big) for x in c}, quantities={u: dict(low=-big, high=big) for u in e})
+
+
+def straight(code):
+    """SciPy's reading of a plan, alone: whether milp may prove it."""
+    from formalgen.solvers import scipy as code_path
+    root = ast.parse(code)
+    plan = {node.name: node for node in root.body if isinstance(node, ast.FunctionDef)}[root.body[-1].value.func.id]
+    return code_path._straight(root, plan, dict(x=dict(low=0, high=10)))
+
+
 FROZEN = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="score", formula="5 + 0 * u", claim=["<=", 6])
+SMALL_GRANT = dict(GRANT, formula="price * 300 - 0.8 * 300", claim=[">=", 50])
+PROFIT = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="profit", unit="EUR", formula="0 * u + 1", claim=[">=", 200])
+SWEET = "max(0.0, 300.0 - 200.0 * abs(x - 2.5))"  # Up to 300 more near x 2.5, gone 1.5 either side.
+BUMP = "max(0.0, 1 - abs(x - 3.7) / 0.001) * 1000"  # 1,000 more in a bump 0.002 wide at x 3.7.
+# Every way the reviewers and the builder found for a bent term to reach the result past the straight reading.
+BENT = {
+    "a list in a dict": f"def plan(x):\n    parts = {{'sales': [10.0 * x]}}\n    parts['sales'].append({SWEET})\n    return sum(parts['sales']) + 0 * u\nprofit = plan(x=0)",
+    "a helper that appends": f"def add(store, v):\n    store.append(v)\n    return 0\ndef plan(x):\n    parts = [10.0 * x]\n    add(parts, {SWEET})\n    return sum(parts) + 0 * u\nprofit = plan(x=0)",
+    "a list in a list": f"def plan(x):\n    box = [[0.0]]\n    box[0].append({BUMP})\n    return x + box[0][-1] + 0 * u\nprofit = plan(x=0)",
+    "a second name": f"def plan(x):\n    a = [0.0]\n    b = a\n    b.append({BUMP})\n    return x + a[-1] + 0 * u\nprofit = plan(x=0)",
+    "a function inside the plan": f"def plan(x):\n    def bump():\n        return {BUMP}\n    return x + bump() + 0 * u\nprofit = plan(x=0)",
+    "handed on in a star": f"def add(*vs):\n    return sum(vs)\ndef plan(x):\n    return add(x, {BUMP}) + 0 * u\nprofit = plan(x=0)",
+    "handed on by keyword": f"def add(a, *, b=0.0):\n    return a + b\ndef plan(x):\n    return add(x, b={BUMP}) + 0 * u\nprofit = plan(x=0)",
+    "a loop over rows": f"def plan(x):\n    table = [[0.0]]\n    for row in table:\n        row.append({BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "a comprehension over rows": f"def plan(x):\n    table = [[0.0]]\n    [row.append({BUMP}) for row in table]\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "a sorted median": "def plan(x):\n    parts = [0.0, 1000000.0 * (x - 3.699), -1000000.0 * (x - 3.701)]\n    parts.sort()\n    return x + parts[1] + 0 * u\nprofit = plan(x=0)",
+    "a row by name": f"def plan(x):\n    table = [[0.0]]\n    row = table[0]\n    row.append({BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "a list put in a list": f"def plan(x):\n    inner = [0.0]\n    table = [inner]\n    inner.append({BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "a helper hands it back": f"def same(v):\n    return v\ndef plan(x):\n    table = [[0.0]]\n    row = same(table[0])\n    row.append({BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "get, then append": f"def plan(x):\n    d = {{'s': [0.0]}}\n    d.get('s').append({BUMP})\n    return x + sum(d['s']) + 0 * u\nprofit = plan(x=0)",
+    "added in place by a second name": f"def plan(x):\n    a = [0.0]\n    b = a\n    b += [{BUMP}]\n    return x + sum(a) + 0 * u\nprofit = plan(x=0)",
+    "a copy keeps the rows": f"def plan(x):\n    table = [[0.0]]\n    rows = list(table)\n    rows[0].append({BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "unpacked rows": f"def plan(x):\n    table = [[0.0], [0.0]]\n    first, second = table\n    first.append({BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "a helper changes a row": f"def add(rows, v):\n    rows[0].append(v)\n    return 0\ndef plan(x):\n    table = [[0.0]]\n    add(table, {BUMP})\n    return x + sum(table[0]) + 0 * u\nprofit = plan(x=0)",
+    "a helper kept by its result": f"def add(store, v):\n    store.append(v)\n    return 0.0\ndef plan(x):\n    parts = [0.0]\n    y = add(parts, {BUMP})\n    return x + sum(parts) + y + 0 * u\nprofit = plan(x=0)",
+    "one list twice to a helper": f"def add(a, b, v):\n    a.append(v)\n    return sum(b)\ndef plan(x):\n    parts = [0.0]\n    return x + add(parts, parts, {BUMP}) + 0 * u\nprofit = plan(x=0)",
+    "a helper that calls itself": f"def deep(store, v, n):\n    if n > 0:\n        return deep(store, v, n - 1)\n    store.append(v)\n    return 0.0\ndef plan(x):\n    parts = [0.0]\n    deep(parts, {BUMP}, 10)\n    return x + sum(parts) + 0 * u\nprofit = plan(x=0)",
+    "a list picked by if": f"def plan(x):\n    a = [0.0]\n    b = [0.0]\n    c = a if True else b\n    c.append({BUMP})\n    return x + sum(a) + 0 * u\nprofit = plan(x=0)",
+    "a list picked by or": f"def plan(x):\n    a = [0.0]\n    c = a or [1.0]\n    c.append({BUMP})\n    return x + sum(a) + 0 * u\nprofit = plan(x=0)",
+    "the larger of two lists": f"def plan(x):\n    a = [0.0]\n    b = [0.0, 0.0]\n    c = max(a, b)\n    c.append({BUMP})\n    return x + sum(b) + 0 * u\nprofit = plan(x=0)",
+    "a pop after a sort": "def plan(x):\n    parts = [0.0, 1000000.0 * (x - 3.699), -1000000.0 * (x - 3.701)]\n    parts.sort()\n    parts.pop()\n    return x + parts[-1] + 0 * u\nprofit = plan(x=0)",
+    "a helper puts one list in another": f"def put(box, row):\n    box.append(row)\n    return 0.0\ndef plan(x):\n    box = [[0.0]]\n    row = [0.0]\n    put(box, row)\n    row.append({BUMP})\n    return x + sum(box[-1]) + 0 * u\nprofit = plan(x=0)",
+    "a pair handed to a helper": f"def put(pair):\n    pair[0].append(pair[1])\n    return 0.0\ndef plan(x):\n    parts = [0.0]\n    put([parts, {BUMP}])\n    return x + sum(parts) + 0 * u\nprofit = plan(x=0)",
+    "the items of a dict": f"def plan(x):\n    d = {{'s': [0.0]}}\n    for k, v in d.items():\n        v.append({BUMP})\n    return x + sum(d['s']) + 0 * u\nprofit = plan(x=0)",
+    "rows zipped": f"def plan(x):\n    rows = [[0.0]]\n    for r, w in zip(rows, [1.0]):\n        r.append({BUMP} * w)\n    return x + sum(rows[0]) + 0 * u\nprofit = plan(x=0)",
+    "a slice stored": f"def plan(x):\n    a = [0.0]\n    a[:] = [{BUMP}]\n    return x + sum(a) + 0 * u\nprofit = plan(x=0)",
+    "an item of an item stored": f"def plan(x):\n    t = [[0.0]]\n    t[0][0] = {BUMP}\n    return x + t[0][0] + 0 * u\nprofit = plan(x=0)",
+    "a dict keyed by a choice": "def plan(x):\n    return dict(zip([3.0, x], [1.0, 1000.0]))[3.0] + 0 * u\nprofit = plan(x=0)",
+    "a set of choices": "def plan(x):\n    return len({x, 3.0}) * 1000 + 0 * u\nprofit = plan(x=0)",
+    "a helper needs abs": "def check(v):\n    need(abs(v - 3) <= 1)\n    return v\ndef plan(x):\n    return check(x) + 0 * u\nprofit = plan(x=0)",
+    "a helper keyed by name": f"def add(v, *, store):\n    store.append(v)\n    return 0.0\ndef plan(x):\n    parts = [0.0]\n    add({BUMP}, store=parts)\n    return x + sum(parts) + 0 * u\nprofit = plan(x=0)",
+}
+# Lists and a helper that look as if they could bend the plan, and do not: milp still proves it.
+STRAIGHT = {
+    "lists kept straight": "def plan(x):\n    parts = {'s': [x]}\n    parts['s'].append(2 * x)\n    rows = [[x]]\n    rows[0].append(x)\n    return sum(parts['s']) + sum(rows[0]) + 0 * u\nprofit = plan(x=0)",
+    "a helper kept straight": "def add(store, v):\n    store.append(v)\n    return 0.0\ndef plan(x):\n    parts = [x]\n    add(parts, 2 * x)\n    need(sum(parts) <= 20)\n    return sum(parts) + 0 * u\nprofit = plan(x=0)",
+}
+
+
+class StraightTests(unittest.TestCase):
+    """milp is said to prove a plan only where the reading shows it straight; whatever the reading cannot follow, the search
+    takes, and the words say so."""
+
+    def setUp(self):
+        self.enterContext(patch.object(solving, "FULLER", solving.CODE))
+
+    def test_no_bent_term_hides_from_the_straight_reading(self):
+        for name, code in BENT.items():
+            with self.subTest(name):
+                self.assertFalse(straight(code))
+        for name, code in STRAIGHT.items():
+            with self.subTest(name):
+                self.assertTrue(straight(code))
+
+    def test_a_plan_bent_through_a_list_is_searched_and_never_said_to_be_proved(self):
+        # By hand: 10 x and up to 300 more near x 2.5, so x 2.5 gives 325 EUR, against 100 EUR at x 10.
+        for name in ("a list in a dict", "a helper that appends"):
+            with self.subTest(name):
+                row = evidence(PROFIT, scipy=dict(code=BENT[name], decide=dict(x=dict(low=0, high=10))))
+                self.assertEqual(row["details"]["shows"]["plan"]["how"], "search")
+                self.assertIn("the best plan a search found is x 2.5, for profit 325 EUR", row["details"]["says"])
+                self.assertNotIn("No plan reaches", row["details"]["says"])
+        # By hand, x 6.67 gives 20 EUR, the most the need allows: a straight plan is still proved.
+        row = evidence(PROFIT, scipy=dict(code=STRAIGHT["a helper kept straight"], decide=dict(x=dict(low=0, high=10))))
+        self.assertEqual(row["details"]["shows"]["plan"]["how"], "proved")
+        self.assertIn("No plan reaches at least 200 EUR, even then.", row["details"]["says"])
+
+    def test_the_plan_is_the_function_the_last_line_calls(self):
+        # A helper written after the plan, with an argument of the same name. By hand the plan gives 1,000 x: 10,000 EUR at x 10.
+        code = "def plan(x):\n    return -twice(x) + 0 * u\ndef twice(x):\n    return -1000 * x\nprofit = plan(x=0)"
+        says = evidence(PROFIT, scipy=dict(code=code, decide=dict(x=dict(low=0, high=10))))["details"]["says"]
+        self.assertIn("the best plan is x 10, for profit 10,000 EUR", says)
 
 
 class CodePlanTests(unittest.TestCase):
@@ -794,9 +904,50 @@ class CodePlanTests(unittest.TestCase):
         says = evidence(dict(GRANT, claim=[">=", 2550]), scipy=dict(code=grant(300, 2500), decide=decide))["details"]["says"]
         self.assertIn("No plan a search found reaches at least 2,550 EUR, even then.", says)
         self.assertNotIn("No plan reaches", says)
-        # By hand, units from 7,321.3 to 7,321.7 keep the contract.
-        says = evidence(GRANT, scipy=dict(code=contract(7321.5, 0.2), decide=dict(units=dict(low=0, high=10000, unit="units"))))["details"]["says"]
-        self.assertIn("No plan a search found keeps the contract, even if things go as you expect.", says)
+        # By hand no plan keeps a floor of 723.8 and a ceiling of 723.2; a search says only what it found. The closest is
+        # written with the digits that give how far it misses each need.
+        says = evidence(SMALL_GRANT, scipy=dict(code=bounds(723.8, 723.2), decide=dict(units=dict(low=0, high=1000, unit="units"))))["details"]["says"]
+        self.assertIn("No plan a search found keeps the floor and the ceiling together, even if things go as you expect.", says)
+        closest = re.search(r"The closest a search found is units ([\d.]+), which misses the floor by ([\d.]+) and misses the ceiling by ([\d.]+)\.", says)
+        units = float(closest.group(1))
+        self.assertEqual((small_model.show(723.8 - units, 3), small_model.show(units - 723.2, 3)), closest.groups()[1:])
+
+    def test_how_far_a_plan_misses_a_need_leads_the_search_to_one_that_keeps_it(self):
+        # By hand: only units within 0.3 of 7,323.5 keep the contract, and the most of them, 7,323.8, give 1,464.76 EUR.
+        says = evidence(GRANT, scipy=dict(code=contract(7323.5, 0.3), decide=dict(units=dict(low=0, high=10000, unit="units"))))["details"]["says"]
+        self.assertIn("the best plan a search found is units 7,323.8, for profit 1,465 EUR", says)
+        # No whole number keeps both a floor of 7,323.2 and a ceiling of 7,323.8: 7,323 and 7,324 come closest, by 0.2.
+        decide = dict(units=dict(low=0, high=10000, unit="units", whole=True))
+        says = evidence(GRANT, scipy=dict(code=bounds(7323.2, 7323.8, 3000), decide=decide))["details"]["says"]
+        self.assertIn("The closest a search found is units 7,323, which misses the floor by 0.2.", says)
+
+    def test_no_plan_keeps_names_the_needs_no_plan_keeps_together(self):
+        decide = dict(units=dict(low=0, high=1000, unit="units", whole=True))
+        # By hand: every whole number from 724 keeps the floor of 723.2, and every one up to 723 the ceiling of 723.8, but none
+        # keeps both. 723 misses the floor by 0.2.
+        says = evidence(SMALL_GRANT, scipy=dict(code=bounds(723.2, 723.8), decide=decide))["details"]["says"]
+        self.assertIn("No plan in your ranges keeps the floor and the ceiling together, even if things go as you expect. "
+                      "The closest in your ranges is units 723, which misses the floor by 0.2.", says)
+        # A floor above the range no plan keeps even alone, so it is named alone: 500 keeps the ceiling, 1,500 short of the floor.
+        says = evidence(SMALL_GRANT, scipy=dict(code=bounds(2000, 500), decide=decide))["details"]["says"]
+        self.assertIn("No plan in your ranges keeps the floor, even if things go as you expect. "
+                      "The closest in your ranges is units 500, which misses the floor by 1,500.", says)
+
+    def test_a_tie_as_expected_is_broken_among_the_tied_plans_alone(self):
+        # By hand: as expected every x from 5 to 8 gives 5 and keeps the cap, and at the worst, u 2, none of them does. The plan
+        # named is one of them, never x 4, which keeps the cap at the worst but gives 4, below the claim.
+        model = dict(quantities=dict(u=dict(low=0.5, high=2, best=1)), result="profit", unit="EUR", formula="u * 3", claim=[">=", 4.5])
+        code = "def plan(x):\n    need(x * u <= 8, \"the cap\")\n    return min(x, 5.0)\nprofit = plan(x=0)"
+        says = evidence(model, scipy=dict(code=code, decide=dict(x=dict(low=0, high=10, whole=True))))["details"]["says"]
+        self.assertIn("the best plan is x 5, for profit 5 EUR", says)
+        self.assertNotIn("No plan reaches", says)
+
+    def test_the_page_bound_holds_every_number_at_its_longest(self):
+        from formalgen.solvers import scipy as code_path
+        model, spec = longest()
+        shows = evidence(model, scipy=spec)["details"]["shows"]
+        bound, _ = code_path._bound(Model(model).decided(), fuller_model._job("scipy", spec, Model(model).decided()))
+        self.assertLessEqual(len(json.dumps(shows)), bound)
 
     def test_every_plan_named_keeps_as_written_what_it_is_said_to_keep(self):
         cases = [(contract(7321, 3), dict(units=dict(low=0, high=10000, unit="units"))),
@@ -859,6 +1010,31 @@ class CodePlanTests(unittest.TestCase):
         # A method called where it is named stays legal.
         code = "kept = [1, 2]\ndef plan(x):\n    k = kept.copy()\n    k.append(x)\n    return 5 + 0 * sum(k) + 0 * u\nscore = plan(x=3)"
         self.assertEqual(evidence(FROZEN, scipy=dict(code=code, decide=decide))["status"], "supported")
+
+    def test_nothing_the_first_plan_would_use_up_hides_from_the_freeze(self):
+        def take(*, g=(i for i in range(3))):
+            return next(g)
+
+        def make():
+            g = (i for i in range(3))
+
+            def kept():
+                return next(g)
+            return kept
+
+        # Inside a set, as a dict's key, in a tuple in a set, as a default only named, or kept by a function made in another.
+        for value, words in (({(i for i in range(3))}, "kept"), ({(i for i in range(3)): 1}, "kept"), ({(zip(range(3), range(3)),)}, "kept"),
+                             (take, "a default of take"), (make(), "what kept keeps")):
+            with self.subTest(words=words, kind=type(value).__name__):
+                with self.assertRaises(_scipy_run._Spent) as raised:
+                    _scipy_run._frozen(value, "kept")
+                self.assertEqual(str(raised.exception), words)
+        # As a run meets it: each plan would read the next number, so what they would do anyway would give 1,280 EUR, not 0.
+        code = ("gens = {(i for i in range(100000))}\ndef plan(x):\n    total = 0\n    for g in gens:\n        for v in g:\n"
+                "            total = total + v\n            break\n    return x + total + 0 * u\nprofit = plan(x=0)")
+        row = evidence(PROFIT, scipy=dict(code=code, decide=dict(x=dict(low=0, high=10))))
+        self.assertEqual(row["status"], "error")
+        self.assertIn("gens is made before the plan, and the first plan to read it would use it up for every plan after", row["details"]["error"])
 
 
 if __name__ == "__main__":

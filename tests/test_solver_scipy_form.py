@@ -31,6 +31,13 @@ NARROW = dict(model=dict(quantities=dict(price=dict(low=0.9, high=1.1, best=1, u
                                      code="def plan(units):\n    need(abs(units - 7321.5) <= 2.0, \"the contract\")\n"
                                           "    return price * units - 0.8 * units\nprofit = plan(units=3000)")))
 
+# No whole number lies between the floor and the ceiling, so no plan keeps both: the plan named is the closest, never the best.
+APART = dict(model=dict(quantities=dict(price=dict(low=0.9, high=1.1, best=1, unit="EUR")), result="profit", unit="EUR",
+                        formula="price * 300 - 0.8 * 300", claim=[">=", 50]),
+             fuller=dict(scipy=dict(decide=dict(units=dict(low=0, high=1000, unit="units", whole=True)),
+                                    code="def plan(units):\n    need(units >= 723.2, \"the floor\")\n    need(units <= 723.8, \"the ceiling\")\n"
+                                         "    return price * units - 0.8 * units\nprofit = plan(units=0)")))
+
 
 class LivingFormTests(unittest.TestCase):
     def test_the_form_only_looks_up_what_scipy_returned(self):
@@ -39,7 +46,7 @@ class LivingFormTests(unittest.TestCase):
             self.skipTest("node is not installed")
         cases = {name: QUESTIONS[name] for name in ("caffeine", "bakery", "commute", "film_night", "workshop")}
         cases |= dict(till=dict(model=TILL), till_holds=dict(model=dict(TILL, claim=["<", 25])), till_nowhere=dict(model=dict(TILL, claim=["<", 0.2])),
-                      trough=dict(model=TROUGH), wavy=dict(model=WAVY), narrow=NARROW)
+                      trough=dict(model=TROUGH), wavy=dict(model=WAVY), narrow=NARROW, apart=APART)
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", solving.CODE):
             files = []
             for name, case in cases.items():

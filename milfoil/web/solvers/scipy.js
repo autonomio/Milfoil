@@ -120,8 +120,9 @@ function read(check) {
     // Each choice as the words write it: the number above is tidied, and rounded again it could break a need.
     said: {plan: plan.said?.anyway || {}, bestPlan: plan.said?.plan || {}},
   } : null;
-  // Only trying every plan, or milp's proof, makes a plan the best: one a search found is said to be found.
-  const best = code && !["every", "proved"].includes(plan.how) ? "best plan found" : "best plan";
+  // Only trying every plan, or milp's proof, makes a plan the best: one a search found is said to be found. Where it breaks
+  // a need, no plan keeps every need, and it is the closest, as the words call it.
+  const best = (code && (plan.broken || []).length ? "closest plan" : "best plan") + (code && !["every", "proved"].includes(plan.how) ? " found" : "");
   return {shows, rows, op, limit, code, best, result: shows.result, needs: (shows.needs || []).map(need => need.text), rough: new Set(shows.rough || []),
           bad: op === "<" || op === "<=" ? 1 : -1, span: values.length ? Math.max(...values) - Math.min(...values) : 0, anyway};
 }

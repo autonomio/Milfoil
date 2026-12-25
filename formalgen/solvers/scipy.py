@@ -611,28 +611,253 @@ def _need_words(node):
 
 # What keeps a straight line straight: adding, subtracting, and multiplying or dividing by what no choice touches.
 _SAME = {"float", "sum", "mean"}
+# What gives a number, a truth or a text: nothing that holds a list, dict or set.
+_ONE = {"abs", "all", "any", "bool", "ceil", "cos", "exp", "float", "floor", "int", "len", "log", "mean", "need", "range", "round", "sin", "sqrt"}
+_READS = {"cdf", "count", "index", "pdf", "pmf", "ppf", "sf"}
+_COPIES = {"dict", "enumerate", "list", "max", "min", "reversed", "set", "sorted", "sum", "tuple", "zip"}  # What they give holds what they are handed.
+_VIEWS = {"copy", "get", "items", "keys", "pop", "values"}  # What these give holds the items of what they are called on.
+
+
+def _parts(node):
+    """The values an operation, and/or, if-else or tuple is made of."""
+    return [node.left, node.right] if isinstance(node, ast.BinOp) else node.values if isinstance(node, ast.BoolOp) else (
+        [node.body, node.orelse] if isinstance(node, ast.IfExp) else node.elts)
+
+
+def _inside(node):
+    """Every value one part of the code is made of, named arguments too."""
+    return [part for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)] + [key.value for key in getattr(node, "keywords", [])]
 
 
 def _straight(root, function, decide):
     """Whether the plan's result and every need are straight lines in its numeric choices, read from the code alone. A
-    branch, loop or comparison on a choice bends it, and so do min, max, abs, rounding, powers and every other function of
-    one, and a product of two. Options are fixed for each combination, so they bend nothing. Functions the plan calls are
-    read with what it hands them."""
-    functions = {node.name: node for node in root.body if isinstance(node, ast.FunctionDef)}
-    bent = []
+    branch, loop or comparison on a choice bends it, and so do min, max, abs, rounding, sorting, powers and every other
+    function of one, and a product of two. Options are fixed for each combination, so they bend nothing.
 
-    def read(body, levels, depth):
-        """Each name's level after the statements: 0 untouched by a choice, 1 a straight line in the choices, 2 bent.
-        Returns the levels of what the statements return."""
-        returns = []
+    The reading never trusts the order of the lines: a name keeps the highest level any line gives it, and the code is read
+    again until nothing changes. A list, dict or set changed in place changes for every name that may reach it: a second
+    name, a loop over it, a list it went into, or a function of the code it was handed. Anything the reading cannot follow,
+    such as a function written inside another, bends the plan, so that the search takes over."""
+    named = {node.id for node in ast.walk(root) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)} | {
+        node.arg for node in ast.walk(root) if isinstance(node, ast.arg)}
+    functions = {node.name: node for node in root.body if isinstance(node, ast.FunctionDef) and node.name not in named}
+    calls = {name: {node.func.id for node in ast.walk(each) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in functions} for name, each in functions.items()}
+    # The functions that change a list, dict or set in place, themselves or through one they call.
+    changing = {name for name, each in functions.items() if any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _CHANGES
+        or isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) or isinstance(node, ast.AugAssign) for node in ast.walk(each))}
+    while more := {name for name in functions if name not in changing and calls[name] & changing}:
+        changing |= more
+    bent, memo = [], {}
 
-        def level(node):
+    def read(each, given, kinds, together, depth, path):
+        """The level of what one function returns, 0 untouched by a choice, 1 a straight line in the choices, 2 bent, and
+        what it did to its arguments: the level of each once it is done, those whose items may now reach a list, dict or
+        set, and those it may have put one into another. given holds the levels it is handed; kinds, for each argument,
+        whether it may reach a list, dict or set, and whether its items may; together, those that may reach the same one."""
+        levels, parent, returns, changed = dict(given), {}, [0], [0]
+        holders = {name for name, (holds, _) in kinds.items() if holds}  # Names that may reach a list, dict or set.
+        deep = {name for name, (_, inside) in kinds.items() if inside}  # Names whose items may.
+
+        def find(name):
+            while parent.get(name, name) != name:
+                name = parent[name]
+            return name
+
+        def join(a, b):
+            a, b = find(a), find(b)
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+                changed[0] += 1
+
+        def lift(name, level, every=True):
+            """Raise a name's level; with every, that of each name that may reach the same list, dict or set too."""
+            root = find(name)
+            for other in {name, *parent, *parent.values()} if every else {name}:
+                if (other == name or find(other) == root) and levels.get(other, 0) < level:
+                    levels[other] = level
+                    changed[0] += 1
+
+        def mark(name, where):
+            if name not in where:
+                where.add(name)
+                changed[0] += 1
+
+        def inert(node):
+            """Whether a value reaches no list, dict or set: a number, a truth, a text, or a tuple of them."""
+            if isinstance(node, (ast.Constant, ast.UnaryOp, ast.Compare)):
+                return True
+            if isinstance(node, ast.Name):
+                return node.id not in holders
+            if isinstance(node, (ast.BinOp, ast.BoolOp, ast.IfExp, ast.Tuple)):
+                return all(map(inert, _parts(node)))
+            if isinstance(node, ast.Subscript):
+                return flat(node.value)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                name, arguments = node.func.id, node.args
+                if name in ("max", "min"):
+                    return flat(arguments[0]) if len(arguments) == 1 else all(map(inert, arguments))
+                return name in _ONE or name == "sum" and len(arguments) == 1 or name == "tuple" and all(map(flat, arguments))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                return node.func.attr in _READS or node.func.attr in ("get", "pop") and flat(node.func.value) and all(map(inert, node.args[1:]))
+            return False
+
+        def flat(node):
+            """Whether a value's items reach no list, dict or set."""
+            if isinstance(node, (ast.Constant, ast.UnaryOp, ast.Compare)):
+                return True
+            if isinstance(node, ast.Name):
+                return node.id not in deep
+            if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+                return all(map(inert, node.values if isinstance(node, ast.Dict) else node.elts))
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                return inert(node.value if isinstance(node, ast.DictComp) else node.elt)
+            if isinstance(node, (ast.Subscript, ast.BinOp, ast.BoolOp, ast.IfExp)):
+                return all(map(flat, [node.value] if isinstance(node, ast.Subscript) else _parts(node)))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                return node.func.id in _ONE or node.func.id in _COPIES and all(map(flat, [*node.args, *(key.value for key in node.keywords)]))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                return node.func.attr in _READS or node.func.attr in _VIEWS and flat(node.func.value) and all(map(flat, node.args[1:]))
+            return False
+
+        def reaches(node):
+            """The names whose list, dict or set a value may be, or hold."""
+            if isinstance(node, ast.Name):
+                return {node.id} & holders
+            if isinstance(node, (ast.Constant, ast.UnaryOp, ast.Compare)):
+                return set()
+            if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.BoolOp, ast.IfExp)):
+                return set().union(*map(reaches, node.values if isinstance(node, (ast.Dict, ast.BoolOp)) else _parts(node) if isinstance(node, ast.IfExp) else node.elts))
+            if isinstance(node, ast.BinOp):
+                return items(node.left) | items(node.right)  # Lists or tuples joined or repeated hold the items of each.
+            if isinstance(node, ast.Subscript):
+                return items(node.value)
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                return reaches(node.value if isinstance(node, ast.DictComp) else node.elt)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ONE:
+                return set()
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _COPIES:
+                # max and min of several give back one of them; the rest, and max or min of one, hold the items of each.
+                several = node.func.id in ("max", "min") and len(node.args) > 1
+                return set().union(*map(reaches if several else items, [*node.args, *(key.value for key in node.keywords)]))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in _READS:
+                    return set()
+                return items(node.func.value) | set().union(*map(reaches, node.args[1:] if node.func.attr in _VIEWS else node.args))
+            # Anything else, such as a function of the code, may give back whatever it is handed.
+            return set().union(*map(reaches, _inside(node)))
+
+        def items(node):
+            """The names whose list, dict or set an item of a value may be, or hold."""
+            return set() if flat(node) else reaches(node)
+
+        def bind(target, level, value, apart):
+            """A name given a value, or with apart, each item of it: it may now reach whatever the value reaches."""
+            if isinstance(target, ast.Name):
+                lift(target.id, level, every=False)
+                if not (flat(value) if apart else inert(value)):
+                    mark(target.id, holders)
+                    for name in items(value) if apart else reaches(value):
+                        join(target.id, name)
+                if not flat(value):
+                    mark(target.id, deep)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for part in target.elts:
+                    bind(part, level, value, True)
+            elif isinstance(target, ast.Subscript):
+                changes(target, level, value, apart)
+            else:
+                bent.append(target)
+
+        def changes(target, level, value, apart=False):
+            """A list, dict or set changed in place, through a name or an item of one: every name that may reach it rises."""
+            base, places = target, []
+            while isinstance(base, ast.Subscript):
+                places.append(base.slice)
+                base = base.value
+            if not isinstance(base, ast.Name) or any(level_of(place) for place in places):
+                bent.append(target)  # Which one changes, or where in it, turns on something the reading cannot follow.
+                return
+            mark(base.id, holders)
+            lift(base.id, level)
+            if value is not None and not (flat(value) if apart else inert(value)):
+                mark(base.id, deep)
+                for name in items(value) if apart else reaches(value):
+                    join(base.id, name)
+
+        def method(node):
+            arguments = [*node.args, *(key.value for key in node.keywords)]
+            taken, whole = max((level_of(item) for item in arguments), default=0), level_of(node.func.value)
+            attr = node.func.attr
+            if attr not in _CHANGES:
+                return 2 if taken or whole else 0
+            if attr == "insert" and node.args and level_of(node.args[0]):
+                bent.append(node)  # Where it goes turns on a choice.
+                return 2
+            # What stays, or its order, can turn on a value: pop, remove, sort, reverse and clear bend a list a choice touches.
+            level = taken if attr in ("append", "extend", "insert") else 2 if taken or whole else 0
+            value = node.args[-1] if attr in ("append", "extend", "insert") and node.args else None
+            changes(node.func.value, level, value, attr == "extend")
+            return max(whole, level) if attr == "pop" else 0
+
+        def own(node):
+            """A function of the code, read with what it is handed. What it changes in place changes for the caller."""
+            callee = functions[node.func.id]
+            spec = callee.args
+            if depth >= 8 or callee.name in path:
+                bent.append(node)
+                return 2
+            names = [argument.arg for argument in [*spec.posonlyargs, *spec.args]]
+            handed = {}
+            for name, value in zip(names, node.args):
+                handed.setdefault(name, []).append(value)
+            if len(node.args) > len(names):
+                if not spec.vararg:
+                    bent.append(node)
+                    return 2
+                handed.setdefault(spec.vararg.arg, []).extend(node.args[len(names):])
+            for key in node.keywords:
+                if key.arg in {*names, *(argument.arg for argument in spec.kwonlyargs)}:
+                    handed.setdefault(key.arg, []).append(key.value)
+                elif spec.kwarg:
+                    handed.setdefault(spec.kwarg.arg, []).append(key.value)
+                else:
+                    bent.append(node)
+                    return 2
+            # The tuple of what is left over, or the dict of what is named past the arguments, holds each value as an item.
+            packed = {spec.vararg.arg if spec.vararg else None, spec.kwarg.arg if spec.kwarg else None}
+            levels_in = {name: max(map(level_of, values)) for name, values in handed.items()}
+            kinds = {name: (spec.kwarg is not None and name == spec.kwarg.arg or not all(map(inert, values)),
+                            not all(map(inert if name in packed else flat, values))) for name, values in handed.items()}
+            reach = {name: set().union(*map(reaches, values)) for name, values in handed.items()}
+            roots = {name: {find(other) for other in found} for name, found in reach.items()}
+            holds = [name for name in sorted(handed) if reach[name]]
+            together = frozenset(frozenset(other for other in holds if roots[name] & roots[other]) for name in holds)
+            key = (callee.name, tuple(sorted(levels_in.items())), tuple(sorted(kinds.items())), together)
+            if key not in memo:
+                memo[key] = read(callee, levels_in, kinds, together, depth + 1, (*path, callee.name))
+            level, after, inside, joined = memo[key]
+            if callee.name in changing:
+                # What it changed in place changes for the caller too: its level, what it now holds, and what went into what.
+                for group in joined:
+                    found = sorted(set().union(*(reach[name] for name in group)))
+                    for other in found[1:]:
+                        join(found[0], other)
+                for name in holds:
+                    for other in reach[name]:
+                        lift(other, after.get(name, 0))
+                        if name in inside:
+                            mark(other, deep)
+            return level
+
+        def level_of(node):
             if isinstance(node, ast.Constant):
                 return 0
             if isinstance(node, ast.Name):
                 return levels.get(node.id, 0)
             if isinstance(node, ast.BinOp):
-                a, b = level(node.left), level(node.right)
+                a, b = level_of(node.left), level_of(node.right)
                 if isinstance(node.op, (ast.Add, ast.Sub)):
                     return max(a, b)
                 if isinstance(node.op, ast.Mult):
@@ -641,105 +866,105 @@ def _straight(root, function, decide):
                     return 2 if b else a
                 return 2 if a or b else 0
             if isinstance(node, ast.UnaryOp):
-                found = level(node.operand)
+                found = level_of(node.operand)
                 return 2 if found and isinstance(node.op, ast.Not) else found
             if isinstance(node, ast.IfExp):
-                return 2 if level(node.test) else max(level(node.body), level(node.orelse))
-            if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-                return max((level(item) for item in node.elts), default=0)
+                return 2 if level_of(node.test) else max(level_of(node.body), level_of(node.orelse))
+            if isinstance(node, (ast.List, ast.Tuple)):
+                return max((level_of(item) for item in node.elts), default=0)
+            if isinstance(node, ast.Set):
+                return 2 if any(level_of(item) for item in node.elts) else 0  # Equal values become one.
             if isinstance(node, ast.Dict):
-                return 2 if any(level(key) for key in node.keys if key is not None) else max((level(item) for item in node.values), default=0)
+                return 2 if any(level_of(key) for key in node.keys if key is not None) else max((level_of(item) for item in node.values), default=0)
             if isinstance(node, ast.Subscript):
-                return 2 if level(node.slice) else level(node.value)
+                return 2 if level_of(node.slice) else level_of(node.value)
             if isinstance(node, ast.Call):
-                arguments = [*node.args, *(key.value for key in node.keywords)]
                 if isinstance(node.func, ast.Name) and node.func.id == "need":
                     condition = node.args[0] if node.args else None
                     if isinstance(condition, ast.Compare) and all(type(op).__name__ in ("Lt", "LtE", "Gt", "GtE", "Eq") for op in condition.ops):
-                        sides = [level(condition.left), *map(level, condition.comparators)]
+                        sides = [level_of(condition.left), *map(level_of, condition.comparators)]
                         if max(sides) > 1:
                             bent.append(node)
                         return 2 if max(sides) else 0
-                    if condition is not None and level(condition):
+                    if condition is not None and level_of(condition):
                         bent.append(node)
                     return 0
-                if isinstance(node.func, ast.Name) and node.func.id in functions and depth < 8:
-                    callee = functions[node.func.id]
-                    given = dict(zip((argument.arg for argument in callee.args.args), map(level, node.args)))
-                    given |= {key.arg: level(key.value) for key in node.keywords if key.arg}
-                    found = read(callee.body, given, depth + 1)
-                    return max(found, default=0)
-                taken = max((level(item) for item in arguments), default=0)
+                if isinstance(node.func, ast.Name) and node.func.id in functions:
+                    return own(node)
+                if isinstance(node.func, ast.Attribute):
+                    return method(node)
+                taken = max((level_of(item) for item in [*node.args, *(key.value for key in node.keywords)]), default=0)
                 if isinstance(node.func, ast.Name) and node.func.id in _SAME:
                     return taken
-                if isinstance(node.func, ast.Attribute) and node.func.attr in ("append", "extend", "insert") and isinstance(node.func.value, ast.Name):
-                    levels[node.func.value.id] = max(levels.get(node.func.value.id, 0), taken)
-                    return 0
-                return 2 if taken or isinstance(node.func, ast.Attribute) and level(node.func.value) else 0
+                if isinstance(node.func, ast.Name) and node.func.id in _PYTHON | _MATHS:
+                    return 2 if taken else 0
+                bent.append(node)  # A function the reading cannot see into, such as one written inside another.
+                return 2
             if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
                 for part in node.generators:
-                    if level(part.iter) or any(level(test) for test in part.ifs):
+                    if level_of(part.iter) or any(level_of(test) for test in part.ifs):
                         return 2
-                    for name in (target.id for target in ast.walk(part.target) if isinstance(target, ast.Name)):
-                        levels[name] = 0
-                parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
-                return max(map(level, parts))
-            # Comparisons, and/or, if-else and everything else: straight only where no choice touches them.
-            return 2 if any(level(part) for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)) else 0
-
-        def assign(target, value):
-            if isinstance(target, ast.Name):
-                levels[target.id] = value
-            elif isinstance(target, (ast.Tuple, ast.List)):
-                for part in target.elts:
-                    assign(part, value)
-            elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
-                if level(target.slice):
-                    bent.append(target)
-                levels[target.value.id] = max(levels.get(target.value.id, 0), value)
-            else:
-                bent.append(target)
+                    bind(part.target, 0, part.iter, True)
+                if isinstance(node, ast.DictComp):
+                    return 2 if level_of(node.key) else level_of(node.value)
+                found = level_of(node.elt)
+                return 2 if found and isinstance(node, ast.SetComp) else found
+            # Comparisons, and/or and everything else: straight only where no choice touches them.
+            return 2 if any(level_of(part) for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)) else 0
 
         def steps(statements):
             for statement in statements:
                 if isinstance(statement, ast.Assign):
-                    value = level(statement.value)
+                    found = level_of(statement.value)
                     for target in statement.targets:
-                        assign(target, value)
+                        bind(target, found, statement.value, False)
                 elif isinstance(statement, ast.AugAssign):
-                    assign(statement.target, level(ast.BinOp(ast.Name(statement.target.id, ast.Load()) if isinstance(statement.target, ast.Name)
-                                                             else statement.target, statement.op, statement.value)))
+                    target = statement.target
+                    found = level_of(ast.BinOp(ast.Name(target.id, ast.Load()) if isinstance(target, ast.Name) else target, statement.op, statement.value))
+                    if not isinstance(target, ast.Name):
+                        changes(target, found, statement.value)
+                    elif target.id in holders or not inert(statement.value):
+                        # A list added to in place: every name that reaches it rises, and it holds what was added.
+                        mark(target.id, holders)
+                        lift(target.id, found)
+                        if not flat(statement.value):
+                            mark(target.id, deep)
+                            for name in items(statement.value):
+                                join(target.id, name)
+                    else:
+                        lift(target.id, found, every=False)
                 elif isinstance(statement, ast.Return):
-                    returns.append(level(statement.value) if statement.value else 0)
+                    returns.append(level_of(statement.value) if statement.value else 0)
                 elif isinstance(statement, ast.Expr):
-                    level(statement.value)
+                    value = statement.value
+                    if level_of(value) > 1 and not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "need"):
+                        bent.append(statement)  # Its result is dropped, but whatever it did may bend what follows.
                 elif isinstance(statement, (ast.If, ast.While, ast.For)):
-                    if level(statement.iter if isinstance(statement, ast.For) else statement.test):
+                    if level_of(statement.iter if isinstance(statement, ast.For) else statement.test):
                         bent.append(statement)
                     if isinstance(statement, ast.For):
-                        assign(statement.target, 0)
-                    # Each way through is read on its own, and a name keeps the highest level any way gives it. A loop is
-                    # read until what it carries round stops changing.
-                    before = dict(levels)
-                    for _ in range(1 if isinstance(statement, ast.If) else 3):
-                        steps(statement.body)
-                    through = dict(levels)
-                    levels.clear()
-                    levels.update({name: max(before.get(name, 0), through.get(name, 0)) for name in before | through}
-                                  if not isinstance(statement, ast.If) else before)
+                        bind(statement.target, 0, statement.iter, True)
+                    steps(statement.body)
                     steps(statement.orelse)
-                    merged = {name: max(levels.get(name, 0), through.get(name, 0)) for name in levels | through}
-                    levels.clear()
-                    levels.update(merged)
-                elif not isinstance(statement, (ast.FunctionDef, ast.Pass, ast.Break, ast.Continue)):
-                    bent.append(statement)
+                elif not isinstance(statement, (ast.Pass, ast.Break, ast.Continue)):
+                    bent.append(statement)  # A function inside another, or anything else the reading cannot follow.
 
-        steps(body)
-        return returns
+        for group in together:
+            members = sorted(group)
+            for name in members[1:]:
+                join(members[0], name)
+        while not bent:
+            before = changed[0]
+            steps(each.body)
+            if changed[0] == before:
+                break
+        joined = {find(name) for name in given}
+        return (max(returns), {name: levels.get(name, 0) for name in given}, frozenset(deep & set(given)),
+                frozenset(frozenset(name for name in given if find(name) == root) for root in joined) - {frozenset()})
 
     numeric = {argument.arg: int("options" not in decide[argument.arg]) for argument in function.args.args}
-    found = read(function.body, numeric, 0)
-    return not bent and max(found, default=0) <= 1
+    found, *_ = read(function, numeric, {}, frozenset(), 0, (function.name,))
+    return not bent and found <= 1
 
 
 def _prepare(spec, m, job, nodes, drawn):
@@ -794,14 +1019,14 @@ def _prepare(spec, m, job, nodes, drawn):
         if isinstance(node, ast.Name) and node.id in ("dict", "list", "set") and id(node) not in called:
             raise ValueError(f"Line {node.lineno}: call {node.id}(...) where you name it. Kept as a value, its methods could change "
                              "what the code made before the plan")
-    for function in (node for node in ast.walk(root) if isinstance(node, ast.FunctionDef)):
-        own = {argument.arg for argument in function.args.args} | {
-            node.id for node in ast.walk(function) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-        for node in ast.walk(function):
+    for each in (node for node in ast.walk(root) if isinstance(node, ast.FunctionDef)):
+        own = {argument.arg for argument in each.args.args} | {
+            node.id for node in ast.walk(each) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        for node in ast.walk(each):
             target = (node.func.value if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _CHANGES
                       else node.value if isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) else None)
             if isinstance(target, ast.Name) and target.id not in own:
-                raise ValueError(f"Line {node.lineno}: {function.name} changes {target.id}, which lies outside it. Make a copy inside")
+                raise ValueError(f"Line {node.lineno}: {each.name} changes {target.id}, which lies outside it. Make a copy inside")
     narrowed = m.narrowed()
     unknown = {name: narrowed.quantities.get(name, row) for name, row in drawn.items() if name not in decide}
     # Where the unknowns are read only inside functions, a new value needs no new run of the whole code.
@@ -901,18 +1126,21 @@ def _apart(m, one, other):
     return a, b, None
 
 
-def _written_digits(m, got, key, said, apart_from=None, job=None):
+def _written_digits(m, got, key, said, apart_from=None, job=None, misses=None):
     """The fewest extra digits at which a plan, as the words write it, gives all that is said of it: the needs it breaks,
     its result as expected in words, and at the worst point found for it. None, every digit, where no fewer do. With
-    apart_from, the words must also tell it from that plan's."""
+    apart_from, the words must also tell it from that plan's; with misses, how far it misses each need it breaks, in words."""
     (value, broken), worst = got["value" if key == "plan" else "anyway"], got["worst"][key]
 
     def alike(a, b, words):
         return (a is None) == (b is None) and (a is None or words(a) == words(b))
 
+    def missing(written):
+        return misses is None or all(alike(written[i], misses[i], lambda miss: show(miss, 3)) for i in broken)
+
     for extra, expected, there in got["written"][key]:
         if expected is not None and not (expected[1] == list(broken) and there[1] == list(worst[1]) and alike(expected[0], value, said)
-                                         and alike(there[0], worst[0], m.reading)):
+                                         and alike(there[0], worst[0], m.reading) and missing(expected[2])):
             continue
         if apart_from is not None and _plan_said(job, got["plan"], extra) == apart_from:
             continue
@@ -940,7 +1168,9 @@ def _bound(m, job):
     from ..solver_minimums import _tidied
     from ._scipy_run import LISTED, REACH, SHOWN, STRETCHES
 
-    number, needs = -1.23457e-100, list(range(len(job["needs"])))
+    # Six digits near 1e15 are written out in full, 19 characters, the longest a tidied number takes; the needs named last
+    # have the longest numbers.
+    number, needs = -1234570000000000.0, list(range(len(job["needs"])))
     shown = [*job["decide"], *sorted(job["unknown"], key=lambda name: (-len(json.dumps(name)), name))[:SHOWN]]
 
     def longest(name):
@@ -961,7 +1191,7 @@ def _bound(m, job):
         return max((_setting_said(job, name, value, None) for value in values), key=lambda text: len(json.dumps(text)))
 
     def cells(names):
-        return {name: [[longest(name), number, number, needs[:LISTED], len(needs)]] * bars(name) for name in names}
+        return {name: [[longest(name), number, number, needs[-LISTED:], len(needs)]] * bars(name) for name in names}
 
     unknown = [name for name in shown if name not in job["decide"]]
     ends = [number, needs, {name: number for name in job["unknown"]}]
@@ -996,17 +1226,25 @@ def _read(model, m, job, got):
     def said(result):
         return show(result, digits) + m.suffix if digits else m.reading(result)
 
-    # Each plan named as the words write it: with as many digits as it needs to give all that is said of it.
-    extra = dict(anyway=_written_digits(m, got, "anyway", m.reading))
-    extra["plan"] = extra["anyway"] if same else _written_digits(m, got, "plan", said, _plan_said(job, anyway, extra["anyway"]), job)
+    # Each plan named as the words write it: with as many digits as it needs to give all that is said of it. Where no plan
+    # keeps every need, that is how far the closest misses each it breaks.
+    misses = [need.get("miss") for need in got["needs"]] if broken else None
+    extra = dict(anyway=_written_digits(m, got, "anyway", m.reading, misses=misses if same else None))
+    extra["plan"] = extra["anyway"] if same else _written_digits(m, got, "plan", said, _plan_said(job, anyway, extra["anyway"]), job, misses)
     got["digits"] = extra
     # The page writes each plan as the words do: a number tidied for the page could round to a setting that breaks a need.
     got["said"] = {key: {name: _setting_said(job, name, setting, extra[key]) for name, setting in zip(order, values)}
                    for key, values in (("plan", best), ("anyway", anyway))}
     says = []
     if broken:
-        says.append(f"No plan{' in your ranges' if got['how'] == 'every' else ' a search found'} keeps {_and(needs[i] for i in broken)}, "
+        # The needs no plan keeps together, not just those one plan breaks: another may keep each of them alone.
+        scope, together = " in your ranges" if got["how"] == "every" else " a search found", got.get("together") or list(broken)
+        says.append(f"No plan{scope} keeps {_and(needs[i] for i in together)}{' together' if len(together) > 1 else ''}, "
                     "even if things go as you expect.")
+        misses = [f"misses {needs[i]} by {show(got['needs'][i]['miss'], 3)}" if got["needs"][i].get("miss") is not None else f"breaks {needs[i]}"
+                  for i in broken]
+        closest = f"what you would do anyway, {_plan_said(job, anyway, extra['anyway'])}" if same else _plan_said(job, best, extra["plan"])
+        says.append(f"The closest{scope} is {closest}, which {_and(misses)}.")
     elif same:
         says.append(f"If things go as you expect, what you would do anyway, {_plan_said(job, anyway, extra['anyway'])}, is already {named}, "
                     f"for {subject} {m.reading(value)}.")

@@ -10,6 +10,7 @@ fixed seeds, so a repeat finds the same.
 import ast
 from itertools import product
 import math
+from types import FunctionType
 
 import numpy as np
 
@@ -115,19 +116,36 @@ class _Set(set):
     intersection_update = difference_update = symmetric_difference_update = _refuse
 
 
-def _frozen(value, name):
+def _frozen(value, name, seen=None):
     """What the code made outside the plan, with every list, dict and set in it one that the plan cannot change. However
-    the plan reaches it, through a name of its own or another function, a change is refused."""
+    the plan reaches it, through a name of its own or another function, a change is refused. A function keeps its own:
+    its defaults, and what a function written inside another keeps of it."""
     if isinstance(value, list):
-        frozen = _List(_frozen(item, name) for item in value)
+        frozen = _List(_frozen(item, name, seen) for item in value)
     elif isinstance(value, dict):
-        frozen = _Dict({key: _frozen(item, name) for key, item in value.items()})
+        frozen = _Dict({_frozen(key, name, seen): _frozen(item, name, seen) for key, item in value.items()})
     elif isinstance(value, set):
-        frozen = _Set(value)
-    elif isinstance(value, tuple):
-        return tuple(_frozen(item, name) for item in value)
+        frozen = _Set(_frozen(item, name, seen) for item in value)  # A generator or a zip can sit in a set, or key a dict.
+    elif isinstance(value, (tuple, frozenset)):
+        return type(value)(_frozen(item, name, seen) for item in value)
     elif hasattr(value, "__next__"):
         raise _Spent(name)
+    elif isinstance(value, FunctionType):
+        seen = set() if seen is None else seen
+        if id(value) not in seen:  # A function that calls itself keeps itself.
+            seen.add(id(value))
+            own = f"a default of {value.__name__}"
+            if value.__defaults__:
+                value.__defaults__ = tuple(_frozen(item, own, seen) for item in value.__defaults__)
+            if value.__kwdefaults__:
+                value.__kwdefaults__ = {key: _frozen(item, own, seen) for key, item in value.__kwdefaults__.items()}
+            for cell in value.__closure__ or ():
+                try:
+                    kept = cell.cell_contents
+                except ValueError:  # Not given yet.
+                    continue
+                cell.cell_contents = _frozen(kept, f"what {value.__name__} keeps", seen)
+        return value
     else:
         return value
     frozen.name = name
@@ -228,14 +246,12 @@ class _Code:
             self.failed = True  # The code does not apply at these values, as when it divides by zero.
         finally:
             self._spend()
-        # Every list, dict and set the code made before the plan, and every default of its functions, is the same for every
-        # plan: none may carry what one plan did into the next.
+        # Every list, dict and set the code made before the plan, and all its functions keep, is the same for every plan:
+        # none may carry what one plan did into the next.
         try:
             for name in self.made:
-                if name in space and not callable(space[name]):
+                if name in space:
                     space[name] = _frozen(space[name], name)
-                elif callable(space.get(name)) and getattr(space[name], "__defaults__", None):
-                    space[name].__defaults__ = tuple(_frozen(value, f"a default of {name}") for value in space[name].__defaults__)
         except _Spent as spent:
             raise ValueError(f"{spent} is made before the plan, and the first plan to read it would use it up for every plan after. "
                              "Make it inside the plan, or make a list of it") from None
@@ -303,15 +319,16 @@ class _Search:
         return value < self.limit if self.op == "<" else value <= self.limit if self.op == "<=" else value > self.limit if self.op == ">" else value >= self.limit
 
     def energy(self, found, drop=()):
-        """Smaller is better: the result where every need holds, else how far the needs miss."""
+        """Smaller is better: the result where every need holds, else how far the needs miss, above every plan that keeps
+        them. The miss counts through a logarithm: added to a weight that large, it would be lost to rounding, and every
+        plan that breaks a need would weigh the same, so that nothing leads a search towards one that keeps it."""
         value, broken, gaps = found
         if not math.isfinite(value):
-            return 4 * _HUGE
+            return 32 * _HUGE
         if not any(place not in drop for place in broken):
             return self._level(-self.better * value)
-        if gaps is None:
-            return 2 * _HUGE
-        return _HUGE + sum(abs(gap) if kind == "Eq" else max(0.0, -gap) for place, gap, kind in gaps if place not in drop)
+        miss = math.inf if gaps is None else sum(abs(gap) if kind == "Eq" else max(0.0, -gap) for place, gap, kind in gaps if place not in drop)
+        return _HUGE * (1 + math.log1p(miss) / 64) if miss < math.inf else 16 * _HUGE  # Below 13 times it for any miss a float holds.
 
     def plan(self, combo, x):
         numbers = {name: int(round(value)) if whole else float(value) for name, value, whole in zip(self.numeric, x, self.whole)}
@@ -487,11 +504,13 @@ class _Search:
         return self.plan(self.combos[number], x), result, how, numbers, number
 
     def _careful(self, combo, x, values, top):
-        """For plans as good as the best if things go as expected: how bad the worst of a few fixed cases is."""
+        """For plans as good as the best if things go as expected: how bad the worst of a few fixed cases is. Any other
+        plan weighs more than all of them, even those whose worst case breaks a need, so the tie is only ever broken
+        among plans that tie."""
         plan = self.plan(combo, x)
         expected = self.energy(self.code.run(plan, values))
         if expected - top > 1e-9 * (1 + abs(top)):
-            return _HUGE + expected - top
+            return math.inf
         if not self.code.names:
             return expected
         low, high, points = self._start(self.code.names)
@@ -703,6 +722,13 @@ def _said(found):
     return [value if math.isfinite(value) else None, list(broken)]
 
 
+def _missed(found, count):
+    """How far one run misses each need, through its gaps, as the energy counts it: None where a need gives none."""
+    gaps = found[2]
+    return [None if gaps is None else sum(abs(gap) if kind == "Eq" else max(0.0, -gap) for at, gap, kind in gaps if at == place)
+            for place in range(count)]
+
+
 def _cell(setting, found):
     """One bar of the page: the setting, the best and the worst a search found there, the needs the worst breaks, at most
     LISTED of them, and how many it breaks."""
@@ -712,8 +738,8 @@ def _cell(setting, found):
 
 def _written(search, plan, guess, worst, afford):
     """The plan as the words write it with 0, 1, 2 and more extra digits, each with what it gives as expected and at the
-    worst point found for the plan, up to the plan itself, which needs no run. The reader takes the fewest digits that
-    give what is said of the plan."""
+    worst point found for the plan, up to the plan itself, which needs no run. As expected comes with how far it misses
+    each need. The reader takes the fewest digits that give what is said of the plan."""
     out = []
     for extra in range(10):
         shown = {name: written(search.decide[name], plan[name], extra) if name in search.numeric else plan[name] for name in search.order}
@@ -722,7 +748,8 @@ def _written(search, plan, guess, worst, afford):
             break
         if not afford():
             break
-        out.append([extra, _said(search.code.run(shown, guess)), _said(search.code.run(shown, guess | worst))])
+        expected = search.code.run(shown, guess)
+        out.append([extra, [*_said(expected), _missed(expected, len(search.code.job["needs"]))], _said(search.code.run(shown, guess | worst))])
     return out
 
 
@@ -734,6 +761,10 @@ def work(job):
     plan, result, how, numbers, number = search.best(guess, careful=True)
     anyway = {name: job["anyway"][name] for name in search.order}
     mine = code.run(anyway, guess)
+    # Where no plan keeps every need, the needs no plan tried keeps together. Every run since the unknowns last changed is
+    # kept, and with every plan breaking a need, nothing has run but plans at the best guesses.
+    together = _together([found[1] for found in code.cache.values() if math.isfinite(found[0])], len(job["needs"])) if (
+        result[1] and code.values == guess) else []
     # What they would do anyway comes first among plans that tie if things go as expected, unless the best plan does better
     # at the worst a search finds, the way the claim wants the result to go.
     top = search.energy(result)
@@ -764,7 +795,7 @@ def work(job):
             free, freed, _, _, _ = search.best(guess, drop=(place,), starts=numbers, effort="local" if how == "search" else "full")
             cost = search.better * (freed[0] - result[0]) if math.isfinite(freed[0]) else None
             loose = [free[name] for name in search.order]
-        needs.append(dict(text=text, gap=min(gaps, key=abs) if gaps else None, cost=cost, without=loose))
+        needs.append(dict(text=text, gap=min(gaps, key=abs) if gaps else None, cost=cost, without=loose, miss=_missed(result, len(job["needs"]))[place]))
     # Only the end of a range stops a choice that keeps improving towards it.
     edges = []
     for i, name in enumerate(search.numeric):
@@ -872,7 +903,17 @@ def work(job):
         best=dict(plan=[*_said(overall["best"][0]), overall["best"][1]], anyway=[*_said(theirs["best"][0]), theirs["best"][1]]),
         meets=dict(plan=search.meets(overall["worst"][0]), anyway=search.meets(theirs["worst"][0]),
                    expected=search.meets(result), anyway_expected=search.meets(mine)),
-        results=results, meets_rows=meets, steps=code.spent)
+        results=results, meets_rows=meets, steps=code.spent, together=together)
+
+
+def _together(broken, count):
+    """The fewest needs, those first in the code first, that no plan tried keeps all of: each plan breaks one of them."""
+    kept = list(range(count))
+    for place in reversed(range(count)):
+        rest = [other for other in kept if other != place]
+        if broken and all(any(other in found for other in rest) for found in broken):
+            kept = rest
+    return kept
 
 
 def _turned(search, one, other):
