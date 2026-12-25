@@ -55,6 +55,8 @@ def _check_fuller(fuller, scheduled):
     for name, spec in fuller.items():
         if not FULLER and name in CODE and not _plain(name, spec):
             field = CARDS[name].code.plain.field if CARDS[name].code.plain else None
+            if not field and not (isinstance(spec, dict) and "code" in spec):
+                raise ValueError(f"{CARDS[name].library} takes nothing beside the model on this desk. Leave fuller out")
             raise ValueError("Code beside a model runs only on a local desk or the command line. "
                              + (f"Send {field} in its place, or leave fuller out" if field else "Leave fuller out"))
         if name not in scheduled or not (_plain(name, spec) or name in FULLER):

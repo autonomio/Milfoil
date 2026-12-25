@@ -282,6 +282,12 @@ class WhereItRunsTests(unittest.TestCase):
     def test_input_in_a_plain_shape_of_its_own_is_taken_on_every_desk_and_code_only_where_code_runs(self):
         name = next(name for name in solving.CODE if not solving.CARDS[name].code.plain)
         one = solving.CARDS[name]
+        # Without a plain shape of its own, a card takes nothing beside the model where code does not run, and the refusal
+        # speaks of code only where code was sent.
+        with self.assertRaisesRegex(ValueError, f"^{one.library} takes nothing beside the model on this desk. Leave fuller out$"):
+            solving._check_fuller({name: {"steps": {}}}, {name})
+        with self.assertRaisesRegex(ValueError, "^Code beside a model runs only on a local desk or the command line. Leave fuller out$"):
+            solving._check_fuller({name: {"code": "x = 1"}}, {name})
         plain = Plain(field="table", format='{"table":[...]}. A table of steps.', reads=lambda value, quantities: [])
         with patch.dict(solving.CARDS, {name: replace(one, code=replace(one.code, plain=plain))}):
             # Never evaluated, so a desk that refuses code still tells the agent about it, and takes it.
