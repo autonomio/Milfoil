@@ -462,20 +462,29 @@ class Answers(unittest.TestCase):
         binding = whickham()
         binding["hidden"] = {"other": {"affects": ["smokes", "died"], "strength": {"common": 2, "changes": 2}}}
         found = ask(binding)
-        fair = found.details["fair"]
-        ratios = [fair["yes"] / fair["no"], *found.details["margins"]["ratio"]]
+        fair, margins = found.details["fair"], found.details["margins"]
+        # Within each age, the share who smoke and who do not. Each arm of the comparison is an average over the ages, and
+        # the cause not drawn can lean one way at one age and the other way at another.
+        rows = binding["counts"]
+        shares = [[sum(r["n"] for r in rows if r["age"] == age and r["smokes"] == s) / sum(r["n"] for r in rows if r["age"] == age)
+                   for s in ("yes", "no")] for age in binding["things"]["age"]]
+        least, most = work.arms(shares, 2, 2)
         factor = 2 * 2 / (2 + 2 - 1)  # common * changes / (common + changes - 1), Ding and VanderWeele 2016.
-        self.assertAlmostEqual(found.details["bounded"][0], min(ratios) / factor, places=4)
-        self.assertAlmostEqual(found.details["bounded"][1], max(ratios) * factor, places=4)
-        self.assertEqual(found.status, "inconclusive")  # From 0.77 to 1.8 times as high: it could be the same.
-        self.assertIn("If everything not drawn were at most 2 times as common among smokers as among non-smokers, or the other way "
-                      "round, and changed the chance that they died within 20 years at most 2-fold, that chance would be from 0.77 "
-                      "to 1.8 times as high among smokers as among non-smokers, so it could be the same.", found.details["says"])
+        self.assertTrue(least < 1 / factor and most > factor, (least, most))  # Wider than their bound for one group.
+        self.assertAlmostEqual(found.details["bounded"][0], min(fair["yes"] / fair["no"] * least, margins["bounded"][0]), places=4)
+        self.assertAlmostEqual(found.details["bounded"][1], max(fair["yes"] / fair["no"] * most, margins["bounded"][1]), places=4)
+        self.assertEqual(found.status, "inconclusive")  # From 0.67 to 2 times as high: it could be the same.
+        self.assertIn("If, with age held equal, everything not drawn were at most 2 times as common among smokers as among "
+                      "non-smokers, or the other way round, and changed the chance that they died within 20 years at most 2-fold, "
+                      "that chance would be from 0.67 to 2 times as high among smokers as among non-smokers, so it could be the "
+                      "same.", found.details["says"])
         low, high = found.details["bounded"]
         self.assertAlmostEqual(found.details["room"][0], low - 1, places=4)  # The difference, with the chance among non-smokers free.
         self.assertAlmostEqual(found.details["room"][1], 1 - 1 / high, places=4)
         binding["hidden"]["other"]["strength"] = {"common": 1.2, "changes": 1.1}
-        self.assertEqual(ask(binding).status, "supported")
+        found = ask(binding)
+        self.assertEqual(found.status, "supported")
+        self.assertLess(found.details["bounded"][0], 1.004)  # 1.0034: by the factor alone it would have been 1.011.
         binding["effect"]["claim"] = [">", 0.01]  # Against another number it holds only with that chance left free, and so not here.
         found = ask(binding)
         self.assertEqual(found.status, "inconclusive")
