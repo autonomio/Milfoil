@@ -179,6 +179,14 @@ for (const name of Object.keys(cases)) {
     expect(note.startsWith("This rule came without a straight-line chart, so the thread bends from scale to scale."),
       `${label} a bent thread says ${JSON.stringify(note)}`);
   }
+  // Where the rule gives no quantity back, the result's knob stays still, and the page says why in one line.
+  if (rule) {
+    const back = rule.names.some(q => rule.gives[q]);
+    const still = holder.querySelector(`.thread-knob[data-name="${result}"]`)?.classes().includes("still");
+    expect(still === !back, `${label} the result's knob is ${still ? "still" : "pullable"} with ways back for ${rule.names.filter(q => rule.gives[q])}`);
+    expect(note.includes(`so the ${label_(result)} knob stays still`) === !back, `${label} the note says ${JSON.stringify(note)}`);
+  }
+
   // Pulling a quantity: every form hears the same world, and the result is the rule's.
   const first = quantities[0], step = given(holder, first);
   press(step, "ArrowUp");

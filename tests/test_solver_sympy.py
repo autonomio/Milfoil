@@ -64,6 +64,9 @@ MODELS = {
     # so the thread bends.
     "savings": {"quantities": {"rate": {"low": 0.01, "high": 0.08}, "start": {"low": 1000, "high": 5000, "unit": "euros"}},
                 "result": "value", "unit": "euros", "formula": "start*(1 + rate)**30", "claim": ["<", 20000]},
+    # Past the power bound, with the rate in it twice: the rule gives the payment only, so its knob stays still.
+    "mortgage": {"quantities": {"rate": {"low": 0.03, "high": 0.05}}, "result": "payment", "unit": "euros",
+                 "formula": "240000*rate/12/(1 - (1 + rate/12)**-360)", "claim": ["<", 1200]},
 }
 
 
