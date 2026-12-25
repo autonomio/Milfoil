@@ -1640,6 +1640,56 @@ class Stalls(unittest.TestCase):
         p, r, t = (syms[name] for name in "prt")
         self.assertEqual(S._sign(sp, p * (1 + r / 525600)**(sp.Rational(1234567, 10**6) * t) - 10000, m, syms), 0)
 
+    def test_an_exponential_of_a_log_and_a_number_raised_far_are_kept_from_the_steps_that_work_them_out(self):
+        import sympy as sp
+        from formalgen import fuller_model
+        from formalgen.solvers import card
+
+        # Found while checking the third review's fixes, and on d75db84 as well: p*exp(525600*t*log(1 + r/525600)), interest
+        # by the minute written with a log, held the desk's own process past a minute. Interval arithmetic makes the log's
+        # argument a number, and SymPy then writes exp(c*log(b)) as b**c and works it out: a power of 15,768,000, or with
+        # 1.234567*t a root of a millionth, 25 seconds. A quantity held at 5.5 in exp(-0.0862*h) leaves exp(-4741/10000),
+        # which SymPy's polynomials take as exp(1/10000) to the 4,741st, and factoring with that ran past a minute too.
+        real, roots = {name: getattr(sp, name) for name in ("factor", "factor_list")}, []
+
+        def far(e):
+            return any(not part.free_symbols and (isinstance(part, sp.exp) and part.args[0].is_Rational and abs(part.args[0].p) > 1000
+                                                  or part.is_Pow and part.exp.is_Rational and abs(part.exp.p) > 1000)
+                       for part in sp.preorder_traversal(e))
+
+        def noted(name):
+            def step(e, *args, **kwargs):
+                if far(e):
+                    roots.append(f"sp.{name} on {str(e)[:80]}")
+                    raise AssertionError(roots[-1])
+                return real[name](e, *args, **kwargs)
+            return step
+        root = sp.Integer._eval_power
+
+        def power(number, exponent):
+            if isinstance(exponent, sp.Rational) and exponent.q > 10**4 and abs(number) > 1:
+                roots.append(f"{number}**{exponent}")
+                raise AssertionError(f"worked out {roots[-1]} exactly")
+            return root(number, exponent)
+
+        def here(job):
+            got = json.loads(json.dumps(card(job["solver"]).code.work(json.loads(json.dumps(job)))))
+            if "error" in got:
+                raise ValueError(got["error"])
+            return got
+        specs = [{"quantities": self.COMPOUND, "result": "balance", "formula": f"p*exp({c}*t*log(1 + r/525600))", "claim": ["<", 10000]}
+                 for c in (525600, 1.234567)]
+        specs.append({"quantities": {"dose": {"low": 100, "high": 500}, "t": {"low": 5, "high": 30}, "h": {"low": 5.5, "high": 5.5}},
+                      "result": "left", "formula": "dose*exp(-0.173*t)*exp(-0.0862*h)", "claim": ["<", 5]})
+        code = '"Interest by the minute, written with a log."\nbalance = p*exp(525600*t*log(1 + r/525600))'
+        with self.steep() as taken, patch.multiple(sp, **{name: noted(name) for name in real}), \
+                patch.object(sp.Integer, "_eval_power", power), patch.object(fuller_model, "_isolated", here):
+            found = [_evidence(spec) for spec in specs] + [_evidence(specs[0], code)]
+        self.assertEqual((taken, roots), ([], []))
+        self.assertEqual([one["status"] for one in found], ["inconclusive", "supported", "counterexample", "inconclusive"],
+                         [one["details"].get("says") for one in found])
+        self.assertIn("It comes down to 8.03284*exp(173*t/1000) > dose.", found[2]["details"]["says"])  # 5*exp(0.4741)
+
 
 class FormTests(unittest.TestCase):
     """SymPy's living form (milfoil/web/solvers/sympy.js), driven in node with what SymPy returns now."""

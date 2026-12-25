@@ -194,16 +194,27 @@ def steep(sp, part):
     return any(abs(number.p) > POWER for number in exponent.atoms(sp.Rational))
 
 
+def _far(sp, part):
+    """Whether part is a number SymPy's polynomials take as a power past POWER of e or of a root, as exp(-4741/10000) is
+    exp(1/10000) to the 4,741st: a quantity held at 5.5 leaves one in exp(-0.0862*h), and factoring with it takes minutes."""
+    if part.free_symbols:
+        return False
+    exponent = part.args[0] if isinstance(part, sp.exp) else part.exp if part.is_Pow else None
+    return exponent is not None and exponent.is_Rational and abs(exponent.p) > POWER
+
+
 def opaque(sp, e, kinds=None):
     """e with each outermost part of the given kinds that holds a quantity written as one new symbol, and the dict that puts
-    them back. By default the kinds are every function, root and power by a quantity. SymPy's own steps would take an
-    exponential of a sum as one unknown for every term in it, and factoring in that many can take minutes: with one
-    symbol each, the steps work on what the formula shows. A quantity's name starts with a letter, so no new one meets it."""
+    them back. By default the kinds are every function, root and power by a quantity, and each number raised far, as
+    exp(-4741/10000) is. SymPy's own steps would take an exponential of a sum as one unknown for every term in it, and
+    factoring in that many can take minutes: with one symbol each, the steps work on what the formula shows. A quantity's
+    name starts with a letter, so no new one meets it."""
+    plain = kinds is None
     kinds = kinds or (lambda part: part.is_Function or part.is_Pow and not part.exp.is_Integer)
     found, stack = set(), [e]
     while stack:
         part = stack.pop()
-        if part.free_symbols and kinds(part):
+        if part.free_symbols and kinds(part) or plain and _far(sp, part):
             found.add(part)
         else:
             stack.extend(part.args)

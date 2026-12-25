@@ -197,7 +197,11 @@ def _sign(sp, part, m, syms):
         # Interval arithmetic works with exact numbers, and a power by a quantity can make numbers of millions of digits:
         # (1 + rate/8760)**(8760*years) over 30 years takes it half a minute. Past REACH, such a part keeps no sign proved.
         # Nor does a steep one within it: (1 + r/525600)**(1.234567*t) raises the ends of r's range to 1234567/1000000, a
-        # root SymPy works out through numbers of millions of digits, for a minute.
+        # root SymPy works out through numbers of millions of digits, for a minute. Nor does an exponential of a log, a
+        # power in disguise: with the ranges in, SymPy writes exp(c*log(b)) as b**c and works it out, as it does
+        # exp(525600*30*log(52560001/52560000)), a power of 15,768,000.
+        if any(power.args[0].has(sp.log) for power in part.atoms(sp.exp)):
+            return 0
         for power in part.atoms(sp.Pow):
             if power.exp.free_symbols:
                 if any(inner.exp.free_symbols for inner in power.exp.atoms(sp.Pow)) or R.steep(sp, power):
