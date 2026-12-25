@@ -1363,8 +1363,8 @@ def _bound(m, job):
     from ._scipy_run import LISTED, REACH, SHOWN, STRETCHES
 
     # A result may be anything: six digits near 1e15 are written out in full, 19 characters, the longest a tidied number
-    # takes. A setting stays inside its range, and below 1e10 no tidied number takes more than 13, as -1.23457e-100 does.
-    # The needs named last have the longest numbers.
+    # takes. A setting stays inside its range, and below 1e9 no tidied number takes more than 13, as -1.23457e-100 does;
+    # below 1e10 one can take 14, as -9999995000 is written -10000000000.0. The needs named last have the longest numbers.
     number, needs = -1234570000000000.0, list(range(len(job["needs"])))
     shown = [*job["decide"], *sorted(job["unknown"], key=lambda name: (-len(json.dumps(name)), name))[:SHOWN]]
 
