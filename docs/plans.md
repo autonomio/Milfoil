@@ -83,7 +83,7 @@ Reported results narrow the ranges for all five solvers. Milfoil refuses a formu
 
 | Solver | Always | Cannot |
 | --- | --- | --- |
-| `sympy` | Gives the formula, where the answer flips and what moves it most | Give odds |
+| `sympy` | Brings back the law in one line, what drops out of it, the exact point where it tips and what one step more of each quantity adds | Say how likely anything is |
 | `z3` | Looks for the nearest case where the answer fails, or proves there is none in the ranges | Say how likely a failure is |
 | `scipy` | Finds the best and worst result | Prove those are the extremes |
 | `pymc` | Says what you believed before your results, what moved it and what to believe now, for this case, or what to measure first | Learn without results |
@@ -116,6 +116,16 @@ SimPy also takes steps, on every desk: who comes and how, the steps they go thro
 
 SimPy plays the steps 1,000 times across the ranges and up to 100 times at the best guess. It keeps each person's luck at the best guess: the gap before them and their time at each step, as multiples of the average. It keeps 20,000 of these numbers at most, so the more people and steps a run has, the fewer runs at the best guess it keeps, and the words count only those. The desk replays those runs from it, person by person, and in a world you pull the same people with the same luck live the run again. On the claim's thread, each kept run leaves one stroke on the result's scale, in the world on show. That spread is luck alone, which no measuring shrinks. It brings back an ordinary run, the one that misses the claim most and, where it misses by running long, how that began, and the early sign with its odds where one stands out. The early sign is picked on half the runs and its odds are counted on the other half. Where nobody reached the step measured, a count of people is 0. Any other measure gives no number there, and the words count such runs apart. It names what the steps take for granted, such as people coming at random, or one place at a step whose places the steps leave out, so a doubt can be worked in as a quantity of its own.
 
+`sympy` takes code that writes down what the field knows, such as a balance, a rate of change, a conservation law or two sides answering each other, and SymPy works the law out from it with `solve`, `dsolve`, `summation` or a determinant. The law then stands beside the formula: where both give the same numbers, the formula is the same law written another way. Where they differ, SymPy says by how much at your best guess, and where they disagree on the answer the status is `inconclusive`.
+
+```json
+"fuller": {
+  "sympy": {
+    "code": "C = Function('C')\nt = symbols('t', positive=True)\ndecay = dsolve(Eq(C(t).diff(t), -log(2) / half_life * C(t)), C(t), ics={C(0): 120})\ncaffeine_left_at_11pm = decay.rhs.subs(t, 8)"
+  }
+}
+```
+
 ```json
 "fuller": {
   "pymc": {
@@ -132,6 +142,8 @@ SimPy plays the steps 1,000 times across the ranges and up to 100 times at the b
 | `simpy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. The steps may use them by name. |
 | `pymc.code` | Says what could have produced the reported numbers and draws the result. Write the distributions of PyMC without `pm.` in front. |
 | `pymc.data` | 1 to 20 named lists of reported numbers. |
+| `sympy.code` | Writes down what the field knows and ends by setting the result to the law SymPy works out, an expression of the quantities alone. The quantities are ready as SymPy symbols, positive where their range is. Make other symbols with `symbols("t k")` and unknown functions with `Function("C")`. Text may only name these. |
+| `sympy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. |
 
 The answer from the code or the steps comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
 

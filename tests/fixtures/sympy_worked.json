@@ -1,0 +1,254 @@
+{
+ "till": {
+  "field": "everyday",
+  "resists": false,
+  "question": "One till at the corner shop. A customer comes every 2 to 3 minutes and takes 75 to 110 seconds to serve. Is the average wait in the queue below 3 minutes?",
+  "model": {
+   "quantities": {
+    "minutes_between_customers": {
+     "low": 2,
+     "high": 3,
+     "unit": "minutes"
+    },
+    "seconds_to_serve": {
+     "low": 75,
+     "high": 110,
+     "unit": "seconds"
+    }
+   },
+   "result": "average_wait",
+   "unit": "minutes",
+   "formula": "(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
+   "while": [
+    "seconds_to_serve/60 < minutes_between_customers"
+   ],
+   "claim": [
+    "<",
+    3
+   ]
+  },
+  "code": "n = symbols(\"n\", integer=True, positive=True)\narrive = 1/minutes_between_customers\nserve = 60/seconds_to_serve\nbusy = arrive/serve\n\"In the long run as many leave each count of people as reach it.\"\nqueue = summation((n - 1)*busy**n*(1 - busy), (n, 1, oo))\n\"Little's law: those waiting are the arrival rate times the wait.\"\naverage_wait = queue/arrive"
+ },
+ "two_seconds": {
+  "field": "rules and law",
+  "resists": false,
+  "question": "The Highway Code says to keep two seconds behind the car in front. If it brakes as hard as it can, do I stop in time, whatever my speed?",
+  "model": {
+   "quantities": {
+    "speed": {
+     "low": 50,
+     "high": 130,
+     "unit": "km/h"
+    },
+    "reaction_time": {
+     "low": 0.7,
+     "high": 2.5,
+     "unit": "seconds"
+    },
+    "grip": {
+     "low": 0.3,
+     "high": 0.9
+    },
+    "gap_seconds": {
+     "low": 2,
+     "high": 2,
+     "unit": "seconds"
+    }
+   },
+   "result": "room_left",
+   "unit": "m",
+   "formula": "speed/3.6*gap_seconds + (speed/3.6)**2/(2*grip*9.81) - (speed/3.6*reaction_time + (speed/3.6)**2/(2*grip*9.81))",
+   "claim": [
+    ">",
+    0
+   ]
+  },
+  "code": "t = symbols(\"t\", positive=True)\nbrake = grip*Rational(981, 100)\nv = speed*Rational(10, 36)\n\"Both brake as hard as the road lets them, the car in front at once.\"\nstops = solve(Eq(v - brake*t, 0), t)[0]\nbraking = integrate(v - brake*t, (t, 0, stops))\nfront = v*gap_seconds + braking\n\"I go on at full speed for my reaction time, then brake as hard.\"\nme = v*reaction_time + braking\nroom_left = front - me"
+ },
+ "caffeine": {
+  "field": "health",
+  "resists": false,
+  "question": "A 120 mg coffee at 3 pm. Is less than 40 mg of caffeine left at 11 pm, when I go to bed?",
+  "model": {
+   "quantities": {
+    "half_life": {
+     "low": 3,
+     "high": 7,
+     "unit": "hours"
+    }
+   },
+   "result": "caffeine_left_at_11pm",
+   "unit": "mg",
+   "formula": "120*0.5**(8/half_life)",
+   "claim": [
+    "<",
+    40
+   ]
+  },
+  "code": "C = Function(\"C\")\nt = symbols(\"t\", positive=True)\n\"The liver clears a fixed share of what is left each hour.\"\ndecay = dsolve(Eq(C(t).diff(t), -log(2)/half_life*C(t)), C(t), ics={C(0): 120})\ncaffeine_left_at_11pm = decay.rhs.subs(t, 8)"
+ },
+ "loan": {
+  "field": "money and business",
+  "resists": false,
+  "question": "A 200,000 euro mortgage at 2 to 6 percent over 10 to 30 years. Is the monthly payment below 1,200 euros?",
+  "model": {
+   "quantities": {
+    "rate": {
+     "low": 0.02,
+     "high": 0.06
+    },
+    "years": {
+     "low": 10,
+     "high": 30
+    }
+   },
+   "result": "monthly",
+   "unit": "euros",
+   "formula": "200000*(rate/12)/(1 - (1 + rate/12)**(-12*years))",
+   "claim": [
+    "<",
+    1200
+   ]
+  },
+  "code": "k = symbols(\"k\", integer=True, nonnegative=True)\np = symbols(\"p\", positive=True)\nmonth = rate/12\n\"Every payment, grown with interest to the end, pays off the loan grown with interest to the end.\"\npaid = summation(p*(1 + month)**k, (k, 0, 12*years - 1))\nmonthly = solve(Eq(200000*(1 + month)**(12*years), paid), p)[0]"
+ },
+ "ice": {
+  "field": "engineering and science",
+  "resists": false,
+  "question": "A cold week at the lake. Is the new ice at least 10 cm thick, enough to walk on?",
+  "model": {
+   "quantities": {
+    "degrees_below_freezing": {
+     "low": 1,
+     "high": 10,
+     "unit": "degrees C"
+    },
+    "days": {
+     "low": 0.5,
+     "high": 7,
+     "unit": "days"
+    }
+   },
+   "result": "ice",
+   "unit": "cm",
+   "formula": "100*sqrt(2*2.2*degrees_below_freezing*days*86400/(917*334000))",
+   "claim": [
+    ">=",
+    10
+   ]
+  },
+  "code": "x, t = symbols(\"x t\", positive=True)\n\"Stefan: the heat of freezing x of ice leaves up through x of ice.\"\nfreezing = integrate(917*334000*x, x)\nleaving = Rational(22, 10)*degrees_below_freezing*t\ngrown = solve(Eq(freezing, leaving), x)[0]\nice = 100*grown.subs(t, days*86400)"
+ },
+ "quarrel": {
+  "field": "relationships",
+  "resists": true,
+  "question": "A quarrel tonight. Each of us cools down on our own and answers the other's sharpness in kind. Does it die down by itself?",
+  "model": {
+   "quantities": {
+    "cool_1": {
+     "low": 0.2,
+     "high": 0.9
+    },
+    "cool_2": {
+     "low": 0.2,
+     "high": 0.9
+    },
+    "answer_1": {
+     "low": 0.1,
+     "high": 0.6
+    },
+    "answer_2": {
+     "low": 0.1,
+     "high": 0.6
+    }
+   },
+   "result": "margin",
+   "formula": "cool_1*cool_2 - answer_1*answer_2",
+   "claim": [
+    ">",
+    0
+   ]
+  },
+  "code": "\"Each cools down on their own and answers the other in kind.\"\nchange = Matrix([-cool_1*anger_1 + answer_1*anger_2, answer_2*anger_1 - cool_2*anger_2])\nJ = change.jacobian([anger_1, anger_2])\n\"Its trace, minus both coolings, is always below zero, so the determinant decides.\"\nmargin = J.det()",
+  "code_quantities": {
+   "anger_1": {
+    "low": 0,
+    "high": 10
+   },
+   "anger_2": {
+    "low": 0,
+    "high": 10
+   }
+  }
+ },
+ "song": {
+  "field": "taste and culture",
+  "resists": true,
+  "question": "A new song I like more each time I hear it, until it wears thin. Will one more listen make me like it more?",
+  "model": {
+   "quantities": {
+    "catchiness": {
+     "low": 1,
+     "high": 10
+    },
+    "listens": {
+     "low": 1,
+     "high": 30,
+     "unit": "listens"
+    },
+    "wears_off_after": {
+     "low": 5,
+     "high": 30,
+     "unit": "listens"
+    }
+   },
+   "result": "liking_gained",
+   "formula": "catchiness*exp(-listens/wears_off_after)*(1 - listens/wears_off_after)",
+   "claim": [
+    ">",
+    0
+   ]
+  },
+  "code": "n = symbols(\"n\", positive=True)\n\"Each listen makes it more familiar, and familiarity also tires: a rise that wears off.\"\nliking = catchiness*n*exp(-n/wears_off_after)\nliking_gained = diff(liking, n).subs(n, listens)"
+ },
+ "ladder": {
+  "field": "my own choice: a ladder at home",
+  "resists": false,
+  "question": "A ladder against a smooth wall. Does its foot hold when I stand at the top?",
+  "model": {
+   "quantities": {
+    "angle": {
+     "low": 60,
+     "high": 80,
+     "unit": "degrees"
+    },
+    "grip": {
+     "low": 0.2,
+     "high": 0.6
+    },
+    "ladder_kg": {
+     "low": 8,
+     "high": 20,
+     "unit": "kg"
+    },
+    "me_kg": {
+     "low": 55,
+     "high": 100,
+     "unit": "kg"
+    },
+    "length": {
+     "low": 3,
+     "high": 8,
+     "unit": "m"
+    }
+   },
+   "result": "spare_grip",
+   "formula": "grip - (ladder_kg*length/2 + me_kg*length)*cos(angle*pi/180)/((ladder_kg + me_kg)*length*sin(angle*pi/180))",
+   "claim": [
+    ">=",
+    0
+   ]
+  },
+  "code": "F, N, R = symbols(\"F N R\", positive=True)\ng = Rational(981, 100)\na = angle*pi/180\n\"Across, up and the turning about the foot all balance.\"\nfound = solve([Eq(F, R), Eq(N, (ladder_kg + me_kg)*g), Eq(R*length*sin(a), ladder_kg*g*length/2*cos(a) + me_kg*g*length*cos(a))], [F, N, R], dict=True)[0]\nspare_grip = grip - found[F]/found[N]"
+ }
+}

@@ -1,0 +1,52 @@
+/* SymPy's living form: the law in one line, what it comes down to, and the question run backwards, from the claim's
+   limit to the value on each scale that gives it. Pink is where it tips, as on the thread. The form's rules sit under its
+   place, and the drawing in the sentence under a class of its own. */
+.solver-form[data-solver="sympy"] .sympy-form { display:grid; gap:10px; min-width:0; margin:10px 0 20px; color:var(--ink);
+  overflow-wrap:anywhere }
+.solver-form[data-solver="sympy"] p { margin:0; white-space:normal }
+.solver-form[data-solver="sympy"] .sympy-k { display:block; color:var(--muted); font-size:13px; line-height:1.3 }
+.solver-form[data-solver="sympy"] .sympy-line { display:block; font:15px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color:var(--ink); background:none; padding:0 }
+.solver-form[data-solver="sympy"] .sympy-drops, .solver-form[data-solver="sympy"] .sympy-leans,
+.solver-form[data-solver="sympy"] .sympy-here { font-size:15px; line-height:1.4; color:var(--muted) }
+.solver-form[data-solver="sympy"] .sympy-here:empty { display:none }
+
+.solver-form[data-solver="sympy"] .sympy-chain { display:grid; gap:4px }
+.solver-form[data-solver="sympy"] .sympy-links { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 10px }
+.solver-form[data-solver="sympy"] .sympy-link { display:inline-grid; gap:1px; min-width:0; padding:2px 0 3px;
+  border-bottom:2px solid transparent; font-variant-numeric:tabular-nums }
+.solver-form[data-solver="sympy"] .sympy-value { font-size:18px; font-weight:600; line-height:1.2; white-space:nowrap }
+.solver-form[data-solver="sympy"] .sympy-name { font-size:13px; line-height:1.25; color:var(--muted) }
+.solver-form[data-solver="sympy"] .sympy-is { align-self:center; padding-bottom:14px; color:var(--muted); font-size:15px }
+.solver-form[data-solver="sympy"] .sympy-limit .sympy-value { color:var(--pink, #cf4a93) }
+.solver-form[data-solver="sympy"] .sympy-link.lit { border-bottom-color:var(--pink, #cf4a93) }
+.solver-form[data-solver="sympy"] .sympy-link[data-state=never] .sympy-value,
+.solver-form[data-solver="sympy"] .sympy-link[data-state=none] .sympy-value { color:var(--muted); font-weight:400 }
+.solver-form[data-solver="sympy"] .sympy-form[data-away=true] .sympy-links { opacity:.55 }
+
+.solver-form[data-solver="sympy"] .sympy-steps { margin:0; padding:0 0 0 1.1em; font-size:15px; line-height:1.45 }
+.solver-form[data-solver="sympy"] .sympy-steps:empty { display:none }
+.solver-form[data-solver="sympy"] .sympy-again { justify-self:start; min-height:32px; padding:4px 12px; border:1px solid var(--edge, #aeb8bf);
+  border-radius:16px; background:var(--panel, transparent); color:var(--ink); font:inherit; font-size:14px; cursor:pointer }
+.solver-form[data-solver="sympy"] .sympy-again:hover { border-color:var(--ink) }
+.solver-form[data-solver="sympy"] .sympy-again:focus-visible { outline:2px solid var(--blue, #2f51a8); outline-offset:2px }
+
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=reduced]) .solver-form[data-solver="sympy"] .sympy-link { transition:border-color .3s ease-out }
+}
+@media (max-width:520px) {
+  .solver-form[data-solver="sympy"] .sympy-value { font-size:16px }
+  .solver-form[data-solver="sympy"] .sympy-line { font-size:14px }
+}
+
+/* The glyph under the sentence's number: the answer along the quantity that moves it most, in ten pixels. */
+.sympy-number { position:relative; display:inline-block; padding-bottom:11px; line-height:1.1 }
+.sympy-number > .sympy-glyph { position:absolute; left:50%; bottom:0; transform:translateX(-50%) }
+.sympy-glyph { display:inline-block; vertical-align:middle; overflow:visible }
+.sympy-glyph .sympy-g-line { fill:none; stroke:var(--ink, #252d33); stroke-width:1.2; stroke-linejoin:round; stroke-linecap:round }
+.sympy-glyph .sympy-g-limit { stroke:var(--muted, #626b72); stroke-width:.9; stroke-dasharray:1.5 1.5 }
+.sympy-glyph .sympy-g-tip { fill:var(--pink, #cf4a93) }
+.sympy-glyph .sympy-g-tick { stroke:var(--pink, #cf4a93); stroke-width:2; stroke-linecap:round }
+
+/* Its mark on the thread: where each scale tips, the others as they stand. */
+.thread-mark[data-solver="sympy"] .sympy-tip { stroke:var(--pink, #cf4a93); stroke-width:2.6; stroke-linecap:round }
