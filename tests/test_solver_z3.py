@@ -872,6 +872,27 @@ class CodeTests(unittest.TestCase):
             found = ask(model, head + code)
             self.assertEqual((found["status"], found["details"]["says"]), (kept["status"], kept["details"]["says"]), code)
 
+    def test_a_division_that_an_if_keeps_from_a_case_needs_nothing_there(self):
+        """From the confirming pass. share = If(n > 3, price / (n - 3), 0) kept 3 diners out of every case, as if the code
+        divided by zero there. So the claim was proved by leaving out the very case the If guards, where the bill is 60
+        EUR. If is the code's one way to guard a division, and Implies says nothing once its condition fails: a division,
+        power or square root now counts only where the code reaches it."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 55]}
+        head = 'n = whole("diners", 1, 4)\nrule("the diners are the people", people == n)\nsaid("at most three", n <= 3)\n'
+        fails = "The nearest case where it fails is price 18.4 EUR, people 3, diners 3, where bill is 55.2 EUR."
+        for share in ("If(n > 3, price / (n - 3), 0)", "If(n != 3, price / (n - 3), 0)", "If(n <= 3, 0, price / (n - 3))",
+                      "If(n > 3, (n - 3) ** -1, 0)", "If(n >= 4, sqrt(n - 4), 0)"):
+            found = ask(model, f"{head}share = {share}\nbill = price * n + share")
+            self.assertEqual(found["status"], "counterexample", share)
+            self.assertIn(fails, found["details"]["says"], share)
+        found = ask(model, head + 'share = number("share")\nrule("past three each pays a share", Implies(n > 3, share == price / (n - 3)))\n'
+                    "bill = price * n")
+        self.assertIn("fails is price 18.4 EUR, people 3, diners 3, share 0, where bill is 55.2 EUR.", found["details"]["says"])
+        # The condition of an If is worked out in every case, and so is a division in it: 3 diners stays out.
+        found = ask(model, head + "share = If(price / (n - 3) > 100, 1, 0)\nbill = price * n + share")
+        self.assertEqual(found["status"], "supported", found["details"]["says"])
+
     def test_code_with_no_value_anywhere_is_named_for_what_it_does(self):
         """From the third review. Code that divides by zero in every case blamed a sound rule, "The rules cannot all hold
         at once: “the diners are the people”", or with no rule gave a raw "ValueError: not enough values to unpack". What

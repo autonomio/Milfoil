@@ -35,6 +35,11 @@ def _plain(value):
     return type(value) in (int, float, bool) or isinstance(value, Fraction)
 
 
+def _under(where, need):
+    """A need that holds where the code reaches it: everywhere, or where the condition holds."""
+    return need if where is True else engine.Implies(where, need)
+
+
 def _flat(items):
     """Arguments as one list: f(a, b, c) or f([a, b, c])."""
     return list(items[0]) if len(items) == 1 and isinstance(items[0], (list, tuple, range)) else list(items)
@@ -86,7 +91,7 @@ class _Code:
         rows = {name: dict(row) for name, row in job["rows"].items()}
         self.terms = {name: engine.Real(name, self.ctx) for name in rows}
         self.own, self.parts, self.kinds, self.defs, self.known = {}, {}, {}, [], set(job["known"])
-        self.safe, self.first, self.lists, self.needs = 0.0, False, {}, {}
+        self.safe, self.first, self.lists, self.needs, self.rooted = 0.0, False, {}, {}, {}
         space = {"__builtins__": {}, "_step": _counter()} | self._ready() | self.terms | job["fixed"]
         with self._python() as made:
             exec(_compiled(job), space)
@@ -102,7 +107,7 @@ class _Code:
         self.rules = [(words, self._joined(words)) for words, kind in self.kinds.items() if kind == "rule"]
         self.walls = [((name, side), self.terms[name] >= self.value(row["low"]) if side == "low" else self.terms[name] <= self.value(row["high"]))
                       for name, row in rows.items() for side in ("low", "high")]
-        self.defs += self._defined([result, *(condition for _, condition in self.said + self.rules), *made])
+        self._defined([result, *(condition for _, condition in self.said + self.rules)], made)
         # The code's own model, read the way the small model is, so that the same searches work on it.
         w = self.w = copy(self.fm)
         w.quantities, w.free = rows, list(rows)
@@ -232,6 +237,7 @@ class _Code:
             if _plain(value):
                 return math.sqrt(value)
             found = engine.FreshReal("root", ctx)
+            self.rooted[found.get_id()] = (found, value, len(self.defs))
             self.defs += [value >= 0, found >= 0, found * found == value]
             self.needs |= {need.get_id(): "root" for need in self.defs[-3:]}
             return found
@@ -314,27 +320,87 @@ class _Code:
         parts = self.parts[words]
         return parts[0] if len(parts) == 1 else engine.And(parts)
 
-    def _defined(self, roots):
+    def _defined(self, roots, made):
         """Every divisor in the code must not be zero: a case that divides by zero is no case. So is one where Python has
-        no number for a power: 0 to a power below zero, or a number below zero to a fraction. z3 would give 0 there."""
-        seen, todo, found = set(), list(roots), []
+        no number for a power: 0 to a power below zero, or a number below zero to a fraction. z3 would give 0 there. So
+        is a square root of a number below zero. Each is needed only where the code reaches it: If is the code's one way
+        to keep a case from a division, so the branch it does not take needs nothing, nor does what Implies says once its
+        condition fails. One that nothing reaches is needed in every case, as Python works it out all the same."""
+        where = self._where([*roots, *made, *(found for found, _, _ in self.rooted.values())], len(roots))
+        seen, todo, found = set(), [*roots, *made], []
         while todo:
             node = todo.pop()
             if not engine.is_app(node) or node.get_id() in seen:
                 continue
             seen.add(node.get_id())
+            needs = []
             if (engine.is_div(node) or engine.is_idiv(node) or engine.is_mod(node)) and not engine.is_rational_value(node.arg(1)) \
                     and not engine.is_int_value(node.arg(1)):
-                found.append(node.arg(1) != 0)
-                self.needs[found[-1].get_id()] = "zero"
+                needs.append(("zero", node.arg(1) != 0))
             if engine.is_app_of(node, engine.Z3_OP_POWER):
                 base, exponent = node.arg(0), node.arg(1)
-                needs = [engine.Or(base != 0, exponent >= 0)]
-                needs += [engine.Or(base >= 0, engine.IsInt(exponent))] if engine.is_real(exponent) else []
-                found += [need for need in needs if not engine.is_true(engine.simplify(need))]
-                self.needs |= {need.get_id(): "power" for need in needs}
+                needs.append(("power", engine.Or(base != 0, exponent >= 0)))
+                needs += [("power", engine.Or(base >= 0, engine.IsInt(exponent)))] if engine.is_real(exponent) else []
+                needs = [(kind, need) for kind, need in needs if not engine.is_true(engine.simplify(need))]
+            for kind, need in needs:
+                found.append(_under(where.get(node.get_id(), True), need))
+                self.needs[found[-1].get_id()] = kind
             todo += [node.arg(i) for i in range(node.num_args())]
-        return found
+        for key, (_, _, at) in self.rooted.items():  # A square root's needs stay where it was made, under its own condition.
+            self.defs[at:at + 3] = [_under(where.get(key, True), need) for need in self.defs[at:at + 3]]
+            self.needs |= {need.get_id(): "root" for need in self.defs[at:at + 3]}
+        self.defs += found
+
+    def _where(self, starts, main):
+        """Where the code reaches each of its parts: True for one it reaches in every case, else the condition. The first
+        main starts are the result and the statements. Each start after them, a division, power or square root that was
+        made, is reached in every case unless one of the main starts reaches it. Each part is met once, after every part
+        that holds it, so that the conditions grow with the code and no faster."""
+        def parts(node):
+            if engine.is_app_of(node, engine.Z3_OP_ITE):
+                return [(node.arg(0), None), (node.arg(1), node.arg(0)), (node.arg(2), engine.Not(node.arg(0)))]
+            if engine.is_app_of(node, engine.Z3_OP_IMPLIES):
+                return [(node.arg(0), None), (node.arg(1), node.arg(0))]
+            if node.get_id() in self.rooted:  # A square root's own unknown holds the number it is the root of.
+                return [(self.rooted[node.get_id()][1], None)]
+            return [(node.arg(i), None) for i in range(node.num_args())]
+
+        met, holders, after, first = {}, {}, [], set()
+        for number, start in enumerate(starts):
+            if not engine.is_app(start) or start.get_id() in met and number >= main:
+                continue
+            first.add(start.get_id())
+            if start.get_id() in met:
+                continue
+            met[start.get_id()] = start
+            todo = [(start, iter(parts(start)))]
+            while todo:
+                node, rest = todo[-1]
+                for part, condition in rest:
+                    if engine.is_app(part):
+                        holders.setdefault(part.get_id(), []).append((node.get_id(), condition))
+                        if part.get_id() not in met:
+                            met[part.get_id()] = part
+                            todo.append((part, iter(parts(part))))
+                            break
+                else:
+                    todo.pop()
+                    after.append(node.get_id())
+        where = {}
+        for key in reversed(after):
+            if key in first:
+                where[key] = True
+                continue
+            found = {}
+            for holder, condition in holders[key]:
+                above = where[holder]
+                found = True if above is True and condition is None else found
+                if found is True:
+                    break
+                term = above if condition is None else condition if above is True else engine.And(above, condition)
+                found[term.get_id()] = term
+            where[key] = found if found is True else engine.Or(list(found.values())) if len(found) > 1 else next(iter(found.values()))
+        return where
 
     def nowhere(self):
         """Words for code that has no value in any case it allows, from what it needs there that cannot hold: a divisor
