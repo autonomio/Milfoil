@@ -377,6 +377,12 @@ def binding(parameters):
     if len(things) > THINGS:
         raise ValueError(f"The arrows join {len(things)} things. AEON takes up to {THINGS} here. Merge things that always go "
                          "together, or leave out the ones furthest from the trouble")
+    for name in things:
+        # AEON's words write a thing that is off as "no ...", so no_rain would read the same as rain off.
+        twin = next((other for other in things if name[:3].lower() == "no_" and other.lower() == name[3:].lower()), None)
+        if twin:
+            raise ValueError(f"{name} would read the same as {twin} off, which is written \"no {label(twin)}\". Name {name} "
+                             f"for what it is when on, as dry_spell for no_rain, or draw only {twin}")
     pairs = [(arrow.source, arrow.target) for arrow in arrows]
     if len(set(pairs)) != len(pairs):
         twice = next(pair for pair in pairs if pairs.count(pair) > 1)
@@ -635,11 +641,13 @@ def _held(thing, on):
     return f"{label(thing)} {'on' if on else 'off'}"
 
 
-def describe_form(drawing, form, table):
-    """A rule form in plain words: when the thing is on, from its smallest sets of pushes. Signs come from the arrows."""
+def describe_form(drawing, form, table, raw=False):
+    """A rule form in plain words: when the thing is on, from its smallest sets of pushes. Signs come from the arrows. raw
+    writes each name as drawn, underscores and all."""
+    write = (lambda name: name) if raw else label
     thing, inputs = form["thing"], form["inputs"]
     if not inputs:
-        return f"{label(thing)} is {'on' if table[0] else 'off'}"
+        return f"{write(thing)} is {'on' if table[0] else 'off'}"
     into = [arrow for arrow in drawing.arrows if arrow.target == thing]
     sign = {arrow.source: arrow.sign for arrow in into}
     rows = list(product((False, True), repeat=len(inputs)))
@@ -656,32 +664,43 @@ def describe_form(drawing, form, table):
             if len(active) == size and value[row_for(active)] and not any(group <= active for group in smallest):
                 smallest.append(active)
     # A thing's arrow into itself is what it already is.
-    part = {name: label(name) if sign[name] > 0 else f"no {label(name)}" for name in inputs} | (
-        {thing: f"{label(thing)} already {'on' if sign[thing] > 0 else 'off'}"} if thing in inputs else {})
+    part = {name: write(name) if sign[name] > 0 else f"no {write(name)}" for name in inputs} | (
+        {thing: f"{write(thing)} already {'on' if sign[thing] > 0 else 'off'}"} if thing in inputs else {})
     told = [arrow.source for arrow in into if arrow.source in inputs]  # The story's own order.
     if smallest == [{thing}]:
-        body = f"{label(thing)} stays as it is" if sign[thing] > 0 else f"{label(thing)} switches off when on and on when off"
+        body = f"{write(thing)} stays as it is" if sign[thing] > 0 else f"{write(thing)} switches off when on and on when off"
     elif not smallest:
-        body = f"{label(thing)} never"
+        body = f"{write(thing)} never"
     elif smallest == [set()]:
-        body = f"{label(thing)} always"
+        body = f"{write(thing)} always"
     elif len(smallest) == 1 and len(smallest[0]) == len(inputs) > 1:
-        body = f"{label(thing)} needs {'both' if len(inputs) == 2 else 'all of'} {_listed([part[n] for n in told], 'and')}"
+        body = f"{write(thing)} needs {'both' if len(inputs) == 2 else 'all of'} {_listed([part[n] for n in told], 'and')}"
     elif len(smallest) == len(inputs) > 1 and all(len(group) == 1 for group in smallest):
-        body = f"either {_listed([part[n] for n in told])} is enough for {label(thing)}"
+        body = f"either {_listed([part[n] for n in told])} is enough for {write(thing)}"
     else:
-        body = f"{label(thing)} when {', or when '.join(' and '.join(part[n] for n in told if n in group) for group in smallest)}"
+        body = f"{write(thing)} when {', or when '.join(' and '.join(part[n] for n in told if n in group) for group in smallest)}"
     deciding = [arrow for arrow in into if arrow.decides]
     if not deciding:
         return body
     if deciding[0].decides == "start":
-        names = _listed([label(arrow.source) for arrow in deciding])
-        return f"only {names} starts {label(thing)}" if not smallest else f"{names} alone starts {label(thing)}; otherwise {body}"
-    needs = _listed([label(a.source) if a.sign > 0 else f"no {label(a.source)}" for a in deciding], "and")
-    return f"{label(thing)} whenever there is {needs}" if smallest == [set()] else f"{label(thing)} needs {needs}; then {body}"
+        names = _listed([write(arrow.source) for arrow in deciding])
+        return f"only {names} starts {write(thing)}" if not smallest else f"{names} alone starts {write(thing)}; otherwise {body}"
+    needs = _listed([write(a.source) if a.sign > 0 else f"no {write(a.source)}" for a in deciding], "and")
+    return f"{write(thing)} whenever there is {needs}" if smallest == [set()] else f"{write(thing)} needs {needs}; then {body}"
 
 
-def _hang(drawing, got, change):
+def _form_words(drawing, form):
+    """Every form of one open rule in words, no two alike. Where names make two forms read the same (rain_and_wind beside
+    rain and wind), that rule's names are written as drawn; should even those meet, each form is numbered."""
+    words = [describe_form(drawing, form, table) for table in form["tables"]]
+    if len(set(words)) < len(words):
+        words = [describe_form(drawing, form, table, raw=True) for table in form["tables"]]
+    if len(set(words)) < len(words):
+        words = [f"{text} (form {i + 1})" for i, text in enumerate(words)]
+    return words
+
+
+def _hang(drawing, got, change, words):
     """The open rule or fact that moves this change's count most, with its strictest and loosest forms."""
     best = None
     for form in got["forms"]:
@@ -696,7 +715,7 @@ def _hang(drawing, got, change):
     _, form, each, low, high, counts = best
     first, second = sorted((low, high))
     return dict(thing=form["thing"], each=each, count=len(form["tables"]),
-                forms=[describe_form(drawing, form, form["tables"][j]) for j in (first, second)],
+                forms=[words[form["thing"]][j] for j in (first, second)],
                 ends=[counts[first], counts[second]])
 
 
@@ -836,7 +855,7 @@ def _bound(drawing):
         calm=dict(called=drawing.called["calm"], when=drawing.calm))
 
 
-def _shows(drawing, got, rows, main, complete, places, variants):
+def _shows(drawing, got, rows, main, complete, places, variants, words):
     def state(name, where):
         return where.get(name)
 
@@ -865,8 +884,7 @@ def _shows(drawing, got, rows, main, complete, places, variants):
                     cuts=[i for i, loop in enumerate(listed) if row["thing"] in loop["things"]])
                for row in got["changes"]],
         pairs=got.get("pairs"), checked=got["checked"],
-        grid=None if got["marks"] is None else [dict(thing=form["thing"], forms=[describe_form(drawing, form, t) for t in form["tables"]])
-                                                for form in got["forms"]],
+        grid=None if got["marks"] is None else [dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
         drops=variants,
         risk=RISK)
 
@@ -914,7 +932,8 @@ def run(claim: Claim) -> Evidence:
     top = max((row["ends"] for row in fair), default=0)
     # A change is offered only where it ends the trouble in more ways than holding nothing does.
     best = [row for row in fair if row["ends"] == top] if top > got["calm_anywhere"] else []
-    hang = _hang(drawing, got, best[0]) if best and top < n else None
+    words = {form["thing"]: _form_words(drawing, form) for form in got["forms"]}
+    hang = _hang(drawing, got, best[0], words) if best and top < n else None
     status = "supported" if got["keeps"] == n else "counterexample" if got["keeps"] == 0 else "inconclusive"
     variants = [dict(arrow=i, ways=part["ways"], keeps=part["keeps"], lasts=part["lasts"], calm_lasts=part["calm_lasts"],
                      ends={f"{row['thing']}={'on' if row['on'] else 'off'}": row["ends"] for row in part["changes"]})
@@ -928,7 +947,7 @@ def run(claim: Claim) -> Evidence:
             leans = dict(arrow=drawing.arrows[part["arrow"]].text, ends=part["ends"][key], ways=part["ways"], change=key)
     witness = None
     if status == "counterexample":
-        witness = dict(rules={form["thing"]: describe_form(drawing, form, form["tables"][0]) for form in got["forms"]},
+        witness = dict(rules={form["thing"]: words[form["thing"]][0] for form in got["forms"]},
                        note="One of the ways, each open rule at its strictest. In every way it dies down by itself.")
     details = dict(
         says=_says(drawing, got, rows, main, best, hang, complete),
@@ -942,9 +961,7 @@ def run(claim: Claim) -> Evidence:
                       as_given=row["as_given"], ends=row["ends"],
                       keeps=row["keeps"], lasts=row["lasts"],
                       calm_lasts=row["calm_lasts"], sure_starts=row["sure"], starts=row["starts"],
-                      by_rule={form["thing"]: dict(zip((describe_form(drawing, form, t) for t in form["tables"]),
-                                                       row["split"][form["thing"]]))
-                               for form in got["forms"]})
+                      by_rule={form["thing"]: row["split"][form["thing"]] for form in got["forms"]})
                  for row in got["changes"]],
         best=[dict(hold=row["thing"], to="on" if row["on"] else "off", ends=row["ends"]) for row in best],
         pairs=got.get("pairs"), hangs_on=hang,
@@ -952,9 +969,9 @@ def run(claim: Claim) -> Evidence:
                                                      if best else {})),
         leans_on_arrow=leans, arrows_left_out=variants if variants else None,
         arrows_left_out_complete=None if not texts else not got["variants_stopped"], checked_by_control=got["checked"],
-        open=[dict(thing=form["thing"], forms=[describe_form(drawing, form, t) for t in form["tables"]]) for form in got["forms"]],
+        open=[dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
         binding=_bound(drawing), engine=f"{ENGINE} {_installed()}", steps=got["steps"], work=got["work"],
-        shows=_shows(drawing, got, rows, main, complete, _layout(drawing, rows, main), variants))
+        shows=_shows(drawing, got, rows, main, complete, _layout(drawing, rows, main), variants, words))
     if len(json.dumps(details["shows"])) > 256_000:
         details["shows"] = None
     tested = () if _installed() == VERSION else (f"AEON {_installed()} is installed, but this solver was tested with {VERSION}.",)

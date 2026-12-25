@@ -95,6 +95,14 @@ class BindingTests(unittest.TestCase):
         self.assertIn("no arrow into a thing with a rule is marked alone, needed or ?", " ".join(aeon.GUIDE.split()))
         self.assertIn("and then no arrow into that thing is marked ?, alone or needed", aeon.BINDING)
 
+    def test_a_name_that_would_read_as_another_thing_off_is_refused(self):
+        # The review's drawing: no_rain pushes x up and rain holds it down, so both read "no rain" in every form of x.
+        both = small("no_rain ->? x", "rain -|? x", "x -> y", "y -> x", outside={"no_rain": "open", "rain": "open"})
+        self.refused(both, 'no_rain would read the same as rain off, which is written "no rain". Name no_rain for what it is when on')
+        self.refused(small("No_Rain ->? x", "rain -|? x", outside={"No_Rain": "open", "rain": "open"}), "No_Rain would read the same")
+        alone = small("no_rain ->? x", "x -> x", outside={"no_rain": "open"})  # Without rain drawn it reads as itself.
+        self.assertEqual(aeon.ways(aeon.binding(alone)), aeon_by_hand.from_binding(alone, changes=False)["ways"])
+
     def test_every_mistake_is_refused_with_what_to_do(self):
         def change(edit):
             binding = copy.deepcopy(QUARREL)
@@ -323,6 +331,40 @@ class RunTests(unittest.TestCase):
         self.assertIn("Holding a, b or c off for good ends it from anywhere in 106 of 160, but no one change does in all 160, and "
                       "no two together do; holding a off and b off together comes closest, in 132 of 160, as do two other pairs.",
                       found["says"])
+
+    def test_every_form_is_counted_and_no_two_read_alike(self):
+        # by_rule gives each open rule's counts in the order its forms are listed in open, so forms that read alike can no
+        # longer fold into one and drop their ways. Nor do any read alike: where names would make two forms the same words
+        # (rain_and_wind beside rain and wind, x_already_on beside x's own arrow), that rule writes its names as drawn.
+        weather = small("rain ->? x", "wind ->? x", "rain_and_wind ->? x", "x -> y", "y -> x",
+                        outside={"rain": "open", "wind": "open", "rain_and_wind": "open"})
+        itself = small("x ->? x", "x_already_on ->? x", "x -> y", "y -> x", outside={"x_already_on": "open"})
+        for binding, count, apart in [(weather, 148, ("x when rain and wind and y", "x when rain_and_wind and y")),
+                                      (itself, 14, ("x when x already on and y", "x when x_already_on and y"))]:
+            found = aeon.run(claim(binding)).details
+            forms = {row["thing"]: row["forms"] for row in found["open"]}
+            with self.subTest(count=count):
+                self.assertEqual((len(forms["x"]), len(set(forms["x"]))), (count, count))
+                self.assertLessEqual(set(apart), set(forms["x"]))
+                for row in found["changes"]:
+                    self.assertEqual([len(counts) for counts in row["by_rule"].values()], [len(words) for words in forms.values()])
+                    self.assertEqual({sum(counts) for counts in row["by_rule"].values()}, {row["ends"]})
+                grid = found["shows"]["grid"]
+                self.assertEqual(grid and {row["thing"]: row["forms"] for row in grid}, grid and forms)
+
+    def test_what_the_agent_reads_stays_small_at_the_limits(self):
+        # The review's largest drawing: 14 things named with 40 characters, two of them with 168 forms each, a chain of 7
+        # with the rule "all", 903,168 ways. With every form written out for every change, the agent read 3,065,333 bytes.
+        def name(stem, i):
+            return (stem + str(i) + "_" * 40)[:39] + "z"
+        s, x, y, r = [name("S", i) for i in range(5)], name("X", 0), name("Y", 0), [name("R", i) for i in range(7)]
+        rows = [f"{s[i]} ->? {x}" for i in range(4)] + [f"{s[i]} -|? {y}" for i in range(1, 5)] + [f"{x} -> {r[0]}"] + \
+            [f"{r[i]} -> {r[i + 1]}" for i in range(6)]
+        big = small(*rows, outside={name: "open" for name in s}, trouble={x: True, y: True}, calm={x: False},
+                    rules={name: dict(rule="all", basis="told", source="said so") for name in r})
+        found = aeon.run(claim(big))
+        self.assertEqual((found.status, found.details["ways"]), ("inconclusive", 903_168))
+        self.assertLess(len(json.dumps({key: value for key, value in found.details.items() if key != "shows"})), 200_000)
 
     def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
         # The review's two drawings: a pair that only added a hold that changes nothing to the best single change, and a
