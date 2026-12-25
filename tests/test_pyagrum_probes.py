@@ -290,7 +290,7 @@ class Strength(unittest.TestCase):
         self.assertEqual([engine._points(end) for end in found.details["margins"]["fair"]], ["10", "10"])
         self.assertIn("so that is already the fair comparison: 10 points higher for those with x yes (10 in 95% of 1,000 redraws "
                       "of the counts).", found.details["says"])
-        self.assertIn("If everything not drawn were at most 4.3 times as common among those with x yes as among those with x no, "
+        self.assertIn("If everything not drawn were at most 4.34 times as common among those with x yes as among those with x no, "
                       "or the other way round, and changed the chance that they had y yes at most 2-fold, that chance would be from "
                       "0.88 to 2.4 times as high among those with x yes as among those with x no, so it could be the same.",
                       found.details["says"])
@@ -306,7 +306,8 @@ class Strength(unittest.TestCase):
                     "100. One number would hide two separate assumptions, and a reader should be able to judge each on its own")
         self.assertIn('as two numbers, never one, from 1.01 to 100: "fitness":{"affects":["exercises","died"],"strength":'
                       '{"common":3,"changes":2}}, common at most how many times as common it is among doing as among instead, or '
-                      "the other way round, and changes how many times it changes the chance of outcome.", engine.FORMAT)
+                      "the other way round, and changes how many times it changes the chance of outcome, both within each group of "
+                      "what is held equal.", engine.FORMAT)
         self.assertIn("A strength is two guesses, asked apart: how much more common it is in one group, and how much it changes "
                       "the outcome.", engine.GUIDE)
 
@@ -336,9 +337,10 @@ class Strength(unittest.TestCase):
         self.assertEqual((common, changes), (Fraction(44, 9), 4))
         p1 = sum(yes * py for (yes, _), (_, py) in zip(among.values(), chances.values()))
         p0 = sum(no * py for (_, no), (_, py) in zip(among.values(), chances.values()))
-        low, high = work.bounded([float(p1 / p0)], 4.89, 4)
+        shares = [(float(x_yes), float(1 - x_yes))]  # Nothing else is drawn: one group, everybody.
+        low, high = work.bounded([float(p1 / p0)], 4.89, 4, shares)
         self.assertTrue(low < 1 < high, (low, high))
-        low, high = work.bounded([float(p1 / p0)], 2, 2)  # Either cause's own strength leaves the truth out.
+        low, high = work.bounded([float(p1 / p0)], 2, 2, shares)  # Either cause's own strength leaves the truth out.
         self.assertGreater(low, 1)
 
     def test_in_the_review_s_random_worlds_the_truth_is_always_inside(self):
@@ -349,12 +351,13 @@ class Strength(unittest.TestCase):
                 continue
             tried += 1
             (p1, p0), (t1, t0) = world["seen"], world["true"]
-            low, high = work.bounded([p1 / p0], common, changes)
+            shares = [(world["px1"], 1 - world["px1"])]  # Nothing else is drawn: one group, everybody.
+            low, high = work.bounded([p1 / p0], common, changes, shares)
             if not (low * (1 - 1e-12) <= t1 / t0 <= high * (1 + 1e-12)
                     and min(0, low - 1) - 1e-12 <= t1 - t0 <= max(0, 1 - 1 / high) + 1e-12):
                 missed.append(world)
             if world["one_way"] <= 2 and world["changes"] <= 2:  # Read one way only, as the review read it.
-                low, high = work.bounded([p1 / p0], 2, 2)
+                low, high = work.bounded([p1 / p0], 2, 2, shares)
                 one_way += not low * (1 - 1e-12) <= t1 / t0 <= high * (1 + 1e-12)
         self.assertGreater(tried, 50_000)
         self.assertEqual(missed, [])
@@ -445,7 +448,7 @@ class Work(unittest.TestCase):
         crowd = simple()
         crowd["counts"][0]["n"] = 999_930  # A million people, against the 100 of the same question.
         more = engine.check(crowd)["work"]["parts"]["redraws"] - engine.check(simple())["work"]["parts"]["redraws"]
-        self.assertEqual(more, work.REDRAWS * (1_000_000 - 100))
+        self.assertEqual(more, work.REDRAWS * (2 ** 20 - 2 ** 7))  # As the words drawn for them: 1,048,576 against 128.
 
     def test_every_question_the_tests_ask_is_inside_the_budget(self):
         for binding in (whickham(), stones(), berkeley(), oak(), wifi(), car(), boiler(), ticket(), hidden_check(), sparse_groups()[1],
@@ -659,6 +662,480 @@ class Says(unittest.TestCase):
         says = ask(binding).details["says"]
         self.assertIn("Best to wait through winter 1: 0 pounds on average", says)
         self.assertNotIn("-0 ", says)
+
+
+# ---------------------------------------------------------------- the review's second pass
+
+def built_within(common=2, changes=2):
+    """strength_built.py's world at 2 and 2, made into bindings/strength_within.json by built_binding.py. In z1 nearly
+    everybody does x, in z2 nearly nobody; within each group of z, u is 2 times as common either way round among those who
+    do as among those who do not, and changes y at most 2-fold. Its chances as seen, given to 9 decimals as the review gave
+    them, and the true chances had everybody been put in each group."""
+    q, eps, p1, s1, t, r, w = common / (common + 1), 1e-3, 0.3354140071296229, 0.05703377780937494, 0.37326742526761436, \
+        0.21399590717946096, 0.02041851456632103
+    pu, pz = [1 - q, q], [p1, 1 - p1]
+    px = [[1 - eps * common, 1 - eps / common], [eps * common, eps / common]]  # P(x yes | z, u)
+    py = [[[t, t * changes], [s1, s1]], [[w, w], [r * changes, r]]]  # P(y yes | z, x, u)
+    rows, seen = [{"of": "z", "chances": {"z1": round(pz[0], 9), "z2": round(1 - round(pz[0], 9), 9)}}], {}
+    for z in range(2):
+        doing = sum(px[z][u] * pu[u] for u in range(2))
+        rows.append({"of": "x", "given": {"z": f"z{z + 1}"}, "chances": {"no": round(1 - doing, 9), "yes": round(doing, 9)}})
+        for x in (0, 1):
+            among = [(px[z][u] if x else 1 - px[z][u]) * pu[u] for u in range(2)]
+            seen[z, x] = (sum(among[u] * py[z][x][u] for u in range(2)) / sum(among), [a / sum(among) for a in among])
+            p = seen[z, x][0]
+            rows.append({"of": "y", "given": {"z": f"z{z + 1}", "x": ("no", "yes")[x]}, "chances": {"no": round(1 - p, 9), "yes": round(p, 9)}})
+    true = [sum(pz[z] * sum(pu[u] * py[z][x][u] for u in range(2)) for z in range(2)) for x in (0, 1)]
+    stated = dict(common=max(max(seen[z, 1][1][u] / seen[z, 0][1][u], seen[z, 0][1][u] / seen[z, 1][1][u])
+                             for z in range(2) for u in range(2)),
+                  changes=max(max(py[z][x]) / min(py[z][x]) for z in range(2) for x in (0, 1)))
+    binding = {"things": {"z": ["z1", "z2"], "x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["z -> x", "z -> y", "x -> y"],
+               "hidden": {"u": {"affects": ["x", "y"], "strength": {"common": 2.01, "changes": 2.0}}}, "chances": rows,
+               "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+    return true[1] / true[0], stated, binding
+
+
+def over_everybody(strength):
+    """strength_over.py's world, sent as over_binding.py sent it: x does nothing to y, so the true ratio is 1. Over
+    everybody, u is at most 1.39 times as common either way and changes y 1.36-fold; within each group of z it is 13.75 and
+    15.12, as its pull on x turns round from one group to the other."""
+    pu, pz = [0.5397568568636832, 0.4602431431363168], [0.4126967545800756, 0.5873032454199245]
+    px = [[0.07420115574486946, 0.913735264161685], [0.9450263994621874, 0.0992068107190991]]
+    py = [[0.08710242610037695, 0.8693429848847463], [0.937822571784946, 0.062048047008741704]]  # The same for each x.
+    rows = [{"of": "z", "chances": {"z0": round(pz[0], 6), "z1": round(1 - round(pz[0], 6), 6)}}]
+    for z in range(2):
+        doing = sum(px[z][u] * pu[u] for u in range(2))
+        rows.append({"of": "x", "given": {"z": f"z{z}"}, "chances": {"no": round(1 - doing, 6), "yes": round(doing, 6)}})
+        for x in (0, 1):
+            among = [(px[z][u] if x else 1 - px[z][u]) * pu[u] for u in range(2)]
+            p = sum(a * py[z][u] for u, a in enumerate(among)) / sum(among)
+            rows.append({"of": "y", "given": {"z": f"z{z}", "x": ("no", "yes")[x]}, "chances": {"no": round(1 - p, 6), "yes": round(p, 6)}})
+    return {"things": {"z": ["z0", "z1"], "x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["z -> x", "z -> y", "x -> y"],
+            "hidden": {"u": {"affects": ["x", "y"], "strength": strength}}, "chances": rows,
+            "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+
+
+def third_state():
+    """A third state of x: u is as common among a as among b, so the stated 1.01 is true, and changes y 2-fold, while
+    nearly everybody is in c, where u is rare. Comparing a with b, a looks better; put everybody in each, b is."""
+    pu1, px = 0.1, {1: [0.45, 0.45, 0.10], 0: [0.005, 0.005, 0.99]}
+    py = {("a", 1): 0.4, ("b", 1): 0.2, ("a", 0): 0.2, ("b", 0): 0.4, ("c", 1): 0.3, ("c", 0): 0.3}
+    states, rows, true = ["a", "b", "c"], [], {}
+    share = [pu1 * px[1][k] + (1 - pu1) * px[0][k] for k in range(3)]
+    rows.append({"of": "x", "chances": {s: round(p, 9) for s, p in zip(states, share)}})
+    for k, s in enumerate(states):
+        among = pu1 * px[1][k] / share[k]  # The share with u among those in s.
+        p = among * py[s, 1] + (1 - among) * py[s, 0]
+        rows.append({"of": "y", "given": {"x": s}, "chances": {"no": round(1 - p, 9), "yes": round(p, 9)}})
+        true[s] = pu1 * py[s, 1] + (1 - pu1) * py[s, 0]
+    return true["a"] / true["b"], {
+        "things": {"x": states, "y": ["no", "yes"]}, "arrows": ["x -> y"],
+        "hidden": {"u": {"affects": ["x", "y"], "strength": {"common": 1.01, "changes": 2}}}, "chances": rows,
+        "effect": {"of": "x", "doing": "a", "instead": "b", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+
+
+def napkin():
+    """The napkin, w -> r -> x -> y, with w sharing one hidden cause with x and another with y, and u of x and y alone given
+    a strength that is true of everybody: 1.01 and 3. A million people, counted as a world found by climbing makes them,
+    in which x lowers y: the true ratio is 0.707. pyAgrum's formula for it is neither holding things equal nor going
+    through something, and u moves it to 1.43."""
+    n = [2812, 1948, 8719, 10436, 9871, 15748, 354271, 369930, 23588, 103422, 43016, 23406, 8779, 2051, 9035, 12968]
+    two = ["no", "yes"]
+    return 0.7066, {"things": {"w": two, "r": two, "x": two, "y": two}, "arrows": ["w -> r", "r -> x", "x -> y"],
+                    "hidden": {"h1": ["w", "x"], "h2": ["w", "y"], "u": {"affects": ["x", "y"], "strength": {"common": 1.01, "changes": 3.0}}},
+                    "counts": [{"w": w, "r": r, "x": x, "y": y, "n": n[i]} for i, (w, r, x, y) in enumerate(product(two, repeat=4))],
+                    "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+
+
+def diagnosis(faults, checks, fixes, ranges, records=None):
+    """shares_lib.py's diagnoses, of any size the binding allows: from chances, or from records spread over every
+    combination, with the first `ranges` fixes taking 20% more or less."""
+    causes, signs = [f"fault{i}" for i in range(faults)], [f"check{j}" for j in range(checks)]
+    binding = {"things": {"fault": causes, **{k: ["no", "yes"] for k in signs}}, "arrows": [f"fault -> {k}" for k in signs]}
+    if records:
+        combos = list(product(causes, *[["no", "yes"]] * checks))
+        binding["counts"] = [dict(zip(["fault", *signs], c), n=records // len(combos) + (i < records % len(combos)))
+                             for i, c in enumerate(combos)]
+    else:
+        share = round(1 / faults, 6)
+        binding["chances"] = [{"of": "fault", "chances": {f: share if i else round(1 - (faults - 1) * share, 6) for i, f in enumerate(causes)}}] + [
+            {"of": k, "given": {"fault": f}, "chances": {"no": 0.3, "yes": 0.7} if (i + j) % 2 else {"no": 0.8, "yes": 0.2}}
+            for j, k in enumerate(signs) for i, f in enumerate(causes)]
+    fix = {f"fix {i}": {"takes": 10 + 5 * i, "works": {f: 1 if (i + m) % faults == 0 else 0.1 for m, f in enumerate(causes)}}
+           for i in range(fixes)}
+    for name in list(fix)[:ranges]:
+        fix[name]["takes"] = {"low": round(fix[name]["takes"] * 0.8, 4), "high": round(fix[name]["takes"] * 1.2, 4)}
+    binding["diagnose"] = {"cause": "fault", "checks": {k: 2 + j for j, k in enumerate(signs)}, "fixes": fix, "if_it_fails": 30,
+                           "unit": "minutes", "claim": ["fault0", ">", 0.5]}
+    return binding
+
+
+def ranged_wait(periods, ranges):
+    """A wait of so many periods, with ranges on the cost of acting in each period first, then on the cost of it going
+    wrong, the gain and the discount."""
+    ask = {"act": "buy it", "risk": "it sells out", "periods": [f"week {i + 1}" for i in range(periods)],
+           "act_cost": [100 + i for i in range(periods)], "chance": [0.05 + 0.01 * i for i in range(periods)], "wrong_cost": 300,
+           "gain": 2, "after": "act anyway", "unit": "euros", "discount": 0.01, "claim": [">", 0]}
+    for key, i in ([("act_cost", i) for i in range(periods)] + [("wrong_cost", None), ("gain", None), ("discount", None)])[:ranges]:
+        value = ask[key] if i is None else ask[key][i]
+        ranged = {"low": round(value * 0.8, 6), "high": round(value * 1.2, 6)}
+        if i is None:
+            ask[key] = ranged
+        else:
+            ask[key][i] = ranged
+    return {"wait": ask}
+
+
+def heaped(heap, others, fixes, ranges=0):
+    """A diagnosis from chances whose tables are as large as the binding allows: a cause of two states, `others` things
+    beside it, 8 checks, two states to each, and arrows into the last checks from the things just before each, as many
+    as `heap` says, last check first. With the first `ranges` fixes taking 20% more or less."""
+    causes, beside, signs = ["a", "b"], [f"a{i}" for i in range(others)], [f"k{j}" for j in range(8)]
+    names = ["f", *beside, *signs]
+    things = {"f": causes, **{name: ["n", "y"] for name in beside + signs}}
+    arrows = [f"{p} -> {signs[j]}" for j, many in zip(range(7, -1, -1), heap) for p in names[:names.index(signs[j])][-many:]]
+    parents = {name: [a.split(" -> ")[0] for a in arrows if a.endswith(f" -> {name}")] for name in names}
+    chances = [{"of": name, **({"given": dict(zip(parents[name], combo))} if parents[name] else {}),
+                "chances": dict(zip(things[name], (0.3, 0.7) if i % 2 else (0.8, 0.2)))}
+               for name in names for i, combo in enumerate(product(*(things[p] for p in parents[name])))]
+    fix = {f"x{i}": {"takes": 10 + 5 * i, "works": {f: 1 if (i + m) % 2 == 0 else 0.1 for m, f in enumerate(causes)}}
+           for i in range(fixes)}
+    for name in list(fix)[:ranges]:
+        fix[name]["takes"] = {"low": round(fix[name]["takes"] * 0.8, 4), "high": round(fix[name]["takes"] * 1.2, 4)}
+    return {"things": things, "arrows": arrows, "chances": chances,
+            "diagnose": {"cause": "f", "checks": {k: 2 + j for j, k in enumerate(signs)}, "fixes": fix, "if_it_fails": 30,
+                         "unit": "minutes", "claim": ["a", ">", 0.5]}}
+
+
+def counted(binding):
+    """The work counted for a binding, in seconds at 25 nanoseconds a step, whether or not it is inside the budget."""
+    with patch.object(engine, "_too_much", lambda job: None):
+        return engine.check(binding)["work"]
+
+
+class HeldEqual(unittest.TestCase):
+    """N1. With something held equal, the bias of a cause not drawn can sit in those doing in one group and in those
+    instead in another, so the two arms of the comparison move apart by up to the factor squared. Each arm is bounded with
+    the shares doing and instead in each group, and the strength is said to hold with what is held equal held equal."""
+
+    def test_the_review_s_built_world_with_z_held_equal_holds_the_truth(self):
+        truth, stated, binding = built_within()
+        self.assertAlmostEqual(truth, 0.9393, places=4)  # x lowers y.
+        self.assertLessEqual(stated["common"], 2.01)  # The strength given is true within each group of z.
+        self.assertLessEqual(stated["changes"], 2.0 + 1e-12)
+        found = ask(binding)
+        low, high = found.details["bounded"]
+        self.assertTrue(low < truth < high, (low, high, truth))  # It was [1.063, 1.895]: supported, with the wrong sign.
+        self.assertEqual(found.status, "inconclusive")
+        self.assertIn("If, with z held equal, everything not drawn were at most 2.01 times as common among those with x yes as "
+                      "among those with x no, or the other way round, and changed the chance that they had y yes at most 2-fold, "
+                      "that chance would be from 0.8 to 2.5 times as high", found.details["says"])
+        self.assertIn("both within each group of what is held equal", engine.FORMAT)
+
+    def test_with_one_group_and_two_states_it_is_ding_and_vanderweele_s_own(self):
+        for share in (0.001, 0.2, 0.5, 0.97):
+            for common, changes in ((1.01, 1.01), (2, 2), (4.34, 2), (100, 1.5)):
+                least, most = work.arms([(share, 1 - share)], common, changes)
+                self.assertAlmostEqual(least * work.factor(common, changes), 1, places=12)
+                self.assertAlmostEqual(most / work.factor(common, changes), 1, places=12)
+
+    def test_held_equal_it_is_never_wider_than_the_factor_squared(self):
+        rng = random.Random(5)
+        for _ in range(2_000):
+            shares = [(d, rng.uniform(0, 1 - d)) if rng.random() < 0.3 else (d, 1 - d) for d in (rng.random() for _ in range(3))]
+            common, changes = rng.uniform(1.01, 10), rng.uniform(1.01, 10)
+            least, most = work.arms(shares, common, changes)
+            times = work.factor(common, changes)
+            if all(abs(d + i - 1) < 1e-12 for d, i in shares):  # Two states only.
+                self.assertGreaterEqual(least * times ** 2, 1 - 1e-12)
+                self.assertLessEqual(most / times ** 2, 1 + 1e-12)
+            self.assertTrue(least <= 1 / times + 1e-12 and most >= times - 1e-12)
+
+    def test_whickham_at_its_smallest_strength_stays_supported(self):
+        binding = whickham()
+        binding["hidden"] = {"other": {"affects": ["smokes", "died"], "strength": {"common": 1.2, "changes": 1.1}}}
+        found = ask(binding)
+        self.assertEqual(found.status, "supported")
+        self.assertTrue(1 < found.details["bounded"][0] < 1.004, found.details["bounded"])  # The review's arms gave about 1.004.
+
+    def test_a_strength_read_over_everybody_is_no_strength_with_z_held_equal(self):
+        found = ask(over_everybody({"common": 1.39, "changes": 1.36}))
+        # True of everybody, false within each group of z: the sentence now says which it means.
+        self.assertIn("If, with z held equal, everything not drawn were at most 1.39 times as common among those with x yes as "
+                      "among those with x no, or the other way round, and changed the chance that they had y yes at most "
+                      "1.36-fold", found.details["says"])
+        found = ask(over_everybody({"common": 13.75, "changes": 15.12}))  # Within each group of z: the truth, 1, is inside.
+        low, high = found.details["bounded"]
+        self.assertTrue(low < 1 < high, (low, high))
+        self.assertEqual(found.status, "inconclusive")
+
+    def test_a_third_state_of_x_is_bounded_by_the_changes_alone(self):
+        truth, binding = third_state()
+        self.assertAlmostEqual(truth, 0.5789, places=4)  # b, not a, raises y.
+        found = ask(binding)
+        low, high = found.details["bounded"]
+        self.assertTrue(low < truth < high, (low, high, truth))  # It was [1.741, 1.759]: supported, the wrong way round.
+        self.assertEqual(found.status, "inconclusive")
+
+    def test_a_longer_formula_is_not_bounded_by_a_strength(self):
+        truth, binding = napkin()
+        found = ask(binding)
+        self.assertEqual(found.details["way"], "formula")
+        self.assertGreater(found.details["fair"]["yes"] / found.details["fair"]["no"], 1.4)  # Against a true 0.707.
+        self.assertIsNone(found.details["bounded"])  # It was [1.397, 1.456]: supported, with the wrong sign.
+        self.assertEqual(found.status, "inconclusive")
+        self.assertIn("A strength bounds only an answer worked out by holding things equal or by going through something. This "
+                      "one comes from a longer formula, which something not drawn that influences both x and y could move much "
+                      "further, so the strength cannot settle it.", found.details["says"])
+
+    @staticmethod
+    def nothing_leads(claim, strength, counts=False):
+        """The review's z -> x -> y asked of y on x, from chances; or z driving x and y, asked of x on y, from counts. Either
+        way nothing leads from what is done to what it is asked about."""
+        two = ["no", "yes"]
+        if counts:
+            binding = {"things": {"z": two, "x": two, "y": two}, "arrows": ["z -> x", "z -> y"],
+                       "counts": [{"z": z, "x": x, "y": y, "n": round(n * (0.7 if (x == "yes") == (z == "yes") else 0.3) * (0.8 if y == x else 0.2))}
+                                  for z, n in (("no", 600), ("yes", 400)) for x in two for y in two],
+                       "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": claim}}
+        else:
+            binding = {"things": {"z": two, "x": two, "y": two}, "arrows": ["z -> x", "x -> y"],
+                       "chances": [{"of": "z", "chances": {"no": 0.6, "yes": 0.4}},
+                                   {"of": "x", "given": {"z": "no"}, "chances": {"no": 0.7, "yes": 0.3}},
+                                   {"of": "x", "given": {"z": "yes"}, "chances": {"no": 0.2, "yes": 0.8}},
+                                   {"of": "y", "given": {"x": "no"}, "chances": {"no": 0.9, "yes": 0.1}},
+                                   {"of": "y", "given": {"x": "yes"}, "chances": {"no": 0.4, "yes": 0.6}}],
+                       "effect": {"of": "y", "doing": "yes", "instead": "no", "on": "x", "outcome": "yes", "claim": claim}}
+        if strength:
+            binding["hidden"] = {"u": {"affects": ["x", "y"], "strength": {"common": 1.5, "changes": 1.5}}}
+        return binding
+
+    def test_a_strength_beside_an_answer_doing_cannot_change_changes_nothing(self):
+        # (j). Doing what nothing leads from changes nothing, whatever influences both: the answer is exact. With the strength
+        # it was inconclusive, from 0.111 lower to 0.111 higher, while it said doing it changes nothing.
+        for counts in (False, True):
+            for claim, status in (([">", 0], "counterexample"), (["<=", 0], "supported"), ([">", -0.05], "supported")):
+                plain, given = ask(self.nothing_leads(claim, False, counts)), ask(self.nothing_leads(claim, True, counts))
+                self.assertEqual((plain.status, given.status), (status, status), (counts, claim))
+                self.assertIsNone(given.details["bounded"])
+                self.assertEqual(given.details["room"], plain.details["room"])
+            self.assertIn("so doing it changes nothing. Something not drawn that influences both can make them go together, but "
+                          f"cannot make doing it change {'y' if counts else 'x'}, so the strength is not needed.", given.details["says"])
+            self.assertNotIn("strength is not needed", plain.details["says"])
+
+
+class Counted(unittest.TestCase):
+    """N2. The work counted stays at or above the work measured: each thing and each number of its tables in a plan for a
+    diagnosis, once more for each thing the number names, each word drawn to draw the people again, up to two a person
+    just past a power of two, and each plan a wait solves, acting now among them. What main answered is answered again up
+    to 125 seconds counted, as more would let in questions that take more than a third of SECONDS here."""
+
+    # Child CPU seconds through Milfoil's own path on a busy computer: the review's second pass, then again before the fix.
+    MEASURED = {(6, 8, 8, 6, 20_000): (66.6, 61.8), (12, 8, 8, 6, None): (43.5,), (8, 6, 6, 6, None): (20.4,),
+                (8, 6, 6, 0, 50_000): (27.9, 31.0), (6, 8, 8, 6, None): (25.2,), (2, 8, 8, 6, 20_000): (40.0, 36.65)}
+    # The same, for diagnoses from chances with tables as large as the binding allows (heaped). Main counted each at 1.8 to
+    # 22 seconds, and counting each number once, whatever it names, counted six of them below what they took.
+    HEAPED = {((9, 8, 7, 6), 2, 8, 0): 41.62, ((9, 8, 7, 6), 2, 2, 0): 38.59, ((8, 8, 8, 6), 2, 2, 3): 38.95,
+              ((9, 8, 7, 6), 2, 2, 3): 47.2, ((8, 8, 8, 6), 2, 8, 3): 51.23, ((4,) * 7, 3, 8, 6): 57.62,
+              ((9, 8, 7, 6), 2, 8, 3): 60.0, ((5,) * 5, 2, 8, 6): 79.13, ((5,) * 6, 3, 8, 6): 96.24, ((6,) * 5, 2, 8, 6): 164.7}
+
+    def test_every_diagnosis_the_review_measured_is_counted_at_least_as_long_and_answered(self):
+        for sizes, seconds in self.MEASURED.items():
+            steps = counted(diagnosis(*sizes))["steps"]
+            self.assertGreaterEqual(steps * 25e-9, max(seconds), sizes)  # Down to 0.47 of it before.
+            self.assertLessEqual(steps, engine.WORK, sizes)  # Main answered each. 6, 8, 8, 6 was refused before.
+
+    def test_every_diagnosis_with_tables_as_large_as_allowed_is_counted_at_least_as_long(self):
+        for sizes, seconds in self.HEAPED.items():
+            self.assertGreaterEqual(counted(heaped(*sizes))["steps"] * 25e-9, seconds, sizes)
+
+    def test_one_check_of_the_largest_diagnosis_is_counted_at_least_as_long(self):
+        # One _checks of 12 faults, 8 checks and 2 fixes took 49.5 ms here, against 17.9 ms counted before.
+        work_ = counted(diagnosis(12, 8, 2, 0))
+        answers = 8 * 2 + 2 * 12  # Each answer of each check, and each fault ruled out or known, worked out in advance.
+        self.assertGreaterEqual(work_["parts"]["pulls"] / answers * 25e-9, 0.0495 + 0.0004)
+        # With tables as large as allowed, one took 700 ms, against 368 ms counted with each number counted once.
+        work_ = counted(heaped((9, 8, 7, 6), 2, 2, 0))
+        self.assertGreaterEqual(work_["parts"]["pulls"] / (8 * 2 + 2 * 2) * 25e-9, 0.700 + 0.0004)
+
+    def test_the_largest_questions_inside_take_at_most_a_third_of_seconds(self):
+        # Child CPU seconds through Milfoil's own path here, for questions of each kind near the budget, or as large as the
+        # binding allows. With records and ranges the count is 1.55 to 1.6 times what they take, and a wait 1.43.
+        for binding, seconds in ((diagnosis(6, 8, 6, 6, 1_000_000), 77.23), (diagnosis(12, 6, 6, 6, 1_000_000), 75.17),
+                                 (diagnosis(6, 8, 8, 6, 50_000), 65.57), (heaped((4,) * 7, 3, 8, 6), 57.62),
+                                 (ranged_wait(12, 6), 53.57), (heaped((9, 8, 7, 6), 2, 8, 0), 41.62)):
+            steps = counted(binding)["steps"]
+            self.assertLessEqual(steps, engine.WORK)
+            self.assertGreaterEqual(steps * 25e-9, seconds)
+            self.assertLessEqual(seconds, engine.SECONDS / 3)
+
+    def test_what_took_main_more_than_a_third_of_seconds_is_refused_with_what_to_cut(self):
+        # Main answered it in 164.7 seconds here. A computer three times slower would have been stopped.
+        refused(self, heaped((6,) * 5, 2, 8, 6), "times the most work one question may take", "goes on every combination of "
+                "the low, middle and high of the 6 ranges, 729 in all", "settle some ranges on one number")
+        # Main answered this one in 60 seconds, but it counts at 152, and a budget that let in 152 would let in others that
+        # take more than 100.
+        refused(self, heaped((9, 8, 7, 6), 2, 8, 3), "where a failed fix would make another first step best",
+                "give fewer checks or fixes, or draw fewer arrows into each check; or settle some ranges")
+
+    def test_the_largest_waits_are_counted_at_least_as_long(self):
+        # Child CPU seconds through Milfoil's own path here, with the budget set aside: 12 periods and 5 ranges were
+        # counted at 18.9 seconds, and 6 ranges at 52.1.
+        for (periods, ranges), seconds in {(12, 6): 53.57, (12, 5): 19.84, (8, 5): 9.98, (4, 5): 3.28, (2, 5): 1.46,
+                                           (12, 0): 1.70}.items():
+            self.assertGreaterEqual(counted(ranged_wait(periods, ranges))["steps"] * 25e-9, seconds, (periods, ranges))
+        self.assertLessEqual(counted(ranged_wait(12, 6))["steps"], engine.WORK)  # The largest the binding allows is asked.
+
+    def test_people_just_past_a_power_of_two_count_the_words_drawn_for_them(self):
+        plain = {"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
+                 "counts": [{"x": "no", "y": "no", "n": 200_000}, {"x": "no", "y": "yes", "n": 62_144},
+                            {"x": "yes", "y": "no", "n": 150_000}, {"x": "yes", "y": "yes", "n": 112_145}],
+                 "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+        self.assertEqual(sum(row["n"] for row in plain["counts"]), 2 ** 19 + 1)
+        work_ = counted(plain)
+        # Measured 15.24 to 15.80 s of child CPU, against 14.6 s counted before.
+        self.assertGreaterEqual(work_["steps"] * 25e-9, 15.8 * 1.25)
+        plain["counts"][0]["n"] -= 1  # Exactly a power of two: every word names somebody.
+        self.assertEqual(work_["parts"]["redraws"] - counted(plain)["parts"]["redraws"], work.REDRAWS * 2 ** 19)
+
+
+class AsGiven(unittest.TestCase):
+    """N3. Each part of a strength is said as it was given: 1.36 rounded to 1.4 stated a premise that does not give the
+    conclusion, since 1.4 itself leaves the claim undecided."""
+
+    def binding(self, part):
+        return {"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
+                "hidden": {"u": {"affects": ["x", "y"], "strength": {"common": part, "changes": part}}},
+                "chances": [{"of": "x", "chances": {"no": 0.5, "yes": 0.5}},
+                            {"of": "y", "given": {"x": "no"}, "chances": {"no": 0.5, "yes": 0.5}},
+                            {"of": "y", "given": {"x": "yes"}, "chances": {"no": 0.46, "yes": 0.54}}],
+                "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+
+    def test_each_part_is_said_as_given(self):
+        found = ask(self.binding(1.36))
+        self.assertEqual(found.status, "supported")
+        self.assertIn("at most 1.36 times as common among those with x yes as among those with x no, or the other way round, "
+                      "and changed the chance that they had y yes at most 1.36-fold, that chance would be from 1.004 to 1.2 "
+                      "times as high", found.details["says"])
+        found = ask(self.binding(1.4))
+        self.assertEqual(found.status, "inconclusive")
+        self.assertIn("at most 1.4 times as common", found.details["says"])
+        self.assertEqual(engine._as_given(2.0), "2")
+        self.assertEqual(engine._as_given(4.34), "4.34")
+        self.assertEqual(engine._as_given(1.0123456), "1.0123456")
+
+
+class Vanishing(unittest.TestCase):
+    """N4 and g. A wait reports no turn at a vanishing multiple, where both plans cost nothing and a tie goes to acting now;
+    and its claim is about what the best wait saves against acting now, below 0 where acting now is best."""
+
+    def wait(self, **change):
+        return {"wait": {"act": "buy it", "risk": "it sells out", "wrong_cost": 100, "gain": 0, "unit": "euros", "claim": [">", 0],
+                         **change}}
+
+    def test_a_wait_without_risk_where_it_would_turn_has_no_turn(self):
+        found = ask(self.wait(periods=["week 1", "week 2", "week 3", "week 4"], act_cost=[70, 30, 80, 60],
+                              chance=[0, 0.1, 0.4, 0.3], after="act anyway"))
+        self.assertEqual(found.details["flips"], [])  # It was the cost of acting at 0.000000000025 times what it is.
+        self.assertEqual(found.details["says"], "Best to wait and buy it in week 2, unless it sells out first: 30 euros on "
+                                                "average, against 70 euros to buy it now.")
+        found = ask(self.wait(periods=["week 1"], act_cost=90, chance=[0], after="nothing"))
+        self.assertEqual(found.details["flips"], [])  # It was "under 1.02e-09 euros instead of 90".
+        self.assertNotIn("turns", found.details["says"])
+        # One of the review's random waits: it turned at 1.7e-11 times the cost of acting.
+        found = ask(self.wait(periods=["week 1", "week 2"], act_cost=[100, 40], chance=[0.0, 0.2], wrong_cost=140,
+                              after="act anyway"))
+        self.assertEqual(found.details["flips"], [])
+
+    def test_the_saving_is_what_the_best_wait_saves_and_below_0_where_acting_now_is_best(self):
+        found = ask(self.wait(periods=["week 1", "week 2"], act_cost=[20, 30], chance=[0, 0], after="act anyway"))
+        self.assertEqual(found.details["saving"], -10)  # 20 to buy it now, 30 at best by waiting.
+        self.assertEqual(found.status, "counterexample")
+        # One of the review's: 40 now, and at best 15 + 27 = 42 by waiting through both weeks.
+        found = ask(self.wait(periods=["week 1", "week 2"], act_cost=[40, 90], chance=[0.1, 0.2], wrong_cost=150, after="nothing"))
+        self.assertAlmostEqual(found.details["saving"], -2, places=9)
+        self.assertIn("claim compares what the best wait saves against acting now, below 0 where acting now is best, with a "
+                      "number.", engine.FORMAT)
+
+
+class AnyUnit(unittest.TestCase):
+    """(i). Two costs tie only within CLOSE of the larger, so costs in any unit tie and turn alike: with every cost and time
+    scaled by 1e-10 or by 1e10, the plan, the first step, the fix, each turn and the status stay the same, and the amounts
+    scale with them. Below 1, a tie was within CLOSE of 1 itself."""
+
+    @staticmethod
+    def one_week(scale):
+        return {"wait": {"act": "buy it", "risk": "it sells out", "periods": ["week 1"], "act_cost": [scale], "chance": [0.5],
+                         "wrong_cost": scale, "gain": 0, "after": "nothing", "unit": "billion euros", "claim": [">", 0]}}
+
+    @staticmethod
+    def three_weeks(scale):
+        return {"wait": {"act": "buy it", "risk": "it sells out", "periods": ["week 1", "week 2", "week 3"],
+                         "act_cost": [90 * scale, 60 * scale, 80 * scale], "chance": [0.1, 0.3, 0.2], "wrong_cost": 95 * scale,
+                         "gain": 2 * scale, "after": "act anyway", "unit": "euros", "discount": 0.01, "claim": [">", 0]}}
+
+    @staticmethod
+    def diagnosis(scale):
+        binding = hidden_check(30 * scale)
+        ask_ = binding["diagnose"]
+        ask_["checks"] = {name: price * scale for name, price in ask_["checks"].items()}
+        for fix in ask_["fixes"].values():
+            fix["takes"] *= scale
+        return binding
+
+    def test_the_review_s_wait_in_billionths_waits(self):
+        found = ask(self.one_week(1e-10))
+        self.assertEqual(found.details["plan"], ["wait"])  # It said "Best to buy it now", against a status from the saving.
+        self.assertTrue(found.details["says"].startswith("Best to wait through week 1: 5e-11 billion euros on average, against "
+                                                         "1e-10 billion euros to buy it now"), found.details["says"])
+        self.assertEqual(found.status, "supported")
+        # At 1e-8 it turned under 6e-09.
+        self.assertIn("if the cost of acting were under 5e-09 billion euros instead of 1e-08", ask(self.one_week(1e-8)).details["says"])
+
+    def test_every_cost_and_time_scaled_keeps_the_plan_the_turns_and_the_status(self):
+        for build in (self.one_week, self.three_weeks, self.diagnosis):
+            base = ask(build(1.0))
+            for scale in (1e-10, 1e10):
+                found, where = ask(build(scale)), (build.__name__, scale)
+                self.assertEqual(found.status, base.status, where)
+                self.assertEqual((found.details.get("plan"), found.details.get("first")),
+                                 (base.details.get("plan"), base.details.get("first")), where)
+                if base.details.get("now"):
+                    self.assertEqual(found.details["now"]["fix"], base.details["now"]["fix"], where)
+                    self.assertAlmostEqual(found.details["now"]["cost"] / scale, base.details["now"]["cost"],
+                                           delta=1e-5 * base.details["now"]["cost"], msg=where)
+                else:
+                    self.assertAlmostEqual(found.details["saving"] / scale, base.details["saving"],
+                                           delta=1e-5 * abs(base.details["saving"]), msg=where)
+                self.assertEqual([{k: v for k, v in flip.items() if k != "scale"} for flip in found.details["flips"]],
+                                 [{k: v for k, v in flip.items() if k != "scale"} for flip in base.details["flips"]], where)
+                for flip, was in zip(found.details["flips"], base.details["flips"]):
+                    self.assertAlmostEqual(flip["scale"], was["scale"], delta=1e-6, msg=where)
+            self.assertTrue(base.details["flips"])  # Each has a turn to keep.
+
+
+class ExactlyAtTheMost(unittest.TestCase):
+    """h. A walk that finds exactly as many paths as it follows has found them all: it is cut short only at one more."""
+
+    def test_four_hundred_paths_are_all_there_are(self):
+        edges = [edge for i in range(work.PATHS) for edge in (("x", f"m{i}"), (f"m{i}", "y"))]
+        every, cut = work._paths(edges, "x", "y")
+        self.assertEqual((len(every), cut), (400, False))  # It was cut short at exactly 400.
+        every, cut = work._paths(edges + [("x", "m400"), ("m400", "y")], "x", "y")
+        self.assertEqual((len(every), cut), (400, True))
+
+    def test_exactly_the_most_paths_is_not_cut_short(self):
+        binding = dense_threads()
+        edges = (sorted(tuple(arrow.split(" -> ")) for arrow in binding["arrows"])
+                 + [(h, c) for h, affects in sorted(binding["hidden"].items()) for c in affects])
+        every, cut = work._paths(edges, "t00", "t11")
+        self.assertFalse(cut)
+        with patch.object(work, "PATHS", len(every)):
+            self.assertEqual(work._paths(edges, "t00", "t11"), (every, False))
+        with patch.object(work, "PATHS", len(every) - 1):
+            some, cut = work._paths(edges, "t00", "t11")
+        self.assertTrue(cut)
+        self.assertEqual(some, every[:-1])
 
 
 if __name__ == "__main__":

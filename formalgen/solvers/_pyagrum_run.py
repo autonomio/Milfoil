@@ -27,6 +27,7 @@ SCALES, TOP, TURNS = 20, 10.0, 20  # What a failed fix costs, tried at 20 multip
 PATHS = 400  # Paths followed between a cause and its effect, at most.
 STEPS = 200_000  # Steps taken while following paths through the drawing, at most.
 CLOSE = 1e-9  # Two costs closer than this, relative to their size, are a tie.
+VANISHING = 1e-6  # A turn this close to the numbers as given, or to nothing, as a multiple of them, is no turn.
 UNSEEN = 4_000  # Times the formula is worked out while looking for the groups nobody was counted in that matter, at most.
 FIX, COST = "the fix", "the cost"  # Their names hold a space, which no thing's name can, so they never meet one.
 
@@ -202,7 +203,8 @@ def _paths(edges, x, y, held=()):
 
     The walk goes breadth first, all paths of one length before any longer one, so the direct arrow and the short paths
     are always in. A path that something blocks is followed no further, since nothing beyond can open it again. Each step
-    along an arrow is counted: past PATHS paths or STEPS steps the walk stops, and says so.
+    along an arrow is counted: at a path past PATHS, or past STEPS steps, the walk stops and says so. Exactly PATHS paths
+    are all there are, and not cut short.
     """
     near = {}
     for a, b in edges:
@@ -225,9 +227,9 @@ def _paths(edges, x, y, held=()):
                     if meet and not ({node} | below[node]) & held or not meet and node in held:
                         continue
                 if nxt == y:
-                    found.append(dict(path=[*path, y], causal=all(w == 1 for w in (*ways, way))))
-                    if len(found) >= PATHS:
+                    if len(found) == PATHS:  # One past the most followed: only now is the walk cut short.
                         return found, True
+                    found.append(dict(path=[*path, y], causal=all(w == 1 for w in (*ways, way))))
                 else:
                     longer.append(((*path, nxt), (*ways, way)))
         level = longer
@@ -498,16 +500,62 @@ def factor(common, changes):
     return common * changes / (common + changes - 1)
 
 
-def bounded(ratios, common, changes):
+def arms(shares, common, changes):
+    """The least and the most everything not drawn can multiply the fair comparison's ratio by, if within each group of what
+    is held equal it is at most `common` times as common among those doing as among those instead, or the other way round,
+    and changes the chance of the outcome at most `changes`-fold. shares gives, for each group anybody is in, the share of
+    it doing and the share instead.
+
+    Within a group, the bounding factor bounds how far the chance among those in one of the two states lies from what
+    those in the other would have had, and the changes alone how far for those in any third state. Each arm of the fair
+    comparison is an average over the groups, so its own bias lies between its groups' least and most, and the two arms can
+    lean opposite ways in different groups: up to the factor squared apart. With one group and two states this is the
+    factor itself, either way.
+    """
+    import numpy as np
+
+    times = factor(common, changes)
+    doing, instead = np.asarray(shares, float).reshape(-1, 2).T
+    rest = np.maximum(0.0, 1 - doing - instead)
+    low = np.min(doing + instead / times + rest / changes) / np.max(instead + doing * times + rest * changes)
+    high = np.max(doing + instead * times + rest * changes) / np.min(instead + doing / times + rest / changes)
+    return [float(low), float(high)]
+
+
+def bounded(ratios, common, changes, shares):
     """The lowest and highest the ratio P(outcome | do(doing)) / P(outcome | do(instead)) may be, given the ratios worked
-    out and a strength for everything not drawn: the lowest divided by the bounding factor, the highest multiplied by it.
+    out, a strength for everything not drawn, and the shares that `arms` takes: the lowest times the least, the highest
+    times the most.
 
     Only the ratio is bounded. The difference in points also depends on the chance among those instead, which such a
     cause moves as well, so a bound on the difference that holds that chance where it was worked out can leave the truth
     out.
     """
-    times = factor(common, changes)
-    return [min(ratios) / times, max(ratios) * times]
+    least, most = arms(shares, common, changes)
+    return [min(ratios) * least, max(ratios) * most]
+
+
+def _shares(joint, drawing, x, states, held):
+    """For each group of what is held equal that anybody is in, the share of it in each of the two states compared."""
+    within = _marginal(joint, drawing.names, [*held, x]).reshape(-1, drawing.size(x))
+    total = within.sum(axis=1)
+    return within[total > 0][:, [drawing.things[x].index(state) for state in states]] / total[total > 0, None]
+
+
+def _strength(job, found):
+    """The strength given for everything not drawn, where it can bound the answer: one worked out by holding things equal
+    or by going through something. Then what is held equal, if anything. A longer formula has no such bound: a cause of
+    both left out of it can move it much further. Nor does an answer that doing cannot change, as nothing leads from x to
+    y, need one: it is exact, as no cause of both can make doing x change y."""
+    strength = next((spec["strength"] for spec in job["hidden"].values() if spec["strength"]), None)
+    ask = job["question"]
+    if strength and found["way"] in ("hold", "through") and ask["on"] in _below(Drawing(job).edges(), ask["of"]):
+        return strength, found["hold"] if found["way"] == "hold" else []
+    return None, None
+
+
+def _finite(values):
+    return [value if math.isfinite(value) else None for value in values]
 
 
 def _model(drawing, joint):
@@ -532,6 +580,10 @@ def effect(job, main=False):
         found["spread"] = spread if any(high - low > 1e-9 for low, high in spread.values()) else None
         if None not in fair.values():
             found["fair"] = fair
+            strength, held = _strength(job, found)
+            if strength:
+                found["bounded"] = _finite(bounded([_ratio(fair[states[0]], fair[states[1]])], strength["common"],
+                                                   strength["changes"], _shares(joint, drawing, x, states, held)))
         elif not main:  # Within a range only the number counts, so which group leaves it unknown is looked for once.
             found["unseen"] = _unseen(found["tree"], joint, drawing, x, y, outcome, states)
     elif not main:
@@ -548,10 +600,10 @@ def effect(job, main=False):
 
 def effect_main(found, ask):
     """The number a claim is about, the fair difference as a share, None where it cannot be known, and no advice; then the
-    two chances it comes from, whose ratio a strength for everything not drawn bounds."""
+    two chances it comes from, and how far a strength for everything not drawn lets their ratio go, None without one."""
     fair = found["fair"]
     return [None if fair is None else fair[ask["doing"]] - fair[ask["instead"]], None,
-            None if fair is None else [fair[ask["doing"]], fair[ask["instead"]]]]
+            None if fair is None else [fair[ask["doing"]], fair[ask["instead"]]], found.get("bounded")]
 
 
 def _redraws(drawing, counts):
@@ -592,7 +644,8 @@ def effect_redraws(job, found):
 
     drawing, ask = Drawing(job), job["question"]
     x, y, outcome, states = ask["of"], ask["on"], ask["outcome"], [ask["doing"], ask["instead"]]
-    rows = dict(plain=[], fair=[], ratio=[])
+    strength, held = _strength(job, found) if found["fair"] else (None, None)
+    rows, ends = dict(plain=[], fair=[], ratio=[]), []
     for counts in _redraws(drawing, job["counts"]):
         joint = _joint(drawing, counts)
         plain = _plain(joint, drawing, x, y, outcome, states)
@@ -603,6 +656,9 @@ def effect_redraws(job, found):
         if fair:
             rows["fair"].append(fair[states[0]] - fair[states[1]])
             rows["ratio"].append(_ratio(fair[states[0]], fair[states[1]]))
+            if strength:  # Each redraw has its own shares in each group, and so its own bound.
+                ends.append(bounded(rows["ratio"][-1:], strength["common"], strength["changes"],
+                                    _shares(joint, drawing, x, states, held)))
     margins = dict(used=len(rows["plain"]), tried=REDRAWS)
     for key, values in rows.items():
         values = np.asarray(values, float)
@@ -610,10 +666,18 @@ def effect_redraws(job, found):
         # is given as None, since JSON has no infinity.
         values = np.where(np.isinf(values), 1e300, values) if key == "ratio" else values[np.isfinite(values)]
         if len(values):
-            ends = [float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975))]
-            margins[key] = [None if end >= 1e100 else end for end in ends]
+            margins[key] = [None if end >= 1e100 else end for end in _ends(values)]
             margins[key + "_above"] = float((values > (1 if key == "ratio" else 0)).mean())
+    if ends:  # The bound's own margins: its low end at the lowest 2.5% of redraws, its high end at the highest.
+        ends = np.where(np.isinf(ends), 1e300, ends)
+        margins["bounded"] = [None if end >= 1e100 else end for end in (_ends(ends[:, 0])[0], _ends(ends[:, 1])[1])]
     return margins
+
+
+def _ends(values):
+    import numpy as np
+
+    return [float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975))]
 
 
 def _held(joint, drawing, x, y, outcome, states, held):
@@ -776,7 +840,8 @@ def _belief(bn, drawing, cause, seen):
 
 
 def _tie(a, b):
-    return abs(a - b) <= CLOSE * max(1.0, abs(a), abs(b))
+    # Relative to the larger, so that costs in any unit, however small or large, tie and turn alike.
+    return abs(a - b) <= CLOSE * max(abs(a), abs(b))
 
 
 def _checks(bn, drawing, ask, seen):
@@ -1017,7 +1082,9 @@ def _wait_flips(ask):
     """For each kind of number, the multiple of it at which acting now and waiting trade places, if there is one.
 
     Costs and gains are tried from nothing to ten times as much, chances from nothing to certain. Where they trade places
-    at the numbers as given, acting now and waiting cost the same, which the answer says; a turn there is no turn.
+    at the numbers as given, acting now and waiting cost the same, which the answer says; a turn there is no turn. Nor is
+    one at a vanishing multiple: at nothing both can cost nothing, and a tie goes to acting now, so the halving would find
+    a turn next to nothing, which is no place a person could act on.
     """
     flips = []
     for key in ("act_cost", "wrong_cost", "gain", "chance"):
@@ -1035,7 +1102,7 @@ def _wait_flips(ask):
             middle = (low + high) / 2
             low, high = (middle, high) if _wait_best(_scaled(ask, key, middle))[1] == below else (low, middle)
         # Two costs within CLOSE of each other are a tie, so a tie at the numbers as given turns within about that of 1.
-        if abs((low + high) / 2 - 1) > 1e-6:
+        if abs((low + high) / 2 - 1) > VANISHING and (low + high) / 2 > VANISHING:
             flips.append(dict(of=key, scale=(low + high) / 2, below=below, above=above))
     return flips
 
