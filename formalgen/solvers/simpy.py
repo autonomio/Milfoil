@@ -246,8 +246,11 @@ def _read(model, m, job, got):
 def _told(m, got, results, known, chance):
     """The code's ordinary run, its biggest miss and how that one's line formed, and the early sign, where the code asked SimPy
     for places. Said as how unusual each is, never why."""
-    everything = [None if value is None else float(f"{value:.4g}") for value in got["results"]]
-    shows = dict(kind="code", runs=everything, claim=[m.op, m.limit])
+    # Each run's result in as few digits as keep the claim's verdict on it, from 4: one rounded onto or past the limit would
+    # be marked on the page the other way from the sentence.
+    kept = lambda value: next(float(f"{value:.{n}g}") for n in range(4, 18) if bool(m.holds(float(f"{value:.{n}g}"))) == bool(m.holds(value)))
+    everything = [None if value is None else kept(value) for value in got["results"]]
+    shows = dict(kind="code", runs=everything, claim=_simpy_steps.claim(m))
     if "lines" not in got or chance:
         return "", shows
     ordinary, worst = got["ordinary"], got["worst"]

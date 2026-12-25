@@ -80,6 +80,14 @@ QUIET = (dict(quantities=dict(minutes_between=dict(low=15, high=25, unit="min"),
           "measure": {"of": "wait", "take": "count over", "than": 10}})
 
 
+# A hundred each day, so that a share in percent is k / 100 * 100, a rounding step off k for some k: 28 of 100 is
+# 28.000000000000004, which is at most 28%.
+TIE = (dict(quantities=dict(minutes_at_desk=dict(low=4, high=6, unit="min")), result="share_waiting_over_1", unit="%",
+            formula="minutes_at_desk * 10", claim=["<=", 28]),
+       {"unit": "min", "come": {"together": 100}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 60}],
+        "measure": {"of": "wait", "take": "share over", "than": 1}})
+
+
 # Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
 GIVEUP = """desks = Resource(env, 1)
 waits = []
@@ -144,6 +152,11 @@ def quiet():
 
 
 @cache
+def tie():
+    return ask(TIE[0], steps=TIE[1])
+
+
+@cache
 def drawn():
     """The till's model without steps: draws of the formula."""
     return ask(WORKED["till"]["model"])
@@ -196,7 +209,10 @@ def coded():
 
 
 def holds(claim, value):
-    op, limit = claim
+    """The claim's test as the page and the small model make it: a gap below a billionth of the scale is the limit."""
+    op, limit, scale = claim
+    if abs(value - limit) <= 1e-9 * scale:
+        return op in ("<=", ">=")
     return value < limit if op == "<" else value <= limit if op == "<=" else value > limit if op == ">" else value >= limit
 
 
@@ -791,6 +807,14 @@ class RecordTests(unittest.TestCase):
         got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]], [480.0])
         self.assertEqual(got["signs"], [[1] * 7])
 
+    def test_each_run_of_code_keeps_the_digits_its_verdict_needs(self):
+        # In four digits a run of 2.99996 read 3, which misses a claim below 3 on the page and holds in the sentence.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(WAIT, code="average_wait = 2.99996 + 0 * minutes_between * minutes_to_serve\n")
+        shows = row["details"]["shows"]
+        self.assertEqual(set(shows["runs"]), {2.99996})
+        self.assertTrue(all(holds(shows["claim"], value) for value in shows["runs"]))
+
     def test_a_doubt_worked_in_reruns_from_what_was_returned(self):
         # The answer names what it takes for granted. Worked in as a quantity of its own, the rerun no longer takes it.
         before, after = once("till"), doubted()[3]
@@ -833,8 +857,8 @@ class FormTests(unittest.TestCase):
             # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
             # and the page says so.
             also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
-            # Days on which nobody came, which count 0.
-            more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet())]
+            # Days on which nobody came and count 0, and days at a tie with the claim's limit.
+            more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie())]
             for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
                 if name in also:

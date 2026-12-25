@@ -250,8 +250,11 @@ export function decode(luck) {
   return days;
 }
 
+// The claim's own test, as SimPy's sentence makes it: a gap from the limit below a billionth of the claim's scale is
+// rounding, so it counts as the limit. 7 of 100 is 7.000000000000001, which is at most 7%.
 export function holds(claim, value) {
-  const [op, limit] = claim;
+  const [op, limit, scale = 0] = claim;
+  if (Math.abs(value - limit) <= 1e-9 * scale) return op === "<=" || op === ">=";
   return op === "<" ? value < limit : op === "<=" ? value <= limit : op === ">" ? value > limit : value >= limit;
 }
 
@@ -281,7 +284,11 @@ function number(value) {
   return value.toLocaleString("en-GB", {maximumFractionDigits: digits, minimumFractionDigits: 0});
 }
 
-// The words for what a day's number is and for the claim, from the record alone.
+// A number the claim itself gives, such as its limit, with the digits it needs, as SimPy's sentence writes it.
+const exact = value => value.toLocaleString("en-GB", {maximumSignificantDigits: 12});
+
+// The words for what a day's number is and for the claim, from the record alone. A day's number is rounded to read; the
+// claim's own numbers are written in full, so that the claim reads as the one tested.
 function wording(shows) {
   const {measure, unit} = shows, whole = shows.whole ?? 1;
   const what = measure.of === "gap" ? "gap" : measure.of === "time in" ? "time in" : measure.of === "done" ? "time done" : "wait";
@@ -289,11 +296,12 @@ function wording(shows) {
   const share = measure.take.startsWith("share"), counted = measure.take.startsWith("count");
   const day = measure.take === "average" ? `average ${what}${at}` : measure.take === "longest" ? (measure.of === "done" ? "last one done" : `longest ${what}${at}`)
     : measure.take === "shortest" ? `shortest ${what}${at}` : measure.take === "percentile" ? `${nth(Math.round(measure.p))} percentile of ${what}${at}`
-    : `${share ? "share" : "number"} with ${what}${at} ${measure.take.endsWith("over") ? "over" : "within"} ${number(measure.than)} ${unit}`;
+    : `${share ? "share" : "number"} with ${what}${at} ${measure.take.endsWith("over") ? "over" : "within"} ${exact(measure.than)} ${unit}`;
   const suffix = share ? (whole === 100 ? "%" : "") : counted ? "" : ` ${unit}`;
   const said = value => share && whole !== 100 ? `${Math.round(value * 100)}%` : `${number(value)}${suffix}`;
+  const limit = shows.claim[1], stated = share && whole !== 100 ? `${exact(limit * 100)}%` : `${exact(limit)}${suffix}`;
   const words = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}[shows.claim[0]];
-  return {what, day, said, claim: `${words} ${said(shows.claim[1])}`, sameScale: !share && !counted && measure.of !== "done"};
+  return {what, day, said, claim: `${words} ${stated}`, sameScale: !share && !counted && measure.of !== "done"};
 }
 
 function steps(place, check, shows, context) {

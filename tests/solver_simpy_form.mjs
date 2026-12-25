@@ -20,6 +20,11 @@ const expect = (ok, message) => ok || failures.push(message);
 const near = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
 const paths = (root, cls) => root.querySelectorAll("path").filter(path => path.classList.contains(cls));
 
+// The claim is tested as SimPy's sentence tests it, ties and all (issue 213): 7 of 100 is 7.000000000000001, at most 7%,
+// and 29 of 100 is 28.999999999999996, at least 29%. Below 7 it is not.
+expect(holds(["<=", 7, 7], 7 / 100 * 100) && holds([">=", 29, 29], 29 / 100 * 100) && !holds(["<", 7, 7], 7 / 100 * 100),
+  "a tie with the claim's limit is held otherwise than SimPy's sentence holds it");
+
 for (const file of process.argv.slice(2)) {
   const {name, check, claim, model = null, pulls} = JSON.parse(readFileSync(file, "utf8"));
   const shows = check.details.shows;
@@ -161,6 +166,20 @@ for (const file of process.argv.slice(2)) {
     expect(there.dataset.state === "given" && said("simpy-tally").endsWith(tallied(fine)) &&
       said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
       `${where}, back on its own world the move plays as before: ${said("simpy-readout")}`);
+  }
+
+  // The claim's own numbers are written with the digits they need (issue 213): a time below 0.004 s is not below 0 s, and a
+  // share of at least 0.995 is not at least 100%.
+  if (name === "server") {
+    const drawn = change => {
+      const again = new Element("div");
+      show(again, {...check, details: {...check.details, shows: {...shows, ...change}}}, {claim, checks: [check], model});
+      return cls => again.children[0].querySelector(`p.${cls}`)?.textContent ?? "";
+    };
+    const tiny = drawn({claim: ["<", 0.004, shows.claim[2]]})("simpy-tally");
+    expect(tiny.startsWith("Below 0.004 s on "), `${name}: a claim below 0.004 s reads ${tiny}`);
+    const share = drawn({measure: {of: "time in", take: "share within", than: 1}, whole: 1, claim: [">=", 0.995, 1]})("simpy-tally");
+    expect(share.startsWith("At least 99.5% on "), `${name}: a share of at least 0.995 reads ${share}`);
   }
 
   // Every control the keyboard reaches has its own name, so the page gives it back the focus when it draws the claim
