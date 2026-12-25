@@ -19,7 +19,7 @@ import z3 as engine
 
 from ..fuller_run import _PYTHON, STEPS, Stopped, _compiled, _counter
 from ..small_model import COMPARE, Model, label, show
-from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _named, _points, _readable, _reach,
+from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _listed, _named, _points, _readable, _reach,
                  _said, _spread, _start_shown, _touched, _value, _around)
 
 
@@ -610,7 +610,8 @@ class _Code:
         if change:
             says += f" The smallest change that lets it fail is {change}."
         whole = _box_shown(w, {name: (row["low"], row["high"]) for name, row in w.quantities.items()})
-        shows |= dict(kind="proof", proved="all", starts=[dict(at={}, share=1.0) | (dict(box=whole) if whole else {})] if w.free else [], left=0,
+        shows |= dict(kind="proof", proved="all", starts=[dict(at={}, share=1.0) | (dict(box=_listed(w, whole)) if whole else {})] if w.free else [],
+                      left=0,
                       closest=dict(at=closest, value=reached, never=_level(w, never), own=own),
                       rests=[dict(name=key[0], side=key[1]) for key in said if isinstance(key, tuple)],
                       said=[key for key in said if isinstance(key, str)], needs=needs, frees=moves,

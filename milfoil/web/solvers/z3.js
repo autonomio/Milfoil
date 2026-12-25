@@ -54,8 +54,11 @@ function read(shows) {
     .map(([name, [low, best, high]]) => ({name, low, best, high, unit: shows.units?.[name] ?? ""}));
   const best = Object.fromEntries(rows.map(row => [row.name, row.best]));
   const point = at => ({...best, ...at});
-  const starts = (shows.starts ?? []).map(start => ({center: point(start.at), share: start.share ?? 0, box: start.box ?? null,
-    case: start.case ? {at: point(start.case.at), value: start.case.value} : null}));
+  // A start's box and case list their values in the order of the ranges. Answers saved before name each one.
+  const names = Object.keys(shows.ranges ?? {});
+  const named = values => Array.isArray(values) ? Object.fromEntries(names.map((name, k) => [name, values[k]])) : values;
+  const starts = (shows.starts ?? []).map(start => ({center: point(start.at), share: start.share ?? 0, box: start.box ? named(start.box) : null,
+    case: start.case ? {at: point(named(start.case.at)), value: start.case.value} : null}));
   const beyond = shows.beyond;  // Past the ends: the box proved on the way out from the best guess, and the case past it.
   if (beyond && (beyond.box || beyond.at)) {
     starts.push({center: {...best}, share: beyond.box ? beyond.share : 1, box: beyond.box ?? null,

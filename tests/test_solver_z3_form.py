@@ -54,11 +54,12 @@ def untrue(model, check):
         return solver.check() == engine.sat
 
     best = {name: m.quantities[name]["best"] for name in m.free}
-    cases = [start["case"]["at"] for start in shows.get("starts", []) if start.get("case")]
+    names = list(shows.get("ranges", {}))  # A start's box and case list their values in this order.
+    cases = [dict(zip(names, start["case"]["at"])) for start in shows.get("starts", []) if start.get("case")]
     cases += [shows["beyond"]["at"]] if (shows.get("beyond") or {}).get("at") else []
     cases += [check["counterexample"]["assignments"]] if check.get("counterexample") else []
     wrong += [f"the case {at} holds" for at in cases if not fails(at)]
-    boxes = [start["box"] for start in shows.get("starts", []) if start.get("box")]
+    boxes = [dict(zip(names, start["box"])) for start in shows.get("starts", []) if start.get("box")]
     boxes += [shows["beyond"]["box"]] if (shows.get("beyond") or {}).get("box") else []
     for box in boxes:
         found, point = exact.ask({name: tuple(ends) for name, ends in box.items()}, *exact.sides, *exact.defined, exact.failing())

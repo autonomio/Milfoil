@@ -104,12 +104,13 @@ class SmallModelTests(unittest.TestCase):
         self.assertEqual(shows["starts"][0]["at"], {})
         self.assertGreater(len(shows["starts"]), 20)
         rng = np.random.default_rng(0)
+        names = list(shows["ranges"])  # A start's box and case list their values in the order of the ranges.
         for start in shows["starts"]:
-            case = start["case"]["at"]
+            case = dict(zip(names, start["case"]["at"]))
             self.assertFalse(m.holds(float(m.at({**m.best(), **case}))), "The case just outside fails")
             self.assertAlmostEqual(start["case"]["value"], float(m.at({**m.best(), **case})), places=3)
             if "box" in start:
-                box = start["box"]
+                box = dict(zip(names, start["box"]))
                 inside = {name: rng.uniform(low, high, 4000) for name, (low, high) in box.items()}
                 self.assertTrue(np.all(m.holds(m.at({**m.best(), **inside}))), "The claim holds everywhere in a proved box")
                 self.assertTrue(any(not low <= case[name] <= high for name, (low, high) in box.items()), "The case lies outside its box")
@@ -154,6 +155,20 @@ class SmallModelTests(unittest.TestCase):
         self.assertEqual(found["status"], "supported", found["details"]["says"])
         closest = found["details"]["shows"]["closest"]
         self.assertEqual((closest["at"], closest["value"], closest["never"]), ({"x": 3}, 3, None))
+
+    def test_twelve_long_names_stay_within_what_the_page_reads(self):
+        """From the review: twelve quantities with long names, every starting point worked out. Each start lists its box
+        and its case in the order of the ranges, so the names are sent once."""
+        names = [f"quantity_with_a_long_name_number_{k}".ljust(40, "x") for k in range(12)]
+        model = {"quantities": {name: {"low": 0, "high": 1 + k % 3, "unit": "units of something"} for k, name in enumerate(names)},
+                 "result": "r", "formula": " + ".join(f"{a}*{b}" for a, b in zip(names, names[1:] + names[:1])), "claim": ["<", 30]}
+        found = ask(model)
+        self.assertEqual(found["status"], "counterexample")
+        shows = found["details"]["shows"]
+        self.assertEqual(shows["left"], 0, "Every starting point is worked out")
+        self.assertLessEqual(len(json.dumps(shows)), 64 << 10)
+        for start in shows["starts"]:
+            self.assertEqual([len(start["box"]), len(start["case"]["at"])], [12, 12])
 
     def test_the_same_input_gives_the_same_evidence_in_a_fresh_process_and_on_a_busy_computer(self):
         here = json.dumps(ask(TILL), sort_keys=True)
@@ -284,11 +299,13 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(found["status"], "counterexample")
         self.assertIn("as at kettle amps 11 A, on the first circuit", found["details"]["says"])
         self.assertEqual(fewest(11), 0)
-        for start in found["details"]["shows"]["starts"]:
+        shows = found["details"]["shows"]
+        kettle_at = list(shows["ranges"]).index("kettle_amps")  # A start's box and case list their values in this order.
+        for start in shows["starts"]:
             if "box" in start:
-                for kettle in np.linspace(*start["box"]["kettle_amps"], 7):
+                for kettle in np.linspace(*start["box"][kettle_at], 7):
                     self.assertGreater(fewest(float(kettle)), 0, "No split works anywhere Z3 proved it")
-            self.assertEqual(fewest(start["case"]["at"]["kettle_amps"]), 0, "Each case just outside is a split that works")
+            self.assertEqual(fewest(start["case"]["at"][kettle_at]), 0, "Each case just outside is a split that works")
 
     def test_a_proof_beside_the_code_names_what_was_said_and_the_ends_it_rests_on(self):
         found = ask(TILL | {"claim": ["<", 25]}, RULE)

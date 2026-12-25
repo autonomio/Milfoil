@@ -18,6 +18,10 @@ const click = node => node.listeners.click.forEach(fn => fn({}));
 const input = (node, value) => { node.value = String(value); node.listeners.input.forEach(fn => fn({})); };
 const quote = words => `“${words}”`;
 const EPS = 1e-9;
+// A start's box and case list their values in the order of the ranges.
+const named = (shows, values) => Array.isArray(values) ? Object.fromEntries(Object.keys(shows.ranges).map((name, k) => [name, values[k]])) : values;
+const boxOf = (shows, start) => start.box ? named(shows, start.box) : null;
+const caseOf = (shows, start) => start.case ? {at: named(shows, start.case.at), value: start.case.value} : null;
 
 function around(rows, center, share) {
   return Object.fromEntries(rows.map(([name, [low, , high]]) => {
@@ -30,7 +34,7 @@ const within = (inner, outer) => Object.entries(inner).every(([name, [lo, hi]]) 
 
 // Every number the line gives for a case must be one Z3 handed over: the quantities of one case it found, and the result there.
 function namesACase(text, shows) {
-  const found = [...(shows.starts ?? []).map(start => start.case), shows.beyond?.at ? shows.beyond : null].filter(Boolean);
+  const found = [...(shows.starts ?? []).map(start => caseOf(shows, start)), shows.beyond?.at ? shows.beyond : null].filter(Boolean);
   const match = /(?:is|here:) (.+?), where /.exec(text);
   if (!match) return true;
   return found.some(item => Object.entries(item.at).every(([name, value]) => match[1].includes(`${name.replaceAll("_", " ")} ${Number(Number(value).toPrecision(6)).toLocaleString("en-GB", {maximumFractionDigits: 12})}`)));
@@ -72,7 +76,7 @@ for (const file of process.argv.slice(2)) {
       expect(namesACase(first, shows), `${name}: the case is one Z3 found: ${first}`);
     }
     // The hatched box never claims more than a box Z3 proved, wherever the jaws and the thread go.
-    const boxes = [...shows.starts.filter(s => s.box).map(s => [{...best, ...s.at}, s.share, s.box]),
+    const boxes = [...shows.starts.filter(s => s.box).map(s => [{...best, ...s.at}, s.share, boxOf(shows, s)]),
                    ...(shows.beyond?.box ? [[best, shows.beyond.share, shows.beyond.box]] : [])];
     const owns = shows.starts.map(s => [{...best, ...s.at}, s.share]);  // A share proved around a start, with its box or not.
     const proved = (center, text) => {
@@ -218,8 +222,8 @@ for (const file of process.argv.slice(2)) {
   const {check, name} = data, shows = check.details.shows;
   if (!data.thread) continue;
   const rows = Object.entries(shows.ranges ?? {}), best = Object.fromEntries(rows.map(([key, [, b]]) => [key, b]));
-  const boxes = [...(shows.starts ?? []).map(start => start.box), shows.beyond?.box].filter(Boolean);
-  const cases = (shows.starts ?? []).filter(start => start.case).map(start => ({at: {...best, ...start.case.at}, value: start.case.value}));
+  const boxes = [...(shows.starts ?? []).map(start => boxOf(shows, start)), shows.beyond?.box].filter(Boolean);
+  const cases = (shows.starts ?? []).filter(start => start.case).map(start => ({at: {...best, ...caseOf(shows, start).at}, value: start.case.value}));
   for (const size of [640, 375]) {
     wide = size;
     const own = threaded(data), moving = Object.values(data.claim.domain).some(range => range.high > range.low);

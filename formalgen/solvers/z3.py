@@ -463,17 +463,23 @@ def _box_shown(m, box):
     return shown
 
 
+def _listed(m, values):
+    """Values by name as a list in the order of the ranges, so that the names are not sent again for every start."""
+    return [values[name] for name in m.free]
+
+
 def _start_shown(m, center, share, case, rounded=False):
     """One starting point: the box proved around it, and the failing case just outside it, rounded so a person could write
-    it down. A case already rounded for the sentence stays as the sentence has it."""
+    it down. A case already rounded for the sentence stays as the sentence has it. The box and the case list their
+    values in the order of the ranges."""
     moved = {name: center[name] for name in m.free if center[name] != m.quantities[name]["best"]}
     row = dict(at=moved, share=math.floor(share * 10_000) / 10_000)
     if share > 0 and (box := _box_shown(m, _around(m, center, share))):
-        row["box"] = box
+        row["box"] = _listed(m, box)
     own = case is not None and all(case[name] == center[name] for name in case)  # The starting point fails itself.
     point = case if rounded or case is None else _readable(m, case, away=_around(m, center, share), own=own)[0]
     if point is not None:  # Left out where no case six digits can hold fails.
-        row["case"] = dict(at=point, value=float(m.at({**m.best(), **point})))
+        row["case"] = dict(at=_listed(m, point), value=float(m.at({**m.best(), **point})))
     return row
 
 
@@ -685,7 +691,7 @@ def z3(engine, model):
         if walls:
             says += " " + _wall_words(m, walls)
         whole = _box_shown(m, {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in m.free})
-        shows |= dict(proved="all", starts=[dict(at={}, share=1.0) | (dict(box=whole) if whole else {})], left=0,
+        shows |= dict(proved="all", starts=[dict(at={}, share=1.0) | (dict(box=_listed(m, whole)) if whole else {})], left=0,
                       closest=dict(at=closest, value=reached, never=_level(m, never)), rests=[dict(name=n, side=s) for n, s in walls],
                       beyond=_beyond(m, further, lambda share: bool(exact) and exact.undefined(share)[0] == "none"))
     else:
