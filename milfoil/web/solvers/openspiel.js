@@ -217,6 +217,12 @@ export function show(place, check, context) {
   });
   const say=make("p","os-say");
   say.setAttribute("aria-live","polite");
+  // The line speaks only where the reader works: in the reading while the reader works in the claim's item, and in a copy
+  // the page draws a second time, as the record does, while the reader works in that copy. A claim the page puts back for
+  // another claim's pull says nothing, and a drag on the thread is read out once, when it lets go. Without the page's
+  // voice, the words go in as they are.
+  const speak=context?.voice?.(say,()=>context.copy ? root : root.closest("li") ?? root) ??
+    (text=>{ say.setAttribute("aria-live","polite"); say.textContent=text; });
   const key=make("p","os-key","Each bar is how often a side makes each move at one place; your bars come first. A dashed one is a "+
     "place play never comes to.");
   const lanes=make("div","os-lanes");
@@ -263,7 +269,7 @@ export function show(place, check, context) {
   // returned, {end} for a number moved alone to an end of its range, {moved} for one that was not worked out.
   let view={mode:"settled",way:0}, timer=null, world=null, chosen=0;
   const home=()=>world?.end ? {mode:"end",row:world.end,way:0} : {mode:"settled",way:0};
-  const stop=()=>{ clearTimeout(timer); timer=null; root.classList.remove("os-playing"); say.setAttribute("aria-live","polite"); };
+  const stop=()=>{ clearTimeout(timer); timer=null; root.classList.remove("os-playing"); };
 
   // Draw shares at every place: a lane of yours that you set is pinned, a lane that changed lights up.
   function draw(play, {reach=null, pinned=false, changed=null, threats=[]}={}) {
@@ -341,6 +347,7 @@ export function show(place, check, context) {
 
   function render() {
     const other=world?.moved ? unworked(world.moved) : world?.end && view.mode!=="end" ? unanswered(world.end) : "";
+    let spoken="";
     root.classList.toggle("os-stale",!!other);
     if (view.mode==="settled") {
       checked(0);
@@ -349,7 +356,7 @@ export function show(place, check, context) {
         const learned=shows.learned||{};
         draw(learned.play);
         tell(learned.gets||[],learned.gains);
-        say.textContent="No way to settle was found: "+sides.map((_,k)=>learned.gains?.[k]>0?read.who(k)+" could still gain "+
+        spoken="No way to settle was found: "+sides.map((_,k)=>learned.gains?.[k]>0?read.who(k)+" could still gain "+
           number(learned.gains[k]):"").filter(Boolean).join(", ")+". "+unfound(shows.looked||{})+
           " There is no answer to show; the bars are where learning stopped.";
         turning("Way",0,1,()=>{});
@@ -357,7 +364,7 @@ export function show(place, check, context) {
         const {place:at,also}=way;
         draw(at.play,{reach:at.reach,threats:at.threats||[]});
         tell(at.gets,at.gains,at.you);
-        say.textContent=(settled.length>1 ? "It can settle in "+settled.length+" ways, and these numbers alone do not say which. Way "+
+        spoken=(settled.length>1 ? "It can settle in "+settled.length+" ways, and these numbers alone do not say which. Way "+
           (view.way+1)+": " : "Where it settles: ")+"nobody gains by changing alone"+(at.exact?", counted exactly":", as learning found it")+
           "."+(also?" "+also+" more like it "+(also>1?"differ":"differs")+" only in moves "+
             (at.apart==null?"nobody gets to make.":"made rarely."):"")+
@@ -376,7 +383,7 @@ export function show(place, check, context) {
         draw(read.cell(cellNow),{pinned:at<0,changed:at<0?null:t.steps[at].side});
         tell(at<0?(t.gets||[]):t.steps[at].gets,at<0?t.left:t.steps[at].left);
         strip(t,at);
-        say.textContent=at<0 ? "You play "+read.plan(me,view.plan)+(shows.start?"; the others are where they are today.":
+        spoken=at<0 ? "You play "+read.plan(me,view.plan)+(shows.start?"; the others are where they are today.":
           "; the others answer it.") : (t.steps[at].side===me?"You change":read.who(t.steps[at].side)+" changes")+" to "+
           read.plan(t.steps[at].side,t.steps[at].to)+".";
       } else if (!reply) {
@@ -384,7 +391,7 @@ export function show(place, check, context) {
         const others=sides.map((_,k)=>k).filter(k=>k!==me);
         draw(null);
         tell([]);
-        say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
+        spoken="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
           read.plan(me,view.plan)+" no answer was found in which they settle"+(row?.cut?" (counting stopped early)":"")+".";
         strip(t);
       } else {
@@ -413,7 +420,7 @@ export function show(place, check, context) {
           high-low<=1e-9*(1+Math.abs(high)) ? read.amount(low) : number(low)+" to "+read.amount(high);
         // The sentence's words, and where it stopped early or left ties open, the sentence's words for that; then how many
         // answers there are, which only the form says.
-        say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
+        spoken="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
           read.plan(me,view.plan)+(others.length>1?" they answer ":" it answers ")+joined+(row.cut?" (counting stopped early)":"")+
           ", and you get "+span+"."+(row.open_ties && !row.cut?" Where their moves pay them the same, there may be more answers.":"")+
           (many<2?"":others.length===1?" "+many+" answers pay "+read.who(others[0])+" the same.":" After it they can settle in "+many+" ways.");
@@ -427,14 +434,18 @@ export function show(place, check, context) {
       const way=view.row.ways[view.way||0];
       draw(way.play,{reach:way.reach});
       tell(way.gets,way.gains);
-      say.textContent="With "+view.row.name.replaceAll("_"," ")+" at "+number(view.row.value)+(view.row.ways.length>1?
+      spoken="With "+view.row.name.replaceAll("_"," ")+" at "+number(view.row.value)+(view.row.ways.length>1?
         ", it can settle in "+view.row.gets.length+" ways; way "+((view.way||0)+1)+" shown":", where it settles")+": you get "+
         read.amount(way.gets[me])+".";
       turning("Way",view.way||0,view.row.ways.length,i=>{ view={...view,way:i}; render(); });
       strip(null);
       replay.hidden=true;
     }
-    if (other) say.textContent=other;
+    // A replay's turns change the line quietly. Where it ends is said as any other change is, once it has stopped.
+    if (root.classList.contains("os-playing")) {
+      say.setAttribute("aria-live","off");
+      say.textContent=other||spoken;
+    } else speak(other||spoken);
   }
   // What the form says over a world it has nothing for: where it was worked out, and that what it draws is not that world.
   function unworked(moved) {
@@ -467,7 +478,6 @@ export function show(place, check, context) {
     const rest=()=>{ view={...then,replayed:plan}; chosen=then.mode==="answer"?1+mine.indexOf(then.plan):0; render(); };
     if (still()) { rest(); return; }
     root.classList.add("os-playing");
-    say.setAttribute("aria-live","off");
     let at=-1;
     const next=()=>{
       view={mode:"turn",plan,step:at};

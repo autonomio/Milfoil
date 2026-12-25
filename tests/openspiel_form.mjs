@@ -49,11 +49,62 @@ document.createTreeWalker = root => {
 };
 globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
 globalThis.matchMedia = () => ({matches: false});
-// Time is the stand-in's to turn: the form's replay waits on these.
+// Time is the stand-in's to turn: the form's replay waits on these, and so does the page's voice, for a pointer let go.
+// A timer cleared is that one alone, as in a browser.
 const waiting = [];
-globalThis.setTimeout = (fn) => (waiting.push(fn), waiting.length);
-globalThis.clearTimeout = () => { waiting.length = 0; };
+let timers = 0;
+globalThis.setTimeout = fn => {
+  const run = () => fn();
+  run.id = ++timers;
+  waiting.push(run);
+  return run.id;
+};
+globalThis.clearTimeout = id => {
+  const at = waiting.findIndex(run => run.id === id);
+  if (at >= 0) waiting.splice(at, 1);
+};
 const flush = () => { let turns = 0; while (waiting.length && turns++ < 500) waiting.shift()(); return turns; };
+
+// The page's voice listens to the window for where the reader works, and keeps a form's words to the claim's item the
+// form stands in. tellWindow says where the reader works now.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+globalThis.removeEventListener = (type, fn) => { windowListeners[type] = (windowListeners[type] ?? []).filter(f => f !== fn); };
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
+// What the page reads out: each write into a live region, named for where it stands, while the region is not kept quiet.
+function listen(regions) {
+  const heard = [], {replaceChildren, append} = Element.prototype;
+  let depth = 0;
+  const wrap = write => function (...nodes) {
+    depth++;
+    try { write.apply(this, nodes); } finally { depth--; }
+    if (depth) return;
+    for (let node = this; node; node = node.parentNode) {
+      if (!regions.has(node)) continue;
+      if (node.getAttribute("aria-live") !== "off") heard.push(regions.get(node));
+      return;
+    }
+  };
+  Element.prototype.replaceChildren = wrap(replaceChildren);
+  Element.prototype.append = wrap(append);
+  return {told: () => heard.splice(0).join(", "), done: () => Object.assign(Element.prototype, {replaceChildren, append})};
+}
+// A page with a claim's item for the reading, another claim's item, and the record, where the page draws a copy.
+function room() {
+  const page = new Element("div"), item = new Element("li"), elsewhere = new Element("li"), record = new Element("div");
+  page.connected = true;
+  page.append(item, elsewhere, record);
+  const reading = new Element("div"), knob = new Element("button"), away = new Element("button"), copied = new Element("div");
+  item.append(reading, knob);
+  elsewhere.append(away);
+  record.append(copied);
+  return {item, record, reading, knob, away, copied};
+}
+const {voice} = await import("../milfoil/web/solver-forms.js");
 
 const {glyph, show, number, percent} = await import("../milfoil/web/solvers/openspiel.js");
 const evidence = JSON.parse(await new Promise(done => {
@@ -305,6 +356,69 @@ for (const [name, check] of Object.entries(evidence)) {
     back("the pick taken back");
   }
   flush();
+
+  // The line speaks only where the reader works: in the reading while the reader works in the claim's item, and in the
+  // copy while the reader works in that copy, and only when it changes. A claim the page puts back for another claim's
+  // pull says nothing. A drag on the thread is read out once, when it lets go. A replay's turns go by quietly, and where
+  // it ends is read out once, where the reader works then.
+  {
+    const {reading, knob, away, copied} = room();
+    const near = show(reading, check, {claim: {id: name}, checks: [check], voice});
+    const twin = structuredClone(check), far = show(copied, twin, {claim: {id: name}, checks: [twin], copy: true, voice});
+    const line = at => at.querySelector("p.os-say");
+    const ears = listen(new Map([[line(reading), "reading"], [line(copied), "copy"]]));
+    const both = world => { near.pull(world); far.pull(world); };
+    tellWindow("keydown", away);
+    both({nobody: "x"});
+    both(null);
+    const put = ears.told();
+    tellWindow("keydown", knob);
+    both({nobody: "x"});
+    both({nobody: "x"});
+    const keyed = ears.told();
+    tellWindow("focusin", copied.querySelector("button"));
+    both(null);
+    const inCopy = ears.told();
+    // A drag on the thread, with the focus left in the copy.
+    tellWindow("pointerdown", knob);
+    for (const at of ["x", "y", "x"]) both({nobody: at});
+    const dragged = ears.told();
+    tellWindow("pointerup", knob);
+    flush();
+    const letGo = ears.told();
+    tellWindow("keydown", knob);
+    both(null);
+    ears.told();
+    // Replay pressed in the reading: once watched to its end, and once left for another claim as soon as the pointer lets
+    // go. What waits first is the pointer let go, then the turns.
+    const replay = reading.querySelector(".os-replay"), turned = [];
+    let left = null;
+    if (shows.turns.length && !replay.hidden) {
+      const press = () => {
+        for (const type of ["pointerdown", "pointerup", "click"]) tellWindow(type, replay);
+        replay.listeners.click[0]();
+      };
+      press();
+      while (waiting.length && turned.length < 500) {
+        waiting.shift()();
+        turned.push(ears.told());
+      }
+      press();
+      waiting.shift()();
+      tellWindow("keydown", away);
+      flush();
+      left = ears.told();
+    }
+    ears.done();
+    expect(put === "", name + ": a claim pulled and put back while the reader works on another claim read out: " + put);
+    expect(keyed === "reading", name + ": a key on the claim's thread read out \"" + keyed + "\", not the reading's line once");
+    expect(inCopy === "copy", name + ": a pull while the reader works in the copy read out \"" + inCopy + "\", not the copy's line once");
+    expect(dragged === "", name + ": a drag on the thread was read out at its steps: " + dragged);
+    expect(letGo === "reading", name + ": a drag on the thread read out \"" + letGo + "\" when it let go, not the reading's line once");
+    if (turned.length) expect(turned.slice(0, -1).every(told => told === "") && turned.at(-1) === "reading",
+                              name + ": a replay read out " + JSON.stringify(turned.filter(Boolean)) + ", not where it ends, once, at its end");
+    if (left !== null) expect(left === "", name + ": a replay the reader left for another claim read out where it ends: " + left);
+  }
 }
 // A check without what the form needs draws no form, so the sentence stands alone.
 expect(show(new Element("div"), {details: {says: "x"}}, {}) === null, "a check without shows drew a form");
