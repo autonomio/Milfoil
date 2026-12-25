@@ -14,9 +14,18 @@ const motionOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches &
 function shown(check) {
   const shows = check?.details?.shows;
   if (!shows || typeof shows !== "object") return null;
-  if (shows.kind === "steps" && shows.rule && shows.luck && Array.isArray(shows.days)) return shows;
-  if ((shows.kind === "code" || shows.kind === "formula") && Array.isArray(shows.runs)) return shows;
+  if (shows.kind === "steps" && shows.rule && shows.luck && Array.isArray(shows.days)) return exactly(shows);
+  if ((shows.kind === "code" || shows.kind === "formula") && Array.isArray(shows.runs)) return exactly(shows);
   return null;
+}
+
+// The claim's own numbers come as text, which the rounding of details leaves exact: its limit, the time a share or count is
+// over or within, p, and each run of code or draw of the formula. A record from before gives them as numbers.
+function exactly(shows) {
+  const read = value => (value === null || value === undefined ? value : Number(value));
+  const measure = shows.measure && Object.fromEntries(Object.entries(shows.measure).map(([key, value]) => [key, key === "than" || key === "p" ? read(value) : value]));
+  return {...shows, ...(measure ? {measure} : {}), ...(Array.isArray(shows.claim) ? {claim: [shows.claim[0], read(shows.claim[1]), read(shows.claim[2] ?? 0)]} : {}),
+    ...(Array.isArray(shows.runs) ? {runs: shows.runs.map(read)} : {})};
 }
 
 // ---- The rule, as SimPy plays it. Each function mirrors one in formalgen/solvers/_simpy_steps.py, operation for operation,
@@ -387,7 +396,8 @@ function steps(place, check, shows, context) {
   const play = button("play", `Play the ${run}`, () => { chosen = true; playing ? stop() : start(true); });
   button("after", "›", () => { stop(); turn(1); }, `The ${run} after`);
   button("ordinary", `An ordinary ${run}`, () => { stop(); chosen = true; day = ordinary; person = null; paint(); });
-  const missed = worst !== null && !holds(shows.claim, shows.days[worst]);
+  // As the page replays it, to the last digit: shows.days come in six.
+  const missed = worst !== null && !holds(shows.claim, given[worst]);
   if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); chosen = true; day = worst; person = null; paint(); });
   const note = make("p", "simpy-note");
   root.append(title, tally, figure, readout, tools, legend, note);

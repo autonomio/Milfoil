@@ -808,8 +808,15 @@ def began(plan, world, record, unit):
 
 def claim(m):
     """The claim as the page tests it: its operator, its limit, and the scale below a billionth of which a gap from the
-    limit is rounding and counts as the limit, as in the small model's own test."""
-    return [m.op, m.limit, m.scale if math.isfinite(m.scale) else 0.0]
+    limit is rounding and counts as the limit, as in the small model's own test. The limit goes as text, which the rounding
+    of details leaves exact. Six digits of the scale are plenty for a billionth of it."""
+    return [m.op, repr(float(m.limit)), m.scale if math.isfinite(m.scale) else 0.0]
+
+
+def _exact(measure):
+    """The measure as the page reads it, with the time a share or count is over or within, and p, as text, which the
+    rounding of details leaves exact."""
+    return measure | {key: repr(float(measure[key])) for key in ("than", "p") if key in measure}
 
 
 def _misses_long(plan, op):
@@ -981,7 +988,7 @@ def read(model, m, job, got):
     if checked["differ"]:
         says += f" The replay rule differs from SimPy in {checked['differ']:,} of {checked['runs']:,} runs."
     shows = dict(kind="steps", unit=unit, run=run, plural=runs_called, who=plan["who"], names=[step["name"] for step in plan["steps"]],
-                 measure=plan["measure"], whole=job["whole"], claim=claim(m), rule=_rule(plan),
+                 measure=_exact(plan["measure"]), whole=job["whole"], claim=claim(m), rule=_rule(plan),
                  world={name: repr(float(job["best"].get(name, job["fixed"].get(name)))) for name in used(plan)}, ranges=job["ranges"],
                  luck=dict(grain=GRAIN, columns=got["columns"], people=got["people"], days=count, data=got["luck"]),
                  days=got["days"], ordinary=ordinary, worst=worst, began=how, sign=early, marks=got["marks"], checked=checked)

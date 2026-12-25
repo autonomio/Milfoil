@@ -66,7 +66,7 @@ def simpy(engine, model):
     more, odds = _steer(model, share, lambda moved: _share(m, averaged(moved)))
     limits = [_EVEN if not m.data else "Every value inside a range counts as equally likely before the results.",
               "The runs follow the stated formula. They cannot show that it matches real life."]
-    shows = dict(kind="formula", runs=[float(f"{value:.4g}") if np.isfinite(value) else None for value in results], claim=[m.op, m.limit])
+    shows = dict(kind="formula", runs=[_digits(m, value) if np.isfinite(value) else None for value in results], claim=_simpy_steps.claim(m))
     return _verdict(share), says + more, limits, dict(share=share, average=average, spread=[low, middle, high], thirds=thirds, shows=shows) | odds
 
 
@@ -328,6 +328,12 @@ def _read(model, m, job, got):
     return status, says + told, dict(share=share, average=average, spread=[low, middle, high], thirds=thirds, shows=shows), results, chance
 
 
+def _digits(m, value):
+    """A run's result in as few digits as keep the claim's verdict on it, from 4, as text, which the rounding of details
+    leaves exact. One rounded onto or past the limit would be marked on the page the other way from the sentence."""
+    return next(repr(float(f"{value:.{n}g}")) for n in range(4, 18) if bool(m.holds(float(f"{value:.{n}g}"))) == bool(m.holds(value)))
+
+
 def _longer(m, results, signs):
     """Whether the runs that miss the claim had more waiting than those that hold it: more waiting at the marks, all told, by
     more than three errors of luck. Code does not say what its result measures, so only its runs can show which way it
@@ -344,11 +350,7 @@ def _longer(m, results, signs):
 def _told(m, got, results, known, chance):
     """The code's ordinary run, its biggest miss and how that one's line formed, and the early sign, where the code asked SimPy
     for places. Said as how unusual each is, never why."""
-    # Each run's result in as few digits as keep the claim's verdict on it, from 4: one rounded onto or past the limit would
-    # be marked on the page the other way from the sentence.
-    kept = lambda value: next(float(f"{value:.{n}g}") for n in range(4, 18) if bool(m.holds(float(f"{value:.{n}g}"))) == bool(m.holds(value)))
-    everything = [None if value is None else kept(value) for value in got["results"]]
-    shows = dict(kind="code", runs=everything, claim=_simpy_steps.claim(m))
+    shows = dict(kind="code", runs=[None if value is None else _digits(m, value) for value in got["results"]], claim=_simpy_steps.claim(m))
     if "lines" not in got or chance:
         return "", shows
     ordinary, worst = got["ordinary"], got["worst"]

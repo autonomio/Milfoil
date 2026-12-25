@@ -59,6 +59,10 @@ for (const file of process.argv.slice(2)) {
     // Code and the formula alone: the runs as returned, and nothing for a pulled world.
     expect(form && paths(root, "simpy-run").length === 2, `${name}: the runs are drawn`);
     expect(typeof form.mark !== "function", `${name}: no mark on the thread where no run can be replayed for its world`);
+    // Each run is marked as SimPy's sentence holds it, to the last digit its verdict needs (issue 214).
+    const told = /\b[Ii]n ([\d,]+) of ([\d,]+) runs\b/.exec(check.details.says);
+    const held = (paths(root, "simpy-run").find(path => !path.classList.contains("simpy-miss"))?.getAttribute("d").match(/M/g) ?? []).length;
+    expect(!told || Number(told[1].replaceAll(",", "")) === held, `${name}: the page holds the claim on ${held} runs, SimPy's sentence on ${told?.[1]}`);
     expect(glyph(new Element("p"), check) === null, `${name}: no glyph where no day can be replayed`);
     form.pull({anything: 1});
     expect(/Nothing was played for this world[.]$/.test(text("simpy-note")), `${name}: a pull says nothing was played: ${text("simpy-note")}`);

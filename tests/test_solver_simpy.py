@@ -114,6 +114,21 @@ FLAT = (dict(quantities=dict(minutes_at_desk=dict(low=0.009, high=0.011, best=0.
 
 
 # Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
+# Exact values past six digits (finding 4 of the fourth review). Ten come half a minute apart, with no unevenness, to a desk
+# that takes exactly 1 min, so each waits half a minute longer than the one before. The claim's limit, the time a count is
+# over and p each have seven digits or more, and so do runs of code, and draws of a formula, beside a limit.
+EXACT = {"unit": "min", "come": {"every": 0.5, "uneven": 0, "count": 10},
+         "steps": [{"name": "desk", "takes": "1 + 0 * minutes_spare", "places": 1, "uneven": 0}]}
+EXACTLY = dict(quantities=dict(minutes_spare=dict(low=0, high=1, unit="min")), formula="6 + 4 * minutes_spare")
+CLOSE = dict(quantities=dict(minutes_between=dict(low=1.5, high=2.5, unit="min")), result="result", unit="min", claim=["<", 3])
+EXACT_CASES = [
+    ("over 0.9999999", EXACTLY | dict(result="waiting_long", unit="", claim=["<", 9]), EXACT | {"measure": {"of": "wait", "take": "count over", "than": 0.9999999}}),
+    ("below 6.0000001", EXACTLY | dict(result="waiting_long", unit="", claim=["<", 6.0000001]), EXACT | {"measure": {"of": "wait", "take": "count over", "than": 1.5}}),
+    ("50.00004th", EXACTLY | dict(result="middle_wait", unit="min", claim=["<", 2.25], formula="2 + minutes_spare / 2"),
+     EXACT | {"measure": {"of": "wait", "take": "percentile", "p": 50.00004}}),
+]
+
+
 GIVEUP = """desks = Resource(env, 1)
 waits = []
 def visitor():
@@ -317,8 +332,9 @@ def coded():
 
 
 def holds(claim, value):
-    """The claim's test as the page and the small model make it: a gap below a billionth of the scale is the limit."""
-    op, limit, scale = claim
+    """The claim's test as the page and the small model make it: a gap below a billionth of the scale is the limit. The
+    limit comes as text."""
+    op, limit, scale = claim[0], float(claim[1]), claim[2]
     if abs(value - limit) <= 1e-9 * scale:
         return op in ("<=", ">=")
     return value < limit if op == "<" else value <= limit if op == "<=" else value > limit if op == ">" else value >= limit
@@ -1116,8 +1132,8 @@ class RecordTests(unittest.TestCase):
         with patch.object(solving, "FULLER", ("simpy", "pymc")):
             row = ask(WAIT, code="average_wait = 2.99996 + 0 * minutes_between * minutes_to_serve\n")
         shows = row["details"]["shows"]
-        self.assertEqual(set(shows["runs"]), {2.99996})
-        self.assertTrue(all(holds(shows["claim"], value) for value in shows["runs"]))
+        self.assertEqual({float(value) for value in shows["runs"]}, {2.99996})
+        self.assertTrue(all(holds(shows["claim"], float(value)) for value in shows["runs"]))
 
     def test_a_doubt_worked_in_reruns_from_what_was_returned(self):
         # The answer names what it takes for granted. Worked in as a quantity of its own, the rerun no longer takes it.
@@ -1164,7 +1180,8 @@ class FormTests(unittest.TestCase):
             # Days on which nobody came and count 0, days at a tie with the claim's limit, and a bunched day that would have gone
             # back in time.
             more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie()),
-                          ("bunched", *BUNCHED, {}, bunched()), ("door", *DOOR, {}, door()), ("flat", *FLAT, {}, flat())]
+                          ("bunched", *BUNCHED, {}, bunched()), ("door", *DOOR, {}, door()), ("flat", *FLAT, {}, flat()),
+                          *((name, model, spec, {}, ask(model, steps=spec)) for name, model, spec in EXACT_CASES)]
             for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
                 if name in also:
@@ -1172,7 +1189,10 @@ class FormTests(unittest.TestCase):
                 kinds += [pull["expect"] if isinstance(pull["expect"], str) else "count" for pull in pulls]
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=model, pulls=pulls)))
-            for name, row in (("code", coded()), ("formula", drawn())):
+            with patch.object(solving, "FULLER", ("simpy", "pymc")):
+                close = ask(CLOSE | dict(formula="minutes_between + 1"), code="result = 3 - 1e-7 if chance(0.5) else 3 + 1e-7\n")
+            for name, row in (("code", coded()), ("formula", drawn()), ("code, close", close),
+                              ("formula, close", ask(CLOSE | dict(formula="3 + (minutes_between - 2) / 1000000")))):
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=WORKED["till"]["model"], pulls=[])))
             run = subprocess.run([shutil.which("node"), "tests/solver_simpy_form.mjs", *map(str, files)], cwd=ROOT, capture_output=True, text=True)
