@@ -82,16 +82,16 @@ GUIDE = """AEON: why does it keep happening?
 - Goes as deep as: every way the arrows could combine that fits their signs, from every start, with each thing held on and
   held off for good.
 - Always brings back: the loops that keep it going, and the one lasting change that ends it from anywhere, in how many of
-  the ways. Where no one change works in every way, it says so and names the best two together.
+  the ways. Where no one change works in every way, it says so, and names the best two together where they do better.
 - Going through the motions: drawing only the loop the person already named. Writing rules nobody stated, so that only
   one way is left.
-- How to draw: each thing is a state that is on or off, named for its on side (shut_down, not mood). Give a rule only
-  when someone said how the arrows into a thing combine; leave it out and every way is tried. When the story says one
-  push alone is enough to start or stop a thing ("with the heating on, the damp never comes back"), mark that arrow
-  alone; when a thing can only happen while another is there ("no damp without a leak"), mark that arrow needed. A
-  rule already says how its arrows combine, so no arrow into a thing with a rule is marked alone, needed or ?. The
-  rest stay open. Mark an arrow ? when it may not matter. trouble names the one to three things that make it the
-  trouble; calm says what is different when it is over.
+- How to draw: each thing is a state that is on or off, named for its on side (shut_down, not mood; dry_spell, not
+  no_rain). Give a rule only when someone said how the arrows into a thing combine; leave it out and every way is tried.
+  When the story says one push alone is enough to start or stop a thing ("with the heating on, the damp never comes
+  back"), mark that arrow alone; when a thing can only happen while another is there ("no damp without a leak"), mark
+  that arrow needed. A rule already says how its arrows combine, so no arrow into a thing with a rule is marked alone,
+  needed or ?. The rest stay open. Mark an arrow ? when it may not matter. trouble names the one to three things that
+  make it the trouble; calm says what is different when it is over.
 - When the topic resists, a rent that rises every year: no loop runs through it, so it lasts only while something
   outside holds it, and AEON says so.
 - Limit: each thing is on or off, and every way the arrows could combine counts once. "12 of 16" counts ways. It is never

@@ -108,6 +108,8 @@ class BindingTests(unittest.TestCase):
         self.refused(small("No_Rain ->? x", "rain -|? x", outside={"No_Rain": "open", "rain": "open"}), "No_Rain would read the same")
         alone = small("no_rain ->? x", "x -> x", outside={"no_rain": "open"})  # Without rain drawn it reads as itself.
         self.assertEqual(aeon.ways(aeon.binding(alone)), aeon_by_hand.from_binding(alone, changes=False)["ways"])
+        # The guide says so before anyone draws it.
+        self.assertIn("named for its on side (shut_down, not mood; dry_spell, not no_rain)", " ".join(aeon.GUIDE.split()))
 
     def test_every_mistake_is_refused_with_what_to_do(self):
         def change(edit):
@@ -418,6 +420,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(found["room"]["ends"], [round(min(shares["t2"]), 6), round(max(shares["t2"]), 6)])
 
     def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
+        self.assertIn("it says so, and names the best two together where they do better", " ".join(aeon.GUIDE.split()))
         # The review's two drawings: a pair that only added a hold that changes nothing to the best single change, and a
         # pair that held a fact the story gives. A pair is named only where it ends it in more ways than the best fair
         # single change and than holding nothing, and never holds an outside fact as it is given.
