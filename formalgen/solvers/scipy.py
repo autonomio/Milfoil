@@ -121,9 +121,10 @@ class _Reach:
         def said(point, value):
             return (float(value) if math.isfinite(value) else math.nan), dict(zip(names, map(float, point)))
 
-        if fixed.all():
-            found = result(values)
-            return [{end: said(point, value) for end in ends} for point, value in zip(values, found)]
+        if fixed.all():  # Nothing left to search: the formula there is both ends, and it counts like every end found.
+            out = [{end: said(point, value) for end in ends} for point, value in zip(values, result(values))]
+            self.found += [(end, *row[end]) for row in out for end in ends if math.isfinite(row[end][0])]
+            return out
         base = self.draws
         if self.seeds:
             base = np.concatenate([base, np.array([[seed[name] for name in names] for seed in self.seeds], float)])
@@ -157,13 +158,16 @@ class _Reach:
         lean = self.m.best()
         return name in point and all(point.get(other) == lean[other] for other in self.m.choices if other != name)
 
-    def stretches(self, rows, failing):
+    def stretches(self, rows, failing, settings=()):
         """Where even the worst found meets the claim, as stretches of each range. Every point the run found failing
-        counts as a setting that fails, so no stretch holds one. Between each two neighbouring settings that meet the
-        midpoint is searched too, and each edge is halved to a thousandth of the range, nearest the best guess first,
-        while CHECKS held searches last. Returns the stretches, and the quantities with an edge left coarser than that."""
+        counts as a setting that fails, so no stretch holds one, and settings held besides the 15 count as settings.
+        Between each two neighbouring settings that meet the midpoint is searched too, and each edge is halved to a
+        thousandth of the range, nearest the best guess first. What is left of the CHECKS held searches goes between
+        the settings that meet, the widest gaps first and among them nearest the best guess, each edge it finds halved
+        before the next. Returns the stretches, and the quantities with a first midpoint unsearched or an edge left
+        coarser than a thousandth of the range."""
         m = self.m
-        known = {name: {} for name in m.free}  # Each value held, with the worst found there and the point where.
+        known = self.known = {name: {} for name in m.free}  # Each value held, with the worst found there and the point where.
 
         def note(name, value, worst, point):
             here = known[name].get(value)
@@ -178,6 +182,8 @@ class _Reach:
         for name, row in rows.items():
             for value, found in row:
                 note(name, value, *found["worst"])
+        for (name, value), found in settings:
+            note(name, value, *found["worst"])
         for worst, point in failing:
             spread(worst, point)
 
@@ -194,20 +200,29 @@ class _Reach:
         guess, width = m.best(), {name: m.quantities[name]["high"] - m.quantities[name]["low"] for name in m.free}
 
         def nearest(between):
-            """Midpoints of the neighbouring pairs between says, nearest the best guess first."""
-            return sorted((abs((a + b) / 2 - guess[name]) / width[name], i, (a + b) / 2, name) for i, name in enumerate(m.free)
-                          for (a, ok), (b, also) in pairs(name) if between(ok, also) and b - a > FINE * width[name])
+            """Midpoints of the neighbouring pairs between says: the widest gaps first, as each halving makes them, and
+            among them nearest the best guess."""
+            return sorted((_level(b - a, width[name]), abs((a + b) / 2 - guess[name]) / width[name], i, (a + b) / 2, name)
+                          for i, name in enumerate(m.free) for (a, ok), (b, also) in pairs(name)
+                          if between(ok, also) and b - a > FINE * width[name])
 
-        middles = nearest(lambda ok, also: ok and also)
-        check([(name, middle) for _, _, middle, name in middles[:self.checks]])
+        def meeting(ok, also):
+            return ok and also
+
+        def edge(ok, also):
+            return ok != also
+
+        middles = nearest(meeting)
+        check([(name, middle) for *_, middle, name in middles[:self.checks]])
         left, unchecked = self.checks - min(len(middles), self.checks), {name for *_, name in middles[self.checks:]}
-        while True:
-            edges = nearest(lambda ok, also: ok != also)
-            if not edges or not left:
+        while left:
+            # Each edge halved first; then the next midpoints between settings that meet, breadth-first.
+            take = nearest(edge)[:min(left, 16)] or nearest(meeting)[:min(left, 16)]
+            if not take:
                 break
-            take = edges[:min(left, 16)]
-            check([(name, middle) for _, _, middle, name in take])
+            check([(name, middle) for *_, middle, name in take])
             left -= len(take)
+        edges = nearest(edge)
         holds = {}
         for name in m.free:
             runs, start = [], None
@@ -245,51 +260,64 @@ class _Reach:
         return worst or (math.nan, {})
 
 
-def _careful(m, name, value, up):
-    """A value rounded as a quantity is shown, towards the side where the claim still holds."""
-    return _inward(m.quantities[name], value, up)
+def _level(gap, width):
+    """How many halvings of its range a gap between two settings is: a wider gap is searched before a narrower one."""
+    return math.floor(math.log2(width / gap) + 1e-9)
 
 
-def _inward(row, value, up):
-    """An edge as its range is shown, rounded up or down towards the side where the claim still holds. An edge that sits
-    on a step a tenth as fine, as 6,250 does in a range of 10,000, is shown as it is."""
+def _inward(row, value, up, extra=0):
+    """An edge as its range is shown, with extra digits more, rounded up or down towards the side where the claim still
+    holds. An edge that sits on a step a tenth as fine, as 6,250 does in a range of 10,000, is shown as it is."""
     if row.get("whole"):
         return float(math.ceil(value - 1e-9) if up else math.floor(value + 1e-9))
-    if (exact := _exact(row, value)) is not None:
+    if (exact := _exact(row, value, extra)) is not None:
         return exact
-    digits = 2 - math.floor(math.log10(row["high"] - row["low"]))
+    digits = 2 + extra - math.floor(math.log10(row["high"] - row["low"]))
     scale = 10.0 ** digits
     return (math.ceil(value * scale - 1e-6) if up else math.floor(value * scale + 1e-6)) / scale
 
 
-def _exact(row, value):
-    """The value itself, where it sits on the step its range is shown at or one a tenth as fine; else None."""
-    digits = 2 - math.floor(math.log10(row["high"] - row["low"]))
-    for extra in (0, 1):
-        scale = 10.0 ** (digits + extra)
+def _exact(row, value, extra=0):
+    """The value itself, where it sits on the step its range is shown at, with extra digits more, or one a tenth as
+    fine; else None."""
+    digits = 2 + extra - math.floor(math.log10(row["high"] - row["low"]))
+    for more in (0, 1):
+        scale = 10.0 ** (digits + more)
         if abs(value * scale - round(value * scale)) < 1e-3:
             return round(value * scale) / scale + 0.0
     return None
 
 
+def _ends(row, low, high):
+    """A stretch's ends as words can show them, each rounded inwards: at the step its range is shown at, or with up to
+    three digits more where a narrow stretch needs them to keep its ends apart, or off the end of the range. Narrower
+    than that, the settings themselves, which were searched."""
+    first, last = low <= row["low"], high >= row["high"]
+    for extra in range(4):
+        up, down = _inward(row, low, True, extra), _inward(row, high, False, extra)
+        if down > row["low"] if first else up < row["high"] if last else up < down:
+            return up, down
+    return low, high
+
+
 def _stretch(m, name, low, high):
-    """Where even the worst found holds, as a condition on one quantity: at most, at least or between. None where it is
-    the whole range, or nothing is left once rounded to the careful side."""
+    """Where even the worst found holds, as a condition on one quantity: at most, at least, between or at. None where it
+    is the whole range."""
     row = m.quantities[name]
     unit = f" {row['unit']}" if 0 < len(row["unit"]) <= 24 else ""
     first, last = low <= row["low"], high >= row["high"]
-    up, down = _careful(m, name, low, True), _careful(m, name, high, False)
     if first and last:
         return None
+    up, down = _ends(row, low, high)
     if first:
         return f"at most {down:,.12g}{unit}"
     if last:
         return f"at least {up:,.12g}{unit}"
-    return f"between {up:,.12g} and {down:,.12g}{unit}" if up < down else None
+    return f"between {up:,.12g} and {down:,.12g}{unit}" if up < down else f"at {up:,.12g}{unit}"
 
 
 def _places_said(m, at, names=None):
-    names = [name for name in (names or m.free) if name in at]
+    names = [name for name in (m.free if names is None else names) if name in at]
     if not names:
         return ""
     if len(names) > 4:
@@ -367,6 +395,7 @@ def _choice_said(m, reach, rows, holds, worst, status):
 
     able = [name for name in m.choices if holds[name]]
     name = min(able, key=distance) if able else max(m.choices, key=effect)
+    tried = sorted(reach.known[name].items())  # Every setting of it SciPy searched, each with the worst found there.
     words = None
     if holds[name]:
         low, high = min(holds[name], key=lambda pair: abs(pair[0] + pair[1] - 2 * m.best()[name]))
@@ -376,18 +405,19 @@ def _choice_said(m, reach, rows, holds, worst, status):
             said += (f" {sentence(label(name))} {words} keeps even the worst found at the settings searched {claim}"
                      f"{', as what you lean to does' if inside else ''}.")
     else:
-        safest = max(rows[name], key=lambda item: -reach.sign * item[1]["worst"][0] if math.isfinite(item[1]["worst"][0]) else -math.inf)
-        if math.isfinite(safest[1]["worst"][0]):
-            said += (f" No {label(name)} in your range keeps even the worst found {claim}: the closest is "
-                     f"{m.say_one(name, safest[0])}, at {m.reading(safest[1]['worst'][0])}.")
-    # Only the end of the range stops it when the worst found keeps getting better towards that end.
-    worst = [found["worst"][0] for _, found in rows[name]]
+        safest = max(tried, key=lambda item: -reach.sign * item[1][0] if math.isfinite(item[1][0]) else -math.inf)
+        if math.isfinite(safest[1][0]):
+            said += (f" No {label(name)} SciPy tried keeps even the worst found {claim}: the closest is "
+                     f"{m.say_one(name, safest[0])}, at {m.reading(safest[1][0])}.")
+    # Where the worst found at every setting searched, checks included, never gets worse towards one end of the range.
+    worst = [found for _, (found, _) in tried]
     if all(map(math.isfinite, worst)) and len(set(worst)) > 1:
         steps = -reach.sign * np.diff(worst)
         end = "high" if (steps >= -1e-12 * (1 + max(map(abs, worst)))).all() else "low" if (steps <= 1e-12 * (1 + max(map(abs, worst)))).all() else None
         if end:
-            said += (f" Nothing in the formula weighs against {'raising' if end == 'high' else 'lowering'} {label(name)}, "
-                     f"so only the end of your range, {m.say_one(name, m.quantities[name][end])}, stops it.")
+            said += (f" At every setting of {label(name)} SciPy searched, the worst found never gets worse as it goes "
+                     f"{'up' if end == 'high' else 'down'}: it does best at the end of your range, "
+                     f"{m.say_one(name, m.quantities[name][end])}.")
     return said, [name] if words else []
 
 
@@ -421,11 +451,16 @@ def scipy(_, model):
     rows = reach.rows()
     if m.choices:
         reach.at(m.choices[0], m.best()[m.choices[0]], ("worst",))  # What they lean to, every choice there.
+    # Each quantity held at the best point found so far too, where the claim has its best chance: a narrow stretch that
+    # keeps it lies round there, between the settings.
+    top = reach.ends(extremes)["best"]["at"]
+    held = [(name, float(top[name])) for name in m.free if name in top and all(float(top[name]) != value for value, _ in rows[name])]
+    settings = list(zip(held, reach.search(held, ("worst",)))) if held else []
     # Every point the run found failing, so that no stretch can hold one.
     failing = [(value, point) for end, value, point in reach.found if end == "worst" and not reach.meets(value)]
     if math.isfinite(extremes["worst"]["value"]) and not reach.meets(extremes["worst"]["value"]):
         failing.append((extremes["worst"]["value"], extremes["worst"]["at"]))
-    holds, rough = reach.stretches(rows, failing)
+    holds, rough = reach.stretches(rows, failing, settings)
     extremes = reach.ends(extremes)  # The worst and the best found across the whole run, not the search over every range alone.
     status = "supported" if m.holds(extremes["worst"]["value"]) else "counterexample"
     subject, claim = label(m.result), f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}"
@@ -459,7 +494,7 @@ def scipy(_, model):
             says += f" Even the worst found at the settings searched stays {claim} once {', or '.join(said)}."
             named = [name for _, name, _ in found[:2]]
         else:
-            says += f" No one quantity, held anywhere in its range, keeps even the worst found {claim}."
+            says += f" No one quantity, held at any setting SciPy searched, keeps even the worst found {claim}."
     if short := [name for name in m.free if name in rough and name in named]:
         says += (f" SciPy ran out of its {reach.checks} searches between the settings, so some points between the settings "
                  f"of {_listed(short)} went unsearched.")

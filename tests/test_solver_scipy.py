@@ -572,5 +572,94 @@ class CodeSearchTests(unittest.TestCase):
         self.assertNotEqual(evidence(model, scipy=dict(spec, code=code))["status"], "error")
 
 
+# The second review's inputs: a spike on a setting, with nothing left to search there; a narrow window that alone keeps
+# the claim; and a spike between the settings that one round of midpoints misses (seed 390 of the reviewer's brute force).
+ON_A_SETTING = dict(quantities=dict(a=dict(low=0, high=1, best=0.3)), result="load", formula="a + 100 * max(0, 1 - abs(a - 0.5) / 1e-6)",
+                    claim=["<", 50])
+WINDOW = dict(quantities=dict(a=dict(low=0, high=1, best=0.2), b=dict(low=0, high=1, best=0.5)), result="score",
+              formula="20 * max(0, 1 - 100 * abs(a - 0.53)) + b - 5", claim=[">=", 10])
+BETWEEN = dict(quantities=dict(a=dict(low=0, high=1, best=0.049)), result="r", claim=["<", 1.5],
+               formula="0.2 * cos(5 * a) + 109.704 * max(0, 1 - abs(a - 0.0135978) / 0.0111632) + 63.723 * max(0, 1 - abs(a - 0.617236) / 0.00710457)")
+
+
+class SettingsSearchedTests(unittest.TestCase):
+    """What the shared model's reach says rests on every setting it searched, and spends every search it may."""
+
+    def test_no_bar_is_worse_than_the_worst_it_reports(self):
+        spike = "100 * max(0, 1 - 1000000 * abs(b - 0.5))"
+        cases = {"one unknown": ON_A_SETTING,
+                 "one unknown, on the midpoint 15/28": dict(ON_A_SETTING, formula=f"a + 100 * max(0, 1 - abs(a - {15 / 28}) / 1e-6)"),
+                 "one unknown beside a choice": dict(quantities=dict(a=dict(low=0, high=1, best=0.3, choice=True), b=dict(low=0, high=1, best=0.3)),
+                                                     result="load", formula=f"a + {spike}", claim=["<", 50])}
+        for name, model in cases.items():
+            with self.subTest(name):
+                row = evidence(model)
+                self.assertEqual(row["status"], "counterexample")
+                worst = row["details"]["worst"]["value"]
+                self.assertGreater(worst, 100)
+                for cells in row["details"]["shows"]["reach"].values():
+                    for _, _, bar in cells:
+                        self.assertLessEqual(bar, worst + 1e-9)
+        # With a choice, the words and the token speak of what is leant to, and the bar at b 0.5 is part of it.
+        row = evidence(cases["one unknown beside a choice"])
+        self.assertIn("the worst load a search found is 100.3, with b 0.5", row["details"]["says"])
+        self.assertEqual(row["details"]["shows"]["token"], "100.3")
+
+    def test_with_only_choices_the_worst_of_what_is_leant_to_is_still_found(self):
+        price = dict(quantities=dict(price=dict(low=2, high=10, best=5, unit="EUR", choice=True)), result="profit", unit="EUR",
+                     formula="(price - 2) * (100 - 10 * price)", claim=[">=", 150])
+        two = dict(quantities=dict(price=dict(low=2, high=10, best=5, unit="EUR", choice=True), ads=dict(low=0, high=50, best=10, unit="EUR", choice=True)),
+                   result="profit", unit="EUR", formula="(price - 2) * (100 - 10 * price + ads) - ads", claim=[">=", 150])
+        # By hand: (5 - 2)(100 - 50) is 150, and (5 - 2)(100 - 50 + 10) - 10 is 170.
+        for model, said in ((price, "150 EUR"), (two, "170 EUR")):
+            with self.subTest(said):
+                row = evidence(model)
+                self.assertIn(f"the worst profit a search found is {said}", row["details"]["says"])
+                self.assertNotIn("no case where the formula applies", row["details"]["says"])
+                self.assertEqual(row["details"]["shows"]["token"], said)
+
+    def test_a_setting_that_keeps_the_claim_is_looked_for_where_the_run_did_best(self):
+        # By hand: with a held within 0.0025 of 0.53 the worst over b is at least 10, and nowhere else.
+        row = evidence(WINDOW)
+        says = row["details"]["says"]
+        self.assertNotIn("anywhere in its range", says)
+        self.assertIn("Even the worst found at the settings searched stays at least 10 once a is between 0.529 and 0.531.", says)
+        for low, high in row["details"]["shows"]["holds"]["a"]:
+            self.assertTrue(0.5275 - 1e-9 <= low <= high <= 0.5325 + 1e-9, (low, high))
+        choice = dict(WINDOW, quantities=dict(WINDOW["quantities"], a=dict(low=0, high=1, best=0.2, choice=True)))
+        says = evidence(choice)["details"]["says"]
+        self.assertNotIn("in your range keeps", says)
+        self.assertIn("a between 0.529 and 0.531 keeps even the worst found at the settings searched at least 10.", says)
+        # Where no setting it searched keeps the claim, it says so of the settings searched.
+        says = evidence(dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="load", formula="a + b",
+                             claim=["<", 0.9]))["details"]["says"]
+        self.assertIn("No one quantity, held at any setting SciPy searched, keeps even the worst found below 0.9.", says)
+
+    def test_nothing_is_said_to_weigh_one_way_where_the_run_found_otherwise(self):
+        model = dict(quantities=dict(a=dict(low=0, high=1, best=0.8, choice=True), b=dict(low=0, high=1, best=0.5)), result="load",
+                     formula="a + b + 100 * max(0, 1 - 100 * abs(a - 0.53))", claim=["<", 50])
+        says = evidence(model)["details"]["says"]
+        self.assertIn("a 0.53", says)  # The spike the run found, which is why lowering a does not always do better.
+        self.assertNotIn("weighs against", says)
+        self.assertNotIn("never gets worse as it goes down", says)
+
+    def test_every_search_between_the_settings_is_spent_breadth_first(self):
+        from formalgen.solvers import scipy as hosted
+        held, real = [0], hosted._Reach._held
+
+        def counted(self, items, ends):
+            held[0] += len(items)
+            return real(self, items, ends)
+
+        with patch.object(hosted._Reach, "_held", counted):
+            row = evidence(dict(quantities=dict(a=dict(low=0, high=1, best=0.3)), result="load", formula="2 * a", claim=["<", 5]))
+        self.assertEqual(row["status"], "supported")
+        self.assertGreaterEqual(held[0], 15 + hosted.CHECKS)  # The 15 settings, and every check besides: not 14 midpoints alone.
+        # A spike 0.014 wide that the first midpoints miss: by hand it fails for a within 0.00696 of 0.6172.
+        row = evidence(BETWEEN)
+        for low, high in row["details"]["shows"]["holds"]["a"]:
+            self.assertFalse(low < 0.6172 + 0.00696 and 0.6172 - 0.00696 < high, (low, high))
+
+
 if __name__ == "__main__":
     unittest.main()
