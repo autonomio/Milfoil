@@ -289,14 +289,14 @@ function number(value) {
 const exact = value => value.toLocaleString("en-GB", {maximumSignificantDigits: 12});
 
 // The words for what a day's number is and for the claim, from the record alone. A day's number is rounded to read; the
-// claim's own numbers are written in full, so that the claim reads as the one tested.
+// claim's own numbers, and p, are written in full, so that the claim reads as the one tested.
 function wording(shows) {
   const {measure, unit} = shows, whole = shows.whole ?? 1;
   const what = measure.of === "gap" ? "gap" : measure.of === "time in" ? "time in" : measure.of === "done" ? "time done" : "wait";
   const at = "at" in measure ? ` at the ${shows.rule.steps[measure.at].name}` : "";
   const share = measure.take.startsWith("share"), counted = measure.take.startsWith("count");
   const day = measure.take === "average" ? `average ${what}${at}` : measure.take === "longest" ? (measure.of === "done" ? "last one done" : `longest ${what}${at}`)
-    : measure.take === "shortest" ? `shortest ${what}${at}` : measure.take === "percentile" ? `${nth(Math.round(measure.p))} percentile of ${what}${at}`
+    : measure.take === "shortest" ? `shortest ${what}${at}` : measure.take === "percentile" ? `${nth(measure.p)} percentile of ${what}${at}`
     : `${share ? "share" : "number"} with ${what}${at} ${measure.take.endsWith("over") ? "over" : "within"} ${exact(measure.than)} ${unit}`;
   const suffix = share ? (whole === 100 ? "%" : "") : counted ? "" : ` ${unit}`;
   const said = value => share && whole !== 100 ? `${Math.round(value * 100)}%` : `${number(value)}${suffix}`;
@@ -388,11 +388,13 @@ function steps(place, check, shows, context) {
   }
 
   svg.addEventListener("keydown", event => {
+    // Up and down go to the next run and the one before, also from a run in which nobody came. The other keys go along
+    // the people of this run, where there are any.
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); stop(); turn(event.key === "ArrowUp" ? 1 : -1); return; }
     const n = days[day]?.record.came.length ?? 0;
     if (!n) return;
     const at = person ?? -1;
     const step = {ArrowRight: 1, ArrowLeft: -1, Home: -at, End: n - 1 - at, PageUp: 10, PageDown: -10}[event.key];
-    if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); stop(); turn(event.key === "ArrowUp" ? 1 : -1); return; }
     if (step === undefined) return;
     event.preventDefault();
     stop();

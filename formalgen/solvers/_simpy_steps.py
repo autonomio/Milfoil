@@ -101,7 +101,10 @@ def parse(steps, known):
         wanted["than"] = _number(measure["than"], "measure than")
     elif take == "percentile":
         _object(measure, "measure", ("of", "take", "p"), ("at",))
-        wanted["p"] = _number(measure["p"], "measure p", 0, 100)
+        # From 0, the shortest, to 100, the longest, both ends taken.
+        if type(measure["p"]) not in (int, float) or not 0 <= measure["p"] <= 100:
+            raise ValueError("measure p must be a number from 0 to 100")
+        wanted["p"] = float(measure["p"])
     elif {"than", "p"} & set(measure):
         raise ValueError(f"{take} needs no than or p")
     if "at" in measure:

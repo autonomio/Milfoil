@@ -94,6 +94,8 @@ for (const file of process.argv.slice(2)) {
   for (let d = 0; d < total; d++) {
     press("ArrowUp");
     const at = (shows.ordinary + d + 1) % total, said = text("simpy-readout");
+    // Also from a run in which nobody came, the arrow key goes on to the next (issue 214).
+    expect(said.startsWith(`${Run} ${at + 1} of ${total}`), `${name}: the arrow key did not go on to ${shows.run} ${at + 1}: ${said}`);
     const broken = root.querySelectorAll("path").filter(path => /NaN|undefined|Infinity/.test(path.getAttribute("d") ?? "")).length;
     expect(!broken && !/\bnone\b|NaN| from 1 /.test(said), `${name}: ${shows.run} ${at + 1} draws ${broken} broken paths and says ${said}`);
     expect(Number.isFinite(shows.days[at]) || said === `${Run} ${at + 1} of ${total}: ${nobody}, so it gives no number.`,
@@ -173,7 +175,7 @@ for (const file of process.argv.slice(2)) {
   }
 
   // The claim's own numbers are written with the digits they need (issue 213): a time below 0.004 s is not below 0 s, and a
-  // share of at least 0.995 is not at least 100%.
+  // share of at least 0.995 is not at least 100%. Nor is the 99.5th percentile the 100th (issue 214).
   if (name === "server") {
     const drawn = change => {
       const again = new Element("div");
@@ -184,6 +186,8 @@ for (const file of process.argv.slice(2)) {
     expect(tiny.startsWith("Below 0.004 s on "), `${name}: a claim below 0.004 s reads ${tiny}`);
     const share = drawn({measure: {of: "time in", take: "share within", than: 1}, whole: 1, claim: [">=", 0.995, 1]})("simpy-tally");
     expect(share.startsWith("At least 99.5% on "), `${name}: a share of at least 0.995 reads ${share}`);
+    const legend = drawn({measure: {...shows.measure, p: 99.5}})("simpy-legend");
+    expect(legend.includes(" at its 99.5th percentile of time in"), `${name}: p 99.5 reads ${legend}`);
   }
 
   // Every control the keyboard reaches has its own name, so the page gives it back the focus when it draws the claim

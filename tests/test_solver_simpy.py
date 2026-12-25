@@ -451,6 +451,15 @@ class ShapeTests(unittest.TestCase):
                                  (False, f"The steps count people, but the result is in {unit.removesuffix('.')}. Let the result be the count itself"))
         self.assertTrue(agent.run(request(model, steps=spec))["ok"])
 
+    def test_p_runs_from_0_to_100_with_both_ends(self):
+        # Issue 213: the format says p from 0 to 100, and 0 and 100 were refused.
+        for p, at in ((0, 1.0), (50, 2.0), (100, 3.0)):
+            plan = steps.parse(self.STEPS | {"measure": {"of": "wait", "take": "percentile", "p": p}}, {})
+            self.assertEqual(steps.taken(plan, [3.0, 1.0, 2.0]), at)
+        for p in (-1, 100.5, "50", True):
+            with self.subTest(p):
+                self.refused("^measure p must be a number from 0 to 100$", measure={"of": "wait", "take": "percentile", "p": p})
+
     def test_a_result_whose_name_says_its_unit_is_still_in_it(self):
         # Its words leave the unit out. The review's average_wait_minutes in minutes was told to give the result a unit of time.
         till = WORKED["till"]["model"]
