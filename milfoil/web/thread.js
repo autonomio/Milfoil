@@ -147,8 +147,9 @@ export function settles() {
       for (const {ours, thread} of threads) if (!ours(now) && waiting?.thread !== thread) thread.reset();
     },
     // A view the server refused because the inquiry changed goes again only while it is the newest asked for, and the page
-    // it was asked on is still the one drawn.
-    again(asked) { return flying === asked && !waiting && asked.page === drawn; },
+    // it was asked on is still the one drawn. Where the page was drawn anew for something else, as a Keep from elsewhere,
+    // it goes again on the same inquiry, page and turn while the canvas view is as it was when it went (untouched).
+    again(asked, untouched = false) { return flying === asked && !waiting && (asked.page === drawn || untouched && asked.at === at); },
     // A view of the page's own that the server did not save, as the page shows it: the page is drawn again from the canvas
     // view once the inquiry is read again.
     fail(asked) { if (asked && asked.page === drawn) unsaved = true; },

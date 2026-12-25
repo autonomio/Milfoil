@@ -163,7 +163,7 @@ for (const [compare, first] of [[true, "a,b faint"], [undefined, "a"]]) {
 
 // The desk's writes, against a server in small: its inquiry, its revision, and each POST as it reaches the server. A
 // POST that hold() picks waits there until release(), and one that fail() picks is answered with a server error. bump()
-// is a write from elsewhere, such as another window's.
+// is a write from elsewhere, such as another window's: to the view, or to the inquiry, as a Keep.
 const {writes} = await import("../milfoil/web/writes.js");
 const {settles} = await import("../milfoil/web/thread.js");
 function inquiryServer() {
@@ -173,7 +173,7 @@ function inquiryServer() {
   const reply = (status, body) => ({ok: status < 300, status, json: async () => copy(body)});
   own.state = () => copy({revision: own.revision, thread: own.thread, layout: own.layout});
   own.release = () => own.held.shift()?.();
-  own.bump = change => { Object.assign(own.layout, change); own.revision++; };
+  own.bump = (change, inquiry = {}) => { Object.assign(own.layout, change); Object.assign(own.thread, inquiry); own.revision++; };
   own.request = async (path, options = {}) => {
     if (!options.method) { own.gets++; return reply(200, own.state()); }
     const body = JSON.parse(options.body);
@@ -193,7 +193,7 @@ function inquiryServer() {
 }
 // A desk page on that server. It draws an answer as desk.js does: it tells settling what it shows, and an answer that
 // moves the page, or is not the page's own pull on show already, draws the page anew, as does any answer while the page
-// shows a view the server did not save.
+// shows a view the server did not save, or one that changes what is kept.
 const shownAt = state => [state.thread.id, state.layout.page, state.layout.focus, state.thread.turns.length].join("\n");
 function deskPage(srv) {
   const settling = settles();
@@ -205,7 +205,8 @@ function deskPage(srv) {
     const changed = old.thread.id !== next.thread.id, moved = shownAt(old) !== shownAt(next);
     settling.shows(shownAt(next));
     const mine = !changed && settling.own(old.layout.inspect, next.layout.inspect);
-    if (moved || settling.lost?.() || JSON.stringify(old.layout.inspect) !== JSON.stringify(next.layout.inspect) && !mine) {
+    if (moved || settling.lost?.() || JSON.stringify(old.layout.inspect) !== JSON.stringify(next.layout.inspect) && !mine
+      || JSON.stringify(old.thread.kept) !== JSON.stringify(next.thread.kept)) {
       own.drawn++;
       settling.redrawn();
     }
@@ -492,6 +493,23 @@ const waiter = () => {
   expect(posted(srv) === "pull 1, pull 2" && JSON.stringify(srv.state().layout.inspect) === JSON.stringify(pull(2)),
     `two tabs: the server got "${posted(srv)}" and holds ${JSON.stringify(srv.state().layout.inspect)}, not the newer pull`);
   expect(!desk.notices.length, `two tabs: the reader was told "${desk.notices.join(" / ")}"`);
+}
+
+// A Keep from another window lands while a pull's view is out. The view is refused for the conflict, and the page, read
+// again, is drawn anew for the Keep. The canvas view is as it was when the pull went, on the same inquiry, page and turn,
+// so the pull is still the reader's newest: it goes again on the revision read again, and is saved, with nothing said.
+{
+  const srv = inquiryServer(), desk = deskPage(srv);
+  srv.hold = body => body.action === "view";
+  desk.writer.settle(pull(1), "thread");
+  await settled();
+  srv.bump({}, {kept: [{turn: 0, check: 0, claim: "d", fixed: {k: 5}}]});
+  srv.hold = () => false;
+  srv.release();
+  await settled();
+  expect(posted(srv) === "pull 1, pull 1" && JSON.stringify(srv.state().layout.inspect) === JSON.stringify(pull(1)),
+    `a Keep from elsewhere during a pull: the server got "${posted(srv)}" and holds ${JSON.stringify(srv.state().layout.inspect)}`);
+  expect(!desk.notices.length, `a Keep from elsewhere during a pull told the reader "${desk.notices.join(" / ")}"`);
 }
 
 // A view the server fails, as with a server error, is not saved. The page reads the inquiry again and is drawn from what

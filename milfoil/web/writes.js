@@ -25,6 +25,9 @@ const FREE = new Set(["view", "open", "new", "delete", "sync"]);
 const SIDE = new Set(["keep", "unkeep"]);
 // A view refused because the inquiry changed reads it again and goes again, this many times at most.
 const AGAIN = 2;
+// Two views are the same where they hold the same, whatever order their names come in.
+const text = view => JSON.stringify(view ?? {}, (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
+  Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
 
 export function writes({request, api, state, render, notice, settling, stale = () => false, sent = () => {}}) {
   const line = [];
@@ -89,10 +92,12 @@ export function writes({request, api, state, render, notice, settling, stale = (
           body: JSON.stringify({revision: now.revision, action: sync ? undefined : action, ...data})});
         const result = await res.json();
         // A view changes only what is shown. One the server refused because the inquiry changed since the page read it
-        // reads the inquiry again and goes again, so a pull the page shows is saved. One the page has been drawn anew
-        // without, or that a newer one of the page's own takes the place of, goes no more.
+        // reads the inquiry again and goes again, so a pull the page shows is saved. One that a newer one of the page's
+        // own takes the place of goes no more, nor does one the page was drawn anew without for a view saved elsewhere.
+        // Drawn anew for another change, as a Keep from elsewhere, it is still the reader's newest, and goes again.
+        const held = now.layout?.inspect;
         if (res.status === 409 && action === "view" && tries < AGAIN && await reread()) {
-          if (asked && !settling.again(asked)) return;
+          if (asked && !settling.again(asked, text(held) === text(state()?.layout?.inspect))) return;
           continue;
         }
         if (!res.ok) throw new Error(result.error);
