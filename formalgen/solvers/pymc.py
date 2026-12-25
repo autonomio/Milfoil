@@ -222,8 +222,9 @@ def _went(start, chance):
 
 
 def _moved(m, alone, start, chance):
-    """What moved the odds and where they stand now, and how far the results that pulled most would take them on their own.
-    Those are named only where the draws give every result's own odds and set them clearly apart from the rest."""
+    """Every result, and where the odds stand now; then how far the results that pulled most would take them on their own.
+    Those are named only where the draws give every result's own odds and set them clearly apart from the rest. The ones
+    not named are still said, since one may decide the answer together with a named one."""
     seen = [_said(row) for row in m.data]
     went = _went(start, chance)
     if len(seen) == 1:
@@ -239,7 +240,7 @@ def _moved(m, alone, start, chance):
     if not named:
         return plain
     first, *other = [i for _, _, i in pulls[:named]] if apart(0) else sorted(i for _, _, i in pulls[:named])
-    return (f"Your results on this case {went}. On its own, {seen[first]} would give {_odds(alone[first][0])}"
+    return (f"{plain} On its own, {seen[first]} would give {_odds(alone[first][0])}"
             + "".join(f", and {seen[i]} would give {_odds(alone[i][0])}" for i in other) + ".")
 
 

@@ -84,7 +84,8 @@ class SentenceTests(unittest.TestCase):
         # result alone come from the draws before the results, which are the same everywhere.
         self.assertAlmostEqual(details["after"], 0.682, delta=0.03)
         self.assertRegex(details["says"], "^Before your results, your ranges put the chance that lead is above 0 at 50%[.] "
-                                          "Your results on this case moved it to [0-9]+%[.] On its own, 8 of 10 for early would give 7[45]%, "
+                                          "Your results on this case, 8 of 10 for early and 7 of 10 for split, moved it to [0-9]+%[.] "
+                                          "On its own, 8 of 10 for early would give 7[45]%, "
                                           "and 7 of 10 for split would give 3[34]%[.] Lead averages .* It takes for granted that before the results "
                                           "every value in your ranges was as likely as the next, that the results come from this case and none was "
                                           "left out, and that each try had the same chance, whatever the others did[.]$")
@@ -211,18 +212,28 @@ class OnItsOwnTests(unittest.TestCase):
         rows = [dict(of=name, yes=3, total=10) for name in ("first", "second", "third")]
         said = SimpleNamespace(data=rows)
         moved = lambda *alone: _moved(said, alone, 0.5, 0.7)  # noqa: E731
+        # Every result is said first, and then the own odds of those set apart.
+        plain = "Your results on this case, 3 of 10 for first, 3 of 10 for second and 3 of 10 for third, moved it to 70%."
         # Two set clearly apart from the third: both are named, in the order reported, since they pull alike.
-        self.assertEqual(moved((0.62, 0.011), (0.61, 0.011), (0.52, 0.011)), "Your results on this case moved it to 70%. On its own, "
+        self.assertEqual(moved((0.62, 0.011), (0.61, 0.011), (0.52, 0.011)), f"{plain} On its own, "
                          "3 of 10 for first would give 62%, and 3 of 10 for second would give 61%.")
-        self.assertEqual(moved((0.61, 0.011), (0.62, 0.011), (0.52, 0.011)), "Your results on this case moved it to 70%. On its own, "
+        self.assertEqual(moved((0.61, 0.011), (0.62, 0.011), (0.52, 0.011)), f"{plain} On its own, "
                          "3 of 10 for first would give 61%, and 3 of 10 for second would give 62%.")
         # One set clearly apart: that one alone.
-        self.assertEqual(moved((0.55, 0.01), (0.8, 0.01), (0.54, 0.01)), "Your results on this case moved it to 70%. On its own, "
+        self.assertEqual(moved((0.55, 0.01), (0.8, 0.01), (0.54, 0.01)), f"{plain} On its own, "
                          "3 of 10 for second would give 80%.")
-        # None set apart, or one result's own odds unknown: every result, plainly.
-        plain = "Your results on this case, 3 of 10 for first, 3 of 10 for second and 3 of 10 for third, moved it to 70%."
+        # None set apart, or one result's own odds unknown: every result, plainly, and nothing more.
         self.assertEqual(moved((0.62, 0.011), (0.61, 0.011), (0.6, 0.011)), plain)
         self.assertEqual(moved((0.9, 0.01), None, (0.52, 0.01)), plain)
+
+    def test_a_result_it_does_not_name_is_still_said(self):
+        # The reviewer's case: a*b above 0.5, with 90 of 100 for a and 59 of 100 for b. Exactly, the odds are 15.3% before,
+        # 43.9% with a alone, 14.6% with b alone and 70.1% with both. The draws gave 15.6%, 45.5%, 14.3% and 70.6%. Only a
+        # pulls far enough on its own to be named, and b, which decides the answer together with it, is said as well.
+        said = SimpleNamespace(data=[dict(of="a", yes=90, total=100), dict(of="b", yes=59, total=100)])
+        self.assertEqual(_moved(said, [(0.455207, 0.011), (0.143466, 0.008)], 0.156, 0.70575),
+                         "Your results on this case, 90 of 100 for a and 59 of 100 for b, moved it to 71%. "
+                         "On its own, 90 of 100 for a would give 46%.")
 
 
 @unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats"), "needs the solvers extra")
