@@ -210,17 +210,22 @@ for (const file of process.argv.slice(2)) {
     expect(ends && Math.hypot((ends[0][0] + ends[1][0]) / 2 - mid.x, (ends[0][1] + ends[1][1]) / 2 - mid.y) < 0.1,
            `${name}: the tick on ${scale} is not where half the draws lie on either side`);
   }
-  // SVG alone, in its own layer, taking no pointer, and the same whatever world the thread shows.
+  // SVG alone, in its own layer, and taking no pointer.
   expect(tree(layer).every(node => node.namespaceURI === SVG), `${name}: the mark is not SVG alone`);
   expect(tree(layer).every(node => !Object.keys(node.listeners ?? {}).length && node.getAttribute?.("pointer-events") == null && !node.style?.pointerEvents),
          `${name}: the mark takes the pointer`);
   expect(layer.getAttribute("class") === "thread-mark" && layer.getAttribute("data-solver") === "pymc", `${name}: the mark changed its layer`);
+  // Under a pull the band would be the claim's own worlds, beside a form that answers the pulled one, so there is none.
+  // Back on the claim's own world, it is back as it was.
   const was = marked(), before = calls, lineWas = line.textContent;
   const step = holder.querySelector(`[data-figure-control="given-${chart.order.find(n => n !== shows.columns.at(-1).name)}"]`);
   step?.onkeydown({key: "ArrowUp", shiftKey: false, preventDefault() {}});
   await flush();
-  expect(calls > before && marked() === was, `${name}: a pull drew the mark again differently, or not at all`);
+  expect(calls > before && marked() === "", `${name}: under a pull the mark still shows the claim's own band`);
   expect(line.textContent !== lineWas, `${name}: the pull did not reach the form: ${line.textContent}`);
+  step?.onkeydown({key: "ArrowDown", shiftKey: false, preventDefault() {}});
+  await flush();
+  expect(line.textContent === lineWas && marked() === was, `${name}: back on the claim's world, the band is not back as it was: ${line.textContent}`);
   thread.dispose();
 }
 

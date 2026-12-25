@@ -434,13 +434,16 @@ export function show(place, check, context = {}) {
   // Its mark on the claim's thread: on each scale of a quantity it drew, and on the result's, the band its worlds make now.
   // The middle half of them is darker, and a tick stands where half lie on either side. Worked out once, from the draws it
   // handed over alone, and placed with the thread's own scales. A quantity the code drew under its own name is not the
-  // claim's, so it gets none. The thread's layer lets every press through, and the mark adds nothing that takes one.
+  // claim's, so it gets none. Under a pull the band would be the claim's own worlds beside a form that answers the pulled
+  // one, so there is none until the thread is back. The thread's layer lets every press through, and the mark adds nothing
+  // that takes one.
   const bands = new Map(columns.flatMap((column, c) => {
     if (column.own) return [];
     const sorted = Float64Array.from(model.values[c]).sort();
     return [[column.name, [0.05, 0.25, 0.5, 0.75, 0.95].map(p => sorted[Math.round(p * (sorted.length - 1))])]];
   }));
   function mark(layer, chart) {
+    if (pulled.length || elsewhere) return;
     const group = shape("g", {class: "pymc-mark"});
     for (const name of chart.order ?? []) {
       const band = bands.get(name), [low, high] = chart.ranges?.[name] ?? [];
