@@ -523,3 +523,34 @@ class SolversAlwaysWork(unittest.TestCase):
         self.assertEqual(book["design"]["solvers"], ["sympy", "scipy", "z3"])
         self.assertEqual(len(calls), 11)
         self.assertTrue(all(row["matched"] for row in replay(unpack(pack(book, desk.layout))[0])))
+
+    def test_chat_stops_at_a_pause_and_resume_takes_the_offered_solver(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from milfoil import chat
+
+        database = Path(self.enterContext(TemporaryDirectory())) / "chats.sqlite"
+        concluded = automatic(PLOT, discussion=False)
+        home = fake_codex(self, *[dict(reply=reply) for reply in (
+            prepare(dict(lenses=["balance"], solvers=["coolprop"], rubric=RISE)), run(CAFFEINE, evaluate(WATER)),
+            pause(), run(evaluate(model("z3"))), concluded)])
+
+        def ask(*flags, text=""):
+            with (patch.object(chat, "chat_database", return_value=database), patch("sys.stdin", StringIO(text)),
+                  redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                try:
+                    chat.main(["--thread", "coffee", *flags])
+                except SystemExit as stop:
+                    return stop.code, out.getvalue(), err.getvalue()
+            return 0, out.getvalue(), err.getvalue()
+
+        code, out, err = ask("--resume")
+        self.assertEqual(code, 2)
+        self.assertIn("No paused turn waits for an answer", err)
+        code, out, err = ask(text=COFFEE)
+        self.assertEqual(code, 2)
+        self.assertIn("milfoil chat --resume", err)
+        self.assertEqual({key: json.loads(out)["paused"][key] for key in TRIED}, TRIED)
+        code, out, err = ask("--resume")
+        self.assertEqual((code, json.loads(out)["title"]), (0, concluded["answer"]["title"]), err)
+        self.assertEqual(len(codex_calls(home)), 5)
