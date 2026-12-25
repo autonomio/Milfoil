@@ -214,6 +214,58 @@ class ThreadWorldTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finding"):
             unpack(forged)
 
+    def test_a_saved_turn_with_fewer_findings_than_studies_opens_but_a_new_one_is_refused(self):
+        from milfoil.workbench import inquiry_view
+        from milfoil.world import claim_reader
+        from test_causal_inquiry import QUESTION, conclusion, proposal, report
+
+        other = self.desk
+        send(other, "turn", text="Compare", design=DESIGN)
+        docs = [json.loads(tank(rate)["checks"][0]["request_json"])["document"] for rate in (2, 3, 4, 5)]
+        send(other, "respond", reply=batch(*docs))
+        reply = answer(discussion=False)
+        reply["answer"]["findings"] = [dict(check=0, statement="At 2 L/s the tank stays below the limit.",
+                                            reading=None)]
+        with self.assertRaisesRegex(ValueError, r"exactly one finding per experiment check: \[0, 1, 2, 3\]"):
+            send(other, "respond", reply=reply)
+        extra = deepcopy(other.book["turns"][0]["checks"][1:])
+
+        # A turn saved by a path that never held it to the rule: four studies, one finding.
+        path = self.home / "saved.sqlite"
+        desk = Inquiry(path)
+        send(desk, "turn", text=QUESTION)
+        send(desk, "respond", reply=proposal())
+        send(desk, "respond", reply=conclusion())
+        book = deepcopy(desk.book)
+        desk.db.close()
+        turn = book["turns"][0]
+        turn["checks"] += extra
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        stored = json.dumps(book)
+        with closing(Inquiry(path).db) as db, db:
+            db.execute("UPDATE inquiries SET body=? WHERE id=?", (stored, book["id"]))
+
+        desk = Inquiry(path)
+        self.addCleanup(desk.db.close)
+        item = next(i for i in inquiry_view(desk.state())["open_tests"] if i["test"] == "0:early")
+        self.assertNotIn("tried", item)
+        claims = continuation(desk.book)["research_state"]["claims"]
+        self.assertEqual(len(claims), 4)
+        self.assertEqual(claims[0]["statement"], "Early leads under equal weights.")
+        self.assertEqual([c["statement"][-4:] for c in claims[1:]], ["16 L", "20 L", "24 L"])
+        claim_reader(desk.book).read("find", "early")
+        self.assertEqual(desk.db.execute("SELECT body FROM inquiries").fetchone()[0], stored)
+
+        # Repeated trials of its study still count.
+        text = "Early arrived on time."
+        send(desk, "turn", text=text)
+        self.assertIn("0:early", [i["test"] for i in context_for(desk.book)["open_tests"]])
+        send(desk, "respond", reply=report(text, "success"))
+        send(desk, "respond", reply=conclusion())
+        item = next(i for i in inquiry_view(desk.state())["open_tests"] if i["test"] == "0:early")
+        self.assertEqual(item["tried"], dict(successes=1, total=1, reported=[text]))
+        self.assertEqual(json.loads(desk.db.execute("SELECT body FROM inquiries").fetchone()[0])["turns"][0], turn)
+
     def test_canary_calculated_envelope_matches_state_archive_and_contribution(self):
         desk = self.desk
         send(desk, "turn", text="Measure", design=DESIGN)
