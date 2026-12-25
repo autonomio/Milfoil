@@ -138,6 +138,18 @@ def sparse_records():
                          "if_it_fails": 30, "unit": "minutes", "claim": ["f0", ">", 0.9]}}
 
 
+def rare_sign():
+    """Made up: a thousand records of two faults, of which just two showed the sign that is seen, one for each fault."""
+    n = {("a", "no", "yes"): 420, ("a", "no", "no"): 180, ("b", "no", "yes"): 120, ("b", "no", "no"): 280, ("a", "yes", "yes"): 1,
+         ("b", "yes", "no"): 1}
+    return {"things": {"fault": ["a", "b"], "sign": ["no", "yes"], "light": ["no", "yes"]}, "arrows": ["fault -> sign", "fault -> light"],
+            "counts": [{"fault": f, "sign": s, "light": k, "n": n.get((f, s, k), 0)}
+                       for f, s, k in product(("a", "b"), ("no", "yes"), ("no", "yes"))],
+            "diagnose": {"cause": "fault", "seen": {"sign": "yes"}, "checks": {"light": 5},
+                         "fixes": {"mend a": {"takes": 10, "works": {"a": 1, "b": 0}}, "mend b": {"takes": 12, "works": {"a": 0, "b": 1}}},
+                         "if_it_fails": 30, "unit": "minutes", "claim": ["a", ">", 0.5]}}
+
+
 def big_diagnosis(ranges):
     """make_diag.py: a cause with 12 states, 8 checks, 8 fixes, about 200,000 records, and the first `ranges` of 6 ranges.
     Within every size limit the card checks."""
@@ -409,6 +421,17 @@ class Margins(unittest.TestCase):
         found = ask(sparse_records())
         self.few(found)
         self.assertEqual(found.details["belief"]["f0"], 1.0)
+
+    def test_a_redraw_where_what_is_seen_never_happens_is_left_out_and_counted(self):
+        # Issue 191, which main already meets: a redraw where neither of the two records with the sign comes up again, while
+        # each fault keeps its hundreds, is left out and counted. Asked to believe what such counts never show, pyAgrum would
+        # refuse the evidence, and the whole answer would be an error. Drawing 1,002 people 1,002 times misses both of two of
+        # them about e^-2 of the time.
+        found = ask(rare_sign())
+        self.assertNotEqual(found.status, "error", found.details)
+        self.few(found)
+        self.assertEqual(found.details["belief"], {"a": 0.5, "b": 0.5})
+        self.assertAlmostEqual(1 - found.details["margins"]["used"] / 1000, math.exp(-2), delta=0.03)
 
     def test_where_most_redraws_keep_every_group_the_margins_stand(self):
         found = ask(whickham())
