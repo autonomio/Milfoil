@@ -5,6 +5,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 import unittest
 from unittest.mock import Mock, patch
 
@@ -85,6 +86,16 @@ def model(*solvers):
 
 def pause(**change):
     return dict(checks=[], answer=None, pause=TRIED | change)
+
+
+def settled(desk, seconds=60):
+    """An automatic turn once it stops. Each batch runs and replays every solver, so allow a busy machine its time."""
+    deadline = monotonic() + seconds
+    while (book := desk.state()["thread"])["phase"] in ("thinking", "checking"):
+        if monotonic() > deadline:
+            raise AssertionError("Research turn timed out")
+        sleep(.01)
+    return book
 
 
 class ResearchTests(unittest.TestCase):
@@ -496,7 +507,7 @@ class SolversAlwaysWork(unittest.TestCase):
         desk = Inquiry(responder=codex_turn)
         self.enterContext(closing(desk.db))
         send(desk, "turn", text=COFFEE)
-        book = wait_for_answer(desk)
+        book = settled(desk)
         self.assertEqual(book["phase"], "ready", book["error"])
         corrections = [json.loads(call["prompt"].splitlines()[-1]).get("correction", "") for call in codex_calls(home)]
         # Neither studies alone nor a setup without a solver answered it. The answer came once the solver ran.
@@ -509,13 +520,13 @@ class SolversAlwaysWork(unittest.TestCase):
         # The researcher adds the suggestion and picks a solver of their own, which cannot take the question.
         send(desk, "configure", design=dict(lenses=["balance"], solvers=["sympy", "scipy", "coolprop"], rubric=RISE))
         send(desk, "turn", text="And for someone who drinks it every day?")
-        book = wait_for_answer(desk)
+        book = settled(desk)
         self.assertEqual(book["phase"], "waiting", book["error"])
         entry, = book["turns"][1]["pauses"]
         self.assertEqual((entry["solver"], entry["alternative"], entry["check"]), ("coolprop", "z3", 2))
         self.assertIn("pause", codex_calls(home)[-1]["schema"]["required"])
         send(desk, "resume")
-        book = wait_for_answer(desk)
+        book = settled(desk)
         self.assertEqual(book["phase"], "ready", book["error"])
         calls = codex_calls(home)
         self.assertTrue(json.loads(calls[8]["prompt"].splitlines()[-1])["pauses"][0]["accepted"])
