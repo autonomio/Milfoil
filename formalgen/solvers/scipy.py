@@ -623,6 +623,21 @@ def _digits(value):
     return value
 
 
+def _text(value):
+    """A number as text, which the rounding of details leaves as it is: a whole number whole, any other to the 12 digits
+    _digits keeps."""
+    return str(int(value)) if isinstance(value, (int, np.integer)) else repr(float(f"{value:.12g}") + 0.0)
+
+
+def _cut(low, high):
+    """Whether the six digits the page's numbers are cut to would move a setting of this range: an end they cannot
+    write, or a range so far from 0 against its width that they cannot write its hundredths with a digit to spare. A
+    price from 1,000,000 to 1,000,100 EUR is one: six digits write 1,000,071.43 as 1,000,070."""
+    if any(isinstance(end, float) and float(f"{float(f'{end:.12g}'):.6g}") != float(f"{end:.12g}") for end in (low, high)):
+        return True
+    return high > low and math.floor(math.log10(max(abs(low), abs(high)))) - math.floor(math.log10(high - low)) >= 3
+
+
 @_solver("simulation")
 def scipy(_, model):
     """Find how far the result can go with each quantity held, and from where even the worst found will do."""
@@ -648,6 +663,14 @@ def scipy(_, model):
     if math.isfinite(extremes["worst"]["value"]) and not reach.meets(extremes["worst"]["value"]):
         failing.append((extremes["worst"]["value"], extremes["worst"]["at"]))
     holds, rough = reach.stretches(rows, failing, settings)
+    width = {name: m.quantities[name]["high"] - m.quantities[name]["low"] for name in m.free}
+
+    def settled(name, value):
+        """An end of a stretch as the words and the page both read it: the range's own end, or to 12 digits."""
+        row = m.quantities[name]
+        return row["low"] if value <= row["low"] else row["high"] if value >= row["high"] else _digits(_zero(value, width[name]))
+
+    holds = {name: [[settled(name, low), settled(name, high)] for low, high in pairs] for name, pairs in holds.items()}
     extremes = reach.ends(extremes)  # The worst and the best found across the whole run, not the search over every range alone.
     status = "supported" if m.holds(extremes["worst"]["value"]) else "counterexample"
     subject, claim = label(m.result), f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}"
@@ -685,22 +708,27 @@ def scipy(_, model):
         says += (f" SciPy ran out of its {reach.checks} searches between the settings, so some points between the settings "
                  f"of {_listed(short)} went unsearched.")
     size = max([abs(value) for _, value, _ in reach.found] + [abs(worst["value"]), abs(best["value"]), abs(m.limit)])
-    width = {name: m.quantities[name]["high"] - m.quantities[name]["low"] for name in m.free}
+    cut = {name: _cut(m.quantities[name]["low"], m.quantities[name]["high"]) for name in m.free}
 
     def place(at):
         return {name: _zero(value, width[name]) for name, value in at.items()}
 
+    def kept(name, value):
+        """A setting as the page is handed it: as text where the page's six digits would move it."""
+        return _text(value) if cut[name] and isinstance(value, float) else value
+
     extremes = {key: dict(value=_zero(row["value"], size), at=place(row["at"])) for key, row in extremes.items()}
     shows = _digits(dict(
         result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
-        quantities={name: dict(low=row["low"], high=row["high"], best=row["best"], unit=row["unit"], choice=row["choice"])
-                    for name, row in m.quantities.items() if name in m.free},
-        reach={name: [[_zero(value, width[name]), _zero(found["best"][0], size), _zero(found["worst"][0], size)] for value, found in row]
+        quantities={name: dict(low=kept(name, row["low"]), high=kept(name, row["high"]), best=kept(name, row["best"]), unit=row["unit"],
+                               choice=row["choice"]) for name, row in m.quantities.items() if name in m.free},
+        reach={name: [[kept(name, _zero(value, width[name])), _zero(found["best"][0], size), _zero(found["worst"][0], size)] for value, found in row]
                for name, row in rows.items()},
         meets={name: [reach.meets(found["worst"][0]) for _, found in row] for name, row in rows.items()},
-        holds={name: [[_zero(low, width[name]), _zero(high, width[name])] for low, high in pairs] for name, pairs in holds.items()},
-        # Where each stretch lies, as the words write it: the page's numbers are cut to six digits, and worded again they
-        # could round past the stretch, or lose the digits of the one setting SciPy tried.
+        # Each stretch's ends as text, which the page's six digits leave whole: cut, they could put a setting inside a
+        # stretch it lies outside, and the chart's labels apart from the words.
+        holds_at={name: [[_text(low), _text(high)] for low, high in pairs] for name, pairs in holds.items()},
+        # Where each stretch lies, as the words write it, from the same ends.
         holds_said={name: [_where(m, name, low, high) for low, high in pairs] for name, pairs in holds.items()},
         worst=extremes["worst"], best=extremes["best"], token=token, order=_order(m, holds), rough=rough))
     limits = ["The worst is the worst a search found. It cannot prove that nothing worse lies inside the ranges.",
@@ -1380,14 +1408,32 @@ def _written_digits(m, got, key, said, apart_from=None, job=None, misses=None):
 
 
 def _shows(m, job, got, value, mine):
-    """What the page draws, already worked out."""
+    """What the page draws, already worked out. A setting the page's six digits would move comes as text, as each end of
+    a stretch always does: the words read every one of them whole."""
     order, best, anyway = list(job["decide"]), got["plan"], [job["anyway"][name] for name in job["decide"]]
+    numeric = {name: (row["low"], row["high"]) for name, row in job["decide"].items() if "options" not in row} | {
+        name: (low, high) for name, (low, high, _) in job["unknown"].items()}
+    cut = {name: _cut(*ends) for name, ends in numeric.items()}
+
+    def kept(name, value):
+        return _text(value) if cut.get(name) and isinstance(value, float) else value
+
+    def cells(rows):
+        return {name: [[kept(name, cell[0]), *cell[1:]] for cell in row] for name, row in rows.items()}
+
+    def ends(name, row):
+        return {} if "options" in row else dict(low=kept(name, row["low"]), high=kept(name, row["high"]))
+
     return dict(
         result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
-        decide={name: dict(row, best=best[i], anyway=anyway[i]) for i, (name, row) in enumerate(job["decide"].items())},
-        quantities={name: dict(low=low, high=high, best=guess, unit=job["units"][name]) for name, (low, high, guess) in job["unknown"].items()},
+        decide={name: dict(row, best=kept(name, best[i]), anyway=kept(name, anyway[i]), **ends(name, row))
+                for i, (name, row) in enumerate(job["decide"].items())},
+        quantities={name: dict(low=kept(name, low), high=kept(name, high), best=kept(name, guess), unit=job["units"][name])
+                    for name, (low, high, guess) in job["unknown"].items()},
         plan=dict(value=value, mine=mine, how=got["how"], broken=got["value"][1], digits=got.get("digits", {}), said=got.get("said", {})),
-        reach=got["reach"], holds=got["holds"], anyway_reach=got["anyway_reach"], anyway_meets=got["anyway_meets"],
+        reach=cells(got["reach"]), anyway_reach=cells(got["anyway_reach"]), anyway_meets=got["anyway_meets"],
+        holds={name: pairs for name, pairs in got["holds"].items() if name not in numeric},
+        holds_at={name: [[_text(end) for end in pair] for pair in pairs] for name, pairs in got["holds"].items() if name in numeric},
         needs=[dict(text=text) for text in job["needs"]],
         worst=got["worst"], best=got["best"], meets=got["meets_rows"], token=got.get("token", m.reading(value) if value is not None else None),
         order=[*order, *(name for name in job["unknown"] if name in got["reach"])], rough=got["rough"])
@@ -1395,7 +1441,7 @@ def _shows(m, job, got, value, mine):
 
 def _bound(m, job):
     """The most the page's data can take for this plan, worked out before anything runs: every number at its longest once
-    tidied to six digits, every list at its cap, every need broken everywhere and the longest names shown."""
+    tidied to six digits, or as text, every list at its cap, every need broken everywhere and the longest names shown."""
     from ..solver_minimums import _tidied
     from ._scipy_run import LISTED, REACH, SHOWN, STRETCHES
 
@@ -1418,6 +1464,14 @@ def _bound(m, job):
         row = job["decide"].get(name, {})
         return len(row["options"]) if "options" in row else REACH
 
+    def end(name):
+        """The longest end of a stretch the page could write, as text, for one choice or unknown: a whole number whole."""
+        row = job["decide"].get(name, {})
+        if not row.get("whole"):
+            return longest(name)
+        return max((kind(value) for value in (row["low"], row["high"]) for kind in (float, lambda value: int(round(value)))),
+                   key=lambda value: len(_text(value)))
+
     def written(name):
         """The longest setting the words could write for one choice, with every digit."""
         row = job["decide"][name]
@@ -1434,7 +1488,7 @@ def _bound(m, job):
         said={key: {name: written(name) for name in job["decide"]} for key in ("plan", "anyway")},
         reach=cells(shown), anyway_reach=cells(unknown), anyway_meets={name: [False] * bars(name) for name in unknown},
         meets_rows={name: [False] * bars(name) for name in shown}, rough=shown,
-        holds={name: list(row["options"]) if "options" in row else [[longest(name)] * 2] * STRETCHES
+        holds={name: list(row["options"]) if "options" in row else [[end(name)] * 2] * STRETCHES
                for name, row in ((name, job["decide"].get(name, {})) for name in shown)},
         worst=dict(plan=ends, anyway=ends), best=dict(plan=ends, anyway=ends), token="-1.23456789012e-100" + m.suffix)
     job = dict(job, anyway={name: longest(name) for name in job["decide"]})

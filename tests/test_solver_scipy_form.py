@@ -54,6 +54,38 @@ SLIT = dict(quantities=dict(a=dict(low=0, high=1, best=0.107), b=dict(low=0, hig
             formula="0.5 * a + b + -95.594 * max(0, 1 - abs(a - 0.607142857143) / 3.23513e-06)")
 TWINS = dict(quantities=dict(a=dict(low=0, high=1, best=0.852), b=dict(low=0, high=1, best=0.5)), result="r", claim=[">=", 20],
              formula="0.2 * cos(5 * a) + b + 134.224 * max(0, 1 - abs(a - 0.0714285714286) / 2.94926e-06)")
+# A choice whose stretch up to 0.75 is wide, beside two narrow ones: a pull to 0.7 lies in it, nearer the middle of the
+# next. Ten of the reviews' seeds whose stretch labels ran together. A price from 1,000,000 to 1,000,100 EUR, where six
+# digits step by 10 EUR: one stretch up to 1,000,077.73, and two either side of a gap from 1,000,037.6 to 1,000,062.4.
+# On the code path, four choices from 1,000,000 to 1,000,010, each with a stretch of its own.
+WIDE = dict(quantities=dict(a=dict(low=0, high=1, best=0.057, choice=True)), result="r", claim=[">=", -1.5],
+            formula="0.5 * a + -44.3452 * max(0, 1 - abs(a - 0.75883) / 0.00176754) + -70.9729 * max(0, 1 - abs(a - 0.826023) / 0.000103326)")
+CROWDED = dict(quantities=dict(a=dict(low=0, high=1, best=0.387), b=dict(low=0, high=1, best=0.5)), result="r", claim=["<", 2.5],
+               formula="0.3 * sin(3 * a) + b + 121.239 * max(0, 1 - abs(a - 0.392857142857) / 2.70825e-06)")
+PRICE = dict(quantities=dict(price=dict(low=1000000, high=1000100, best=1000010, unit="EUR", choice=True)), result="r",
+             formula="(price - 1000000) / 10", claim=["<=", 7.77777])
+PRICES = dict(quantities=dict(price=dict(low=1000000, high=1000100, best=1000050, unit="EUR", choice=True)), result="r",
+              formula="abs(price - 1000050) / 10", claim=[">=", 1.23456])
+FAR = dict(model=dict(quantities={f"u{j}": dict(low=0, high=1, best=0.5) for j in range(4)}, result="load", formula="u0 + u1 + u2 + u3",
+                      claim=["<=", 4.53]),
+           fuller=dict(scipy=dict(decide={f"x{i}": dict(low=1000000.0, high=1000010.0) for i in range(4)},
+                                  code="def plan(x0, x1, x2, x3):\n    return (x0 - 1000000.0) * 0.1 + (x1 - 1000000.0) * 0.11 + "
+                                       "(x2 - 1000000.0) * 0.12 + (x3 - 1000000.0) * 0.13 + u0 + u1 + u2 + u3\n"
+                                       "load = plan(x0=1000000.0, x1=1000000.0, x2=1000000.0, x3=1000000.0)")))
+# Where a pull lies, as the reading must say it: inside, outside, or at an edge the words round in.
+PULLS = dict(
+    wide=[dict(row="a", value=0.7, starts="At every a SciPy tried up to 0.75, ", has="A 0.7 lies inside those stretches."),
+          dict(row="a", value=0.755, starts="At every a SciPy tried up to 0.75, ",
+               has="A 0.755 lies inside the stretch SciPy found to end at 0.75674198660")],
+    price=[dict(row="price", value=1000079, has="Price 1,000,079 EUR lies outside that stretch. No bar stands at 1,000,079 EUR. "
+                                                "The bars either side: 1,000,078.6 EUR"),
+           dict(row="price", value=1000076, has="Price 1,000,076 EUR lies inside that stretch."),
+           dict(row="price", value=1000077.5, has="Price 1,000,077.5 EUR lies inside that stretch, which SciPy found to end at 1,000,077.7")],
+    prices=[dict(row="price", value=1000038.5, has="Price 1,000,039 EUR lies outside those stretches."),
+            dict(row="price", value=1000060.5, has="Price 1,000,061 EUR lies outside those stretches.")],
+    slit=[dict(row="b", value=0.0008, has="No bar stands at 0.001.")],
+    bakery=[dict(row="loaves", value=3.5, has="Loaves 3.5 lies inside that stretch. No bar stands at 3.5."),
+            dict(row="loaves", value=0.24, has="Loaves 0.2 lies inside that stretch. No bar stands at 0.2. The bars either side: 0, worst found")])
 LINES = dict(
     spike=dict(a="At a 0.821274, the only a SciPy tried there that holds, even the worst it found was at least 20."),
     dips=dict(a="At every a SciPy tried from 0.474 to 0.479, even the worst it found was at most -20."),
@@ -63,19 +95,24 @@ LINES = dict(
     twins=dict(a="At a 0.0714285714286, the only a SciPy tried there that holds, even the worst it found was at least 20."))
 
 
+def stretches(shows):
+    """Each stretch of each quantity as the page hands it: its ends as text, which the rounding of details leaves whole."""
+    return {name: [[float(low), float(high)] for low, high in pairs] for name, pairs in shows["holds_at"].items()}
+
+
 def stretch_words(test, case, shows):
     """Each stretch of each quantity in SciPy's words, alone and as a second of its quantity: the form names them so. The
-    shared model hands its words over, each checked here against the page's numbers. The code path has no room for them
-    on its page, so they come from the sentence's rules on the page's numbers, as the form words them. None for the whole
+    shared model hands its words over, each checked here against the page's own ends. The code path has no room for them
+    on its page, so they come from the sentence's rules on the page's ends, as the form words them. None for the whole
     range."""
     said = {}
-    for name, pairs in shows["holds"].items():
+    for name, pairs in stretches(shows).items():
         decide = (shows.get("decide") or {}).get(name)
         row = decide or shows["quantities"][name]
         if "options" in row:
             continue
+        row = dict(low=float(row["low"]), high=float(row["high"]), unit=row.get("unit") or "", whole=bool(row.get("whole")))
         if "holds_said" not in shows:
-            row = dict(low=row["low"], high=row["high"], unit=row.get("unit") or "", whole=bool(row.get("whole")))
             if decide:
                 say = lambda a, b, again, job=dict(decide={name: row}), name=name: scipy_solver._held_scope(job, name, a, b, again)
             else:
@@ -88,13 +125,14 @@ def stretch_words(test, case, shows):
             test.assertEqual(where is None, low <= row["low"] and high >= row["high"], (case, name, low, high, where))
             if where is None:
                 continue
-            # Never backwards, and one setting with every digit: six of them are the page's.
+            # Never backwards, and one setting with every digit.
             ends = [float(number.replace(",", "")) for number in re.findall(r"(?:^| )(-?[\d,]+(?:\.\d+)?(?:e[-+]\d+)?)(?= |,|$)", where)]
             if where.startswith("from ") and " to " in where:
                 test.assertLess(ends[0], ends[1], (case, name, where))
             if where.startswith("at "):
-                test.assertEqual(low, high, (case, name, where))
-                test.assertEqual(float(f"{ends[0]:.6g}"), low, (case, name, where))
+                test.assertEqual((low, high), (ends[0], ends[0]), (case, name, where))
+            # The words come from the same ends the page is handed, so the form's labels and its place of a pull agree.
+            test.assertEqual(scipy_solver._where(SimpleNamespace(quantities={name: row}), name, low, high), where, (case, name))
         label = name.replace("_", " ")
         said[name] = [None if where is None else [f"at {label} {where[3:]}, the only {label} SciPy tried there that holds"] * 2
                       if where.startswith("at ") else [f"at every {label} SciPy tried {where}", where] for where in words]
@@ -107,19 +145,20 @@ def stretch_lines(shows, said):
     middle of a stretch for a choice of the shared model, as _choice_said; else the nearer end, as the shared sentence."""
     lines = {}
     for name, words in said.items():
-        pairs = shows["holds"][name]
+        pairs = stretches(shows)[name]
         if not words or None in words:
             continue
         decide = (shows.get("decide") or {}).get(name)
-        row = decide or shows["quantities"][name]
-        at = (decide["anyway"] if decide.get("best") is None else decide["best"]) if decide else row["best"]
+        given = decide or shows["quantities"][name]
+        row = dict(low=float(given["low"]), high=float(given["high"]))
+        at = float((decide["anyway"] if decide.get("best") is None else decide["best"]) if decide else shows["quantities"][name]["best"])
         middle = not decide and shows["quantities"][name].get("choice")
 
         def away(pair):
             low, high = pair
             return abs(low + high - 2 * at) if middle else 0 if low <= at <= high else min(abs(at - low), abs(at - high))
 
-        # Of two as near as the page's six digits can tell, the first.
+        # Of two as near as a millionth of the range can tell, the first.
         tie = 1e-6 * max(abs(row["low"]), abs(row["high"]), row["high"] - row["low"])
         order = lambda j, k: (away(pairs[j]) > away(pairs[k])) - (away(pairs[j]) < away(pairs[k])) if abs(away(pairs[j]) - away(pairs[k])) > tie else j - k
         nearest = sorted(range(len(pairs)), key=cmp_to_key(order))[:2]
@@ -136,7 +175,8 @@ class LivingFormTests(unittest.TestCase):
         cases = {name: QUESTIONS[name] for name in ("caffeine", "bakery", "commute", "film_night", "workshop")}
         cases |= dict(till=dict(model=TILL), till_holds=dict(model=dict(TILL, claim=["<", 25])), till_nowhere=dict(model=dict(TILL, claim=["<", 0.2])),
                       trough=dict(model=TROUGH), wavy=dict(model=WAVY), narrow=NARROW, apart=APART,
-                      spike=dict(model=SPIKE), dips=dict(model=DIPS), slit=dict(model=SLIT), twins=dict(model=TWINS))
+                      spike=dict(model=SPIKE), dips=dict(model=DIPS), slit=dict(model=SLIT), twins=dict(model=TWINS),
+                      wide=dict(model=WIDE), crowded=dict(model=CROWDED), price=dict(model=PRICE), prices=dict(model=PRICES), far=FAR)
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", solving.CODE):
             files = []
             for name, case in cases.items():
@@ -149,12 +189,12 @@ class LivingFormTests(unittest.TestCase):
                 shows = found.details["shows"]
                 words = stretch_words(self, name, shows)
                 expected = stretch_lines(shows, words)
-                if not shows.get("decide") and len(expected) == 1 and sum(map(len, shows["holds"].values())) == len(shows["holds"][next(iter(expected))]):
+                if not shows.get("decide") and len(expected) == 1 and sum(map(len, stretches(shows).values())) == len(stretches(shows)[next(iter(expected))]):
                     # One quantity held in stretches: the sentence names first the stretch the form's line names first.
                     (row, line), = expected.items()
                     self.assertIn(line.split(", and ")[0].removesuffix(", even the worst"), found.details["says"], name)
                 check = dict(claim=name, solver=found.solver, status=found.status, details=found.details,
-                             words=words, lines=dict(expected=expected, read=LINES.get(name, {})))
+                             words=words, lines=dict(expected=expected, read=LINES.get(name, {})), pulls=PULLS.get(name, []))
                 path.write_text(json.dumps(check, sort_keys=True))
                 files.append(str(path))
             # The thread's own claims, checked by SciPy too, as the desk hands both checks to the page.

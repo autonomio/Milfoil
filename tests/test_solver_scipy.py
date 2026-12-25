@@ -36,6 +36,11 @@ def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=parameters, stages=[dict(solvers=["scipy"])])])
 
 
+def held_ends(shows, name):
+    """The stretches of one quantity as the page hands them: each end as text, which the rounding of details leaves whole."""
+    return [[float(low), float(high)] for low, high in shows["holds_at"][name]]
+
+
 def evidence(model, **fuller):
     """SciPy's evidence for one claim, as the agent hands it over."""
     response = agent.run(request(model, **fuller))
@@ -90,10 +95,10 @@ class SharedModelTests(unittest.TestCase):
         # By hand: the wait s^2 / (m - s) is worst at the shortest gap, m = 2, and stays under 3 while s^2 + 3s - 6 < 0.
         serve = 60 * (-3 + math.sqrt(33)) / 2
         # Halved to a thousandth of the range, and kept on the side that holds.
-        self.assertLessEqual(serve - 35 / 1000, shows["holds"]["seconds_to_serve"][0][1])
-        self.assertLessEqual(shows["holds"]["seconds_to_serve"][0][1], serve)
+        self.assertLessEqual(serve - 35 / 1000, held_ends(shows, "seconds_to_serve")[0][1])
+        self.assertLessEqual(held_ends(shows, "seconds_to_serve")[0][1], serve)
         slowest = 110 / 60
-        self.assertAlmostEqual(shows["holds"]["minutes_between_customers"][0][0], slowest + slowest ** 2 / 3, delta=1e-3)
+        self.assertAlmostEqual(held_ends(shows, "minutes_between_customers")[0][0], slowest + slowest ** 2 / 3, delta=1e-3)
         for name, rows in shows["reach"].items():
             self.assertEqual(len(rows), 15)
             for (setting, best, worst), meets in zip(rows, shows["meets"][name]):
@@ -226,7 +231,7 @@ class HeldTests(unittest.TestCase):
             row = evidence(model)
             with self.subTest(model["result"]):
                 self.assertEqual(row["status"], "counterexample")
-                stretches = row["details"]["shows"]["holds"][name]
+                stretches = held_ends(row["details"]["shows"], name)
                 self.assertTrue(stretches)
                 for low, high in stretches:
                     for start, end in failing:
@@ -237,7 +242,7 @@ class HeldTests(unittest.TestCase):
     def test_every_draw_a_held_search_found_failing_counts_against_a_stretch(self):
         # By hand: at the worst b, 1, the needle fails the claim for a from 0.25122 to 0.25195, between every setting held and
         # every end a search refined to.
-        stretches = evidence(NEEDLE)["details"]["shows"]["holds"]["a"]
+        stretches = held_ends(evidence(NEEDLE)["details"]["shows"], "a")
         self.assertTrue(stretches)
         for low, high in stretches:
             self.assertFalse(low < 0.25194 and 0.25123 < high, (low, high))
@@ -272,7 +277,7 @@ class HeldTests(unittest.TestCase):
         ride = dict(quantities=dict(distance_home=dict(low=36, high=41, unit="km"), speed=dict(low=18, high=24, unit="km per hour", each_time=True)),
                     result="ride_time", unit="hours", formula="distance_home / speed", claim=["<=", 2])
         row = evidence(ride)
-        self.assertEqual(row["details"]["shows"]["holds"]["distance_home"], [[36, 36]])
+        self.assertEqual(row["details"]["shows"]["holds_at"]["distance_home"], [["36.0", "36.0"]])
         self.assertIn("or at every distance home SciPy tried up to 36 km, even the worst ride time it found was at most 2 hours.", row["details"]["says"])
 
     def test_the_status_takes_the_worst_found_in_any_search(self):
@@ -316,7 +321,7 @@ class HeldTests(unittest.TestCase):
         for case in (model, wavy()):
             shows = evidence(case)["details"]["shows"]
             with self.subTest(case["result"]):
-                self.assertEqual(set(shows), {"result", "quantities", "reach", "meets", "holds", "holds_said", "worst", "best", "token", "order", "rough"})
+                self.assertEqual(set(shows), {"result", "quantities", "reach", "meets", "holds_at", "holds_said", "worst", "best", "token", "order", "rough"})
                 self.assertLessEqual(len(json.dumps(shows)), 64 * 1024)
 
     def test_last_bits_of_another_computer_s_maths_never_reach_the_evidence(self):
@@ -725,7 +730,7 @@ class SettingsSearchedTests(unittest.TestCase):
         says = row["details"]["says"]
         self.assertNotIn("anywhere in its range", says)
         self.assertIn("At every a SciPy tried from 0.528 to 0.531, even the worst score it found was at least 10.", says)
-        for low, high in row["details"]["shows"]["holds"]["a"]:
+        for low, high in held_ends(row["details"]["shows"], "a"):
             self.assertTrue(0.5275 - 1e-9 <= low <= high <= 0.5325 + 1e-9, (low, high))
         choice = dict(WINDOW, quantities=dict(WINDOW["quantities"], a=dict(low=0, high=1, best=0.2, choice=True)))
         says = evidence(choice)["details"]["says"]
@@ -758,7 +763,7 @@ class SettingsSearchedTests(unittest.TestCase):
         self.assertGreaterEqual(held[0], 15 + hosted.CHECKS)  # The 15 settings, and every check besides: not 14 midpoints alone.
         # A spike 0.014 wide that the first midpoints miss: by hand it fails for a within 0.00696 of 0.6172.
         row = evidence(BETWEEN)
-        for low, high in row["details"]["shows"]["holds"]["a"]:
+        for low, high in held_ends(row["details"]["shows"], "a"):
             self.assertFalse(low < 0.6172 + 0.00696 and 0.6172 - 0.00696 < high, (low, high))
 
 
@@ -1060,7 +1065,7 @@ class CodePlanTests(unittest.TestCase):
         load = lambda x, u: 0.3 * np.sin(x) + (u - 0.5) + 3.13617 * np.maximum(0, 1 - np.abs(x - 5.69204) / 0.0320416)
         worst, expected = np.maximum(load(xs, 0.0), load(xs, 1.0)), load(xs, 0.5)
         # By hand, even the worst found fails for x within about 0.018 of 5.692, and as expected within 0.016.
-        for low, high in row["details"]["shows"]["holds"]["x"]:
+        for low, high in held_ends(row["details"]["shows"], "x"):
             self.assertFalse(((xs >= low) & (xs <= high) & (worst >= 1.5)).any(), (low, high))
         says = row["details"]["says"]
         self.assertNotIn("Every setting of x SciPy tried across its range gives below 1.5", says)
@@ -1131,6 +1136,43 @@ class CodePlanTests(unittest.TestCase):
         model, spec = largest(4, 12, 12, (12,), "ж")
         bound, _ = code_path._bound(Model(model).decided(), fuller_model._job("scipy", spec, Model(model).decided()))
         self.assertLessEqual(bound, code_path.PAGE)
+
+    def test_the_page_hands_each_stretch_s_ends_and_a_far_range_s_settings_as_text(self):
+        # A price from 1,000,000 to 1,000,100 EUR, where the page's six digits step by 10 EUR. By hand the price holds up to
+        # 1,000,077.78: six digits would write SciPy's end 1,000,080, past the bar at 1,000,078.57, which fails.
+        from formalgen.solvers import scipy as code_path
+        model = dict(quantities=dict(price=dict(low=1000000, high=1000100, best=1000010, unit="EUR", choice=True)), result="r",
+                     formula="(price - 1000000) / 10", claim=["<=", 7.77777])
+        shows = evidence(model)["details"]["shows"]
+        (low, high), = shows["holds_at"]["price"]
+        self.assertEqual(low, "1000000.0")
+        self.assertTrue(1000077.7 < float(high) < 1000077.78, high)
+        self.assertEqual(shows["holds_said"]["price"], ["up to 1,000,077 EUR"])
+        self.assertEqual((shows["reach"]["price"][11][0], shows["meets"]["price"][11]), ("1000078.57143", False))
+        # Six digits keep a range near 0 as it is, and the page its settings as numbers; an end they cannot write, or a
+        # range a thousand times as far from 0 as it is wide, goes as text.
+        self.assertEqual([code_path._cut(*ends) for ends in ((0, 1), (75, 110), (2020, 2030), (2020, 2021.0), (1000000, 1000100), (0.1234564, 0.9))],
+                         [False, False, False, True, True, True])
+        self.assertIsInstance(evidence(TROUGH)["details"]["shows"]["reach"]["a"][1][0], float)
+
+    def test_a_plan_far_from_0_has_its_settings_and_its_stretch_ends_as_text_within_its_bound(self):
+        from formalgen.solvers import scipy as code_path
+        model = dict(quantities={f"u{j}": dict(low=0, high=1, best=0.5) for j in range(2)}, result="load", formula="u0 + u1", claim=["<=", 2.53])
+        code = ("def plan(x0, x1, kind):\n    return (x0 - 1000000.0) * 0.1 + (x1 - 1000000.0) * 0.11 + (1 if kind == \"b\" else 0) + u0 + u1\n"
+                "load = plan(x0=1000000.0, x1=1000000.0, kind=\"a\")")
+        spec = dict(code=code, decide={x: dict(low=1000000.0, high=1000010.0) for x in ("x0", "x1")} | dict(kind=dict(options=["a", "b"])))
+        shows = evidence(model, scipy=spec)["details"]["shows"]
+        # By hand: with kind a and the unknowns at their worst, x0 holds up to 1,000,005.3 and x1 up to 1,000,004.818.
+        self.assertEqual((shows["holds"], set(shows["holds_at"])), ({"kind": ["a"]}, {"x0", "x1", "u0", "u1"}))
+        for name, edge in (("x0", 1000005.3), ("x1", 1000000 + 0.53 / 0.11)):
+            (low, high), = shows["holds_at"][name]
+            self.assertTrue((low, shows["decide"][name]["low"], shows["decide"][name]["high"]) == ("1000000.0", "1000000.0", "1000010.0"), name)
+            self.assertTrue(edge - 0.011 < float(high) <= edge, (name, high))
+            self.assertTrue(all(isinstance(cell[0], str) for cell in shows["reach"][name]), name)
+        # The words the form writes from those ends are the sentence's, to the tenth of a euro the range is written in.
+        job = fuller_model._job("scipy", spec, Model(model).decided())
+        self.assertEqual(code_path._held_scope(job, "x0", *held_ends(shows, "x0")[0]), "at every x0 SciPy tried up to 1,000,005.2")
+        self.assertLessEqual(len(json.dumps(shows)), code_path._bound(Model(model).decided(), job)[0])
 
     def test_every_plan_named_keeps_as_written_what_it_is_said_to_keep(self):
         cases = [(contract(7321, 3), dict(units=dict(low=0, high=10000, unit="units"))),

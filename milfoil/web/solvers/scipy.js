@@ -50,6 +50,8 @@ function draw(tag, attrs, parent, text) {
 const label = name => String(name).replaceAll("_", " ");
 const cap = text => text ? text[0].toUpperCase() + text.slice(1) : "";
 const finite = value => typeof value === "number" && Number.isFinite(value);
+// A setting the page hands over as text, so that the rounding of details leaves it whole, as a number; any other as it is.
+const number = value => typeof value === "string" ? (value.trim() ? Number(value) : NaN) : value;
 
 // A result in a few digits, as the sentence reads it. Below a thousandth it is written with a power of ten and three
 // significant digits, as 2.07e-11, so that a small number never reads as 0, and 0 is never written -0.
@@ -163,19 +165,23 @@ function read(check) {
     if (!Array.isArray(reach) || !reach.length) continue;
     const decide = shows.decide?.[name], known = shows.quantities?.[name];
     if (!decide && !known) continue;
-    const options = decide?.options || null;
+    const options = decide?.options || null, at = value => options ? value : number(value);
+    // Each stretch's ends as SciPy found them, to 12 digits, as text. A check stored before they came had them only in
+    // holds, cut to six digits; the options that hold come there still.
+    const ends = shows.holds_at?.[name];
+    const exact = !options && Array.isArray(ends) && ends.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(end => finite(number(end))));
+    const holds = exact ? ends.map(pair => pair.map(number)) : shows.holds?.[name] || [];
     // Each stretch of a range in SciPy's own words, where the page has them.
-    const holds = shows.holds?.[name] || [], given = shows.holds_said?.[name];
-    const said = !options && Array.isArray(given) && given.length === holds.length ? given : null;
+    const given = shows.holds_said?.[name], said = !options && Array.isArray(given) && given.length === holds.length ? given : null;
     // A bar of the code names at most two of the needs its worst breaks, beside how many it breaks.
-    const cell = (row, i, meets) => ({at: row[0], best: row[1], worst: row[2], worstBroken: code ? row[3] || [] : [],
+    const cell = (row, i, meets) => ({at: at(row[0]), best: row[1], worst: row[2], worstBroken: code ? row[3] || [] : [],
                                       brokenCount: code ? row[4] ?? (row[3] || []).length : 0, meets: !!meets?.[i]});
     const bars = reach.map((row, i) => cell(row, i, shows.meets?.[name]));
-    const low = options ? 0 : (decide || known).low, high = options ? options.length - 1 : (decide || known).high;
+    const low = options ? 0 : number((decide || known).low), high = options ? options.length - 1 : number((decide || known).high);
     rows.push({
       name, options, bars, low, high, width: options ? 0 : high - low,
       unit: (decide || known).unit || "", choice: !!decide || !!known?.choice, decision: !!decide, whole: !!decide?.whole,
-      own: decide ? decide.anyway : known.best, best: decide ? decide.best : null, holds, said,
+      own: at(decide ? decide.anyway : known.best), best: decide ? at(decide.best) : null, holds, said,
       anyway: !decide && Array.isArray(shows.anyway_reach?.[name])
         ? shows.anyway_reach[name].map((row, i) => cell(row, i, shows.anyway_meets?.[name])) : null,
     });
@@ -186,10 +192,11 @@ function read(check) {
   const order = (shows.order || Object.keys(shows.decide || {})).filter(name => shows.decide && name in shows.decide), plan = shows.plan || {};
   // Each plan with the digits its words take: as many as it needs to give what is said of it.
   const digits = plan.digits || {}, extra = key => key in digits ? digits[key] : 0;
+  const chosen = (row, key) => row.options ? row[key] : number(row[key]);
   const anyway = code ? {
     best: shows.best?.anyway?.[0], worst: shows.worst?.anyway?.[0], value: plan.mine,
-    plan: Object.fromEntries(order.map(name => [name, shows.decide[name].anyway])),
-    bestPlan: Object.fromEntries(order.map(name => [name, shows.decide[name].best])),
+    plan: Object.fromEntries(order.map(name => [name, chosen(shows.decide[name], "anyway")])),
+    bestPlan: Object.fromEntries(order.map(name => [name, chosen(shows.decide[name], "best")])),
     extra: {plan: extra("anyway"), bestPlan: extra("plan")},
     // Each choice as the words write it: the number above is tidied, and rounded again it could break a need.
     said: {plan: plan.said?.anyway || {}, bestPlan: plan.said?.plan || {}},
@@ -263,13 +270,14 @@ function stretchWords(form, row, at = reference(form, row)) {
 
 const NAMED = 2;  // Stretches one line names, as the sentence names at most two. It counts the rest.
 
-// The stretches of a range where even the worst found will do, nearest a setting first, as the sentence picks them: a
-// choice of the shared model by its middle, anything else by its nearer end, 0 inside it. Of two as near as the page's
-// six digits can tell, the first, as the sentence keeps them. The first NAMED in words, and how many there are. null: the
-// whole range.
+// The stretches of a range where even the worst found will do, nearest a setting first. For what a choice of the shared
+// model is leant to, by their middles, as its sentence picks them; for any other setting, a pulled one too, by the nearer
+// end, 0 inside: so a pulled setting's own stretch comes first. Of two as near as a millionth of the range can tell,
+// the first, as the sentence keeps them. The first NAMED in words, and how many there are. null: the whole range.
 function stretchParts(form, row, at) {
   if (row.holds.some((_, k) => stretchSaid(row, k) === null)) return null;
-  const away = ([low, high]) => !form.code && row.choice ? Math.abs(low + high - 2 * at)
+  const middle = !form.code && row.choice && at === reference(form, row);
+  const away = ([low, high]) => middle ? Math.abs(low + high - 2 * at)
     : low <= at && at <= high ? 0 : Math.min(Math.abs(at - low), Math.abs(at - high));
   const tie = 1e-6 * Math.max(Math.abs(row.low), Math.abs(row.high), row.high - row.low);
   const sorted = row.holds.map((pair, k) => [away(pair), k]).sort((p, q) => Math.abs(p[0] - q[0]) > tie ? p[0] - q[0] : p[1] - q[1])
@@ -284,9 +292,36 @@ function nearest(row, value) {
   return best;
 }
 
-function inside(row, value) {
-  if (row.options) return row.holds.map(String).includes(String(value));
-  return row.holds.some(([low, high]) => value >= low - 1e-12 && value <= high + 1e-12);
+// Where a pulled setting lies against the stretches: inside one as its words write it, or outside every one SciPy found.
+// Between the two, it lies at a stretch's edge: inside where SciPy found it ends, past where its words round that end in.
+function lying(row, value) {
+  const near = 1e-12 * Math.max(1, Math.abs(value));
+  for (const [low, high] of row.holds) {
+    if (value < low - near || value > high + near) continue;
+    const first = low <= row.low, last = high >= row.high, [up, down] = ends(row, low, high);
+    if (!first && value < up - near) return {edge: "start", words: up, found: low};
+    if (!last && value > down + near) return {edge: "end", words: down, found: high};
+    return {inside: true};
+  }
+  return {inside: false};
+}
+
+// A pulled setting and the bars either side, written with the digits that tell the three apart, the setting on its own
+// side of each end the page names, SciPy's and the words'. A whole choice pulled to a whole number is said whole.
+function pulledSettings(row, value, near) {
+  const unit = row.unit ? " " + row.unit : "", whole = row.whole && Number.isInteger(value);
+  near = near.filter(Boolean);
+  const marks = row.holds.flatMap(([low, high]) => {
+    const first = low <= row.low, last = high >= row.high, [up, down] = first && last ? [] : ends(row, low, high);
+    return first && last ? [] : [...(first ? [] : [low, up]), ...(last ? [] : [high, down])];
+  });
+  const at = extra => whole && extra === 0 ? setting(row, value) : snap(value, row.width, 0, extra) + unit;
+  for (const extra of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    const text = at(extra), bars = near.map(bar => setting(row, bar.at, 0, extra));
+    const shown = Number(text.slice(0, text.length - unit.length).replaceAll(",", ""));
+    if (new Set([text, ...bars]).size === bars.length + 1 && marks.every(end => Math.sign(shown - end) === Math.sign(value - end))) return [text, bars];
+  }
+  return [snap(value, row.width, 0, null) + unit, near.map(bar => setting(row, bar.at, 0, null))];
 }
 
 // The words for one bar: what the search found with the quantity held there.
@@ -662,7 +697,7 @@ export function show(place, check, context = {}) {
         if (!last) mark(high, written(down), "holds-label");
       }
     }
-    for (const {at, text, kind} of placed(labels)) draw("text", {x: at, y: base + 21, class: kind, "text-anchor": "middle"}, svg, text);
+    for (const {at, text, kind} of placed(labels, svg)) draw("text", {x: at, y: base + 21, class: kind, "text-anchor": "middle"}, svg, text);
     const own = r.options ? r.options.findIndex(o => String(o) === String(r.own)) : -1;
     const ownX = r.options ? x(own) : x(r.own);
     draw("path", {d: `M${ownX - 5} ${base + 34} L${ownX} ${base + 27} L${ownX + 5} ${base + 34} Z`, class: "you"}, svg);
@@ -739,12 +774,22 @@ export function show(place, check, context = {}) {
     return [r.bars[before], r.bars[after]];
   }
 
-  // Labels along the bottom never sit on each other: one that would is left out, the reader's own and the stretch first.
-  function placed(labels) {
+  // Labels along the bottom never sit on each other: one that would is left out, the stretch's first. Each is as wide as
+  // the page draws it, or, where it is not laid out, 7.5 px a character, as wide as a digit is drawn.
+  function placed(labels, svg) {
+    const probe = draw("text", {x: 0, y: -40, visibility: "hidden", "aria-hidden": "true"}, svg);
+    const wide = ({text, kind}) => {
+      probe.setAttribute("class", kind);
+      probe.textContent = text;
+      let drawn = 0;
+      try { drawn = probe.getComputedTextLength(); } catch { drawn = 0; }
+      return drawn > 0 ? drawn : 7.5 * text.length;
+    };
     const rank = kind => kind === "holds-label" ? 0 : 1;
-    const order = labels.map((one, i) => [one, i]).sort((a, b) => rank(a[0].kind) - rank(b[0].kind) || a[1] - b[1]).map(([one]) => one);
+    const order = labels.map((one, i) => [one, i]).sort((a, b) => rank(a[0].kind) - rank(b[0].kind) || a[1] - b[1]).map(([one]) => ({...one, wide: wide(one)}));
+    probe.remove();
     const kept = [];
-    for (const one of order) if (kept.every(other => Math.abs(other.at - one.at) > 6 * Math.max(one.text.length, other.text.length) + 8)) kept.push(one);
+    for (const one of order) if (kept.every(other => Math.abs(other.at - one.at) >= (other.wide + one.wide) / 2 + 6)) kept.push(one);
     return kept;
   }
 
@@ -887,14 +932,22 @@ export function show(place, check, context = {}) {
     }
     const to = nearest(r, value);
     const exact = r.options || Math.abs(r.bars[to].at - value) <= 1e-9 * Math.max(1, Math.abs(value));
-    let lead = "";
+    let lead = "", pulled = null, sides = [];
     if (!exact) {
       // The stretches nearest where the thread moved it, so that the one it lies in, if any, is named first.
-      const parts = stretchParts(form, r, value), here = `${cap(label(name))} ${setting(r, value)}`;
+      const after = r.bars.findIndex(bar => bar.at > value);
+      [pulled, sides] = pulledSettings(r, value, [r.bars[after - 1], r.bars[after]]);
+      const parts = stretchParts(form, r, value), here = `${cap(label(name))} ${pulled}`, place = lying(r, value);
+      const unit = r.unit ? " " + r.unit : "", those = parts?.count > 1 ? "those stretches" : "that stretch";
       if (!r.holds.length) lead = `${nowhere(form)}.`;
       else if (parts === null) lead = `${everywhere(form)}.`;
-      else lead = `${stretchWords(form, r, value)}. ${here} lies ${inside(r, value) ? "inside" : "outside"} ${parts.count > 1 ? "those stretches" : "that stretch"}.`;
-      lead += ` No bar stands at ${setting(r, value)}.`;
+      else if (place.edge) {
+        // Past where the words round an end in, but inside where SciPy found it: the stretch is named by that end.
+        lead = `${stretchWords(form, r, value)}. ${here} lies inside ${parts.count > 1 ? "the stretch" : "that stretch, which"} SciPy found to ` +
+          `${place.edge} at ${written(place.found)}${unit}: the words round that ${place.edge} ${place.edge === "end" ? "down" : "up"} to ` +
+          `${written(place.words)}${unit}.`;
+      } else lead = `${stretchWords(form, r, value)}. ${here} lies ${place.inside ? "inside" : "outside"} ${those}.`;
+      lead += ` No bar stands at ${pulled}.`;
     }
     state.nothing = null;
     const from = state.cursor ?? Math.max(0, target(r).from);
@@ -902,8 +955,8 @@ export function show(place, check, context = {}) {
     walk(from, to, () => {
       if (exact) { reading.textContent = barWords(form, r, to); return; }
       const [a, b] = rest(value);
-      const side = bar => `${setting(r, bar.at)}, worst found ${num(bar.worst)}: ${shortVerdict(form, bar)}`;
-      reading.textContent = `${lead} The bars either side: ${side(a)}; ${side(b)}.`;
+      const side = (bar, at) => `${at}, worst found ${num(bar.worst)}: ${shortVerdict(form, bar)}`;
+      reading.textContent = `${lead} The bars either side: ${side(a, sides[0])}; ${side(b, sides[1])}.`;
     });
   }
 

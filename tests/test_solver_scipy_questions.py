@@ -75,7 +75,7 @@ class WorkedQuestionTests(unittest.TestCase):
         row = answer("caffeine")
         by_hand = hand.caffeine()
         shows, says = row["details"]["shows"], row["details"]["says"]
-        edge = shows["holds"]["coffee_hour"][0][1]
+        edge = float(shows["holds_at"]["coffee_hour"][0][1])
         # Halved to a thousandth of the range, 7 to 20 h, and kept on the side that holds.
         self.assertLessEqual(by_hand["latest"] - 13 / 1000, edge)
         self.assertLessEqual(edge, by_hand["latest"] + 1e-9)
@@ -115,7 +115,7 @@ class WorkedQuestionTests(unittest.TestCase):
         by_hand = hand.film_answer()
         self.assertEqual((plan["best"], plan["value"], plan["mine"]), ([by_hand["best"]], by_hand["value"], by_hand["anyway"]))
         self.assertIn(f"With start hour above about {by_hand['flip']:.2f} h, film {by_hand['after']} becomes the best choice.", says)
-        self.assertAlmostEqual(row["details"]["shows"]["holds"]["start_hour"][0][1], by_hand["flip"], delta=1e-3)
+        self.assertAlmostEqual(float(row["details"]["shows"]["holds_at"]["start_hour"][0][1]), by_hand["flip"], delta=1e-3)
 
     def test_learning_the_hours_before_three_exams(self):
         row, plan, worst, says = self.plan("study_hours")

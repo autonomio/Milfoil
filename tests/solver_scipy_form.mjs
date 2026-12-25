@@ -30,6 +30,26 @@ const click = node => node.listeners.click.forEach(fn => fn({}));
 const bars = root => root.querySelectorAll("g").filter(g => g.classes().includes("bar"));
 const marked = root => bars(root).filter(g => g.classes().includes("at")).map(g => Number(g.getAttribute("data-i")));
 const cap = text => text[0].toUpperCase() + text.slice(1);
+// The page as the test reads it, every setting a number. A setting the page's six digits would move comes as text, and
+// so does each end of a stretch, in holds_at; the form itself is handed the page as it is.
+function asNumbers(shows) {
+  const out = structuredClone(shows), options = name => !!shows.decide?.[name]?.options;
+  const settle = (row, keys) => keys.forEach(key => { if (typeof row?.[key] === "string") row[key] = Number(row[key]); });
+  Object.values(out.quantities || {}).forEach(row => settle(row, ["low", "high", "best"]));
+  Object.values(out.decide || {}).forEach(row => { if (!row.options) settle(row, ["low", "high", "best", "anyway"]); });
+  for (const rows of [out.reach, out.anyway_reach])
+    for (const [name, cells] of Object.entries(rows || {})) if (!options(name)) cells.forEach(cell => { cell[0] = Number(cell[0]); });
+  out.holds = {...out.holds, ...Object.fromEntries(Object.entries(out.holds_at || {}).map(([name, pairs]) => [name, pairs.map(pair => pair.map(Number))]))};
+  return out;
+}
+// A pulled setting written as a bar either side of it is, as "No bar stands at 0. The bars either side: 0, …": the
+// words, or null.
+function twin(text) {
+  const found = /No bar stands at (.+?)\. The bars either side: (.+?), worst found [^;]*; (.+?), worst found/.exec(text);
+  return found && (found[1] === found[2] || found[1] === found[3]) ? found[0] : null;
+}
+// The numbers a stretch's words write, as they write them.
+const numbers = text => text.match(/(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?:e[-+]\d+)?/g) || [];
 // A stretch written backwards, as "from 0.83 to 0.82", or one number twice: the first such, or null.
 const NUMBER = String.raw`(-?[\d,]+(?:\.\d+)?(?:e[-+]\d+)?)`;
 function backwards(text) {
@@ -49,7 +69,7 @@ for (const [value, width, toward, written] of [[2.07e-11, 4e-11, 0, "2.07e-11"],
 
 // The claim's real thread with SciPy's real form: a key press on the thread moves one quantity, and the form follows it.
 async function thread({claim, checks, model}) {
-  const scipy = checks.find(one => one.solver === "scipy"), name = `${claim.id}'s thread`, shows = scipy.details.shows;
+  const scipy = checks.find(one => one.solver === "scipy"), name = `${claim.id}'s thread`, shows = asNumbers(scipy.details.shows);
   const place = new Element("div"), made = show(place, scipy, {claim, checks, model}), worlds = [];
   // As the page's loader does: each pull of this claim goes to SciPy's form, and the form gives its mark.
   const loader = {pull(one, world) { if (one === claim) { worlds.push(world); made.pull(world); } },
@@ -82,7 +102,7 @@ async function thread({claim, checks, model}) {
 for (const file of process.argv.slice(2)) {
   const loaded = JSON.parse(readFileSync(file, "utf8"));
   if (loaded.thread) { await thread(loaded.thread); continue; }
-  const check = loaded, shows = check.details.shows, name = check.claim;
+  const check = loaded, shows = asNumbers(check.details.shows), name = check.claim;
   const host = new Element("div");
   const made = show(host, check);
   expect(made && typeof made.move === "function" && typeof made.pull === "function", `${name}: the form gives a move and a pull`);
@@ -115,7 +135,7 @@ for (const file of process.argv.slice(2)) {
       expect(check.details.says.includes(`${label(row)} ${said.plan[row]}`), `${name}: the words write ${row} of the plan as ${said.plan[row]}`);
     }
     if (!decide?.options) {
-      const low = (decide || known).low, high = (decide || known).high;
+      const low = (decide || known).low, high = (decide || known).high, unit = (decide || known).unit ? " " + (decide || known).unit : "";
       // Each stretch in SciPy's words: the shared model's as it hands them over, since the page's numbers are cut to six
       // digits; the code path's by the sentence's own rules on the page's numbers.
       const r = asRow(row);
@@ -131,6 +151,23 @@ for (const file of process.argv.slice(2)) {
       const ends = chart.querySelectorAll("text").filter(t => t.getAttribute("class") === "holds-label")
         .map(t => [Number(t.getAttribute("x")), Number(t.textContent.replaceAll(",", ""))]).sort((p, q) => p[0] - q[0]).map(([, v]) => v);
       expect(ends.every((v, i) => i === 0 || v >= ends[i - 1]), `${name}: the labels of ${row}'s stretches cross: ${ends}`);
+      // Each label of a stretch's end is a number its words write, so the chart and the words never part.
+      const written = new Set((check.words[row] || []).flat().filter(Boolean).flatMap(numbers));
+      const labels = chart.querySelectorAll("text").filter(t => t.getAttribute("class") === "holds-label").map(t => t.textContent);
+      expect(labels.every(text => written.has(text)), `${name}: a label of ${row}'s stretches is no number its words write: ${labels.filter(text => !written.has(text))}`);
+      // The labels along the bottom never touch, each as wide as its digits are drawn, about 7.35 px a character.
+      const bottom = chart.querySelectorAll("text").filter(t => t.getAttribute("text-anchor") === "middle" && ["tick", "holds-label"].includes(t.getAttribute("class")))
+        .map(t => [Number(t.getAttribute("x")), 7.35 * t.textContent.length, t.textContent]).sort((p, q) => p[0] - q[0]);
+      const touching = bottom.findIndex(([x, wide], i) => i > 0 && x - bottom[i - 1][0] < (wide + bottom[i - 1][1]) / 2);
+      expect(touching < 0, `${name}: two labels along the bottom of ${row}'s chart touch: ${touching > 0 ? bottom[touching - 1][2] + " and " + bottom[touching][2] : ""}`);
+      // A stretch's band covers no bar whose worst fails.
+      const bands = chart.querySelectorAll("rect").filter(node => node.getAttribute("class") === "holds")
+        .map(node => [Number(node.getAttribute("x")), Number(node.getAttribute("x")) + Number(node.getAttribute("width"))]).filter(([a, b]) => b - a > 2.001);
+      bars(host).forEach((g, i) => {
+        const hit = g.querySelectorAll("rect").find(node => node.getAttribute("class") === "hit");
+        const cx = hit && Number(hit.getAttribute("x")) + Number(hit.getAttribute("width")) / 2;
+        if (hit && !meets[i]) expect(!bands.some(([a, b]) => a < cx - 1e-6 && cx + 1e-6 < b), `${name}: a band of ${row}'s stretches covers bar ${i}, whose worst fails`);
+      });
       if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("At no setting SciPy tried"), `${name}: with no stretch for ${row}, it says so`);
       // What holds rests on the settings SciPy tried, said first, and a stretch cut by a point that fails never reads as the whole range.
       const whole = (shows.holds[row] || []).some(([from, to]) => from <= low + 1e-9 && to >= high - 1e-9);
@@ -140,11 +177,15 @@ for (const file of process.argv.slice(2)) {
       const caption = host.querySelector("p.scipy-caption")?.textContent ?? words(host);
       expect(caption.includes("It ran out of searches") === (shows.rough || []).includes(row), `${name}: the caption says whether the searches between ${row}'s bars ran out`);
     }
-    // Every bar reads its own numbers, and the table agrees.
+    // Every bar reads its own numbers, its setting as SciPy held it, and the table agrees.
     press(chart, "Home");
     reach.forEach((cells, i) => {
-      const best = cells[1], worst = cells[2];
+      const best = cells[1], worst = cells[2], given = decide || known;
       expect(marked(host).length === 1 && marked(host)[0] === i, `${name}: the keys reach bar ${i} of ${row}`);
+      if (!decide?.options) {
+        const at = `${cap(label(row))} ${decide?.whole ? Math.round(cells[0]).toLocaleString("en-US") : snap(cells[0], given.high - given.low)}${given.unit ? " " + given.unit : ""}: `;
+        expect(reading.textContent.startsWith(at), `${name}: bar ${i} of ${row} reads its setting as ${JSON.stringify(at)}: ${reading.textContent}`);
+      }
       if (worst !== null) expect(reading.textContent.includes(num(worst)), `${name}: bar ${i} of ${row} reads its worst ${num(worst)}: ${reading.textContent}`);
       if (best !== null && worst !== null && Math.abs(best - worst) > 1e-9 * Math.max(1, Math.abs(worst)))
         expect(reading.textContent.includes(num(best)), `${name}: bar ${i} of ${row} reads its best ${num(best)}: ${reading.textContent}`);
@@ -161,6 +202,21 @@ for (const file of process.argv.slice(2)) {
            `${name}: the key names the strip, and what it rests on, only where there is one`);
     // A plan is the best only where every plan was tried or milp proved it; else it is the best a search found. One that
     // breaks a need is the closest, as the words call it.
+    // Pulled 2% in from either end of each stretch, the reading names that stretch first and never puts the pull outside it.
+    if (!decide?.options) {
+      const r = asRow(row), stretches = shows.holds[row] || [];
+      if (!stretches.some((_, k) => stretchSaid(r, k) === null)) stretches.forEach(([lo, hi], k) => {
+        for (const value of hi > lo ? [lo + 0.02 * (hi - lo), hi - 0.02 * (hi - lo)] : []) {
+          if (reach.some(cells => Math.abs(cells[0] - value) <= 1e-9 * Math.max(1, Math.abs(value)))) continue;
+          made.pull({[row]: value});
+          const text = reading.textContent;
+          expect(text.startsWith(cap(stretchSaid(r, k))), `${name}: pulled to ${value}, inside ${lo} to ${hi}, the reading names that stretch first: ${text}`);
+          expect(!text.includes(" lies outside ") && !backwards(text) && !twin(text), `${name}: pulled to ${value}, inside ${lo} to ${hi}, the reading says: ${text}`);
+        }
+      });
+      made.pull(null);
+      if (tabs.length) click(tabs[t]);
+    }
     if (shows.plan && shows.decide?.[row] && String(shows.decide[row].best) !== String(shows.decide[row].anyway)) {
       const found = !["every", "proved"].includes(shows.plan.how), plan = (shows.plan.broken || []).length ? "closest plan" : "best plan";
       expect(key.includes(`${plan} found, as you expect`) === found && (found || key.includes(`${plan}, as you expect`)),
@@ -207,12 +263,13 @@ for (const file of process.argv.slice(2)) {
     const between = (reach[2][0] + reach[3][0]) / 2;
     made.pull({[first]: between});
     expect(JSON.stringify(marked(host)) === "[2,3]", `${name}: a pull between two bars marks both: ${marked(host)}`);
-    expect(reading.textContent.includes("No bar stands at") && reading.textContent.includes("The bars either side"), `${name}: and says no bar stands there`);
+    expect(reading.textContent.includes("No bar stands at") && reading.textContent.includes("The bars either side") && !twin(reading.textContent),
+           `${name}: and says no bar stands there, written apart from the bars either side: ${reading.textContent}`);
     expect(!backwards(reading.textContent), `${name}: a pull writes a stretch backwards: ${backwards(reading.textContent)}`);
     const holds = shows.holds[first] || [];
     const r = asRow(first);
     if (holds.length > 2 && !holds.some((_, k) => stretchSaid(r, k) === null))
-      expect(reading.textContent.includes(`, and in ${holds.length - 2} more stretches, `), `${name}: a pull names two stretches and counts the rest: ${reading.textContent}`);
+      expect(reading.textContent.includes(`, and in ${holds.length - 2} more stretch${holds.length > 3 ? "es" : ""}, `), `${name}: a pull names two stretches and counts the rest: ${reading.textContent}`);
     // Pulled into a stretch, the lead names that stretch first.
     const inner = holds.findIndex(([lo, hi]) => lo < hi && reach.some(cells => cells[0] > lo && cells[0] < hi));
     if (inner >= 0 && stretchSaid(r, inner)) {
@@ -232,6 +289,14 @@ for (const file of process.argv.slice(2)) {
     expect(reading.textContent.includes("held one quantity at a time"), `${name}: two moved at once have nothing: ${reading.textContent}`);
     expect(marked(host).length === 0, `${name}: and no bar stays marked`);
   }
+  // Pulls whose place the reading must say: inside a stretch, outside every one, or at an edge its words round in.
+  for (const {row, value, starts, has} of check.pulls || []) {
+    made.pull({[row]: value});
+    const text = reading.textContent;
+    expect((!starts || text.startsWith(starts)) && (!has || text.includes(has)) && !twin(text),
+           `${name}: pulled ${row} to ${value}, the reading should ${starts ? "start " + JSON.stringify(starts) : ""} ${has ? "say " + JSON.stringify(has) : ""}: ${text}`);
+  }
+  if (tabs.length) click(tabs[0]);
   made.pull({nothing_like_it: 3});
   expect(reading.textContent.includes("did not hold nothing like it"), `${name}: a quantity SciPy did not hold has nothing`);
   made.pull(null);
