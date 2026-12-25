@@ -23,6 +23,13 @@ function still() {
     (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
+// A form's head speaks only where the reader works: in the reading while the reader works in the claim's item, and in a
+// copy the page draws a second time, as the record does, while the reader works in that copy. A claim the page puts back
+// for another claim's pull says nothing. Without the page's voice, the words go in as they are.
+function speaker(head, place, context) {
+  return context.voice?.(head, () => context.copy ? place : place.closest("li") ?? place) ?? (text => { head.textContent = text; });
+}
+
 function el(tag, className, text, parent) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -331,7 +338,7 @@ function bars(place, rows) {
 
 // ------------------------------------------------------------------ what one thing does to another
 
-function effect(place, s, check) {
+function effect(place, s, check, context) {
   const say = labels(s.drawing);
   const group = state => (state === s.doing ? s.words?.doing : s.words?.instead) || `those with ${say(s.of)} ${state}`;
   const outcome = s.words?.outcome || `had ${say(s.on)} ${s.outcome}`;
@@ -339,6 +346,7 @@ function effect(place, s, check) {
   const pair = values => states.map(state => values ? values[state] : null);
   const head = el("p", "pyagrum-head", "", place);
   head.setAttribute("aria-live", "polite");
+  const speak = speaker(head, place, context);
   const pulls = s.pulls || [];
   const holds = new Map(pulls.filter(p => p.pull === "hold" && p.held.length === 1).map(p => [p.held[0], p]));
   const cuts = new Map(pulls.filter(p => p.pull === "cut").map(p => [p.arrow.join(">"), p]));
@@ -457,7 +465,7 @@ function effect(place, s, check) {
       tags: marked(moved)};
   }
   function render(shown, animate) {
-    head.textContent = shown.head;
+    speak(shown.head);
     note.textContent = shown.note || "";
     picture.set({taut: shown.threads, held: shown.held || [], through: shown.through || [], snipped: shown.snipped || null, tags: shown.tags || {}}, animate);
     shares.set(shown.values, shown.marks, animate, shown.blanks);
@@ -496,13 +504,14 @@ function effect(place, s, check) {
 
 // ------------------------------------------------------------------ what is wrong, and which check to do first
 
-function diagnose(place, s, check) {
+function diagnose(place, s, check, context) {
   const say = labels(s.drawing);
   const unit = s.unit || "";
   const causes = Object.keys(s.belief);
   const pulls = s.pulls || [];
   const head = el("p", "pyagrum-head", "", place);
   head.setAttribute("aria-live", "polite");
+  const speak = speaker(head, place, context);
   let current = null, asking = null, world = null;
   const picture = board(place, s.drawing, {ends: [s.cause], press: name => s.checks[name] ? () => ask(name) : null});
   const answers = el("div", "pyagrum-pulls answers", "", place);
@@ -596,7 +605,7 @@ function diagnose(place, s, check) {
     return none("pyAgrum worked nothing out for this world. It has one for each answer to one check, and one for each cause it could be.");
   }
   function render(shown, animate) {
-    head.textContent = shown.head;
+    speak(shown.head);
     picture.set({taut: null, tags: shown.tags}, animate);
     box.classList.toggle("still", !animate || still());
     for (const {cause, row, fill, mark, value, out} of rows) {
@@ -655,10 +664,11 @@ function diagnose(place, s, check) {
 
 // ------------------------------------------------------------------ act now, or wait and see
 
-function wait(place, s) {
+function wait(place, s, check, context) {
   const unit = s.unit || "", n = s.periods.length, best = s.plans.indexOf(Math.min(...s.plans));
   const head = el("p", "pyagrum-head", "", place);
   head.setAttribute("aria-live", "polite");
+  const speak = speaker(head, place, context);
   const line = el("div", "pyagrum-time", "", place);
   line.style.gridTemplateColumns = `repeat(${n + 1}, minmax(0, 1fr))`;
   const name = k => k === 0 ? `${cap(s.act)} now` : k < n ? `${cap(s.act)} in ${s.periods[k]}`
@@ -751,8 +761,8 @@ function wait(place, s) {
   }
   function render(k, grown, animate) {
     const chosen = k ?? best;
-    head.textContent = k === null || k === best ? said : `${name(k)}: ${num(s.plans[k], unit)} on average, ` +
-      `${num(s.plans[k] - s.plans[best], unit)} more than the best plan.`;
+    speak(k === null || k === best ? said : `${name(k)}: ${num(s.plans[k], unit)} on average, ` +
+      `${num(s.plans[k] - s.plans[best], unit)} more than the best plan.`);
     walk(chosen, animate);
     box.classList.toggle("still", !animate || still());
     rows.forEach(({row, fill, cost, value}, i) => {
@@ -764,7 +774,7 @@ function wait(place, s) {
     for (const {item} of turns) item.classList.remove("used");
   }
   function there(found, animate) {
-    head.textContent = found.head;
+    speak(found.head);
     walk(null, animate, found.move || "none");
     box.classList.toggle("still", !animate || still());
     rows.forEach(({row, fill, value}) => {
@@ -801,12 +811,12 @@ function wait(place, s) {
   return form;
 }
 
-export function show(place, check) {
+export function show(place, check, context = {}) {
   const shows = check?.details?.shows;
   const kinds = {effect, diagnose, wait};
   if (!place || !shows || shows.dropped || !kinds[shows.kind]) return null;
   place.classList.add("pyagrum-" + shows.kind);
-  const form = kinds[shows.kind](place, shows, check);
+  const form = kinds[shows.kind](place, shows, check, context);
   forms.set(check, form);
   return {move: () => form.replay(), pull: world => form.pull(world)};
 }

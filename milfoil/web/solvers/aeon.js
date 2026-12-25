@@ -95,6 +95,10 @@ export function show(parent, check, context = {}) {
 
   const figure = html("div", {class: "aeon-figure"});
   const line = html("p", {class: "aeon-line", "aria-live": "polite"});
+  // The line speaks only where the reader works: in the reading while the reader works in the claim's item, and in a
+  // copy the page draws a second time, as the record does, while the reader works in that copy. A claim the page puts
+  // back for another claim's pull says nothing.
+  const speak = context.voice?.(line, () => context.copy ? root : root.closest("li") ?? root) ?? (text => { line.textContent = text; });
   const controls = html("div", {class: "aeon-controls"});
   const release = html("button", {type: "button", class: "aeon-release"}, "Let go");
   release.addEventListener("click", () => set(new Map(), null));
@@ -301,7 +305,7 @@ export function show(parent, check, context = {}) {
         node.classList.toggle("aeon-lit", lit && !!main && main.arrows.includes(+arrow));
       }
     }
-    line.textContent = sentence();
+    speak(sentence());
     release.hidden = !on.size && !away;
     for (const {p, button} of pairButtons) button.setAttribute("aria-pressed", pair === p ? "true" : "false");
     const {marks, legend} = shown();

@@ -5,6 +5,47 @@ import {Element} from "./dom.mjs";
 
 const {show, glyph, shows} = await import("../milfoil/web/solvers/aeon.js");
 
+// The page's voice listens to the window for where the reader works, and keeps a form's words to the claim's item the
+// form stands in. tellWindow says where the reader works now.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+globalThis.removeEventListener = (type, fn) => { windowListeners[type] = (windowListeners[type] ?? []).filter(f => f !== fn); };
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
+// What the page reads out: each write into a live region, named for where it stands, while the region is not kept quiet.
+function listen(regions) {
+  const heard = [], {replaceChildren, append} = Element.prototype;
+  let depth = 0;
+  const wrap = write => function (...nodes) {
+    depth++;
+    try { write.apply(this, nodes); } finally { depth--; }
+    if (depth) return;
+    for (let node = this; node; node = node.parentNode) {
+      if (!regions.has(node)) continue;
+      if (node.getAttribute("aria-live") !== "off") heard.push(regions.get(node));
+      return;
+    }
+  };
+  Element.prototype.replaceChildren = wrap(replaceChildren);
+  Element.prototype.append = wrap(append);
+  return {told: () => heard.splice(0).join(", "), done: () => Object.assign(Element.prototype, {replaceChildren, append})};
+}
+// A page with a claim's item for the reading, another claim's item, and the record, where the page draws a copy.
+function room() {
+  const page = new Element("div"), item = new Element("li"), elsewhere = new Element("li"), record = new Element("div");
+  page.connected = true;
+  page.append(item, elsewhere, record);
+  const reading = new Element("div"), knob = new Element("button"), away = new Element("button"), copied = new Element("div");
+  item.append(reading, knob);
+  elsewhere.append(away);
+  record.append(copied);
+  return {item, record, reading, knob, away, copied};
+}
+const {voice} = await import("../milfoil/web/solver-forms.js");
+
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
 // The page's two ways of counting: "in 12 of 16 ways" after a change, "12 of the 16 ways" for how things stand.
@@ -144,6 +185,29 @@ for (const file of process.argv.slice(2)) {
   const narrow = new Element("div");
   show(narrow, check, {width: 340});
   expect(narrow.querySelector("svg").getAttribute("viewBox") === "0 0 360 370", `${name}: a narrow screen gets the narrow drawing`);
+
+  // The line speaks only where the reader works: in the reading while the reader works in the claim's item, and in the
+  // copy while the reader works in that copy. A claim the page puts back for another claim's pull says nothing.
+  {
+    const {reading, knob, away, copied} = room();
+    const near = show(reading, check, {voice}), far = show(copied, structuredClone(check), {copy: true, voice});
+    const ears = listen(new Map([[reading.querySelector("p.aeon-line"), "reading"], [copied.querySelector("p.aeon-line"), "copy"]]));
+    const both = world => { near.pull(world); far.pull(world); };
+    tellWindow("keydown", away);
+    both({[one]: true});
+    both(null);
+    const put = ears.told();
+    tellWindow("keydown", knob);
+    both({[one]: true});
+    const keyed = ears.told();
+    tellWindow("focusin", copied.querySelector("button"));
+    both(null);
+    const inCopy = ears.told();
+    ears.done();
+    expect(put === "", `${name}: a claim pulled and put back while the reader works on another claim read out: ${put}`);
+    expect(keyed === "reading", `${name}: a key on the claim's thread read out "${keyed}", not the reading's line once`);
+    expect(inCopy === "copy", `${name}: a pull while the reader works in the copy read out "${inCopy}", not the copy's line once`);
+  }
 }
 
 const empty = new Element("div");
