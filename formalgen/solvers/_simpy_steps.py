@@ -319,30 +319,6 @@ def _steady(pieces, time):
     return piece[1] + (time - piece[0]) * piece[2]
 
 
-def comings(world, luck):
-    """When each person comes, and when the event that brings them was made: the rule SimPy's door follows."""
-    if "together" in world:
-        n = world["together"]
-        return [0.0] * n, [-1.0] * n
-    gaps, pieces, every = luck[0], _clock(world), world["every"]
-    came, made, steady, before = [], [], 0.0, 0.0
-    limit = world.get("count", PEOPLE + 1)
-    for i in range(len(gaps)):
-        if i == limit:
-            break
-        steady = steady + int(gaps[i]) / GRAIN * every
-        at = _day_time(pieces, steady)
-        if "until" in world and at >= world["until"]:
-            break
-        made.append(before)
-        before = before + max(0.0, at - before)  # As SimPy's clock goes on: never back.
-        came.append(before)
-    else:
-        if "until" in world:  # The next one might still have come.
-            raise ValueError("Too few people drawn")
-    return came, made
-
-
 def replay(plan, world, luck):
     """Every time again from the luck, by SimPy's own rule: first come, first served at each step, with events at one
     moment taken in the order they were made, and a person's start before anything else at that moment."""
