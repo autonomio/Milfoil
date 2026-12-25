@@ -8,6 +8,7 @@ for good does to that. Every number it returns counts ways the arrows could comb
 Milfoil checks the binding and writes the AEON text itself, then runs AEON in a process of its own (_aeon_run.py).
 """
 
+import contextlib
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cache
@@ -18,11 +19,13 @@ from math import comb, cos, pi, sin
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
 import site
 import subprocess
 import sys
 import tempfile
+import time
 
 from ..solver_evidence import Claim, Evidence
 from . import Card
@@ -40,6 +43,13 @@ WAYS = 1 << 20
 # Reaching either limit stops the process and returns an error, so neither ever changes an answer. Inputs within the
 # size limits stay far below both.
 SECONDS, MEMORY = 120, 2 << 30
+# A process that ignores the first stop is stopped GRACE seconds of computing later: by the system where it enforces the
+# hard limit, and from here where it does not, as on macOS.
+GRACE = 5
+# For faults only, so that neither ever changes an answer either. What AEON writes is read up to ANSWER bytes: its
+# answers within the size limits stay under 0.2 MB. A process that does no computing at all for IDLE seconds is taken to
+# be stuck. One that computes, however slowly, is never cut short by the clock; only SECONDS of computing stop it.
+ANSWER, IDLE = 16 << 20, 120
 LOOPS = 40  # Loops listed. Every loop is still counted, up to the search limit below.
 SEARCH = 200_000
 # Each arrow is also left out once, to show which arrow the answer leans on, while the drawing stays this small.
@@ -554,52 +564,176 @@ def _layout(drawing, rows, main):
     return places
 
 
-def _memory(pid):
-    """What a process holds now, in bytes."""
+def _usage(pid):
+    """What a process holds now, in bytes, and the seconds it has computed so far; None once it is gone."""
     try:
-        return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        memory = int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+        return memory, (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
     except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        return int(shown or 0) * 1024
+        shown = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        if len(shown) != 2:
+            return None
+        days, _, clock = shown[1].rpartition("-")
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = seconds * 60 + float(part)
+        return int(shown[0]) * 1024, seconds + 86_400 * int(days or 0)
+
+
+def _child():
+    """AEON's own process: the file beside this one."""
+    return Path(__file__).with_name("_aeon_run.py")
+
+
+def _watch(process, given):
+    """Give AEON the job and read what it writes, watching its memory and its computing every half second. Returns its
+    answer as written, the end of what it said on its error stream, why it was stopped from here (None where it ended by
+    itself), and the seconds it computed."""
+    answer, said, sent = bytearray(), bytearray(), 0
+    watch = selectors.DefaultSelector()
+    for pipe, end in ((process.stdin, "job"), (process.stdout, "answer"), (process.stderr, "said")):
+        os.set_blocking(pipe.fileno(), False)
+        watch.register(pipe.fileno(), selectors.EVENT_WRITE if end == "job" else selectors.EVENT_READ, end)
+
+    def read(key):
+        """One read from AEON; False at the end of its stream, or where nothing more is waiting."""
+        try:
+            chunk = os.read(key.fd, 1 << 16)
+        except BlockingIOError:
+            return False
+        if not chunk:
+            watch.unregister(key.fd)
+            return False
+        if key.data == "answer":
+            answer.extend(chunk)
+        else:
+            said.extend(chunk)
+            del said[:-4096]  # Only the end of it is ever shown.
+        return True
+    computed, moved, looked = 0.0, time.monotonic(), 0.0
+    try:
+        while True:
+            # Once both its streams have ended it is about to be gone, so look for that often.
+            reading = any(key.data != "job" for key in watch.get_map().values())
+            for key, _ in watch.select(0.5 if reading else 0.02):
+                if key.data != "job":
+                    read(key)
+                    continue
+                try:
+                    sent += os.write(key.fd, given[sent:sent + (1 << 16)])
+                except BlockingIOError:
+                    continue
+                except BrokenPipeError:
+                    sent = len(given)
+                if sent >= len(given):
+                    watch.unregister(key.fd)
+                    process.stdin.close()
+            if len(answer) > ANSWER:
+                return answer, said, "long", computed
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            if pid:
+                process.returncode = os.waitstatus_to_exitcode(status)
+                # It has ended, so all it wrote is waiting. Nothing that outlives it is waited for.
+                for key in [key for key in watch.get_map().values() if key.data != "job"]:
+                    while len(answer) <= ANSWER and read(key):
+                        pass
+                return answer, said, "long" if len(answer) > ANSWER else None, usage.ru_utime + usage.ru_stime
+            now = time.monotonic()
+            if now - looked >= 0.5:
+                looked, seen = now, _usage(process.pid)
+                if seen and seen[0] > MEMORY:
+                    return answer, said, "memory", seen[1]
+                if seen and seen[1] >= SECONDS + GRACE:
+                    return answer, said, "computing", seen[1]
+                if seen and seen[1] > computed:
+                    computed, moved = seen[1], now
+                elif now - moved > IDLE:
+                    return answer, said, "idle", computed
+    finally:
+        watch.close()
+
+
+def _read(answer):
+    """AEON's answer as Milfoil reads it: one object with every key it needs, or an error that says what was wrong."""
+    def number(word):
+        raise ValueError(f"{word} is not a number")
+    try:
+        got = json.loads(bytes(answer), parse_constant=number)
+    except ValueError as error:
+        raise ValueError(f"AEON's answer could not be read ({str(error)[:100]})") from None
+    if not isinstance(got, dict):
+        kind = {list: "a list", str: "text", bool: "true or false", type(None): "null"}.get(type(got), "a number")
+        raise ValueError(f"AEON's answer could not be read: it is {kind}, not an object")
+    if "error" in got:
+        if not isinstance(got["error"], str):
+            raise ValueError("AEON's answer could not be read: its error is not text")
+        raise ValueError(got["error"][:400] + (". The drawing is too big to work through: draw fewer things, give the rules of "
+                                               "the things with the most arrows in, or mark arrows alone or needed where the "
+                                               "story says so" if got.get("limit") is True else ""))
+    def fits(key, kind):
+        return isinstance(got[key], kind) and isinstance(got[key], bool) == (kind is bool)  # A count is never true or false.
+    wrong = [key for key, kind in _ANSWERED.items() if key not in got or not fits(key, kind)] + [
+        key for key, kind in _MAY_ANSWER.items() if key in got and not fits(key, kind)]
+    if wrong:
+        names = _listed(wrong, "and") if len(wrong) <= 3 else f"{', '.join(wrong[:3])} and {len(wrong) - 3} more"
+        raise ValueError(f"AEON's answer could not be read: {names} {'is' if len(wrong) == 1 else 'are'} missing or of the wrong "
+                         "kind")
+    return got
+
+
+# What every answer from AEON's process holds, and of what kind; and what some hold.
+_ANSWERED = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, sure=int,
+                 starts=int, steps=int, work=int, changes=list, forms=list, variants=list, split=dict, marks=(dict, type(None)),
+                 checked=bool, variants_stopped=bool)
+_MAY_ANSWER = dict(pairs=list, pairs_stopped=bool)
+# Signals that mean AEON itself broke, rather than being stopped from outside.
+_CRASHES = {signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE}
 
 
 def _isolated(job):
-    """Run AEON in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
+    """Run AEON in a process of its own, with none of this one's settings, keys or files, and watch it from here."""
     with tempfile.TemporaryDirectory(prefix="milfoil-aeon-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    RAYON_NUM_THREADS="1", OMP_NUM_THREADS="1")
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_aeon_run.py"))], cwd=box, env=env,
-                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=True)
-        given, heavy = json.dumps(job | dict(seconds=SECONDS)), False
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(_child())], cwd=box, env=env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            while True:
-                try:
-                    out, problem = process.communicate(given, timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    given, heavy = None, heavy or _memory(process.pid) > MEMORY
-                    if heavy:
-                        os.killpg(process.pid, signal.SIGKILL)
+            given = json.dumps(job | dict(seconds=SECONDS, hard=SECONDS + GRACE)).encode()
+            answer, said, stopped, computed = _watch(process, given)
         finally:
-            if process.poll() is None:
+            # Whatever is left of its process group goes with it.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
+            if process.returncode is None:
                 process.wait()
-    if heavy:
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                pipe.close()
+    if stopped == "memory":
         size = f"{MEMORY >> 30} GB" if MEMORY >= 1 << 30 else f"{MEMORY >> 20} MB"
         raise ValueError(f"AEON needed more than {size} of memory. Draw fewer things, or give the rules of the things with the "
                          "most arrows in")
-    if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
+    if stopped == "idle":
+        raise ValueError(f"AEON did no computing for {_count(IDLE, 'second')}, so it was taken to be stuck and stopped. Run the "
+                         "check again")
+    if stopped == "long":
+        raise ValueError(f"AEON wrote more than {ANSWER >> 20} MB, far more than any answer it gives, so it was stopped and none "
+                         "of it was read")
+    code = process.returncode
+    # The limit on its computing stops it with SIGXCPU, or with SIGKILL where that is ignored. Either only counts as the
+    # limit where it had computed that long; the same signals sent from anywhere else are said to be what they are.
+    if stopped == "computing" or code in (-signal.SIGXCPU, -signal.SIGKILL) and computed >= SECONDS - 1:
         raise ValueError(f"AEON was stopped after {_count(SECONDS, 'second')} of computing. Draw fewer things, or give the rules "
                          "of the things with the most arrows in")
-    if process.returncode:
-        raise ValueError(f"AEON could not run. {problem.strip()[-300:]}")
-    got = json.loads(out)
-    if "error" in got:
-        raise ValueError(got["error"] + (". The drawing is too big to work through: draw fewer things, give the rules of the "
-                                         "things with the most arrows in, or mark arrows alone or needed where the story says "
-                                         "so" if got.get("limit") else ""))
-    return got
+    if code < 0:
+        name = next((each.name for each in signal.Signals if each == -code), f"signal {-code}")
+        if -code in _CRASHES:
+            raise ValueError(f"AEON broke ({name}) after {computed:.1f} seconds of computing, and gave no answer")
+        raise ValueError(f"AEON was stopped by a signal from outside Milfoil ({name}) after {computed:.1f} seconds of computing. "
+                         "Run the check again")
+    if code:
+        raise ValueError(f"AEON could not run. {said.decode(errors='replace').strip()[-300:]}")
+    return _read(answer)
 
 
 _NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")

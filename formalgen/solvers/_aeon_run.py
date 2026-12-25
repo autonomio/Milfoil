@@ -286,7 +286,7 @@ def main():
 
     out, sys.stdout = sys.stdout, sys.stderr  # Libraries may print. Only the answer leaves here.
     job = json.load(sys.stdin)
-    resource.setrlimit(resource.RLIMIT_CPU, (job["seconds"], job["seconds"] + 5))
+    resource.setrlimit(resource.RLIMIT_CPU, (job["seconds"], job.get("hard", job["seconds"] + 5)))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:
         answer = run(job)

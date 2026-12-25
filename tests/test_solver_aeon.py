@@ -6,8 +6,14 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import textwrap
+import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
 
@@ -615,6 +621,112 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(seen["HOME"], seen["cwd"])
         self.assertIn("-P", seen["command"])
         self.assertEqual(seen["RAYON_NUM_THREADS"], "1")
+
+
+class DeskTests(unittest.TestCase):
+    """What the desk makes of a process that does not behave as AEON's does, shown with stand-ins put in its place. None
+    of these can be reached from what an agent draws; each is a fault, and each must end in an error that says which."""
+
+    def stand_in(self, code):
+        """The desk, running a stand-in written here in place of _aeon_run.py."""
+        box = Path(tempfile.mkdtemp(prefix="aeon-stand-in-"))
+        self.addCleanup(shutil.rmtree, box, ignore_errors=True)
+        (box / "_aeon_run.py").write_text("import json, os, resource, signal, sys, time\njob = json.load(sys.stdin)\n" +
+                                          textwrap.dedent(code))
+        return patch.object(aeon, "__file__", str(box / "aeon.py"))
+
+    def stopped(self, code, words, **limits):
+        """Runs the stand-in, and returns the error it ended in and the seconds the desk waited."""
+        started = time.monotonic()
+        with self.stand_in(code), patch.multiple(aeon, **{"SECONDS": aeon.SECONDS} | limits), \
+                self.assertRaisesRegex(ValueError, words) as caught:
+            aeon._isolated(aeon._job(aeon.binding(QUARREL))[0])
+        return str(caught.exception), time.monotonic() - started
+
+    def test_what_the_process_writes_is_read_only_so_far(self):
+        # The review's stand-ins drove the desk to a 1,554 MB peak with a 300 MB error, which then came back whole, and to
+        # 746 MB with 200 MB on the error stream. Now the answer is read up to its limit and the error stream's end kept.
+        for code, words in [('sys.stdout.write(json.dumps({"error": "y" * (40 << 20)}))', "^AEON wrote more than 1 MB, far more "
+                             "than any answer it gives, so it was stopped and none of it was read$"),
+                            ('sys.stderr.write("x" * (40 << 20)); sys.exit(1)', "^AEON could not run. x{300}$")]:
+            with self.subTest(code=code):
+                tracemalloc.start()
+                try:
+                    self.stopped(code, words, ANSWER=1 << 20)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 4 << 20)
+
+    def test_an_answer_that_is_not_what_aeon_gives_is_refused_and_says_why(self):
+        shaped = dict(ways=1, lasts=0, keeps=0, comes_back=0, calm_lasts=0, calm_anywhere=0, both=0, sure=0, starts=2, steps=0,
+                      work=0, changes=[], forms=[], variants=[], split={}, marks=None, checked=True, variants_stopped=False)
+        unread = "^AEON's answer could not be read"
+        for answer, words in [("[]", ": it is a list, not an object$"), ('"done"', ": it is text, not an object$"),
+                              ("{\"error\": 5}", ": its error is not text$"),
+                              ("{}", ": ways, lasts, keeps and 15 more are missing or of the wrong kind$"),
+                              ('{"ways": NaN}', r" \(NaN is not a number\)$"), ("not an answer", r" \(Expecting value"),
+                              (json.dumps(shaped | dict(ways="many")), ": ways is missing or of the wrong kind$"),
+                              (json.dumps(shaped | dict(checked=1)), ": checked is missing or of the wrong kind$"),
+                              (json.dumps(shaped | dict(starts=True)), ": starts is missing or of the wrong kind$"),
+                              (json.dumps(shaped | dict(pairs="none")), ": pairs is missing or of the wrong kind$")]:
+            with self.subTest(answer=answer[:40]):
+                self.stopped(f"sys.stdout.write({answer!r})", unread + words)
+        message, _ = self.stopped('print(json.dumps({"error": "x" * 5000}))', "^x+$")
+        self.assertEqual(len(message), 400)
+        self.assertEqual(aeon._read(json.dumps(shaped).encode()), shaped)
+
+    def test_a_stop_says_whether_it_was_the_limit_on_computing_or_something_else(self):
+        # Before, any kill read as the limit: "AEON was stopped after 120 seconds of computing".
+        for code, words in [("os.kill(os.getpid(), signal.SIGKILL)", r"^AEON was stopped by a signal from outside Milfoil "
+                             r"\(SIGKILL\) after \d+\.\d seconds of computing. Run the check again$"),
+                            ("os.kill(os.getpid(), signal.SIGXCPU)", r"from outside Milfoil \(SIGXCPU\)"),
+                            ("resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); os.kill(os.getpid(), signal.SIGSEGV)",
+                             r"^AEON broke \(SIGSEGV\) after \d+\.\d seconds of computing, and gave no answer$"),
+                            ("os.kill(os.getpid(), signal.SIGTERM)", r"from outside Milfoil \(SIGTERM\)")]:
+            with self.subTest(code=code):
+                self.stopped(code, words)
+        # A process that ignores the first stop is stopped all the same, GRACE seconds later; macOS itself does not.
+        message, waited = self.stopped("""
+            signal.signal(signal.SIGXCPU, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_CPU, (job["seconds"], job.get("hard", job["seconds"] + 1)))
+            while sum(resource.getrusage(resource.RUSAGE_SELF)[:2]) < 8:
+                pass
+            print(json.dumps({"error": "nobody stopped it"}))
+            """, "^AEON was stopped after one second of computing. Draw fewer things", SECONDS=1, GRACE=1)
+
+    def test_only_a_process_that_does_no_computing_at_all_is_stopped_by_the_clock(self):
+        # The review's stand-in slept 25 s and held the desk 25 s: one that blocked for good would hold it for good.
+        message, waited = self.stopped('time.sleep(20); print(json.dumps({"error": "woke"}))', "^AEON did no computing for two "
+                                       "seconds, so it was taken to be stuck and stopped. Run the check again$", IDLE=2)
+        self.assertLess(waited, 10)
+        # One that computes is never cut short by the clock, however long it takes.
+        self.stopped("""
+            end = time.monotonic() + 5
+            while time.monotonic() < end:
+                pass
+            print(json.dumps({"error": "computed for five seconds"}))
+            """, "^computed for five seconds$", IDLE=2)
+
+    def test_a_helper_left_holding_the_streams_is_not_waited_for(self):
+        # The review's stand-in left a helper holding its streams, and the desk waited 20 s for it. Now the desk stops
+        # reading once the process has ended, and whatever is left of its process group goes with it.
+        message, waited = self.stopped("""
+            helper = os.fork()
+            if helper == 0:
+                time.sleep(15)
+                os._exit(0)
+            print(json.dumps({"error": str(helper)}))
+            """, r"^\d+$")
+        self.assertLess(waited, 10)
+        for _ in range(50):
+            try:
+                os.kill(int(message), 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail(f"the helper {message} is still there")
 
 
 if __name__ == "__main__":
