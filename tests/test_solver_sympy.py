@@ -1369,6 +1369,26 @@ class LawBounds(unittest.TestCase):
             for step in steps:
                 step.stop()
 
+    def test_code_that_leads_to_powers_of_bases_that_can_be_negative_keeps_them_apart(self):
+        import sympy as sp
+        from formalgen.solvers._sympy_code import _merged
+
+        # The third review's: two powers that share an exponent were written as one, whatever their bases. (x - 2)**a and
+        # (x - 3)**a have no real value for x in 0 to 1 and most a, but ((x - 2)*(x - 3))**a has one, so the law
+        # (x - 2)**(13*t)*(x - 3)**(13*t)/7**(13*t) came back as "share is 5.178e-06". As powsimp does, only bases SymPy
+        # knows are positive are written as one power: so the formula has no value, as 5ca5db1 said.
+        x, r, t = sp.Symbol("x", nonnegative=True), sp.Symbol("r", positive=True), sp.Symbol("t", positive=True)
+        apart = (x - 2)**(13 * t) * (x - 3)**(13 * t) / 7**(13 * t)
+        self.assertEqual(_merged(sp, apart), (x - 2)**(13 * t) * (x - 3)**(13 * t) * sp.Rational(1, 7)**(13 * t))
+        self.assertEqual(_merged(sp, (r + 525600)**(525600 * t) * 525600**(-525600 * t)), (r / 525600 + 1)**(525600 * t))
+        spec = {"quantities": {"x": {"low": 0, "high": 1, "best": 0.5}, "t": {"low": 1, "high": 2, "best": 1.5}},
+                "result": "share", "formula": "x + t", "claim": ["<", 0.5]}
+        for law in ("(x - 2)**(13*t)*(x - 3)**(13*t)/7**(13*t)", "(x - 2)**(525600*t)*(x - 3)**(525600*t)/7**(525600*t)"):
+            with self.subTest(law):
+                found = _evidence(spec, f'"The share left, a power of two bases."\nshare = {law}')
+                self.assertEqual(found["status"], "error", found["details"].get("says"))
+                self.assertIn("The formula has no value at", found["details"]["error"])
+
 
 class Stalls(unittest.TestCase):
     """Valid claims on which SymPy's check once ran for minutes and took gigabytes: from the review of this upgrade, and from

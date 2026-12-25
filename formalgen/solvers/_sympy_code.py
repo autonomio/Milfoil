@@ -298,12 +298,14 @@ def _divided(sp, part, power):
 
 def _merged(sp, e):
     """e with the powers in each term that share an exponent, or its negative, written as one power: so
-    p*(r + 525600)**(525600*t)/525600**(525600*t) is p*(r/525600 + 1)**(525600*t)."""
+    p*(r + 525600)**(525600*t)/525600**(525600*t) is p*(r/525600 + 1)**(525600*t). Only bases SymPy knows are positive,
+    as powsimp does: (x - 2)**t*(x - 3)**t has no real value where x is below 2 and t is no whole number, but
+    ((x - 2)*(x - 3))**t has one."""
     terms = []
     for term in sp.Add.make_args(e):
         powers, rest = {}, []
         for factor in sp.Mul.make_args(term):
-            if factor.is_Pow and factor.exp.free_symbols:
+            if factor.is_Pow and factor.exp.free_symbols and factor.base.is_positive:
                 exponent, base = factor.exp, factor.base
                 if exponent.as_coeff_Mul()[0] < 0:
                     exponent, base = -exponent, 1 / base
