@@ -804,9 +804,16 @@ def claim(m):
     return [m.op, m.limit, m.scale if math.isfinite(m.scale) else 0.0]
 
 
-def sign(m, results, signs, marks, when, gaps, unit=""):
+def _misses_long(plan, op):
+    """Whether the claim misses where times run long: a time, or a count or share over a time, held below a limit; or a
+    count or share within a time, held above one. Only then does more waiting, or a longer gap, go with a miss."""
+    return (op in ("<", "<=")) != plan["measure"]["take"].endswith("within")
+
+
+def sign(m, results, signs, marks, when, gaps, unit="", toward=True):
     """The earliest mark at which a run that will miss the claim already looks different, with its odds. The sign is picked
-    on every other run, and its odds are counted on the rest, which had no part in picking it. when(mark) says the time."""
+    on every other run, and its odds are counted on the rest, which had no part in picking it. when(mark) says the time.
+    toward says whether more waiting, or a longer gap so far, goes with a miss, the way the levels are weighed."""
     known = np.isfinite(results)
     wrong = ~m.holds(results[known])
     rows = np.asarray(signs, float)[known]
@@ -816,7 +823,7 @@ def sign(m, results, signs, marks, when, gaps, unit=""):
     if bad / total >= 0.9:
         return f" Nearly every run misses the claim, {bad:,} of {total:,}, so no early sign is needed to see it coming.", None
     picks = np.arange(total) % 2 == 0
-    found = _picked(m, wrong[picks], rows[picks], gaps)
+    found, weighed = _picked(m, wrong[picks], rows[picks], gaps)
     if found:
         j, level = found
         held, seen = wrong[~picks], rows[~picks][:, j] >= level
@@ -828,22 +835,27 @@ def sign(m, results, signs, marks, when, gaps, unit=""):
             return (f" The early sign: when {what}, the claim fails in {hit:,} of those {count:,} runs, against {failed:,} of all "
                     f"{others:,}. Those {others:,} runs had no part in picking it."), dict(at=mark, level=level, runs=count, failed=hit,
                                                                                          all=others, all_failed=failed)
-    return " No early sign stands out: until the last eighth, runs that miss the claim look much like the rest.", None
+    # Said only where levels were weighed, and the way the claim misses: levels at or past which runs miss more often
+    # cannot show runs that miss with less waiting, or with shorter gaps.
+    if weighed and toward:
+        return " No early sign stands out: until the last eighth, runs that miss the claim look much like the rest.", None
+    return "", None
 
 
 def _picked(m, wrong, rows, gaps):
     """The earliest mark with a level of waiting, or of the longest gap so far, past which runs miss the claim far more often
-    than the rest: the mark's place and the level, or None."""
+    than the rest: the mark's place and the level, or None; and whether any level was weighed at all."""
     total, bad = len(wrong), int(wrong.sum())
     if not 0 < bad < total:
-        return None
-    base = bad / total
+        return None, False
+    base, weighed = bad / total, False
     for j in range(rows.shape[1]):
         seen, best = rows[:, j], None
         for level in np.unique(seen):
             # A gap so far that already nears the limit tells nothing the claim does not.
             if level <= 0 or gaps and (m.op not in ("<", "<=") or level > 0.75 * m.limit):
                 continue
+            weighed = True
             flagged = seen >= level
             count = int(flagged.sum())
             hit = int(wrong[flagged].sum())
@@ -853,8 +865,8 @@ def _picked(m, wrong, rows, gaps):
             if not best or score > best[0]:
                 best = (score, float(level))
         if best:
-            return j, best[1]
-    return None
+            return (j, best[1]), True
+    return None, weighed
 
 
 def granted(plan, world):
@@ -935,12 +947,15 @@ def read(model, m, job, got):
                  f" An ordinary {run} gives {m.reading(days[ordinary])}, and even the closest call {m.reading(days[worst])}.")
     else:
         says += f" At {_start(m)} no {run} of {count:,} gives a number: on every one, {nobody}."
-    width = len(got["columns"]) if worst is not None else 0
+    # How the biggest miss began is said only where the claim misses when times run long. Where it misses on short waits or
+    # gaps, the line that formed on that run, or its longest gap, is the other way from why it missed.
+    long = _misses_long(plan, m.op)
+    width = len(got["columns"]) if worst is not None and long else 0
     luck = unpacked(got["luck"], got["people"], width)[worst] if width else []
     told, how = began(plan, best, replay(plan, best, luck), unit) if width else ("", {})
     says += told
     hint, early = sign(m, results, got["signs"], got["marks"], lambda mark: f"{_round(mark)} {unit} in",
-                       plan["measure"]["of"] == "gap" or not any(step["places"] for step in best["steps"]), unit)
+                       plan["measure"]["of"] == "gap" or not any(step["places"] for step in best["steps"]), unit, long)
     says += hint
     order = {name: np.argsort(np.array(values)[known], kind="stable") for name, values in job["drawn"].items()}
     thirds = {name: [float(part.mean()) for part in np.array_split(held[rows], 3)] for name, rows in order.items()}

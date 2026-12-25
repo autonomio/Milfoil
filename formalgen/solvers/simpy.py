@@ -270,8 +270,10 @@ def _told(m, got, results, known, chance):
         usual = len(rows) / got["ends"][1] * (end - start) if got["ends"][1] else 0
         said += f" Its longest wait, {show(longest, 3)}, came at the end of a line that formed at {show(start, 3)} on its clock"
         said += f": {asked:,} asked for a place in that stretch, where {show(usual, 2)} is usual." if usual and asked > 1.2 * usual else "."
+    # Code does not say what its result measures. One held below a limit misses where it runs high, as more waiting makes it;
+    # held above one, the levels of waiting are weighed the other way from a miss, so the lack of a sign goes unsaid.
     hint, early = _simpy_steps.sign(m, np.array([math.nan if v is None else v for v in got["results"]]), got["signs"], got["marks"],
-                                    lambda mark: f"at {show(mark, 3)} on the clock", False)
+                                    lambda mark: f"at {show(mark, 3)} on the clock", False, toward=m.op in ("<", "<="))
     shows |= dict(ordinary=ordinary, worst=worst, lines=got["lines"], sign=early, marks=got["marks"])
     return said + hint, shows
 

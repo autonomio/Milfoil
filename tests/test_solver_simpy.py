@@ -705,6 +705,39 @@ class WordsTests(unittest.TestCase):
         self.assertGreater(len(empty), 10)
         self.assertEqual({shows["days"][d] for d in empty}, {0})
 
+    def test_how_the_biggest_miss_began_is_said_only_the_way_the_claim_misses(self):
+        # Issue 214: for an average wait above 1 min, the biggest miss is the day with the shortest waits, yet it was said to
+        # have begun when a line formed; and the friend's shortest longest silence was said to have lasted twice the usual.
+        for name, claim in (("till", [">", 1.0]), ("friend", [">", 35])):
+            with self.subTest(name):
+                status, says, details = played(name, 100, WORKED[name]["model"] | {"claim": claim})
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertEqual(details["shows"]["began"], {})
+                self.assertNotRegex(says, " it began | ran long from the start| Its longest gap began| Its (longest|shortest) was one at")
+        # A time held below a limit misses where times run long, and so does a share or count within a time held above one.
+        for take, op, long in (("average", "<", True), ("longest", "<=", True), ("percentile", ">", False), ("share within", ">=", True),
+                               ("share within", "<", False), ("count over", "<", True), ("share over", ">", False), ("count within", ">", True)):
+            self.assertEqual(steps._misses_long({"measure": {"take": take}}, op), long, (take, op))
+
+    def test_no_sign_is_said_to_stand_out_where_none_was_looked_for(self):
+        # Issue 214: the levels of waiting are weighed at or past a level, which cannot show runs that miss with less waiting,
+        # as an average wait above 1 min does; and for gaps held above a limit, every level is passed over. Yet runs that miss
+        # were said to look much like the rest.
+        for name, claim in (("till", [">", 1.0]), ("friend", [">", 35])):
+            with self.subTest(name):
+                status, says, details = played(name, 100, WORKED[name]["model"] | {"claim": claim})
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertNotIn(" No early sign stands out", says)
+        # The till's own claim, below 3 min, weighs them the way it misses, and says so where nothing stands out.
+        m = Model(WORKED["till"]["model"]).decided()
+        results = np.where(np.arange(1000) % 10 < 3, 4.0, 1.0)
+        level = [[float(k % 7), 0, 0, 0, 0, 0, 0] for k in range(1000)]
+        marks, when = [60.0 * j for j in range(1, 8)], lambda mark: f"{mark:g} min in"
+        self.assertEqual(steps.sign(m, results, level, marks, when, False, "min")[0][:27], " No early sign stands out: ")
+        self.assertEqual(steps.sign(m, results, level, marks, when, False, "min", toward=False), ("", None))
+        friend = Model(WORKED["friend"]["model"] | {"claim": [">", 35]}).decided()
+        self.assertEqual(steps.sign(friend, np.where(np.arange(1000) % 10 < 3, 20.0, 50.0), level, marks, when, True, "days"), ("", None))
+
     def test_what_is_usual_counts_the_busier_stretches_and_only_the_share_of_that_step(self):
         import simpy
 
