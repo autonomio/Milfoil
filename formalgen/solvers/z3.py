@@ -791,20 +791,22 @@ def _spread(m, search, best_row, known, budget):
 
 
 def _closest(m, search, start=None):
-    """Where a proved claim comes closest to failing. A case whose result lies as near the limit as twelve halvings find,
-    and the level Z3 proved the result never reaches. Where the result reaches the limit itself, as an at most claim
+    """Where a proved claim comes closest to failing. The case nearest the limit of those twelve halvings find, and the
+    level Z3 proved the result never reaches. Where the result reaches the limit itself, as an at most claim
     allows, the case is there and no such level is named. Then whether every halving was settled: where one was not,
     the case is only the closest found. Last, the extra digits the sentence names the case with: as few as keep its
     result as near the limit as the halvings found, to the digits the sentence shows, or None for every digit it has.
     start: a case and its result to begin from, if not the best guess."""
     op = "<" if m.op in ("<", "<=") else ">"
     case, reached = start or ({name: m.best()[name] for name in m.free}, float(m.at(m.best())))
-    never, settled = m.limit, True
+    never, settled, held = m.limit, True, float(m.at({**m.best(), **case}))
     for _ in range(12):
         middle = (reached + never) / 2
         answer, point = search(1.0, None, op, middle)
         if answer == "case":
-            reached, case = middle, point
+            reached, value = middle, float(m.at({**m.best(), **point}))
+            if not math.isfinite(held) or math.isfinite(value) and (value >= held if op == "<" else value <= held):
+                case, held = point, value  # A later case that lies less near the limit does not replace a nearer one.
         elif answer == "none":
             never = middle
         else:
@@ -813,12 +815,12 @@ def _closest(m, search, start=None):
     if never == m.limit and m.op in ("<=", ">="):  # It never passes the limit. Does it reach it?
         answer, point = search(1.0, None, op, m.limit)
         if answer == "case":
-            case = point
+            case, held = point, float(m.at({**m.best(), **point}))
         if answer != "none":
             never = None
     digits = next((n for n in range(4, 13) if m.holds(float(f"{reached:.{n}g}")) == m.holds(reached)), 12)  # As the sentence shows it.
     level = float(f"{reached:.{digits}g}")
-    rounded, value, extra = case, float(m.at({**m.best(), **case})), None
+    rounded, value, extra = case, held, None
     for more in range(1, 12):  # Rounded as a person would write it down, where the result stays as near the limit.
         trial = {name: min(max(m.snap(name, value, more), m.quantities[name]["low"]), m.quantities[name]["high"]) for name, value in case.items()}
         result = float(m.at({**m.best(), **trial}))

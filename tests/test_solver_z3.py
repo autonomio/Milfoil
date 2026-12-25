@@ -161,6 +161,20 @@ class SmallModelTests(unittest.TestCase):
             says = ask(peak, 'said("x is past 3", x >= 3)\nr = 1 / ((x - 3.14159)**2 + 0.000001)')["details"]["says"]
         self.assertIn("It comes closest at x 3.1415863037109375, where r is 1,000,000.", says)
 
+    def test_the_closest_case_is_the_nearest_any_halving_found(self):
+        """Found while fixing the third review's T2. Each halving towards the limit brings back a case past the level it
+        asks about, and the last one stood, though an earlier one can lie nearer the limit. Here the last read "y
+        -0.333251953125, x 0.5001220703125, where r is 0.2146". Once Z3 leaves the halvings to intervals, whose cases are
+        drawn, its own exact case would give way to a drawn one less near."""
+        from formalgen.solvers.z3 import _closest, _steady
+        model = {"quantities": {"x": {"low": 0.5, "high": 1, "best": 2 / 3}, "y": {"low": -1 / 3, "high": 0.2, "best": 0.14666666666666667}},
+                 "result": "r", "formula": "0.5*y**4 + 2*floor(x) + 0.75*x + 1*x*y", "claim": [">", 0.21450617283950615]}
+        self.assertIn(" It comes closest at y -0.3333, x 0.5, where r is 0.21452. ", ask(model)["details"]["says"])
+        m = _steady(Model({"quantities": {"x": {"low": 0, "high": 1, "best": 0.5}}, "result": "r", "formula": "2 * x", "claim": ["<", 2]}).narrowed())
+        answers = [("case", {"x": 0.9}), ("case", {"x": 0.88})]  # The second lies past its level, 1.75, but less near the limit.
+        case, value, *_ = _closest(m, lambda share, center, op, limit: answers.pop(0) if answers else ("none", None))
+        self.assertEqual((case, value), ({"x": 0.9}, 1.8))
+
     def test_where_an_at_most_claim_reaches_its_limit_no_level_is_named_that_it_never_reaches(self):
         """From the review: x times y is at most 1, and reaches 1 at x 1, y 1."""
         found = ask({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r", "formula": "x * y",
