@@ -28,11 +28,28 @@ def proposal(objective="decision", **overrides):
     return dict(prepare=setup | overrides, checks=[], answer=None)
 
 
-def conclusion(actions=("early", "split", "late")):
+def illustrated():
+    """A study of counts made up for illustration, with the solver the turn chooses beside it."""
+    setup = proposal(solvers=["sympy"])
+    setup["prepare"]["intervention"]["basis"] = "illustrative"
+    return setup
+
+
+# What SymPy works out beside the study: the early shift's share on time stays above the late shift's over the ranges
+# ten shipments of each allow.
+GAP = dict(checks=[dict(purpose="Does the early shift stay ahead of the late one?", request_json=json.dumps(dict(
+    version="milfoil/v1", operation="evaluate", claims=[dict(id="gap", parameters=dict(model=dict(
+        quantities=dict(early=dict(low=0.7, high=0.9), late=dict(low=0.05, high=0.2)), result="gap",
+        formula="early - late", claim=[">", 0])), stages=[dict(solvers=["sympy"])])])))], answer=None)
+GAP_SAID = dict(check=1, statement="SymPy finds the early shift's share on time above the late one's over their ranges.",
+                reading=None)
+
+
+def conclusion(actions=("early", "split", "late"), found=()):
     reply = automatic(discussion=False)
     reply["answer"].update(through=[reading("causation", 0, actions[0], dict.fromkeys(actions, ""))],
                            title="Try the early shift", insight="A late shipment would favor switching.",
-                           findings=[dict(check=0, statement="Early leads under equal weights.", reading=None)])
+                           findings=[dict(check=0, statement="Early leads under equal weights.", reading=None), *found])
     return reply
 
 
@@ -393,10 +410,31 @@ class CausalInquiryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verbatim"):
             send(desk, "respond", reply=report(selection))
 
+    def test_made_up_counts_never_stand_in_for_a_solver(self):
+        # Milfoil builds and runs an intervention's study itself, so one of observed counts may carry a turn that
+        # chooses no solver. Counts made up for illustration settle nothing about the question, so a turn with them
+        # still chooses one, and works it before it answers.
+        desk = self.desk()
+        made_up = illustrated()
+        made_up["prepare"]["solvers"] = []
+        with self.assertRaisesRegex(ValueError, "Counts made up for illustration settle nothing about this question.*"
+                                                "Choose at least one solver now"):
+            send(desk, "respond", reply=made_up)
+        turn, = desk.book["turns"]
+        self.assertNotIn("formulation", turn)
+        self.assertFalse(turn["checks"])
+        send(desk, "respond", reply=illustrated())
+        with self.assertRaisesRegex(ValueError, "one stage of sympy. Every chosen solver runs on every research turn"):
+            send(desk, "respond", reply=conclusion())
+        send(desk, "respond", reply=GAP)
+        self.assertEqual(send(desk, "respond", reply=conclusion(found=[GAP_SAID]))["thread"]["phase"], "ready")
+        self.assertEqual(desk.book["turns"][0]["formulation"]["solvers"], ["sympy"])
+
     def test_illustrations_and_retired_premises_never_become_open_tests(self):
-        setup = proposal()
-        setup["prepare"]["intervention"]["basis"] = "illustrative"
-        self.assertNotIn("open_tests", inquiry_view(self.completed(setup).state()))
+        illustration = self.desk()
+        for reply in (illustrated(), GAP, conclusion(found=[GAP_SAID])):
+            send(illustration, "respond", reply=reply)
+        self.assertNotIn("open_tests", inquiry_view(illustration.state()))
         desk = self.completed()
         prior = continuation(desk.book)["research_state"]["claims"][0]["id"]
         send(desk, "turn", text="Early was late.")

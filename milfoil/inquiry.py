@@ -1024,9 +1024,14 @@ def _prepare(turn, reply):
         setup.lenses.append("causation")
     looking.limit(setup.lenses)
     setup.resolve(turn["design"])
-    # A research turn always works solvers. Milfoil builds an intervention's study itself, so that one may choose none.
-    if not intervention and not turn["design"]["solvers"] and not any(_here(name) for name in setup.solvers):
-        raise ValueError(f"Choose at least one solver now, by what the question needs to know: {', '.join(_offered([]))}. "
+    # A research turn always works solvers. Milfoil builds and runs an intervention's study itself, so one of observed
+    # counts may choose none. Counts made up for illustration settle nothing about the question, so a turn with them
+    # still chooses a solver.
+    observed = intervention is not None and intervention.basis == "observed"
+    if not observed and not turn["design"]["solvers"] and not any(_here(name) for name in setup.solvers):
+        raise ValueError(("Counts made up for illustration settle nothing about this question, so their study stands in "
+                          "for no solver. " if intervention else "")
+                         + f"Choose at least one solver now, by what the question needs to know: {', '.join(_offered([]))}. "
                          "solvers says what each one always does and cannot do. Pick those whose kind of answer would "
                          "settle or bound this question, then work out how each one takes it.")
     turn["formulation"] = setup.model_dump()
