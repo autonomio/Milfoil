@@ -73,7 +73,14 @@ _ALLOWED = {"Rule", "Literal", "SymbolicAtom", "BooleanConstant", "Comparison", 
 _OPERATORS = {"Power": "powers are not available. Multiply it out",
               "XOr": "^ means exclusive or in clingo, not a power. Multiply it out",
               "Or": "bitwise operators (? and &) are not available", "And": "bitwise operators (? and &) are not available"}
-_UNKNOWN = "If nobody knows whether it holds, declare it in unknowns, such as {example}. If it is so, state it as a fact"
+def _unstated(signature):
+    """What to do with a kind of atom nothing states: declare it an unknown, or state it. An unknown is an atom, so a
+    classical negation, such as -late(P), cannot be one, and { late(...) } would declare another atom."""
+    name, arity, positive = signature
+    atom = f"{'' if positive else '-'}{name}{'(' + ','.join('...' for _ in range(arity)) + ')' if arity else ''}"
+    if positive:
+        return f"If nobody knows whether it holds, declare it in unknowns, such as {{ {atom} }}. If it is so, state it as a fact"
+    return f"If it is so, state it as a fact, such as {atom}, or write a rule that makes it so. An unknown cannot be a negation"
 
 
 # Reading and checking. Nothing here grounds or solves.
@@ -404,9 +411,8 @@ class Program:
                 raise Refused(f"Each unknown needs its own atom, and {atom} is declared twice")
         for item in self.items:
             for signature in sorted(item["read"] - made.keys() - unknown.keys()):
-                example = f"{{ {signature[0]}{'(' + ','.join('...' for _ in range(signature[1])) + ')' if signature[1] else ''} }}."
                 raise Refused(f"{item['where']} reads {_sig(signature)}, but no fact states it, no rule makes it true and no unknown "
-                              f"declares it. {_UNKNOWN.format(example=example)}")
+                              f"declares it. {_unstated(signature)}")
         for signature in self.ask:
             if signature in unknown and signature not in made:
                 raise Refused(f"ask names {_sig(signature)}, which is an unknown. Ask for what follows from it")

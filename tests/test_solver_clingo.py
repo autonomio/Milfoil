@@ -1487,6 +1487,24 @@ class FifthReviewTests(unittest.TestCase):
         self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 3, 0], [1, 3, 0]], []))
         self.assertNotIn("nobody stated as not so. Rules read", details["says"])
 
+    # A classical negation nothing states cannot be declared an unknown, since an unknown is an atom: the advice was to
+    # declare it in unknowns, such as { late(...) }.., which names another atom, with a period too many.
+
+    refused = GuardTests.refused
+
+    def test_a_negation_nobody_stated_is_to_be_stated_or_made_by_a_rule(self):
+        for parameters, kind in ((binding(["person(anna)."], ["works(P) :- person(P), not -late(P)."], ask=["works/1"]), "-late/1"),
+                                 (binding(["person(anna)."], ["ok :- well."], ["{ well } :- -healthy(anna)."], ask=["ok/0"]),
+                                  "-healthy/1")):
+            with self.subTest(kind=kind):
+                error = self.refused(parameters, f"reads {kind}, but no fact states it").details["error"]
+                self.assertIn(f"If it is so, state it as a fact, such as {kind.split('/')[0]}(...), or write a rule that makes it so",
+                              error)
+                self.assertNotIn("declare it in unknowns", error)
+        error = self.refused(binding(["a."], ["b :- a, not c(a)."], ask=["b/0"]), "reads c/1").details["error"]
+        self.assertIn("declare it in unknowns, such as { c(...) }. If it is so, state it as a fact", error)
+        self.assertNotIn("}..", error)
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
