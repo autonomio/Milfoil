@@ -59,11 +59,12 @@ def _counted(solver):
 
 
 class _Exact:
-    """Z3's exact reading of the formula. Each question may spend limit of Z3's own units, LIMIT unless set."""
+    """Z3's exact reading of the formula. Each question may spend limit of Z3's own units, LIMIT unless set. unsettled
+    counts the questions it could not settle."""
 
     def __init__(self, engine, m, context=None, known=None):
         """known: unknowns already made in the same context, by name, which the formula then shares."""
-        self.engine, self.m, self.spent, self.limit = engine, m, 0, LIMIT
+        self.engine, self.m, self.spent, self.limit, self.unsettled = engine, m, 0, LIMIT, 0
         context, sides, gaps = context or engine.Context(), [], []
         self.context, self.sides = context, sides
 
@@ -112,6 +113,7 @@ class _Exact:
         solver.set("rlimit", self.limit)
         answer = solver.check(*assumptions)
         self.spent = max(self.spent, _counted(solver))
+        self.unsettled += answer == self.engine.unknown
         return answer
 
     def ask(self, box, *goal):
@@ -158,7 +160,8 @@ class _Exact:
 
     def walls(self, budget=None):
         """The ends of the ranges a proof needs, with none to spare. None where Z3 cannot say. budget() says what is left
-        of the units for it: once they are gone, the ends found so far stand, though one of them may be spare."""
+        of the units for it: once they are gone, or once Z3 cannot say whether one end can go, the ends found so far
+        stand, though one of them may be spare."""
         engine, m, values = self.engine, self.m, self.values
         marks = {}
         for name in m.free:
@@ -181,8 +184,9 @@ class _Exact:
         core = proved(list(marks))
         if core is None:
             return None
+        unsettled = self.unsettled
         for key in list(core):  # Drop each end the proof can do without.
-            if budget is not None and budget() <= 0:
+            if budget is not None and budget() <= 0 or self.unsettled > unsettled:
                 break
             if len(core) > 1 and proved([other for other in core if other != key]) is not None:
                 core = [other for other in core if other != key]
@@ -975,17 +979,24 @@ def _answer(engine, m):
     # What the form needs, worked out here with a method of its own, so the answer above stays as it was. Every question
     # past the answer comes out of one budget: BUDGET of Z3's units, and of the intervals' work SPREAD for the other
     # starting points or PAST for what lies past a proof.
-    spread, spent, base, room = set(), [0], exact.spent if exact else 0, SPREAD if found == "case" else PAST
+    spread, spent, base, unsettled = set(), [0], exact.spent if exact else 0, [None]
+
+    def asking():  # Past a proof, Z3 itself until it leaves a question unsettled: one near the limit can cost a tenth of a
+        # second whatever its units, and the next near it as much. From then on the intervals answer, with PAST more work.
+        return "enclosure" not in used and (unsettled[0] is None or exact.unsettled == unsettled[0])
+
+    def room():
+        return SPREAD if found == "case" else PAST * (1 if "enclosure" in used or asking() else 2)
 
     def budget():
-        return min(BUDGET - ((exact.spent - base) if exact else 0), room - spent[0])
+        return min(BUDGET - ((exact.spent - base) if exact else 0), room() - spent[0])
 
     def further(share, center, op=None, limit=None, exactly=True, work=STEP):  # From the other starting points, while the budget lasts.
         return search(share, work, center, op, limit, spent, spread, exactly) if budget() > 0 else ("open", None)
 
     def past(share, center, op=None, limit=None):  # Where a proof comes closest and past the ends: intervals alone where Z3
-        # ran out of units on the answer, and never more of their work than PAST has left.
-        return further(share, center, op, limit, "enclosure" not in used, min(STEP, room - spent[0]))
+        # ran out of units on the answer or left a question past it unsettled, and never more of their work than is left.
+        return further(share, center, op, limit, asking(), min(STEP, room() - spent[0]))
 
     shows = dict(kind="proof", result=m.result, unit=m.unit, op=m.op, limit=m.limit,
                  ranges={name: [m.quantities[name][key] for key in ("low", "best", "high")] for name in m.free},
@@ -1012,7 +1023,7 @@ def _answer(engine, m):
         else:
             if exact:  # Near LIMIT one question can cost seconds, so past a proof each spends what the proof took, which
                 # is little where the proof was quick.
-                exact.limit = min(LIMIT, max(LEAST, base))
+                exact.limit, unsettled[0] = min(LIMIT, max(LEAST, base)), exact.unsettled
             closest, reached, never, settled, extra = _closest(m, past)
             core = exact.walls(budget) if exact and "enclosure" not in used and budget() > 0 else None
             walls = _walls(m, core, closest)

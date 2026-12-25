@@ -294,7 +294,34 @@ class SmallModelTests(unittest.TestCase):
                                                    "It rests on this end of your ranges: x at most 0.5.")
         proof, beyond = sum(asked[:asked.index(None)]), asked[asked.index(None) + 1:]
         self.assertLess(max(beyond), max(solver.LEAST, proof) + 1_000)  # Z3 looks at its count now and then. Without the cap, five take 100,000.
-        self.assertGreater(len(beyond), 20)
+        self.assertGreaterEqual(len(beyond), 3)
+
+    def test_past_a_proof_z3_asks_itself_until_it_leaves_a_question_unsettled(self):
+        """From the third review. With each question past the proof capped, r11_79 loosened by 1% still took 0.8 CPU
+        seconds against main's 0.07. Five questions past the proof came back unsettled, at about a tenth of a second each
+        whatever their units: capped at a tenth as many, they took as long. Past a proof Z3 now answers until it leaves a
+        question unsettled. Then the intervals answer, with PAST more of their work. The ends a proof rests on still ask
+        Z3, and stop at the first end it cannot settle."""
+        import formalgen.solvers.z3 as solver
+        asked, check, closest = [], solver._Exact._check, solver._closest
+
+        def counted(exact, z3_solver, *assumptions):
+            answer = check(exact, z3_solver, *assumptions)
+            asked.append(str(answer))
+            return answer
+
+        def marked(*args, **kwargs):  # Where the questions past the proof begin.
+            asked.append(None)
+            return closest(*args, **kwargs)
+
+        model = {"quantities": {"x": {"low": -0.5, "high": 0.5, "best": -0.16666666666666669}, "y": {"low": 0.2, "high": 1, "best": 0.9200000000000002}},
+                 "result": "r", "formula": "2*y**3 + -2*x/(x**2 + 1) + -2*y*x + 2*abs(x - y)", "claim": [">=", -1.1025]}
+        with patch.object(solver._Exact, "_check", counted), patch.object(solver, "_closest", marked):
+            found = ask(model)
+        self.assertEqual(found["details"]["says"], "No exception exists inside your ranges. It comes closest at y 0.5, x 0.5, where r is -1.05. "
+                                                   "It rests on this end of your ranges: x at most 0.5.")
+        past = asked[asked.index(None) + 1:]
+        self.assertLessEqual(past.count("unknown"), 2, past)  # One in the halvings and past the ends, one among the ends. It was five.
 
     def test_the_sentence_names_only_a_case_z3_checked(self):
         """From the second review. Where no six-digit case fails, the sentence rounded the case Z3 checked, x 0.9999999 at
