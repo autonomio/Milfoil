@@ -179,7 +179,10 @@ async function read() {
 // asked is the view the page settles itself that this write sends, if it is one.
 const queued=[];
 async function send(action, data={}, {wait=false, asked=null}={}) {
-  if (writing && wait) return new Promise(done => queued.push(() => send(action,data,{wait}).then(done)));
+  if (writing && wait) {
+    const later=settling.later(data);
+    return new Promise(done => queued.push(() => send(action,later(),{wait}).then(done)));
+  }
   if (writing || !state || (action==="turn" || action==="retry" || action==="fork" && data.choice!=null) && !canAnswer()) return;
   writing=true;
   notice("");

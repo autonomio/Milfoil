@@ -688,6 +688,16 @@ await Promise.all([
   const kept = views.ask(pull, null, true);
   views.shows("turn 2");
   expect(views.next() === kept, "a view asked for on the turn the page still shows was dropped");
+  // A write that waits for the one in flight, as a Keep, carries the view of the page it was asked on. Once the page shows
+  // another turn it goes without that view, which would land on that turn or be refused there, and still keeps its rerun.
+  const rerun = {turn:0, check:0, claim:"till", fixed:{x:1}};
+  const moved = views.later({kept:rerun, layout:{inspect:pull}});
+  views.shows("turn 3");
+  expect(same_(moved(), {kept:rerun}), `a Keep that waited while the page moved to another turn sent ${JSON.stringify(moved())}`);
+  const stayed = views.later({kept:rerun, layout:{inspect:pull}});
+  views.shows("turn 3");
+  expect(same_(stayed(), {kept:rerun, layout:{inspect:pull}}),
+    `a Keep that waited while the page stayed on its turn sent ${JSON.stringify(stayed())}`);
 }
 
 // ---------------------------------------------------------------- What the page reads out

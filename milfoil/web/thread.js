@@ -140,6 +140,13 @@ export function settles() {
       if (waiting && waiting.at !== where) waiting = null;
       at = where;
     },
+    // A write that waits for the one in flight, as a Keep, with the view of the page it was asked on: what it sends once
+    // its turn comes. Where the page shows something else by then, it goes without that view, which would land there or
+    // be refused, and the rest of it still goes.
+    later(data) {
+      const asked = at;
+      return () => asked === at ? data : Object.fromEntries(Object.entries(data).filter(([key]) => key !== "layout"));
+    },
   };
 }
 
