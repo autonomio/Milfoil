@@ -555,6 +555,34 @@ class GuardTests(unittest.TestCase):
         self.assertIn("The search for loops stopped before it found one through the trouble.", none.details["says"])
         self.assertNotIn("No loop", none.details["says"])
 
+    def test_the_hardest_search_for_loops_found_within_the_limits_runs_to_its_end(self):
+        # The search for loops stops after SEARCH steps and then says "at least". No drawing within the limits is known to
+        # take that many. The review's searches reached 78,323 steps. Annealing over drawings of 14 things and 40 arrows,
+        # with every rule given so that a thing may have more than four arrows in, reached 132,617, with this drawing: one
+        # thing outside leads in, so the search from each of the first few things goes through the rest again. So the
+        # wording is shown here on it, one step short.
+        arrows = [f"t{a} -> t{b}" for a, b in (pair.split(">") for pair in (
+            "0>1 1>2 2>3 1>3 3>4 5>6 6>7 3>7 3>8 5>9 3>10 4>11 3>12 4>13 4>12 5>8 6>8 6>10 7>4 7>10 7>12 8>6 8>7 8>10 "
+            "9>5 9>6 9>8 10>4 10>7 10>12 10>13 11>5 11>9 11>13 12>4 12>11 12>13 13>5 13>9 13>11").split())]
+        told = dict(basis="told", source="said so")
+        hardest = small(*arrows, outside={"t0": dict(told, **{"is": False})}, trouble={"t13": True}, calm={"t13": False},
+                        rules={f"t{i}": dict(told, rule="any") for i in range(1, 14)})
+        drawing = aeon.binding(hardest)
+        self.assertEqual((drawing.things, len(drawing.arrows)), (tuple(f"t{i}" for i in range(14)), aeon.ARROWS))
+        self.assertLess(132_617, aeon.SEARCH)
+        for limit, complete in [(aeon.SEARCH, True), (132_617, True), (132_616, False)]:
+            with patch.object(aeon, "SEARCH", limit):
+                self.assertEqual(aeon.loops(drawing)[1], complete)
+        whole = aeon.run(claim(hardest))
+        self.assertEqual((whole.details["loops_found"], whole.details["loops_complete"]), (1125, True))
+        self.assertIn("865 loops feed the trouble, the main one t13 → t11 → t13.", whole.details["says"])
+        with patch.object(aeon, "SEARCH", 132_616):
+            short = aeon.run(claim(hardest))
+        self.assertIn("At least 865 loops feed the trouble, the main one t13 → t11 → t13; the search for loops stopped before it "
+                      "had them all.", short.details["says"])
+        self.assertIn("The search for loops stopped after 132,616 steps, so the loops named may not be all of them.",
+                      short.limitations)
+
     def changed_job(self, **more):
         made = aeon._job
         return patch.object(aeon, "_job", lambda drawing: (lambda job, texts: (job | more, texts))(*made(drawing)))

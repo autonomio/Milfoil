@@ -52,6 +52,8 @@ GRACE = 5
 # cut short by the clock; only SECONDS of computing stop it.
 ANSWER, IDLE = 16 << 20, 120
 LOOPS = 40  # Loops listed. Every loop is still counted, up to the search limit below.
+# Steps of the search for loops, as a guard: no drawing within the limits above is known to need them all. The hardest
+# found, by a long search over drawings of 14 things and 40 arrows, takes 132,617 steps (tests/test_solver_aeon.py).
 SEARCH = 200_000
 # Each arrow is also left out once, to show which arrow the answer leans on, while the drawing stays this small.
 VARIANT_WAYS, VARIANT_THINGS = 4096, 10
