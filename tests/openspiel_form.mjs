@@ -55,7 +55,7 @@ globalThis.setTimeout = (fn) => (waiting.push(fn), waiting.length);
 globalThis.clearTimeout = () => { waiting.length = 0; };
 const flush = () => { let turns = 0; while (waiting.length && turns++ < 500) waiting.shift()(); return turns; };
 
-const {glyph, show} = await import("../milfoil/web/solvers/openspiel.js");
+const {glyph, show, number, percent} = await import("../milfoil/web/solvers/openspiel.js");
 const evidence = JSON.parse(await new Promise(done => {
   let text = "";
   process.stdin.on("data", part => text += part).on("end", () => done(text));
@@ -66,12 +66,13 @@ const numbers = text => (text.match(/-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d
 const texts = node => node.childNodes.flatMap(child => child.nodeType === 3 ? [child.textContent] : texts(child));
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
-// Numbers as the form writes them, from every number the solver returned.
-const written = x => (Number(Number(x).toPrecision(4)) + 0).toLocaleString("en-US", {maximumSignificantDigits: 12});
+// Numbers as the form writes them, from every number the solver returned: as the sentence writes them, which
+// tests/test_openspiel.py holds to the desk's own writer, and shares as the sentence writes them too.
+const written = number;
 function returned(value, found = new Set()) {
   if (typeof value === "number") {
-    found.add(written(value));
-    if (value >= 0 && value <= 1) found.add(String(Math.round(100 * value)));
+    for (const n of numbers(written(value))) found.add(n);
+    if (value >= 0 && value <= 1) for (const n of numbers(percent(value))) found.add(n);
   } else if (typeof value === "string") for (const n of numbers(value)) found.add(n);
   else if (value && typeof value === "object") for (const item of Object.values(value)) returned(item, found);
   return found;
@@ -165,12 +166,18 @@ for (const [name, check] of Object.entries(evidence)) {
     } else radios[i + 1].listeners.click[0]();
     const reply = row.places[0];
     expect(list ? list.value === String(i + 1) : radios[i + 1].getAttribute("aria-checked") === "true", name + ": the plan picked is not marked");
+    // The sentence the desk writes for this plan alone, word for word, but for "about once in N", which the form leaves to it;
+    // after it only how many answers there are, which the form alone says.
+    const told = root.querySelector(".os-say").textContent, clause = check.clauses?.[row.plan];
+    if (clause != null) expect(told.startsWith(clause) &&
+                               /^(?: \d+ answers pay .+ the same\.| After it they can settle in \d+ ways\.)?$/.test(told.slice(clause.length)),
+                               name + ": plan " + row.plan + " reads\n  " + told + "\nwhere the sentence reads\n  " + clause);
+    if (!reply) { looked(); return; }
     expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(reply))),
            name + ": plan " + row.plan + " does not draw the answer worked out for it");
     nevers(root, shows, reply, name);
     // Where play comes to no place of theirs often enough to name it, the others never move, or move rarely, as the solver
     // counted it.
-    const told = root.querySelector(".os-say").textContent;
     const unnamed = place => ordered(shows).every(set => set.side === shows.me || place.play[set.s] == null || place.reach[set.s] < 1e-4);
     expect(/never gets? to move/.test(told) === row.places.some(place => unnamed(place) && place.chooses === null),
            name + ": plan " + row.plan + " says the others never move where they do, or not where they never do: " + told);

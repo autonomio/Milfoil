@@ -484,6 +484,25 @@ class RepeatsAndShows(unittest.TestCase):
         self.assertEqual(again.details["settles"][0]["gets"][1], evidence.details["room"]["ends"]["rival_chance"]["high"][0])
 
 
+def clauses(details):
+    """What the desk's sentence says to each plan of yours, said of that plan alone, as the form says it: the form leaves out
+    the figure in "only rarely, as it gets to move about once in N"."""
+    shows = details["shows"]
+    reader = openspiel._Reader(dict(me=shows["me"], unit=shows["unit"], times=shows["times"]), dict(sides=shows["sides"], sets=shows["sets"]))
+    reader.plans = shows["plans"][shows["me"]]
+    with patch.object(openspiel, "_once", lambda power, times=None: "\0"):
+        said = {row["plan"]: openspiel._answers_said(reader, [row]) for row in shows.get("answers", [])}
+    return {plan: text.replace(", as it gets to move \0", "").replace(", as they get to move \0", "") for plan, text in said.items()}
+
+
+def form(checks):
+    """The living form, driven by tests/openspiel_form.mjs over these checks, each with the desk's words to each plan."""
+    for check in checks.values():
+        check["clauses"] = clauses(check["details"])
+    return subprocess.run([shutil.which("node"), str(ROOT / "tests/openspiel_form.mjs")], input=json.dumps(checks),
+                          capture_output=True, text=True, timeout=120)
+
+
 @unittest.skipUnless(HAS and shutil.which("node"), "OpenSpiel or node is not installed")
 class LivingForm(unittest.TestCase):
     def test_the_form_only_looks_up_and_replays_what_the_solver_returned(self):
@@ -492,10 +511,47 @@ class LivingForm(unittest.TestCase):
                                   ("kicks", once(KICKS)), ("auction", once(AUCTION)), ("rare", once(RARE)),
                                   ("stopping", once(STOPPING)), ("storm", once(STORM)), ("left", once(LEFT)),
                                   ("dispute", once(dispute())), ("segment", once(segment())), ("often and rare", once(OFTEN_AND_RARE)))}
-        done = subprocess.run([shutil.which("node"), str(ROOT / "tests/openspiel_form.mjs")], input=json.dumps(checks),
-                              capture_output=True, text=True, timeout=120)
+        done = form(checks)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stdout.strip(), "ok 13")
+
+    def test_the_form_writes_numbers_and_shares_as_the_sentence_does(self):
+        # The fourth review: the form wrote 2.5e-17 as 0.000000000000000025, and a tie in the fifth digit, as 1.0625 or 12345,
+        # away from 0 where the sentence takes it to the even digit; 12.5% as 13% where the sentence says 12%.
+        rng = random.Random(7)
+        values = [0.0, -0.0, 1.0625, 12345.0, 2.5e-17, -2.5e-17, 1e-5, 1e-4, 0.00012345, 999999999999.0, 1e12, 1.2345e15, 9.9995,
+                  99995.0, 1e-300, 5e-324, 1e300, 27360.0, 0.7884, -1234.5, 1 / 3]
+        values += [rng.uniform(-10, 10) * 10.0 ** rng.randint(-25, 18) for _ in range(2000)]
+        values += [float(rng.randint(1000, 9999) * 10 + 5) * 2.0 ** rng.randint(-12, 12) for _ in range(1000)]
+        shares = [i / 1000 for i in range(1001)] + [i / 200 for i in range(201)] + [rng.random() for _ in range(1000)]
+        script = (f"import {{number, percent}} from {json.dumps((ROOT / 'milfoil/web/solvers/openspiel.js').as_uri())};"
+                  "let t = ''; process.stdin.on('data', d => t += d).on('end', () => { const [v, s] = JSON.parse(t);"
+                  "console.log(JSON.stringify([v.map(number), s.map(percent)])); });")
+        done = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], input=json.dumps([values, shares]),
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        numbers, percents = json.loads(done.stdout)
+        self.assertEqual([(v, n) for v, n in zip(values, numbers) if n != openspiel._show(v)], [])
+        self.assertEqual([(s, p) for s, p in zip(shares, percents) if p != openspiel._percent(s)], [])
+        self.assertEqual(numbers[:3] + numbers[4:5], ["0", "0", "1.062", "2.5e-17"])
+        self.assertEqual(numbers[3], "12,340")
+
+    def test_the_form_says_where_counting_stopped_with_no_answer_and_names_places_as_the_sentence_does(self):
+        # The fourth review, deep_12_34: to m6 to m11 counting stopped before it found an answer, and the desk lists no answers
+        # for twelve plans, but the form said only "To m6 no answer was found in which they settle." It also named a place
+        # the sentence leaves unnamed, "c (r21) x" against "c x", wrote "There may be more." where the sentence says "(counting
+        # stopped early)", and named a plan of several moves its own way.
+        evidence = once(CAFES)
+        check = dict(solver=evidence.solver, claim_id=evidence.claim_id, kind=evidence.kind, status=evidence.status,
+                     details=json.loads(json.dumps(evidence.details)))
+        answers = check["details"]["shows"]["answers"]
+        self.assertGreater(len(answers), 1)
+        answers[-1] |= dict(places=[], cut=True, every=False)
+        stopped = clauses(check["details"])[answers[-1]["plan"]]
+        self.assertTrue(stopped.endswith(" no answer was found in which they settle (counting stopped early)."), stopped)
+        done = form({"cut short": check})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok 1")
 
 
 class Binding(unittest.TestCase):
@@ -1425,7 +1481,7 @@ class TheSecondPass(unittest.TestCase):
         # Learning's numbers reach the evidence rounded to six digits, from CFR+ in floating point, whose last bits may differ where
         # another compiler builds OpenSpiel. The review's card game is pinned here, so that the Linux run shows whether they match.
         evidence = run(dealt())
-        self.assertEqual(evidence.details["shows"]["looked"], dict(counted=False, plans=[None, None], rounds=2122, long=False))
+        self.assertEqual(evidence.details["shows"]["looked"], dict(counted=False, plans=[None, None], rounds=2122, long=False, why="plans"))
         self.assertEqual(evidence.details["says"], (
             'Where it settles: you: (card 0) y 65% of those times, otherwise z; (card 1) y 5% of those times, otherwise z; '
             '(card 2) y 48% of those times, otherwise z; (card 3) almost always y; (card 4) y 86% of those times, otherwise '
@@ -1878,9 +1934,189 @@ class TheThirdPass(unittest.TestCase):
             found = child.solve(work, work["variants"][0])
         self.assertEqual(len(found["answers"]), 4)
         size = len(tree.kind)
-        # Two passes through the tree for each answer; six, of two operations at each place, for each way to settle.
+        # Two passes through the tree for each answer; for each way to settle six, of two operations at each place, and two of
+        # one, which tell it apart from another way of its group.
         self.assertEqual(kept, [tree.check] + [2 * size] * 4)
-        self.assertEqual(tree.check, 2 * size * (3 + 3))
+        self.assertEqual(tree.check, 2 * size * (3 + 4))
+
+
+def even(digits, sides=("me", "rival")):
+    """Rock, paper, scissors, both choosing unseen, with luck below each of the 9 cells at odds of 1 in one number of so many
+    digits: every sum counting makes is a fraction over that number, so its numbers have about that many digits."""
+    q, rng = 10 ** (digits - 1) + 7, random.Random(3)
+    lines, base, end = ['p "" 1 1 "" { "R" "P" "S" } 0'], [[0, -1, 1], [1, 0, -1], [-1, 1, 0]], 0
+    for i in range(3):
+        lines.append('p "" 2 1 "" { "r" "p" "s" } 0')
+        for j in range(3):
+            lines.append(f'c "" {3 * i + j + 1} "" {{ "odd" 1/{q} "usual" {q - 1}/{q} }} 0')
+            lines += [f't "" {end + 1} "" {{ {rng.randint(-3, 3)} {rng.randint(-3, 3)} }}', f't "" {end + 2} "" {{ {base[i][j]} {-base[i][j]} }}']
+            end += 2
+    return dict(me="me", game=efg(list(sides), lines))
+
+
+# Battle of the sexes, behind luck that never brings the storm: the storm's places, with sets of their own for both sides,
+# come first in the text, so leaving them out numbers the sets left again.
+STORMLESS = ['p "" 1 2 "in the calm" { "a" "b" } 0', 'p "" 2 2 "after calm" { "x" "y" } 0', 't "" 5 "" { 3 1 }', 't "" 6 "" { 0 0 }',
+             'p "" 2 2 "after calm" { "x" "y" } 0', 't "" 7 "" { 0 0 }', 't "" 8 "" { 1 3 }']
+DEAD = dict(me="me", game=efg(["me", "rival"], [
+    'c "" 1 "" { "storm" 0 "calm" 1 } 0', 'p "" 1 1 "in the storm" { "a" "b" } 0', 'p "" 2 1 "after storm" { "x" "y" } 0',
+    't "" 1 "" { 9 9 }', 't "" 2 "" { 0 0 }', 'p "" 2 1 "after storm" { "x" "y" } 0', 't "" 3 "" { 0 0 }', 't "" 4 "" { 9 9 }'] + STORMLESS))
+CALM = dict(me="me", game=efg(["me", "rival"], ['p "" 1 1 "in the calm" { "a" "b" } 0', 'p "" 2 1 "after calm" { "x" "y" } 0',
+                                                't "" 1 "" { 3 1 }', 't "" 2 "" { 0 0 }', 'p "" 2 1 "after calm" { "x" "y" } 0',
+                                                't "" 3 "" { 0 0 }', 't "" 4 "" { 1 3 }']))
+
+
+class TheFourthPass(unittest.TestCase):
+    """What the review's fourth pass found, of e5d03da: each allowance bounded a phase of the work, never their sum."""
+
+    @staticmethod
+    def spent(work):
+        """The job solved, and all it spent from its purse: what each solve does once, and every tick paid besides."""
+        from formalgen.solvers import _openspiel_run as child
+        accounts, opened = [], child.Account.__init__
+
+        def account(self, ticks=math.inf):
+            opened(self, ticks)
+            self.opened = ticks
+            accounts.append(self)
+        with patch.object(child.Account, "__init__", account):
+            found = child.solve_all(work)
+        once = sum(child._once(work, variant) for variant in work["variants"])
+        return found, once + sum(a.opened - a.left for a in accounts if a.opened != math.inf)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_every_kind_of_work_pays_from_one_purse_so_the_whole_job_never_spends_more(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The review's both_12900_12_27: 13,299 places and 13 solves, within every allowance, took 80.6 s of child CPU, as
+        # learning, its measure of what is left to gain, counting, the variants and the answers each had one of their own.
+        # They now all pay from one purse, weighed at what each was measured to cost at most, so the whole job is bounded.
+        work = openspiel.job(openspiel.binding(fan(sides=3, moves=4, ranged=2)))
+        found, whole = self.spent(work)
+        self.assertLessEqual(whole, child.PURSE)
+        smaller = {}
+        for part in (3, 100, 300):
+            with self.subTest(purse=whole // part), patch.object(child, "PURSE", whole // part, create=True):
+                smaller[part], spent = self.spent(work)
+                self.assertLessEqual(spent, whole // part)
+        # A smaller purse makes every kind of work do less: learning's rounds, in the game and in each variant; the answers;
+        # and at last counting itself, of the game and of its variants.
+        self.assertGreater(found["rounds"], smaller[3]["rounds"])
+        self.assertGreater(smaller[3]["rounds"], smaller[100]["rounds"])
+        self.assertGreater(found["variants"][0]["rounds"], smaller[100]["variants"][0]["rounds"])
+        self.assertEqual(({reply["cut"] for reply in found["answers"]}, {reply["cut"] for reply in smaller[100]["answers"]}), ({False}, {True}))
+        least = smaller[300]
+        self.assertEqual((least["looked"]["counted"], {row["looked"]["counted"] for row in least["variants"]}), (False, {False}))
+        # Learning takes at most LEARNING of a solve's ticks, at ROUND for each place and side, round after round, beyond its
+        # first round, which is paid for with what the solve does once.
+        tree = child.Tree(work, work["variants"][0])
+        with patch.object(child, "PURSE", whole // 100, create=True):
+            share = child._shares(work)[0]
+        self.assertLessEqual((smaller[100]["rounds"] - 1) * tree.live * tree.n * child.ROUND, child.LEARNING * share)
+        # And a purse that cannot pay for what each solve does once is refused in plain words, before anything is done.
+        with patch.object(child, "PURSE", sum(child._once(work, v) for v in work["variants"]), create=True):
+            with self.assertRaisesRegex(child.Plain, "too large to solve at every end of its ranges"):
+                child.solve_all(work)
+
+    def test_a_number_s_length_is_paid_for_from_ten_digits(self):
+        from formalgen.solvers import _openspiel_run as child
+        # Below 31 digits a number's length was free, yet the review measured operations on 30 digits at 2.3 times the cost of
+        # those on one, and on 10 at 1.3 times. From 10 digits an operation now costs 1/25 more for every digit, 1.8 times as
+        # much at 30, and past 30 long steps add their own.
+        one, ten, twenty, thirty, more = (child.Ledger(digits).ticks(1) for digits in (1, 10, 20, 30, 40))
+        self.assertEqual(one, ten)
+        self.assertAlmostEqual(twenty / ten, 1.4)
+        self.assertAlmostEqual(thirty / ten, 1.8)
+        self.assertGreater(more, thirty)
+        # The same count, of chances of 25 digits against chances of 2, takes as many operations and 1.6 times the ticks.
+        paid = {}
+        for digits in (2, 25):
+            work = openspiel.job(openspiel.binding(even(digits)))
+            self.assertEqual(work["variants"][0]["digits"], digits)
+            tree = child.Tree(work, work["variants"][0])
+            tree.ledger = child.Ledger(digits, 0, math.inf, child.Account(10**9))
+            self.assertTrue(child.Counted(tree).ok)
+            paid[digits] = 10**9 - tree.ledger.account.left
+        self.assertAlmostEqual(paid[25] / paid[2], 1.6)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_places_under_a_chance_of_0_are_left_out_of_learning(self):
+        from formalgen.solvers import _openspiel_run as child
+        # A branch under a chance of 0 was never counted, yet learning went through every place of it, round after round: the
+        # review's 12,973 dead places of 13,299 took 46.7 s. OpenSpiel is now given the game without them, its sets numbered
+        # again as it needs, and plays a set found only there evenly, as it would where play never comes.
+        work = openspiel.job(openspiel.binding(DEAD))
+        variant = work["variants"][0]
+        self.assertNotIn("storm", variant["efg"].split("\n")[1])
+        self.assertNotIn('"in the storm"', variant["efg"])
+        self.assertIn('p "" 1 1 "in the calm"', variant["efg"])
+        self.assertEqual(variant["numbers"], [None, None, 1, 1])
+        self.assertIn('"in the storm"', work["game"])
+        tree = child.Tree(work, variant)
+        self.assertEqual((len(tree.kind), tree.live), (15, 8))
+        found = child.solve_all(work)
+        self.assertEqual(found["efg"], work["game"])
+        self.assertEqual(found["learned"]["play"][:2], [[0.5, 0.5], [0.5, 0.5]])
+        # What each side gets where it settles is as in the same game without the storm.
+        calm = child.solve_all(openspiel.job(openspiel.binding(CALM)))
+        self.assertEqual({tuple(place["gets"]) for place in found["places"]}, {tuple(place["gets"]) for place in calm["places"]})
+        evidence = run(DEAD)
+        self.assertIn('"in the storm"', evidence.details["game"])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_game_counting_had_no_room_for_says_so_not_that_it_has_too_many_plans(self):
+        from formalgen.solvers import _openspiel_run as child
+        # A game refused only for its operations was told "The game has too many plans to go through them all", even with
+        # four plans a side.
+        binding = fan(sides=3, moves=4)
+        with patch.object(child, "EXACT", (1_000, 16_000_000, 12_000_000), create=True):
+            found = child.solve_all(openspiel.job(openspiel.binding(binding)))
+        self.assertEqual((found["looked"]["counted"], found["looked"]["plans"]), (False, [4, 4, 4]))
+        with patch.object(openspiel, "_isolated", return_value=found):
+            says = run(binding).details["says"]
+        self.assertIn("Working out what every combination of plans gives would take more work than counting may do, so there may "
+                      "be other places to settle besides the ones found by learning and by working back from the endings.", says)
+        self.assertNotIn("too many plans", says)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_an_end_of_a_range_that_was_never_counted_says_so(self):
+        from formalgen.solvers import _openspiel_run as child
+        # Where a variant's share ran out before it was counted, it still read "With n0 at 0.8 you get 4.377", as if counted:
+        # only a variant counted and then cut said it had stopped early.
+        binding = fan(sides=3, moves=4, ranged=2)
+        with patch.object(child, "EXACT", (20_000_000, 1_000, 12_000_000), create=True):
+            found = child.solve_all(openspiel.job(openspiel.binding(binding)))
+        self.assertTrue(found["looked"]["counted"])
+        self.assertEqual({(row["looked"]["counted"], row["looked"]["why"]) for row in found["variants"]}, {(False, "work")})
+        with patch.object(openspiel, "_isolated", return_value=found):
+            says = run(binding).details["says"]
+        self.assertIn("At both 0.5 and 1.5, counting was not done, as working out what every combination of plans gives would "
+                      "take more work than counting may do, so there may be more ways to settle.", says)
+
+
+@unittest.skipUnless(HAS, "OpenSpiel is not installed")
+class PlatformTests(unittest.TestCase):
+    """Where floating point decides, pinned. NumPy's determinant and solve set pairs of mixes aside against 1e-8 and LOOSE;
+    HiGHS lands on a corner of a range of mixes; OpenSpiel's CFR+ learns in C++ doubles, and its play feeds calm, seen, near
+    and the six digits. Each platform's wheels are built apart, with another compiler and library, and may round otherwise.
+    The digest of the evidence of a few small claims through each is pinned as each platform gives it, and a platform not yet
+    pinned is held to macOS on arm64, so that the first run there, CI's on Linux, says whether they agree."""
+
+    def test_floating_point_decides_alike_wherever_it_runs(self):
+        from dataclasses import asdict
+        import hashlib
+        import platform
+        here = (platform.system(), platform.machine())
+        claims = dict(kicks=once(KICKS), flu=once(FLU), col_zero=run(dict(me="me", table=COL_ZERO)), dealt=run(dealt()))
+        got = {name: hashlib.sha256(json.dumps(asdict(evidence), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+               for name, evidence in claims.items()}
+        pinned = FLOATED.get(here, FLOATED[("Darwin", "arm64")])
+        self.assertEqual(got, pinned, f"floating point decided otherwise on {here[0]} {here[1]}: {got}. Pin these for it in FLOATED"
+                                      if here not in FLOATED else None)
+
+
+# kicks and flu go through NumPy's thresholds, col_zero through HiGHS and a way learning found beside the counted ones, and
+# dealt through learning alone.
+FLOATED = {("Darwin", "arm64"): dict(kicks="21c3200019766496", flu="802a9fdc27bcf4fc", col_zero="e62c325091056795", dealt="ad3ebbe940bf0dd7")}
 
 
 if __name__ == "__main__":

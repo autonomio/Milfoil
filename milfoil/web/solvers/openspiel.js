@@ -12,13 +12,33 @@ const STEP=900, REST=1600;
 const still=()=>!!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
   document.documentElement.dataset.motion==="reduced";
 
-// Numbers and shares written as the solver's sentence writes them.
-function number(x) {
-  const v=Number(Number(x).toPrecision(4))+0;
-  return v.toLocaleString("en-US",{maximumSignificantDigits:12});
+// Numbers and shares written as the solver's sentence writes them, as Python writes them: four significant digits, a tie
+// going to the even digit, then twelve at most, in the exponent form below 0.0001 and from a million millions up.
+export function number(x) {
+  const v=four(Number(x))+0;
+  if (!v) return "0";
+  const [mantissa,power]=v.toExponential(11).split("e"), exponent=Number(power);
+  if (exponent<-4 || exponent>=12)
+    return mantissa.replace(/\.?0+$/,"")+"e"+(exponent<0?"-":"+")+String(Math.abs(exponent)).padStart(2,"0");
+  const [whole,part]=Math.abs(v).toFixed(11-exponent).split(".");
+  const tail=(part||"").replace(/0+$/,"");
+  return (v<0?"-":"")+whole.replace(/\B(?=(\d{3})+(?!\d))/g,",")+(tail?"."+tail:"");
 }
-function percent(share) {
-  return share>0 && share<.005 ? "under 1%" : share>.995 && share<1 ? "over 99%" : Math.round(100*share)+"%";
+// To four significant digits. JavaScript takes a tie away from 0; Python, to the even digit. A tie is a number whose fifth
+// digit is 5 and whose digits after it are all 0, written out exactly.
+function four(v) {
+  if (!Number.isFinite(v) || !v) return v;
+  const [mantissa,power]=Math.abs(v).toExponential(30).split("e"), digits=mantissa.replace(".","");
+  if (digits[4]==="5" && /^0*$/.test(digits.slice(5)) && Number(digits[3])%2===0)
+    return Number((v<0?"-":"")+digits[0]+"."+digits.slice(1,4)+"e"+power);
+  return Number(v.toPrecision(4));
+}
+export function percent(share) {
+  if (share>0 && share<.005) return "under 1%";
+  if (share>.995 && share<1) return "over 99%";
+  // Python rounds a half to the even whole number.
+  const hundred=100*share, whole=Math.round(hundred);
+  return (whole-hundred===.5 && whole%2 ? whole-1 : whole)+"%";
 }
 // Always only when it is always: against a move made one time in a thousand, the others may answer otherwise.
 function rare(shares) {
@@ -47,13 +67,14 @@ function reader(shows) {
   const lanes=sets.map((set,s)=>({...set,s})).filter(set=>set.moves.length>1)
     .sort((a,b)=>(a.side!==me)-(b.side!==me) || a.side-b.side || a.s-b.s);
   const where=set=>several[set.side] || set.label!==sides[set.side] ? set.label : "";
-  // A plan names the move at each of a side's places, as {"set": move}.
+  // A plan names the move at each of a side's places, as the sentence does: the move alone where the side chooses once, else
+  // each move with its place after it. Plans come as {"set": move}.
   function plan(side, index) {
     const chosen=plans[side]?.[index];
     if (!chosen) return "";
     const parts=Object.entries(chosen).map(([s,m])=>[sets[+s],m]).filter(([set])=>set.moves.length>1);
     return parts.length===1 ? parts[0][0].moves[parts[0][1]] :
-      parts.map(([set,m])=>set.label+": "+set.moves[m]).join(" · ");
+      parts.map(([set,m])=>set.moves[m]+" ("+set.label+")").join(", ");
   }
   // A pure cell of plans, one per side, as shares at every place.
   function cell(chosen) {
@@ -63,25 +84,31 @@ function reader(shows) {
     });
     return play.map((row,s)=>row.some(Boolean)?row:null);
   }
-  // How one side plays in a way to settle, place by place, in words: only where play comes at least as often as floor.
-  function plays(play, side, reach, floor=1e-4) {
+  // How one side plays in a way to settle, place by place, in the sentence's words: only where play comes at least as often as
+  // floor. A place is named where the side has more than one, or where play does not always come to it, and its name is not
+  // the side's own; past the most places play comes to most often, the rest are only counted.
+  const placed=sides.map((_,side)=>sets.filter(set=>set.side===side).length>1);
+  const often=x=>times?"on "+percent(x)+" of "+times:percent(x)+" of the time";
+  function plays(play, side, reach, floor=1e-4, most=6) {
     const parts=[];
     for (const set of lanes) {
       if (set.side!==side || !play[set.s] || reach && (reach[set.s]<floor || !reach[set.s])) continue;
+      const sometimes=!!reach && reach[set.s]<.999;
       const used=set.moves.map((move,m)=>[move,play[set.s][m]]).filter(([,x])=>x>=.005);
       const said=used.length===1 ? (rare(play[set.s])?"almost always ":"")+used[0][0] :
-        used.slice(0,-1).map(([move,x])=>move+" "+percent(x)).join(", ")+", otherwise "+used.at(-1)[0];
-      parts.push(where(set) ? "("+where(set)+") "+said : said);
+        used.slice(0,-1).map(([move,x])=>move+" "+(sometimes?percent(x)+" of those times":often(x))).join(", ")+", otherwise "+used.at(-1)[0];
+      const named=(placed[side] || sometimes) && set.label && set.label!==sides[side];
+      parts.push([reach?reach[set.s]:1,set.s,named?"("+set.label+") "+said:said]);
     }
-    return parts.join("; ");
+    const kept=[...parts].sort((a,b)=>b[0]-a[0] || a[1]-b[1]).slice(0,most).sort((a,b)=>a[1]-b[1]), rest=parts.length-kept.length;
+    return kept.map(part=>part[2]).join("; ")+(rest?"; and at "+rest+" more "+(rest===1?"place":"places"):"");
   }
   // The shares at one place, as the sentence says them.
   // A place not always reached says how often of the times it comes to it.
   function share(set, shares, sometimes=false) {
     const used=set.moves.map((move,m)=>[move,shares[m]]).filter(([,x])=>x>=.005);
     if (used.length===1) return (rare(shares)?"almost always ":sometimes?"":"always ")+used[0][0];
-    const often=x=>sometimes?percent(x)+" of those times":times?"on "+percent(x)+" of "+times:percent(x)+" of the time";
-    return used.slice(0,-1).map(([move,x])=>move+" "+often(x)).join(", ")+", otherwise "+used.at(-1)[0];
+    return used.slice(0,-1).map(([move,x])=>move+" "+(sometimes?percent(x)+" of those times":often(x))).join(", ")+", otherwise "+used.at(-1)[0];
   }
   const amount=x=>number(x)+(unit?" "+unit:"");
   return {who,lanes,where,plan,cell,plays,share,amount,unit,times,me,sides};
@@ -341,9 +368,12 @@ export function show(place, check, context) {
           "; the others answer it.") : (t.steps[at].side===me?"You change":read.who(t.steps[at].side)+" changes")+" to "+
           read.plan(t.steps[at].side,t.steps[at].to)+".";
       } else if (!reply) {
+        // As the sentence says it, and where counting stopped before it found one, that it did.
+        const others=sides.map((_,k)=>k).filter(k=>k!==me);
         draw(null);
         tell([]);
-        say.textContent="To "+read.plan(me,view.plan)+" no answer was found in which they settle.";
+        say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
+          read.plan(me,view.plan)+" no answer was found in which they settle"+(row?.cut?" (counting stopped early)":"")+".";
         strip(t);
       } else {
         draw(reply.play,{pinned:true,reach:reply.reach});
@@ -366,9 +396,12 @@ export function show(place, check, context) {
         const joined=told.length===1 ? told[0] : told.length===2 ? told[0]+", or equally "+told[1] : "in any of "+told.length+" ways";
         const got=row.places.map(place=>place.gets[me]), low=Math.min(...got), high=Math.max(...got);
         const span=high-low<=1e-9*(1+Math.abs(high)) ? read.amount(low) : number(low)+" to "+read.amount(high);
+        // The sentence's words, and where it stopped early or left ties open, the sentence's words for that; then how many
+        // answers there are, which only the form says.
         say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
-          read.plan(me,view.plan)+(others.length>1?" they answer ":" it answers ")+joined+", and you get "+span+"."+(many<2?"":others.length===1?" "+many+
-          " answers pay "+read.who(others[0])+" the same.":" After it they can settle in "+many+" ways.")+(row.every?"":" There may be more.");
+          read.plan(me,view.plan)+(others.length>1?" they answer ":" it answers ")+joined+(row.cut?" (counting stopped early)":"")+
+          ", and you get "+span+"."+(row.open_ties && !row.cut?" Where their moves pay them the same, there may be more answers.":"")+
+          (many<2?"":others.length===1?" "+many+" answers pay "+read.who(others[0])+" the same.":" After it they can settle in "+many+" ways.");
         strip(t);
       }
       turning("Answer",view.reply||0,row?.places.length||1,i=>{ stop(); view={mode:"answer",plan:view.plan,reply:i}; render(); });

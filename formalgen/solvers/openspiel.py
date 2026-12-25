@@ -810,22 +810,37 @@ def _written(value):
     return repr(float(value))
 
 
-def efg_text(game, pays, chances, title="game"):
+def _dead(game, chances):
+    """Which places lie under a chance of 0, where play never comes. Every place comes after the one above it, so one pass down
+    the list finds them all."""
+    dead = [False] * len(game["nodes"])
+    for index, node in enumerate(game["nodes"]):
+        for at, child in enumerate(node.get("children", ())):
+            dead[child] = dead[index] or index in chances and chances[index][at] == 0
+    return dead
+
+
+def efg_text(game, pays, chances, title="game", prune=False):
     """The game as Gambit's text, written here from the checked tree, so OpenSpiel only ever reads text Milfoil wrote. Sets whose play
-    is taken as given are written as luck."""
+    is taken as given are written as luck. With prune, the places under a chance of 0 are left out, as no round of learning
+    would learn anything there, and the sets left are numbered again: OpenSpiel takes each side's sets numbered from 1 with
+    none missing."""
+    dead = _dead(game, chances) if prune else [False] * len(game["nodes"])
     names = " ".join(f'"{side}"' for side in game["sides"])
     lines, endings, luck = [f'EFG 2 R "{title}" {{ {names} }} ""'], 0, 0
     numbers = {}
     for key, spec in sorted(game["sets"].items(), key=lambda item: item[1]["nodes"][0]):
-        if key not in game["assumed"]:
+        if key not in game["assumed"] and not all(dead[index] for index in spec["nodes"]):
             numbers[key] = sum(1 for other in numbers if other[0] == key[0]) + 1
     for index, node in enumerate(game["nodes"]):
+        if dead[index]:
+            continue
         if node["kind"] == "t":
             endings += 1
             lines.append(f't "" {endings} "" {{ {" ".join(_written(x) for x in pays[index])} }}')
         elif node["kind"] == "c" or node["set"] in game["assumed"]:
             luck += 1
-            moves = " ".join(f'"{move}" {_written(p)}' for move, p in zip(node["moves"], chances[index]))
+            moves = " ".join(f'"{move}" {_written(p)}' for move, p in zip(node["moves"], chances[index]) if p or not prune)
             lines.append(f'c "" {luck} "" {{ {moves} }} 0')
         else:
             spec = game["sets"][node["set"]]
@@ -837,7 +852,7 @@ def efg_text(game, pays, chances, title="game"):
 def job(spec):
     """What the process needs: the tree, every variant's numbers, and the text OpenSpiel reads."""
     game = spec["game"]
-    numbers_of_sets = efg_text(game, *spec["worked"][0])[1]
+    written, numbers_of_sets = efg_text(game, *spec["worked"][0])
     keys = sorted(numbers_of_sets, key=lambda key: game["sets"][key]["nodes"][0])
     order = {key: i for i, key in enumerate(keys)}
     shape = []
@@ -852,14 +867,19 @@ def job(spec):
                  moves=game["sets"][key]["moves"]) for key in keys]
     variants = []
     for (name, end, _), (pays, chances), digits in zip(spec["variants"], spec["worked"], spec["digits"]):
-        text, _ = efg_text(game, pays, chances)
+        # OpenSpiel learns from the game without the places under a chance of 0; where that leaves sets out, numbers says what
+        # each set is numbered there, None for one left out.
+        text, live = efg_text(game, pays, chances, prune=True)
         variants.append(dict(name=name, end=end, efg=text, digits=digits,
                              pays={str(i): [_text(x) for x in row] for i, row in pays.items()},
-                             chances={str(i): [_text(x) for x in row] for i, row in chances.items()}))
+                             chances={str(i): [_text(x) for x in row] for i, row in chances.items()},
+                             **({"numbers": [live.get(key) for key in keys]} if live != numbers_of_sets else {})))
     assumed = [dict(side=game["sets"][key]["side"], label=game["sets"][key]["label"], moves=game["sets"][key]["moves"],
                     shares=[float(x) for x in spec["worked"][0][1][game["sets"][key]["nodes"][0]]]) for key in game["assumed"]]
+    # The game as written, for the evidence, where OpenSpiel was given less of it.
     return dict(sides=game["sides"], me=spec["me"], shape=shape, sets=sets, variants=variants, now=spec["now"], move=spec["move"],
-                once=game["once"], table=game["table"] is not None, fixed=game["fixed"], assumed=assumed)
+                once=game["once"], table=game["table"] is not None, fixed=game["fixed"], assumed=assumed,
+                **({"game": written} if written != variants[0]["efg"] else {}))
 
 
 def _memory(pid):
@@ -1167,16 +1187,26 @@ def _meets(claim, place, me, now):
     return _COMPARE[claim[0]](got, float(limit))
 
 
+# Why counting did not count the game, as the process says it: too many plans, numbers too long, or more work than it may do.
+_UNCOUNTED = dict(plans="the game has too many plans to go through them all",
+                  long="its numbers are too long to count every combination of plans exactly",
+                  work="working out what every combination of plans gives would take more work than counting may do")
+
+
+def _why(looked):
+    """Why counting did not count the game: one of _UNCOUNTED's keys."""
+    return looked.get("why") or ("long" if looked.get("long") else "plans")
+
+
 def _looked(found, choosing, reader=None):
     """How hard counting looked for other places to settle, in a few words. It says there is no other way only where it
     went through every one."""
     looked = found["looked"]
     firm = looked.get("fixed") or []
     if not looked["counted"]:
-        why = ("Its numbers are too long to count every combination of plans exactly" if looked.get("long") else
-               "The game has too many plans to go through them all")
-        return (f"{why}, so there may be other places to settle besides the ones found by learning"
-                + (" and by working back from the endings" if found["perfect"] else "") + ".")
+        why = _UNCOUNTED[_why(looked)]
+        return (f"{why[0].upper()}{why[1:]}, so there may be other places to settle besides the ones found by learning"
+                + (" and by working back from the endings" if found["perfect"] and looked.get("backward", True) else "") + ".")
     others = "no other" if len(found["places"]) == 1 else "no further"
     if looked.get("unique"):
         return f"As each side has a move that is best whatever the others do, there is {others} way to settle."
@@ -1453,8 +1483,11 @@ def _room(spec, work, found):
     for end in ("low", "high"):
         row, value = ends[widest[0]][end], _show(numbers[widest[0]][end])
         got, looked = [place["gets"][me] for place in row["places"]], row["looked"]
-        # Each end is counted with a budget of its own, and says where that budget did not go through every way.
-        if looked.get("counted") and (looked.get("cut") or looked.get("open_ties")):
+        # Each end is counted with a budget of its own, and says where that budget did not go through every way, or where it
+        # did not count the game at all: what you get there is then what learning found.
+        if not looked.get("counted"):
+            short.append((value, f"counting was not done, as {_UNCOUNTED[_why(looked)]}"))
+        elif looked.get("cut") or looked.get("open_ties"):
             short.append((value, "counting stopped early" if looked.get("cut") else
                           "where moves pay the same, counting could not check every mix"))
         if not got:
