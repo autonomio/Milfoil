@@ -52,6 +52,11 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   }), `${name}: each step keeps its quantity's case (${named})`);
   if (name === "clock") check(named.join("|") === "t|T", `${name}: t and T stay apart (${named})`);
   check(place.querySelector(".sympy-here")?.textContent === "", `${name}: nothing more is said at the best guess`);
+  // What it takes as given, named as SymPy's sentence names it: up to three, then how many more.
+  const taken = evidence.details.says.match(/It takes (.*?) as given\./)?.[1], given = place.querySelector(".sympy-leans")?.textContent;
+  check(taken ? given && numbers(given.split(" as given")[0]).length === numbers(taken).length &&
+    numbers(given.split(" as given")[0]).every((v, i) => near(v, numbers(taken)[i])) : !given,
+    `${name}: the form takes as given what SymPy says it does (${given} against ${taken})`);
 
   // Another world: each tip is what SymPy finds with that world as the best guess.
   made.pull(pulled.world);
@@ -161,6 +166,14 @@ await sleep(60 + 420 * 4 + 40);
 check(away.querySelectorAll(".sympy-link").every(node => node.classList.contains("lit")) && shown(away) === before,
   `with motion, the move keeps the pulled world on show: ${away.querySelector(".sympy-here").textContent}`);
 check(form.show(new Element("div"), {details: {}}, {}) === null, "no form without what SymPy returned");
+// Past three numbers taken as given, the form counts the rest, as SymPy's sentence does.
+const many = structuredClone(cases.caffeine.check);
+many.details.shows.leans.held = {held_1: 120, held_2: 8, held_3: 2.5, held_4: 3, held_5: 4};
+const counted = new Element("div");
+form.show(counted, many, {});
+const line = counted.querySelector(".sympy-leans")?.textContent;
+check(line === "It takes 120, 8, 2.5 and 2 more as given. A doubt about one changes the law only there.",
+  `past three numbers, the form counts the rest (${line})`);
 
 if (problems.length) {
   console.error(problems.join("\n"));
