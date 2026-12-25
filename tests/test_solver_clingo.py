@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -932,22 +933,144 @@ class SecondReviewTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
+class ThirdReviewTests(unittest.TestCase):
+    """What a third review found, fixed, and kept fixed here."""
+
+    stopped = GuardReviewTests.stopped
+
+    # H. Atoms are listed in an order whose comparisons cost no more than their text, which is counted.
+
+    def test_no_two_atoms_are_compared_as_clingo_compares_them(self):
+        # clingo's own comparison of two deep atoms costs the square of their depth. Here every place that lists atoms
+        # is reached: the atoms asked about, every atom of the answer, the facts nobody stated, and the atoms asked about
+        # with each of those tried as so.
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        import clingo.ast
+        compared = []
+
+        def counted(name):
+            compare = getattr(clingo.Symbol, name)
+
+            def counting(one, other):
+                compared.append(name)
+                return compare(one, other)
+            return counting
+
+        question = binding(["t(a,0).", "ok(z)."], ["t(f(X),N+1) :- t(X,N), N < 30.", "bad(X) :- t(X,N), not ok(X).",
+                                                  "ok(X) :- t(X,N), N < 0."], ask=["bad/1"])
+        job = engine.binding(question)
+        with patch.object(child, "C", clingo), patch.object(child, "A", clingo.ast), \
+                patch.multiple(clingo.Symbol, **{name: counted(name) for name in ("__lt__", "__le__", "__gt__", "__ge__")}):
+            child._limits(job)
+            got = child.work(job)
+        self.assertEqual(compared, [])
+        self.assertEqual((len(got["answers"][0]["may"]), got["silent_read"], len(got["silent"])), (31, 31, 31))
+
+    def test_atoms_nested_deep_answer_within_the_counted_limits(self):
+        # Each is small by every count Milfoil keeps. Sorted as clingo compares atoms, each took 23 to 47 seconds of
+        # computing, past the limit here.
+        chain = binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 2000."], ask=["t/2"])
+        roots, grown = ",".join(f"r{k}" for k in range(1, 11)), ",".join(f"X{k}" for k in range(1, 11))
+        ten = binding([f"t({roots},0)."], [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < 10000.",
+                                           *[f"deep(X{k}) :- t({grown},10000)." for k in range(1, 11)]], ask=["deep/1"])
+        silent = binding(["t(a,0).", "ok(z)."], ["t(f(X),N+1) :- t(X,N), N < 3000.", "bad(N) :- t(X,N), not ok(X).",
+                                                "ok(X) :- t(X,N), N < 0."], ask=["bad/1"])
+        with patch.object(engine, "SECONDS", 15):
+            self.stopped(chain, "The answer ran past 16 MB, more than Milfoil reads")
+            evidence = run(ten)
+            self.assertEqual(evidence.status, "supported", evidence.details)
+            self.assertEqual((len(evidence.details["follows"]["every"]), evidence.details["follows"]["every_more"]), (8, 2))
+            evidence = run(silent)
+            self.assertEqual(evidence.status, "supported", evidence.details)
+            self.assertEqual((evidence.details["silent_read"], len(evidence.details["silent"])), (3001, 64))
+
+    def test_atoms_are_listed_as_clingo_orders_them_but_inside_a_nested_term(self):
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, N, S = clingo.Function, clingo.Number, clingo.String
+        T = clingo.Tuple_
+        atoms = [F("p", [F("f", [N(10)])]), F("p", [N(10)]), F("q"), F("p", [S("s")]), F("p", [F("f", [N(2)])]), F("p", [N(2)]),
+                 F("q", [], False), F("p", [N(1), N(1)]), F("p", [F("a")]), F("p", [N(1)], False), F("p", [T([N(1), N(10)])]),
+                 F("p", [T([N(2), N(1)])]), F("p", [F("g", [F("g", [F("z")])])]), F("p", [F("g", [F("z")])])]
+        with patch.object(child, "C", clingo), patch.object(child, "_TEXTS", {}), patch.object(child, "_SIZES", {}), \
+                patch.object(child, "_KEYS", {}), patch.object(child.Solver, "text", 1 << 20):
+            listed = [str(atom) for atom in sorted(atoms, key=child._order)]
+        # Numbers by their value, as clingo orders them. Two nested terms of one signature go the shorter first, so
+        # (2,1) before (1,10), where clingo puts (1,10) first, and then by their text.
+        self.assertEqual(listed, ["q", "-q", "p(2)", "p(10)", "p(a)", 'p("s")', "p(f(2))", "p(f(10))", "p(g(z))", "p(g(g(z)))",
+                                  "p((2,1))", "p((1,10))", "p(1,1)", "-p(1)"])
+
+    def test_each_term_is_read_once_to_work_out_how_long_its_atom_is(self):
+        # Ten terms grown together, as the review grew them, 300 deep. Each term's arguments were read six times, which
+        # at 30,000 deep took most of the job's computing once the atoms were no longer compared as clingo compares them.
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, arguments, read = clingo.Function, clingo.Symbol.arguments, []
+
+        def counting(term):
+            read.append(term)
+            return arguments.fget(term)
+
+        grown = [F(f"r{k}") for k in range(1, 11)]
+        for _ in range(300):
+            grown = [F("f", [term]) for term in grown]
+        atoms = [F("deep", [term]) for term in grown]
+        with patch.object(child, "C", clingo), patch.object(child, "_SIZES", {}), \
+                patch.object(clingo.Symbol, "arguments", property(counting)):
+            sizes = [child._written(atom) for atom in atoms]
+        self.assertEqual(sizes, [len(str(atom)) for atom in atoms])
+        self.assertEqual((len(read), len(set(read))), (10 * 302, 10 * 302))  # each deep(...), each f(...) and each root, once
+
+    # I. clingo crashing on a term nested too deep for it to write out is said plainly.
+
+    def test_a_crash_in_clingo_itself_is_said_plainly(self):
+        crashed = "clingo itself crashed, as it does when the answer's terms are nested too deep for it to show"
+        # Twenty levels a step, 600,000 deep: far past what clingo's stack holds on any platform's build.
+        deep = binding(["t(a,0)."], [f"t({'f(' * 20}X{')' * 20},N+1) :- t(X,N), N < 30000.", "deep(X) :- t(X,30000)."],
+                       ask=["deep/1"])
+        evidence = run(deep)
+        self.assertEqual(evidence.status, "error", evidence.details)
+        self.assertTrue(evidence.details["error"].startswith(crashed), evidence.details)
+        with tempfile.TemporaryDirectory() as box:
+            child = stand_in(box, "crashes.py", "import os, signal, sys\nsys.stdin.read()\nos.kill(os.getpid(), signal.SIGSEGV)\n")
+            with patch.object(engine, "CHILD", child):
+                evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
+        self.assertEqual(evidence.status, "error", evidence.details)
+        self.assertTrue(evidence.details["error"].startswith(crashed), evidence.details)
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
-    """clasp's own counts of a search, pinned as this computer gives them, macOS on arm64. clingo's wheel for each
-    platform is built apart, so where one searches differently, these say so, and the counts show by how much."""
+    """clingo's counts of a job, pinned. ground and named come from grounding, the same code on every platform, so they
+    are pinned everywhere. conflicts and models follow clasp's search, and so does the digest of the whole evidence: each
+    platform's wheel is built apart, with another compiler and library, and may search another way. They are pinned as
+    each platform gives them, and a platform not yet pinned is held to macOS on arm64, so the first run there says
+    whether it searches alike, and by how much if not."""
+
+    def jobs(self):
+        return dict(pigeons=run(PIGEONS), inheritance=run(QUESTIONS["inheritance"]["binding"]))
+
+    def test_grounding_counts_alike_wherever_it_runs(self):
+        for name, evidence in self.jobs().items():
+            search = evidence.details["search"]
+            self.assertEqual(dict(ground=search["ground"], named=search["named"]), GROUNDED[name], name)
 
     def test_the_search_counts_alike_wherever_it_runs(self):
-        pigeons = run(binding(["pigeon(1..9).", "hole(1..8)."], ["1 { in(P,H) : hole(H) } 1 :- pigeon(P).",
-                                                                ":- in(P,H), in(Q,H), P < Q."]))
-        self.assertEqual(pigeons.details["search"], PINNED_PIGEONS)
-        inheritance = run(QUESTIONS["inheritance"]["binding"])
-        self.assertEqual(inheritance.details["search"], PINNED_INHERITANCE)
-        self.assertEqual(hashlib.sha256(plain(pigeons).encode()).hexdigest()[:16], PINNED_DIGEST)
+        jobs = self.jobs()
+        here = (platform.system(), platform.machine())
+        got = {name: dict(conflicts=evidence.details["search"]["conflicts"], models=evidence.details["search"]["models"])
+               for name, evidence in jobs.items()}
+        got["digest"] = hashlib.sha256(plain(jobs["pigeons"]).encode()).hexdigest()[:16]
+        pinned = SEARCHED.get(here, SEARCHED[("Darwin", "arm64")])
+        self.assertEqual(got, pinned, f"clasp searched another way on {here[0]} {here[1]}: {got}. Pin these for it in SEARCHED"
+                                      if here not in SEARCHED else None)
 
 
-PINNED_PIGEONS = dict(conflicts=37659, ground=[1081, 499], models=3116, named=931)
-PINNED_INHERITANCE = dict(conflicts=384, ground=[164, 225], models=52160, named=1222)
-PINNED_DIGEST = "369adb89f4ca28f4"
+PIGEONS = binding(["pigeon(1..9).", "hole(1..8)."], ["1 { in(P,H) : hole(H) } 1 :- pigeon(P).", ":- in(P,H), in(Q,H), P < Q."])
+GROUNDED = dict(pigeons=dict(ground=[1081, 499], named=931), inheritance=dict(ground=[164, 225], named=1222))
+SEARCHED = {("Darwin", "arm64"): dict(pigeons=dict(conflicts=37659, models=3116), inheritance=dict(conflicts=384, models=52160),
+                                      digest="369adb89f4ca28f4")}
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")

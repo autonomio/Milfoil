@@ -1138,21 +1138,25 @@ def _spend(size):
 
 
 def _written(symbol):
-    """How many characters a term takes written out, as str gives it, worked out once for each distinct term."""
-    todo = [symbol]
+    """How many characters a term takes written out, as str gives it, worked out once for each distinct term, whose
+    arguments are read once."""
+    todo = [(symbol, None)]
     while todo:
-        top = todo[-1]
+        top, arguments = todo[-1]
         if top in _SIZES:
             todo.pop()
             continue
-        if top.type == C.SymbolType.Function and top.arguments:
-            missing = [argument for argument in top.arguments if argument not in _SIZES]
+        if arguments is None:
+            arguments = top.arguments if top.type == C.SymbolType.Function else ()
+            missing = [argument for argument in arguments if argument not in _SIZES]
             if missing:
-                todo.extend(missing)
+                todo[-1] = (top, arguments)
+                todo.extend((argument, None) for argument in missing)
                 continue
-            count = len(top.arguments)
+        if arguments:
+            count = len(arguments)
             # name(a,b), -name(a,b), (a,b), and (a,) for a tuple of one
-            _SIZES[top] = (len(top.name) + (not top.positive) + 2 + sum(_SIZES[argument] for argument in top.arguments) + count - 1
+            _SIZES[top] = (len(top.name) + (not top.positive) + 2 + sum(_SIZES[argument] for argument in arguments) + count - 1
                            + (not top.name and count == 1))
         else:
             _SIZES[top] = len(str(top))
@@ -1193,6 +1197,48 @@ def _parts(symbol):
     return [f"{'' if symbol.positive else '-'}{symbol.name}/{len(symbol.arguments)}", [part(argument) for argument in symbol.arguments]]
 
 
+_KEYS = {}  # each atom's place among the atoms an answer lists, worked out once
+
+
+def _order(symbol):
+    """An atom's place among the atoms an answer lists: clingo's own order, by its signature and then its arguments, a
+    number by its value and a constant or a string by its characters, except that two terms nested inside an argument,
+    alike in signature, go the shorter first and then by their text. So terms that grow at each step are listed smallest
+    first. clingo's own comparison of two deep atoms costs the square of their depth, counted nowhere. This one costs no
+    more than their text, which is counted before anything is built from it."""
+    key = _KEYS.get(symbol)
+    if key is None:
+        _text(symbol)
+        key = _KEYS[symbol] = _rank(symbol, lambda term: tuple(_rank(argument, _written_out) for argument in term.arguments))
+    return key
+
+
+def _written_out(term):
+    text = str(term)  # part of an atom's text, counted with it
+    return len(text), text
+
+
+def _shallow(symbol):
+    """The same order as far as the signature of a term nested inside an argument, and no further. Nothing is written
+    out for it, so atoms alike that far keep the order they came in."""
+    return _rank(symbol, lambda term: tuple(_rank(argument, lambda nested: ()) for argument in term.arguments))
+
+
+def _rank(symbol, inner):
+    """A term's place in clingo's order: #inf, numbers, constants, negated constants, strings, then terms with
+    arguments, by sign, by how many arguments, by name and then by inner(term), and #sup last."""
+    kind = symbol.type
+    if kind == C.SymbolType.Number:
+        return (1, symbol.number)
+    if kind == C.SymbolType.String:
+        return (4, symbol.string)
+    if kind == C.SymbolType.Function:
+        if not symbol.arguments:
+            return (2 if symbol.positive else 3, symbol.name)
+        return (5, not symbol.positive, len(symbol.arguments), symbol.name, inner(symbol))
+    return (0,) if kind == C.SymbolType.Infimum else (6,)
+
+
 # The work.
 
 def _limits(job):
@@ -1206,6 +1252,7 @@ def _limits(job):
     Solver.budget, Solver.models, Solver.named, Solver.text = CONFLICTS, MODELS, NAMED, ANSWER
     _TEXTS.clear()
     _SIZES.clear()
+    _KEYS.clear()
 
 
 def work(job):
@@ -1249,7 +1296,7 @@ def work(job):
                 noted[symbol.name].add(symbol.arguments[0].number)
             else:
                 found.append(symbol)
-        return sorted(found)
+        return found
 
     # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out.
     main.ctl.assign_external(C.Function("__strict"), False)
@@ -1268,9 +1315,10 @@ def work(job):
         if not found:
             continue
         must, _ = main.solve(fixed(mask), mode="cautious", models=0, collect=shown)
-        for symbol in may[-1]:
+        may, must = sorted(may[-1], key=_order), sorted(must[-1], key=_order)
+        for symbol in may:
             atoms.setdefault(_text(symbol), symbol)
-        answer = (tuple(map(_text, must[-1])), tuple(map(_text, may[-1])))
+        answer = (tuple(map(_text, must)), tuple(map(_text, may)))
         if answer not in index:
             index[answer] = len(answers)
             answers.append(_kept(answer))
@@ -1292,8 +1340,8 @@ def work(job):
         _give_up(program, unknown, arises, ruled, cases, out)
     reference = sum(1 << k for k, item in enumerate(job["unknowns"]) if item.get("usual"))
     _doubts(program, [*facts, *choices, *rules, *probes], unknown, arises, silent, reference, combos, out, atoms)
-    # Every atom once, in clingo's own order, the order each answer lists its atoms in, so the parent can list them so too.
-    out["atoms"] = {text: _parts(symbol) for text, symbol in sorted(atoms.items(), key=lambda item: item[1])}
+    # Every atom once, in the order each answer lists its atoms in, so the parent can list them so too.
+    out["atoms"] = {text: _parts(symbol) for text, symbol in sorted(atoms.items(), key=lambda item: _order(item[1]))}
     out["conflicts"] = CONFLICTS - Solver.budget
     out["models"] = MODELS - Solver.models
     out["named"] = NAMED - Solver.named
@@ -1360,7 +1408,7 @@ def _doubts(program, statements, unknown, arises, silent, reference, combos, out
         return
     near = min(combos, key=lambda mask: (bin(mask ^ reference).count("1"), mask))
     out["doubted_at"] = near
-    facts = sorted(silent, key=lambda atom: (silent[atom], atom))[:SILENT]
+    facts = sorted(silent, key=lambda atom: (silent[atom], _shallow(atom)))[:SILENT]
     where = sorted(combos, key=lambda mask: (bin(mask ^ near).count("1"), mask))[:max(1, TRIES // len(facts))]
     out["silent_in"] = len(where)
     try:
@@ -1380,7 +1428,7 @@ def _doubts(program, statements, unknown, arises, silent, reference, combos, out
     index, answers = {}, []
 
     def shown(model):
-        return sorted(model.symbols(shown=True))
+        return list(model.symbols(shown=True))  # read while the model lasts, and counted as atoms read
 
     try:
         for atom in facts:
@@ -1396,8 +1444,9 @@ def _doubts(program, statements, unknown, arises, silent, reference, combos, out
                 wraps = any(symbol.name == "__wrap" for symbol in may[-1])
                 if wraps:
                     break
-                answer = (tuple(map(_text, must[-1])), tuple(map(_text, may[-1])))
-                for symbol in may[-1]:
+                may, must = sorted(may[-1], key=_order), sorted(must[-1], key=_order)
+                answer = (tuple(map(_text, must)), tuple(map(_text, may)))
+                for symbol in may:
                     atoms.setdefault(_text(symbol), symbol)
                 if answer not in index:
                     index[answer] = len(answers)

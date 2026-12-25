@@ -338,6 +338,9 @@ def _isolated(job):
     if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         raise ValueError(f"clingo was stopped after {SECONDS} second{'s' if SECONDS != 1 else ''} of computing. Narrow the ranges or "
                          "declare fewer unknowns")
+    if process.returncode in (-signal.SIGSEGV, -signal.SIGBUS):  # clingo's own stack, run out on writing a deep term
+        raise ValueError("clingo itself crashed, as it does when the answer's terms are nested too deep for it to show. Nest the terms "
+                         "less deeply, or ask about other predicates")
     said = " ".join(problem.decode("utf-8", "replace").split())
     if process.returncode or not out.strip():
         if not said:
@@ -741,7 +744,7 @@ def _follows(reading):
     distinct = set(reading.cases.values())  # each answer once, however many cases share it
     musts = [set(reading.shown(reading.answers[index][0])) for index in distinct]
     mays = set().union(*(set(reading.shown(reading.answers[index][1])) for index in distinct))
-    # clingo's own order, in which the process lists every atom and every answer, so a sentence's order too
+    # The order the process lists every atom and every answer in, clingo's own but inside nested terms, so a sentence's too
     order = {atom: at for at, atom in enumerate(reading.atoms)}
     ranked = lambda atoms: sorted(atoms, key=lambda atom: (order.get(atom, len(order)), atom))
     every, some = ranked(set.intersection(*musts)), ranked(mays - set.intersection(*musts))
