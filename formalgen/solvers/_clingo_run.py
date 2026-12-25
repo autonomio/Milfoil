@@ -2043,9 +2043,10 @@ def _odd_atoms(program, below, looped):
     what it reads and what it makes, as each rule does in _looped, so the graph grows as the ground program does, not as
     each head times its body. An atom of a loop's kinds is the only kind that can share a part with one, so only those
     and clingo's own atoms, which stand for what a count, a conditional literal or not not reads, are kept. Grounded
-    once, under its own count of statements, so a program that grows past the limit stops here as the search would. None
-    where clingo would not ground it, or where its ranges go past the limit before it starts, which the search then
-    says, as it says why."""
+    once, with each combination of values a rule goes through counted as the search counts it (Counts), under a count of
+    statements of its own, so a program that grows past the limit stops here as the search would. None where clingo
+    would not ground it, or where its ranges go past the limit before it starts, which the search then says, as it says
+    why."""
     heads = [number for number in looped if number in below and all(
         statement.head.ast_type.name == "Literal" for statement in program.entries[number]["statements"])]
     if not heads:
@@ -2054,6 +2055,12 @@ def _odd_atoms(program, below, looped):
                     for statement in item["statements"]), *(item["statements"][0] for item in program.unknowns)]
     if sum(_ranges(statement) for statement in statements) > GROUND:
         return None
+    counted = [statement for item in program.entries if item["section"] == "facts" for statement in item["statements"]]
+    for number, item in enumerate(program.entries):
+        if item["section"] != "facts" and number in below:
+            counts = Counts(number)  # each combination of values counts, as in the search, so the same limit stops it
+            counted += [*(counts.rule(statement) for statement in item["statements"]), *counts.rules]
+    statements = [*counted, *(item["statements"][0] for item in program.unknowns)]
     reading = _Grounded(set().union(*(looped[number] for number in heads)))
     ctl = C.Control(["--warn=none"], logger=lambda code, message: None)
     ctl.register_observer(reading)

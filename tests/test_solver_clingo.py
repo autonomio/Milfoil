@@ -1430,6 +1430,17 @@ class FifthReviewTests(unittest.TestCase):
                               ["{ sick(anna) }.", "{ tired(anna) }.", "{ home(anna) } :- not works(anna)."])).details
         self.assertEqual(details["shows"]["combos"], [[0, 3, 0], [1, 3, 0], [2, 7, -1], [3, 7, -1], [6, 7, -1], [7, 7, -1]])
 
+    def test_the_rules_a_loop_is_read_from_are_counted_as_the_search_counts_them(self):
+        # Ninth review, R1. Where a loop goes round is read from the rules beneath the conditions, grounded once more. As
+        # written, a count or a conditional literal over every pair of values was built whole before anything counted it:
+        # over n(1..5000) it took clingo past 1 GB, and the answer was an error, where the search counts each combination
+        # of values and stops at once. Each rule there is counted as the search counts it, so the same limit stops it.
+        grew = "grew past 200,000 ground statements before the search began"
+        for rule in ("p(X) :- n(X), #count { Y : b(Y), m(Y), Y != X } >= 999.", "p(X) :- n(X), b(Y) : m(Y), Y != X."):
+            with self.subTest(rule=rule):
+                self.stopped(binding(["n(1..5000).", "m(1..1000)."], [rule, "b(Y) :- m(Y), not p(Y)."], ["{ u } :- not b(1)."],
+                                     ask=["b/1"]), grew)
+
     def test_a_loop_only_an_unknown_without_its_condition_sets_off_rules_nothing_out(self):
         # Sixth review, N1. home(anna) can be so only where anna is sick, and there the loop never fires. The second look
         # took each unknown as so whatever its condition, set the loop off, and called home(anna) without sick(anna),
