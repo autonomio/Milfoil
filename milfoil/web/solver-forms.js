@@ -17,7 +17,8 @@
 //                                world, and its own mark on that thread (milfoil/web/solvers/README.md, "The thread").
 // check is the solver's evidence. context is {claim, checks, model}: the claim it answered, every check on that claim, and
 // the claim's small model as it was asked, if it had one. copy is true where the page draws the sentence a second time,
-// and such a form keeps its live words to itself unless the reader is working in it.
+// and such a form keeps its live words to itself unless the reader is working in it. voice is voice() below, for a form
+// whose words should speak only where the reader works.
 // world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
 // quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
 // from details.shows alone, and says so where it has nothing for that world. It follows every pull itself, and the page
@@ -25,6 +26,55 @@
 // when the page is drawn again for something else.
 
 export const SHOWS=256*1024;
+
+// Where the reader works: the element the focus went to, a key, a click or a pointer pressed, last, with every element
+// it stood in then, and whether a pointer is held now, as in a drag. Live words on the page speak only where the reader
+// works, so that what the page changes for another claim, or a press elsewhere, is not read out, and a drag is read out
+// once, when it lets go.
+const reader={path:[],held:false,owed:new Set()};
+const work=event=>{
+  const path=[];
+  for (let node=event.target; node; node=node.parentNode ?? node.host) path.push(node);
+  reader.path=path;
+};
+const MODIFIERS=new Set(["Shift","Control","Alt","Meta"]);
+globalThis.addEventListener?.("focusin",work,true);
+globalThis.addEventListener?.("click",work,true);
+// A key other than a modifier means no drag goes on, even where a pointer let go outside the window unheard.
+globalThis.addEventListener?.("keydown",event=>{ work(event); if (!MODIFIERS.has(event.key)) reader.held=false; },true);
+globalThis.addEventListener?.("pointerdown",event=>{ work(event); reader.held=true; },true);
+// Once the pointer lets go, and what letting go changes is written, the words that waited are read out, each once.
+const release=()=>setTimeout(()=>{
+  reader.held=false;
+  const owed=[...reader.owed];
+  reader.owed.clear();
+  for (const again of owed) again();
+});
+for (const type of ["pointerup","pointercancel"]) globalThis.addEventListener?.(type,release,true);
+
+// Whether the reader works in scope, an element: the focus, a key or a press was last in it.
+export const working=scope=>!!scope && reader.path.includes(scope);
+
+// voice(region, scope) gives say(...nodes), which puts nodes, or strings, in place of what a live region holds. scope()
+// is the element the words belong to, such as a claim's item, or a copy of a form. They are read out only where the reader
+// works in it, and only when they change. Elsewhere they change quietly. While a pointer is held, they wait, and are read
+// out once, as they stand when it lets go.
+export function voice(region, scope) {
+  const again=()=>{
+    if (!region.isConnected || !working(scope())) return;
+    region.setAttribute("aria-live","polite");
+    // The same words, put in afresh, are read out.
+    region.append(...region.childNodes);
+  };
+  return (...nodes)=>{
+    const text=nodes.map(node=>typeof node==="string" ? node : node.textContent).join("");
+    if (text===region.textContent) return;
+    const here=working(scope());
+    region.setAttribute("aria-live",here && !reader.held ? "polite" : "off");
+    region.replaceChildren(...nodes);
+    if (here && reader.held) reader.owed.add(again);
+  };
+}
 
 // Whether a check's details.shows, if it has one, is a JSON object small enough to draw from.
 export function fits(check) {
@@ -106,7 +156,7 @@ export function solverForms(cards={}, {load=name=>import("./solvers/"+name+".js"
     return module(name).then(form=>{
       try { form?.glyph?.(sentence,check); } catch { /* The sentence still reads. */ }
       let made=null;
-      try { if (typeof form?.show==="function") made=form.show(place,check,context)||{}; } catch { made=null; }
+      try { if (typeof form?.show==="function") made=form.show(place,check,{...context,voice})||{}; } catch { made=null; }
       if (!made) {
         place.remove();
         return null;

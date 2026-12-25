@@ -22,7 +22,11 @@ Element.prototype.after ??= function (...nodes) {
     parent.childNodes.splice(at++, 0, node);
   }
 };
-const {SHOWS, fits, solverForms, keepFocus} = await import("../milfoil/web/solver-forms.js");
+// The window hears where the reader works: a key, the focus or a pointer pressed, and a pointer let go.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+const fire = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+const {SHOWS, fits, solverForms, keepFocus, voice, working} = await import("../milfoil/web/solver-forms.js");
 const form = await import("./solver_form.mjs");
 
 const failures = [];
@@ -61,8 +65,10 @@ expect(sentence.querySelector(".glyph")?.dataset.runs === "3", "the glyph reads 
 const place = first.children[1];
 expect(place?.className === "solver-form" && place.dataset.solver === "sympy", "the form does not stand after its sentence");
 expect(first.children[2]?.textContent === "The next line.", "the form pushed past the line after its sentence");
-expect(form.seen.shows.length === 1 && form.seen.shows[0].place === place && form.seen.shows[0].context === context,
+const given = form.seen.shows[0]?.context;
+expect(form.seen.shows.length === 1 && form.seen.shows[0].place === place && given?.claim === context.claim && given?.checks === context.checks,
   "show is given its place, the check and the claim with its checks");
+expect(given?.voice === voice, "show is not given the page's voice, for words that speak only where the reader works");
 expect(place.querySelectorAll("li").length === 3, "the form drew what the solver returned");
 expect(document.head.children.filter(link => link.href === "/solvers/sympy.css").length === 1, "the form's style is not linked once");
 
@@ -238,6 +244,57 @@ Date.now = realNow;
   run();
   expect(document.activeElement === lost, "a control with no name was looked for in the form drawn again");
   globalThis.requestAnimationFrame = raf;
+}
+
+// Live words speak only where the reader works, and only when they change. Elsewhere they change quietly. A press
+// elsewhere leaves the focus where it was, but the reader works where they pressed. A drag is read out once, at its end.
+{
+  const page = new Element("div"), item = add(page, "li"), other = add(page, "li");
+  const region = add(item, "p"), knob = add(item, "button"), away = add(other, "button"), copy = add(other, "div"), ring = add(copy, "select");
+  const copied = add(copy, "p");
+  page.connected = true;
+  const heard = [];
+  for (const node of [region, copied]) {
+    const replace = node.replaceChildren, append = node.append;
+    let inside = false;
+    node.replaceChildren = function (...nodes) {
+      inside = true;
+      try { replace.apply(this, nodes); } finally { inside = false; }
+      if (this.getAttribute("aria-live") !== "off") heard.push([this === region ? "item" : "copy", this.textContent]);
+    };
+    node.append = function (...nodes) {
+      append.apply(this, nodes);
+      if (!inside && this.getAttribute("aria-live") !== "off") heard.push([this === region ? "item" : "copy", this.textContent]);
+    };
+  }
+  const say = voice(region, () => item), sayCopy = voice(copied, () => copy);
+  const told = () => JSON.stringify(heard.splice(0));
+  fire("focusin", knob);
+  expect(working(item) && !working(other), "the focus in an item is not where the reader works");
+  say("One");
+  expect(told() === '[["item","One"]]' && region.getAttribute("aria-live") === "polite", "words where the reader works were not read out");
+  say("One");
+  expect(told() === "[]", "words that did not change were read out again");
+  fire("focusin", away);
+  say("Two");
+  expect(region.textContent === "Two" && told() === "[]" && region.getAttribute("aria-live") === "off",
+    "words changed where the reader does not work were read out");
+  // The focus in the copy, and a press elsewhere, as on the reading's thread: the copy is quiet, and the item's words
+  // wait for the press to let go.
+  fire("focusin", ring);
+  sayCopy("Copied");
+  expect(told() === '[["copy","Copied"]]', "the copy the reader works in was not read out");
+  fire("pointerdown", knob);
+  for (const step of ["Three", "Four", "Five"]) { say(step); sayCopy(step + " copied"); }
+  expect(told() === "[]", "a drag was read out at its steps");
+  fire("pointerup", knob);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  expect(told() === '[["item","Five"]]', "a drag was not read out once, as it stands when it lets go, where the reader pressed");
+  // A key in the copy, where the focus stayed: the reader works there again.
+  fire("keydown", ring);
+  sayCopy("Six copied");
+  say("Six");
+  expect(told() === '[["copy","Six copied"]]', "a key where the focus stayed did not bring the words back there");
 }
 
 console.log(failures.length + " problems");

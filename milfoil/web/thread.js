@@ -17,6 +17,9 @@ import {compact, rerun} from "./rerun.js";
 const NS = "http://www.w3.org/2000/svg";
 const finite = Number.isFinite;
 const words = name => name.replaceAll("_", " ");
+// Whether an object the data gives has a name of its own. A quantity may be named as an object's own members are, such as
+// toString or constructor, and a lookup by such a name must not find what every object has.
+const owns = (object, name) => object != null && Object.hasOwn(object, name);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const f = v => (Math.round(v * 100) / 100).toString();
 const near = (a, b, width) => Math.abs(a - b) <= 1e-9 * (Math.abs(width) + Math.abs(a) + Math.abs(b));
@@ -59,7 +62,7 @@ export function ruleOf(checks, domain) {
     const rule = check?.details?.shows?.rule;
     if (!rule || typeof rule !== "object" || typeof rule.result !== "string" || !Array.isArray(rule.names) || !rule.names.length) continue;
     const {result, names, gives, reach, scales, order} = rule;
-    if (!names.every(name => typeof name === "string" && domain?.[name] && domain[name].high > domain[name].low)) continue;
+    if (!names.every(name => typeof name === "string" && owns(domain, name) && domain[name].high > domain[name].low)) continue;
     if (!gives || typeof gives !== "object" || !Array.isArray(gives[result]) || !isTree(gives[result][0])) continue;
     if (!Object.entries(gives).every(([k, ways]) => (k === result || names.includes(k)) && Array.isArray(ways) && ways.every(t => isTree(t)))) continue;
     if (!Array.isArray(reach) || reach.length !== 2 || !reach.every(finite) || !(reach[0] < reach[1])) continue;
@@ -84,6 +87,56 @@ export function settledHere(was, now, asked) {
   return asked != null && claimed(was) && claimed(now) && text(now) === text(asked);
 }
 
+// The views of what is inspected that a page settles into its canvas view itself: a claim's pull or its reset, a figure's
+// case or rerun. The page sends one write at a time. A view asked for while one is in flight waits for it, the newest
+// only, and goes next, so none is dropped and the view ends as the reader left it. Each view asked for is a token of its
+// own, with the page it was asked on: a page drawn again since shows none of it.
+export function settles() {
+  let drawn = 0, flying = null, waiting = null, answering = null;
+  return {
+    // A view asked for now. It goes at once, or waits where a write is in flight. thread is the claim's, for a claim's view.
+    ask(inspect, thread = null, busy = false) {
+      const asked = {inspect, thread, page:drawn};
+      if (busy) waiting = asked;
+      else flying = asked;
+      return asked;
+    },
+    // Once the write in flight is done: the view that waited for it, which goes now, or null.
+    next() {
+      const asked = waiting;
+      waiting = null;
+      if (asked) flying = asked;
+      return asked;
+    },
+    // What the canvas view holds once the views asked for have gone, now being what it holds now.
+    will(now) { return (waiting ?? flying)?.inspect ?? now; },
+    // The answer about to be drawn: to one of these views, or to another write (null).
+    answer(asked) { answering = asked; },
+    // That answer is drawn, or its write failed.
+    done(asked) {
+      if (answering === asked) answering = null;
+      if (asked && flying === asked) flying = null;
+    },
+    // Whether the answer drawn is the page's own claim view, on show already, so the page is not drawn again: the answer to
+    // a claim's view asked for on this page, or to any claim's view while a newer claim's view of this page waits. The page
+    // shows that one already, and it goes next.
+    own(was, now) {
+      if (!answering) return false;
+      const ahead = waiting?.thread && waiting.page === drawn;
+      return settledHere(was, now, ahead ? now : answering.page === drawn ? answering.inspect : null);
+    },
+    // Once the page's own claim view is drawn, each other claim's thread is put back: the canvas view no longer keeps its
+    // pull. A thread whose own view waits to go is left as it is, since that view takes the canvas view's place next.
+    others(threads, now) {
+      for (const {ours, thread} of threads) if (!ours(now) && waiting?.thread !== thread) thread.reset();
+    },
+    // The page is drawn again: what it showed is gone.
+    redrawn() { drawn++; },
+    // The page shows another inquiry, which a view waiting does not belong to.
+    drop() { waiting = null; },
+  };
+}
+
 // The claim's world: what each quantity is, and what the rule says the result is there.
 function worlds(rule, domain, names) {
   const saved = Object.fromEntries(names.map(name => [name, domain[name].best ?? (domain[name].low + domain[name].high) / 2]));
@@ -95,7 +148,7 @@ function worlds(rule, domain, names) {
   };
   // The value of one quantity that gives this result with the others held, from the rule turned, if it has one there.
   function turn(name, target, values) {
-    const ways = rule?.gives[name];
+    const ways = rule && owns(rule.gives, name) ? rule.gives[name] : null;
     if (!ways) return null;
     const {low, high} = domain[name], width = high - low;
     let best = null;
@@ -132,6 +185,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   const names = rule ? rule.names : Object.keys(domain).filter(name => domain[name].high > domain[name].low);
   if (!names.length) return null;
   const units = claim.units ?? {};
+  const unitOf = name => owns(units, name) ? units[name] : "";
   const result = rule?.result ?? null;
   const {saved: best, result: resultAt, turn} = worlds(rule, domain, names);
   const start = {...best, ...(result ? {[result]:resultAt(best)} : {})};
@@ -143,12 +197,12 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   const straight = !!rule?.scales;
   // Pulling the result holds the scale at the far end and moves the next one the rule can be turned to give, as a line
   // turned about its far end crosses it.
-  const movers = order.filter(name => name !== result && rule?.gives[name]).reverse();
+  const movers = order.filter(name => name !== result && rule && owns(rule.gives, name)).reverse();
   if (order[0] !== result && movers.length > 1) movers.push(movers.splice(movers.indexOf(order[0]), 1)[0]);
   const label = name => words(name) + (name === result && rule.occasions > 1 ? " each time" : "");
   const step = name => nice((ranges[name][1] - ranges[name][0]) / 100);
   // A value as the Assuming line says it.
-  const say = (name, v) => compact(v, {scale:1, offset:0, unit:units[name] ?? ""});
+  const say = (name, v) => compact(v, {scale:1, offset:0, unit:unitOf(name)});
 
   const figure = document.createElement("figure");
   figure.className = "thread";
@@ -202,13 +256,15 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   frameBox();
   const px = p => ({x:G.left + (p.x - box.x0) / (box.x1 - box.x0) * (G.right - G.left),
                     y:G.bottom - (p.y - box.y0) / (box.y1 - box.y0) * (G.bottom - G.top)});
+  // A form asks by name, so a name the thread has no scale for finds none.
   const at = (name, v) => {
-    if (!unit[name] || !finite(v)) return null;
+    if (!owns(unit, name) || !finite(v)) return null;
     const p = unit[name](v);
     return finite(p.x) && finite(p.y) ? px(p) : null;
   };
   // The way along a scale at a value, on the page, as a unit step.
   function along(name, v) {
+    if (!owns(ranges, name)) return {x:0, y:-1};
     const [lo, hi] = ranges[name], d = (hi - lo) / 2000;
     const p = at(name, clamp(v - d, lo, hi)), q = at(name, clamp(v + d, lo, hi));
     if (!p || !q) return {x:0, y:-1};
@@ -232,9 +288,9 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   // The world for the givens the reader moved. Pulling the result runs the rule backwards on one quantity.
   function complete(fixed, last) {
     const now = {...best};
-    for (const name of names) if (fixed && name in fixed) now[name] = clamp(fixed[name], ...ranges[name]);
+    for (const name of names) if (owns(fixed, name)) now[name] = clamp(fixed[name], ...ranges[name]);
     if (!result) return now;
-    if (last === result && fixed && result in fixed) {
+    if (last === result && owns(fixed, result)) {
       const target = fixed[result];
       let moved = false;
       for (const name of movers) {
@@ -262,9 +318,11 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
 
   const givens = order.filter(name => name !== result || movers.length).map(name => ({
     key:name, label:label(name), value:start[name], step:step(name), min:ranges[name][0], max:ranges[name][1],
-    shown:{scale:1, offset:0, unit:units[name] ?? ""}, unit:units[name] ?? ""}));
+    shown:{scale:1, offset:0, unit:unitOf(name)}, unit:unitOf(name)}));
   let last = null, before = {};
   const parts = [];
+  // The givens the reader has moved, as they settle into the canvas view, or null for the claim's own world.
+  const fixedNow = () => parts.reduce((so, hooks) => ({...so, ...hooks.kept?.()}), {}).fixed ?? null;
   const scene = {
     values:() => ({}),
     add(nodes, hooks) { parts.push(hooks); head.append(...nodes); },
@@ -274,7 +332,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
       scene.timer = setTimeout(() => {
         if (!figure.isConnected) return;
         if (pressed || parts.some(hooks => hooks.busy?.())) return scene.later(150);
-        const now = parts.reduce((so, hooks) => ({...so, ...hooks.kept?.()}), {}).fixed ?? null;
+        const now = fixedNow();
         if (JSON.stringify(now) !== JSON.stringify(saved ?? null)) { saved = now; settle?.(now); }
       }, delay);
     },
@@ -290,7 +348,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
       changed.map(g => say(g.key, from[g.key])).join(", ") + ". " + said() + " What does this change?",
     post:async asked => {
       const fixed = asked.fixed ?? {};
-      last = Object.keys(fixed).find(k => !(k in before) || !near(fixed[k], before[k], 0)) ?? last;
+      last = Object.keys(fixed).find(k => !owns(before, k) || !near(fixed[k], before[k], 0)) ?? last;
       before = {...fixed};
       const w = complete(fixed, last);
       pulled = w;
@@ -301,11 +359,11 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
 
   // The world on show: the claim's, a pull the page worked out, or a kept one drawn again.
   function current() {
-    const fixed = parts.reduce((so, hooks) => ({...so, ...hooks.kept?.()}), {}).fixed;
+    const fixed = fixedNow();
     if (!fixed) return {...start};
     if (pulled && pulledFor === JSON.stringify(fixed)) return pulled;
     before = {...fixed};
-    return complete(fixed, result && result in fixed && !names.some(name => name in fixed) ? result : null);
+    return complete(fixed, result && owns(fixed, result) && !names.some(name => owns(fixed, name)) ? result : null);
   }
   function said() {
     if (!result) return "No rule was worked out for this claim.";
@@ -445,10 +503,10 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     const width = text => text.length * (G.small ? 6.4 : 7) + 6;
     const apart = (a, b) => a.x1 <= b.x0 || a.x0 >= b.x1 || a.y1 <= b.y0 || a.y0 >= b.y1;
     const scales = order.map(name => traced[name].map(p => px(p)));
-    const named = name => label(name) + (units[name] ? ", " + units[name] : "");
+    const named = name => label(name) + (unitOf(name) ? ", " + unitOf(name) : "");
     const texts = name => {
       const all = [named(name)], plain = label(name);
-      if (units[name]) all.push(plain);
+      if (unitOf(name)) all.push(plain);
       for (let n = plain.length - 3; n >= 5; n -= 3) all.push(plain.slice(0, n).trimEnd() + "…");
       return all;
     };
@@ -561,7 +619,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
       const p = points[i];
       knobs[name].setAttribute("visibility", p ? "visible" : "hidden");
       if (p) knobs[name].setAttribute("transform", `translate(${f(p.x)} ${f(p.y)})`);
-      knobs[name].classList.toggle("moved", name in (moved(world) ?? {}));
+      knobs[name].classList.toggle("moved", owns(moved(world), name));
     });
     note.textContent = !rule ? "No solver worked out a rule for this claim, so the thread ends at the last quantity. The page cannot say what this world gives." :
       !finite(world[result]) ? "The formula does not apply in this world." :
@@ -692,12 +750,15 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     node:figure,
     // A form arrived or left: draw the marks again and pass it the pull on show.
     refresh() { told = "null"; tell(); marks(); watch(); },
-    // The canvas view keeps one claim's pull. Once another claim's pull takes its place there, this thread goes back to the
-    // claim's own world and tells its forms, as Reset does, but leaves the focus where it is and settles nothing.
+    // The canvas view keeps one claim's pull. Once another claim's pull takes its place there, this thread's pull is no
+    // longer saved, and the thread goes back to the claim's own world and tells its forms, as Reset does, but leaves the
+    // focus where it is and settles nothing. A thread the reader has moved since it last settled, or holds by a knob, is
+    // newer than that pull: it keeps its world, and settles it into the view once let go.
     reset() {
-      if (!figure.isConnected || !moved(world)) return;
+      if (!figure.isConnected) return;
+      const idle = !pressed && !parts.some(hooks => hooks.busy?.()) && JSON.stringify(fixedNow()) === JSON.stringify(saved ?? null);
       saved = null;
-      handle.reset();
+      if (idle && moved(world)) handle.reset();
     },
     dispose() {
       removeEventListener("scroll", watch, {capture:true});
