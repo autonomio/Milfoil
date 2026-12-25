@@ -713,8 +713,8 @@ class _Code:
         if math.isfinite(w.at(best)) and not w.holds(float(w.at(best))):
             point, safe = {name: best[name] for name in w.free}, 0.0
             self.safe, self.first = 0.0, True
-            self.written, _ = _readable(w, point, own=True)
-            point = self.written or point
+            self.written, self.extra = _readable(w, point, own=True)
+            point, self.extra = (self.written, self.extra) if self.written else (point, None)  # Else every digit it has.
         else:
             found, point = self.search(1.0)
             if found != "case":

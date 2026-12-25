@@ -508,11 +508,23 @@ def _fails(m, point, page=True):
     return not m.holds(result) if found is None else found
 
 
+def _order(width):
+    """The power of ten of a range's width, floor(log10(width)), counted on the decimal Python reads and not with the
+    platform's log10, so that every computer places the same digits."""
+    return Decimal(repr(float(width))).adjusted()
+
+
+def _printed(m, point, extra):
+    """Whether the sentence, naming a case with extra digits, prints the very values of the case."""
+    return all(float(f"{m.snap(name, value, extra):.12g}") == value for name, value in point.items())
+
+
 def _readable(m, point, bounds=None, away=None, own=False):
-    """A failing case as the page may hold it, and the extra digits it needs: at most six significant ones, so that the
-    page's six-digit copy is the case itself, and inside the ranges or other bounds. A value past the box proved around
-    it that no longer fails rounded to the nearest is rounded away from the box. With own, the point's own six digits
-    come first. None where no such case fails."""
+    """A failing case as the page may hold it, and the extra digits the sentence needs to print it: at most six
+    significant ones, so that the page's six-digit copy is the case itself, and inside the ranges or other bounds. A
+    value past the box proved around it that no longer fails rounded to the nearest is rounded away from the box. With
+    own, the point's own six digits come first. None where no such case fails, and extra None where the sentence must
+    print every digit."""
     bounds = bounds or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
 
     def candidates():
@@ -523,7 +535,7 @@ def _readable(m, point, bounds=None, away=None, own=False):
                 rounded = {}
                 for name, value in point.items():
                     row, (low, high), side = m.quantities[name], bounds[name], (away or {}).get(name)
-                    places = 2 + extra - math.floor(math.log10(row["high"] - row["low"]))
+                    places = 2 + extra - _order(row["high"] - row["low"])
                     way = ROUND_HALF_EVEN
                     if outward and side:
                         way = ROUND_CEILING if value > side[1] else ROUND_FLOOR if value < side[0] else ROUND_HALF_EVEN
@@ -538,18 +550,21 @@ def _readable(m, point, bounds=None, away=None, own=False):
             continue
         tried.add(key)
         if _fails(m, rounded):
-            return rounded, extra
+            return rounded, next((more for more in range(extra, extra + 3) if _printed(m, rounded, more)), None)
     return None, None
 
 
 def _said(m, point, bounds=None):
     """A failing case as the sentence names it where six digits hold none: rounded as far as it still fails, to the
-    digits the sentence prints. Where no rounding fails, every digit it has, and extra None."""
+    digits the sentence prints. A rounding the end of a range cuts off counts only where the sentence prints the value
+    the end leaves, so that it never names a case Z3 did not check. Where no rounding fails, every digit it has, and
+    extra None."""
     bounds = bounds or {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in point}
     for extra in range(12):
         rounded = {name: float(f"{min(max(m.snap(name, value, extra), bounds[name][0]), bounds[name][1]):.12g}")
                    for name, value in point.items()}
-        if all(bounds[name][0] <= value <= bounds[name][1] for name, value in rounded.items()) and _fails(m, rounded, page=False):
+        if all(bounds[name][0] <= value <= bounds[name][1] for name, value in rounded.items()) and _printed(m, rounded, extra) \
+                and _fails(m, rounded, page=False):
             return rounded, extra
     return point, None
 
@@ -617,7 +632,7 @@ def _starts(m):
 
 def _inner(low, high, width):
     """A proved range rounded inwards, to digits that survive six significant ones, on the decimals Z3 reads."""
-    digits = 3 - math.floor(math.log10(width))
+    digits = 3 - _order(width)
     return _written(low, digits, ROUND_CEILING), _written(high, digits, ROUND_FLOOR)
 
 

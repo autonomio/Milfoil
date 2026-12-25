@@ -224,6 +224,31 @@ class SmallModelTests(unittest.TestCase):
         self.assertNotIn("closest", found["details"]["shows"])
         self.assertNotIn("beyond", found["details"]["shows"])
 
+    def test_the_sentence_names_only_a_case_z3_checked(self):
+        """From the second review. Where no six-digit case fails, the sentence rounded the case Z3 checked, x 0.9999999 at
+        the end of its range, once more, and named x 1: past the range, where the claim holds. It now names a case inside
+        the ranges that fails."""
+        top = {"x": {"low": 0, "high": 0.9999999}}
+        for quantities, formula, unwritten in ((top, "abs(x - 0.99999975)", True), (top | {"y": {"low": 0, "high": 1}}, "abs(x - 0.99999975) + y*1e-9", True),
+                                               ({"x": {"low": 1e-7, "high": 1}}, "abs(x - 0.00000025)", False),
+                                               ({"x": {"low": 1.0, "high": 1.000001}, "y": {"low": 0, "high": 1}}, "(x - 1)*1e6 + y", True)):
+            model = {"quantities": quantities, "result": "r", "formula": formula, "claim": [">", 2e-7] if "abs" in formula else ["<", 1.5]}
+            with self.subTest(formula):
+                found = ask(model)
+                says, m = found["details"]["says"], Model(model)
+                self.assertEqual(found["status"], "counterexample", says)
+                case = {name: float(value) for name, value in re.findall(r"(\w+) (-?\d[\d.e+-]*)", re.search(r"fails is (.*?), where", says).group(1))}
+                self.assertEqual(set(case), set(quantities), says)
+                self.assertTrue(all(row["low"] <= case[name] <= row["high"] for name, row in quantities.items()), says)
+                self.assertFalse(m.holds(float(m.at({**m.best(), **case}))), says)
+
+    def test_digits_are_counted_on_the_decimal_not_with_the_platforms_log10(self):
+        """From the second review. The places of a case and of a box came from math.log10, which is the platform's own:
+        a width within a hair of a power of ten could give other digits on another computer."""
+        from formalgen.solvers.z3 import _inner, _order
+        self.assertEqual([_order(width) for width in (1000.0, 0.001, 1e-12, 0.3 - 0.2, 100 - 1e-14, 35, 0.9999999)], [3, -3, -12, -2, 1, 1, -1])
+        self.assertEqual(_inner(0.21234567, 0.28765432, 0.3 - 0.2), (0.21235, 0.28765))
+
     def test_exp_log_sine_and_powers_give_the_same_bits_on_every_computer(self):
         """Z3's arithmetic on the interval path and at a point is made of + - * / and sqrt, which IEEE 754 rounds exactly,
         so every computer gives these bits. Each lies within two units in the last place of the true value."""
