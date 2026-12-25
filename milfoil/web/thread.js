@@ -76,6 +76,11 @@ export function ruleOf(checks, domain) {
   return null;
 }
 
+// Whether two pulls are the same: the same names with the same values, in whatever order the names come. The desk sends
+// a pull back with its names in an order of its own, so a thread drawn from the canvas view holds them in that order.
+const pullKey = pull => JSON.stringify(pull && Object.keys(pull).sort().map(name => [name, pull[name]]));
+const samePull = (a, b) => pullKey(a ?? null) === pullKey(b ?? null);
+
 // Whether the canvas view changed only to the claim's pull that this page settled itself, asked: what it settled into.
 // The thread shows that world already, and has told the claim's forms, so the page need not be drawn again: its forms
 // keep what the reader did in them, and the focus stays where it was. A view that came from elsewhere, or one a figure
@@ -94,13 +99,22 @@ export function settledHere(was, now, asked) {
 // showed when it was asked, its inquiry, page and turn. The desk clears what is inspected wherever one of those changes,
 // so a view still waiting when the page moves on never goes: it would land on whatever the page shows then.
 export function settles() {
-  let drawn = 0, flying = null, waiting = null, answering = null, at = null;
+  let drawn = 0, flying = null, waiting = null, answering = null, at = null, unsaved = false;
   return {
     // A view asked for now. It goes at once, or waits where a write is in flight. thread is the claim's, for a claim's view.
     ask(inspect, thread = null, busy = false) {
       const asked = {inspect, thread, page:drawn, at};
-      if (busy) waiting = asked;
-      else flying = asked;
+      if (busy) {
+        // A figure's view that waits, taken over by a view of something else, goes no more, though the page shows it. The
+        // answer to the view that took its place is not the page's own, so the page is drawn from the canvas view. A claim's
+        // thread taken over is put back instead (others).
+        if (waiting) asked.over = waiting.over || !waiting.thread && (thread !== null || waiting.inspect?.element !== inspect?.element);
+        waiting = asked;
+      } else {
+        // A view that goes at once takes the place of one still waiting, which would go after it.
+        flying = asked;
+        waiting = null;
+      }
       return asked;
     },
     // Once the write in flight is done: the view that waited for it, which goes now, or null.
@@ -123,7 +137,7 @@ export function settles() {
     // a claim's view asked for on this page, or to any claim's view while a newer claim's view of this page waits. The page
     // shows that one already, and it goes next.
     own(was, now) {
-      if (!answering) return false;
+      if (!answering || answering.over) return false;
       const ahead = waiting?.thread && waiting.page === drawn;
       return settledHere(was, now, ahead ? now : answering.page === drawn ? answering.inspect : null);
     },
@@ -132,8 +146,17 @@ export function settles() {
     others(threads, now) {
       for (const {ours, thread} of threads) if (!ours(now) && waiting?.thread !== thread) thread.reset();
     },
+    // A view the server refused because the inquiry changed goes again only while it is the newest asked for, and the page
+    // it was asked on is still the one drawn. Where the page was drawn anew for something else, as a Keep from elsewhere,
+    // it goes again on the same inquiry, page and turn while the canvas view is as it was when it went (untouched).
+    again(asked, untouched = false) { return flying === asked && !waiting && (asked.page === drawn || untouched && asked.at === at); },
+    // A view of the page's own that the server did not save, as the page shows it: the page is drawn again from the canvas
+    // view once the inquiry is read again.
+    fail(asked) { if (asked && asked.page === drawn) unsaved = true; },
+    // Whether the page shows a view the server did not save, asked as the page is about to be drawn.
+    lost() { const was = unsaved; unsaved = false; return was; },
     // The page is drawn again: what it showed is gone.
-    redrawn() { drawn++; },
+    redrawn() { drawn++; unsaved = false; },
     // What the page shows now, as one key of its inquiry, page and turn. A view waiting that was asked while the page
     // showed something else does not belong to it, and never goes.
     shows(where) {
@@ -186,7 +209,7 @@ function worlds(rule, domain, names) {
  *   settle    settle(fixed or null), keeps the pull in the canvas view once the reader lets go
  *   kept      pulls kept on the turn, each {name: value}, with keep(fixed) and unkeep(entry) to change them
  *   ask       ask(text), drafts a question about the pull
- * Returns {node, refresh(), reset(), dispose()}.
+ * Returns {node, refresh(), reset(), flush(), dispose()}.
  */
 export function drawThread({holder, context, forms = null, add, button, icon, ask = null, kept = [], keep = null, unkeep = null,
                         saved = null, settle = null, key = ""}) {
@@ -346,7 +369,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
         if (!figure.isConnected) return;
         if (pressed || parts.some(hooks => hooks.busy?.())) return scene.later(150);
         const now = fixedNow();
-        if (JSON.stringify(now) !== JSON.stringify(saved ?? null)) { saved = now; settle?.(now); }
+        if (!samePull(now, saved)) { saved = now; settle?.(now); }
       }, delay);
     },
     commit() { scene.later(0); },
@@ -763,13 +786,23 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     node:figure,
     // A form arrived or left: draw the marks again and pass it the pull on show.
     refresh() { told = "null"; tell(); marks(); watch(); },
+    // The page is about to be drawn anew. A change the reader made that has not settled yet settles now, so its view goes
+    // next and is not lost with this thread.
+    flush() {
+      if (!figure.isConnected) return;
+      const now = fixedNow();
+      if (samePull(now, saved)) return;
+      clearTimeout(scene.timer);
+      saved = now;
+      settle?.(now);
+    },
     // The canvas view keeps one claim's pull. Once another claim's pull takes its place there, this thread's pull is no
     // longer saved, and the thread goes back to the claim's own world and tells its forms, as Reset does, but leaves the
     // focus where it is and settles nothing. A thread the reader has moved since it last settled, or holds by a knob, is
     // newer than that pull: it keeps its world, and settles it into the view once let go.
     reset() {
       if (!figure.isConnected) return;
-      const idle = !pressed && !parts.some(hooks => hooks.busy?.()) && JSON.stringify(fixedNow()) === JSON.stringify(saved ?? null);
+      const idle = !pressed && !parts.some(hooks => hooks.busy?.()) && samePull(fixedNow(), saved);
       saved = null;
       if (idle && moved(world)) handle.reset();
     },

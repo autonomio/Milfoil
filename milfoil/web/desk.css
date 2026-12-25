@@ -180,6 +180,15 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
   font-size:15px; line-height:1.35
 }
 .item-tip p + p { margin-top:7px; color:var(--muted); font-size:14px }
+/* A write that waits for the one before it says so beside the control the reader used. Empty, it takes no room. */
+.waits-note {
+  position:fixed; z-index:6; pointer-events:none; max-width:min(320px,100% - 16px); padding:6px 10px;
+  background:var(--panel); border:1px solid var(--edge); border-radius:8px; box-shadow:0 6px 22px #0002;
+  color:var(--muted); font-size:14px; line-height:1.3
+}
+.waits-note:empty { padding:0; border:0; box-shadow:none }
+.waits-turn { cursor:progress; opacity:.7 }
+#input:read-only { color:var(--muted) }
 #apply { justify-content:space-between; border-top:1px solid var(--line); padding-top:15px }
 #save { margin:0 }
 #notice { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--panel);

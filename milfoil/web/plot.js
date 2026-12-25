@@ -76,14 +76,18 @@ export function shown(v, a, unit = true) {
   return unit && a.unit ? text+" "+a.unit : text;
 }
 // What a quantity is called: by what it stands for in the topic where a reading says so, else by its own name.
-export const name = (key, terms) => terms?.[key]?.means ?? key.replace(/_(m_s|s|kg|m|K|N|W|rad|Hz)$/,"").replaceAll("_"," ");
+export const name = (key, terms) => ownOf(terms, key)?.means ?? key.replace(/_(m_s|s|kg|m|K|N|W|rad|Hz)$/,"").replaceAll("_"," ");
+// A table the data gives, looked up by a name the data gives: a control or a case named as every object's own members
+// are, such as toString, finds nothing it does not hold.
+const ownOf = (table, key) => table != null && Object.hasOwn(table, key) ? table[key] : undefined;
 // A figure runs along a control, or along a model input that adds up several controls.
-export const axis = (row, x) => x === null ? row.index+1 : row.controls[x] ?? row.inputs?.[x];
+export const axis = (row, x) => x === null ? row.index+1 : ownOf(row.controls, x) ?? ownOf(row.inputs, x);
 // Without one axis, each setting is named by the controls that change from setting to setting.
-export const varied = rows => Object.keys(rows[0]?.controls ?? {}).filter(k => rows.some(r => r.controls[k] !== rows[0].controls[k]));
+export const varied = rows => Object.keys(rows[0]?.controls ?? {})
+  .filter(k => rows.some(r => ownOf(r.controls, k) !== rows[0].controls[k]));
 export const setting = (row, keys, plan, terms) => keys.length ? keys.map(k => {
-  const unit = terms?.[k]?.unit ?? plan.inputs[k];
-  return name(k,terms)+" "+number(row.controls[k])+(unit ? " "+unit : "");
+  const unit = ownOf(terms, k)?.unit ?? ownOf(plan.inputs, k);
+  return name(k,terms)+" "+number(ownOf(row.controls, k))+(unit ? " "+unit : "");
 }).join(" · ") : "Setting "+(row.index+1);
 
 function ticks(lo,hi,n) {
@@ -109,9 +113,9 @@ export function draw(plot, state) {
   const left = figure.axes ? (small ? 39 : 65) : 10, right=w-(small?14:32);
   const top = 38, bottom=h-(figure.axes ? 54 : 12);
   const [xmin,xmax] = figure.frame?.slice(0,2) ?? range(rows.map(r=>axis(r,x)));
-  const target = plan.manifest.targets[y] || {};
+  const target = ownOf(plan.manifest.targets, y) || {};
   const [ymin,ymax] = figure.frame?.slice(2) ?? range([
-    ...Object.values(surfaces).flatMap(s=>[s.ranges[y].min.value,s.ranges[y].max.value]),
+    ...Object.values(surfaces).flatMap(s=>[ownOf(s.ranges, y).min.value,ownOf(s.ranges, y).max.value]),
     ...Object.values(target).filter(v=>v!==null), ...figure.reach ?? []
   ]);
   const X = v => left+(right-left)*(v-xmin)/(xmax-xmin);
@@ -136,9 +140,9 @@ export function draw(plot, state) {
     }
     const path = (d,pen) => svg("path",{d,class:pen},plot);
     path("M"+left+" "+top+"V"+bottom+"H"+right,"p2");
-    const {terms} = figure, measure = (key,unit) => name(key,terms)+(unit || !terms?.[key] ? " / "+unit : "");
-    title(plot,measure(y,sy?.unit ?? plan.displays[y]),left,14,w-left);
-    title(plot,x===null?"SETTING":measure(x,sx?.unit ?? (plan.inputs[x]||"1")),right,h-3,right,true);
+    const {terms} = figure, measure = (key,unit) => name(key,terms)+(unit || !ownOf(terms, key) ? " / "+unit : "");
+    title(plot,measure(y,sy?.unit ?? ownOf(plan.displays, y) ?? ""),left,14,w-left);
+    title(plot,x===null?"SETTING":measure(x,sx?.unit ?? (ownOf(plan.inputs, x)||"1")),right,h-3,right,true);
     // Ticks fall on round values of the shown unit, then map back to engine units.
     const back = (v,a) => a ? (v-a.offset)/a.scale : v;
     // Tick numbers are written as on every figure, in one style per axis.
@@ -158,7 +162,7 @@ export function draw(plot, state) {
   const moving = svg("g");
   function paint(mark, parent, index) {
     const key = mark.case ?? view.case;
-    const limits = surfaces[key].ranges[y];
+    const limits = ownOf(ownOf(surfaces, key).ranges, y);
     const i = mark.at==="low" ? limits.min.index : mark.at==="high" ? limits.max.index :
       mark.at==="cursor" ? index : mark.at;
     const source = mark.at==="series" ? rows : [rows[i]].filter(Boolean);
@@ -168,8 +172,8 @@ export function draw(plot, state) {
     if (mark.dashed) attrs["stroke-dasharray"]=typeof mark.dashed==="string"?mark.dashed:"6 5";
     let d = "";
     for(const row of source) {
-      const values = {x:axis(row,x),y:row.predictions[key][y]};
-      const coordinate = (v,lo,hi) => typeof v==="number" ? v : v==="min" ? lo : v==="max" ? hi : values[v];
+      const values = {x:axis(row,x),y:ownOf(ownOf(row.predictions, key), y)};
+      const coordinate = (v,lo,hi) => typeof v==="number" ? v : v==="min" ? lo : v==="max" ? hi : ownOf(values, v);
       for(const [a,b] of mark.points) {
         const px=X(coordinate(a,xmin,xmax)), py=Y(coordinate(b,ymin,ymax));
         if(mark.kind==="points") {

@@ -134,11 +134,20 @@ export function show(place, check, context = {}) {
 
   const root = make("div", "clingo-form");
 
-  // What holds in the case the switches pick, in the words the result gave.
+  // What holds in the case the switches pick, in the words the result gave. They speak only where the reader works: in
+  // the reading while the reader works in the claim's item, and in a copy the page draws a second time, as the record
+  // does, while the reader works in that copy. A claim the page puts back for another claim's pull says nothing.
   const here = make("div", "clingo-here");
   here.setAttribute("aria-live", "polite");
-  const headline = make("p", "clingo-answer"), detail = make("p", "clingo-detail"), count = make("p", "clingo-count");
+  let headline = make("p", "clingo-answer"), detail = make("p", "clingo-detail"), count = make("p", "clingo-count");
   here.append(headline, detail, count);
+  const speak = context.voice?.(here, () => context.copy ? root : root.closest("li") ?? root);
+  // The three lines go in together, put in afresh, so that the page's voice reads them out once.
+  function tell(...texts) {
+    if (!speak) return void ([headline.textContent, detail.textContent, count.textContent] = texts);
+    speak(...[headline, detail, count].map((line, k) => make("p", line.className, texts[k])));
+    [headline, detail, count] = here.children;
+  }
 
   // One switch for each declared unknown.
   const switches = make("div", "clingo-switches");
@@ -341,34 +350,36 @@ export function show(place, check, context = {}) {
   }
 
   function draw() {
+    let lead, beside, tally;
     const answer = missing ? null : look.answer(mask);
     // The answer: the claim first where there is one, then what else was asked, as the result put it.
     if (missing) {
-      headline.textContent = NOTHING;
-      detail.textContent = missing;
-      count.textContent = "";
+      lead = NOTHING;
+      beside = missing;
+      tally = "";
     } else if (doubt) {
       const index = triedAt(doubt, mask), found = index >= 0 ? shows.answers[index] : null, within = triedIn(doubt);
-      headline.textContent = `If it were so that ${doubt.says}: ` + (found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules") + ".";
-      detail.textContent = found && shows.claim && found.besides ? upper(found.besides) + "." : "";
-      count.textContent = ((found ? found.same : -1) !== look.group(mask) ? "That changes the answer here." : "That leaves the answer here as it is.") +
+      lead = `If it were so that ${doubt.says}: ` + (found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules") + ".";
+      beside = found && shows.claim && found.besides ? upper(found.besides) + "." : "";
+      tally = ((found ? found.same : -1) !== look.group(mask) ? "That changes the answer here." : "That leaves the answer here as it is.") +
         (total === 1 ? "" : within >= total ? " It was worked out for each combination of the unknowns." : within === 1 ?
           " It was worked out for this one combination of the unknowns only." :
           ` It was worked out for ${plural(within, "combination")} of the unknowns, this one among them.`);
     } else if (answer) {
-      headline.textContent = upper(shows.claim ? answer.claimed : answer.told) + ".";
-      detail.textContent = shows.claim && answer.besides ? upper(answer.besides) + "." : "";
+      lead = upper(shows.claim ? answer.claimed : answer.told) + ".";
+      beside = shows.claim && answer.besides ? upper(answer.besides) + "." : "";
       const alike = look.allowed.filter(m => look.group(m) === answer.same).length, open = look.allowed.length;
-      count.textContent = open === 1 ? "The rules leave this one case open." :
+      tally = open === 1 ? "The rules leave this one case open." :
         `As in ${alike.toLocaleString("en-GB")} of the ${open.toLocaleString("en-GB")} cases the rules leave open.`;
     } else {
       const none = !look.allowed.length;
-      headline.textContent = none ? (n ? "No case fits these rules, however the unknowns fall." : "These rules cannot all hold at once.") :
+      lead = none ? (n ? "No case fits these rules, however the unknowns fall." : "These rules cannot all hold at once.") :
         "No case fits the rules with the unknowns set like this.";
       const found = none ? shows.none : shows.ruled?.[String(mask)];
-      detail.textContent = giveUp(found) || (none ? "" : `Milfoil names what to give up for ${look.order.length - look.allowed.length > 32 ? "the first 32 such combinations" : "each such combination"}, and not for this one.`);
-      count.textContent = none ? "" : `The rules leave ${plural(look.allowed.length, "case")} open.`;
+      beside = giveUp(found) || (none ? "" : `Milfoil names what to give up for ${look.order.length - look.allowed.length > 32 ? "the first 32 such combinations" : "each such combination"}, and not for this one.`);
+      tally = none ? "" : `The rules leave ${plural(look.allowed.length, "case")} open.`;
     }
+    tell(lead, beside, tally);
     const known = look.at.has(mask) && !missing;
     root.classList.toggle("clingo-moved", mask !== look.saved || !!doubt || !!missing);
     buttons.forEach((button, k) => {

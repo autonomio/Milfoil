@@ -6,6 +6,9 @@ import {visual} from "./visuals.js";
 const observers = new Map();
 // A rerun keeps the saved results under cases that start with this mark. They are drawn, never chosen.
 export const SAVED = "\u0001";
+// A table the data gives, looked up by a name the data gives: a case or a quantity named as every object's own members
+// are, such as toString, finds nothing it does not hold.
+const ownOf = (table, name) => table != null && Object.hasOwn(table, name) ? table[name] : undefined;
 
 export function disposeFigures() {
   for (const observer of observers.keys()) observer.disconnect();
@@ -218,7 +221,7 @@ function experiment(root, element, turn, inspect) {
     cases.setAttribute("aria-label", "Experiment case");
     cases.dataset.figureControl = "case";
     for (const value of Object.keys(surfaces)) {
-      if (!value.startsWith(SAVED)) cases.add(new Option(figure.cases?.[value] ?? value, value));
+      if (!value.startsWith(SAVED)) cases.add(new Option(ownOf(figure.cases, value) ?? value, value));
     }
     cases.value = key;
     cases.onchange = () => inspect({index, case:cases.value});
@@ -233,13 +236,13 @@ function experiment(root, element, turn, inspect) {
     ruler?.select(i);
     const {x:sx, y:sy} = figure.display || {};
     // The value comes first where the name may be long, since the line is cut at its end.
-    position.textContent = x === null ? setting(row, keys, plan, terms) : terms?.[x] ? shown(axis(row,x), sx) + " · " + name(x, terms) :
+    position.textContent = x === null ? setting(row, keys, plan, terms) : ownOf(terms, x) ? shown(axis(row,x), sx) + " · " + name(x, terms) :
       sx ? name(x) + " " + shown(axis(row,x), sx) :
-      name(x) + " " + number(axis(row,x)) + " " + (plan.inputs[x] || "");
+      name(x) + " " + number(axis(row,x)) + " " + (ownOf(plan.inputs, x) || "");
     // One line: the unit once, after the saved value a rerun is read against.
-    const whole = v => sy ? shown(v, sy) : number(v) + " " + plan.displays[y];
+    const whole = v => sy ? shown(v, sy) : number(v) + " " + (ownOf(plan.displays, y) ?? "");
     const bare = v => !sy ? number(v) : shown(v, sy, !!sy.duration);
-    const now = row.predictions[key][y], was = row.predictions[SAVED + key]?.[y];
+    const now = ownOf(ownOf(row.predictions, key), y), was = ownOf(ownOf(row.predictions, SAVED + key), y);
     value.textContent = was === undefined ? whole(now) : bare(now) + " · was " + whole(was);
     position.title = position.textContent;
     value.title = value.textContent;
@@ -265,7 +268,7 @@ function experiment(root, element, turn, inspect) {
   const coverage = plan.profile.coverage === "exact" ? "Exact sweep" : "Sampled sweep";
   const scope = add(root, "p", "mf-scope");
   // A warning that comes and goes with the case shares the scope's one line, so the figure keeps its size.
-  const near = surfaces[key].near_target?.[figure.y];
+  const near = ownOf(ownOf(surfaces, key)?.near_target, figure.y);
   const limit = v => figure.display ? shown(v, figure.display.y) : v;
   if (near) add(scope, "span", "mf-warn", "Rounding may affect the target count").title = "The model returned " +
     limit(near.value) + " at a limit of " + limit(near.bound) + ".";
@@ -296,10 +299,10 @@ const certainties = {
   illustrative: ["Illustration", "Shapes or values chosen to explain an idea. Not measured or computed."],
   conceptual: ["Concept", "Relationships only. Nothing here is measured or computed."]
 };
-export const certaintyWord = basis => certainties[basis]?.[0];
+export const certaintyWord = basis => ownOf(certainties, basis)?.[0];
 export function certainty(element, catalog = {}) {
   if (element.kind === "plot") return element.error ? null : "computed";
-  if (element.kind === "visual") return catalog[element.form]?.group === "model" ? "illustrative" : element.basis;
+  if (element.kind === "visual") return ownOf(catalog, element.form)?.group === "model" ? "illustrative" : element.basis;
   return element.kind === "map" ? "conceptual" : "illustrative";
 }
 // A derived figure names the checks it reads, and a reported one the sources
@@ -307,7 +310,7 @@ export function certainty(element, catalog = {}) {
 // that names none, or was saved before figures named them, was never matched.
 // A model that sketches a lens names it, since only the lens computes it.
 export function stamp(root, basis, replayed = false, rerun = false, read, sketch) {
-  let [word, help] = certainties[basis] ?? [];
+  let [word, help] = ownOf(certainties, basis) ?? [];
   if (!word) return;
   root.dataset.basis = basis;
   const mark = add(root, "div", "mf-stamp");
@@ -429,9 +432,10 @@ export function figure(element, turn, selection = {}, onInspect = () => {}, cata
     : element.basis === "reported" ? element.sources?.length
       ? [...new Set(element.sources.map(i => host(turn?.sources?.[i]?.url)).filter(Boolean))] : null
     : undefined;
-  const sketch = element.kind === "visual" && catalog[element.form]?.group === "model" ? catalog[element.form].sketches : null;
+  const form = element.kind === "visual" ? ownOf(catalog, element.form) : undefined;
+  const sketch = form?.group === "model" ? form.sketches : null;
   stamp(root, certainty(element, catalog), turn?.replayed, element.rerun === true, read, sketch);
-  if (element.kind === "visual") observers.set(visual(root,element,selection,onInspect,catalog[element.form]), root);
+  if (element.kind === "visual") observers.set(visual(root,element,selection,onInspect,form), root);
   else if (element.kind === "map") network(root, element, selection, onInspect);
   else if (element.kind === "drawing") drawing(root, element, selection, onInspect);
   else if (element.error) add(root, "p", "mf-note", "Plot unavailable. " + element.error);

@@ -396,25 +396,38 @@ for (const name of Object.keys(cases)) {
 
 // ---------------------------------------------------------------- What the canvas view saves, in the order asked
 
+// A server that sends a view back as the desk does, with its names in an order of its own: here, the other way round.
+const reordered = v => v && typeof v === "object" && !Array.isArray(v) ?
+  Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, reordered(x)])) : v;
+
 // A page as the desk draws one. Each claim's thread is drawn from the canvas view, and settles its pull as the desk's
 // settle does. The writes go as the desk sends them: one at a time, with a view the page settles itself waiting for the
 // write in flight, the newest only. The canvas answers a write when the test lets it, and the page draws the answer as
-// the desk draws it. A figure's rerun settles into the same view.
-function desk(names, view = {}, {auto = false} = {}) {
+// the desk draws it. A figure's rerun settles into the same view. With order, the canvas keeps each view with its names
+// in its own order, as the desk does.
+function desk(names, view = {}, {auto = false, order = false} = {}) {
   const settling = settles(), queued = [], flying = [];
   const server = {view, at:"the answer to turn 1"};
-  let writing = false, shown = view, at = server.at, threads = [], redraws = 0, figure = null;
+  let writing = false, shown = view, at = server.at, threads = [], redraws = 0, figure = null, sent = 0, failing = false;
   const mine = name => k => k.check === 0 && k.claim === cases[name].claim.id;
   // The canvas answers a write when the test lets it, or at once, as at normal speed, where auto. inspect is the view a
   // view write asks for, or undefined for another write, as the setup panel's, which leaves the view as it is. where is
   // the page or turn a write moves the page to: there the desk clears what is inspected, as it does on another page,
   // another turn or another inquiry.
+  // A write that fails, as with a server error, leaves the canvas as it was: the page reads it again and draws what it
+  // holds, as the desk's writes do.
   function send(inspect, asked, where) {
     writing = true;
+    sent++;
     flying.push(() => {
-      if (where !== undefined && where !== server.at) { server.at = where; server.view = {}; }
-      if (inspect !== undefined) server.view = inspect;
-      settling.answer(asked);
+      const failed = failing;
+      failing = false;
+      if (failed) settling.fail?.(asked);
+      else {
+        if (where !== undefined && where !== server.at) { server.at = where; server.view = {}; }
+        if (inspect !== undefined) server.view = order ? reordered(inspect) : inspect;
+        settling.answer(asked);
+      }
       render(server.view, server.at);
       settling.done(asked);
       writing = false;
@@ -448,16 +461,27 @@ function desk(names, view = {}, {auto = false} = {}) {
     shown = now;
     at = where;
     settling.shows(where);
-    const own = settling.own(old, now);
-    if ((moved || JSON.stringify(old) !== JSON.stringify(now)) && !own) { redraws++; return drawPage(); }
+    const own = settling.own(old, now), lost = settling.lost?.() ?? false;
+    if ((moved || JSON.stringify(old) !== JSON.stringify(now)) && !own || lost) {
+      // As the desk does: a thread with a change not yet settled settles it first, unless the page moves elsewhere.
+      if (!moved) for (const {thread} of threads) thread.flush?.();
+      redraws++;
+      return drawPage();
+    }
     if (own) settling.others(threads, now);
   }
   settling.shows(at);
   drawPage();
   return {
     server, get threads() { return threads; }, get redraws() { return redraws; }, get figure() { return figure; },
+    // How many writes the page has sent.
+    get sent() { return sent; },
     // The canvas answers the write in flight.
     async answer() { flying.shift()?.(); await flush(); },
+    // The write in flight fails, as with a server error.
+    async fail() { failing = true; flying.shift()?.(); await flush(); },
+    // Another tab's write saved this view, and the page reads it, as the desk's watch does.
+    async elsewhere(inspect) { server.view = inspect; render(server.view, server.at); await flush(); },
     // A figure's rerun on the page settles into the canvas view.
     explore(fixed) { figure = fixed; settleView({element:0, fixed}); },
     // Another write, as the setup panel's, goes while nothing else is in flight.
@@ -491,6 +515,7 @@ function agrees(page, label) {
 }
 const knobOf = (entry, n = 0) => given(entry.drawn.holder, cases[entry.name].checks[0].details.shows.rule.names[n]);
 const same_ = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const views = n => n === 1 ? "1 view" : `${n} views`;
 
 // Each sequence runs on a page of its own, side by side.
 await Promise.all([
@@ -670,6 +695,123 @@ await Promise.all([
     expect(same_(page.figure, {x:2}), `a figure's rerun settled while a claim's pull was in flight was lost: ${JSON.stringify(page.figure)}`);
     page.dispose();
   },
+  // A pull made while an earlier write is out, as a figure's rerun, whose answer draws the page again before the pull has
+  // settled: the pull settles first and goes next, so it is not lost with the thread drawn anew.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    page.explore({x:1});
+    press(knobOf(a), "ArrowUp");
+    await flush();
+    const want = shows(a);
+    await page.answer();
+    await pause();
+    await page.answer();
+    agrees(page, "a pull made while a figure's rerun was out, drawn again before it settled");
+    expect(want && same_(showing(page, 0), want), "a pull made while a figure's rerun was out, drawn again before it settled, " +
+      `shows ${JSON.stringify(showing(page, 0))}, not ${JSON.stringify(want)}`);
+    page.dispose();
+  },
+  // A figure's rerun that waits, taken over by a newer pull as the newest goes, goes no more. Once the pull is answered
+  // the page draws the figure again from the canvas view, so it shows no rerun the view never saved.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    page.explore({x:3});
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    await page.answer();
+    await page.answer();
+    agrees(page, "a figure's rerun taken over by a newer pull");
+    page.dispose();
+  },
+  // B1. The desk sends a pull back with its names in an order of its own. A page drawn from it takes it for the pull on
+  // show, however its names come: drawn again for a view another tab saved, it writes nothing.
+  async () => {
+    const first = desk(["till", "bill"], {}, {order:true});
+    press(knobOf(first.threads[0]), "ArrowUp");
+    await pause();
+    await first.answer();
+    first.dispose();
+    const page = desk(["till", "bill"], first.server.view, {order:true}), other = desk(["till", "bill"], first.server.view, {order:true});
+    press(knobOf(other.threads[0]), "ArrowUp");
+    await pause();
+    await other.answer();
+    other.dispose();
+    await page.elsewhere(other.server.view);
+    for (let k = 0; k < 4; k++) await page.answer();
+    expect(page.sent === 0, `two tabs: a page drawn from a saved pull wrote ${views(page.sent)} when another tab's was read`);
+    agrees(page, "two tabs: a page drawn from a saved pull, drawn again for another tab's");
+    page.dispose();
+  },
+  // B1. The same page, drawn from the saved pull, where the reader picks a figure's case: that view goes, alone, and stays.
+  async () => {
+    const first = desk(["till", "bill"], {}, {order:true});
+    press(knobOf(first.threads[0]), "ArrowUp");
+    await pause();
+    await first.answer();
+    first.dispose();
+    const page = desk(["till", "bill"], first.server.view, {order:true});
+    page.explore({x:1});
+    for (let k = 0; k < 4; k++) await page.answer();
+    expect(page.sent === 1 && page.server.view.element === 0 && same_(page.server.view.fixed, {x:1}),
+      `a figure's case picked on a page drawn from a saved pull wrote ${views(page.sent)}, and the view ends as ${JSON.stringify(page.server.view)}`);
+    agrees(page, "a figure's case picked on a page drawn from a saved pull");
+    page.dispose();
+  },
+  // B1. A pull the server fails, with a newer one waiting: the page is drawn from the pull it holds, and the newer pull goes
+  // next. Drawn again for its answer, the page writes nothing more.
+  async () => {
+    const page = desk(["till", "bill"], {}, {order:true}), [a] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    await page.answer();
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    press(knobOf(page.threads[0]), "ArrowUp");
+    await pause();
+    const want = showing(page, 0);
+    await page.fail();
+    for (let k = 0; k < 4; k++) await page.answer();
+    expect(page.sent === 3, `a failed pull with a newer one waiting: the page wrote ${views(page.sent)}, not 3`);
+    agrees(page, "a failed pull with a newer one waiting");
+    expect(want && same_(showing(page, 0), want), `a failed pull with a newer one waiting ends at ${JSON.stringify(showing(page, 0))}, not ${JSON.stringify(want)}`);
+    page.dispose();
+  },
+  // B1. A thread drawn from the saved pull, moved and moved back to it before it settles, writes nothing: that pull is
+  // the one saved, however its names come.
+  async () => {
+    const first = desk(["till", "bill"], {}, {order:true});
+    press(knobOf(first.threads[0]), "ArrowUp");
+    await pause();
+    await first.answer();
+    first.dispose();
+    const page = desk(["till", "bill"], first.server.view, {order:true}), [a] = page.threads, was = showing(page, 0);
+    press(knobOf(a), "ArrowUp");
+    press(knobOf(a), "ArrowDown");
+    await pause();
+    await page.answer();
+    expect(page.sent === 0, `a thread drawn from a saved pull, moved back to it, wrote ${views(page.sent)}`);
+    expect(!same_(was, null) && same_(showing(page, 0), was),
+      `a thread drawn from a saved pull, moved back to it, shows ${JSON.stringify(showing(page, 0))}, not ${JSON.stringify(was)}`);
+    agrees(page, "a thread drawn from a saved pull, moved back to it");
+    page.dispose();
+  },
+  // B1. A thread drawn from the saved pull goes back to its claim's world once another claim's pull takes its place.
+  async () => {
+    const first = desk(["till", "bill"], {}, {order:true});
+    press(knobOf(first.threads[0]), "ArrowUp");
+    await pause();
+    await first.answer();
+    first.dispose();
+    const page = desk(["till", "bill"], first.server.view, {order:true});
+    press(knobOf(page.threads[1]), "ArrowUp");
+    await pause();
+    await page.answer();
+    agrees(page, "a thread drawn from a saved pull, put back for another claim's");
+    expect(showing(page, 0) === null, `a thread drawn from a saved pull, put back for another claim's, still shows ${JSON.stringify(showing(page, 0))}`);
+    page.dispose();
+  },
 ].map(sequence => sequence()));
 
 // A pull settles before the pause that waits for it ends, even where the timers run late: an earlier pause comes due
@@ -717,6 +859,15 @@ await Promise.all([
   views.shows("turn 3");
   expect(same_(stayed(), {kept:rerun, layout:{inspect:pull}}),
     `a Keep that waited while the page stayed on its turn sent ${JSON.stringify(stayed())}`);
+}
+
+// A view that goes at once takes the place of one still waiting, which never goes after it: a write that ended without
+// sending what waited, as a refused import did, leaves nothing to go out of turn.
+{
+  const views = settles(), pull = x => ({check:0, claim:"till", fixed:{x}});
+  views.ask(pull(1), null, true);
+  views.ask(pull(2), null, false);
+  expect(views.next() === null, "a view still waiting goes after a newer one that went at once");
 }
 
 // ---------------------------------------------------------------- What the page reads out

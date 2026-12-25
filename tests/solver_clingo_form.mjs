@@ -26,6 +26,45 @@ Element.prototype.after ??= function (...nodes) {
     parent.childNodes.splice(at++, 0, node);
   }
 };
+// The page's voice listens to the window for where the reader works, and keeps a form's words to the claim's item the
+// form stands in. tellWindow says where the reader works now.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+globalThis.removeEventListener = (type, fn) => { windowListeners[type] = (windowListeners[type] ?? []).filter(f => f !== fn); };
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
+// What the page reads out: each write into a live region, named for where it stands, while the region is not kept quiet.
+function listen(regions) {
+  const heard = [], {replaceChildren, append} = Element.prototype;
+  let depth = 0;
+  const wrap = write => function (...nodes) {
+    depth++;
+    try { write.apply(this, nodes); } finally { depth--; }
+    if (depth) return;
+    for (let node = this; node; node = node.parentNode) {
+      if (!regions.has(node)) continue;
+      if (node.getAttribute("aria-live") !== "off") heard.push(regions.get(node));
+      return;
+    }
+  };
+  Element.prototype.replaceChildren = wrap(replaceChildren);
+  Element.prototype.append = wrap(append);
+  return {told: () => heard.splice(0).join(", "), done: () => Object.assign(Element.prototype, {replaceChildren, append})};
+}
+// A page with a claim's item for the reading, another claim's item, and the record, where the page draws a copy.
+function room() {
+  const page = new Element("div"), item = new Element("li"), elsewhere = new Element("li"), record = new Element("div");
+  page.connected = true;
+  page.append(item, elsewhere, record);
+  const reading = new Element("div"), knob = new Element("button"), away = new Element("button"), copied = new Element("div");
+  item.append(reading, knob);
+  elsewhere.append(away);
+  record.append(copied);
+  return {item, record, reading, knob, away, copied};
+}
 const {solverForms} = await import("../milfoil/web/solver-forms.js");
 const clingo = await import("../milfoil/web/solvers/clingo.js");
 
@@ -235,6 +274,37 @@ for (const [name, {check, expected}] of Object.entries(results)) {
     expect(queue.length === 0 && current(root) === reference, `${name}: a pull did not stop the walk`);
   } else {
     expect(seen.length === 0 && !drawn.listeners.click?.length, `${name}: one case has nothing to walk through`);
+  }
+
+  // The words speak only where the reader works: in the reading while the reader works in the claim's item, and in the
+  // copy while the reader works in that copy. A claim the page puts back for another claim's pull says nothing.
+  {
+    const {item, record, reading, knob, away, copied} = room(), voiced = name + " spoken";
+    reading.textContent = copied.textContent = words;
+    await forms.attach(reading, check, {claim: {id: voiced}, checks: [check]});
+    await forms.attach(copied, check, {claim: {id: voiced}, checks: [check], copy: true});
+    const start = text(item, ".clingo-here");
+    const other = masks.find(mask => { forms.pull(voiced, world(mask)); return text(item, ".clingo-here") !== start; });
+    forms.pull(voiced, null);
+    if (other !== undefined) {
+      const ears = listen(new Map([[item.querySelector(".clingo-here"), "reading"], [record.querySelector(".clingo-here"), "copy"]]));
+      tellWindow("keydown", away);
+      forms.pull(voiced, world(other));
+      forms.pull(voiced, null);
+      const put = ears.told();
+      tellWindow("keydown", knob);
+      forms.pull(voiced, world(other));
+      const keyed = ears.told();
+      tellWindow("focusin", record.querySelector(".clingo-switch"));
+      forms.pull(voiced, null);
+      const inCopy = ears.told();
+      ears.done();
+      expect(put === "", `${name}: a claim pulled and put back while the reader works on another claim read out: ${put}`);
+      expect(keyed === "reading", `${name}: a key on the claim's thread read out "${keyed}", not the reading's words once`);
+      expect(inCopy === "copy", `${name}: a pull while the reader works in the copy read out "${inCopy}", not the copy's words once`);
+      expect(text(item, ".clingo-here") === start && text(record, ".clingo-here") === start,
+        `${name}: the words spoken through the page's voice are not the form's own: ${text(item, ".clingo-here")}`);
+    }
   }
 }
 expect(loads.length === 1, `the form loaded ${loads.length} times`);
