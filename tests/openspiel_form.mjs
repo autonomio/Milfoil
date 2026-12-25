@@ -267,6 +267,13 @@ for (const [name, check] of Object.entries(evidence)) {
       const step = turns.steps[marked];
       expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, cell(shows, step.cell))),
              name + ": turn " + marked + " does not draw the moves the solver returned for it");
+      // Each turn starts its line with a capital, as a sentence does: "Rival changes to 2.4.", never "rival changes to 2.4.";
+      // and so does each turn in the list.
+      const line = root.querySelector(".os-say").textContent, side = shows.sides[step.side];
+      const who = step.side === shows.me ? "You change" : side[0].toUpperCase() + side.slice(1) + " changes";
+      expect(line.startsWith(who + " to "), name + ": turn " + marked + " does not start with " + who + ": " + line);
+      const lower = root.querySelectorAll(".os-step").map(item => item.textContent).filter(text => text[0] !== text[0].toUpperCase());
+      expect(!lower.length, name + ": the list of turns starts a turn in lower case: " + lower[0]);
       looked();
     }
     waiting.shift()();

@@ -539,6 +539,16 @@ def _table(spec, known):
             return numbers.index(number)
         _fail(f"{what} must be one of {', '.join(names)}")
 
+    def by_side(row, what):
+        """What a row gives each side, its sides named as the table's own are: without the spaces around them."""
+        named = {}
+        for side, value in row.items():
+            side = side.strip() if isinstance(side, str) else side
+            if side in named:
+                _fail(f"{what} names {side} twice")
+            named[side] = value
+        return named
+
     pays = spec["pays"]
     grid = {}
     if isinstance(pays, list):
@@ -547,18 +557,20 @@ def _table(spec, known):
         for i, row in enumerate(pays):
             if not isinstance(row, dict) or set(row) != {"moves", "pays"} or not isinstance(row["moves"], dict) or not isinstance(row["pays"], dict):
                 _fail(f'table.pays[{i}] must be {{"moves":{{side: move}},"pays":{{side: number}}}}')
-            if set(row["moves"]) != set(sides) or set(row["pays"]) != set(sides):
+            moved, paid = by_side(row["moves"], f"table.pays[{i}].moves"), by_side(row["pays"], f"table.pays[{i}].pays")
+            if set(moved) != set(sides) or set(paid) != set(sides):
                 _fail(f"table.pays[{i}] needs a move and a number for each of {', '.join(sides)}")
-            cell = tuple(move_of(k, row["moves"][side], f"table.pays[{i}].moves.{side}") for k, side in enumerate(sides))
+            cell = tuple(move_of(k, moved[side], f"table.pays[{i}].moves.{side}") for k, side in enumerate(sides))
             if cell in grid:
                 _fail(f"table.pays[{i}] repeats the combination {', '.join(listed[k][m] for k, m in enumerate(cell))}")
-            grid[cell] = [_formula(row["pays"][side], known, f"table.pays[{i}].pays.{side}", choices=False) for side in sides]
+            grid[cell] = [_formula(paid[side], known, f"table.pays[{i}].pays.{side}", choices=False) for side in sides]
         missing = [cell for cell in product(*map(range, map(len, listed))) if cell not in grid]
         if missing:
             shown = "; ".join(", ".join(f"{sides[k]} {listed[k][m]}" for k, m in enumerate(cell)) for cell in missing[:3])
             _fail(f"table.pays leaves out {len(missing)} of the {cells} combinations, such as {shown}. Give every combination once")
         return sides, listed, grid, None
-    if not isinstance(pays, dict) or set(pays) != set(sides):
+    pays = by_side(pays, "table.pays") if isinstance(pays, dict) else None
+    if pays is None or set(pays) != set(sides):
         _fail(f"table.pays lists every combination, or gives one formula for each of {', '.join(sides)}")
     bad = [side for side, numbers in zip(sides, values) if None in numbers]
     if bad:
@@ -750,9 +762,11 @@ def binding(parameters):
     if parameters.get("me") not in sides:
         _fail(f"me must name the side whose question it is: one of {', '.join(sides)}")
     me = sides.index(parameters["me"])
-    # The sentence calls the asker you, and every other side by its name, so another side named you would read as the asker.
-    if you := [side for k, side in enumerate(sides) if k != me and side.casefold() == "you"]:
-        _fail(f'Name the side "{you[0]}" something other than "you": the sentence calls the asker you')
+    # The sentence calls the asker you, and every other side by its name, so another side named you, me or I would read as the
+    # asker: "If me sees your move before answering".
+    if taken := [side for k, side in enumerate(sides) if k != me and side.casefold() in ("you", "me", "i")]:
+        _fail(f'Name the side "{taken[0]}" something other than "you", "me" or "I": the sentence calls the asker you, and any of '
+              f"these would read as the asker")
     if me in game["fixed"] or any(game["sets"][key]["side"] == me for key in game["assumed"]):
         _fail("assume is for how the others play. Your own moves are what the question is about")
     unit = _label(parameters.get("unit", ""), "unit", empty=True)

@@ -67,8 +67,11 @@ LEDGER = 5_000_000, 1_000_000, 3_000_000  # Operations counting may spend on lon
 EXACT = 20_000_000, 16_000_000, 12_000_000  # Operations on exact numbers counting may take, whatever their length: for the game,
                                              # for all variants together, and for the answers to your moves.
 LOOSE = 1e-6            # How far a floating point mix may miss before counting no longer checks it exactly.
-RECURSION = 4_000       # Calls deep OpenSpiel's measure of what is left to gain may go: the deepest tree the desk lets through took
-                        # 2,192, and 4,000 took less than 2 MB of stack, of the 8 MB a process is given.
+RECURSION = 4_000       # Calls deep OpenSpiel's measure of what is left to gain may go. The deepest tree the desk lets through took
+                        # 2,192 with one set joining a place near its bottom to one near its top. Sets in a chain, each joining a
+                        # place deep in one branch to one near the top of the next, add about 780 each in a tree 199 deep: three
+                        # took 3,164 and four 3,943, and six need 5,489, so they are refused. 4,000 took less than 2 MB of stack,
+                        # of the 8 MB a process is given.
 LONG = ("Counting this game exactly needs numbers of more than 3,600 digits. Round its chances and payoffs, say to 4 decimal places, "
         "and ask again")
 
@@ -1062,14 +1065,18 @@ def learn(efg, tree, rounds, numbers=None):
     # OpenSpiel's average policy reads the solver as it goes on learning, so it is read at once.
     average = solver.average_policy()
     # Its measure of what is left to gain goes down the tree in Python, seven calls deep at each of a side's own places and four
-    # at any other; and where a set of that side's spans two depths, it goes down from each. The deepest tree the desk lets
-    # through took 2,192 calls; the limit Python starts with is 1,000.
+    # at any other; and where a set of that side's spans two depths, it goes down from each, one descent inside the other. Sets
+    # in a chain, each joining a place deep in one branch to one near the top of the next, take it down each branch in turn: six
+    # of them, 199 deep, need 5,489 calls, more than RECURSION, although the tree is no deeper than the desk lets through. The
+    # limit Python starts with is 1,000.
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(limit, RECURSION))
     try:
         gains = [float(x) for x in exploitability.nash_conv(game, average, return_only_nash_conv=False).player_improvements]
     except RecursionError:
-        raise Plain("The game is too deep for OpenSpiel to measure what is left to gain. Leave out moves that change nothing") from None
+        raise Plain("OpenSpiel cannot measure what is left to gain: the game chains information sets that each join a place deep in "
+                    "one branch to one near the top of the next, and following the chain runs too deep to measure. Make the tree "
+                    "shallower, or the chain shorter") from None
     finally:
         sys.setrecursionlimit(limit)
     play = read(average)

@@ -610,25 +610,57 @@ class Binding(unittest.TestCase):
         self.refused(dict(me="me", table=dict(moves={f"s{k}": list(range(12)) for k in range(4)}, pays=[])), "more than 4,096")
         self.refused(dict(me="them", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1)))), "me must name the side")
 
-    def test_no_side_but_the_askers_is_named_you(self):
+    def test_no_side_but_the_askers_is_named_you_me_or_i(self):
         # The sentence calls the side whose question it is you, so another side named you, in any case, would read as the asker:
-        # "(1) you: always m0; you: always y2". It is refused, and told why.
+        # "(1) you: always m0; you: always y2". So would one named me or I: "If me sees your move before answering". Each is
+        # refused, and told why.
         lines = ('p "" 1 1 "a" { "x" "y" } 0', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }',
                  'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }')
-        # A side's name is held without the spaces around it, and named so. A table's own rows name its sides as written.
-        for name in ("you", "You", "YOU", " you "):
+        # A side's name is held without the spaces around it, and named so, in a game and in a table, its rows too.
+        for name in ("you", "You", "YOU", " you ", "me", "Me", "ME", " me ", "I", "i", " I "):
             with self.subTest(name=name):
-                words = f'^Name the side "{name.strip()}" something other than "you": the sentence calls the asker you'
-                self.refused(self.game(*lines, sides=("me", name)), words)
-                self.refused(self.game(*lines, sides=(name, "me")), words)
-                if name.strip() == name:
-                    moves = {"me": ["a", "b"], name: ["c", "d"]}
-                    self.refused(dict(me="me", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1)))), words)
-        # The asker may be named you, and a name that only starts like it is another side's own.
-        for sides in (("you", "rival"), ("You", "rival"), ("me", "your"), ("me", "youth")):
+                words = (f'^Name the side "{name.strip()}" something other than "you", "me" or "I": the sentence calls the asker '
+                         f'you, and any of these would read as the asker$')
+                self.refused(dict(me="keeper", game=efg(["keeper", name], list(lines))), words)
+                self.refused(dict(me="keeper", game=efg([name, "keeper"], list(lines))), words)
+                moves = {"keeper": ["a", "b"], name: ["c", "d"]}
+                self.refused(dict(me="keeper", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1)))), words)
+        # The asker may be named any of them, and a name that only starts like one is another side's own.
+        for sides in (("you", "rival"), ("You", "rival"), ("me", "rival"), ("I", "rival"), ("me", "your"), ("me", "youth"),
+                      ("you", "mine"), ("you", "Ivy")):
             with self.subTest(sides=sides):
                 spec = openspiel.binding(dict(me=sides[0], game=efg(list(sides), list(lines))))
                 self.assertEqual((spec["game"]["sides"], spec["me"]), (list(sides), 0))
+
+    def test_a_tables_rows_name_its_sides_as_its_moves_do(self):
+        # The sixth review: a table whose sides were written with spaces around them, " rival ", was refused with
+        # "table.pays[0] needs a move and a number for each of me, rival", although every row had one. Its moves named the
+        # sides without the spaces, its rows with them. A side is now named the same wherever it is written.
+        plain, spaced = {"me": ["a", "b"], "rival": ["c", "d"]}, {" me ": ["a", "b"], " rival ": ["c", "d"]}
+        for moves, keyed in ((spaced, spaced), (spaced, plain), (plain, spaced), ({"me": ["a", "b"], " rival": ["c", "d"]}, plain)):
+            with self.subTest(moves=list(moves), rows=list(keyed)):
+                spec = openspiel.binding(dict(me="me", table=dict(moves=moves, pays=rows(keyed, lambda x, y: (int(x == "a"), int(y == "d"))))))
+                self.assertEqual(spec["game"]["sides"], ["me", "rival"])
+                self.assertEqual(spec["game"], openspiel.binding(dict(me="me", table=dict(moves=plain, pays=rows(
+                    plain, lambda x, y: (int(x == "a"), int(y == "d"))))))["game"])
+        # Its formulas too, one for each side.
+        numbered = {" me ": {"a": 1, "b": 2}, " rival ": {"c": 1, "d": 2}}
+        for pays in ({" me ": "me - rival", " rival ": "rival"}, {"me": "me - rival", "rival": "rival"}):
+            with self.subTest(pays=list(pays)):
+                spec = openspiel.binding(dict(me="me", table=dict(moves=numbered, pays=pays)))
+                self.assertEqual(spec["game"]["sides"], ["me", "rival"])
+        # A row that names a side twice, with and without the spaces, is refused, and so is a side that is not the table's.
+        twice = rows(plain, lambda x, y: (1, 1))
+        twice[0]["moves"][" rival "] = "c"
+        self.refused(dict(me="me", table=dict(moves=plain, pays=twice)), r"^table\.pays\[0\]\.moves names rival twice$")
+        twice = rows(plain, lambda x, y: (1, 1))
+        twice[1]["pays"]["rival "] = 1
+        self.refused(dict(me="me", table=dict(moves=plain, pays=twice)), r"^table\.pays\[1\]\.pays names rival twice$")
+        self.refused(dict(me="me", table=dict(moves=numbered, pays={"me": "1", "rival": "1", " rival": "2"})),
+                     r"^table\.pays names rival twice$")
+        other = rows(plain, lambda x, y: (1, 1))
+        other[2]["moves"]["keeper"] = other[2]["moves"].pop("rival")
+        self.refused(dict(me="me", table=dict(moves=plain, pays=other)), r"^table\.pays\[2\] needs a move and a number for each of me, rival")
 
     def test_mistakes_in_numbers_claims_and_extras_are_explained(self):
         moves = dict(me=[1, 2], rival=[1, 2])
@@ -2136,6 +2168,45 @@ def jump(you=198, deep=200):
     return dict(me="me", game=efg(["me", "rival"], lines))
 
 
+def zigzag(sets, deep=199):
+    """Information sets in a chain, for OpenSpiel's measure of what is left to gain: luck picks one of sets + 1 branches. In
+    branch 0 the rival moves down to deep, then you choose at set 1; in branch j you choose at sets 1 to j at once, a going on,
+    then the rival moves down to deep, then you choose at set j + 1, but for the last branch, which ends there. Your best answer
+    at set 1 is weighed from its place deep in branch 0 and from those at the top of the others; down branch 1 that comes to set
+    2, deep there and at the top of the rest; and so on: sets + 1 descents of about deep, one inside the other."""
+    lines, numbers, rival = ['c "" 1 "" { ' + " ".join(f'"b{j}" 1/{sets + 1}' for j in range(sets + 1)) + " } 0"], {}, [0]
+
+    def end(a, b):
+        numbers.setdefault((a, b), len(numbers) + 1)
+        return f't "" {numbers[a, b]} "" {{ {a} {b} }}'
+
+    def down(start, stop, then):
+        """The rival from depth start to stop - 1, each place a set of its own, on going down and off ending; then the rest."""
+        stops = []
+        for _ in range(start, stop):
+            rival[0] += 1
+            lines.append(f'p "" 2 {rival[0]} "r{rival[0]}" {{ "on" "off" }} 0')
+            stops.append(end(rival[0] % 7, 3 + rival[0] % 5))
+        then()
+        lines.extend(reversed(stops))
+
+    def last(i, tag):
+        return lambda: lines.extend([f'p "" 1 {i} "s{i}" {{ "a" "b" }} 0', end(10 + i, tag), end(20 + i, tag + 1)])
+
+    down(1, deep - 1, last(1, 1))
+    for j in range(1, sets + 1):
+        stops = []
+        for i in range(1, j + 1):
+            lines.append(f'p "" 1 {i} "s{i}" {{ "a" "b" }} 0')
+            stops.append(end(30 + i, 40 + j))
+        if j < sets:
+            down(j + 1, deep - 1, last(j + 1, 50 + 2 * j))
+        else:
+            down(j + 1, deep, lambda: lines.append(end(99, 99)))
+        lines.extend(reversed(stops))
+    return dict(me="me", game=efg(["me", "rival"], lines))
+
+
 def unanswered(ways=3):
     """You stay out, and nobody else moves, or go in, where luck picks one of ways places and b and c each choose there, each
     seeing only the place: so each has 2**ways plans, and every combination of them answers your staying out alike."""
@@ -2229,8 +2300,31 @@ class TheFifthPass(unittest.TestCase):
         from open_spiel.python.algorithms import exploitability
         with patch.object(exploitability, "nash_conv", side_effect=RecursionError("maximum recursion depth exceeded")), \
                 patch.object(child, "PURSE", 4_000_000, create=True):
-            with self.assertRaisesRegex(child.Plain, "too deep for OpenSpiel to measure what is left to gain"):
+            with self.assertRaisesRegex(child.Plain, "^OpenSpiel cannot measure what is left to gain: the game chains information sets"):
                 child.solve_all(work)
+        self.assertEqual(sys.getrecursionlimit(), before)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_information_sets_chained_too_deep_to_measure_are_refused_in_words_that_say_what_helps(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The sixth review: six sets in a chain, each joining a place deep in one branch to one near the top of the next, 199
+        # deep, are within what the desk lets through, but OpenSpiel's measure goes down from each in turn and needs 5,489 calls,
+        # more than RECURSION. It was refused with "The game is too deep … Leave out moves that change nothing", although it is
+        # not deeper than the desk allows, and leaving out moves does not help. The words now say what does.
+        before = sys.getrecursionlimit()
+
+        def learned(sets):
+            work = openspiel.job(openspiel.binding(zigzag(sets)))
+            variant = work["variants"][0]
+            return child.learn(variant["efg"], child.Tree(work, variant), 1, variant.get("numbers"))
+        with self.assertRaisesRegex(child.Plain, "^OpenSpiel cannot measure what is left to gain: the game chains information sets "
+                                    "that each join a place deep in one branch to one near the top of the next, and following "
+                                    "the chain runs too deep to measure. Make the tree shallower, or the chain shorter$"):
+            learned(6)
+        self.assertEqual(sys.getrecursionlimit(), before)
+        # Three in a chain need 3,164 calls, and are measured to the end.
+        _, gains = learned(3)
+        self.assertTrue(gains and all(math.isfinite(g) for g in gains))
         self.assertEqual(sys.getrecursionlimit(), before)
 
     @unittest.skipUnless(HAS, "OpenSpiel is not installed")

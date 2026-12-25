@@ -9,6 +9,8 @@
 // the form says so and draws nothing new.
 
 const STEP=900, REST=1600;
+// A line starts with a capital, as a sentence does, though it starts with a side's own name: "Rival changes to 2.4."
+const upper=text=>text ? text[0].toUpperCase()+text.slice(1) : text;
 const still=()=>!!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
   document.documentElement.dataset.motion==="reduced";
 
@@ -324,7 +326,7 @@ export function show(place, check, context) {
     turnsHead.textContent=(shows.start ? "From today, with your move, one at a time:" :
       "From that answer, one at a time:")+" "+read.who(me)+" "+(t.gets?"get "+read.amount(t.gets[me]):"start")+".";
     steps.replaceChildren(...t.steps.map((step,i)=>{
-      const item=make("li","os-step",read.who(step.side)+" → "+read.plan(step.side,step.to)+", gaining "+number(step.gained));
+      const item=make("li","os-step",upper(read.who(step.side))+" → "+read.plan(step.side,step.to)+", gaining "+number(step.gained));
       if (i===at) item.setAttribute("aria-current","step");
       item.classList.toggle("os-done",at!=null && i<at);
       return item;
@@ -384,7 +386,7 @@ export function show(place, check, context) {
         tell(at<0?(t.gets||[]):t.steps[at].gets,at<0?t.left:t.steps[at].left);
         strip(t,at);
         spoken=at<0 ? "You play "+read.plan(me,view.plan)+(shows.start?"; the others are where they are today.":
-          "; the others answer it.") : (t.steps[at].side===me?"You change":read.who(t.steps[at].side)+" changes")+" to "+
+          "; the others answer it.") : (t.steps[at].side===me?"You change":upper(read.who(t.steps[at].side))+" changes")+" to "+
           read.plan(t.steps[at].side,t.steps[at].to)+".";
       } else if (!reply) {
         // As the sentence says it, and where counting stopped before it found one, that it did.
