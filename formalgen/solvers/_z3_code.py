@@ -7,6 +7,7 @@ gives the same answer.
 """
 
 import builtins
+from contextlib import contextmanager
 from copy import copy
 from fractions import Fraction
 from itertools import combinations
@@ -86,7 +87,8 @@ class _Code:
         self.own, self.parts, self.kinds, self.defs, self.known = {}, {}, {}, [], set(job["known"])
         self.safe, self.first, self.lists = 0.0, False, {}
         space = {"__builtins__": {}, "_step": _counter()} | self._ready() | self.terms | job["fixed"]
-        exec(_compiled(job), space)
+        with self._python():
+            exec(_compiled(job), space)
         result = space.get(job["result"])
         if _plain(result) or isinstance(result, engine.BoolRef):
             result = self.term(result)
@@ -106,6 +108,55 @@ class _Code:
         w.at = self.at
         w.swing = lambda name: self.fm.swing(name) if name in self.fm.free else 0.0
         self.cache = {}
+
+    @contextmanager
+    def _python(self):
+        """While the code runs, Z3's terms keep Python's rules. A truth test on an unknown is refused, where z3 would
+        answer price == 15 by comparing shapes, so that and, or, not, if, in and a chained comparison drop the condition
+        without a word. / divides exactly, also between whole numbers, and // and % round down, as Python's do."""
+        divide = engine.ArithRef.__truediv__
+
+        def real(value):
+            if _plain(value):
+                return self.value(float(value) if type(value) is bool else value)
+            return engine.ToReal(value) if engine.is_int(value) else value
+
+        def whole(value):
+            return type(value) in (int, bool) or not _plain(value) and engine.is_int(value)
+
+        def over(a, b):
+            if _plain(b) and b == 0:
+                raise ZeroDivisionError("division by zero")
+            return divide(real(a), real(b))
+
+        def down(a, b):
+            floor = engine.ToInt(over(a, b))
+            return floor if whole(a) and whole(b) else engine.ToReal(floor)
+
+        def left(a, b):
+            return a - b * down(a, b)
+
+        def truth(condition):
+            settled = engine.simplify(condition)  # Only what holds or fails whatever the unknowns, such as x == x.
+            if engine.is_true(settled) or engine.is_false(settled):
+                return engine.is_true(settled)
+            raise engine.Z3Exception("Symbolic expressions cannot be cast to concrete Boolean values.")
+
+        changes = {(engine.BoolRef, "__bool__"): truth,
+                   (engine.ArithRef, "__truediv__"): over, (engine.ArithRef, "__rtruediv__"): lambda b, a: over(a, b),
+                   (engine.ArithRef, "__floordiv__"): down, (engine.ArithRef, "__rfloordiv__"): lambda b, a: down(a, b),
+                   (engine.ArithRef, "__mod__"): left, (engine.ArithRef, "__rmod__"): lambda b, a: left(a, b)}
+        kept = {key: vars(key[0]).get(key[1]) for key in changes}
+        for (kind, name), method in changes.items():
+            setattr(kind, name, method)
+        try:
+            yield
+        finally:
+            for (kind, name), method in kept.items():
+                if method is None:
+                    delattr(kind, name)
+                else:
+                    setattr(kind, name, method)
 
     # The words the code may use.
     def _ready(self):
@@ -707,7 +758,7 @@ def work(job):
     except engine.Z3Exception as error:
         text = str(error)
         if "cast to concrete Boolean" in text:
-            text = "if, while, and, or, not and a < b < c cannot look at an unknown. Use If, And, Or and Not"
+            text = "if, while, and, or, not, in and a chain such as a < b < c cannot look at an unknown. Use If, And, Or and Not"
         return dict(error=f"{_line(error)}{text}"[:300])
     except (ValueError, TypeError, ZeroDivisionError, KeyError, IndexError, NameError) as error:
         return dict(error=f"{_line(error)}{error}"[:300])

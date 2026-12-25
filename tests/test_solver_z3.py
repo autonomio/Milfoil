@@ -321,12 +321,68 @@ class CodeTests(unittest.TestCase):
         response = agent.run(request(model, "y = a * 2"))
         self.assertFalse(response["ok"])
         self.assertIn("One sum anybody can see needs no Z3", response["message"])
-        self.failed("Line 2: if, while, and, or, not and a < b < c cannot look at an unknown", model,
+        self.failed("Line 2: if, while, and, or, not, in and a chain such as a < b < c cannot look at an unknown", model,
                     'said("a is small", a < 1)\nif a > 0.5:\n    y = a\nelse:\n    y = 0')
         self.failed("The rules cannot all hold at once: “a is above one half” and “a is below one quarter”", model,
                     'rule("a is above one half", a > 0.5)\nrule("a is below one quarter", a < 0.25)\ny = a * 2')
         self.failed("Z3 cannot work out exp of an unknown", model, 'said("a is small", a < 1)\ny = exp(a)')
         self.failed("both said and a rule", model, 'said("a is small", a < 1)\nrule("a is small", a < 2)\ny = a * 2')
+
+    def test_python_asking_whether_an_unknown_equals_a_number_is_turned_away_at_its_line(self):
+        """From the review. Python asks z3 whether price == 15 is true, and z3 answers by comparing shapes: no. The
+        condition then drops out without a word, and Z3 proves claims the words contradict."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 100]}
+        head = ('n = whole("diners", 1, 4)\npaid = number("bill paid")\nrule("the bill is what each paid times the diners", paid == price * n)\n'
+                'rule("the diners are the people", people == n)\n')
+        forms = {"and": 'said("they paid 15 each and the bill was 40", (price == 15) and (paid == 40))',
+                 "or": 'said("they paid 15 each or the bill was 40", (paid == 40) or (price == 15))',
+                 "not": 'said("the price was not 15", not (price == 15))',
+                 "not in": 'said("the price was neither 15 nor 18", price not in [15, 18])',
+                 "chained": 'said("the price and the bill paid were both 15", price == 15 == paid)',
+                 "if": "if n == 2:\n    paid = price * 2"}
+        for form, line in forms.items():
+            with self.subTest(form):
+                self.failed("Line 5: if, while, and, or, not, in and a chain such as a < b < c cannot look at an unknown", model,
+                            f'{head}{line}\nsaid("two people came", n == 2)\nbill = paid')
+        # Written with And, the same words are settled: 15 each never makes 40 for a whole number of diners.
+        found = ask(model, f'{head}said("they paid 15 each and the bill was 40", And(price == 15, paid == 40))\n'
+                           'said("two people came", n == 2)\nbill = paid')
+        self.assertIn("What was said cannot all be true at once: “they paid 15 each and the bill was 40” cannot stand together, "
+                      "given that “the bill is what each paid times the diners”", found["details"]["says"])
+        # Python's rules last only while the code runs. Z3's own work afterwards keeps z3's.
+        import z3
+        from formalgen.solvers._z3_code import _Code
+        code = _Code.__new__(_Code)
+        code.ctx = z3.Context()
+        x = z3.Int("x", code.ctx)
+        with code._python():
+            self.assertRaises(z3.Z3Exception, bool, x == 5)
+            self.assertTrue(bool(x == x) and (x / 2).is_real() and (x // 2).is_int() and (x % -2).is_int())
+        self.assertFalse(bool(x == 5))
+        self.assertTrue((x / 2).is_int())
+        self.assertNotIn("__bool__", vars(z3.BoolRef))
+        self.assertNotIn("__floordiv__", vars(z3.ArithRef))
+
+    def test_division_between_whole_numbers_works_as_in_python(self):
+        """From the review. 30 guests at 4 tables is 7.5 a table, where z3 alone would divide the whole numbers to 7 and
+        prove the claim of at most 7."""
+        model = {"quantities": {"guests": {"low": 20, "high": 40}, "tables": {"low": 3, "high": 6}}, "result": "guests_per_table",
+                 "formula": "guests / tables", "claim": ["<=", 7]}
+        code = ('g = whole("guests counted", 20, 40)\nt = whole("tables set", 3, 6)\nsaid("30 guests came", g == 30)\n'
+                'said("4 tables were set", t == 4)\nrule("the guests are those counted", guests == g)\n'
+                'rule("the tables are those set", tables == t)\nguests_per_table = g / t')
+        found = ask(model, code)
+        self.assertEqual(found["status"], "counterexample", found["details"]["says"])
+        self.assertIn(f"where guests per table is {30 / 4:g}", found["details"]["says"])
+        # // and % round down as Python's do, also with a negative divisor, where z3's own rounds towards zero.
+        n, d = 7, -2
+        model = {"quantities": {"a": {"low": 0, "high": 1}}, "result": "r", "formula": "a * 2", "claim": ["<", 1000]}
+        code = (f'n = whole("n", -10, 10)\nd = whole("d", -10, 10)\nsaid("n is {n}", n == {n})\nsaid("d is {d}", d == {d})\n'
+                "r = 100 * (n // d) + 10 * (n % d) + n / d + (n + 0.5) % 2 + 0 * a")
+        found = ask(model, code)
+        self.assertEqual(found["details"]["shows"]["closest"]["value"], 100 * (n // d) + 10 * (n % d) + n / d + (n + 0.5) % 2)
+        self.failed("Line 1: division by zero", model, 'n = whole("n", 0, 3) / 0\nsaid("n is small", n < 1)\nr = n + a')
 
     def test_a_hosted_desk_refuses_the_code(self):
         with patch.object(solving, "FULLER", ()):
