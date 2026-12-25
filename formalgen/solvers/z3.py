@@ -15,14 +15,14 @@ import ast
 from copy import copy
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
-from functools import lru_cache, partial, reduce
+from functools import lru_cache, reduce
 import math
 import operator
 
 import numpy as np
 
 from ..fuller_run import _LISTS, _MATHS, _PYTHON
-from ..small_model import COMPARE, DRAWS, SEED, _after, evaluate, label, show, size, tidy
+from ..small_model import COMPARE, DRAWS, SEED, Model, _after, evaluate, label, show, size, tidy
 from ..solver_bounds import z3 as _binding
 from ..solver_minimums import _Unreadable, _solver, _start
 from . import Card, Code
@@ -339,11 +339,19 @@ def _at(m, values):
         return np.where(inside & np.isfinite(result), result, np.nan)
 
 
-def _steady(m):
+class _Steady(Model):
     """The model with the arithmetic above, so that every computer finds the same cases and the same digits."""
-    m.at = partial(_at, m)
-    m.scale = float(np.median(np.abs(m.at(m.draws))))
-    return m
+
+    at = _at
+
+
+def _steady(m):
+    """A copy of the model that works with the arithmetic above. It is a method of the copy's kind, not a value the copy
+    holds, so the copy points back at nothing and goes as soon as the answer is given."""
+    steady = copy(m)
+    steady.__class__ = _Steady
+    steady.scale = float(np.median(np.abs(steady.at(steady.draws))))
+    return steady
 
 
 def _enclosure(gaps):
@@ -775,6 +783,13 @@ def _beyond(m, search, clear=None):
 def z3(engine, model):
     """Find the nearest case where the answer fails, or prove that there is none in the ranges."""
     m = _steady(model.narrowed())
+    try:
+        return _answer(engine, m)
+    finally:  # The model and Z3's reading of it point at each other. Part them, so that Z3's context goes with the answer.
+        m.exactly = None
+
+
+def _answer(engine, m):
     best, exact, used = m.best(), _exact(engine, m), set()
     m.exactly = exact.fails_at if exact else None  # How the cases it hands over are judged where floats leave them close.
 

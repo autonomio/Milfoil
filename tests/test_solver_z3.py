@@ -227,6 +227,23 @@ class SmallModelTests(unittest.TestCase):
         for start in shows["starts"]:
             self.assertEqual([len(start["box"]), len(start["case"]["at"])], [12, 12])
 
+    def test_nothing_z3_made_for_one_answer_stays_alive_after_it(self):
+        """A hosted desk answers claim after claim in one process. Each claim's Z3 context, with all it holds, goes as
+        soon as the answer is given, not when Python next looks for loops."""
+        import gc
+        import z3 as engine
+        ask(TILL)
+        gc.collect()
+        gc.disable()
+        try:
+            before = sum(isinstance(item, engine.Context) for item in gc.get_objects())
+            ask(TILL)
+            ask(TILL | {"claim": ["<", 25]})
+            after = sum(isinstance(item, engine.Context) for item in gc.get_objects())
+        finally:
+            gc.enable()
+        self.assertEqual(after, before)
+
     def test_the_same_input_gives_the_same_evidence_in_a_fresh_process_and_on_a_busy_computer(self):
         here = json.dumps(ask(TILL), sort_keys=True)
         self.assertEqual(json.dumps(ask(TILL), sort_keys=True), here)
