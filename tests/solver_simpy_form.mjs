@@ -112,6 +112,30 @@ for (const file of process.argv.slice(2)) {
   const signed = Boolean(shows.sign && "level" in shows.sign);
   expect(paths(root, "simpy-sign").length === Number(signed) && text("simpy-legend").includes("early sign") === signed,
     `${name}: back at the best guess, the early sign is drawn and named where there is one: ${text("simpy-legend")}`);
+
+  // The page draws a claim again when a pull is let go, and its thread tells the new form that world before the form's
+  // sentence is read. The move the page then asks for leaves that world on show, so that the form and the thread agree.
+  // Back on the claim's own world, the move plays as before.
+  for (const pull of pulls.filter(one => typeof one.expect === "number")) {
+    const again = new Element("div"), redrawn = show(again, check, {claim, checks: [check], model});
+    const there = again.children[0], said = cls => there.querySelector(`p.${cls}`)?.textContent ?? "";
+    const where = `${name}: drawn again under ${JSON.stringify(pull.world)}`;
+    const view = () => [there.dataset.state, said("simpy-title"), said("simpy-tally"),
+      paths(there, "simpy-day").map(path => `${path.getAttribute("class")} ${path.getAttribute("d")}`).join()].join("|");
+    const layer = () => { const g = new Element("g"); redrawn.mark(g, chart); return paths(g, "simpy-mark-miss").length; };
+    redrawn.pull(pull.world);
+    const pulledView = view();
+    redrawn.move();
+    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").includes(` on ${pull.expect} of ${total} ${shows.plural}.`),
+      `${where}, the page's move undid a pull the thread still shows: ${said("simpy-tally")}`);
+    expect(said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}: `), `${where}, the move shows the ordinary ${shows.run} in that world: ${said("simpy-readout")}`);
+    expect(layer() === total - pull.expect, `${where}, the mark left the pulled world: ${layer()} muted`);
+    redrawn.pull(null);
+    redrawn.move();
+    expect(there.dataset.state === "given" && said("simpy-tally").endsWith(` on ${fine} of ${total} ${shows.plural}.`) &&
+      said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
+      `${where}, back on its own world the move plays as before: ${said("simpy-readout")}`);
+  }
 }
 for (const failure of failures) console.log(failure);
 console.log(`${failures.length} problems`);
