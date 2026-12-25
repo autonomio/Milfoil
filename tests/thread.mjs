@@ -16,8 +16,32 @@ globalThis.cancelAnimationFrame = () => {};
 const runFrames = () => { const now = frames; frames = []; for (const fn of now) fn(); };
 Element.prototype.setPointerCapture = function (id) { this.captured = id; };
 Element.prototype.hasPointerCapture = function (id) { return this.captured === id; };
+// A browser finds the nearest element, itself or above it, that matches: the figure a status belongs to.
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
+// The window hears where the reader works: a key, the focus or a pointer pressed, and a pointer let go.
+const fire = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target, key:"Tab"}); };
+// What a live region reads out: its words at each change made while it is not off. A status with no politeness of its
+// own is polite.
+function listen(region) {
+  const heard = [], replace = region.replaceChildren, append = region.append;
+  const live = () => (region.getAttribute("aria-live") ?? "polite") !== "off";
+  let inside = false;
+  region.replaceChildren = function (...nodes) {
+    inside = true;
+    try { replace.apply(this, nodes); } finally { inside = false; }
+    if (live()) heard.push(this.textContent);
+  };
+  region.append = function (...nodes) {
+    append.apply(this, nodes);
+    if (!inside && live()) heard.push(this.textContent);
+  };
+  return heard;
+}
 
-const {drawThread, ruleOf, cuts, shown, settledHere} = await import("../milfoil/web/thread.js");
+const {drawThread, ruleOf, cuts, shown, settledHere, settles} = await import("../milfoil/web/thread.js");
 const {work, isTree, compare} = await import("../milfoil/web/rule.js");
 const cases = JSON.parse(readFileSync(process.argv[2] ?? new URL("./fixtures/thread_rules.json", import.meta.url), "utf8"));
 
@@ -43,6 +67,8 @@ function points({claim, checks}, count = 40) {
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
 const flush = () => new Promise(resolve => setTimeout(resolve, 5));
+// Long enough for a key press to settle into the canvas view.
+const pause = () => new Promise(resolve => setTimeout(resolve, 950));
 const near = (a, b, width = 1) => Number.isFinite(a) && Math.abs(a - b) <= 1e-9 * (Math.abs(width) + Math.abs(b));
 function add(parent, tag, cls = "", text = "") {
   const node = document.createElement(tag);
@@ -327,13 +353,14 @@ for (const name of Object.keys(cases)) {
   const {handle, holder, loader, told, rule} = draw("till");
   const knob = given(holder, rule.names[0]);
   press(knob, "ArrowUp");
-  await flush();
+  await pause();
   const away = new Element("button");
   holder.append(away);
   away.focus();
   const settled = told.settled.length, pulls = loader.pulls.length;
+  expect(settled === 1, `a key press settled ${JSON.stringify(told.settled)}`);
   handle.reset();
-  await new Promise(resolve => setTimeout(resolve, 950));
+  await pause();
   expect(loader.pulls.length === pulls + 1 && loader.pulls.at(-1).world === null, "a thread put back does not tell its forms");
   expect(!knob.classes().includes("moved") && loader.seen.at(-1).chart.world[rule.names[0]] === cases.till.claim.domain[rule.names[0]].best,
     "a thread put back is still pulled");
@@ -343,6 +370,391 @@ for (const name of Object.keys(cases)) {
   await flush();
   expect(loader.pulls.length === pulls + 1, "a thread on its own world, put back, tells its forms again");
   handle.dispose();
+}
+
+// A thread the reader has moved since it last settled is newer than the pull that took its place. Put back, it keeps its
+// world, and settles it once the reader lets go. So does one held by a knob.
+{
+  const {handle, holder, loader, told, rule} = draw("till");
+  press(given(holder, rule.names[0]), "ArrowUp");
+  await flush();
+  const world = loader.pulls.at(-1)?.world;
+  handle.reset();
+  await pause();
+  expect(world && JSON.stringify(loader.pulls.at(-1)?.world) === JSON.stringify(world), "a thread moved a moment ago, put back, lost its world");
+  expect(told.settled.length === 1 && told.settled[0]?.[rule.names[0]] === world?.[rule.names[0]],
+    `a thread moved a moment ago, put back, settled ${JSON.stringify(told.settled)}`);
+  // Settled again, the same pull is taken over by another claim's: now it goes back.
+  handle.reset();
+  await flush();
+  expect(loader.pulls.at(-1)?.world === null, "a thread that settled its pull, put back, keeps it");
+  handle.dispose();
+}
+
+// ---------------------------------------------------------------- What the canvas view saves, in the order asked
+
+// A page as the desk draws one. Each claim's thread is drawn from the canvas view, and settles its pull as the desk's
+// settle does. The writes go as the desk sends them: one at a time, with a view the page settles itself waiting for the
+// write in flight, the newest only. The canvas answers a write when the test lets it, and the page draws the answer as
+// the desk draws it. A figure's rerun settles into the same view.
+function desk(names, view = {}, {auto = false} = {}) {
+  const settling = settles(), queued = [], flying = [];
+  const server = {view};
+  let writing = false, shown = view, threads = [], redraws = 0, figure = null;
+  const mine = name => k => k.check === 0 && k.claim === cases[name].claim.id;
+  // The canvas answers a write when the test lets it, or at once, as at normal speed, where auto. inspect is the view a
+  // view write asks for, or undefined for another write, as the setup panel's, which leaves the view as it is.
+  function send(inspect, asked) {
+    writing = true;
+    flying.push(() => {
+      if (inspect !== undefined) server.view = inspect;
+      settling.answer(asked);
+      render(server.view);
+      settling.done(asked);
+      writing = false;
+      queued.shift()?.();
+    });
+    if (auto) queueMicrotask(() => flying.shift()?.());
+  }
+  function settleView(inspect, thread = null) {
+    const asked = settling.ask(inspect, thread, writing);
+    if (!writing) return send(inspect, asked);
+    const older = queued.findIndex(run => run.settle);
+    if (older >= 0) queued.splice(older, 1);
+    queued.push(Object.assign(() => settling.next() === asked ? send(inspect, asked) : queued.shift()?.(), {settle:true}));
+  }
+  function drawPage() {
+    for (const {drawn} of threads) { drawn.holder.connected = false; drawn.handle.dispose(); }
+    settling.redrawn();
+    threads = names.map(name => {
+      const ours = mine(name), entry = {name, ours};
+      entry.drawn = draw(name, {saved:ours(shown) ? shown.fixed : null, settle:fixed => {
+        if (!fixed && !ours(settling.will(shown))) return null;
+        return settleView(fixed ? {check:0, claim:cases[name].claim.id, fixed} : {}, entry.thread);
+      }});
+      entry.thread = entry.drawn.handle;
+      return entry;
+    });
+    figure = shown.element === 0 ? shown.fixed : null;
+  }
+  function render(now) {
+    const old = shown;
+    shown = now;
+    const own = settling.own(old, now);
+    if (JSON.stringify(old) !== JSON.stringify(now) && !own) { redraws++; return drawPage(); }
+    if (own) settling.others(threads, now);
+  }
+  drawPage();
+  return {
+    server, get threads() { return threads; }, get redraws() { return redraws; }, get figure() { return figure; },
+    // The canvas answers the write in flight.
+    async answer() { flying.shift()?.(); await flush(); },
+    // A figure's rerun on the page settles into the canvas view.
+    explore(fixed) { figure = fixed; settleView({element:0, fixed}); },
+    // Another write, as the setup panel's, goes while nothing else is in flight.
+    write() { if (!writing) send(undefined, null); },
+    dispose() { for (const {drawn} of threads) { drawn.holder.connected = false; drawn.handle.dispose(); } },
+  };
+}
+// The world each claim's thread shows, as its forms were told: null for the claim's own.
+const shows = entry => entry.drawn.loader.pulls.at(-1)?.world ?? null;
+// The world the page's thread for the nth claim shows now. A page drawn again has threads of its own.
+const showing = (page, n) => shows(page.threads[n]);
+// The page drawn again from the canvas view it saved shows what the page shows: each thread's world, and the figure's rerun.
+function agrees(page, label) {
+  const view = page.server.view, again = page.threads.map(({name, ours}) => {
+    const drawn = draw(name, {saved:ours(view) ? view.fixed : null, settle:null}), world = drawn.loader.pulls.at(-1)?.world ?? null;
+    drawn.holder.connected = false;
+    drawn.handle.dispose();
+    return world;
+  });
+  const live = page.threads.map(shows);
+  expect(JSON.stringify(again) === JSON.stringify(live),
+    `${label}: the canvas view saved ${JSON.stringify(view)}, drawn as ${JSON.stringify(again)}, but the page shows ${JSON.stringify(live)}`);
+  expect(JSON.stringify(view.element === 0 ? view.fixed : null) === JSON.stringify(page.figure),
+    `${label}: the canvas view saved ${JSON.stringify(view)}, but the figure shows the rerun ${JSON.stringify(page.figure)}`);
+  // A thread offers Reset while it shows a pull, and only then: the way back is there wherever the view keeps a pull.
+  const offered = page.threads.map(entry => !!find(entry.drawn.holder, "Reset"));
+  expect(JSON.stringify(offered) === JSON.stringify(live.map(world => world !== null)),
+    `${label}: the threads offer Reset as ${JSON.stringify(offered)}, but show ${JSON.stringify(live)}`);
+}
+const knobOf = (entry, n = 0) => given(entry.drawn.holder, cases[entry.name].checks[0].details.shows.rule.names[n]);
+const same_ = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Each sequence runs on a page of its own, side by side.
+await Promise.all([
+  // One pull, answered, then another claim's: the first thread goes back once the second's pull takes its place.
+  async () => {
+    const page = desk(["till", "bill"]), [a, b] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    await page.answer();
+    press(knobOf(b), "ArrowUp");
+    await pause();
+    const want = shows(b);
+    await page.answer();
+    agrees(page, "a pull after another's answer");
+    expect(showing(page, 0) === null && same_(showing(page, 1), want),
+      `a pull after another's answer left ${JSON.stringify([showing(page, 0), showing(page, 1)])}`);
+    expect(page.redraws === 0, "a pull after another's answer drew the page again");
+    page.dispose();
+  },
+  // A pull, then Reset before the pull is answered: the canvas view ends empty, as the thread shows.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    find(a.drawn.holder, "Reset").click();
+    await flush();
+    await page.answer();
+    await page.answer();
+    agrees(page, "a pull reset before it was answered");
+    expect(showing(page, 0) === null, "a pull reset before it was answered came back");
+    expect(page.redraws === 0, "a pull reset before it was answered drew the page again");
+    page.dispose();
+  },
+  // Reset of a saved pull, then a new pull before Reset is answered: the canvas view ends at the new pull.
+  async () => {
+    const {names} = cases.till.checks[0].details.shows.rule;
+    const pulled = {check:0, claim:cases.till.claim.id, fixed:{[names[0]]:cases.till.claim.domain[names[0]].high}};
+    const page = desk(["till", "bill"], pulled), [a] = page.threads;
+    find(a.drawn.holder, "Reset").click();
+    await flush();
+    press(knobOf(a, 1), "ArrowUp");
+    await pause();
+    const want = shows(a);
+    await page.answer();
+    await page.answer();
+    agrees(page, "a pull made before Reset was answered");
+    expect(want && same_(showing(page, 0), want),
+      `a pull made before Reset was answered shows ${JSON.stringify(showing(page, 0))}, not ${JSON.stringify(want)}`);
+    expect(page.redraws === 0, "a pull made before Reset was answered drew the page again");
+    page.dispose();
+  },
+  // Two pulls of one thread before the first is answered: the canvas view ends at the second, and the page stays.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    const want = shows(a);
+    await page.answer();
+    await page.answer();
+    agrees(page, "a second pull before the first was answered");
+    expect(same_(showing(page, 0), want),
+      `a second pull before the first was answered shows ${JSON.stringify(showing(page, 0))}, not ${JSON.stringify(want)}`);
+    expect(page.redraws === 0, "a second pull before the first was answered drew the page again, and every form lost what the reader did");
+    page.dispose();
+  },
+  // A pull begun on another claim while the first claim's pull is in flight: the answer leaves it be, and it settles.
+  async () => {
+    const page = desk(["till", "bill"]), [a, b] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    press(knobOf(b), "ArrowUp");
+    await flush();
+    const want = shows(b);
+    await page.answer();
+    expect(same_(showing(page, 1), want),
+      `a pull begun on another claim while a pull was in flight was put back to ${JSON.stringify(showing(page, 1))}`);
+    await pause();
+    await page.answer();
+    agrees(page, "a pull begun on another claim while a pull was in flight");
+    expect(showing(page, 0) === null && same_(showing(page, 1), want),
+      `a pull begun on another claim while a pull was in flight left ${JSON.stringify([showing(page, 0), showing(page, 1)])}`);
+    expect(page.redraws === 0, "a pull begun on another claim while a pull was in flight drew the page again");
+    page.dispose();
+  },
+  // Another claim's pull, settled while the first claim's pull is in flight: it waits, and goes next.
+  async () => {
+    const page = desk(["till", "bill"]), [a, b] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    press(knobOf(b), "ArrowUp");
+    await pause();
+    const want = shows(b);
+    await page.answer();
+    await page.answer();
+    agrees(page, "another claim's pull settled while a pull was in flight");
+    expect(showing(page, 0) === null && same_(showing(page, 1), want),
+      `another claim's pull settled while a pull was in flight left ${JSON.stringify([showing(page, 0), showing(page, 1)])}`);
+    expect(page.redraws === 0, "another claim's pull settled while a pull was in flight drew the page again");
+    page.dispose();
+  },
+  // A pull settled while another write is in flight, as the setup panel's: it waits, and goes once that one is answered.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    page.write();
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    const want = shows(a);
+    await page.answer();
+    await page.answer();
+    agrees(page, "a pull settled while another write was in flight");
+    expect(want && same_(showing(page, 0), want) && page.server.view.claim === cases.till.claim.id,
+      `a pull settled while another write was in flight left the view ${JSON.stringify(page.server.view)}`);
+    expect(page.redraws === 0, "a pull settled while another write was in flight drew the page again");
+    page.dispose();
+  },
+  // Two claims pulled 57 ms apart, each answered at once: the first's answer leaves the second's pull be, and both settle.
+  async () => {
+    const page = desk(["till", "bill"], {}, {auto:true}), [a, b] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await new Promise(resolve => setTimeout(resolve, 57));
+    press(knobOf(b), "ArrowUp");
+    await flush();
+    const want = shows(b);
+    await pause();
+    await pause();
+    agrees(page, "two claims pulled 57 ms apart");
+    expect(want && showing(page, 0) === null && same_(showing(page, 1), want) && page.server.view.claim === cases.bill.claim.id,
+      `two claims pulled 57 ms apart left ${JSON.stringify([showing(page, 0), showing(page, 1)])}, and the view ${JSON.stringify(page.server.view)}`);
+    expect(page.redraws === 0, "two claims pulled 57 ms apart drew the page again");
+    page.dispose();
+  },
+  // Reset of a saved pull, slowed, and two keys 0.8 s on, before its answer and before the new pull settles: the answer
+  // leaves the new pull be, and it settles.
+  async () => {
+    const {names} = cases.till.checks[0].details.shows.rule;
+    const pulled = {check:0, claim:cases.till.claim.id, fixed:{[names[0]]:cases.till.claim.domain[names[0]].high}};
+    const page = desk(["till", "bill"], pulled), [a] = page.threads;
+    find(a.drawn.holder, "Reset").click();
+    await flush();
+    await new Promise(resolve => setTimeout(resolve, 800));
+    press(knobOf(a, 1), "ArrowUp", 2);
+    await flush();
+    const want = shows(a);
+    await page.answer();
+    expect(want && same_(showing(page, 0), want), `a pull made after a slowed Reset was put back by its answer to ${JSON.stringify(showing(page, 0))}`);
+    await pause();
+    await page.answer();
+    agrees(page, "a pull made after a slowed Reset");
+    expect(want && same_(showing(page, 0), want), `a pull made after a slowed Reset shows ${JSON.stringify(showing(page, 0))}, not ${JSON.stringify(want)}`);
+    expect(page.redraws === 0, "a pull made after a slowed Reset drew the page again");
+    page.dispose();
+  },
+  // A figure's rerun settled while a claim's pull is in flight: it waits, goes next, and the figure is drawn from it.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    page.explore({x:2});
+    await page.answer();
+    await page.answer();
+    agrees(page, "a figure's rerun settled while a claim's pull was in flight");
+    expect(same_(page.figure, {x:2}), `a figure's rerun settled while a claim's pull was in flight was lost: ${JSON.stringify(page.figure)}`);
+    page.dispose();
+  },
+].map(sequence => sequence()));
+
+// A view asked for before the page was drawn again is not on show, and one waiting when the page shows another inquiry
+// never goes.
+{
+  const views = settles(), pull = {check:0, claim:"till", fixed:{x:1}};
+  const asked = views.ask(pull, null, false);
+  views.redrawn();
+  views.answer(asked);
+  expect(!views.own({}, pull), "a pull asked for before the page was drawn again is taken as on show");
+  views.done(asked);
+  const first = views.ask(pull, null, false);
+  views.ask({}, null, true);
+  views.drop();
+  views.done(first);
+  expect(views.next() === null, "a view asked for on another inquiry goes once the write in flight is done");
+  expect(views.will(pull) === pull, "a view dropped with its inquiry is taken as what the canvas view will hold");
+}
+
+// ---------------------------------------------------------------- What the page reads out
+
+// What a thread's status says is read out where the reader works, when it changes. A claim the page puts back, for
+// another claim's pull, changes its words quietly.
+{
+  fire("pointerup", null);
+  await flush();
+  const page = desk(["till", "bill"]), [a, b] = page.threads;
+  const status = entry => entry.drawn.holder.querySelector(".rerun-status");
+  const heardA = listen(status(a)), heardB = listen(status(b));
+  fire("keydown", knobOf(a));
+  press(knobOf(a), "ArrowUp");
+  await pause();
+  await page.answer();
+  expect(heardA.length === 1 && !heardB.length, `a pull read out ${JSON.stringify(heardA)}, and the other claim's status ${JSON.stringify(heardB)}`);
+  fire("keydown", knobOf(b));
+  press(knobOf(b), "ArrowUp");
+  await pause();
+  await page.answer();
+  expect(showing(page, 0) === null && status(a).textContent.includes("Drag a value"), "another claim's pull left the first claim pulled");
+  expect(heardA.length === 1, `the claim put back for another claim's pull read out ${JSON.stringify(heardA.slice(1))}`);
+  expect(heardB.length === 1, `the claim pulled by the keyboard read out ${JSON.stringify(heardB)}`);
+  page.dispose();
+}
+
+// A drag is read out once, when it lets go, as its words stand then.
+{
+  const {handle, holder, loader, rule} = draw("till");
+  const chart = loader.seen.at(-1).chart, result = rule.result, status = holder.querySelector(".rerun-status"), heard = listen(status);
+  const knob = holder.querySelector(`.thread-knob[data-name="${result}"]`);
+  fire("pointerdown", knob);
+  knob.listeners.pointerdown[0]({button:0, pointerId:9, preventDefault() {}});
+  for (const target of [1.5, 2, 2.5]) {
+    const p = chart.at(result, target);
+    knob.listeners.pointermove[0]({pointerId:9, clientX:p.x, clientY:p.y});
+    await flush();
+  }
+  expect(!heard.length, `a drag was read out at its steps: ${JSON.stringify(heard)}`);
+  knob.listeners.pointerup[0]({pointerId:9});
+  fire("pointerup", knob);
+  await flush();
+  expect(heard.length === 1 && heard[0] === status.textContent && status.textContent.includes("Pulled"),
+    `a drag let go read out ${JSON.stringify(heard)}, with the status at ${JSON.stringify(status.textContent)}`);
+  handle.dispose();
+}
+
+// ---------------------------------------------------------------- Names every object has
+
+// A quantity may be named as every object's own members are, such as toString. With no units, the thread says what it
+// says for any other name, a pull of one quantity moves that one alone, and a rule that cannot be turned for one does
+// not turn for it.
+for (const swap of [{seconds_to_serve:"toString", minutes_between_customers:"valueOf", average_wait:"constructor"},
+                    {seconds_to_serve:"hasOwnProperty", minutes_between_customers:"constructor", average_wait:"toString"}]) {
+  const rename = value => typeof value === "string" ? (Object.hasOwn(swap, value) ? swap[value] : value) :
+    Array.isArray(value) ? value.map(rename) : value && typeof value === "object" ?
+      Object.fromEntries(Object.entries(value).map(([k, v]) => [Object.hasOwn(swap, k) ? swap[k] : k, rename(v)])) : value;
+  const named = Object.values(swap).join(" "), label = `named ${named}:`;
+  const said = holder => holder.textContent + " " + [...holder.descendants()].map(node =>
+    [node.getAttribute("aria-label"), node.getAttribute("aria-valuetext"), node.ariaLabel, node.title].filter(Boolean).join(" ")).join(" ");
+  const odd = /function|native code/;
+  for (const turned of [true, false]) {
+    const name = `${named}${turned ? "" : " unturned"}`, renamed = rename(cases.till), rule = renamed.checks[0].details.shows.rule;
+    const [first, second] = rule.names;
+    if (!turned) delete rule.gives[second];
+    cases[name] = {...renamed, claim:{...renamed.claim, id:name, units:{}}};
+    const {handle, holder, loader} = draw(name);
+    if (!handle) { failures.push(`${label} no thread was drawn`); delete cases[name]; continue; }
+    expect(!odd.test(said(holder)), `${label} the thread shows a function: ${said(holder).match(/.{0,40}(function|native code).{0,30}/)?.[0]}`);
+    expect(!holder.querySelectorAll(".moved").length, `${label} a value not moved is marked moved`);
+    const chart = loader.seen.at(-1).chart;
+    if (turned) press(given(holder, second), "ArrowUp");
+    else {
+      // The result dragged: the rule cannot be turned for the second, so the first moves.
+      const knob = holder.querySelector(`.thread-knob[data-name="${rule.result}"]`), p = chart.at(rule.result, 2);
+      knob.listeners.pointerdown[0]({button:0, pointerId:11, preventDefault() {}});
+      knob.listeners.pointermove[0]({pointerId:11, clientX:p.x, clientY:p.y});
+      await flush();
+      knob.listeners.pointerup[0]({pointerId:11});
+    }
+    await flush();
+    const world = chart.world, moved = turned ? second : first, kept = turned ? first : second;
+    expect(Object.values(world).length === 3 && Object.values(world).every(Number.isFinite), `${label} a pull gives the world ${JSON.stringify(world)}`);
+    expect(world[kept] === cases[name].claim.domain[kept].best && world[moved] !== cases[name].claim.domain[moved].best,
+      `${label} a pull ${turned ? "of " + second : "of the result"} moved ${JSON.stringify(loader.pulls.at(-1)?.world)}`);
+    expect(![given(holder, kept), holder.querySelector(`.thread-knob[data-name="${kept}"]`)].some(node => node?.classes().includes("moved")),
+      `${label} ${kept}, not moved, is marked moved`);
+    expect(!odd.test(said(holder)), `${label} the pulled thread shows a function: ${said(holder).match(/.{0,40}(function|native code).{0,30}/)?.[0]}`);
+    handle.dispose();
+    delete cases[name];
+  }
 }
 
 // ---------------------------------------------------------------- What the keyboard reaches under the figure
