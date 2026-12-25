@@ -63,6 +63,15 @@ INSIDE = (dict(quantities=dict(x=dict(low=1, high=2, best=1.1), minutes_at_desk=
            "measure": {"of": "wait", "take": "average"}})
 
 
+# The review's light first day: a day at the best guess of 1 min between plays well within the budget, but the runs come
+# as often as every 0.45 min, and six steps nobody needs leave each one three events.
+LIGHT = (dict(quantities=dict(minutes_between=dict(low=0.45, high=1.0, best=1.0, unit="min"), minutes_per_step=dict(low=0.001, high=0.002, unit="min")),
+              result="longest_gap", unit="min", formula="3 * minutes_per_step * minutes_between", claim=["<", 9]),
+         {"unit": "min", "come": {"every": "minutes_between", "until": 1300},
+          "steps": [{"name": f"s{k}", "takes": "minutes_per_step", "places": 0, "share": 0.00001} for k in range(6)],
+          "measure": {"of": "gap", "take": "longest"}})
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -255,6 +264,23 @@ class ReplayTests(unittest.TestCase):
                 runs, people = runs + 1, people + len(real["came"])
         self.assertGreater(people, 10_000)
 
+    def test_the_events_of_a_run_are_counted_from_its_luck_as_simpy_plays_them(self):
+        import simpy
+
+        r = random.Random(5)
+        for case in range(80):
+            rows = [{"name": f"step {k}", "takes": r.choice([0, 0.5, 1, 2, 5]), "places": r.choice([0, 1, 1, 2]),
+                     "uneven": r.choice([0, 0.5, 1, 2])} | ({"share": r.choice([0.01, 0.3, 1])} if r.random() < 0.4 else {})
+                    for k in range(r.randint(1, 4))]
+            come = r.choice([{"together": r.choice([1, 20])}, {"every": r.choice([0.5, 2]), "count": r.choice([1, 50]), "uneven": r.choice([0, 1, 2])},
+                             {"every": r.choice([0.5, 1, 4]), "uneven": r.choice([0, 1, 2]), "until": r.choice([1, 60, 240]),
+                              "busier": r.choice([[], [[30, 90, 0.5]], [[30, 90, 3], [100, 140, 2]]])}])
+            plan = steps.parse({"unit": "min", "come": come, "steps": rows, "measure": {"of": "time in", "take": "average"}}, {})
+            world = steps.numbers(plan, {})
+            for run in range(2):
+                _, events = steps.play(simpy, plan, world, steps.draw(plan, world, run, steps.expected(world)))
+                self.assertEqual(steps.count_events(plan, world, run), events, (case, run, come, rows))
+
     def test_each_person_keeps_their_luck_whatever_else_changes(self):
         plan = steps.parse(WORKED["till"]["steps"], {"minutes_between": {}, "seconds_at_till": {}})
         one = steps.draw(plan, steps.numbers(plan, {"minutes_between": 2.5, "seconds_at_till": 92.5}), 3, 200)
@@ -392,6 +418,31 @@ class CapTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"^These steps play more than {budget:,} events in all[.] Play a shorter stretch"):
                 steps.work(busy)
         self.assertLess(sum(counted), budget)
+
+    def test_runs_that_would_take_the_claim_past_its_budget_are_refused_before_they_are_played(self):
+        # The review's light first day passed the check after that day, so the runs went ahead, and the budget stopped them
+        # after about 15 CPU-s. Their luck says so before any is played: the claim is refused after the one day at the best
+        # guess, in the words the budget stops a claim with.
+        played, counted = counting()
+        with played, self.assertRaisesRegex(ValueError, f"^These steps play more than {steps.BUDGET:,} events in all[.] Play a shorter stretch, "
+                                                        "such as the busiest hour, or fewer people$"):
+            steps.work(handed(*LIGHT, 1000))
+        self.assertEqual(len(counted), 1)
+        # Only where the count shows it. Runs that end on the budget's last event answer as before, and with one event less
+        # the claim is refused before any run across the ranges is played.
+        busy = job("till", 20)
+        busy["drawn"]["minutes_between"] = [1.2] * 20
+        with played:
+            counted.clear()
+            got = steps.work(busy)
+        total, days = sum(counted), len(counted) - 20
+        with played, patch.object(steps, "BUDGET", total):
+            self.assertEqual(steps.work(busy), got)
+        with played, patch.object(steps, "BUDGET", total - 1):
+            counted.clear()
+            with self.assertRaisesRegex(ValueError, f"^These steps play more than {total - 1:,} events in all[.]"):
+                steps.work(busy)
+        self.assertEqual(len(counted), days)
 
     def test_a_busier_stretch_brings_more_only_until_the_door_closes(self):
         def bound(until, *busier):

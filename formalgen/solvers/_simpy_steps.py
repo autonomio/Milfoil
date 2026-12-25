@@ -254,20 +254,22 @@ def _uneven(world, column):
 
 def draw(plan, world, run, people):
     """Each person's luck in one run, as whole numbers. Every column of every chunk has its own stream."""
-    luck = []
-    for column, name in enumerate(columns(plan)):
-        parts, cv = [], _uneven(world, name)
-        for chunk in range(-(-people // CHUNK)):
-            rng = np.random.default_rng([SEED, 7, run, chunk, column])
-            if cv is None:  # Whether a person needs a step: below the share of 65,536 they do.
-                parts.append(rng.integers(0, 65536, CHUNK))
-            elif cv == 0:
-                parts.append(np.full(CHUNK, GRAIN))
-            else:
-                shape = 1 / cv**2
-                parts.append(np.minimum(np.rint(rng.standard_gamma(shape, CHUNK) / shape * GRAIN), 65535))
-        luck.append(np.concatenate(parts)[:people].astype(np.uint16) if parts else np.zeros(0, np.uint16))
-    return luck
+    return [_drawn(world, run, people, column, name) for column, name in enumerate(columns(plan))]
+
+
+def _drawn(world, run, people, column, name):
+    """One column of each person's luck in one run, the same whether or not the others are drawn."""
+    parts, cv = [], _uneven(world, name)
+    for chunk in range(-(-people // CHUNK)):
+        rng = np.random.default_rng([SEED, 7, run, chunk, column])
+        if cv is None:  # Whether a person needs a step: below the share of 65,536 they do.
+            parts.append(rng.integers(0, 65536, CHUNK))
+        elif cv == 0:
+            parts.append(np.full(CHUNK, GRAIN))
+        else:
+            shape = 1 / cv**2
+            parts.append(np.minimum(np.rint(rng.standard_gamma(shape, CHUNK) / shape * GRAIN), 65535))
+    return np.concatenate(parts)[:people].astype(np.uint16) if parts else np.zeros(0, np.uint16)
 
 
 def expected(world, margin=8):
@@ -483,6 +485,69 @@ class Stopped(Exception):
     pass
 
 
+def _past():
+    return ValueError(f"These steps play more than {BUDGET:,} events in all. Play a shorter stretch, such as the busiest hour, "
+                      "or fewer people")
+
+
+def count_events(plan, world, run):
+    """How many events SimPy plays in one run, counted from each person's luck before the run is played. The door is two,
+    and each one who comes is three more: the door's wait for them, their start and their end. Where all are there at the
+    start there is no door, and each is two. Each step they go through is one more, or three where they wait for a place:
+    asking for it, the time there, and letting it go. The last step SimPy takes finds nothing left, and counts too. None
+    where more than PEOPLE come, as that run is refused for it."""
+    door = "together" not in world
+    if not door:
+        came = world["together"]
+    elif "count" in world:
+        came = world["count"]
+    else:
+        # The door's own rule: the steady clock goes on by each gap, and the day's clock is read from it, until the door
+        # closes. Where everyone drawn came, more are drawn, as for the run itself.
+        people, pieces = expected(world), np.array(_clock(world))
+        while True:
+            steady = np.cumsum(_drawn(world, run, people, 0, "gap") / GRAIN * world["every"])
+            piece = np.searchsorted(pieces[:, 1], steady, side="right") - 1
+            late = np.flatnonzero(pieces[piece, 0] + (steady - pieces[piece, 1]) / pieces[piece, 2] >= world["until"])
+            if late.size:
+                came = int(late[0])
+                break
+            if people > PEOPLE:
+                return None
+            people *= 2
+    if came > PEOPLE:
+        return None
+    total, cols = (3 + 3 * came if door else 1 + 2 * came), columns(plan)
+    for k, (step, row) in enumerate(zip(plan["steps"], world["steps"])):
+        through = came
+        if "share" in step:
+            needs = _drawn(world, run, came, cols.index(f"needs {k}"), f"needs {k}")
+            through = int(np.count_nonzero(needs < math.floor(row["share"] * 65536 + 0.5)))
+        total += through * (3 if row["places"] else 1)
+    return total
+
+
+def _past_budget(plan, worlds, spent):
+    """Whether the runs to come take the claim past its budget, counted run by run from their luck before any is played.
+    The count stops at a run it cannot speak for: one that is no world, brings more than PEOPLE, or meets the cap of one
+    run before the budget. That run is played, and refused as before."""
+    for run, world in enumerate(worlds):
+        played = count_events(plan, world, run) if isinstance(world, dict) else None
+        if played is None:
+            return False
+        left = BUDGET - spent
+        if played > min(EVENTS, left):
+            return left <= EVENTS
+        spent += played
+    return False
+
+
+def _most(world):
+    """A rough bound on the events of one run: as many people as a run almost never passes, each through every step."""
+    through = sum(3 if step["places"] else 1 for step in world["steps"])
+    return expected(world) * (2 + through) if "together" in world else 2 + expected(world) * (3 + through)
+
+
 def each(plan, world, record):
     """What the measure reads for each person, or each gap between comings."""
     measure, came = plan["measure"], record["came"]
@@ -610,8 +675,7 @@ def work(job):
                 count *= 2
             except Stopped as stop:
                 if str(stop) == "claim":
-                    raise ValueError(f"These steps play more than {BUDGET:,} events in all. Play a shorter stretch, such as the busiest "
-                                     "hour, or fewer people") from None
+                    raise _past() from None
                 raise ValueError(f"One run played more than {EVENTS:,} events. Play a shorter stretch, such as the busiest hour, "
                                  "or fewer people") from None
         if len(record["came"]) > PEOPLE:
@@ -643,6 +707,11 @@ def work(job):
     kept = [draw(plan, best, day, people) for day in range(days)]
     length = best.get("until") or float(np.median(ends))
     marks = [length * j / 8 for j in range(1, 8)]
+    # Where the runs to come would take the claim past its budget, it is refused now, in the words the budget would stop it
+    # with, rather than after the runs before that. Each run's luck says how many come and so how many events SimPy will
+    # play, before it is played. They are counted only where a rough bound puts them past the budget.
+    if spent[0] + sum(_most(world) for world in worlds if isinstance(world, dict)) > BUDGET and _past_budget(plan, worlds, spent[0]):
+        raise _past()
     results, signs = [], []
     for run, world in enumerate(worlds):
         if not isinstance(world, dict):
