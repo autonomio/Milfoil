@@ -177,6 +177,13 @@ for (const file of process.argv.slice(2)) {
       const caption = host.querySelector("p.scipy-caption")?.textContent ?? words(host);
       expect(caption.includes("It ran out of searches") === (shows.rough || []).includes(row), `${name}: the caption says whether the searches between ${row}'s bars ran out`);
     }
+    // The verdict calls a bar the reader's own setting only where it stands there; between two bars the worst found at
+    // the setting itself can differ, as the sentence gives it.
+    const ownLine = /At (what you lean to|the best guess|the bar nearest what you lean to|the bar nearest the best guess), /.exec(verdict.textContent);
+    if (ownLine && !decide) {
+      const on = reach.some(cells => Math.abs(cells[0] - known.best) <= 1e-9 * Math.max(1, Math.abs(known.best)));
+      expect(on === !ownLine[1].startsWith("the bar nearest"), `${name}: ${row}'s best guess ${known.best} ${on ? "is" : "is not"} on a bar, and the verdict says: ${verdict.textContent}`);
+    }
     // Every bar reads its own numbers, its setting as SciPy held it, and the table agrees.
     press(chart, "Home");
     reach.forEach((cells, i) => {
@@ -336,7 +343,9 @@ for (const file of process.argv.slice(2)) {
   expect(runs.length === wantedRuns.length, `${name}: one mark on the thread for each stretch where even the worst found will do: ${runs.length} of ${wantedRuns.length}`);
   wantedRuns.forEach(([row, [low, high]], k) => {
     const pts = runs[k] ? pointsOf(runs[k]) : [], a = whole.at(row, low), b = whole.at(row, high), near = (p, q) => p && q && Math.abs(p[0] - q.x) <= .06 && Math.abs(p[1] - q.y) <= .06;
-    expect(near(pts[0], a) && near(pts[pts.length - 1], b), `${name}: the mark on ${row} runs from ${low} to ${high} on its own scale`);
+    // A stretch shorter than a pixel on the scale is a dot where it starts.
+    const dot = a && b && Math.hypot(a.x - b.x, a.y - b.y) < 1;
+    expect(near(pts[0], a) && (dot ? pts.length === 1 : near(pts[pts.length - 1], b)), `${name}: the mark on ${row} runs from ${low} to ${high} on its own scale`);
   });
   // A scale shorter than SciPy's range keeps the mark on the scale, and a thread without SciPy's quantities gets none.
   if (scales.length) {

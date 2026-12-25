@@ -72,6 +72,10 @@ FAR = dict(model=dict(quantities={f"u{j}": dict(low=0, high=1, best=0.5) for j i
                                   code="def plan(x0, x1, x2, x3):\n    return (x0 - 1000000.0) * 0.1 + (x1 - 1000000.0) * 0.11 + "
                                        "(x2 - 1000000.0) * 0.12 + (x3 - 1000000.0) * 0.13 + u0 + u1 + u2 + u3\n"
                                        "load = plan(x0=1000000.0, x1=1000000.0, x2=1000000.0, x3=1000000.0)")))
+# A choice leant to 0.059, in a trough whose far end is short of the bar at 0.0714: the sentence finds -25.3 at the lean
+# itself, and the bar 0.187.
+LEANT = dict(quantities=dict(a=dict(low=0, high=1, best=0.059, choice=True), b=dict(low=0, high=1, best=0.5)), result="r", claim=[">=", -1.5],
+             formula="0.2 * cos(5 * a) + b + -120.752 * max(0, 1 - abs(a - 0.0342421) / 0.0313817) + -90.6577 * max(0, 1 - abs(a - 0.481049) / 0.00930337)")
 # Where a pull lies, as the reading must say it: inside, outside, or at an edge the words round in.
 PULLS = dict(
     wide=[dict(row="a", value=0.7, starts="At every a SciPy tried up to 0.75, ", has="A 0.7 lies inside those stretches."),
@@ -87,6 +91,7 @@ PULLS = dict(
     bakery=[dict(row="loaves", value=3.5, has="Loaves 3.5 lies inside that stretch. No bar stands at 3.5."),
             dict(row="loaves", value=0.24, has="Loaves 0.2 lies inside that stretch. No bar stands at 0.2. The bars either side: 0, worst found")])
 LINES = dict(
+    leant=dict(a="At the bar nearest what you lean to, 0.07, the worst found is 0.187: at least -1.5."),
     spike=dict(a="At a 0.821274, the only a SciPy tried there that holds, even the worst it found was at least 20."),
     dips=dict(a="At every a SciPy tried from 0.474 to 0.479, even the worst it found was at most -20."),
     slit=dict(a="At every a SciPy tried up to 0.6, and from 0.61 on, even the worst it found was at least -1.5.",
@@ -176,7 +181,8 @@ class LivingFormTests(unittest.TestCase):
         cases |= dict(till=dict(model=TILL), till_holds=dict(model=dict(TILL, claim=["<", 25])), till_nowhere=dict(model=dict(TILL, claim=["<", 0.2])),
                       trough=dict(model=TROUGH), wavy=dict(model=WAVY), narrow=NARROW, apart=APART,
                       spike=dict(model=SPIKE), dips=dict(model=DIPS), slit=dict(model=SLIT), twins=dict(model=TWINS),
-                      wide=dict(model=WIDE), crowded=dict(model=CROWDED), price=dict(model=PRICE), prices=dict(model=PRICES), far=FAR)
+                      wide=dict(model=WIDE), crowded=dict(model=CROWDED), price=dict(model=PRICE), prices=dict(model=PRICES), far=FAR,
+                      leant=dict(model=LEANT))
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", solving.CODE):
             files = []
             for name, case in cases.items():

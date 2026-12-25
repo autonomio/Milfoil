@@ -512,7 +512,11 @@ export function show(place, check, context = {}) {
     else if (r.holds.length) parts.push(`${everywhere(form)}.`);
     else parts.push(`${nowhere(form)}.`);
     if (ownBar && !form.code) {
-      parts.push(`At ${r.choice ? "what you lean to" : "the best guess"}, ${setting(r, ownBar.at)}, the worst found is ${num(ownBar.worst)}: ` +
+      // The bar nearest the reader's own setting, called that setting only where it stands there: between two bars the
+      // worst found at the setting itself can differ, as the sentence gives it.
+      const own = r.choice ? "what you lean to" : "the best guess";
+      const there = r.options || Math.abs(ownBar.at - r.own) <= 1e-9 * Math.max(1, Math.abs(r.own));
+      parts.push(`At ${there ? own : "the bar nearest " + own}, ${setting(r, ownBar.at)}, the worst found is ${num(ownBar.worst)}: ` +
         `${ownBar.meets ? claimWords(form) : "not " + claimWords(form)}.`);
     }
     return parts.join(" ");
