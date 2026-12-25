@@ -27,7 +27,7 @@ _ALONE = {name: Lock() for name, card in CARDS.items() if card.alone}
 # The solvers that can take code beside the model.
 CODE = tuple(name for name, card in CARDS.items() if card.code)
 # Those of them that take it here. An agent writes that code, so only the local desk and the command line turn this on.
-# A hosted desk refuses it.
+# A hosted desk refuses it. Input in a solver's own plain shape is parsed and never evaluated, so every desk takes that.
 FULLER = ()
 # Whether solvers that run only on this computer may run. The local desk and the command line turn this on too.
 LOCAL = False
@@ -41,11 +41,26 @@ class Stage:
     requires_support: tuple[str, ...] = ()
 
 
+def _plain(name, spec):
+    """The solver's own plain input, if that is what was sent. It is parsed and never evaluated, so every desk takes it."""
+    code = CARDS[name].code if name in CARDS else None
+    return code.plain.field if code and code.plain and isinstance(spec, dict) and code.plain.field in spec else None
+
+
 def _check_fuller(fuller, scheduled):
-    if not FULLER:
-        raise ValueError("Code beside a model runs only on a local desk or the command line. Leave fuller out")
-    if not isinstance(fuller, dict) or not fuller or not set(fuller) <= set(FULLER) & scheduled:
-        raise ValueError(f"fuller takes code for {' or '.join(FULLER)}, each scheduled on the same claim")
+    plain = [f"{card.code.plain.field} for {name}" for name, card in CARDS.items() if card.code and card.code.plain]
+    takes = " or ".join(plain + ([f"code for {' or '.join(FULLER)}"] if FULLER else [])) or "nothing on this desk"
+    if not isinstance(fuller, dict) or not fuller:
+        raise ValueError(f"fuller takes {takes}, each scheduled on the same claim")
+    for name, spec in fuller.items():
+        if not FULLER and name in CODE and not _plain(name, spec):
+            field = CARDS[name].code.plain.field if CARDS[name].code.plain else None
+            if not field and not (isinstance(spec, dict) and "code" in spec):
+                raise ValueError(f"{CARDS[name].library} takes nothing beside the model on this desk. Leave fuller out")
+            raise ValueError("Code beside a model runs only on a local desk or the command line. "
+                             + (f"Send {field} in its place, or leave fuller out" if field else "Leave fuller out"))
+        if name not in scheduled or not (_plain(name, spec) or name in FULLER):
+            raise ValueError(f"fuller takes {takes}, each scheduled on the same claim")
 
 
 def _validate_plan(claim, stages):

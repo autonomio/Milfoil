@@ -1,7 +1,7 @@
-"""Code an agent writes beside the small model, for what one formula cannot hold. A solver's card says how to write it
-and how to read its answer.
+"""Code an agent writes beside the small model, for what one formula cannot hold, or input in a solver's own plain shape
+that is parsed and never evaluated. A solver's card says how to write it and how to read its answer.
 
-The code works out the same result as the small model and runs in a process of its own. Its answer comes first.
+It works out the same result as the small model and runs in a process of its own. Its answer comes first.
 When the small model does not allow that answer, the two are shown as undecided until one of them is corrected.
 """
 
@@ -47,20 +47,30 @@ def _extra(spec, m):
     return extra
 
 
+def sent(solver, spec):
+    """What was sent beside the model: the solver's plain input, which is never evaluated, or code."""
+    plain = card(solver).code.plain
+    return plain.field if plain and isinstance(spec, dict) and plain.field in spec else "code"
+
+
 def _job(solver, spec, m):
-    """Check the code against the small model and write down what its process needs. Nothing runs yet."""
-    code = card(solver).code
-    _object(spec, f"fuller.{solver}", ("code",), code.fields)
+    """Check what was sent against the small model and write down what its process needs. Nothing runs yet."""
+    code, field = card(solver).code, sent(solver, spec)
+    _object(spec, f"fuller.{solver}", (field,), code.fields)
     quantities = m.quantities | _extra(spec, m)
-    nodes = list(ast.walk(check(spec["code"], solver, quantities, m.result)))
-    names = [node for node in nodes if isinstance(node, ast.Name)]
-    read, given = ({node.id for node in names if isinstance(node.ctx, kind)} for kind in (ast.Load, ast.Store))
+    if field == "code":
+        nodes = list(ast.walk(check(spec["code"], solver, quantities, m.result)))
+        names = [node for node in nodes if isinstance(node, ast.Name)]
+        read, given = ({node.id for node in names if isinstance(node.ctx, kind)} for kind in (ast.Load, ast.Store))
+    else:
+        nodes, read, given = [], set(code.plain.reads(spec[field], quantities)), set()
     for name, row in quantities.items():
         if row["each_time"] and name in read - given:
-            raise ValueError(f"{name} differs each time, but a quantity keeps one value through the code. Draw it where it is used")
+            raise ValueError(f"{name} differs each time, but a quantity keeps one value through the code. Draw it where it is used"
+                             if field == "code" else f"{name} differs each time, but a quantity keeps one value through a run. Leave it out of {field}")
     used = {name: row for name, row in quantities.items() if name in read and not row["each_time"]}
     fixed = {name: row["low"] for name, row in used.items() if row["low"] == row["high"]}
-    job = dict(solver=solver, code=spec["code"], known=list(quantities), result=m.result, fixed=fixed)
+    job = {"solver": solver, field: spec[field], "known": list(quantities), "result": m.result, "fixed": fixed}
     return code.prepare(spec, m, job, nodes, {name: row for name, row in used.items() if name not in fixed})
 
 
@@ -94,6 +104,7 @@ def _memory(pid):
 
 def _isolated(job):
     """Run a job in a process of its own, with none of this one's settings, keys or files."""
+    what = sent(job["solver"], job)  # The job keeps what was sent under its own name: code, or the solver's plain input.
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         # A repeat uses models compiled earlier. Fast maths would round those differently, so it stays off.
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
@@ -116,11 +127,11 @@ def _isolated(job):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
     if heavy:
-        raise ValueError(f"The code needed more than {MEMORY >> 30} GB of memory. Keep fewer or shorter lists")
+        raise ValueError(f"The {what} needed more than {MEMORY >> 30} GB of memory. Keep fewer or shorter lists")
     if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
-        raise ValueError(f"The code was stopped after {SECONDS} seconds of computing. Cover less time, or learn fewer unknowns")
+        raise ValueError(f"The {what} was stopped after {SECONDS} seconds of computing. Cover less time, or learn fewer unknowns")
     if process.returncode:
-        raise ValueError(f"The code could not run. {problem.strip()[-300:]}")
+        raise ValueError(f"The {what} could not run. {problem.strip()[-300:]}")
     got = json.loads(out)
     if "error" in got:
         raise ValueError(got["error"])
@@ -129,7 +140,7 @@ def _isolated(job):
 
 def _chance(m, results):
     """Whether each run only says yes or no, so that the average is the chance the claim is about."""
-    whole = 100.0 if m.unit in ("%", "percent") else 1.0
+    whole = 100.0 if m.given_unit in ("%", "percent") else 1.0
     return 0 < m.limit < whole and set(np.unique(results)) <= {0.0, whole}
 
 
@@ -164,11 +175,12 @@ def work_out(solver, claim):
     """Run the code for a solver and read its answer."""
     model = Model(claim.parameters["model"])
     m = model.decided()
-    job = _job(solver, claim.parameters["fuller"][solver], m)
+    spec = claim.parameters["fuller"][solver]
+    job, what = _job(solver, spec, m), sent(solver, spec)
     try:
         return model, m, *card(solver).code.read(model, m, job, _isolated(job))
     except ValueError as error:
-        raise ValueError(f"The {solver} code failed. {str(error).rstrip('.')}. Correct it, or leave it out if it failed before") from None
+        raise ValueError(f"The {solver} {what} failed. {str(error).rstrip('.')}. Correct it, or leave it out if it failed before") from None
 
 
 def beside(small, found):

@@ -87,7 +87,7 @@ Reported results narrow the ranges for all five solvers. Milfoil refuses a formu
 | `z3` | Looks for the nearest case where the answer fails, or proves there is none in the ranges | Say how likely a failure is |
 | `scipy` | Finds the best and worst result | Prove those are the extremes |
 | `pymc` | Says what you believed before your results, what moved it and what to believe now, for this case, or what to measure first | Learn without results |
-| `simpy` | Plays it out 1,000 times with the uncertain quantities varying, and shows what the answer hinges on | Show that its rules match real life |
+| `simpy` | Plays the steps beside the model out in time, 1,000 times, and brings back an ordinary run, a bad one and how it began, and the early sign with its odds where one stands out. Without steps it only draws the formula | Say why something is unusual, or show that its steps match real life |
 
 Read the finding in `details.says`. The numbers behind it are beside it. No solver can tell whether the model fits the situation, so check the formula and the ranges first.
 
@@ -98,6 +98,23 @@ On the desk, 100 small beads sit under the number in PyMC's sentence, filled whe
 ## Add code to the model
 
 `simpy` and `pymc` can also take code for what one formula cannot hold. SimPy plays out steps that feed each other, such as a queue, stock or rivals' prices. PyMC learns a trend, or how much groups differ, from reported results. Put the code in `parameters.fuller`, beside `parameters.model`. It works out the same `result`. [One example](../examples/milfoil/fuller.json) follows a fish pond year by year and forecasts sales from the last twelve months.
+
+SimPy also takes steps, on every desk: who comes and how, the steps they go through, and what one run measures. Steps are parsed against a strict shape and never evaluated, so a hosted desk takes them too. Each number may be a formula over the model's quantities.
+
+```json
+"fuller": {
+  "simpy": {
+    "steps": {
+      "unit": "min",
+      "come": {"who": "customers", "every": "minutes_between", "until": 480},
+      "steps": [{"name": "till", "takes": "seconds_at_till / 60", "places": 1}],
+      "measure": {"of": "wait", "take": "average"}
+    }
+  }
+}
+```
+
+SimPy plays the steps 1,000 times across the ranges and up to 100 times at the best guess. It keeps each person's luck at the best guess: the gap before them and their time at each step, as multiples of the average. It keeps 20,000 of these numbers at most, so the more people and steps a run has, the fewer runs at the best guess it keeps, and the words count only those. The desk replays those runs from it, person by person, and in a world you pull the same people with the same luck live the run again. On the claim's thread, each kept run leaves one stroke on the result's scale, in the world on show. That spread is luck alone, which no measuring shrinks. It brings back an ordinary run, the one that misses the claim most and how that began, and the early sign with its odds where one stands out. The early sign is picked on half the runs and its odds are counted on the other half. A run in which nobody reached the step measured gives no number, and the words count it apart. It names what the steps take for granted, such as people coming at random, or one place at a step whose places the steps leave out, so a doubt can be worked in as a quantity of its own.
 
 ```json
 "fuller": {
@@ -111,15 +128,16 @@ On the desk, 100 small beads sit under the number in PyMC's sentence, filled whe
 | Field | Contract |
 | --- | --- |
 | `simpy.code` | Plays out one run and sets the result. Milfoil plays it 1,000 times. `env`, the resources of SimPy, draws such as `exponential(mean)` and the quantities of the model are ready by name. |
-| `simpy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. |
+| `simpy.steps` | In place of `simpy.code`, on every desk. `unit`, `come`, `steps` and `measure`, and optional `run`, the name of one run. `unit` is the unit of every time in the steps, and the result's own where the result is a time: `ms`, `s`, `min`, `h`, `day`, `week`, `month` or `year`, or in full, such as `minutes`. A unit of time it does not know is refused. `come` is `{"together": 8}`, or `every` with `until` or `count`, and optional `uneven` from 0, evenly spaced, through 1, at random, to 2, bunched, and `busier` stretches. Up to 6 steps, each with `name`, `takes`, and optional `places`, `uneven` and `share`. `measure` has `of`, one of `wait`, `time in`, `done` or `gap`, and `take`. The formulas in the steps have 400 parts in all. One run may bring 3,000 and play 20,000 events, and all the runs of a claim 4,000,000. |
+| `simpy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. The steps may use them by name. |
 | `pymc.code` | Says what could have produced the reported numbers and draws the result. Write the distributions of PyMC without `pm.` in front. |
 | `pymc.data` | 1 to 20 named lists of reported numbers. |
 
-The answer from the code comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
+The answer from the code or the steps comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
 
 Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
 
-Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way.
+Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way. Input in a solver's own plain shape, which is parsed and never evaluated, is taken on every desk in place of code. So `bindings.fuller` gives that plain format on every desk, and the format for code only where code runs. Its being there is no leave to write code: the agent sends code only where `bindings.fuller` gives a format for it.
 
 ## Ask what follows from rules
 
@@ -237,6 +255,8 @@ The CLI resolves relative certificate, project and deck paths against the plan's
 ## Add a solver
 
 Each solver is one module in `formalgen/solvers` that defines `CARD`. Milfoil finds it there, and nothing else lists solvers. Helpers of its own, such as the code that runs in its engine's own process, go beside it in a module whose name starts with `_`. The card holds its name, its kind of evidence, its place in every list, the question people pick it by, what it always does and cannot do, and the function that reads the shared model or its own binding. It also holds what the agent is told: the binding and a guide to using it well, wherever it runs, and any code it takes beside the model, with its format and when to write it, only where that code runs. A solver may draw a [living form](../milfoil/web/solvers/README.md) beside its sentence on the desk.
+
+Beside its code a solver may take input in a plain shape of its own, with `Code.plain`: the field it sits in, its format, and a function that parses it and names the quantities it uses. That input is parsed against its shape and never evaluated, so every desk takes it, a hosted one too, and `bindings.fuller` gives its format wherever the solver runs. The format for code comes after it only where code runs. It is worked out like code: in a process of its own, with memory watched from outside, and read back in the same way.
 
 ## Read the result
 

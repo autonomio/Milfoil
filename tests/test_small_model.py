@@ -121,6 +121,8 @@ class ModelTests(unittest.TestCase):
                             formula="tiling_days + wall_area/10", claim=["<=", 7]), "while": ["wall_area < 5*tiling_days"]})
         self.assertEqual(job.statement, "days until done is at most 7 while wall area < 5*tiling days")
         self.assertEqual((job.say(dict(tiling_days=3, wall_area=9)), job.units), ("tiling days 3, wall area 9 m2", dict(wall_area="m2")))
+        # The words leave out the unit the name says, but the result is still in it.
+        self.assertEqual((job.unit, job.given_unit), ("", "days"))
 
 
 @unittest.skipUnless(all(map(find_spec, ("z3", "scipy", "pymc", "arviz", "simpy"))), "needs the solvers extra")

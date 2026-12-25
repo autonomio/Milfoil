@@ -12,6 +12,8 @@ from unittest.mock import patch
 import numpy as np
 
 from formalgen import fuller_model, fuller_run, milfoil as solving
+from formalgen.small_model import Model
+from formalgen.solvers import Plain
 from milfoil import agent
 from milfoil.__main__ import main
 from milfoil.inquiry import SOLVER_GUIDE, solver_bindings, solver_guide
@@ -167,6 +169,13 @@ sales_next_month = Normal("next_month", level, spread)
             self.assertEqual(row["status"], status, claim)
             self.assertRegex(row["details"]["says"], "^Played out step by step, 2[0-9]{2} of 1,000 runs end in a yes, which puts chance of a flood at 0[.]2")
 
+    def test_a_chance_in_percent_is_still_one_where_its_name_says_percent(self):
+        # The words leave the unit out, as the name says it, but each run's 0 or 100 is still a no or a yes.
+        flood = Model(dict(quantities=dict(risk=dict(low=0.05, high=0.07)), result="flood_percent", unit="percent", claim=["<", 50],
+                           formula="100 * risk"))
+        self.assertEqual(flood.unit, "")
+        self.assertTrue(fuller_model._chance(flood, np.array([0.0, 100.0, 0.0])))
+
     def test_the_reader_is_told_what_only_the_formula_uses(self):
         row = self.simpy(WAIT, "average_wait = minutes_to_serve")
         self.assertRegex(row["details"]["says"], " Only the formula uses minutes between[.]$")
@@ -198,7 +207,7 @@ sales_next_month = Normal("next_month", level, spread)
         self.refused("Put the reported numbers beside the code in 1 to 20 named lists", WAIT, pymc=good)
         self.refused("minutes_between is already in the model", WAIT, simpy=dict(good, quantities=dict(minutes_between=dict(low=1, high=9))))
         self.refused("monthly_swing differs each time.*Draw it where it is used", SALES, simpy=dict(code="sales_next_month = level_now + monthly_rise + monthly_swing"))
-        self.refused("takes code for simpy or pymc", WAIT, scipy=good)
+        self.refused("takes steps for simpy or code for simpy or pymc", WAIT, scipy=good)
         self.refused("Line 1: data has no y, only x", WAIT, pymc=dict(code="Normal('x', 0, 1, observed=data['y'])\naverage_wait = 1", data=dict(x=[1, 2])))
         lone = request(WAIT, simpy=good)
         lone["claims"][0]["stages"] = [dict(solvers=["pymc"])]
@@ -256,6 +265,9 @@ class WhereItRunsTests(unittest.TestCase):
         anywhere = {name: says for name, says in SOLVER_GUIDE.items() if solving.CARDS[name].hosted}
         guides = {name: solving.CARDS[name].guide for name in ("simpy", "pymc") if solving.CARDS[name].guide}
         bindings = solver_bindings(["simpy", "pymc"])
+        # Input in a card's own plain shape is parsed and never evaluated, so its format comes here too, and only that.
+        plain = {name: solving.CARDS[name].code.plain.format for name in ("simpy", "pymc") if solving.CARDS[name].code.plain}
+        self.assertEqual(bindings.pop("fuller", {}), plain)
         self.assertEqual((solver_guide(), list(bindings), bindings.get("guides", {})), (anywhere, ["model"] + ["guides"] * bool(guides), guides))
         with patch.object(solving, "main", lambda argv: solving.FULLER):
             self.assertEqual(sorted(main([])), ["pymc", "simpy"] if os.name == "posix" else [])
@@ -274,6 +286,29 @@ class WhereItRunsTests(unittest.TestCase):
             self.assertTrue(also.startswith("Can also "))
             self.assertEqual([always, *cannot], SOLVER_GUIDE[name])
         self.assertEqual(guide["z3"], SOLVER_GUIDE["z3"])
+
+    def test_input_in_a_plain_shape_of_its_own_is_taken_on_every_desk_and_code_only_where_code_runs(self):
+        name = next(name for name in solving.CODE if not solving.CARDS[name].code.plain)
+        one = solving.CARDS[name]
+        # Without a plain shape of its own, a card takes nothing beside the model where code does not run, and the refusal
+        # speaks of code only where code was sent.
+        with self.assertRaisesRegex(ValueError, f"^{one.library} takes nothing beside the model on this desk. Leave fuller out$"):
+            solving._check_fuller({name: {"steps": {}}}, {name})
+        with self.assertRaisesRegex(ValueError, "^Code beside a model runs only on a local desk or the command line. Leave fuller out$"):
+            solving._check_fuller({name: {"code": "x = 1"}}, {name})
+        plain = Plain(field="table", format='{"table":[...]}. A table of steps.', reads=lambda value, quantities: [])
+        with patch.dict(solving.CARDS, {name: replace(one, code=replace(one.code, plain=plain))}):
+            # Never evaluated, so a desk that refuses code still tells the agent about it, and takes it.
+            self.assertEqual(solver_bindings([name])["fuller"], {name: plain.format})
+            solving._check_fuller({name: {"table": []}}, {name})
+            with self.assertRaisesRegex(ValueError, "^Code beside a model runs only on a local desk or the command line. Send table in its place"):
+                solving._check_fuller({name: {"code": "x = 1"}}, {name})
+            with self.assertRaisesRegex(ValueError, f"^fuller takes (.* or )?table for {name}( or .*)?, each scheduled on the same claim$"):
+                solving._check_fuller({name: {"table": []}}, set())
+            with patch.object(solving, "FULLER", (name,)):
+                self.assertEqual(solver_bindings([name])["fuller"], {name: f"{plain.format} In place of table: {one.code.format}"})
+                solving._check_fuller({name: {"code": "x = 1"}}, {name})
+        self.assertNotIn("fuller", solver_bindings([name]))
 
 
 if __name__ == "__main__":

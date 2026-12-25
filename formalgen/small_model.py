@@ -297,7 +297,9 @@ class Model:
         if not isinstance(rows, dict) or not 1 <= len(rows) <= 12:
             raise ValueError("Name 1 to 12 quantities")
         self.spec, self.result = spec, _name(spec["result"])
-        self.unit = _unit(spec.get("unit", ""), self.result)
+        # The unit the result is in, as given. Its words leave it out where the name already says it, as in wait_minutes.
+        self.given_unit = _text(spec.get("unit", ""), f"{self.result} unit")
+        self.unit = _unit(self.given_unit, self.result)
         if self.result in map(_name, rows):
             raise ValueError(f"{self.result} is the result, so it cannot also be a quantity")
         claim, conditions, data = spec["claim"], spec.get("while", []), spec.get("data", [])
