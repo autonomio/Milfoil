@@ -1240,6 +1240,253 @@ class FifthReviewTests(unittest.TestCase):
             # values ran out of memory.
             self.stopped(binding(["a."], ["p(X) : X = 1..600."]), "600 as written, and 600 in Milfoil's own checks of them")
 
+    # L. A rule on a loop through not can leave no case by itself, as a rule without a head does. Where no condition of
+    # an unknown depends on it, it holds only while __strict does, so a combination it rules out is said to be ruled
+    # out. Each of the review's four read "Whether anna is sick does not change it", and then, of that same unknown,
+    # "if it were so that sick(anna), the answer would change": once the search showed it never so, clingo left its
+    # atom out, and it was read as a fact nobody stated.
+
+    LOOPS = (["ok :- not ok, sick(anna)."], ["works(P) :- person(P), not excused(P).", "excused(P) :- works(P), sick(P)."],
+             ["a :- sick(anna), not b.", "b :- not c.", "c :- not a."], ["ok :- sick(anna), #count { 1 : ok } = 0."])
+
+    def test_a_loop_through_not_rules_a_combination_out_as_a_rule_without_a_head_does(self):
+        for rules in ([":- sick(anna)."], *self.LOOPS):
+            with self.subTest(rules=rules):
+                details = run(binding(["person(anna)."], rules, ["{ sick(anna) }."])).details
+                self.assertIn("in 1 of the 2 combinations of the unknowns. It turns on whether unknown 1: if so, no case fits the "
+                              "rules.", details["says"])
+                self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 1, 0], [1, 1, -1]], []))
+
+    def test_a_loop_a_condition_depends_on_is_a_choice_while_what_can_arise_is_found(self):
+        # The loop makes what the second unknown's condition reads. While the combinations that can arise are found, it
+        # is a choice of what it makes, with the same body, so it makes nothing the rule could not and leaves a case:
+        # tired(anna) :- sick(anna), not tired(anna) then never makes tired(anna), as the rule itself never can, so
+        # home(anna), which needs it, cannot arise, as with :- sick(anna) in the loop's place. The second look took each
+        # unknown as so whatever its condition, and called home(anna) with sick(anna) ruled out.
+        unknowns = ["{ sick(anna) } :- person(anna).", "{ home(anna) } :- tired(anna)."]
+        for rule in ("tired(anna) :- sick(anna), not tired(anna).", "tired(anna) :- sick(anna), #count { 1 : tired(anna) } = 0.",
+                     "tired(anna) :- sick(anna), absent(anna) : tired(anna)."):
+            with self.subTest(rule=rule):
+                details = run(binding(["person(anna).", "absent(bob)."], [rule], unknowns)).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+                self.assertIn("It turns on whether unknown 1: if so, no case fits the rules.", details["says"])
+                # An unknown is never a fact nobody stated. absent(anna) is one, and with it tired(anna) would follow.
+                self.assertNotIn("sick(anna)", [row["atom"] for row in details["silent"]])
+        # Sixth review, N3. A loop that forbids what a condition needs rules that combination out, as a rule without a
+        # head does. With not ok in the condition, which holds wherever the loop leaves a case, it read "None of the 2
+        # unknowns changes it", and so it did beside an unknown that can never be so, though without them it read "if
+        # so, no case fits the rules".
+        for rules, condition, more in (([":- tired(anna)."], "tired(anna)", []),
+                                       (["ok :- tired(anna), not ok."], "tired(anna)", []),
+                                       (["ok :- tired(anna), not ok."], "tired(anna), not ok", []),
+                                       (["upset(anna) :- tired(anna), not upset(anna)."], "tired(anna)", ["{ late(anna) } :- upset(anna)."])):
+            with self.subTest(rules=rules, condition=condition, more=more):
+                details = run(binding(["person(anna)."], ["{ tired(anna) }.", *rules],
+                                      ["{ sick(anna) }.", f"{{ home(anna) }} :- {condition}.", *more])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0], [2, 3, -1], [3, 3, -1]])
+                self.assertIn("It turns most on whether unknown 2, which changes the answer in 2 of the 2 ways the other unknowns "
+                              "can fall: if so, no case fits the rules.", details["says"])
+        # So too where tired(anna) comes from an even loop, which leaves it free, rather than from a choice.
+        even = ["tired(anna) :- not rested(anna).", "rested(anna) :- not tired(anna)."]
+        for rule, condition in (("ok :- tired(anna), not ok.", "tired(anna), not ok"), ("ok :- tired(anna), not ok.", "tired(anna)"),
+                                (":- tired(anna).", "tired(anna)")):
+            with self.subTest(even=rule, condition=condition):
+                details = run(binding(["person(anna)."], [*even, rule], ["{ sick(anna) }.", f"{{ home(anna) }} :- {condition}."])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0], [2, 3, -1], [3, 3, -1]])
+                self.assertIn("It turns most on whether unknown 2, which changes the answer in 2 of the 2 ways the other unknowns "
+                              "can fall: if so, no case fits the rules.", details["says"])
+        # A loop that makes what a condition reads under not is a choice only where it can go round. Seventh review, O1: it
+        # was a choice in every combination, so it could leave works(anna) unmade where anna is not sick, as no case does,
+        # and home(anna), which needs that, was said to be ruled out there. The same rule written as a choice with bounds
+        # can leave it unmade while what can arise is found, for its bounds only forbid, so there that is ruled out.
+        unknowns, excused = ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."], "excused(P) :- works(P), sick(P)."
+        looped, bounded = (run(binding(["person(anna)."], [rule, excused], unknowns)).details
+                           for rule in ("works(P) :- person(P), not excused(P).", "1 { works(P) } 1 :- person(P), not excused(P)."))
+        self.assertEqual(looped["shows"]["combos"], [[0, 1, 0], [1, 3, -1], [3, 3, -1]])
+        self.assertIn("in 1 of the 3 combinations of the unknowns. It turns on whether unknown 1: if so, no case fits the rules.",
+                      looped["says"])
+        self.assertEqual(bounded["shows"]["combos"], [[0, 1, 0], [1, 3, -1], [2, 3, -1], [3, 3, -1]])
+        # An unknown whose condition is never grounded never arises.
+        details = run(binding(["person(anna)."], ["tired(anna) :- sick(anna), not tired(anna).", "never :- person(bob)."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- tired(anna).", "{ late(anna) } :- never."])).details
+        self.assertEqual([row["arises"] for row in details["shows"]["unknowns"]], [True, True, False])
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+
+    def test_a_loop_that_cannot_go_round_holds_as_written_while_what_can_arise_is_found(self):
+        # Seventh review, O1. sick(anna) never holds, so excused(anna) never does, works(anna) always does, and home(anna),
+        # which needs it not to, cannot arise, as main read it. The loop was a choice in every combination while what can
+        # arise was found, so it left works(anna) unmade, and each read "It turns on whether unknown 1: if so, no case
+        # fits the rules". The loop's atom is read here under not, a classical negation, an anonymous variable, a count
+        # with a variable of its own, a range and a conditional literal.
+        made = "excused(P,1) :- works(P), sick(P)."
+        for facts, rules in ((["person(anna).", "sick(bob)."], ["works(P) :- person(P), not excused(P).", "excused(P) :- works(P), sick(P)."]),
+                             (["person(anna).", "sick(bob)."], ["works(P) :- person(P), not -works(P).", "-works(P) :- works(P), sick(P)."]),
+                             (["person(anna).", "sick(bob)."], ["works(P) :- person(P), not excused(P,_).", made]),
+                             (["person(anna).", "sick(bob)."], ["works(P) :- person(P), #count { Q : excused(P,Q) } = 0.", made]),
+                             (["person(anna).", "sick(bob)."], ["works(P) :- person(P), not excused(P,1..2).", made,
+                                                                "excused(P,2) :- works(P), sick(P)."]),
+                             (["person(anna).", "sick(bob).", "reason(1)."], ["works(P) :- person(P), not excused(P,Q) : reason(Q).", made])):
+            with self.subTest(rules=rules):
+                details = run(binding(facts, rules, ["{ home(anna) } :- not works(anna)."])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 0, 0]])
+                self.assertIn("The rules can all hold together. Whether unknown 1 does not change it.", details["says"])
+        # So too where an unknown of the loop's own kind would let it go round, and a disjunction, which holds as written
+        # where its loop cannot go round, so a and b are never both so.
+        for facts, rules, unknowns in ((["person(anna).", "sick(bob)."], ["works(P) :- person(P), not excused(P,_).", made],
+                                        ["{ excused(anna,2) }.", "{ home(anna) } :- not works(anna)."]),
+                                       (["person(anna)."], ["a ; b :- person(anna), not c.", "c :- a, sick(anna)."],
+                                        ["{ sick(anna) }.", "{ home(anna) } :- a, b."])):
+            with self.subTest(rules=rules, unknowns=unknowns):
+                details = run(binding(facts, rules, unknowns)).details
+                self.assertNotIn([2, 3, -1], details["shows"]["combos"])
+                self.assertIn("The rules can all hold together, however the 2 unknowns fall.", details["says"])
+        # Where the loop can go round is read under not not, so nothing holds through what tells it: u needs h, and h's
+        # loop needs u. Read plainly, u could be so only through itself, and "Whether unknown 1 does not change it".
+        details = run(binding(["b."], ["h :- b, not a.", "a :- h, u, not c.", "c :- a."], ["{ u } :- h."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+        self.assertIn("It turns on whether unknown 1: if so, no case fits the rules.", details["says"])
+
+    def test_an_even_loop_always_leaves_a_case_and_holds_as_written(self):
+        # Seventh review, O2. works(anna) :- not rests(anna) with rests(anna) :- not works(anna) leaves a case one way or
+        # the other, so it can rule no combination out, and holds as written, as main read it. Taken as a loop through not,
+        # each was a choice while what can arise was found, both could be left unmade, and home(anna), which needs that,
+        # read as ruled out: "It turns most on whether unknown 2 … if so, no case fits the rules".
+        details = run(binding(["person(anna)."], ["works(anna) :- not rests(anna).", "rests(anna) :- not works(anna)."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- not works(anna), not rests(anna)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0]])
+        self.assertIn("The rules can all hold together, however the 2 unknowns fall.", details["says"])
+
+    def test_a_loop_between_kinds_of_atom_whose_ground_atoms_make_a_chain_holds_as_written(self):
+        # Eighth review, Q1. in(X) :- arg(X), not out(X) with out(X) :- attacks(Y,X), in(Y) is a loop between kinds of
+        # atom, but where a attacks b and b attacks c its ground atoms make a chain, with one case: a and c in, b out. So
+        # appeal, which needs in(c) not to hold, cannot arise, as main read it. The loop was a choice wherever an atom it
+        # reads under not could hold at all, so it left in(c) unmade, and each read "It turns most on whether unknown
+        # 2, … if so, no case fits the rules". So too for a chain of four, an attack that a rule makes, a count of the
+        # attackers, rivals who block a promotion, an excuse that needs another to work who is away, a count whose
+        # condition holds nowhere, a classical negation, and a chain of 301.
+        args = ["arg(a).", "arg(b).", "arg(c).", "attacks(a,b).", "attacks(b,c)."]
+        argue, free = ["in(X) :- arg(X), not out(X).", "out(X) :- attacks(Y,X), in(Y)."], [[0, 1, 0], [1, 1, 0]]
+        appeal = lambda condition: ["{ urgent }.", f"{{ appeal }} :- {condition}."]
+        for facts, rules, unknowns, combos in (
+                (args, argue, appeal("not in(c)"), free),
+                ([*args, "arg(d).", "attacks(c,d)."], argue, appeal("not out(d)"), free),
+                (["arg(a).", "arg(b).", "arg(c).", "attacks(b,c)."], [*argue, "attacks(a,b) :- strong(a)."],
+                 ["{ strong(a) }.", "{ appeal } :- not in(c)."], [[0, 3, 0], [1, 1, 0], [2, 3, 0]]),
+                (args, ["in(X) :- arg(X), #count { Y : in(Y), attacks(Y,X) } = 0."], appeal("not in(c)"), free),
+                (["candidate(1).", "candidate(2).", "candidate(3).", "rival(1,2).", "rival(2,3)."],
+                 ["promoted(P) :- candidate(P), not blocked(P).", "blocked(P) :- promoted(Q), rival(Q,P)."],
+                 ["{ urgent }.", "{ appeal(3) } :- not promoted(3)."], free),
+                (["person(anna).", "person(bob).", "cover(anna,bob).", "away(bob)."],
+                 ["works(P) :- person(P), not excused(P).", "excused(P) :- works(Q), sick(P), cover(P,Q).", "excused(P) :- away(P)."],
+                 ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."], free),
+                (["d(1..3).", "e(1,2)."], ["p(X) :- d(X), not q(X).", "q(X) :- d(X), #count { Y : p(Y), e(Y,X) } = 0."],
+                 appeal("not q(3)"), free),
+                (args, ["-out(X) :- arg(X), not out(X).", "out(X) :- attacks(Y,X), -out(Y)."], appeal("not -out(c)"), free),
+                (["arg(1..301)."], [*argue, "attacks(X,X+1) :- arg(X), X < 301."], appeal("not in(301)"), free)):
+            with self.subTest(rules=rules, unknowns=unknowns):
+                details = run(binding(facts, rules, unknowns)).details
+                self.assertEqual(details["shows"]["combos"], combos)
+                self.assertIn("The rules can all hold together, however the 2 unknowns fall.", details["says"])
+        # A rule with a ; in its head is read one part at a time: works(bob) is on no loop, so it holds as written, and
+        # home(bob), which needs it not to, cannot arise, where it read "if so, no case fits the rules" there too.
+        details = run(binding(["person(anna).", "person(bob)."], ["works(anna;bob) :- not excused(anna).",
+                                                                  "excused(P) :- works(P), sick(P)."],
+                              ["{ sick(anna) }.", "{ home(bob) } :- not works(bob)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+        # So too where the loop has no shadow, since excused(P) builds a term in H + 2 > 8: only the part whose atom is
+        # on the loop is a choice. With the ; read whole, home(bob) read as ruled out even where anna is not sick.
+        details = run(binding(["person(anna).", "person(bob).", "hours(anna,7)."],
+                              ["works(anna;bob) :- person(anna), not excused(anna).",
+                               "excused(P) :- works(P), sick(P), hours(P,H), H + 2 > 8."],
+                              ["{ sick(anna) }.", "{ home(bob) } :- not works(bob)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+        # Where the attacks close a loop of three, or a count's own condition does, the ground atoms make a loop through
+        # not an odd number of times, so no case fits the rules. So too through a sum where a weight below 0 reads ok
+        # the other way round, as not does: ok :- sick(anna), not ok.
+        for facts, rules, unknowns, combos in (
+                ([*args, "attacks(c,a)."], argue, ["{ urgent }.", "{ appeal } :- in(b)."], [[0, 1, -1], [1, 1, -1], [2, 3, -1], [3, 3, -1]]),
+                ([*args, "attacks(c,a)."], ["in(X) :- arg(X), #count { Y : in(Y), attacks(Y,X) } = 0."],
+                 ["{ urgent }.", "{ appeal } :- not in(c)."], [[0, 3, -1], [1, 3, -1], [2, 3, -1], [3, 3, -1]]),
+                (["person(anna)."], ["ok :- sick(anna), #sum { -1 : ok } >= 0."], ["{ sick(anna) }.", "{ home(anna) } :- not ok."],
+                 [[0, 3, 0], [1, 3, -1], [2, 3, 0], [3, 3, -1]])):
+            with self.subTest(rules=rules, unknowns=unknowns):
+                self.assertEqual(run(binding(facts, rules, unknowns)).details["shows"]["combos"], combos)
+
+    def test_a_loop_through_what_a_choice_makes_always_leaves_a_case(self):
+        # Eighth review, Q2. A choice never forces what it makes, so a loop through { excused(P) } :- works(P), sick(P)
+        # can always be broken by leaving excused(anna) unmade. works(anna) holds in every case, and home(anna), which
+        # needs it not to, cannot arise, as main read it. Taken as a loop through not, works(P) :- person(P), not
+        # excused(P) was a choice while what can arise was found, and home(anna) with sick(anna) read as ruled out. With
+        # bounds, 1 { excused(P) } 1 rules out every case where anna is sick, but home(anna) still cannot arise there, as
+        # main reads it, for the bounds are left out while what can arise is found.
+        unknowns, works = ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."], "works(P) :- person(P), not excused(P)."
+        for rule, combos in (("{ excused(P) } :- works(P), sick(P).", [[0, 1, 0], [1, 1, 0]]),
+                             ("1 { excused(P) } 1 :- works(P), sick(P).", [[0, 1, 0], [1, 1, -1]])):
+            with self.subTest(rule=rule):
+                self.assertEqual(run(binding(["person(anna)."], [works, rule], unknowns)).details["shows"]["combos"], combos)
+        # Where a rule makes excused(anna) too, only that rule carries the loop round: where anna is sick but not tired,
+        # works(anna) still holds in every case, so home(anna) cannot arise there (mask 5), where it read as ruled out.
+        details = run(binding(["person(anna)."], [works, "{ excused(P) } :- works(P), sick(P).", "excused(P) :- works(P), tired(P)."],
+                              ["{ sick(anna) }.", "{ tired(anna) }.", "{ home(anna) } :- not works(anna)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 3, 0], [1, 3, 0], [2, 7, -1], [3, 7, -1], [6, 7, -1], [7, 7, -1]])
+
+    def test_the_rules_a_loop_is_read_from_are_counted_as_the_search_counts_them(self):
+        # Ninth review, R1. Where a loop goes round is read from the rules beneath the conditions, grounded once more. As
+        # written, a count or a conditional literal over every pair of values was built whole before anything counted it:
+        # over n(1..5000) it took clingo past 1 GB, and the answer was an error, where the search counts each combination
+        # of values and stops at once. Each rule there is counted as the search counts it, so the same limit stops it.
+        grew = "grew past 200,000 ground statements before the search began"
+        for rule in ("p(X) :- n(X), #count { Y : b(Y), m(Y), Y != X } >= 999.", "p(X) :- n(X), b(Y) : m(Y), Y != X."):
+            with self.subTest(rule=rule):
+                self.stopped(binding(["n(1..5000).", "m(1..1000)."], [rule, "b(Y) :- m(Y), not p(Y)."], ["{ u } :- not b(1)."],
+                                     ask=["b/1"]), grew)
+
+    def test_a_loop_only_an_unknown_without_its_condition_sets_off_rules_nothing_out(self):
+        # Sixth review, N1. home(anna) can be so only where anna is sick, and there the loop never fires. The second look
+        # took each unknown as so whatever its condition, set the loop off, and called home(anna) without sick(anna),
+        # which cannot arise, ruled out: "in 3 of the 4 combinations", and with a third unknown, "in 3 of the 5".
+        rule, three = "upset(anna) :- home(anna), not sick(anna), not upset(anna).", ["{ late(anna) } :- upset(anna)."]
+        for unknowns, ask in ((["{ sick(anna) }.", "{ home(anna) } :- sick(anna), not upset(anna)."], []),
+                              (["{ sick(anna) }.", "{ home(anna) } :- sick(anna).", *three], []),
+                              (["{ sick(anna) }.", "{ home(anna) } :- sick(anna).", *three], ["out/1"])):
+            with self.subTest(unknowns=unknowns, ask=ask):
+                rules = [rule, *(["out(anna) :- home(anna)."] if ask else [])]
+                details = run(binding(["person(anna)."], rules, unknowns, ask=ask)).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 3, 0], [3, 3, int(bool(ask))]])
+                self.assertNotIn("no case fits", details["says"])
+                self.assertNotIn("rule out", details["says"])
+
+    def test_a_disjunction_whose_part_has_a_condition_its_rules_make_rules_out_what_it_leaves_no_case_for(self):
+        # Sixth review, N2. A part of a disjunction drops out where its condition fails, so a ; g : a with g :- a leaves
+        # no case where anna is sick, as a :- not g with g :- a does. Each read "Whether anna is sick does not change it",
+        # the last though it has a condition on every part, for one of them always holds.
+        for facts, rules in ((["person(anna)."], ["a ; g : a :- sick(anna).", "g :- a."]),
+                             (["person(anna)."], ["e ; c : c :- sick(anna).", "c :- e."]),
+                             (["person(anna).", "person(bob)."], ["stays(P) ; leaves(P) : stays(P) :- person(P), sick(P).",
+                                                                  "leaves(P) :- stays(P)."]),
+                             (["person(anna)."], ["a : person(anna) ; g : a :- sick(anna).", "g :- a."])):
+            with self.subTest(rules=rules):
+                details = run(binding(facts, rules, ["{ sick(anna) }."])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+                self.assertIn("It turns on whether unknown 1: if so, no case fits the rules.", details["says"])
+        # Beneath a condition, it is a choice while what can arise is found. An even loop through a part's condition
+        # keeps its cases.
+        details = run(binding(["person(anna)."], ["a ; g : a :- sick(anna).", "g :- a."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- a."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1], [3, 3, -1]])
+        details = run(binding(["person(anna)."], ["a ; b : c :- sick(anna).", "c :- not a."], ["{ sick(anna) }."],
+                              ask=["a/0", "b/0"])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 1]])
+
+    def test_an_unknown_the_search_finds_never_so_is_no_fact_nobody_stated(self):
+        # home(anna) needs tired(anna), which home(anna) itself undoes, so no case has it so. Once the search showed that,
+        # clingo left its atom out, and main read it as a fact nobody stated: "if it were so that home(anna), the answer
+        # would change", of a declared unknown.
+        details = run(binding(["person(anna)."], ["tired(anna) :- not rested(anna).", "rested(anna) :- home(anna)."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- tired(anna)."])).details
+        self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 3, 0], [1, 3, 0]], []))
+        self.assertNotIn("nobody stated as not so. Rules read", details["says"])
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):

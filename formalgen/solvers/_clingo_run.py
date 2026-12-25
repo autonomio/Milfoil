@@ -9,6 +9,7 @@ through, and the atoms read from them or, with each of their terms, for their nu
 loads with this file, so it can be found without loading clingo.
 """
 
+import array
 import collections
 import itertools
 import json
@@ -1148,7 +1149,8 @@ class Solver:
         statements += _own(_clashes(negated, strict))
         written = sum(_ranges(statement) for statement in statements if not _mine(statement))
         # A choice's copy without its bounds goes through the choice's own ranges again, and is charged to the choice: a
-        # bounded choice holds as many values as an unbounded one, as the limit was set for the rules as written.
+        # bounded choice holds as many values as an unbounded one, as the limit was set for the rules as written. So do
+        # a loop's copies and its shadow, which the first look holds in place of the rule (_loose).
         checks = sum(_ranges(statement) for statement in statements if _mine(statement) and not _loose(statement))
         if written + checks > GROUND:
             raise Grew(f"The ranges written in the rules go through {written:,} values before the search begins, more than the "
@@ -1318,15 +1320,47 @@ def _not(name):
     return A.Literal(_place(), A.Sign.Negation, A.SymbolicAtom(A.Function(_place(), name, [], 0)))
 
 
-def _strict(number, statement, item):
+def _strict(number, statement, item, loop=None, beneath=False, shadowed=False, grounded=False):
     """A rule as the search reads it. A rule that can rule a case out by itself holds that part of it only while
     __strict does, as a rule without a head does, so the combinations of the unknowns that can arise are found without
     it: the bounds of a choice, as in { works(P) : person(P) } = 1, and a disjunction whose every part has a condition,
     which holds nothing where no condition holds. A clash between an atom and its classical negation is guarded where
-    the program is grounded (_positive)."""
-    if item["constraint"]:
+    the program is grounded (_positive). A rule on an odd loop through not, as ok :- not ok, can leave no case at all
+    (_looped, which gives the kinds of atom on its loop). Where no unknown's condition depends on it (_beneath), it holds
+    only while __strict does, whole. Where one does, it is otherwise a choice of what it makes, with the same body, as in
+    { ok } :- not ok, wherever the loop can go round in that combination: that makes nothing the rule could not make, and
+    always leaves a case, as a choice without its bounds does. Where the loop cannot go round, it holds as written: as a
+    choice it could leave unmade what the rule makes, and a condition that reads it under not would then hold where no
+    case has it so. The loop goes through the rule only where the atom it makes is on a loop through not an odd number
+    of times in the program as clingo grounds it (_odd_atoms): where a attacks b and b attacks c, in(c) is on none, so
+    in(X) :- arg(X), not out(X) holds as written there, though its kinds of atom make a loop. And the loop can go round
+    only where an atom of it that the rule reads other than plainly can hold, which its shadow tells (_shadows): for
+    works(P) :- person(P), not excused(P) with excused(P) :- works(P), sick(P), wherever sick(P) is so. A choice reads
+    the shadow under not not, so no atom holds through what the shadow makes, which holds in turn through it. A rule with
+    a ; is read one part at a time, as clingo grounds it, each with its own atoms (_gates). A disjunction is read by its
+    shadow alone: clingo grounds the condition of a part through atoms of its own, where a loop through it does not show.
+    Where a loop has no shadow, its rule is a choice wherever the loop goes through it, and a disjunction is one in every
+    combination."""
+    if item["constraint"] or loop and not beneath:
         return [_guarded(statement, ("__strict",))]
     head = statement.head
+    if loop and head.ast_type.name in ("Literal", "Disjunction"):
+        found, variants = [_guarded(statement, ("__strict",))], statement.unpool() if shadowed else []
+        gates = [_gates(variant, loop) for variant in variants]
+        odd = grounded and head.ast_type.name == "Literal"
+        if not variants or None in gates:
+            if not odd:  # The loop cannot be told apart, so it is a choice in every combination.
+                return [*found, _moved(_free(statement))]
+            for variant in statement.unpool():  # one atom for each __odd, whose ; clingo would pair with every part
+                on = _odd(variant.head.atom.symbol)
+                found += [_moved(_free(variant, on)), _moved(_plain(variant, on.update(sign=A.Sign.Negation)))]
+            return found
+        for variant, atoms in zip(variants, gates):
+            on = [_odd(variant.head.atom.symbol)] if odd else []
+            found += [_moved(_free(variant, *on, _can(atom, A.Sign.DoubleNegation))) for atom in atoms]
+            found.append(_moved(_plain(variant, *(_can(atom, A.Sign.Negation) for atom in atoms))))
+            found += [_moved(_plain(variant, atom.update(sign=A.Sign.Negation))) for atom in on]
+        return found
     if head.ast_type.name == "Aggregate" and (head.left_guard is not None or head.right_guard is not None):
         loose = statement.update(head=head.update(left_guard=None, right_guard=None))
         return [_guarded(statement, ("__strict",)), _moved(loose.update(body=[*loose.body, _not("__strict")]))]
@@ -1341,8 +1375,178 @@ def _strict(number, statement, item):
     return [statement]
 
 
+def _free(statement, *more):
+    """A choice of what a rule makes, with the same body, holding only while __strict does not."""
+    head = statement.head
+    elements = list(head.elements) if head.ast_type.name == "Disjunction" else [A.ConditionalLiteral(_place(), head, [])]
+    return statement.update(head=A.Aggregate(_place(), None, elements, None), body=[*statement.body, _not("__strict"), *more])
+
+
+def _plain(statement, *more):
+    """A rule as written, with the same body, holding only while __strict does not and wherever each of more holds."""
+    return statement.update(body=[*statement.body, _not("__strict"), *more])
+
+
+def _can(term, sign=None):
+    """The atom of Milfoil's own that holds where the atom a term writes can hold at all, as its loop's shadow has it."""
+    return A.Literal(_place(), A.Sign.NoSign if sign is None else sign, A.SymbolicAtom(A.Function(_place(), "__can", [term], 0)))
+
+
+def _odd(term):
+    """The atom of Milfoil's own that holds where the atom a term writes is on an odd loop of the ground program."""
+    return A.Literal(_place(), A.Sign.NoSign, A.SymbolicAtom(A.Function(_place(), "__odd", [term], 0)))
+
+
+def _gates(rule, kinds):
+    """The atoms of a loop that a rule reads other than plainly, as written there: under not, in an aggregate or a
+    conditional literal, or in the condition of a part of its head. An argument that holds a variable of its own, such as
+    Q in #count { Q : excused(P,Q) }, or a range or a ;, which clingo goes through value by value, is read as _, so the
+    gate holds wherever any atom of that form can: excused(P,_). None where the atom itself is a ;."""
+    bound, found = _binds(rule.body), {}
+
+    def gate(symbol):
+        if symbol.ast_type.name == "UnaryOperation":
+            inner = gate(symbol.argument)
+            return None if inner is None else symbol.update(argument=inner)
+        if symbol.ast_type.name != "Function":
+            return None if symbol.ast_type.name == "Pool" else symbol
+        loose = lambda term: not _variables(term) <= bound or any(node.ast_type.name in ("Interval", "Pool") for node in _nodes(term))
+        return symbol.update(arguments=[A.Variable(_place(), "_") if loose(term) else term for term in symbol.arguments])
+
+    parts = [literal for literal in rule.body if not (literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign
+                                                       and literal.atom.ast_type.name == "SymbolicAtom")]
+    if rule.head.ast_type.name == "Disjunction":
+        parts += [condition for element in rule.head.elements for condition in element.condition]
+    for part in parts:
+        for node in _nodes(part):
+            if node.ast_type.name == "SymbolicAtom" and _signatures(node.symbol) & kinds:
+                symbol = gate(node.symbol)
+                if symbol is None:
+                    return None
+                found.setdefault(str(symbol), symbol)
+    return list(found.values())
+
+
+def _shadows(program, below, looped):
+    """For each loop that an unknown's condition depends on, rules of Milfoil's own that tell where each of its atoms can
+    hold at all, in the combination of the unknowns being tried: __can(excused(anna)) where excused(anna) can. Each rule,
+    fact and unknown that makes an atom of the loop has one, which reads every atom of the loop as __can, leaves out what
+    it reads of the loop under not, in an aggregate or in a conditional literal, and reads everything else as written, the
+    unknowns as the combination sets them: __can(works(P)) :- person(P). and __can(excused(P)) :- __can(works(P)), sick(P).
+    So it holds wherever the atom could hold in any case, the rules' own or the choices' of the first look, other than
+    through a choice in the rules, which has none: a choice never forces what it makes, so the loop can always be broken
+    there, and only another rule carries it round. It reads nothing on the loop but itself, so it makes no loop of its
+    own, and it holds only while __strict does not. A loop gets
+    none where a rule of it would leave a variable without a value, once what it reads of the loop is left out, or where it
+    builds a term from what the shadow makes, as __can(n(X+1)) :- __can(n(X)) does, for without what stops the rules the
+    shadow could grow without end. Gives each loop's rules by the entry they come from, or None."""
+    found = {}
+    for number, kinds in looped.items():
+        if number not in below or kinds in found or program.entries[number]["statements"][0].head.ast_type.name not in ("Literal", "Disjunction"):
+            continue
+        made = {}
+        for at, item in enumerate(program.items):
+            if not item["made"] & kinds:
+                continue
+            if item["section"] == "rules" and all(statement.head.ast_type.name == "Aggregate" for statement in item["statements"]):
+                continue  # A choice never forces what it makes, so a loop never goes round through it (_looped).
+            if item["section"] == "unknowns":
+                atom = A.SymbolicTerm(_place(), item["atom"])
+                made[at] = [_rule(_can(atom), [A.Literal(_place(), A.Sign.NoSign, A.SymbolicAtom(atom)), _not("__strict")])]
+                continue
+            shadow = []
+            for statement in item["statements"]:
+                rules = _shadow(statement, kinds)
+                if rules is None or any(not _settled(rule) or _grows(rule) for rule in rules):
+                    break
+                shadow += rules
+            else:
+                made[at] = shadow
+                continue
+            made = None
+            break
+        found[kinds] = made
+    return found
+
+
+def _shadow(statement, kinds):
+    """A rule's shadow on a loop: each atom of the loop it makes as __can, from what it reads, with each atom of the loop
+    it reads plainly as __can and what it reads of the loop otherwise left out. None where a part names kinds both on the
+    loop and off it."""
+    def kept(literal):
+        if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "SymbolicAtom":
+            signatures = _signatures(literal.atom.symbol)
+            if not signatures & kinds:
+                return literal
+            if not signatures <= kinds:
+                raise ValueError
+            return _can(literal.atom.symbol) if literal.sign == A.Sign.NoSign else None
+        return None if _atoms(literal) & kinds else literal  # an aggregate or a conditional literal over the loop is left out
+
+    head = statement.head
+    makes = lambda literal: literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom"
+    if head.ast_type.name == "Literal":
+        parts = [(head.atom.symbol, [])] if makes(head) else []
+    else:
+        parts = [(element.literal.atom.symbol, list(element.condition)) for element in head.elements if makes(element.literal)]
+    try:
+        body = [literal for literal in map(kept, statement.body) if literal is not None]
+        found = []
+        for symbol, condition in parts:
+            signatures = _signatures(symbol)
+            if not signatures & kinds:
+                continue
+            if not signatures <= kinds:
+                return None
+            more = [literal for literal in map(kept, condition) if literal is not None]
+            found.append(_moved(A.Rule(_place(), _can(symbol), [*body, *more, _not("__strict")])))
+        return found
+    except ValueError:
+        return None
+
+
+def _settled(rule):
+    """Whether every variable a rule of Milfoil's own needs gets a value: each in its head and its literals, and each
+    that an aggregate or a conditional literal shares with the rest of the rule."""
+    body, bound = list(rule.body), _binds(rule.body)
+    needed = _variables(rule.head)
+    for literal in body:
+        inner = literal.ast_type.name == "ConditionalLiteral" or literal.atom.ast_type.name in ("BodyAggregate", "Aggregate")
+        if not inner:
+            needed |= _variables(literal)
+            continue
+        rest = _variables(rule.head).union(*(_variables(other) for other in body if other is not literal))
+        needed |= _variables(literal) & rest
+        if literal.ast_type.name == "Literal":
+            needed |= set().union(*(_variables(guard.term) for guard in (literal.atom.left_guard, literal.atom.right_guard)
+                                    if guard is not None))
+    return needed <= bound
+
+
+def _grows(rule):
+    """Whether a rule of a loop's shadow builds a term from what the shadow makes: arithmetic, a range or a function of
+    a variable, in what its head holds or in a comparison, where it reads __can."""
+    if not any(literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "SymbolicAtom"
+               and literal.atom.symbol.ast_type.name == "Function" and literal.atom.symbol.name == "__can" for literal in rule.body):
+        return False
+    parts, todo = [], [rule.head.atom.symbol.arguments[0]]  # the atom, under its classical negation and in a ;, builds nothing
+    while todo:
+        term = todo.pop()
+        if term.ast_type.name == "Pool":
+            todo.extend(term.arguments)
+        elif term.ast_type.name == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+            todo.append(term.argument)
+        elif term.ast_type.name == "Function":
+            parts += term.arguments
+    parts += [literal for literal in rule.body if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "Comparison"]
+    return any(node.ast_type.name in ("BinaryOperation", "UnaryOperation", "Interval")
+               or node.ast_type.name == "Function" and _variables(node) for part in parts for node in _nodes(part))
+
+
 def _loose(statement):
-    """Whether a statement is a choice's copy without its bounds, which holds only while __strict does not."""
+    """Whether a statement is one of the first look's own, which hold only while __strict does not: a choice's copy
+    without its bounds, a loop's copies, and the shadow that tells where a loop can go round. Each goes through the ranges
+    of the rule it comes from again."""
     return statement.ast_type.name == "Rule" and any(
         literal.ast_type.name == "Literal" and literal.sign == A.Sign.Negation and literal.atom.ast_type.name == "SymbolicAtom"
         and literal.atom.symbol.ast_type.name == "Function" and literal.atom.symbol.name == "__strict" for literal in statement.body)
@@ -1610,22 +1814,31 @@ def work(job):
     choices = [item["statements"][0] for item in program.unknowns]
     stated = ({signature for item in program.entries if item["section"] == "facts" for signature in item["made"]}
               | {signature for item in program.unknowns for signature in item["made"]})
-    rules, probes = [], []
+    rules, probes, below, looped = [], [], _beneath(program), _looped(program)
+    shadows, odd = _shadows(program, below, looped), _odd_atoms(program, below, looped)
+    rules += [_rule(_atom("__odd", _term(symbol)), []) for symbol in odd or ()]
     for number, item in enumerate(program.items):
         counts = Counts(number)
         for statement in item["statements"]:
             if item["section"] == "rules":
-                rules += _strict(number, counts.rule(statement), item)
+                # A rule on an odd loop through not holds only while __strict does. One no unknown's condition depends on
+                # can only leave fewer cases, so it is otherwise left out; one a condition depends on is otherwise a
+                # choice wherever its loop can go round, and as written where it cannot.
+                loop = looped.get(number)
+                rules += _strict(number, counts.rule(statement), item, loop, number in below, shadows.get(loop) is not None,
+                                 odd is not None)
             found = _number_probes(number, statement)
             if statement.body:
                 found += _silent_probes(number, statement, stated)
                 found += _sum_probes(number, statement)
             probes += [counts.rule(probe) for probe in found]
+        rules += [counts.rule(shadow) for made in shadows.values() if made for shadow in made.get(number, ())]
         probes += counts.rules
     probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
     main = Solver(program, [*facts, *choices, *rules, *probes],
                   "#external __strict. #show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
-    arises = [main.literal(atom) is not None for atom in unknown]
+    # An unknown arises where its condition can be grounded: read from __open, which holds where the condition does.
+    arises = [main.literal(C.Function("__open", [C.Number(k)])) is not None for k in range(len(unknown))]
 
     def fixed(mask):
         """The unknowns as one combination has them. One whose condition never holds is not so, and needs no saying."""
@@ -1648,7 +1861,8 @@ def work(job):
                 found.append(symbol)
         return found
 
-    # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out.
+    # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out, and
+    # each loop through not that a condition depends on read as a choice of what it makes.
     main.ctl.assign_external(C.Function("__strict"), False)
     combos = {}
     for mask in range(1 << len(unknown)):
@@ -1678,11 +1892,13 @@ def work(job):
         cases[mask] = index[answer]
     _wrapped(program, sorted(noted["__wrap"]))
     ruled = sorted(set(combos) - set(cases))
-    # Facts nobody stated that a rule reads and finds missing.
+    # Facts nobody stated that a rule reads and finds missing. A declared unknown is missing only where it never arises,
+    # not where the search showed that no case has it so, after which clingo leaves its atom out.
     silent = {}
     for atom in main.ctl.symbolic_atoms.by_signature("__read", 2):
         number, read_atom = atom.symbol.arguments
-        if read_atom.type == C.SymbolType.Function and read_atom.name and main.literal(read_atom) is None:
+        if read_atom.type == C.SymbolType.Function and read_atom.name and (
+                not arises[unknown.index(read_atom)] if read_atom in unknown else main.literal(read_atom) is None):
             silent[read_atom] = min(silent.get(read_atom, number.number), number.number)
     out = dict(unknowns=[dict(atom=str(atom), arises=arises[k]) for k, atom in enumerate(unknown)],
                combos=[[mask, combos[mask], cases.get(mask, -1)] for mask in sorted(combos)],
@@ -1701,6 +1917,226 @@ def work(job):
     out["models"] = MODELS - Solver.models
     out["named"] = NAMED - Solver.named
     return out
+
+
+def _beneath(program):
+    """The rules that make what an unknown's condition reads, the rules that make what those read or make, and so on: the
+    only rules that can change whether a condition holds. Each other rule can only leave fewer cases."""
+    wanted = set().union(*(item["read"] for item in program.unknowns))
+    below, grew = set(), True
+    while grew:
+        grew = False
+        for number, item in enumerate(program.entries):
+            if item["section"] == "rules" and number not in below and item["made"] & wanted:
+                below.add(number)
+                wanted |= item["made"] | item["read"]
+                grew = True
+    return below
+
+
+def _looped(program):
+    """The rules on an odd loop through not, each with the kinds of atom on its loop: each rule that reads, under not, in
+    an aggregate or in a conditional literal, something that depends on what it makes, as ok :- not ok, ok :- #count
+    { 1 : ok } = 0, or works(P) :- person(P), not excused(P) with excused(P) :- works(P), sick(P) do. A part of a
+    disjunction drops out where its condition fails, so each condition there is read as under not too: a ; g : a with
+    g :- a leaves no case, as a :- not g with g :- a does. Only such a loop can leave no case by itself, once a choice's
+    bounds, a clash and a disjunction with no part that holds are left out, and only one through not an odd number of
+    times: works(anna) :- not rests(anna) with rests(anna) :- not works(anna) always leaves one, as every loop through not
+    twice does (Fages, 1994). So the kinds of each part of the graph where each leads to each other are coloured two ways,
+    by whether the turns between them are odd or even, and its rules count only where that fails. not not is two turns. An
+    aggregate, a conditional literal and the condition of a disjunction's part can read what they read either way, as
+    #count { 1 : ok } = 0 reads ok as not does and #count { 1 : ok } > 0 as a plain atom does, so a loop through one
+    counts whatever else it goes through. A choice never forces what it makes, so a loop through what it makes can always
+    be broken by leaving that unmade, and is left out: works(P) :- person(P), not excused(P) with { excused(P) } :-
+    works(P), sick(P) always leaves a case. Its bounds are left out while what can arise is found, so this holds for one
+    with bounds too. Read by kinds of atom, so a loop between two atoms of one kind counts, whichever atoms they are, and
+    the ground program tells where one goes round (_odd_atoms). Each rule stands between what it reads and what it makes,
+    so the graph grows as the rules' text does, and is gone through once, and then once more to colour it."""
+    edges, ways, turned = {}, {}, {}
+    for number, item in enumerate(program.entries):
+        if item["section"] != "rules":
+            continue
+        reads = {}  # each kind the rule reads, with whether that read turns it an even number of times, an odd one, or either
+        for rule in item["statements"]:
+            for literal in rule.body:
+                plainly = literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "SymbolicAtom"
+                for kind in _atoms(literal):
+                    reads.setdefault(kind, set()).update(((1,) if literal.sign == A.Sign.Negation else (0,)) if plainly else (0, 1))
+            if rule.head.ast_type.name in ("Aggregate", "Disjunction"):
+                chosen = rule.head.ast_type.name == "Aggregate"  # a choice's part is made only where its condition holds
+                for element in rule.head.elements:
+                    for condition in element.condition:
+                        for kind in _atoms(condition):
+                            reads.setdefault(kind, set()).update(((1,) if condition.sign == A.Sign.Negation else (0,))
+                                                                 if chosen else (0, 1))
+        chooses = all(rule.head.ast_type.name == "Aggregate" for rule in item["statements"])
+        edges[number] = set() if chooses else set(item["made"])  # a rule is a number, a kind of atom a tuple
+        for kind, parity in reads.items():
+            edges.setdefault(kind, set()).add(number)
+            ways[kind, number] = parity
+        turned[number] = {kind for kind, parity in reads.items() if 1 in parity}
+    part, odd = _odd_parts(edges, ways)
+    kinds = {}
+    for node, root in part.items():
+        if root in odd and isinstance(node, tuple):
+            kinds.setdefault(root, set()).add(node)
+    return {number: frozenset(kinds[part[number]]) for number, reads in turned.items()
+            if part[number] in odd and any(part[kind] == part[number] for kind in reads)}
+
+
+def _odd_parts(edges, ways):
+    """Which strongly connected part of a graph each node is in, and the parts closed by an odd number of turns: those
+    whose nodes cannot be coloured two ways so that each edge with a turn joins two colours and each without one joins
+    one. ways gives the turns an edge can take, 0 or 1 or either, and an edge it leaves out takes none."""
+    part = _components(edges)
+    colour, odd = {}, set()
+    for start in part:
+        if start in colour:
+            continue
+        colour[start], todo = 0, [start]
+        while todo:
+            node = todo.pop()
+            for following in edges.get(node, ()):
+                if part[following] != part[node]:
+                    continue
+                for parity in ways.get((node, following), (0,)):  # what a rule makes, it makes without a turn
+                    if following not in colour:
+                        colour[following] = colour[node] ^ parity
+                        todo.append(following)
+                    elif colour[following] != colour[node] ^ parity:
+                        odd.add(part[node])
+    return part, odd
+
+
+class _Grounded:
+    """The program as clingo grounds it, read as it goes: each rule that is not a choice, as the atoms it makes and the
+    literals it reads, one after another in one array of numbers, and the atom each number stands for. A choice never
+    forces what it makes, and a rule without a head or a body joins nothing, so each is left out. A literal of a count or
+    a sum reads its atom as it is written where its weight is above 0, and the other way round where its weight is below
+    0, since more of it then counts for less. Only an atom of a kind in wanted, or one of clingo's own, is kept: no other
+    atom can be on a loop with them."""
+
+    def __init__(self, wanted):
+        self.wanted, self.rules, self.names = wanted, array.array("q"), {}
+
+    def rule(self, choice, head, body):
+        if not choice and head and body:
+            self.rules.extend((len(head), *head, len(body), *body))
+
+    def weight_rule(self, choice, head, lower_bound, body):
+        read = [literal if weight > 0 else -literal for literal, weight in body if weight] if not choice and head else []
+        if read:
+            self.rules.extend((len(head), *head, len(read), *read))
+
+    def output_atom(self, symbol, atom):
+        if atom:  # a fact has no number, and is on no loop
+            self.names[atom] = symbol if (symbol.name, len(symbol.arguments), symbol.positive) in self.wanted else None
+
+
+def _odd_atoms(program, below, looped):
+    """The atoms that a rule on an odd loop, beneath an unknown's condition and with one atom for its head, makes where
+    the loop goes through it in the program as clingo grounds it: the facts, the unknowns free wherever their conditions
+    hold, and the rules beneath a condition, as written. A rule elsewhere makes nothing they read. Where a attacks b and
+    b attacks c, in(X) :- arg(X), not out(X) with out(X) :- attacks(Y,X), in(Y) is a loop between kinds of atom, but its
+    ground atoms make a chain, and in(c) is on no loop at all. A loop is read from the ground rules as _looped reads one
+    from the rules as written, by parts coloured two ways, with a choice left out. A ground rule with a ; stands between
+    what it reads and what it makes, as each rule does in _looped, so the graph grows as the ground program does, not as
+    each head times its body. An atom of a loop's kinds is the only kind that can share a part with one, so only those
+    and clingo's own atoms, which stand for what a count, a conditional literal or not not reads, are kept. Grounded
+    once, with each combination of values a rule goes through counted as the search counts it (Counts), under a count of
+    statements of its own, so a program that grows past the limit stops here as the search would. None where clingo
+    would not ground it, or where its ranges go past the limit before it starts, which the search then says, as it says
+    why."""
+    heads = [number for number in looped if number in below and all(
+        statement.head.ast_type.name == "Literal" for statement in program.entries[number]["statements"])]
+    if not heads:
+        return []
+    statements = [*(statement for number, item in enumerate(program.entries) if item["section"] == "facts" or number in below
+                    for statement in item["statements"]), *(item["statements"][0] for item in program.unknowns)]
+    if sum(_ranges(statement) for statement in statements) > GROUND:
+        return None
+    counted = [statement for item in program.entries if item["section"] == "facts" for statement in item["statements"]]
+    for number, item in enumerate(program.entries):
+        if item["section"] != "facts" and number in below:
+            counts = Counts(number)  # each combination of values counts, as in the search, so the same limit stops it
+            counted += [*(counts.rule(statement) for statement in item["statements"]), *counts.rules]
+    statements = [*counted, *(item["statements"][0] for item in program.unknowns)]
+    reading = _Grounded(set().union(*(looped[number] for number in heads)))
+    ctl = C.Control(["--warn=none"], logger=lambda code, message: None)
+    ctl.register_observer(reading)
+    ctl.register_observer(Counter())
+    try:
+        with A.ProgramBuilder(ctl) as builder:
+            for statement in statements:
+                builder.add(statement)
+        ctl.ground([("base", [])])
+    except RuntimeError:
+        return None
+    del ctl
+    names, rules, edges, ways, at = reading.names, reading.rules, {}, {}, 0
+    kept = lambda atom: names.get(atom, True) is not None
+    while at < len(rules):
+        made, node = [atom for atom in rules[at + 1:at + 1 + rules[at]] if kept(atom)], -at - 1
+        at += 1 + rules[at]
+        read = rules[at + 1:at + 1 + rules[at]]
+        at += 1 + rules[at]
+        if len(made) > 1:  # A rule with a ; stands between what it reads and what it makes, so its edges grow as it does.
+            edges[node], made = set(made), [node]
+        for literal in read if made else ():
+            atom, turn = abs(literal), int(literal < 0)
+            if not kept(atom):
+                continue
+            following = edges.setdefault(atom, set())
+            for head in made:
+                if head in following:
+                    was = ways.get((atom, head), (0,))
+                    if turn not in was:
+                        ways[atom, head] = (0, 1)
+                else:
+                    following.add(head)
+                    if turn:
+                        ways[atom, head] = (1,)
+    part, odd = _odd_parts(edges, ways)
+    makes = set().union(*(program.entries[number]["made"] for number in heads))
+    return [symbol for atom, symbol in names.items() if symbol is not None and part.get(atom) in odd
+            and (symbol.name, len(symbol.arguments), symbol.positive) in makes]
+
+
+def _components(edges):
+    """Which strongly connected part of a graph each node is in, named by one of its nodes: two nodes share one where
+    each leads to the other. Tarjan's way, without recursion, going through each node and edge once."""
+    index, low, part, stack, held = {}, {}, {}, [], set()
+
+    def enter(node):
+        index[node] = low[node] = len(index)
+        stack.append(node)
+        held.add(node)
+        return node, iter(edges.get(node, ()))
+
+    for root in edges:
+        if root in index:
+            continue
+        work = [enter(root)]
+        while work:
+            node, after = work[-1]
+            for child in after:
+                if child not in index:
+                    work.append(enter(child))
+                    break
+                if child in held:
+                    low[node] = min(low[node], index[child])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    while True:
+                        member = stack.pop()
+                        held.discard(member)
+                        part[member] = node
+                        if member == node:
+                            break
+    return part
 
 
 def _give_up(program, unknown, arises, ruled, cases, out):
