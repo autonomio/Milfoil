@@ -34,6 +34,10 @@ const cap = text => text[0].toUpperCase() + text.slice(1);
 for (const [value, written] of [[2.07e-11, "2.07e-11"], [1.6e-7, "1.6e-07"], [-1.4e-15, "-1.4e-15"], [-0, "0"], [0.000999, "9.99e-04"],
                                 [0.001, "0.001"], [0.004616, "0.00462"], [9500, "9,500"]])
   expect(num(value) === written, `${value} is written ${num(value)}, not ${written}`);
+// So is a setting or a tick on a quantity's scale, rounded first to its range and towards the side that holds.
+for (const [value, width, toward, written] of [[2.07e-11, 4e-11, 0, "2.07e-11"], [4.99e-7, 1e-6, -1, "4.9e-07"], [2.04e-11, 4e-11, 1, "2.04e-11"],
+                                               [-3e-4, 1e-3, 0, "-3e-04"], [-1e-9, 1, 0, "0"], [0.5, 1, 0, "0.5"]])
+  expect(snap(value, width, toward) === written, `the setting ${value} is written ${snap(value, width, toward)}, not ${written}`);
 
 // The claim's real thread with SciPy's real form: a key press on the thread moves one quantity, and the form follows it.
 async function thread({claim, checks, model}) {
@@ -122,11 +126,19 @@ for (const file of process.argv.slice(2)) {
     // The key names only marks that are drawn.
     const key = words(host.querySelector("ul.scipy-key"));
     expect(key.includes("your limit") && key.includes("inside your limit"), `${name}: the key names the limit and the colours`);
-    expect(key.includes("where even the worst found is") === (shows.holds[row] || []).length > 0, `${name}: the key names the strip only where there is one`);
+    expect(key.includes("where even the worst found at the settings searched is") === (shows.holds[row] || []).length > 0,
+           `${name}: the key names the strip, and what it rests on, only where there is one`);
+    // A plan is the best only where every plan was tried or milp proved it; else it is the best a search found.
+    if (shows.plan && shows.decide?.[row] && String(shows.decide[row].best) !== String(shows.decide[row].anyway)) {
+      const found = !["every", "proved"].includes(shows.plan.how);
+      expect(key.includes("best plan found, as you expect") === found && (found || key.includes("best plan, as you expect")),
+             `${name}: the key says the best plan was ${found ? "found by a search" : "proved"}: ${key.slice(0, 300)}`);
+    }
     // The rest of each plan, named choice by choice with its own value, whatever order the keys of decide came in.
     for (const [other, given] of Object.entries(shows.decide || {})) {
       if (other === row || given.options) continue;
-      for (const [whose, value, said] of [["best plan", given.best, "the best plan ("], ["anyway", given.anyway, "would do anyway ("]])
+      for (const [whose, value, said] of [["best plan", given.best, "best plan ("], ["best plan", given.best, "best plan found ("],
+                                          ["anyway", given.anyway, "would do anyway ("]])
         if (Number.isInteger(value) && key.includes(said))
           expect(new RegExp(`\\b${label(other)} ${num(value).replace(".", "\\.")}\\b`).test(key), `${name}: on ${row}'s tab the key gives ${label(other)} its ${whose} value ${num(value)}: ${key.slice(0, 400)}`);
     }

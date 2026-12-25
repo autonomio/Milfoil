@@ -49,14 +49,18 @@ const finite = value => typeof value === "number" && Number.isFinite(value);
 
 // A result in a few digits, as the sentence reads it. Below a thousandth it is written with a power of ten and three
 // significant digits, as 2.07e-11, so that a small number never reads as 0, and 0 is never written -0.
+// A number below a thousandth, in exponent form, as 2.07e-11: never 0, never -0. With places, rounded to them; without,
+// every digit it has, to six.
+function tiny(value, places) {
+  const [digits, power] = (places === undefined ? Number(value.toPrecision(6)).toExponential() : value.toExponential(places)).split("e");
+  const exponent = Number(power);
+  return `${digits.includes(".") ? digits.replace(/\.?0+$/, "") : digits}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+}
+
 export function num(value) {
   if (!finite(value)) return "no number";
   if (value === 0) return "0";
-  if (Math.abs(value) < 1e-3) {
-    const [digits, power] = value.toExponential(2).split("e");
-    const exponent = Number(power);
-    return `${digits.replace(/\.?0+$/, "")}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
-  }
+  if (Math.abs(value) < 1e-3) return tiny(value, 2);
   const rounded = Math.abs(value) >= 1000 ? Math.round(value) : Number(value.toPrecision(Math.abs(value) >= 100 ? 4 : 3));
   return (rounded + 0).toLocaleString("en-US", {maximumFractionDigits: 6});
 }
@@ -68,6 +72,7 @@ export function snap(value, width, toward = 0) {
   const digits = width > 0 ? 2 - Math.floor(Math.log10(width)) : 3, scale = 10 ** digits;
   const scaled = value * scale;
   const shown = (toward > 0 ? Math.ceil(scaled - 1e-6) : toward < 0 ? Math.floor(scaled + 1e-6) : Math.round(scaled)) / scale;
+  if (shown !== 0 && Math.abs(shown) < 1e-3) return tiny(shown);  // Rounded already, towards the side that holds.
   return (shown + 0).toLocaleString("en-US", {maximumFractionDigits: Math.max(0, digits)});
 }
 
@@ -108,7 +113,9 @@ function read(check) {
     plan: Object.fromEntries(order.map(name => [name, shows.decide[name].anyway])),
     bestPlan: Object.fromEntries(order.map(name => [name, shows.decide[name].best])),
   } : null;
-  return {shows, rows, op, limit, code, result: shows.result, needs: (shows.needs || []).map(need => need.text), rough: new Set(shows.rough || []),
+  // Only trying every plan, or milp's proof, makes a plan the best: one a search found is said to be found.
+  const best = code && !["every", "proved"].includes(plan.how) ? "best plan found" : "best plan";
+  return {shows, rows, op, limit, code, best, result: shows.result, needs: (shows.needs || []).map(need => need.text), rough: new Set(shows.rough || []),
           bad: op === "<" || op === "<=" ? 1 : -1, span: values.length ? Math.max(...values) - Math.min(...values) : 0, anyway};
 }
 
@@ -321,12 +328,12 @@ export function show(place, check, context = {}) {
     const ownBar = own >= 0 ? r.bars[own] : null;
     const parts = [];
     if (form.code && r.best !== null && r.best !== undefined) {
-      parts.push(`Best plan: ${label(r.name)} ${setting(r, r.best)}. What you would do anyway: ${setting(r, r.own)}.`);
+      parts.push(`${cap(form.best)}: ${label(r.name)} ${setting(r, r.best)}. What you would do anyway: ${setting(r, r.own)}.`);
       const at = r.bars.find(bar => r.options ? String(bar.at) === String(r.best) : Math.abs(bar.at - r.best) <= 1e-9 * Math.max(1, Math.abs(r.best)));
       if (at?.worstBroken.length) {
         const needs = at.worstBroken.map(n => form.needs[n] || "a need").join(" and ");
         parts.push((form.shows.plan?.broken || []).length ? `The worst found there breaks ${needs}.`
-          : `As you expect, the best plan keeps every need, but the worst found there breaks ${needs}.`);
+          : `As you expect, the ${form.best} keeps every need, but the worst found there breaks ${needs}.`);
       }
     }
     if (words) parts.push(words + ".");
@@ -349,7 +356,7 @@ export function show(place, check, context = {}) {
     const flat = r.bars.every(bar => !finite(bar.best) || !finite(bar.worst) || Math.abs(bar.best - bar.worst) <= 1e-9 * Math.max(1, Math.abs(bar.worst)));
     const broken = [...new Set(r.bars.flatMap(bar => bar.worstBroken))].map(n => form.needs[n] || "a need");
     const kept = form.code ? planWords(form, "bestPlan", r.decision ? r.name : null) : "";
-    const held = kept ? `, with ${r.decision ? "the rest of the best plan" : "the best plan"} (${kept})` : "";
+    const held = kept ? `, with ${r.decision ? "the rest of the " + form.best : "the " + form.best} (${kept})` : "";
     caption.textContent = `${r.bars.length} ${r.options ? "options" : "settings"} of ${label(r.name)}, a bar each${held}: from the best to the worst a ` +
       `search found with every ${r.decision ? "" : "other "}unknown anywhere in its range. ` +
       (flat ? "Here the best and the worst found are the same, so each bar is a dash. " : "") +
@@ -523,7 +530,7 @@ export function show(place, check, context = {}) {
     if (form.code && r.best !== null && r.best !== undefined && String(r.best) !== String(r.own)) {
       const bestX = r.options ? x(r.options.findIndex(o => String(o) === String(r.best))) : x(r.best);
       draw("circle", {cx: bestX, cy: base + 30, r: 4, class: "plan"}, svg);
-      const planText = `best plan: ${setting(r, r.best)}` + (finite(plan.value) ? `, ${num(plan.value)}${unit}` : "");
+      const planText = `${form.best}: ${setting(r, r.best)}` + (finite(plan.value) ? `, ${num(plan.value)}${unit}` : "");
       const planX = Math.min(Math.max(bestX, SIZE.left + planText.length * 3.3), width - SIZE.right - planText.length * 3.3);
       const room = Math.abs(planX - youX) > (planText.length + youText.length) * 3.3 + 10;
       draw("text", {x: planX, y: room ? base + 46 : base + 60, class: "plan-label", "text-anchor": "middle"}, svg, planText);
@@ -554,13 +561,14 @@ export function show(place, check, context = {}) {
     item(svg => draw("line", {x1: 0, x2: 16, y1: 6, y2: 6, class: "limit"}, svg), `your limit: ${claimWords(form)}`);
     item(swatch("inside"), "inside your limit");
     item(swatch("beyond"), "beyond it");
-    if (r.holds.length) item(svg => draw("rect", {x: 0, y: 4, width: 16, height: 4, class: "holds"}, svg), `where even the worst found is ${claimWords(form)}`);
+    if (r.holds.length) item(svg => draw("rect", {x: 0, y: 4, width: 16, height: 4, class: "holds"}, svg),
+                             `where even the worst found at the settings searched is ${claimWords(form)}`);
     item(svg => draw("path", {d: "M3 11 L8 3 L13 11 Z", class: "you"}, svg), ownWords(form, r));
     if (form.code && r.best !== null && r.best !== undefined && String(r.best) !== String(r.own)) {
-      item(svg => draw("circle", {cx: 8, cy: 6, r: 4, class: "plan"}, svg), "best plan, as you expect");
+      item(svg => draw("circle", {cx: 8, cy: 6, r: 4, class: "plan"}, svg), `${form.best}, as you expect`);
     }
     if (alone) item(svg => draw("rect", {x: 5.5, y: .5, width: 5, height: 11, rx: 2.5, class: "best-plan"}, svg),
-                    `the best plan (${planWords(form, "bestPlan", null)})`);
+                    `the ${form.best} (${planWords(form, "bestPlan", null)})`);
     if (whole || r.anyway) item(svg => draw("rect", {x: 5.5, y: .5, width: 5, height: 11, rx: 2.5, class: "anyway"}, svg),
                     `what you would do anyway (${planWords(form, "plan", null)})`);
     if (cut) item(svg => draw("line", {x1: 0, x2: 16, y1: 6, y2: 6, class: "cut"}, svg), "bars cut off here, their worst written beside them");
