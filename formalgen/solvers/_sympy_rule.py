@@ -31,6 +31,9 @@ ROOTS = 4  # The most ways back one quantity may have.
 # the others once, so a top with more terms cannot be written in one tree of NODES parts.
 TERMS = NODES // 2
 OPERATIONS = 120  # The most operations SymPy cancels or simplifies at once.
+# The most bits of an exact number SymPy works out from a number to a power. The formula may write 0.99999**1200, of
+# 20,400 bits, but a held quantity in the power can make it 0.99999**31536000, of 500 million.
+BITS = 1 << 16
 CHECKS = 64  # The worlds each way back is checked at: the best guess, up to 32 corners, then draws.
 TREES, RULE_PARTS = 24, 4000  # The most trees one rule may have, and the most parts in them together.
 _MANY = {"min", "max"}
@@ -157,9 +160,61 @@ def exact(sp, node, values):
     """A tree of the small model as an exact SymPy expression."""
     return evaluate(node, values, {
         "num": lambda value: sp.Rational(repr(value)), "pi": lambda: sp.pi, "+": lambda a, b: a + b, "-": lambda a, b: a - b,
-        "*": lambda a, b: a * b, "/": lambda a, b: a / b, "**": lambda base, power, _: base ** power, "neg": lambda a: -a,
-        "exp": sp.exp, "log": sp.log, "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos, "abs": sp.Abs, "floor": sp.floor,
-        "min": sp.Min, "max": sp.Max})
+        "*": lambda a, b: a * b, "/": lambda a, b: a / b, "**": lambda base, exponent, _: power(sp, base, exponent),
+        "neg": lambda a: -a, "exp": sp.exp, "log": sp.log, "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos, "abs": sp.Abs,
+        "floor": sp.floor, "min": sp.Min, "max": sp.Max})
+
+
+def power(sp, base, exponent):
+    """base to the exponent. Where both are numbers SymPy works the power out exactly: past BITS bits, it is worked out to
+    fifteen digits instead, as floating point has it."""
+    if base.is_number and exponent.is_Rational:
+        bits = max(abs(base.p).bit_length(), base.q.bit_length()) - 1 if base.is_Rational else 64
+        if abs(exponent) * bits > BITS:
+            return base.evalf(15) ** exponent
+    return base ** exponent
+
+
+def steep(sp, part):
+    """Whether part is a power or an exponential whose exponent holds a number with more than POWER in its top, as
+    (1 + rate/525600)**(525600*years), 0.99999**(seconds + 1000000), exp(1000000*x) or x**1.000001. Such a part is a power
+    past POWER of something with a quantity in it, as (1 + rate/525600)**years is raised to the 525,600th. SymPy's steps
+    would work 525601/525600 out to that power, or take x**1.000001 as a polynomial of degree 1,000,001, and either takes
+    minutes. A power by a whole number is no such part: what holds it to POWER is read from the formula on its own."""
+    if part.is_Pow:
+        exponent = part.exp
+        if exponent.is_Integer:
+            return False
+        if exponent.is_Rational:
+            return abs(exponent.p) > POWER
+    elif isinstance(part, sp.exp):
+        (exponent,) = part.args
+    else:
+        return False
+    return any(abs(number.p) > POWER for number in exponent.atoms(sp.Rational))
+
+
+def opaque(sp, e, kinds=None):
+    """e with each outermost part of the given kinds that holds a quantity written as one new symbol, and the dict that puts
+    them back. By default the kinds are every function, root and power by a quantity. SymPy's own steps would take an
+    exponential of a sum as one unknown for every term in it, and factoring in that many can take minutes: with one
+    symbol each, the steps work on what the formula shows. A quantity's name starts with a letter, so no new one meets it."""
+    kinds = kinds or (lambda part: part.is_Function or part.is_Pow and not part.exp.is_Integer)
+    found, stack = set(), [e]
+    while stack:
+        part = stack.pop()
+        if part.free_symbols and kinds(part):
+            found.add(part)
+        else:
+            stack.extend(part.args)
+    names = {part: sp.Symbol(f"_{i}") for i, part in enumerate(sorted(found, key=sp.default_sort_key))}
+    return e.xreplace(names), {name: part for part, name in names.items()}
+
+
+def tamed(sp, e, step):
+    """A step of SymPy's on e, with each steep part one unknown of its own, so that the step never works one out."""
+    plain, back = opaque(sp, e, lambda part: steep(sp, part))
+    return step(plain).xreplace(back)
 
 
 def _count(e, q):
@@ -252,19 +307,21 @@ def solved(sp, formula, q, w, multiply=True):
     degree = _degree(formula - w, q)
     if degree is None or degree[0] > 2 or _terms(formula - w)[0] > TERMS:
         return []
-    top, _ = sp.fraction(sp.together(formula - w))
+    # q is in no steep part, since its degree is read, so each can stand as one unknown while SymPy multiplies out.
+    top, _ = sp.fraction(tamed(sp, formula - w, sp.together))
+    plain, back = opaque(sp, top, lambda part: steep(sp, part))
     try:
-        poly = sp.Poly(sp.expand(top), q)
+        poly = sp.Poly(sp.expand(plain), q)
     except sp.PolynomialError:
         return []
     # The roots written out as they are, without SymPy's search for a simpler form.
     if poly.degree() == 1:
         b, c = poly.all_coeffs()
-        return [-c / b]
+        return [(-c / b).xreplace(back)]
     if poly.degree() == 2:
         a, b, c = poly.all_coeffs()
         root = sp.sqrt(b**2 - 4 * a * c)
-        return [(-b - root) / (2 * a), (-b + root) / (2 * a)]
+        return [((-b - root) / (2 * a)).xreplace(back), ((-b + root) / (2 * a)).xreplace(back)]
     return []
 
 
@@ -326,8 +383,9 @@ def _stretches(sp, x, low, high):
 
 
 def _cancelled(sp, e):
-    """e as one cancelled fraction, or None where it has more operations than SymPy cancels at once."""
-    return None if sp.count_ops(e) > OPERATIONS else sp.cancel(e)
+    """e as one cancelled fraction, each steep part one unknown, or None where it has more operations than SymPy cancels
+    at once."""
+    return None if sp.count_ops(e) > OPERATIONS else tamed(sp, e, sp.cancel)
 
 
 def _strict(values):
@@ -407,15 +465,15 @@ def in_line(sp, scales, order, rule, result):
     with more operations than SymPy simplifies at once is not shown to be zero. Logs are first written out, as
     log(b**e) = e*log(b) where b is positive, and each is taken as one unknown, so that the determinant cancels exactly.
     One with a log left over is not simplified: simplify would write c*log(x) as log(x**c), and for the long numbers of a
-    chart's scales work out such a power as (1 + rate/12)**600000000."""
+    chart's scales work out such a power as (1 + rate/12)**600000000. Each steep part is one unknown as well."""
     (x0, y0), (x1, y1), (x2, y2) = (scales[name] for name in order)
     determinant = (x0 * (y1 - y2) - y0 * (x1 - x2) + x1 * y2 - x2 * y1).subs(result, rule)
     if sp.count_ops(determinant) > OPERATIONS:
         return False
     written = sp.expand_log(determinant, deep=True)
-    if sp.cancel(sp.together(written.xreplace({log: sp.Dummy() for log in written.atoms(sp.log)}))) == 0:
+    if tamed(sp, written.xreplace({log: sp.Dummy() for log in written.atoms(sp.log)}), lambda e: sp.cancel(sp.together(e))) == 0:
         return True
-    return not written.has(sp.log) and sp.simplify(sp.together(determinant)) == 0
+    return not written.has(sp.log) and tamed(sp, determinant, lambda e: sp.simplify(sp.together(e))) == 0
 
 
 def _level(sp, name, x, low, high, result, w, back, reach):
@@ -468,7 +526,7 @@ def _expression(sp, node, names):
     if kind == "/":
         return parts[0] / parts[1]
     if kind == "^":
-        return parts[0] ** parts[1]
+        return power(sp, *parts)
     if kind in ("min", "max"):
         return (sp.Min if kind == "min" else sp.Max)(*parts)
     if kind in ones:

@@ -3,10 +3,11 @@ law out. The code runs in a process of its own (formalgen/fuller_run.py), with o
 as a formula of the small model, which this process parses and never runs."""
 
 import ast
+import math
 import re
 
 from ..fuller_run import _LISTS, _PYTHON
-from ._sympy_rule import _terms
+from ._sympy_rule import _terms, opaque, steep, tamed
 
 # SymPy reads text as code, so text in the code may only name symbols and functions.
 NAMES = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}(?:[ ,]+[A-Za-z][A-Za-z0-9_]{0,39}){0,11}")
@@ -27,6 +28,7 @@ TERMS = 100  # The most terms the law may have once multiplied out, inside each 
 # harvested law has 29 or fewer, and SymPy works through 100 in a tenth of a second.
 OPERATIONS = 120  # The most operations SymPy simplifies at once.
 ATOMS = 8  # The most functions and roots SymPy takes as unknowns of their own when it cancels or factors.
+CASES = 64  # The most cases SymPy folds a law's cases into, read from the law before it folds them.
 
 FORMAT = (
     '{"code":"...","quantities":{...}}. code is SymPy that writes down what the field knows about the question, such as a '
@@ -73,35 +75,19 @@ def checked(nodes):
 _PRINTER = []
 
 
-def opaque(sp, e, kinds=None):
-    """e with each outermost part of the given kinds that holds a quantity written as one new symbol, and the dict that puts
-    them back. By default the kinds are every function, root and power by a quantity. SymPy's own steps would take an
-    exponential of a sum as one unknown for every term in it, and factoring in that many can take minutes: with one
-    symbol each, the steps work on what the formula shows. A quantity's name starts with a letter, so no new one meets it."""
-    kinds = kinds or (lambda part: part.is_Function or part.is_Pow and not part.exp.is_Integer)
-    found, stack = set(), [e]
-    while stack:
-        part = stack.pop()
-        if part.free_symbols and kinds(part):
-            found.add(part)
-        else:
-            stack.extend(part.args)
-    names = {part: sp.Symbol(f"_{i}") for i, part in enumerate(sorted(found, key=sp.default_sort_key))}
-    return e.xreplace(names), {name: part for part, name in names.items()}
-
-
 def simplified(sp, e):
     """e as SymPy simplifies it, with each of these as one symbol of its own: a sine, a cosine and their kin; a min, a max,
-    an abs and a floor; and a root of a power whose base holds more than ATOMS terms once multiplied out. SymPy tries its
-    identities on every product of sines, and four squared sines of sums take minutes. It works through ten nested mins
-    and maxes case by case, most of a second. It multiplies out the power in a root, as in (x + 1)**(3/2), and works
-    through the root with it: for a base of 85 terms, three seconds."""
+    an abs and a floor; a root of a power whose base holds more than ATOMS terms once multiplied out; and a steep part,
+    as (1 + rate/525600)**(525600*years). SymPy tries its identities on every product of sines, and four squared sines of
+    sums take minutes. It works through ten nested mins and maxes case by case, most of a second. It multiplies out the
+    power in a root, as in (x + 1)**(3/2), and works through the root with it: for a base of 85 terms, three seconds. It
+    works 525601/525600 out to the 525,600th power, for minutes."""
     elementary = sp.functions.elementary
     kin = (elementary.trigonometric.TrigonometricFunction, elementary.hyperbolic.HyperbolicFunction, sp.Min, sp.Max, sp.Abs, sp.floor)
 
     def kinds(part):
         return isinstance(part, kin) or (part.is_Pow and part.exp.is_Rational and not part.exp.is_Integer and abs(part.exp) > 1
-                                         and max(_terms(part.base)) > ATOMS)
+                                         and max(_terms(part.base)) > ATOMS) or steep(sp, part)
 
     plain, back = opaque(sp, e, kinds)
     return sp.simplify(plain).xreplace(back)
@@ -261,10 +247,15 @@ def _case(sp, law, symbols, rows):
     best guess, and where it holds, so that the law applies only there."""
     if not law.has(sp.Piecewise):
         return law, []
+    if math.prod(len(part.args) for part in law.atoms(sp.Piecewise)) > CASES:
+        raise ValueError(f"The law has more than {CASES} cases in it. Give the symbols signs, as in symbols(\"t\", positive=True), "
+                         "so SymPy can tell which case holds")
     folded = sp.piecewise_fold(law)
     best = {symbols[name]: sp.Rational(repr(float(row["best"]))) for name, row in rows.items()}
     for piece, condition in getattr(folded, "args", ()) if isinstance(folded, sp.Piecewise) else ():
-        if condition == sp.true or condition.subs(best) == sp.true:
+        # A condition with a power past POWER is checked in floating point: exactly, it could need millions of digits.
+        high = any(steep(sp, part) or part.is_Pow and part.exp.is_Number and abs(part.exp) > POWER for part in sp.preorder_traversal(condition))
+        if condition == sp.true or condition.subs({s: v.evalf(15) for s, v in best.items()} if high else best) == sp.true:
             break
     else:
         raise ValueError("The law still has cases in it, and none holds at your best guess. Give the symbols signs, as in "
@@ -287,15 +278,40 @@ def _scaled(sp, law):
     (12 + rate)**(12*years) and 12**(12*years), become one ratio that does not overflow."""
     if heavy(sp, law):
         return []
-    top, bottom = sp.fraction(sp.together(law))
+    top, bottom = sp.fraction(tamed(sp, law, sp.together))
     found = []
     for power in sorted(bottom.atoms(sp.Pow), key=sp.default_sort_key):
         if power.exp.free_symbols:
             try:
-                found.append(sp.powsimp(sp.expand(top / power)) / sp.powsimp(sp.expand(bottom / power)))
+                found.append(_divided(sp, top, power) / _divided(sp, bottom, power))
             except (TypeError, ValueError, NotImplementedError):
                 continue
     return found
+
+
+def _divided(sp, part, power):
+    """part divided by a power by a quantity and multiplied out, with the powers in each term that share an exponent
+    written as one. By a steep power, without SymPy's own step, which would work 525600**525600 out."""
+    divided = tamed(sp, part / power, sp.expand)
+    return _merged(sp, divided) if steep(sp, power) else tamed(sp, divided, sp.powsimp)
+
+
+def _merged(sp, e):
+    """e with the powers in each term that share an exponent, or its negative, written as one power: so
+    p*(r + 525600)**(525600*t)/525600**(525600*t) is p*(r/525600 + 1)**(525600*t)."""
+    terms = []
+    for term in sp.Add.make_args(e):
+        powers, rest = {}, []
+        for factor in sp.Mul.make_args(term):
+            if factor.is_Pow and factor.exp.free_symbols:
+                exponent, base = factor.exp, factor.base
+                if exponent.as_coeff_Mul()[0] < 0:
+                    exponent, base = -exponent, 1 / base
+                powers.setdefault(exponent, []).append(base)
+            else:
+                rest.append(factor)
+        terms.append(sp.Mul(*rest, *[sp.Mul(*bases) ** exponent for exponent, bases in powers.items()]))
+    return sp.Add(*terms)
 
 
 def _tame(sp, forms, rows):

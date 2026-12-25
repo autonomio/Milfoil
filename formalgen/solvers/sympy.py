@@ -89,7 +89,7 @@ def _written(sp, m):
     values = {name: sp.Symbol(name, real=True) for name in m.quantities}
     formula = evaluate(m.formula, values, {
         "num": lambda value: sp.Rational(repr(value)), "pi": lambda: sp.pi, "+": operator.add, "-": operator.sub,
-        "*": operator.mul, "/": operator.truediv, "**": lambda base, exponent, _: base**exponent, "neg": operator.neg,
+        "*": operator.mul, "/": operator.truediv, "**": lambda base, exponent, _: R.power(sp, base, exponent), "neg": operator.neg,
         "exp": sp.exp, "log": sp.log, "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos,
         "abs": lambda a: sp.Abs(a, evaluate=False), "floor": lambda a: sp.floor(a, evaluate=False),
         "min": lambda a, b: sp.Min(a, b, evaluate=False), "max": lambda a, b: sp.Max(a, b, evaluate=False),
@@ -236,7 +236,7 @@ def _bound(sp, number, op):
 def _sides(sp, core, op, first):
     """An inequality as a reader writes it, with no minus signs where it can: what adds on one side, what takes away on the
     other, the quantity that moves the answer most on the left, and a number alone on its side."""
-    expanded = core if heavy(sp, core) else sp.expand(core)
+    expanded = core if heavy(sp, core) else R.tamed(sp, core, sp.expand)
     terms = sp.Add.make_args(expanded) if len(sp.Add.make_args(expanded)) <= 6 else (core,)
     left = sp.Add(*[t for t in terms if t.as_coeff_Mul()[0] > 0])
     right = -sp.Add(*[t for t in terms if t.as_coeff_Mul()[0] < 0])
@@ -261,7 +261,7 @@ def _core(sp, m, formula, syms, first):
     found = _cored(sp, m, formula, limit, syms, first)
     rooted = any(power.exp.is_Rational and not power.exp.is_Integer for power in formula.atoms(sp.Pow))
     if limit > 0 and rooted and not heavy(sp, formula**2, 300) and _sign(sp, formula, m, syms) == 1:
-        squared = _cored(sp, m, sp.expand(formula**2), limit**2, syms, first, squared=True)
+        squared = _cored(sp, m, R.tamed(sp, formula**2, sp.expand), limit**2, syms, first, squared=True)
         if squared is not None and (found is None or len(squared["text"]) < len(found["text"])):
             found = squared
     return found
@@ -290,7 +290,7 @@ def _factors(sp, part):
 
 def _cored(sp, m, formula, limit, syms, first, squared=False):
     try:
-        top, bottom = sp.fraction(sp.together(formula - limit))
+        top, bottom = sp.fraction(R.tamed(sp, formula - limit, sp.together))
         sign, kept, gone, taken = 1, [], set(), 0
         for part, below in ((top, False), (bottom, True)):
             coeff, factors = _factors(sp, part)

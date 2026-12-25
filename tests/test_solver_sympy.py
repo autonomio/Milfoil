@@ -1245,6 +1245,115 @@ class Stalls(unittest.TestCase):
         with patch.multiple(sp, **{name: noted(name) for name in names}):
             yield taken
 
+    @contextlib.contextmanager
+    def steep(self):
+        """SymPy's steps, each noted and stopped where it is given a power or an exponential whose exponent holds a quantity
+        and a number past 10,000, as (1 + r/525600)**(525600*t): worked out, such a power has numbers of millions of
+        digits. So is any exact power of a number past a million bits, wherever SymPy would work one out. Other steps run
+        as SymPy has them."""
+        import sympy as sp
+
+        names = ("simplify", "cancel", "factor", "factor_list", "expand", "together", "powsimp")
+        real, taken = {name: getattr(sp, name) for name in names}, []
+
+        def counted(kind):
+            real_power = kind._eval_power
+
+            def power(number, exponent):
+                if isinstance(exponent, sp.Integer) and abs(number) != 1 and \
+                        abs(int(exponent)) * max(abs(number.p).bit_length(), number.q.bit_length()) > 1 << 20:
+                    taken.append(f"{number}**{exponent} worked out exactly")
+                    raise AssertionError(taken[-1])
+                return real_power(number, exponent)
+            return power
+
+        def high(e):
+            for part in sp.preorder_traversal(e) if isinstance(e, sp.Basic) else ():
+                power = part.args[0] if isinstance(part, sp.exp) else part.exp if part.is_Pow else None
+                if power is not None and power.free_symbols and any(abs(n.p) > 10**4 for n in power.atoms(sp.Rational)):
+                    return True
+            return False
+
+        def noted(name):
+            def step(e, *args, **kwargs):
+                if high(e):
+                    taken.append(f"sp.{name} on {str(e)[:80]}")
+                    raise AssertionError(taken[-1])
+                return real[name](e, *args, **kwargs)
+            return step
+        with patch.multiple(sp, **{name: noted(name) for name in names}), \
+                patch.object(sp.Rational, "_eval_power", counted(sp.Rational)), patch.object(sp.Integer, "_eval_power", counted(sp.Integer)):
+            yield taken
+
+    COMPOUND = {"p": {"low": 1000, "high": 5000}, "r": {"low": 0.01, "high": 0.1}, "t": {"low": 1, "high": 30}}
+
+    def test_a_power_by_a_quantity_times_a_large_count_is_one_unknown_to_every_step(self):
+        import sympy as sp
+
+        # The second review's: interest by the minute, p*(1 + r/525600)**(525600*t), kept SymPy's simplify past 60 seconds
+        # where main took 0.2, for powsimp worked 525601/525600 out to the 525,600th power. By the ten minutes it took 2.3
+        # seconds, and decay by the second over a year, 0.99999**(31536000*years), past 30. Each such power is one unknown
+        # to every step, and the law is still the formula's.
+        specs = [{"quantities": self.COMPOUND, "result": "balance", "formula": f"p*(1 + r/{n})**({n}*t)", "claim": ["<", 10000]}
+                 for n in (525600, 52560)]
+        specs.append({"quantities": {"n0": {"low": 100, "high": 1000}, "years": {"low": 1e-6, "high": 1e-5}}, "result": "atoms",
+                      "formula": "n0*0.99999**(31536000*years)", "claim": ["<", 500]})
+        with self.steep() as taken:
+            found = [_evidence(spec) for spec in specs]
+        self.assertEqual(taken, [])
+        for spec, one in zip(specs, found):
+            with self.subTest(spec["formula"]):
+                m = Model(spec)
+                self.assertIn(one["status"], ("inconclusive", "counterexample"), one["details"])
+                law = sp.lambdify(sorted(m.free), sp.sympify(one["details"]["shows"]["law"]), "math")
+                for point in _points(m, 30):
+                    worked = law(*[point[name] for name in sorted(m.free)])
+                    self.assertAlmostEqual(worked, point[m.result], delta=1e-6 * abs(point[m.result]))
+
+    def test_code_that_leads_to_such_a_power_is_read_without_working_the_power_out(self):
+        from formalgen import fuller_model
+        from formalgen.solvers import card
+
+        # The same through code. The code's own process has a cap, but the desk's, which reads the law the code led to, has
+        # none, and was still in the same simplify after 30 seconds. Here both run in this process, watched.
+        def here(job):
+            got = json.loads(json.dumps(card(job["solver"]).code.work(json.loads(json.dumps(job)))))
+            if "error" in got:
+                raise ValueError(got["error"])
+            return got
+        spec = {"quantities": self.COMPOUND, "result": "balance", "formula": "p*(1 + r/525600)**(525600*t)", "claim": ["<", 10000]}
+        code = '"Interest is added each minute."\nbalance = p*(1 + r/525600)**(525600*t)'
+        with self.steep() as taken, patch.object(fuller_model, "_isolated", here):
+            found = _evidence(spec, code)
+        self.assertEqual(taken, [])
+        says = found["details"]["says"]
+        self.assertTrue(says.startswith("From the code, SymPy works out the law balance = p*(r/525600 + 1)**(525600*t). "), says)
+        self.assertIn("The formula is the same law, written another way.", says)
+        self.assertEqual(found["status"], "inconclusive")
+
+    def test_the_neighbours_of_such_a_power_are_kept_within_their_bounds_too(self):
+        # Inputs written to look for more: a large negative power, a count reached only at the end of a range, rational
+        # bases, a power of such a power, its exponential and logarithm, sums of them, and a held quantity that puts a
+        # number of 500 million bits within reach. Each is read with every steep part one unknown.
+        def model(formula, quantities, claim):
+            return {"quantities": quantities, "result": "grown", "formula": formula, "claim": claim}
+        x = {"x": {"low": 0, "high": 1e-5}, "y": {"low": 0, "high": 1}}
+        specs = [model("p*(1 + r/525600)**(-525600*t)", self.COMPOUND, [">", 100]),
+                 model("p*(1 + r/n)**(n*t)", {"p": {"low": 1000, "high": 5000}, "r": {"low": 0.01, "high": 0.1},
+                                             "t": {"low": 1, "high": 30}, "n": {"low": 500000, "high": 600000}}, ["<", 10000]),
+                 model("(100001/100000)**(1000000*x) + y", x, ["<", 100]),
+                 model("((1 + y/1000)**(1000*x))**3 + y", {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, ["<", 100]),
+                 model("exp(1000000*x) + y", x, ["<", 100]),
+                 model("log((1 + y/525600)**(525600*x) + 1) + y", {"x": {"low": 1, "high": 30}, "y": {"low": 0.01, "high": 0.1}}, ["<", 10]),
+                 model("2**(1000000*x) + 3**(1000000*x) + y", x, ["<", 1000]),
+                 model("0.99999**(31536000*years)*n0", {"n0": {"low": 100, "high": 1000}, "years": {"low": 1, "high": 1}}, ["<", 500])]
+        with self.steep() as taken:
+            found = [_evidence(spec) for spec in specs]
+        self.assertEqual(taken, [])
+        for spec, one in zip(specs, found):
+            with self.subTest(spec["formula"]):
+                self.assertNotEqual(one["status"], "error", one["details"])
+
     def test_an_exponential_of_a_power_of_a_sum_is_given_as_written_before_any_step(self):
         import sympy as sp
         from formalgen.solvers._sympy_code import heavy
