@@ -1117,6 +1117,25 @@ def _drawing(job):
     return dict(nodes=nodes, arrows=arrows)
 
 
+def _left_out(job, got):
+    """The combinations of the ranges' lows, middles and highs left out, of how many, and why: where what is seen could not
+    happen, or where a group the effect needs would be empty. None where none were, or where the answer itself is unknown."""
+    grid = got.get("grid", [])
+    if job["kind"] == "diagnose":
+        left, signs = sum(row is None for row in grid), job["question"]["seen"]
+        why = f"{_given(signs, _sayer(job))} could not be seen{' together' if len(signs) > 1 else ''}"
+    elif job["kind"] == "effect" and got["found"]["fair"] is not None:
+        left, why = sum(row[0] is None for row in grid), "a group the answer needs would be empty"
+    else:
+        return None
+    return dict(left=left, tried=len(grid), why=why) if left else None
+
+
+def _left_out_says(left):
+    return (f"At {left['left']:,} of the {left['tried']:,} combinations of the ranges' lows, middles and highs, {left['why']}, so "
+            f"{'that one was' if left['left'] == 1 else 'those were'} left out.")
+
+
 def _effect_evidence(job, got):
     from ._pyagrum_run import _ratio, tipping
 
@@ -1149,7 +1168,9 @@ def _effect_evidence(job, got):
             # Worked out by a longer formula, which a cause of both left out of it can move past any strength. Where
             # nothing leads from x to y the answer is exact, and the strength changes nothing.
             status = "inconclusive"
-    details = dict(says=_effect_says(job, found, margins, tip, bound, few), question="effect", plain=found["plain"],
+    left = _left_out(job, got)
+    says = _effect_says(job, found, margins, tip, bound, few) + (" " + _left_out_says(left) if left else "")
+    details = dict(says=says, question="effect", plain=found["plain"],
                    fair=found["fair"], difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),
                    hold_sets=found.get("hold_sets"), never_hold=found.get("never_hold"), cannot=None if known else found["why"],
                    knowable_if_measured=found.get("knowable_if_measured"), unseen=found["unseen"], formula=found.get("formula"),
@@ -1166,10 +1187,11 @@ def _effect_evidence(job, got):
 def _diagnose_evidence(job, got):
     ask, found, margins = job["question"], got["found"], got.get("margins")
     few, value = _few(job, margins), found["belief"][ask["claim"][0]]
-    grid = got.get("grid", [])
+    left, grid = _left_out(job, got), [row for row in got.get("grid", []) if row is not None]
     room = _room(value, None if few else margins and margins.get("belief"),
                  grid and [min(r[0] for r in grid), max(r[0] for r in grid)])
-    details = dict(says=_diagnose_says(job, found, margins, few), question="diagnose", belief=found["belief"], now=found["now"],
+    says = _diagnose_says(job, found, margins, few) + (" " + _left_out_says(left) if left else "")
+    details = dict(says=says, question="diagnose", belief=found["belief"], now=found["now"],
                    first=found["first"], checks=found["checks"], flips=found["flips"], margins=margins, room=room,
                    first_in_ranges=sorted({r[1] or "none" for r in grid}) if grid else None)
     shows = dict(kind="diagnose", drawing=_drawing(job), cause=ask["cause"], seen=ask["seen"], unit=ask["unit"], belief=found["belief"],
@@ -1204,7 +1226,10 @@ def _limits(job, got):
     elif job["kind"] != "wait":
         notes.append("The chances are stated, not counted, so the answer has no margin beyond the ranges given.")
     if job["ranges"]:
-        notes.append("Each range was tried at its low, middle and high, with every other range at each of its own.")
+        left = _left_out(job, got)
+        notes.append("Each range was tried at its low, middle and high, with every other range at each of its own." + (
+            f" At {left['left']:,} of those {left['tried']:,} combinations, {left['why']}, and "
+            f"{'it was' if left['left'] == 1 else 'they were'} left out." if left else ""))
     return tuple(notes)
 
 
