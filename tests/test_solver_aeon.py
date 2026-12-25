@@ -435,6 +435,26 @@ class RunTests(unittest.TestCase):
         shares = {thing: [count / (found["ways"] // len(counts)) for count in counts] for thing, counts in held["by_rule"].items()}
         self.assertEqual(max(shares, key=lambda thing: max(shares[thing]) - min(shares[thing])), "t2")
         self.assertEqual(found["room"]["ends"], [round(min(shares["t2"]), 6), round(max(shares["t2"]), 6)])
+        # t2 reaches both ends, so the room is its own: t0's forms reach 0 too, but not two thirds.
+        self.assertEqual(found["room"]["ends_from"], ["t2", "t2"])
+
+    def test_the_room_says_which_rule_each_end_comes_from(self):
+        # The second review's drawing: holding t2 on ends it in 0.056 of the ways at t0's strictest form and in 0.726 at
+        # one of t3's, while it hangs most on t0. No one rule moves it that far alone, so the room names the rule of each
+        # end, and the agent never reads the two as the range of the rule it hangs on.
+        binding = small("t3 -|? t1", arrow("t1 -| t2", alone=True), "t5 -|? t3", "t0 -|? t2", "t1 ->? t0", "t0 -> t5", "t4 -> t1", "t3 -| t5",
+                        "t2 -|? t0", "t4 -| t0", "t5 -| t4", rules={"t4": dict(rule="all", basis="told", source="as told")},
+                        trouble={"t4": False, "t2": True, "t0": False}, calm={"t4": True, "t2": True, "t0": False})
+        found = aeon.run(claim(binding)).details
+        room = found["room"]
+        self.assertEqual((room["change"], found["hangs_on"]["thing"]), ("t2 on", "t0"))
+        self.assertEqual((room["ends"], room["ends_from"]), ([0.055556, 0.72619], ["t0", "t3"]))
+        held = next(row for row in found["changes"] if (row["hold"], row["to"]) == ("t2", "on"))
+        shares = {thing: [count / (found["ways"] // len(counts)) for count in counts] for thing, counts in held["by_rule"].items()}
+        self.assertEqual([round(min(shares["t0"]), 6), round(max(shares["t3"]), 6)], room["ends"])
+        self.assertFalse([thing for thing, own in shares.items() if [round(min(own), 6), round(max(own), 6)] == room["ends"]])
+        # Keeping it going is t0's alone, from none of its ways to four ninths.
+        self.assertEqual((room["keeps"], room["keeps_from"]), ([0.0, 0.444444], ["t0", "t0"]))
 
     def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
         self.assertIn("it says so, and names the best two together where they do better", " ".join(aeon.GUIDE.split()))

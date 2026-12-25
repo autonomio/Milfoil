@@ -864,11 +864,29 @@ def _hang(drawing, got, change, words):
 
 
 def _room(got, change, key=None):
-    """The lowest and highest share when one open rule or fact is settled one way or another."""
-    shares = [counts / (got["ways"] // len(form["tables"]))
-              for form in got["forms"] for counts in (change["split"] if key is None else got["split"][key])[form["thing"]]]
-    whole = (change["ends"] if key is None else got[key]) / got["ways"]
-    return [round(min(shares, default=whole), 6), round(max(shares, default=whole), 6)]
+    """The lowest and highest share when one open rule or fact is settled one way or another, and the rule or fact each
+    end comes from. Where one rule reaches both, it is named for both: the range is then its own. Otherwise each end names
+    the first that reaches it, and the range spans two rules, neither of which moves the share that far alone."""
+    split = change["split"] if key is None else got["split"][key]
+    own = {form["thing"]: [count / (got["ways"] // len(form["tables"])) for count in split[form["thing"]]] for form in got["forms"]}
+    if not own:
+        whole = round((change["ends"] if key is None else got[key]) / got["ways"], 6)
+        return [whole, whole], [None, None]
+    low, high = min(map(min, own.values())), max(map(max, own.values()))
+    spans = [thing for thing, shares in own.items() if min(shares) == low and max(shares) == high]
+    named = spans[:1] * 2 or [next(thing for thing, shares in own.items() if min(shares) == low),
+                              next(thing for thing, shares in own.items() if max(shares) == high)]
+    return [round(low, 6), round(high, 6)], named
+
+
+def _rooms(got, best):
+    """How far the share of ways moves as the open rules are settled: for keeping going, and for the best change."""
+    keeps, keeps_from = _room(got, None, "keeps")
+    room = dict(keeps=keeps, keeps_from=keeps_from)
+    if best:
+        ends, ends_from = _room(got, best[0])
+        room |= dict(ends=ends, ends_from=ends_from, change=_held(best[0]["thing"], best[0]["on"]))
+    return room
 
 
 def _says(drawing, got, rows, main, best, hang, complete=True):
@@ -1109,8 +1127,7 @@ def run(claim: Claim) -> Evidence:
                  for row in got["changes"]],
         best=[dict(hold=row["thing"], to="on" if row["on"] else "off", ends=row["ends"]) for row in best],
         pairs=got.get("pairs"), hangs_on=hang,
-        room=dict(keeps=_room(got, None, "keeps"), **({"ends": _room(got, best[0]), "change": _held(best[0]["thing"], best[0]["on"])}
-                                                     if best else {})),
+        room=_rooms(got, best),
         leans_on_arrow=leans, arrows_left_out=variants if variants else None,
         arrows_left_out_complete=None if not texts else not got["variants_stopped"], checked_by_control=got["checked"],
         open=[dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
