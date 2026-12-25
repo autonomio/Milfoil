@@ -11,4 +11,5 @@ CoolProp==8.1.0
 simpy==4.1.2
 clingo==5.8.3
 pyagrum==3.5.1
+open_spiel==2.0.2
 biodivine_aeon==1.4.2
