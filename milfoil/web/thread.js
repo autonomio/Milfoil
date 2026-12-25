@@ -72,6 +72,17 @@ export function ruleOf(checks, domain) {
   return null;
 }
 
+// Whether the canvas view changed only to the claim's pull that this page settled itself, asked: what it settled into.
+// The thread shows that world already, and has told the claim's forms, so the page need not be drawn again: its forms
+// keep what the reader did in them, and the focus stays where it was. A view that came from elsewhere, or one a figure
+// draws its choice from, still draws the page again. A view is a claim's when it names one, or is empty.
+export function settledHere(was, now, asked) {
+  const claimed = view => !view || typeof view === "object" && !Array.isArray(view) && (!Object.keys(view).length || "claim" in view);
+  const text = view => JSON.stringify(view ?? {}, (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
+    Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
+  return asked != null && claimed(was) && claimed(now) && text(now) === text(asked);
+}
+
 // The claim's world: what each quantity is, and what the rule says the result is there.
 function worlds(rule, domain, names) {
   const saved = Object.fromEntries(names.map(name => [name, domain[name].best ?? (domain[name].low + domain[name].high) / 2]));
@@ -108,7 +119,7 @@ function worlds(rule, domain, names) {
  *   settle    settle(fixed or null), keeps the pull in the canvas view once the reader lets go
  *   kept      pulls kept on the turn, each {name: value}, with keep(fixed) and unkeep(entry) to change them
  *   ask       ask(text), drafts a question about the pull
- * Returns {node, refresh(), dispose()}.
+ * Returns {node, refresh(), reset(), dispose()}.
  */
 export function drawThread({holder, context, forms = null, add, button, icon, ask = null, kept = [], keep = null, unkeep = null,
                         saved = null, settle = null, key = ""}) {
@@ -622,6 +633,13 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     node:figure,
     // A form arrived or left: draw the marks again and pass it the pull on show.
     refresh() { told = "null"; tell(); marks(); watch(); },
+    // The canvas view keeps one claim's pull. Once another claim's pull takes its place there, this thread goes back to the
+    // claim's own world and tells its forms, as Reset does, but leaves the focus where it is and settles nothing.
+    reset() {
+      if (!figure.isConnected || !moved(world)) return;
+      saved = null;
+      handle.reset();
+    },
     dispose() {
       removeEventListener("scroll", watch, {capture:true});
       removeEventListener("resize", watch);

@@ -165,10 +165,10 @@ Date.now = realNow;
   expect(marking.marks(claim).length === 0, "a form that left the page still marks the thread");
 }
 
-// The page draws a claim again when its thread is pulled, and its forms with it. A form's control that had the focus
-// gets it back in the same form drawn again, found among two forms of the same solver; where that control cannot take
-// it, the form's first named control does. Nothing is taken from where the reader put the focus, and a control with no
-// name is left as the page leaves it.
+// The page is drawn again for a new turn, or for a view that came from elsewhere, and its forms with it. A form's
+// control that had the focus gets it back in the same form drawn again, found among two forms of the same solver; where
+// that control cannot take it, the form's first named control does. Nothing is taken from where the reader put the
+// focus, and a control with no name is left as the page leaves it.
 {
   const frames = [], raf = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = fn => frames.push(fn);

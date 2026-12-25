@@ -293,7 +293,8 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
   }
 
   line();
-  // A figure that can be pulled directly sets a given as the reader would.
+  // A figure that can be pulled directly sets a given as the reader would. Its page can put the givens back, as Reset does,
+  // without moving the focus.
   return {set:(k, value, exact = false) => { const g = givens.find(g => g.key === k); if (g) set(g, value, exact); },
-          values:() => ({...values})};
+          values:() => ({...values}), reset:() => reset(false)};
 }

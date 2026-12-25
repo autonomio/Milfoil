@@ -17,7 +17,7 @@ const runFrames = () => { const now = frames; frames = []; for (const fn of now)
 Element.prototype.setPointerCapture = function (id) { this.captured = id; };
 Element.prototype.hasPointerCapture = function (id) { return this.captured === id; };
 
-const {drawThread, ruleOf, cuts, shown} = await import("../milfoil/web/thread.js");
+const {drawThread, ruleOf, cuts, shown, settledHere} = await import("../milfoil/web/thread.js");
 const {work, isTree, compare} = await import("../milfoil/web/rule.js");
 const cases = JSON.parse(readFileSync(process.argv[2] ?? new URL("./fixtures/thread_rules.json", import.meta.url), "utf8"));
 
@@ -264,6 +264,47 @@ for (const name of Object.keys(cases)) {
   const {claim, checks} = cases.till, holder = new Element("div");
   expect(drawThread({holder, context:{claim, checks, model:null}, add, button, icon}) === null && !holder.children.length,
     "a claim without a small model got a thread");
+}
+
+// ---------------------------------------------------------------- A pull the page settled itself
+
+// The page is not drawn again for a pull its own thread settled into the canvas view: the thread and the claim's forms
+// show it already. A view from elsewhere, or one a figure draws its choice from, still draws the page again.
+{
+  const pulled = {check:0, claim:"answer", fixed:{x:1}}, other = {check:1, claim:"other", fixed:{y:2}};
+  expect(settledHere({}, pulled, pulled), "the page's own pull draws the page again");
+  expect(settledHere(pulled, {}, {}), "the page's own Reset draws the page again");
+  expect(settledHere(other, pulled, pulled), "the page's own pull, in place of another claim's, draws the page again");
+  expect(settledHere({}, {fixed:{x:1}, claim:"answer", check:0}, pulled), "the same pull with its keys in another order draws the page again");
+  expect(!settledHere({}, pulled, null), "a pull the page did not settle itself leaves the page as it was");
+  expect(!settledHere({}, other, pulled), "a pull other than the one the page settled leaves the page as it was");
+  expect(!settledHere({}, {...pulled, fixed:{x:2}}, pulled), "a pull moved on from the one the page settled leaves the page as it was");
+  expect(!settledHere({element:2, index:0}, pulled, pulled), "a figure's choice, taken away by a pull, leaves the figure as it was");
+  expect(!settledHere({}, {element:2}, {element:2}), "a figure's choice leaves the figure as it was");
+}
+
+// Another claim's pull takes this one's place in the canvas view: the thread goes back to the claim's own world and tells
+// its forms, as Reset does, but settles nothing and leaves the focus where it is.
+{
+  const {handle, holder, loader, told, rule} = draw("till");
+  const knob = given(holder, rule.names[0]);
+  press(knob, "ArrowUp");
+  await flush();
+  const away = new Element("button");
+  holder.append(away);
+  away.focus();
+  const settled = told.settled.length, pulls = loader.pulls.length;
+  handle.reset();
+  await new Promise(resolve => setTimeout(resolve, 950));
+  expect(loader.pulls.length === pulls + 1 && loader.pulls.at(-1).world === null, "a thread put back does not tell its forms");
+  expect(!knob.classes().includes("moved") && loader.seen.at(-1).chart.world[rule.names[0]] === cases.till.claim.domain[rule.names[0]].best,
+    "a thread put back is still pulled");
+  expect(told.settled.length === settled, `a thread put back settled ${JSON.stringify(told.settled.slice(settled))} into the canvas view`);
+  expect(document.activeElement === away, "a thread put back took the focus");
+  handle.reset();
+  await flush();
+  expect(loader.pulls.length === pulls + 1, "a thread on its own world, put back, tells its forms again");
+  handle.dispose();
 }
 
 // ---------------------------------------------------------------- Dragging an end, a kept pull and a saved one

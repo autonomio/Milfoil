@@ -19,8 +19,9 @@
 // the claim's small model as it was asked, if it had one.
 // world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
 // quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
-// from details.shows alone, and says so where it has nothing for that world. Its own controls stay inside it, and one
-// named in data-figure-control gets the focus back when the page draws its claim again.
+// from details.shows alone, and says so where it has nothing for that world. It follows every pull itself, and the page
+// never draws it again for one. Its own controls stay inside it, and one named in data-figure-control gets the focus back
+// when the page is drawn again for something else.
 
 export const SHOWS=256*1024;
 
@@ -32,10 +33,10 @@ export function fits(check) {
   try { return JSON.stringify(shows).length<=SHOWS; } catch { return false; }
 }
 
-// The page draws a claim again when its thread is pulled, and the claim's forms with it. A control that had the focus in
-// a form gets it back in the same form drawn again. The form is found by its solver and its place among that solver's
-// forms on the page, and the control by its name in data-figure-control. Where that control cannot take the focus now,
-// the form's first named control that can gets it. Call this before the page is drawn again, and what it returns after.
+// The page is drawn again for a new turn, or for a view that came from elsewhere, and every form with it. A control that
+// had the focus in a form gets it back in the same form drawn again. The form is found by its solver and its place among
+// that solver's forms on the page, and the control by its name in data-figure-control. Where that control cannot take the
+// focus now, the form's first named control that can gets it. Call this before the page is drawn again, and what it returns after.
 // The forms come in a moment after the page, so the focus goes back in the next frame, and only if it fell off the page.
 export function keepFocus(page) {
   const active=document.activeElement, control=active?.dataset?.figureControl;
