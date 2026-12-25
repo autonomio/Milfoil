@@ -220,17 +220,19 @@ def _degree(e, q):
 
 def _terms(e):
     """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree. A function
-    or a root stays one term, but multiplying out works inside it too, so it counts as many as its longest part."""
+    or a root stays one term, but multiplying out works inside it too, so it counts as many as its longest part. A root of
+    a power is multiplied out as the power times a root: x**(23/2) as x**11 times the root of x."""
     if e.is_Add or e.is_Mul:
         parts = [_terms(part) for part in e.args]
         bottom = min(math.prod(b for _, b in parts), SAFE)
         top = math.prod(t for t, _ in parts) if e.is_Mul else sum(t * (bottom // b) for t, b in parts)
         return min(top, SAFE), bottom
-    if e.is_Pow and e.exp.is_Integer:
-        n, (t, b) = abs(int(e.exp)), _terms(e.base)
+    if e.is_Pow and e.exp.is_Rational:
+        n, base = abs(int(e.exp)), _terms(e.base)
         # A sum of k terms to the n has at most as many terms as there are ways to pick n of them, repeats allowed.
-        t, b = (1 if k == 1 else SAFE if n > 64 else min(math.comb(k + n - 1, n), SAFE) for k in (t, b))
-        return (t, b) if e.exp > 0 else (b, t)
+        t, b = (1 if k == 1 else SAFE if n > 64 else min(math.comb(k + n - 1, n), SAFE) for k in base)
+        t, b = (t, b) if e.exp > 0 else (b, t)
+        return (t, b) if e.exp.is_Integer else (max(t, *base), b)
     if (e.is_Function or e.is_Pow) and e.args:
         return min(max(max(_terms(part)) for part in e.args), SAFE), 1
     return 1, 1

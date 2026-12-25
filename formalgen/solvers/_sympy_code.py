@@ -3,10 +3,10 @@ law out. The code runs in a process of its own (formalgen/fuller_run.py), with o
 as a formula of the small model, which this process parses and never runs."""
 
 import ast
-import math
 import re
 
 from ..fuller_run import _LISTS, _PYTHON
+from ._sympy_rule import _terms
 
 # SymPy reads text as code, so text in the code may only name symbols and functions.
 NAMES = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}(?:[ ,]+[A-Za-z][A-Za-z0-9_]{0,39}){0,11}")
@@ -23,10 +23,10 @@ LONG = 2000  # The longest formula of the small model.
 # those steps. Past them the law stays as it was written, so the same claim always gives the same words, however fast the
 # computer.
 POWER = 12  # The highest power of anything with a quantity in it.
-TERMS = 1000  # The most terms the law may have once multiplied out.
+TERMS = 100  # The most terms the law may have once multiplied out, inside each function and root as well. Every
+# harvested law has 29 or fewer, and SymPy works through 100 in a tenth of a second.
 OPERATIONS = 120  # The most operations SymPy simplifies at once.
 ATOMS = 8  # The most functions and roots SymPy takes as unknowns of their own when it cancels or factors.
-_MANY = 2**53
 
 FORMAT = (
     '{"code":"...","quantities":{...}}. code is SymPy that writes down what the field knows about the question, such as a '
@@ -42,21 +42,6 @@ FORMAT = (
     'C = Function("C")\nt = symbols("t", positive=True)\n'
     'decay = dsolve(Eq(C(t).diff(t), -log(2) / half_life * C(t)), C(t), ics={C(0): 120})\n'
     'caffeine_left_at_11pm = decay.rhs.subs(t, 8)')
-
-
-def _terms(e):
-    """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree."""
-    if e.is_Add or e.is_Mul:
-        parts = [_terms(part) for part in e.args]
-        bottom = min(math.prod(b for _, b in parts), _MANY)
-        top = math.prod(t for t, _ in parts) if e.is_Mul else sum(t * (bottom // b) for t, b in parts)
-        return min(top, _MANY), bottom
-    if e.is_Pow and e.exp.is_Integer:
-        n, (t, b) = abs(int(e.exp)), _terms(e.base)
-        # A sum of k terms to the n has at most as many terms as there are ways to pick n of them, repeats allowed.
-        t, b = (1 if k == 1 else _MANY if n > 64 else min(math.comb(k + n - 1, n), _MANY) for k in (t, b))
-        return (t, b) if e.exp > 0 else (b, t)
-    return 1, 1
 
 
 def heavy(sp, e, operations=OPERATIONS):
@@ -106,11 +91,19 @@ def opaque(sp, e, kinds=None):
 
 
 def simplified(sp, e):
-    """e as SymPy simplifies it, with each sine, cosine and their kin as one symbol of its own. SymPy tries its identities
-    on every product of them, and four squared sines of sums already take minutes."""
+    """e as SymPy simplifies it, with each of these as one symbol of its own: a sine, a cosine and their kin; a min, a max,
+    an abs and a floor; and a root of a power whose base holds more than ATOMS terms once multiplied out. SymPy tries its
+    identities on every product of sines, and four squared sines of sums take minutes. It works through ten nested mins
+    and maxes case by case, most of a second. It multiplies out the power in a root, as in (x + 1)**(3/2), and works
+    through the root with it: for a base of 85 terms, three seconds."""
     elementary = sp.functions.elementary
-    angles = (elementary.trigonometric.TrigonometricFunction, elementary.hyperbolic.HyperbolicFunction)
-    plain, back = opaque(sp, e, lambda part: isinstance(part, angles))
+    kin = (elementary.trigonometric.TrigonometricFunction, elementary.hyperbolic.HyperbolicFunction, sp.Min, sp.Max, sp.Abs, sp.floor)
+
+    def kinds(part):
+        return isinstance(part, kin) or (part.is_Pow and part.exp.is_Rational and not part.exp.is_Integer and abs(part.exp) > 1
+                                         and max(_terms(part.base)) > ATOMS)
+
+    plain, back = opaque(sp, e, kinds)
     return sp.simplify(plain).xreplace(back)
 
 

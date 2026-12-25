@@ -18,6 +18,7 @@ from ._sympy_code import work as _work
 
 RULE_BYTES = 64 << 10  # The most the thread's rule may add to details.shows, well inside its 256 KB.
 SHOWS = 64 << 10  # The most details.shows may hold in all, rule and form together, as json.dumps measures it.
+REACH = 10**4  # The highest power by a quantity SymPy works out over the ranges, in a twentieth of a second.
 
 
 def _breaks(sp, m, name):
@@ -186,8 +187,18 @@ def _sign(sp, part, m, syms):
     if part.is_positive or part.is_negative:  # Each symbol knows the sign of its range.
         return 1 if part.is_positive else -1
     try:
-        bounds = part.xreplace({syms[name]: sp.AccumBounds(*(sp.Rational(repr(m.quantities[name][end])) for end in ("low", "high")))
-                                for name in m.free if syms[name] in part.free_symbols})
+        ranges = {syms[name]: sp.AccumBounds(*(sp.Rational(repr(m.quantities[name][end])) for end in ("low", "high")))
+                  for name in m.free if syms[name] in part.free_symbols}
+        # Interval arithmetic works with exact numbers, and a power by a quantity can make numbers of millions of digits:
+        # (1 + rate/8760)**(8760*years) over 30 years takes it half a minute. Past REACH, such a part keeps no sign proved.
+        for power in part.atoms(sp.Pow):
+            if power.exp.free_symbols:
+                if any(inner.exp.free_symbols for inner in power.exp.atoms(sp.Pow)):
+                    return 0
+                reach = power.exp.xreplace(ranges)
+                if max(abs(end) for end in ((reach.min, reach.max) if isinstance(reach, sp.AccumBounds) else (reach,))) > REACH:
+                    return 0
+        bounds = part.xreplace(ranges)
         low, high = (bounds.min, bounds.max) if isinstance(bounds, sp.AccumBounds) else (bounds, bounds)
         return 1 if low.is_positive else -1 if high.is_negative else 0
     except (TypeError, ValueError, AttributeError, NotImplementedError, ZeroDivisionError):

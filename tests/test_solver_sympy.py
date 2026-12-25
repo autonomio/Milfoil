@@ -3,6 +3,7 @@ on one straight line, found within bounds that are counts. The rules it returns 
 tests/fixtures/thread_rules.json, which tests/thread.mjs draws. Write the fixture again with:
 PYTHONPATH=. python tests/test_solver_sympy.py --write"""
 
+import contextlib
 import json
 import math
 import os
@@ -1089,6 +1090,134 @@ class LawBounds(unittest.TestCase):
         finally:
             for step in steps:
                 step.stop()
+
+
+class Stalls(unittest.TestCase):
+    """Valid claims on which SymPy's check once ran for minutes and took gigabytes: from the review of this upgrade, and from
+    inputs written to look for more. Each step is now kept within counts read from the law before it is taken."""
+
+    LOAD = "abcdefghijk"
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import sympy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("SymPy is not installed")
+
+    def load(self, formula, names=LOAD, high=0.1, claim=("<", 2), q=True):
+        quantities = ({"q": {"low": 0, "high": 1}} if q else {}) | {name: {"low": 0, "high": high} for name in names}
+        return {"quantities": quantities, "result": "r", "formula": formula, "claim": list(claim)}
+
+    @contextlib.contextmanager
+    def watched(self):
+        """SymPy's steps that multiply out, cancel, factor or simplify, each noted where it is taken and then stopped, so a
+        check that would take minutes fails at once, even where the solver goes on without the step."""
+        import sympy as sp
+
+        names = ("simplify", "cancel", "factor", "factor_list", "expand", "together")
+        taken = []
+
+        def noted(name):
+            def step(e, *args, **kwargs):
+                taken.append(f"sp.{name} on {str(e)[:60]}")
+                raise AssertionError(taken[-1])
+            return step
+        with patch.multiple(sp, **{name: noted(name) for name in names}):
+            yield taken
+
+    def test_an_exponential_of_a_power_of_a_sum_is_given_as_written_before_any_step(self):
+        import sympy as sp
+        from formalgen.solvers._sympy_code import heavy
+
+        # The review's: q + exp((a + ... + k)**8) ran past 420 seconds and 17 GB, where main took a quarter of a second.
+        # Inside the exponential are 43,758 terms once multiplied out, so the law is given as written, and so is the law
+        # SymPy works out from code that leads to it.
+        load = "+".join(self.LOAD)
+        spec = self.load(f"q + exp(({load})**8)")
+        q, *names = sp.symbols(("q", *self.LOAD), positive=True)
+        inside = sp.Add(*names)
+        for law in (sp.exp(inside**8), sp.sqrt(1 + inside**6), sp.log(1 + inside**6), sp.sin(inside**6)):
+            self.assertTrue(heavy(sp, q + law), law)
+        self.assertFalse(heavy(sp, q + sp.exp(inside**2)))
+        code = f'"The growth is the exponential of the summed load to the eighth."\nload = {load}\nr = q + exp(load**8)'
+        with self.watched() as taken:
+            found, coded = _evidence(spec), _evidence(spec, code)
+        self.assertEqual(taken, [])
+        self.assertTrue(found["details"]["says"].startswith("r = q + exp((a + b + c + d + e + f + g + h + i + j + k)**8). "))
+        self.assertEqual(coded["details"]["shows"]["law"], found["details"]["shows"]["law"])
+        self.assertEqual(coded["status"], found["status"])
+
+    def test_a_root_of_a_power_counts_the_terms_of_its_whole_part(self):
+        import sympy as sp
+
+        # x**(23/2) is x**11 times the root of x: a sum of eight to the 23rd half has 31,824 terms once multiplied out,
+        # not the eight under the root. Simplifying such a law ran for minutes.
+        eight = sp.Add(*sp.symbols("a b c d e f g h", positive=True))
+        self.assertEqual(max(R._terms(eight**sp.Rational(23, 2))), math.comb(18, 11))
+        self.assertEqual(max(R._terms(1 / eight**sp.Rational(15, 2))), math.comb(14, 7))
+        self.assertEqual(R._terms(sp.sqrt(eight)), (8, 1))
+        self.assertEqual(R._terms(eight**3), (math.comb(10, 3), 1))
+        sums = "+".join("abcdefgh")
+        specs = [self.load(f"q*({sums})**(23/2) + q", names="abcdefgh", claim=("<", 1)),
+                 self.load(f"q/({sums})**(15/2) + q", names="abcdefgh", high=1, claim=("<", 5)),
+                 self.load(f"q + exp(({sums})**(11/2))", names="abcdefgh"),
+                 self.load("q + ((a+b+c+d+e+f+g+h+i+j)**3 + 1)**(1.5)", names="abcdefghij", claim=("<", 3))]
+        with self.watched() as taken:
+            for spec in specs:
+                _evidence(spec)
+        self.assertEqual(taken, [])
+
+    def test_simplify_takes_each_min_max_abs_floor_and_long_root_as_one_unknown(self):
+        import sympy as sp
+        from formalgen.solvers._sympy_code import ATOMS
+
+        # The review's nested min and max of eleven quantities, and the root of a cube of a sum of five, inside every count:
+        # SymPy tried its rules on each min and max, and multiplied out the cube under the root.
+        nested = self.load("min(a, max(b, min(c, max(d, min(e, max(f, min(g, max(h, min(i, max(j, k))))))))))", high=1, claim=("<", 0.5),
+                           q=False)
+        root = self.load("q + ((a + b + c + d + e)**3 + 1)**(3/2)", names="abcde", claim=("<", 3))
+        floor = self.load("q + floor(3*a) + abs(b - 0.05)", names="ab")
+        real, seen = sp.simplify, []
+
+        def plain(e, *args, **kwargs):
+            if e.has(sp.Min, sp.Max, sp.Abs, sp.floor) or any(
+                    power.exp.is_Rational and not power.exp.is_Integer and max(R._terms(power.base)) > ATOMS for power in e.atoms(sp.Pow)):
+                seen.append(str(e)[:60])
+            return real(e, *args, **kwargs)
+        with patch.object(sp, "simplify", plain):
+            found = {spec["formula"]: _evidence(spec) for spec in (nested, root, floor)}
+        self.assertEqual(seen, [])
+        for spec in (nested, root, floor):
+            with self.subTest(spec["formula"]):
+                m = Model(spec)
+                law = sp.lambdify(sorted(m.free), sp.sympify(found[spec["formula"]]["details"]["shows"]["law"]), "math")
+                for point in _points(m, 30):
+                    self.assertAlmostEqual(law(*[point[name] for name in sorted(m.free)]), point[m.result], delta=1e-9 * m.scale)
+
+    def test_a_sign_through_a_power_by_a_quantity_past_its_reach_is_left_unproved(self):
+        import sympy as sp
+
+        # Growth by the hour for thirty years: interval arithmetic on (1 + rate/8760)**(8760*years) works with numbers of
+        # millions of digits, and took half a minute. A monthly loan's power, 360 at most, is still proved.
+        hourly = Model({"quantities": {"rate": {"low": 0.01, "high": 0.1}, "years": {"low": 1, "high": 30}}, "result": "r",
+                        "formula": "1000*(1 + rate/8760)**(8760*years)", "claim": ["<", 5000]}).narrowed()
+        monthly = Model({"quantities": {"rate": {"low": 0.02, "high": 0.06}, "years": {"low": 1, "high": 30}}, "result": "r",
+                         "formula": "(1 + rate/12)**(12*years)", "claim": [">", 1]}).narrowed()
+        real, past = sp.AccumBounds._eval_power, []
+
+        def power(bounds, other):
+            if isinstance(other, sp.AccumBounds) and max(abs(other.min), abs(other.max)) > S.REACH:
+                past.append(other)
+                raise AssertionError(f"worked out a power by {other}")
+            return real(bounds, other)
+        signs = []
+        with patch.object(sp.AccumBounds, "_eval_power", power):
+            for m, scale, period in ((hourly, 1000, 8760), (monthly, 1, 12)):
+                _, syms, _ = S._exact(sp, m)
+                rate, years = syms["rate"], syms["years"]
+                signs.append(S._sign(sp, scale * (1 + rate / period)**(period * years) - scale, m, syms))
+        self.assertEqual((signs, past), ([0, 1], []))
 
 
 class FormTests(unittest.TestCase):
