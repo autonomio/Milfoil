@@ -548,6 +548,10 @@ const waiter = () => {
   expect(cases === "valueOf, hasOwnProperty", `a plot's cases named valueOf and hasOwnProperty are listed as "${cases}"`);
   const readout = node.querySelector(".mf-readout").textContent;
   expect(!inherited.test(readout), `a plot along toString, of constructor, reads "${readout}"`);
+  // Where a reading says what some quantities stand for in the topic, a quantity it does not name is read by its own name.
+  const termed = figure({...plotted, figure: {...plotted.figure, terms: {}}}, {checks: [{response: {result: receipt}}]});
+  const place = termed.querySelector(".mf-readout").querySelector("span").textContent.trim();
+  expect(place === "toString 1", `a plot along toString, whose reading names none of its quantities, reads "${place}"`);
   expect(!node.querySelector(".mf-warn"), "a case with no target near it says rounding may affect the target count");
   const chart = Object.assign(document.createElementNS("http://www.w3.org/2000/svg", "svg"), {clientWidth: 600, clientHeight: 300});
   draw(chart, {receipt, figure: {...plotted.figure, axes: true}, view: {case: "valueOf"}});
