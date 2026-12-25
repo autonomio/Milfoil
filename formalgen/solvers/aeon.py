@@ -9,6 +9,7 @@ Milfoil checks the binding and writes the AEON text itself, then runs AEON in a 
 """
 
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cache
 from importlib import metadata, util
 from itertools import product
@@ -701,12 +702,13 @@ def _form_words(drawing, form):
 
 
 def _hang(drawing, got, change, words):
-    """The open rule or fact that moves this change's count most, with its strictest and loosest forms."""
+    """The open rule or fact that moves this change most, with its strictest and loosest forms. Rules have different
+    numbers of forms, so each form of one covers a different number of ways: they are weighed by share, as _room does."""
     best = None
     for form in got["forms"]:
         each = got["ways"] // len(form["tables"])
         counts = change["split"][form["thing"]]
-        spread = max(counts) - min(counts)
+        spread = Fraction(max(counts) - min(counts), each)
         if spread and (best is None or spread > best[0]):
             low, high = counts.index(min(counts)), counts.index(max(counts))
             best = (spread, form, each, low, high, counts)

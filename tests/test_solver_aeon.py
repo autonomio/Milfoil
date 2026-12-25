@@ -366,6 +366,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual((found.status, found.details["ways"]), ("inconclusive", 903_168))
         self.assertLess(len(json.dumps({key: value for key, value in found.details.items() if key != "shows"})), 200_000)
 
+    def test_what_the_change_hangs_on_is_weighed_by_share_and_agrees_with_the_room(self):
+        # The review's drawing: t0's 3 forms swing holding t1 on between 0 and 27 of 54 ways each, t2's 6 forms between 0
+        # and 18 of 27. Counted raw, t0 moved most; by share, t2 does, 0 to two thirds, and that is the room given.
+        binding = small("t0 -> t3", "t1 ->? t0", "t1 -|? t2", "t3 ->? t2", "t3 ->? t3", "t3 ->? t1",
+                        trouble={"t0": True, "t1": True, "t2": True}, calm={"t0": True, "t1": True, "t2": False})
+        found = aeon.run(claim(binding)).details
+        self.assertEqual((found["room"]["change"], found["hangs_on"]["thing"]), ("t1 on", "t2"))
+        self.assertIn("Whether holding t1 on for good works hangs most on how t2 combines its arrows", found["says"])
+        held = next(row for row in found["changes"] if (row["hold"], row["to"]) == ("t1", "on"))
+        shares = {thing: [count / (found["ways"] // len(counts)) for count in counts] for thing, counts in held["by_rule"].items()}
+        self.assertEqual(max(shares, key=lambda thing: max(shares[thing]) - min(shares[thing])), "t2")
+        self.assertEqual(found["room"]["ends"], [round(min(shares["t2"]), 6), round(max(shares["t2"]), 6)])
+
     def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
         # The review's two drawings: a pair that only added a hold that changes nothing to the best single change, and a
         # pair that held a fact the story gives. A pair is named only where it ends it in more ways than the best fair
