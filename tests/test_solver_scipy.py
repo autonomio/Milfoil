@@ -316,7 +316,7 @@ class HeldTests(unittest.TestCase):
         for case in (model, wavy()):
             shows = evidence(case)["details"]["shows"]
             with self.subTest(case["result"]):
-                self.assertEqual(set(shows), {"result", "quantities", "reach", "meets", "holds", "worst", "best", "token", "order", "rough"})
+                self.assertEqual(set(shows), {"result", "quantities", "reach", "meets", "holds", "holds_said", "worst", "best", "token", "order", "rough"})
                 self.assertLessEqual(len(json.dumps(shows)), 64 * 1024)
 
     def test_last_bits_of_another_computer_s_maths_never_reach_the_evidence(self):

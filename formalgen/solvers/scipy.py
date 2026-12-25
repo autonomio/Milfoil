@@ -458,21 +458,34 @@ def _stretch(m, name, low, high):
         return f"at most {down:,.12g}{unit}"
     if last:
         return f"at least {up:,.12g}{unit}"
-    return f"between {up:,.12g} and {down:,.12g}{unit}" if up < down else f"at {up:,.12g}{unit}"
+    # Two settings whose twelve digits are the same are one setting to the words.
+    return f"between {up:,.12g} and {down:,.12g}{unit}" if f"{up:,.12g}" != f"{down:,.12g}" else f"at {up:,.12g}{unit}"
 
 
-def _scope(m, name, low, high, again=False):
-    """The settings of one quantity a stretch rests on, said first, as a record: at every price SciPy tried from 5 to 7 EUR.
-    With again, for a second stretch of the same quantity, only where. None where it is the whole range."""
+def _where(m, name, low, high):
+    """Where one stretch of a quantity lies, as the words write it, each end rounded inwards: up to 7 EUR, from 5 EUR on,
+    from 5 to 7 EUR, or at 6 EUR, the one setting SciPy tried there. None where it is the whole range. The page is handed
+    this, as the words write it: its own numbers are cut to six digits."""
     row = m.quantities[name]
     unit = f" {row['unit']}" if 0 < len(row["unit"]) <= 24 else ""
     first, last = low <= row["low"], high >= row["high"]
     if first and last:
         return None
     up, down = _ends(row, low, high)
-    if not (first or last or up < down):
-        return f"at {label(name)} {up:,.12g}{unit}, the only {label(name)} SciPy tried there that holds"
-    where = f"up to {down:,.12g}{unit}" if first else f"from {up:,.12g}{unit} on" if last else f"from {up:,.12g} to {down:,.12g}{unit}"
+    # One setting, or two whose twelve digits are the same: "from 0.0714285714286 to 0.0714285714286" says nothing more.
+    if not (first or last) and f"{up:,.12g}" == f"{down:,.12g}":
+        return f"at {up:,.12g}{unit}"
+    return f"up to {down:,.12g}{unit}" if first else f"from {up:,.12g}{unit} on" if last else f"from {up:,.12g} to {down:,.12g}{unit}"
+
+
+def _scope(m, name, low, high, again=False):
+    """The settings of one quantity a stretch rests on, said first, as a record: at every price SciPy tried from 5 to 7 EUR.
+    With again, for a second stretch of the same quantity, only where. None where it is the whole range."""
+    where = _where(m, name, low, high)
+    if where is None:
+        return None
+    if where.startswith("at "):
+        return f"at {label(name)} {where[3:]}, the only {label(name)} SciPy tried there that holds"
     return where if again else f"at every {label(name)} SciPy tried {where}"
 
 
@@ -686,6 +699,9 @@ def scipy(_, model):
                for name, row in rows.items()},
         meets={name: [reach.meets(found["worst"][0]) for _, found in row] for name, row in rows.items()},
         holds={name: [[_zero(low, width[name]), _zero(high, width[name])] for low, high in pairs] for name, pairs in holds.items()},
+        # Where each stretch lies, as the words write it: the page's numbers are cut to six digits, and worded again they
+        # could round past the stretch, or lose the digits of the one setting SciPy tried.
+        holds_said={name: [_where(m, name, low, high) for low, high in pairs] for name, pairs in holds.items()},
         worst=extremes["worst"], best=extremes["best"], token=token, order=_order(m, holds), rough=rough))
     limits = ["The worst is the worst a search found. It cannot prove that nothing worse lies inside the ranges.",
               "Every value inside a range can happen together with every other, and nothing outside a range was searched."]
@@ -1594,6 +1610,20 @@ def _forgiven(job, got, best, claim, named):
     return f"If things go as you expect{' and the rest stays as in ' + named if len(job['decide']) > 1 else ''}, {min(narrow)[1]}."
 
 
+def _held_scope(job, name, low, high, again=False):
+    """One choice's stretch where even the worst found will do, as the words say it, each end rounded inwards so that they
+    never reach a setting the search did not find holds: from … to, up to, from … on, or the one setting SciPy tried there.
+    With again, for a second stretch of the same choice, as the form names one, only where."""
+    row = job["decide"][name]
+    shown, one = _named_stretch(job, name, low, high)
+    if shown[0] == shown[1]:
+        return f"at {label(name)} {shown[0]}, the only {label(name)} SciPy tried there that holds"
+    tol = 1e-9 * (1 + abs(row["high"] - row["low"]))
+    where = (f"from {shown[0]} to {shown[1]}" if one else f"up to {shown[1]}" if low <= row["low"] + tol
+             else f"from {shown[0]} on" if high >= row["high"] - tol else f"from {shown[0]} to {shown[1]}")
+    return where if again else f"at every {label(name)} SciPy tried {where}"
+
+
 def _held_said(job, got, best, claim, named, subject):
     """Where even the best plan misses the claim at the worst found: how far one choice must go, the rest as in the best
     plan, for even the worst a search found to meet it. The settings it rests on come first."""
@@ -1605,19 +1635,7 @@ def _held_said(job, got, best, claim, named, subject):
         if not stretches:
             continue
         low, high = min(stretches, key=lambda s: 0 if s[0] <= best[i] <= s[1] else min(abs(s[0] - best[i]), abs(s[1] - best[i])))
-        # Each end rounded inwards, so that the words never reach a setting the search did not find holds.
-        shown, one = _named_stretch(job, name, low, high)
-        tol = 1e-9 * (1 + abs(row["high"] - row["low"]))
-        if shown[0] == shown[1]:
-            found.append(f"at {label(name)} {shown[0]}, the only {label(name)} SciPy tried there that holds")
-        elif one:
-            found.append(f"at every {label(name)} SciPy tried from {shown[0]} to {shown[1]}")
-        elif low <= row["low"] + tol:
-            found.append(f"at every {label(name)} SciPy tried up to {shown[1]}")
-        elif high >= row["high"] - tol:
-            found.append(f"at every {label(name)} SciPy tried from {shown[0]} on")
-        else:
-            found.append(f"at every {label(name)} SciPy tried from {shown[0]} to {shown[1]}")
+        found.append(_held_scope(job, name, low, high))
     if not found:
         return ""
     rest = f", with the rest as in {named}" if len(job["decide"]) > 1 else ""

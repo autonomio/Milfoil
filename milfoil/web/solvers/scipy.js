@@ -82,6 +82,74 @@ export function snap(value, width, toward = 0, extra = 0) {
   return (shown + 0).toLocaleString("en-US", {maximumFractionDigits: Math.max(0, digits)});
 }
 
+// A number as SciPy's sentence writes a setting, Python's format(value, ",.12g"): 12 significant digits, the thousands
+// apart, and a power of ten below 1e-4 or from 1e12.
+function written(value) {
+  if (!finite(value)) return String(value);
+  if (value === 0) return "0";
+  const [mantissa, power] = value.toExponential(11).split("e"), exponent = Number(power);
+  if (exponent < -4 || exponent >= 12)
+    return `${mantissa.replace(/\.?0+$/, "")}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+  let fixed = Math.abs(value).toFixed(11 - exponent);
+  if (fixed.includes(".")) fixed = fixed.replace(/\.?0+$/, "");
+  const [whole, part] = fixed.split(".");
+  return `${value < 0 ? "-" : ""}${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${part ? "." + part : ""}`;
+}
+
+// A stretch's ends rounded inwards by the sentence's steps (_ends in scipy.py): at the step its range is shown at, or
+// with up to three digits more where a narrow stretch needs them to keep its ends apart. Narrower than that, the
+// settings themselves. So the words never reach past the stretch, and two labels of one stretch never cross.
+function inward(row, value, up, extra) {
+  if (row.whole) return (up ? Math.ceil(value - 1e-9) : Math.floor(value + 1e-9)) + 0;
+  // "1e-4" and not 10 ** -4: JavaScript's power misses Python's 10.0 ** -4 by its last bit.
+  const digits = 2 + extra - Math.floor(Math.log10(row.high - row.low));
+  // An edge that sits on the step, or on one a tenth as fine, as 6,250 does in a range of 10,000, is shown as it is.
+  for (const more of [0, 1]) {
+    const scale = Number(`1e${digits + more}`);
+    if (Math.abs(value * scale - Math.round(value * scale)) < 1e-3) return Math.round(value * scale) / scale + 0;
+  }
+  const scale = Number(`1e${digits}`);
+  return (up ? Math.ceil(value * scale - 1e-6) : Math.floor(value * scale + 1e-6)) / scale + 0;
+}
+
+function ends(row, low, high) {
+  const first = low <= row.low, last = high >= row.high;
+  for (let extra = 0; extra < 4; extra++) {
+    const up = inward(row, low, true, extra), down = inward(row, high, false, extra);
+    if (first ? down > row.low : last ? up < row.high : up < down) return [up, down];
+  }
+  return [low, high];
+}
+
+// The k-th stretch of a quantity where even the worst found will do, as SciPy's words say it: "at every a SciPy tried
+// from 0.474 to 0.479", or for the one setting tried there, "at a 0.821274, the only a SciPy tried there that holds".
+// Again, for a second stretch of the same quantity, only where: "from 0.61 on". null: the whole range.
+export function stretchSaid(row, k, again = false) {
+  const name = label(row.name), where = row.said ? row.said[k] : whereOf(row, ...row.holds[k]);
+  if (typeof where !== "string") return null;
+  if (where.startsWith("at ")) return `at ${name} ${where.slice(3)}, the only ${name} SciPy tried there that holds`;
+  return again ? where : `at every ${name} SciPy tried ${where}`;
+}
+
+// Where one stretch lies, as the words write it: up to, from … on, from … to, or at the one setting tried there. The
+// shared model hands this over with the page (_where in scipy.py), since the page's numbers are cut to six digits:
+// worded again from them, an end could round past the stretch, or a setting lose its digits. A plan written as code
+// has no room for it on a page bounded before it runs, so here it is worded from the page's numbers by the same rules:
+// a choice as _held_scope says it, its unit after each number; an unknown as _where does.
+function whereOf(row, low, high) {
+  if (low <= row.low && high >= row.high) return null;
+  // A unit after the number, as _after in small_model.py writes it: up to 24 characters, counted as Python counts them.
+  const [up, down] = ends(row, low, high), unit = row.unit && [...row.unit].length <= 24 ? ` ${row.unit}` : "";
+  if (row.decision) {
+    const shown = [written(up) + unit, written(down) + unit], tol = 1e-9 * (1 + Math.abs(row.high - row.low));
+    return shown[0] === shown[1] ? `at ${shown[0]}` : up >= down ? `from ${shown[0]} to ${shown[1]}` : low <= row.low + tol ? `up to ${shown[1]}`
+      : high >= row.high - tol ? `from ${shown[0]} on` : `from ${shown[0]} to ${shown[1]}`;
+  }
+  const first = low <= row.low, last = high >= row.high;
+  return !first && !last && written(up) === written(down) ? `at ${written(up)}${unit}` : first ? `up to ${written(down)}${unit}`
+    : last ? `from ${written(up)}${unit} on` : `from ${written(up)} to ${written(down)}${unit}`;
+}
+
 // What SciPy handed over, the same for the shared model and for a plan written as code.
 function read(check) {
   const shows = check?.details?.shows;
@@ -96,6 +164,9 @@ function read(check) {
     const decide = shows.decide?.[name], known = shows.quantities?.[name];
     if (!decide && !known) continue;
     const options = decide?.options || null;
+    // Each stretch of a range in SciPy's own words, where the page has them.
+    const holds = shows.holds?.[name] || [], given = shows.holds_said?.[name];
+    const said = !options && Array.isArray(given) && given.length === holds.length ? given : null;
     // A bar of the code names at most two of the needs its worst breaks, beside how many it breaks.
     const cell = (row, i, meets) => ({at: row[0], best: row[1], worst: row[2], worstBroken: code ? row[3] || [] : [],
                                       brokenCount: code ? row[4] ?? (row[3] || []).length : 0, meets: !!meets?.[i]});
@@ -104,8 +175,7 @@ function read(check) {
     rows.push({
       name, options, bars, low, high, width: options ? 0 : high - low,
       unit: (decide || known).unit || "", choice: !!decide || !!known?.choice, decision: !!decide, whole: !!decide?.whole,
-      own: decide ? decide.anyway : known.best, best: decide ? decide.best : null,
-      holds: shows.holds?.[name] || [],
+      own: decide ? decide.anyway : known.best, best: decide ? decide.best : null, holds, said,
       anyway: !decide && Array.isArray(shows.anyway_reach?.[name])
         ? shows.anyway_reach[name].map((row, i) => cell(row, i, shows.anyway_meets?.[name])) : null,
     });
@@ -171,26 +241,40 @@ function setting(row, value, toward = 0, extra = 0) {
   return shown + (row.unit ? " " + row.unit : "");
 }
 
-// Where even the worst found will do, for one quantity, in words.
-function stretchWords(form, row) {
+// The setting a quantity's stretches are named nearest: the best plan's for a choice of a plan, as its words name the
+// stretch there; else the reader's own.
+function reference(form, row) {
+  return form.code && row.decision && row.best !== null && row.best !== undefined ? row.best : row.own;
+}
+
+// Where even the worst found will do, for one quantity, in words: the stretches nearest a setting, the reader's own unless
+// another is given, each as the sentence says it, and how many more there are.
+function stretchWords(form, row, at = reference(form, row)) {
   if (row.options) {
     if (!row.holds.length) return null;
     return row.holds.length === row.options.length ? null : `With ${label(row.name)} ${row.holds.join(" or ")}, even the worst SciPy found was ${claimWords(form)}`;
   }
-  const parts = stretchParts(row);
-  return parts?.length ? `At every ${label(row.name)} SciPy tried ${parts.join(", and ")}, even the worst it found was ${claimWords(form)}` : null;
+  const parts = stretchParts(form, row, at);
+  if (!parts?.named.length) return null;
+  const more = parts.count - parts.named.length;
+  return `${cap(parts.named.join(", and "))}${more ? `, and in ${more} more stretch${more > 1 ? "es" : ""}` : ""}, ` +
+    `even the worst it found was ${claimWords(form)}`;
 }
 
-// Each stretch of a range where even the worst found will do, in words. null: the whole range.
-function stretchParts(row) {
-  const parts = [];
-  for (const [low, high] of row.holds) {
-    const first = low <= row.low + 1e-12 * Math.max(1, Math.abs(row.low)), last = high >= row.high - 1e-12 * Math.max(1, Math.abs(row.high));
-    if (first && last) return null;
-    parts.push(first ? `up to ${setting(row, high, -1)}` : last ? `from ${setting(row, low, 1)} on`
-      : `from ${setting(row, low, 1)} to ${setting(row, high, -1)}`);
-  }
-  return parts;
+const NAMED = 2;  // Stretches one line names, as the sentence names at most two. It counts the rest.
+
+// The stretches of a range where even the worst found will do, nearest a setting first, as the sentence picks them: a
+// choice of the shared model by its middle, anything else by its nearer end, 0 inside it. Of two as near as the page's
+// six digits can tell, the first, as the sentence keeps them. The first NAMED in words, and how many there are. null: the
+// whole range.
+function stretchParts(form, row, at) {
+  if (row.holds.some((_, k) => stretchSaid(row, k) === null)) return null;
+  const away = ([low, high]) => !form.code && row.choice ? Math.abs(low + high - 2 * at)
+    : low <= at && at <= high ? 0 : Math.min(Math.abs(at - low), Math.abs(at - high));
+  const tie = 1e-6 * Math.max(Math.abs(row.low), Math.abs(row.high), row.high - row.low);
+  const sorted = row.holds.map((pair, k) => [away(pair), k]).sort((p, q) => Math.abs(p[0] - q[0]) > tie ? p[0] - q[0] : p[1] - q[1])
+    .map(([, k]) => k);
+  return {named: sorted.slice(0, NAMED).map((k, i) => stretchSaid(row, k, i > 0)), count: sorted.length};
 }
 
 function nearest(row, value) {
@@ -568,9 +652,14 @@ export function show(place, check, context = {}) {
       mark(r.low, snap(r.low, r.width), "tick");
       mark(r.high, snap(r.high, r.width), "tick");
       for (const t of ticks(r.low, r.high, width < 420 ? 3 : 6, r.whole)) if (t > r.low && t < r.high) mark(t, snap(t, r.width), "tick");
+      // Each stretch's ends rounded inwards as its words round them, so that no two cross, and one setting once.
       for (const [low, high] of r.holds) {
-        if (low > r.low + 1e-12) mark(low, snap(low, r.width, 1), "holds-label");
-        if (high < r.high - 1e-12) mark(high, snap(high, r.width, -1), "holds-label");
+        const first = low <= r.low, last = high >= r.high;
+        if (first && last) continue;
+        const [up, down] = ends(r, low, high);
+        if (!first && !last && written(up) === written(down)) { mark(low, written(up), "holds-label"); continue; }
+        if (!first) mark(low, written(up), "holds-label");
+        if (!last) mark(high, written(down), "holds-label");
       }
     }
     for (const {at, text, kind} of placed(labels)) draw("text", {x: at, y: base + 21, class: kind, "text-anchor": "middle"}, svg, text);
@@ -800,10 +889,11 @@ export function show(place, check, context = {}) {
     const exact = r.options || Math.abs(r.bars[to].at - value) <= 1e-9 * Math.max(1, Math.abs(value));
     let lead = "";
     if (!exact) {
-      const parts = stretchParts(r), here = `${cap(label(name))} ${setting(r, value)}`;
+      // The stretches nearest where the thread moved it, so that the one it lies in, if any, is named first.
+      const parts = stretchParts(form, r, value), here = `${cap(label(name))} ${setting(r, value)}`;
       if (!r.holds.length) lead = `${nowhere(form)}.`;
       else if (parts === null) lead = `${everywhere(form)}.`;
-      else lead = `${stretchWords(form, r)}. ${here} lies ${inside(r, value) ? "inside" : "outside"} ${parts.length > 1 ? "those stretches" : "that stretch"}.`;
+      else lead = `${stretchWords(form, r, value)}. ${here} lies ${inside(r, value) ? "inside" : "outside"} ${parts.count > 1 ? "those stretches" : "that stretch"}.`;
       lead += ` No bar stands at ${setting(r, value)}.`;
     }
     state.nothing = null;

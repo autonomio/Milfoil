@@ -14,7 +14,7 @@ globalThis.requestAnimationFrame = fn => setTimeout(fn, 0);
 globalThis.cancelAnimationFrame = () => {};
 Element.prototype.setPointerCapture = function (id) { this.captured = id; };
 Element.prototype.hasPointerCapture = function (id) { return this.captured === id; };
-const {show, glyph, num, snap} = await import("../milfoil/web/solvers/scipy.js");
+const {show, glyph, num, snap, stretchSaid} = await import("../milfoil/web/solvers/scipy.js");
 const {drawThread} = await import("../milfoil/web/thread.js");
 const {keepFocus} = await import("../milfoil/web/solver-forms.js");
 
@@ -30,6 +30,13 @@ const click = node => node.listeners.click.forEach(fn => fn({}));
 const bars = root => root.querySelectorAll("g").filter(g => g.classes().includes("bar"));
 const marked = root => bars(root).filter(g => g.classes().includes("at")).map(g => Number(g.getAttribute("data-i")));
 const cap = text => text[0].toUpperCase() + text.slice(1);
+// A stretch written backwards, as "from 0.83 to 0.82", or one number twice: the first such, or null.
+const NUMBER = String.raw`(-?[\d,]+(?:\.\d+)?(?:e[-+]\d+)?)`;
+function backwards(text) {
+  for (const [said, a, b] of text.matchAll(new RegExp(`from ${NUMBER}(?: [^,.;:]*?)? to ${NUMBER}`, "g")))
+    if (!(Number(a.replaceAll(",", "")) < Number(b.replaceAll(",", "")))) return said;
+  return null;
+}
 
 // A number is never written -0, and one below a thousandth keeps three significant digits with a power of ten.
 for (const [value, written] of [[2.07e-11, "2.07e-11"], [1.6e-7, "1.6e-07"], [-1.4e-15, "-1.4e-15"], [-0, "0"], [0.000999, "9.99e-04"],
@@ -83,6 +90,11 @@ for (const file of process.argv.slice(2)) {
   const tabs = host.querySelectorAll("button").filter(b => b.classes().includes("scipy-tab"));
   expect(rows.length < 2 || tabs.length === rows.length, `${name}: one tab for each quantity held`);
   const reading = host.querySelector("p.scipy-reading"), verdict = host.querySelector("p.scipy-verdict");
+  const asRow = row => {
+    const given = shows.decide?.[row] || shows.quantities?.[row], holds = shows.holds[row] || [], said = shows.holds_said?.[row];
+    return {name: row, low: given.low, high: given.high, unit: given.unit || "", decision: !!shows.decide?.[row], whole: !!shows.decide?.[row]?.whole,
+            holds, said: Array.isArray(said) && said.length === holds.length ? said : null};
+  };
   const chart = host.querySelector("div.scipy-chart");
 
   rows.forEach((row, t) => {
@@ -103,15 +115,26 @@ for (const file of process.argv.slice(2)) {
       expect(check.details.says.includes(`${label(row)} ${said.plan[row]}`), `${name}: the words write ${row} of the plan as ${said.plan[row]}`);
     }
     if (!decide?.options) {
-      const low = (decide || known).low, high = (decide || known).high, width = high - low;
-      for (const [from, to] of shows.holds[row] || []) {
-        if (from > low + 1e-9) expect(verdict.textContent.includes(snap(from, width, 1)), `${name}: the verdict names where ${row}'s stretch starts: ${verdict.textContent}`);
-        if (to < high - 1e-9) expect(verdict.textContent.includes(snap(to, width, -1)), `${name}: the verdict names where ${row}'s stretch ends: ${verdict.textContent}`);
-      }
+      const low = (decide || known).low, high = (decide || known).high;
+      // Each stretch in SciPy's words: the shared model's as it hands them over, since the page's numbers are cut to six
+      // digits; the code path's by the sentence's own rules on the page's numbers.
+      const r = asRow(row);
+      (shows.holds[row] || []).forEach((_, k) => {
+        const python = JSON.stringify(check.words[row][k]), mine = JSON.stringify(python === "null" ? null : [stretchSaid(r, k), stretchSaid(r, k, true)]);
+        expect(mine === python, `${name}: the form gives ${row}'s stretch ${k} as ${mine}, the words as ${python}`);
+      });
+      // The line names the stretches nearest the reader's setting, as the sentence picks them, at most two and how many more.
+      if (check.lines.expected?.[row]) expect(verdict.textContent.includes(check.lines.expected[row]), `${name}: the verdict says ${row}'s stretches as ${check.lines.expected[row]}: ${verdict.textContent}`);
+      if (check.lines.read?.[row]) expect(verdict.textContent.includes(check.lines.read[row]), `${name}: the verdict reads ${check.lines.read[row]}: ${verdict.textContent}`);
+      expect(!backwards(verdict.textContent), `${name}: the verdict writes a stretch of ${row} backwards: ${backwards(verdict.textContent)}`);
+      // The chart's labels of the stretches' ends, left to right, never go back: no stretch's two labels cross.
+      const ends = chart.querySelectorAll("text").filter(t => t.getAttribute("class") === "holds-label")
+        .map(t => [Number(t.getAttribute("x")), Number(t.textContent.replaceAll(",", ""))]).sort((p, q) => p[0] - q[0]).map(([, v]) => v);
+      expect(ends.every((v, i) => i === 0 || v >= ends[i - 1]), `${name}: the labels of ${row}'s stretches cross: ${ends}`);
       if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("At no setting SciPy tried"), `${name}: with no stretch for ${row}, it says so`);
       // What holds rests on the settings SciPy tried, said first, and a stretch cut by a point that fails never reads as the whole range.
       const whole = (shows.holds[row] || []).some(([from, to]) => from <= low + 1e-9 && to >= high - 1e-9);
-      if ((shows.holds[row] || []).length && !whole) expect(verdict.textContent.includes(`At every ${label(row)} SciPy tried `) && verdict.textContent.includes(", even the worst it found was "), `${name}: ${row}'s stretch rests on the settings SciPy tried, and says so first: ${verdict.textContent}`);
+      if ((shows.holds[row] || []).length && !whole) expect(new RegExp(`At (every ${label(row)} SciPy tried |${label(row)} [^,]+, the only ${label(row)} SciPy tried there that holds)`).test(verdict.textContent) && verdict.textContent.includes(", even the worst it found was "), `${name}: ${row}'s stretch rests on the settings SciPy tried, and says so first: ${verdict.textContent}`);
       expect(!verdict.textContent.includes("Anywhere") && verdict.textContent.includes("At every setting SciPy tried") === whole,
              `${name}: ${row} reads as holding at every setting only where its stretch is the whole range: ${verdict.textContent}`);
       const caption = host.querySelector("p.scipy-caption")?.textContent ?? words(host);
@@ -185,6 +208,20 @@ for (const file of process.argv.slice(2)) {
     made.pull({[first]: between});
     expect(JSON.stringify(marked(host)) === "[2,3]", `${name}: a pull between two bars marks both: ${marked(host)}`);
     expect(reading.textContent.includes("No bar stands at") && reading.textContent.includes("The bars either side"), `${name}: and says no bar stands there`);
+    expect(!backwards(reading.textContent), `${name}: a pull writes a stretch backwards: ${backwards(reading.textContent)}`);
+    const holds = shows.holds[first] || [];
+    const r = asRow(first);
+    if (holds.length > 2 && !holds.some((_, k) => stretchSaid(r, k) === null))
+      expect(reading.textContent.includes(`, and in ${holds.length - 2} more stretches, `), `${name}: a pull names two stretches and counts the rest: ${reading.textContent}`);
+    // Pulled into a stretch, the lead names that stretch first.
+    const inner = holds.findIndex(([lo, hi]) => lo < hi && reach.some(cells => cells[0] > lo && cells[0] < hi));
+    if (inner >= 0 && stretchSaid(r, inner)) {
+      const [lo, hi] = holds[inner], into = reach.find(cells => cells[0] > lo && cells[0] < hi)[0], next = reach.find(cells => cells[0] > into)?.[0];
+      const there = next !== undefined && next <= hi ? (into + next) / 2 : into;
+      made.pull({[first]: there});
+      const lead = stretchSaid(r, inner);
+      if (there !== into) expect(reading.textContent.startsWith(cap(lead)), `${name}: pulled to ${there}, inside ${lo} to ${hi}, the lead names that stretch first: ${reading.textContent}`);
+    }
     const low = (shows.decide?.[first] || shows.quantities[first]).low;
     made.pull({[first]: low - 1000});
     expect(reading.textContent.includes("It has nothing for"), `${name}: a pull outside the range has nothing: ${reading.textContent}`);
