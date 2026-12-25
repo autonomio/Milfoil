@@ -347,14 +347,36 @@ def _reported(data):
     return data
 
 
+def _lists(node):
+    """The lists of data a piece of code reads, as data["sales"]."""
+    return {part.slice.value for part in ast.walk(node) if isinstance(part, ast.Subscript) and isinstance(part.value, ast.Name)
+            and part.value.id == "data" and isinstance(part.slice, ast.Constant)}
+
+
+def _observed(nodes, data):
+    """The lists of data the code passes as results, as observed=data["sales"] or through a name set from them, in the
+    order of data. A list that only labels groups or steps is read but never observed."""
+    named = {}
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    named.setdefault(target.id, set()).update(_lists(node.value))
+    seen = set()
+    for node in nodes:
+        if isinstance(node, ast.keyword) and node.arg == "observed":
+            seen |= _lists(node.value).union(*(named.get(part.id, ()) for part in ast.walk(node.value) if isinstance(part, ast.Name)))
+    return [name for name in data if name in seen]
+
+
 def _prepare(spec, m, job, nodes, drawn):
-    """The reported results the code learns from, and the range of each quantity it uses."""
+    """The reported results the code learns from, those it observes, and the range of each quantity it uses."""
     data = _reported(spec.get("data"))
     for node in nodes:
         if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "data"
                 and isinstance(node.slice, ast.Constant) and node.slice.value not in data):
             raise ValueError(f"Line {node.lineno}: data has no {node.slice.value}, only {', '.join(data)}")
-    return job | dict(data=data, ranges={name: [row["low"], row["high"]] for name, row in drawn.items()})
+    return job | dict(data=data, observed=_observed(nodes, data), ranges={name: [row["low"], row["high"]] for name, row in drawn.items()})
 
 
 def _learn(job):
@@ -454,8 +476,9 @@ def _read(model, m, job, got):
     known = np.isfinite(before)
     start = float(m.holds(before[known]).mean())
     effective = got["effective_draws"] if math.isfinite(got["effective_draws"]) else 0
-    seen = [f"{len(np.ravel(values)):,} number{'s' * (len(np.ravel(values)) != 1)} in {label(name)}" for name, values in job["data"].items()]
-    moved = f"Your result{'s' * (len(seen) > 1 or not seen[0].startswith('1 '))} on this case, {_joined(seen)}, "
+    sizes = {name: len(np.ravel(job["data"][name])) for name in job.get("observed", job["data"])}
+    seen = [f"{size:,} number{'s' * (size != 1)} in {label(name)}" for name, size in sizes.items()]
+    moved = f"Your result{'s' * (len(seen) > 1 or not seen[0].startswith('1 '))} on this case, {_joined(seen)}, " if seen else "Your results on this case "
     odd = {name: [fact for fact, tail in zip(_FACTS, tails) if tail < 0.005] for name, tails in got["odd"].items()}
     odd = {name: facts for name, facts in odd.items() if facts}
     details = dict(before=start, after=held, average=average, range=[low, high], learned=got["learned"], r_hat=got["r_hat"],

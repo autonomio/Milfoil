@@ -1,5 +1,6 @@
 """PyMC: what you believed before your results, what moved it and what to believe now, and the draws it hands the page."""
 
+import ast
 from importlib.util import find_spec
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ import numpy as np
 
 from formalgen import milfoil as solving
 from formalgen.solvers import _pymc_draws as draws
-from formalgen.solvers.pymc import ENOUGH, SHOWN, _diagnosed, _moved, _picked
+from formalgen.solvers.pymc import ENOUGH, FORMAT, SHOWN, _diagnosed, _moved, _observed, _picked
 from milfoil import agent
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -243,6 +244,21 @@ class HandedOverTests(unittest.TestCase):
         # because the results sit beside the code and not in the small model.
         self.assertNotIn("shows", details["small"])
         self.assertEqual(round(details["small"].get("after", details["small"]["before"]) * 100), 58)
+
+    def test_code_beside_the_model_names_only_the_lists_it_observes(self):
+        # PyMC's own example of groups. route only says which group each number of minutes came from.
+        model = dict(quantities=dict(usual_minutes=dict(low=25, high=55, unit="minutes"),
+                                     daily_swing=dict(low=-8, high=8, unit="minutes", each_time=True)),
+                     result="minutes_tomorrow", unit="minutes", formula="usual_minutes + daily_swing", claim=["<", 45])
+        code = FORMAT.split(":\n", 1)[1]
+        with patch.object(solving, "FULLER", ("pymc",)):
+            details = ask(model, pymc=dict(code=code, data={"minutes": [31, 35, 29, 44, 47, 41], "route": [0, 0, 0, 1, 1, 1]}))["details"]
+        self.assertRegex(details["says"], "^Before your results, the starting guesses in the code put the chance that .* at [0-9]+%[.] "
+                                          "Your results on this case, 6 numbers in minutes, moved it to [0-9]+%[.] ")
+        self.assertEqual(details["shows"]["seen"], ["6 numbers in minutes"])
+        # Through a name set from the list, too.
+        tree = ast.parse('seen = data["minutes"]\nNormal("minutes", route[data["route"]], swing, observed=seen)')
+        self.assertEqual(_observed(list(ast.walk(tree)), {"minutes": [], "route": []}), ["minutes"])
 
     def test_a_choice_hands_over_its_odds_at_each_step(self):
         price = dict(low=25, high=40, best=32.5, unit="EUR", choice=True)
