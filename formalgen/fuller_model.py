@@ -139,7 +139,7 @@ def _isolated(job, what="code"):
 
 def _chance(m, results):
     """Whether each run only says yes or no, so that the average is the chance the claim is about."""
-    whole = 100.0 if m.unit in ("%", "percent") else 1.0
+    whole = 100.0 if m.given_unit in ("%", "percent") else 1.0
     return 0 < m.limit < whole and set(np.unique(results)) <= {0.0, whole}
 
 

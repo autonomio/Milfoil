@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 
 from formalgen import fuller_model, fuller_run, milfoil as solving
+from formalgen.small_model import Model
 from formalgen.solvers import Plain
 from milfoil import agent
 from milfoil.__main__ import main
@@ -167,6 +168,13 @@ sales_next_month = Normal("next_month", level, spread)
             row = flood(claim)
             self.assertEqual(row["status"], status, claim)
             self.assertRegex(row["details"]["says"], "^Played out step by step, 2[0-9]{2} of 1,000 runs end in a yes, which puts chance of a flood at 0[.]2")
+
+    def test_a_chance_in_percent_is_still_one_where_its_name_says_percent(self):
+        # The words leave the unit out, as the name says it, but each run's 0 or 100 is still a no or a yes.
+        flood = Model(dict(quantities=dict(risk=dict(low=0.05, high=0.07)), result="flood_percent", unit="percent", claim=["<", 50],
+                           formula="100 * risk"))
+        self.assertEqual(flood.unit, "")
+        self.assertTrue(fuller_model._chance(flood, np.array([0.0, 100.0, 0.0])))
 
     def test_the_reader_is_told_what_only_the_formula_uses(self):
         row = self.simpy(WAIT, "average_wait = minutes_to_serve")
