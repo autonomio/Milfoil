@@ -30,11 +30,15 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   if (!made) continue;
   check(place.querySelector(".sympy-law")?.textContent.includes(shows.law), `${name}: the law is drawn as SymPy wrote it`);
   if (shows.comes_down_to) check(place.querySelector(".sympy-core")?.textContent.includes(shows.comes_down_to.text), `${name}: what it comes down to`);
-  // At the best guess every tip is what SymPy found there.
+  // At the best guess every tip is what SymPy found there, with the number SymPy's sentences give it, so that one flip
+  // has one number.
   for (const quantity of shows.moves) {
     const found = numbers(value(place, quantity)), flips = (shows.flips[quantity] ?? []).slice(0, 2);
     check(flips.length ? found.length === flips.length && found.every((v, i) => near(v, flips[i])) : link(place, quantity).dataset.state === "never",
       `${name}: the tip on ${quantity} at the best guess is SymPy's (${value(place, quantity)} against ${flips})`);
+    const told = shows.told?.[quantity], unit = quantity === shows.result ? shows.unit : shows.units?.[quantity];
+    if (told) check(value(place, quantity) === told.slice(0, 2).join(" or ") + (unit && unit.length <= 24 ? ` ${unit}` : ""),
+      `${name}: the tip on ${quantity} reads as SymPy's sentence has it (${value(place, quantity)} against ${told})`);
   }
   const steps = place.querySelectorAll(".sympy-step");
   const stepped = Object.keys(shows.cost).filter(quantity => !(shows.absent ?? []).includes(quantity));

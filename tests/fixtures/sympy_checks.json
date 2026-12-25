@@ -11,7 +11,7 @@
     },
     "formula": "120/2**(8/half_life)",
     "law": "120/2**(8/half_life)",
-    "says": "caffeine_left_at_11pm = 120/2**(8/half_life). It comes down to half life at most 5.04743 hours. At your best guess, caffeine left at 11pm is 39.59 mg. The answer flips at half life 5.05 hours. One hour more of half life adds 8.04 mg. It takes 120 and 8 as given.",
+    "says": "caffeine_left_at_11pm = 120/2**(8/half_life). It comes down to half life at most 5.04743 hours. At your best guess, caffeine left at 11pm is 39.59 mg. One hour more of half life adds 8.04 mg. It takes 120 and 8 as given.",
     "shows": {
      "at": {
       "half_life": [
@@ -207,6 +207,11 @@
         ]
        ]
       }
+     },
+     "told": {
+      "half_life": [
+       "5.04743"
+      ]
      },
      "unit": "mg",
      "units": {
@@ -452,6 +457,11 @@
         ]
        ]
       }
+     },
+     "told": {
+      "t": [
+       "5.94"
+      ]
      },
      "unit": "",
      "units": {
@@ -819,6 +829,7 @@
       ],
       "result": "extra_cost_of_heat_pump"
      },
+     "told": {},
      "unit": "euros a year",
      "units": {
       "electricity_price": "euros per kWh",
@@ -872,7 +883,7 @@
     },
     "formula": "0.0015672*sqrt(5053587)*sqrt(days*degrees_below_freezing)",
     "law": "3.5231*sqrt(days)*sqrt(degrees_below_freezing)",
-    "says": "ice = 3.5231*sqrt(days)*sqrt(degrees_below_freezing). It comes down to days*degrees_below_freezing >= 8.05656. At your best guess, ice is 16 cm. Moving one quantity at a time, the answer flips at days 1.46, at degrees below freezing 2.15 degrees C. Days moves it most, by 16 cm across its range: one day more adds 2.01 cm. It takes 2.2, 917 and 334,000 as given.",
+    "says": "ice = 3.5231*sqrt(days)*sqrt(degrees_below_freezing). It comes down to days*degrees_below_freezing >= 8.05656. At your best guess, ice is 16 cm. Moving one quantity at a time, the answer flips at days 1.47, at degrees below freezing 2.15 degrees C. Days moves it most, by 16 cm across its range: one day more adds 2.01 cm. It takes 2.2, 917 and 334,000 as given.",
     "shows": {
      "at": {
       "days": [
@@ -1195,6 +1206,14 @@
        ]
       }
      },
+     "told": {
+      "days": [
+       "1.47"
+      ],
+      "degrees_below_freezing": [
+       "2.15"
+      ]
+     },
      "unit": "cm",
      "units": {
       "days": "days",
@@ -1248,7 +1267,7 @@
     },
     "formula": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
     "law": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
-    "says": "monthly = 50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years))). It comes down to 125*rate*(rate/12 + 1)**(12*years) + 9 < 9*(rate/12 + 1)**(12*years). At your best guess, monthly is 1,212 euros. Moving one quantity at a time, the answer flips at years 20.3, at rate 0.0389. Years moves it most, by 1,070 euros across its range: a step of 1 in years takes off 37.6 euros. It takes 200,000 as given.",
+    "says": "monthly = 50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years))). It comes down to 125*rate*(rate/12 + 1)**(12*years) + 9 < 9*(rate/12 + 1)**(12*years). At your best guess, monthly is 1,212 euros. Moving one quantity at a time, the answer flips at years 20.4, at rate 0.0388. Years moves it most, by 1,070 euros across its range: a step of 1 in years takes off 37.6 euros. It takes 200,000 as given.",
     "shows": {
      "at": {
       "rate": [
@@ -1645,6 +1664,14 @@
       ],
       "result": "monthly"
      },
+     "told": {
+      "rate": [
+       "0.0388"
+      ],
+      "years": [
+       "20.4"
+      ]
+     },
      "unit": "euros"
     },
     "swings": {
@@ -1692,7 +1719,7 @@
     },
     "formula": "0.000277778*seconds_to_serve**2/(minutes_between_customers - 0.0166667*seconds_to_serve)",
     "law": "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))",
-    "says": "average_wait = seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve)). It comes down to seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers. At your best guess, average wait is 2.48 minutes. Moving one quantity at a time, the answer flips at seconds to serve 97.3, at minutes between customers 2.33. Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
+    "says": "average_wait = seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve)). It comes down to seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers. At your best guess, average wait is 2.48 minutes. Moving one quantity at a time, the answer flips at seconds to serve 97.3, at minutes between customers 2.34. Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
     "shows": {
      "at": {
       "minutes_between_customers": [
@@ -1827,6 +1854,14 @@
       "minutes_between_customers"
      ],
      "result": "average_wait",
+     "told": {
+      "minutes_between_customers": [
+       "2.34"
+      ],
+      "seconds_to_serve": [
+       "97.3"
+      ]
+     },
      "unit": "minutes",
      "units": {
       "minutes_between_customers": "minutes",
@@ -1879,7 +1914,7 @@
     },
     "formula": "0.000277778*seconds_to_serve**2/(minutes_between_customers - 0.0166667*seconds_to_serve)",
     "law": "seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve))",
-    "says": "average_wait = seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve)). It comes down to seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers. At your best guess, average wait is 2.48 minutes. Moving one quantity at a time, the answer flips at seconds to serve 97.3, at minutes between customers 2.33. Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
+    "says": "average_wait = seconds_to_serve**2/(60*(60*minutes_between_customers - seconds_to_serve)). It comes down to seconds_to_serve*(seconds_to_serve + 180) < 10800*minutes_between_customers. At your best guess, average wait is 2.48 minutes. Moving one quantity at a time, the answer flips at seconds to serve 97.3, at minutes between customers 2.34. Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
     "shows": {
      "at": {
       "minutes_between_customers": [
@@ -2250,6 +2285,14 @@
        ]
       ]
      },
+     "told": {
+      "minutes_between_customers": [
+       "2.34"
+      ],
+      "seconds_to_serve": [
+       "97.3"
+      ]
+     },
      "unit": "minutes",
      "units": {
       "minutes_between_customers": "minutes",
@@ -2305,7 +2348,7 @@
     },
     "formula": "0.277778*gap_seconds*speed - 0.277778*reaction_time*speed",
     "law": "5*speed*(gap_seconds - reaction_time)/18",
-    "says": "room_left = 5*speed*(gap_seconds - reaction_time)/18. Grip drops out altogether: the law does not depend on it. It comes down to reaction_time < 2. Speed drops out: it changes how big room left is, never whether it is above 0 m. At your best guess, room left is 10 m. Moving one quantity at a time, the answer flips at reaction time 2 seconds. Reaction time moves it most, by 45 m across its range: 0.1 seconds more takes off 2.5 m.",
+    "says": "room_left = 5*speed*(gap_seconds - reaction_time)/18. Grip drops out altogether: the law does not depend on it. It comes down to reaction_time < 2. Speed drops out: it changes how big room left is, never whether it is above 0 m. At your best guess, room left is 10 m. Reaction time moves it most, by 45 m across its range: 0.1 seconds more takes off 2.5 m.",
     "shows": {
      "absent": [
       "grip"
@@ -2479,6 +2522,11 @@
        46.9445
       ],
       "result": "room_left"
+     },
+     "told": {
+      "reaction_time": [
+       "2"
+      ]
      },
      "unit": "m",
      "units": {

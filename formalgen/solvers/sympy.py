@@ -247,7 +247,10 @@ def _sides(sp, core, op, first):
         left, right = rest, right / coeff
     if not right.free_symbols:
         right, op = _bound(sp, right, op)
-    return f"{_plain(sp, left)} {op} {_plain(sp, right)}", bool(left.free_symbols and right.free_symbols)
+    bound = _plain(sp, right)
+    lone = (left.name, bound) if left.is_Symbol and not right.free_symbols else None
+    return f"{_plain(sp, left)} {op} {bound}", bool(left.free_symbols and right.free_symbols), lone
+
 
 
 def _core(sp, m, formula, syms, first):
@@ -311,10 +314,10 @@ def _cored(sp, m, formula, limit, syms, first, squared=False):
         return None
     (core,) = kept
     drops = [name for name in m.free if syms[name] not in core.free_symbols]
-    text, weighed = _sides(sp, core, m.op if sign > 0 else _FLIPPED[m.op], syms[first])
+    text, weighed, lone = _sides(sp, core, m.op if sign > 0 else _FLIPPED[m.op], syms[first])
     if not (taken or weighed or squared):
         return None  # Nothing came out and nothing is weighed against anything, so it would only say the claim again.
-    return dict(text=text, drops=drops) if len(text) <= 160 else None
+    return dict(text=text, drops=drops) | (dict(lone=lone) if lone else {}) if len(text) <= 160 else None
 
 
 def _tip(m, name, place):
@@ -340,6 +343,34 @@ def _tip(m, name, place):
                 words = ("at most" if below else "at least") if holds(value) else ("below" if below else "above")
                 return words, float(value), digits
     return None
+
+
+def _flipped(m, name, place):
+    """Where the answer flips along one range, as the line of flips writes it: to between a hundredth and a thousandth of
+    the range, on the side where the claim holds, and with more digits wherever the small model would not bear it out at
+    the digits shown. One step of its last digit back the claim holds and one step on it fails, as for a tip: 1,234,555
+    euros, never 1,230,000 where the claim still holds at 1,232,000. The value, and how it is written."""
+    best, row = m.best(), m.quantities[name]
+    low, high, width = row["low"], row["high"], row["high"] - row["low"]
+
+    def holds(value):
+        return bool(m.holds(m.at({**best, name: float(value)})))
+
+    below = holds(place - 1e-6 * width)
+    exact = Decimal(repr(float(place)))
+    for extra in range(12):
+        step = Decimal(1).scaleb(math.floor(math.log10(width)) - 2 - extra)
+        inner = exact.quantize(step, rounding=ROUND_FLOOR if below else ROUND_CEILING)
+        outer = inner + step if below else inner - step
+        # A flip at a short number is written so, as 0.4, though the search finds it at 0.3999999984961493.
+        for value in ([outer] if abs(outer - exact) <= Decimal("1e-8") * Decimal(repr(float(width))) else []) + [inner]:
+            text = f"{m.snap(name, float(value), 12):,.12g}"
+            # The last digit written: a unit for 1,230,000, though it was rounded to ten thousands.
+            one = min(step, Decimal(1).scaleb(Decimal(text.replace(",", "")).as_tuple().exponent))
+            back, on = (value - one, value + one) if below else (value + one, value - one)
+            if low < value < high and low <= back <= high and holds(back) and not holds(on):
+                return float(value), text
+    return float(place), f"{m.snap(name, float(place), 12):,.12g}"
 
 
 def _step(m, name):
@@ -483,7 +514,12 @@ def _analysis(sp, m, coded=None):
         one = len(absent) == 1
         says.append(f"{sentence(_listed([label(name) for name in absent]))} {'drops' if one else 'drop'} out altogether: the law "
                     f"does not depend on {'it' if one else 'them'}.")
+    # Each flip is named once, with one number. Where what it comes down to names a quantity's one flip, that is its
+    # number, and the line of flips leaves it out.
+    told = {}
     if core:
+        if (lone := core.pop("lone", None)) and len(flips.get(lone[0], [])) == 1:
+            told[lone[0]] = [lone[1]]
         says.append(f"It comes down to {core['text']}.")
         if size := [name for name in core["drops"] if name not in absent]:
             one = len(size) == 1
@@ -492,15 +528,19 @@ def _analysis(sp, m, coded=None):
                         f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}.")
     elif len(m.free) == 1 and len(flips.get(m.free[0], [])) == 1 and (tip := _tip(m, m.free[0], flips[m.free[0]][0])):
         (name,), (words, value, digits) = m.free, tip
-        says.append(f"It comes down to {label(name)} {words} {show(value, digits)}{_unit(m.quantities[name]['unit'], False)}.")
+        told[name] = [show(value, digits)]
+        says.append(f"It comes down to {label(name)} {words} {told[name][0]}{_unit(m.quantities[name]['unit'], False)}.")
     says.append(f"At {_start(m)}, {label(m.result)} is {m.reading(result)}.")
-    if flips:
-        turns = [m.say_one(name, *places[:3]) + (f" and {len(places) - 3} more places" if len(places) > 3 else "")
-                 for name, places in list(flips.items())[:4]]
-        more = f" and along {len(flips) - 4} more" if len(flips) > 4 else ""
+    # Every other flip as the line of flips writes it, so that the form shows each with the line's number.
+    lines = {name: [_flipped(m, name, place) for place in places[:3]] for name, places in flips.items() if name not in told}
+    if lines:
+        turns = [m.say_one(name, *[value for value, _ in flipped], extra=12) +
+                 (f" and {len(flips[name]) - 3} more places" if len(flips[name]) > 3 else "") for name, flipped in list(lines.items())[:4]]
+        more = f" and along {len(lines) - 4} more" if len(lines) > 4 else ""
         says.append(f"{'Moving one quantity at a time, the' if len(m.free) > 1 else 'The'} answer flips at {', at '.join(turns)}{more}.")
-    elif m.free:
+    elif m.free and not flips:
         says.append("No single quantity flips the answer within its range.")
+    told |= {name: [text for _, text in flipped] for name, flipped in lines.items()}
     # Which quantity moves it most is said wherever there are two, as before. One step's change is added where there is
     # one: a step can leave what reported results allow, and a step function does not move with one step.
     top = order[0] if order else None
@@ -533,7 +573,7 @@ def _analysis(sp, m, coded=None):
     best = m.best()
     shows = dict(result=m.result, law=law[:300], claim=[m.op, m.limit], unit=m.unit, moves=order,
                  at={name: [m.quantities[name]["low"], best[name], m.quantities[name]["high"]] for name in m.free},
-                 flips=details["flips"], cost={name: dict(one) for name, one in cost.items()})
+                 flips=details["flips"], told=told, cost={name: dict(one) for name, one in cost.items()})
     if units := {name: unit for name in m.free if (unit := m.quantities[name]["unit"] or m.spec["quantities"].get(name, {}).get("unit", ""))}:
         shows["units"] = units
     if absent:

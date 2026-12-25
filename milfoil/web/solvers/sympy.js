@@ -121,14 +121,15 @@ function worldOf(found, pulled) {
   return world;
 }
 
-// The number in the sentence the glyph sits under: the first place the answer flips along the quantity that moves it
-// most, else the answer at the best guess.
+// The number in the sentence the glyph sits under: where the answer flips along the quantity that moves it most, as what
+// it comes down to names it or else as the first place in the line of flips, else the answer at the best guess.
 function token(check, found) {
   const says = String(check?.details?.says ?? "");
   const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const number = "(−?-?[\\d,]*\\.?\\d+)";
   const top = found.moves[0];
-  const patterns = [top && new RegExp(`(flips at (?:[^.]*?, at )?${escape(label(top))} )${number}`),
+  const patterns = [top && new RegExp(`(comes down to ${escape(label(top))} (?:at most|at least|below|above|<=|>=|<|>) )${number}`),
+    top && new RegExp(`(flips at (?:[^.]*?, at )?${escape(label(top))} )${number}`),
     new RegExp(`(${escape(label(found.result))} is )${number}`)].filter(Boolean);
   for (const pattern of patterns) {
     const hit = pattern.exec(says);
@@ -242,8 +243,10 @@ export function show(place, check) {
     for (const row of rows) {
       const tips = world ? found.tips(row.name, world) : null;
       const unit = found.unit(row.name);
+      // At the best guess, each flip with the number SymPy's sentences give it, so that one flip has one number.
+      const told = world && found.same(world) && Array.isArray(shows.told?.[row.name]) && shows.told[row.name].length ? shows.told[row.name] : null;
       row.link.dataset.state = tips === null ? "none" : tips.length ? "tips" : "never";
-      row.value.textContent = tips === null ? "–" : tips.length ? tips.slice(0, 2).map(v => digits(v)).join(" or ") + after(unit) : "—";
+      row.value.textContent = tips === null ? "–" : tips.length ? (told ?? tips.map(v => digits(v))).slice(0, 2).join(" or ") + after(unit) : "—";
       row.caption.textContent = tips === null ? `${label(row.name)}: nothing for this world` : tips.length ? label(row.name) :
         `${label(row.name)}, nowhere on its range`;
     }

@@ -812,6 +812,64 @@ class Analysis(unittest.TestCase):
         self.assertEqual(said["millions"], "It comes down to x at least 3,333,334")
         self.assertEqual(len(said), 10, said)
 
+    def test_each_flip_is_named_once_with_one_number_that_the_small_model_bears_out(self):
+        from decimal import Decimal
+
+        # From the second review: caffeine came down to half life at most 5.04743 hours, and then the answer flipped at
+        # 5.05 hours, where the claim already fails; x came down to at most 1,234,555 euros, and then flipped at 1,230,000,
+        # where the claim still holds. Where what it comes down to names a quantity's one flip, the line of flips leaves it
+        # out. Each flip the line names is said where the claim turns at the digits shown: one step of its last digit back
+        # the claim holds and one step on it fails, and it holds at the value itself unless it turns exactly there.
+        worked = json.loads((ROOT / "tests" / "fixtures" / "sympy_worked.json").read_text())
+        wide = {"x": {"low": 1e6, "high": 2e6, "unit": "euros"}}
+        specs = {**MODELS, **{f"worked {name}": q["model"] for name, q in worked.items()},
+                 "wide": {"quantities": wide, "result": "cost", "unit": "euros", "formula": "1.00001*x", "claim": ["<", 1234567.891]},
+                 "wide and one": {"quantities": wide | {"y": {"low": 0, "high": 1}}, "result": "cost", "unit": "euros",
+                                  "formula": "1.00001*x + y", "claim": ["<", 1234567.891]},
+                 "minutes": {"quantities": {"p": {"low": 1000, "high": 5000}, "r": {"low": 0.01, "high": 0.1}, "t": {"low": 1, "high": 30}},
+                             "result": "balance", "formula": "p*(1 + r/12)**(12*t)", "claim": ["<", 10000]},
+                 "exactly": {"quantities": {"a": {"low": 0, "high": 1}, "b": {"low": 0, "high": 1}}, "result": "r", "formula": "5*a + 5*b",
+                             "claim": ["<", 4.5]},
+                 "five": {"quantities": {q: {"low": 0, "high": 1} for q in "abcde"}, "result": "r", "formula": "a + b + c + d + 1.5*e",
+                          "claim": ["<", 2.6]}}
+        lines = {}
+        for name, spec in specs.items():
+            details = _evidence(spec)["details"]
+            says, m, told, flips = details["says"], Model(spec).narrowed(), details["shows"]["told"], details["flips"]
+            self.assertEqual(sorted(told), sorted(flips), name)
+            line = next((one for one in says.split(". ") if "answer flips at" in one), "")
+            down = next((one for one in says.split(". ") if one.startswith("It comes down to")), "")
+            for q, texts in told.items():
+                row = m.quantities[q]
+                width = row["high"] - row["low"]
+                with self.subTest(name, quantity=q, told=texts):
+                    if f" {label(q)} " not in f" {line.split('flips at ')[-1]} ":
+                        # What it comes down to names this flip, and the line of flips leaves it out; or the line names
+                        # four others and counts the rest.
+                        self.assertTrue(" and along " in line or (len(texts), len(flips[q])) == (1, 1) and f" {texts[0]}" in down,
+                                        (line, down))
+                        if f" {texts[0]}" in down:
+                            continue
+                    else:
+                        self.assertIn(f"{label(q)} {' or '.join(texts)}", line)
+                    for text, place in zip(texts, flips[q]):
+                        value = Decimal(text.replace(",", ""))
+                        one = Decimal(1).scaleb(value.as_tuple().exponent)
+                        holds = [bool(m.holds(m.at(m.best() | {q: float(v)}))) for v in (value - one, value, value + one)]
+                        self.assertNotEqual(holds[0], holds[2], text)
+                        self.assertTrue(holds[1] or abs(float(value) - place) <= 1e-8 * width, (text, place))
+            lines[name] = line
+        self.assertEqual(lines["caffeine"], "")
+        self.assertEqual(lines["wide"], "")
+        self.assertIn("It comes down to x at most 1,234,555 euros.", _evidence(specs["wide"])["details"]["says"])
+        self.assertNotIn("No single quantity flips", _evidence(specs["wide"])["details"]["says"])
+        self.assertEqual(lines["wide and one"], "Moving one quantity at a time, the answer flips at x 1,234,555 euros")
+        self.assertIn("at p 4,271", lines["minutes"])  # Not 4,270, where the claim holds still.
+        self.assertEqual(lines["exactly"], "Moving one quantity at a time, the answer flips at a 0.4, at b 0.4")
+        # Past four quantities the line counts the rest, and the form still has each flip's number, worked out alike.
+        self.assertEqual(lines["five"], "Moving one quantity at a time, the answer flips at e 0.4, at a 0.35, at b 0.35, at c 0.35 and along 1 more")
+        self.assertEqual(_evidence(specs["five"])["details"]["shows"]["told"]["d"], ["0.35"])
+
     def test_what_it_comes_down_to_keeps_six_digits_and_a_lone_bound_on_the_side_where_the_claim_holds(self):
         # From the review: a horizon's 37.98 for 37.9846..., and ice's 8.057 for 8.0565...: four digits put the bound on
         # the wrong side for a product between them. Six digits, rounded toward where the claim holds, never do.
