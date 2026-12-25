@@ -859,10 +859,11 @@ function evidence(parent, turn, index) {
       }
       if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
     }
-    // Each solver line says what was checked and what the solver found.
+    // Each solver line says what was checked and what the solver found. The record repeats the reading's sentences, so a
+    // form drawn here is a copy: it keeps its words to itself while the copy in the reading speaks them.
     for (const claim of claimed(response)) {
       const said=claim.claim?.statement?.replace(/[\s.]+$/,"");
-      const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence};
+      const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence,copy:true};
       const lines=shared||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
       lines.forEach((line,i)=>{
         if (!line) return;

@@ -16,7 +16,8 @@
 //                                sentence is read, its answer when the reader pulls its claim's thread to another possible
 //                                world, and its own mark on that thread (milfoil/web/solvers/README.md, "The thread").
 // check is the solver's evidence. context is {claim, checks, model}: the claim it answered, every check on that claim, and
-// the claim's small model as it was asked, if it had one.
+// the claim's small model as it was asked, if it had one. copy is true where the page draws the sentence a second time,
+// and such a form keeps its live words to itself unless the reader is working in it.
 // world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
 // quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
 // from details.shows alone, and says so where it has nothing for that world. It follows every pull itself, and the page
