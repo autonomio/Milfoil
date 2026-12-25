@@ -353,9 +353,15 @@ function steps(place, check, shows, context) {
   const title = make("p", "simpy-title");
   const readout = make("p", "simpy-readout");
   // Where the page draws the sentence a second time, as the full record does, the copy speaks only while the reader works
-  // in it, so that a pull both forms answer is read out once, by the reading's.
+  // in it, so that a pull both forms answer is read out once, by the reading's. The page's voice also keeps the reading's
+  // readout to the claim's item: a claim put back for another claim's pull says nothing, a day the page plays by itself
+  // plays quietly, and a drag on the thread, or a pick in the strip, is read out once, when the pointer lets go.
   readout.setAttribute("aria-live", context?.copy ? "off" : "polite");
-  if (context?.copy) {
+  const speak = context?.voice?.(readout, () => context.copy ? root : root.closest?.("li") ?? root) ?? (text => { readout.textContent = text; });
+  if (context?.copy && !context.voice) {
+    // Without the page's voice, the copy speaks from the press that picks in its strip, which comes before the focus does,
+    // until the focus leaves it.
+    root.addEventListener("pointerdown", () => readout.setAttribute("aria-live", "polite"), true);
     root.addEventListener("focusin", () => readout.setAttribute("aria-live", "polite"));
     root.addEventListener("focusout", event => { if (!root.contains(event.relatedTarget ?? null)) readout.setAttribute("aria-live", "off"); });
   }
@@ -453,7 +459,7 @@ function steps(place, check, shows, context) {
     if (nothing) {
       title.textContent = `Nothing was played for this world.`;
       tally.textContent = nothing;
-      readout.textContent = "";
+      speak("");
       svg.setAttribute("aria-label", nothing);
       root.dataset.state = "nothing";
       return;
@@ -572,7 +578,7 @@ function steps(place, check, shows, context) {
       said += ` The ${nth(held + 1)} ${together ? "started" : "came"} ${number(at)} ${unit} in; ` + (mine[held] === null
         ? `they did not reach the ${rule.steps[measure.at].name}.` : `${words.what} ${number(mine[held])} ${unit}.`);
     }
-    readout.textContent = said;
+    speak(said);
     svg.setAttribute("aria-label", `${said} ${tally.textContent}`);
   }
 

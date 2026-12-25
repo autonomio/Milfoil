@@ -11,14 +11,37 @@ Text.prototype.replaceWith ??= function (...nodes) {
   for (const node of parent.childNodes) node.parentNode = parent;
 };
 globalThis.matchMedia = () => ({matches: true});  // Reduced motion: the one move shows the day still.
+// The page's voice listens to the window for where the reader works.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+const flush = () => new Promise(done => setTimeout(done, 5));
+// A browser finds the nearest element, itself or above it, that matches: the claim's item a readout belongs to.
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
 
 const {decode, each, glyph, holds, numbersAt, replay, show, taken} = await import("../milfoil/web/solvers/simpy.js");
-const {keepFocus} = await import("../milfoil/web/solver-forms.js");
+const {keepFocus, voice} = await import("../milfoil/web/solver-forms.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
 const near = (a, b) => (Number.isNaN(a) && Number.isNaN(b)) || Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
 const paths = (root, cls) => root.querySelectorAll("path").filter(path => path.classList.contains(cls));
+// Where the first of the day's people stands on the strip, if anyone came: the x a press there picks them by.
+const firstStroke = place => ["simpy-strokes", "simpy-capped", "simpy-none"]
+  .map(cls => Number(/^M([-\d.]+)/.exec(paths(place, cls)[0]?.getAttribute("d") ?? "")?.[1])).find(Number.isFinite);
+// An event sent as a browser sends it: down the tree to the listeners that capture, then to the target's own, then up.
+const send = (target, event) => {
+  const above = [];
+  for (let node = target.parentNode; node; node = node.parentNode) above.unshift(node);
+  const capture = options => options === true || !!options?.capture;
+  const call = (node, when) => (node.listeners[event.type] ?? []).forEach((listen, k) => { if (when(capture(node.listenerOptions[event.type][k]))) listen(event); });
+  above.forEach(node => call(node, yes => yes));
+  call(target, () => true);
+  [...above].reverse().forEach(node => call(node, yes => !yes));
+};
 
 // The claim is tested as SimPy's sentence tests it, ties and all (issue 213): 7 of 100 is 7.000000000000001, at most 7%,
 // and 29 of 100 is 28.999999999999996, at least 29%. Below 7 it is not.
@@ -126,6 +149,77 @@ for (const file of process.argv.slice(2)) {
     heard.push(live(there), live(root));
     expect(heard.join() === "off,polite,polite,off,polite",
       `${name}: a copy's readout speaks as ${heard.slice(0, 4).join(", then ")} as the reader comes, moves within and leaves; the reading's as ${heard[4]}`);
+    // A press that picks someone in the copy's strip comes before the focus does, and its pick is written at once.
+    const pressed = new Element("div");
+    show(pressed, check, {claim, checks: [check], model, copy: true});
+    const readout = pressed.children[0].querySelector("p.simpy-readout"), replace = readout.replaceChildren, stroke = firstStroke(pressed);
+    let spoken = null;
+    readout.replaceChildren = function (...nodes) { replace.apply(this, nodes); spoken = this.getAttribute("aria-live") === "off" ? null : this.textContent; };
+    if (stroke !== undefined) {
+      send(pressed.children[0].querySelector("svg"), {type: "pointerdown", clientX: stroke});
+      expect(spoken !== null && / The \d+(st|nd|rd|th) (came|started) /.test(spoken), `${name}: a copy's first pick in its strip, by a press, is written while its readout keeps quiet`);
+    }
+  }
+  // The readout speaks where the reader works, by the page's voice: on the reading, in the claim's item, and in a copy, in
+  // the copy, and only when it changes. A claim put back for another claim's pull says nothing. A drag on the thread is
+  // read out once, at its end, by the reading's readout, even with the focus left in the copy. A key in the copy reads out
+  // the copy's alone, and so does a pick in the copy's strip, once, when the pointer lets go (milfoil/web/solvers/README.md).
+  const pulled = pulls.filter(one => typeof one.expect === "number").map(one => one.world);
+  if (pulled.length) {
+    const page = new Element("div"), item = new Element("li"), elsewhere = new Element("li"), record = new Element("div");
+    const reading = new Element("div"), knob = new Element("button"), away = new Element("button"), copied = new Element("div");
+    page.connected = true;
+    page.append(item, elsewhere, record);
+    item.append(reading, knob);
+    elsewhere.append(away);
+    record.append(copied);
+    const near = show(reading, check, {claim, checks: [check], model, voice}), far = show(copied, check, {claim, checks: [check], model, copy: true, voice});
+    const readoutOf = place => place.children[0].querySelector("p.simpy-readout"), strip = copied.children[0].querySelector("svg");
+    const heard = [];
+    for (const [where, node] of [["reading", readoutOf(reading)], ["copy", readoutOf(copied)]]) {
+      const replace = node.replaceChildren, append = node.append;
+      let inside = false;
+      node.replaceChildren = function (...nodes) {
+        inside = true;
+        try { replace.apply(this, nodes); } finally { inside = false; }
+        if (this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+      node.append = function (...nodes) {
+        append.apply(this, nodes);
+        if (!inside && this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+    }
+    const told = () => JSON.stringify(heard.splice(0)), once = where => JSON.stringify([[where, readoutOf(where === "copy" ? copied : reading).textContent]]);
+    const both = world => { near.pull(world); far.pull(world); };
+    tellWindow("keydown", away);
+    both(pulled[0]);
+    both(null);
+    const put = told();
+    expect(put === "[]", `${name}: a claim pulled and put back while the reader works on another claim read out ${put}`);
+    tellWindow("keydown", knob);
+    both(pulled[0]);
+    expect(told() === once("reading"), `${name}: a key on the claim's thread did not read out the reading's readout once`);
+    tellWindow("focusin", strip);
+    tellWindow("pointerdown", knob);
+    for (const world of [null, pulled.at(-1), null]) both(world);
+    const dragged = told();
+    expect(dragged === "[]", `${name}: a drag on the thread, with the focus in the copy, was read out at its steps: ${dragged}`);
+    tellWindow("pointerup", knob);
+    await flush();
+    expect(told() === once("reading"), `${name}: a drag on the thread, with the focus in the copy, was not read out once, by the reading's readout, at its end`);
+    tellWindow("keydown", strip);
+    strip.listeners.keydown.forEach(listen => listen({key: "ArrowUp", preventDefault() {}}));
+    expect(told() === once("copy"), `${name}: a key in the copy did not read out the copy's readout alone`);
+    const stroke = firstStroke(copied);
+    if (stroke !== undefined) {
+      tellWindow("pointerdown", strip);
+      strip.listeners.pointerdown.forEach(listen => listen({clientX: stroke}));
+      const held = told();
+      tellWindow("pointerup", strip);
+      await flush();
+      expect(held === "[]" && told() === once("copy") && / The \d+(st|nd|rd|th) (came|started) /.test(readoutOf(copied).textContent),
+        `${name}: a pick in the copy's strip was not read out once, by the copy's readout, when the pointer let go: ${held}`);
+    }
   }
   // The biggest miss, or the closest call, is a run with a number, and is called what it is.
   const worstButton = root.querySelectorAll("button").find(one => /^The (biggest miss|closest call)$/.test(one.textContent));
