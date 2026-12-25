@@ -9,6 +9,7 @@ const {rerun} = await import("../milfoil/web/rerun.js");
 const {futures} = await import("../milfoil/web/futures.js");
 const {reading} = await import("../milfoil/web/reading.js");
 const {used, tally, counts, account} = await import("../milfoil/web/used.js");
+const {suggestions} = await import("../milfoil/web/pause.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -578,6 +579,48 @@ const waiter = () => {
   await new Promise(resolve => setTimeout(resolve, 5));
   expect(kept.length === 1 && Object.hasOwn(kept[0].fixed, "__proto__") && kept[0].fixed["__proto__"] === 5,
     `givens named toString and __proto__ that moved are kept as ${JSON.stringify(kept)}`);
+}
+
+// A paused turn says what was tried and offers the solver in its place, and never that it waits for the agent.
+{
+  const page = new Element("div");
+  const surface = {scrollHeight: 0, scrollTop: 0, clientHeight: 0, scrollTo() {}};
+  let taken = 0;
+  const log = notebook(page, {surface, add, button, icon, lensName: String, solverName: id => id.toUpperCase(), stages: {},
+                              onOpen() {}, onRetry() {}, onEdit() {}, onAccept() { taken++; }});
+  const pause = {solver: "a", tried: "Sent it the density of water.", why: "It reads fluids.", alternative: "b",
+                 seen: "A held the claim.", check: 0, accepted: false, reply: ""};
+  const check = {purpose: "Run the sweep", response: {ok: true}, receipt_id: "sha256:0123456789abcdef"};
+  const turn = {input: "Which?", checks: [check], replayed: true, pauses: [pause], answer: null};
+  log.update({turn, phase: "waiting"});
+  const text = page.textContent;
+  for (const says of ["A can’t take this question. It reads fluids.", "Sent it the density of water.", "A held the claim."])
+    expect(text.includes(says), `a pause should say "${says}"`);
+  expect(!text.includes("Waiting for your agent"), "a paused turn says it waits for the agent");
+  find(page, "Use B instead")?.click();
+  expect(taken === 1, "Use B instead does not take the offered solver");
+  log.update({turn: {...turn, pauses: [{...pause, accepted: true}]}, phase: "thinking"});
+  expect(page.textContent.includes("B took A’s place on this question."), "a taken alternative leaves no record");
+  expect(!find(page, "Use B instead"), "a pause already answered still offers its solver");
+}
+
+// An answer's suggestions join the solvers its turn worked with, for the next turn, until the setup holds them.
+{
+  const section = new Element("div");
+  let sent = null;
+  const label = (row, text) => add(row, "span", "caption", text);
+  const turn = {design: {lenses: [], solvers: [], rubric: ""}, formulation: {lenses: ["l"], solvers: ["a", "c"], rubric: ""},
+                pauses: [{solver: "c", alternative: "d", accepted: true, reply: ""}],
+                answer: {suggestions: [{solver: "b", adds: "It would bound the rise."}]}};
+  const tools = {add, button, icon, label, solverName: String, configure: design => { sent = design; }, ready: true, quiet: false};
+  suggestions(section, turn, {design: {lenses: [], solvers: [], rubric: "R"}}, tools);
+  expect(section.textContent.includes("b: It would bound the rise."), "a suggestion should say what it would add");
+  find(section, "Add b")?.click();
+  expect(JSON.stringify(sent) === JSON.stringify({lenses: [], solvers: ["a", "d", "b"], rubric: "R"}),
+         `Add sends ${JSON.stringify(sent)}`);
+  const held = new Element("div");
+  suggestions(held, turn, {design: {lenses: [], solvers: ["a", "b"], rubric: ""}}, tools);
+  expect(!find(held, "Add b"), "a suggestion the setup holds is offered again");
 }
 
 for (const message of failures) console.log(message);

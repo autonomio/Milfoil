@@ -7,6 +7,7 @@ import {caption, number, svg, varied} from "./plot.js";
 import {field} from "./field.js";
 import {figure, disposeFigures, enterFull, leaveFull, steady} from "./figures.js";
 import {notebook, history} from "./notebook.js";
+import {openPause, suggestions} from "./pause.js";
 import {rerun} from "./rerun.js";
 import {futures} from "./futures.js";
 import {stage} from "./explore.js";
@@ -241,7 +242,7 @@ const view=layout => send("view",{layout});
 const settleView=(inspect, thread=null) => writer.settle(inspect,thread);
 const show=focus => view({page:"current",focus});
 const setup=setup => view({setup,right:true,left:false});
-const pending=() => ["thinking","waiting","checking"].includes(state.thread.phase);
+const pending=() => ["thinking","waiting","checking"].includes(state.thread.phase) && !openPause(state.thread.turns.at(-1),state.thread.phase);
 for (const el of document.querySelectorAll("[data-icon]")) {
   el.prepend(icon(el.dataset.icon));
   if (!el.title && el.ariaLabel) el.title=el.ariaLabel;
@@ -1010,8 +1011,10 @@ function canvas(parent,turn,index,anchor) {
       label(row,title);
       add(row,"p","",values.join(" · "));
     }
-    if (!past && !applied && thread.phase==="ready")
-      button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
+    const use=!past && !applied && thread.phase==="ready" && Object.values(plan).some(v=>v.length);
+    if (use) button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
+    suggestions(section,turn,thread,{add,button,icon,label,solverName:id=>solverNames[id]||id,
+      configure:design=>send("configure",{design}),ready:!past && thread.phase==="ready",quiet:use});
   }
 
   function illustration(copy,frame,i) {
@@ -1122,7 +1125,7 @@ function formedPage(parent,turn,index) {
     revealReply("manual");
     $("input").focus({preventScroll:true});
   };
-  formed=notebook(parent,{surface:$("surface"),add,button,icon,stages,onOpen:open,onRetry:()=>send("retry"),onEdit:edit,
+  formed=notebook(parent,{surface:$("surface"),add,button,icon,stages,onOpen:open,onRetry:()=>send("retry"),onEdit:edit,onAccept:()=>send("resume"),
     lensName:id=>catalog.lenses[id]?.name||id, solverName:id=>solverNames[id]||id});
   formedKey=book.id+":"+index;
   formedAt=turn.at;
@@ -1399,7 +1402,7 @@ function render(next) {
   $("status").ariaPressed=l.status;
   $("meta").hidden=!l.status;
   $("agent").textContent=next.agent;
-  if (!next.progress) phaseLine(phaseText[phase]);
+  if (!next.progress) phaseLine(phaseText[openPause(turns.at(-1),phase)?"ready":phase]);
   showProgress(next.progress);
   repositoryStatus(next.repository);
   const selected=turn?.formulation||turn?.design||book.design;
@@ -1440,8 +1443,11 @@ function render(next) {
   const rewording=phase==="interrupted" && pendingTurn && latest && current && rewordFor===key;
   // The last answer before a question cut off reads as the current one: a reply from it takes the cut-off question's place.
   const resumable=phase==="interrupted" && current && !latest && !!turn?.answer && index===turns.length-2 && !turns.at(-1).answer;
-  $("composer").hidden=!current||!(latest||resumable)||!(editable||rewording||resumable)||forming&&!rewording;
+  // A paused turn takes a reply in words beside the solver it offers.
+  const answering=current && latest && !!openPause(turn,phase);
+  $("composer").hidden=!current||!(latest||resumable)||!(editable||rewording||resumable||answering)||forming&&!rewording&&!answering;
   if (!$("composer").hidden) decision(rewording?turns[index-1]?.answer:turn?.answer);
+  if (answering) $("input").placeholder="Or reply in your own words…";
   if (starting) {
     $("prompt").textContent="What do you want to find out?";
     $("activity").textContent=book.error;

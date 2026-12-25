@@ -1,9 +1,10 @@
 import {axis, svg} from "./plot.js";
+import {openPause, pauses} from "./pause.js";
 
 // How a turn formed, as a lab notebook: the question, what was read, the framing, each
 // experiment as it runs and replays, then the answer. Live while the turn runs, and kept
 // afterwards as the turn's own record. Times come from this desk's step log when it has them.
-const ORDER = ["question", "reading", "framing", "experiments", "verified", "paused", "answer", "live"];
+const ORDER = ["question", "reading", "framing", "experiments", "verified", "pause", "paused", "answer", "live"];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = () => !reduced.matches && document.documentElement.dataset.motion!=="reduced";
 const clock = t => t==null ? "" : Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
@@ -43,7 +44,7 @@ function sparkline(parent, check, preview) {
   }
 }
 
-export function notebook(page, {surface, add, button, icon, lensName, solverName, stages, onOpen, onRetry, onEdit}) {
+export function notebook(page, {surface, add, button, icon, lensName, solverName, stages, onOpen, onRetry, onEdit, onAccept}) {
   const list = add(page, "ol", "nb-entries");
   const entries = new Map(), rows = [];
   let live = null, first = true;
@@ -218,8 +219,11 @@ export function notebook(page, {surface, add, button, icon, lensName, solverName
     if (turn.answer) { answer(turn); stamp("answer", at("ready")); }
     if (phase==="interrupted" && !turn.answer) paused(error);
     else drop("paused");
+    // A pause waits for the reader, not the agent.
+    const waiting = openPause(turn, phase);
+    if (turn.pauses?.length) pauses(entry("pause", "Solver paused").body, turn, waiting, {add, button, icon, solverName, onAccept});
     retried(steps[0]?.status==="retry");
-    const pending = !turn.answer && phase!=="interrupted";
+    const pending = !turn.answer && phase!=="interrupted" && !waiting;
     if (pending) {
       const status = progress?.cancelling ? "Cancelling" : progress ? stages[progress.status] || "Working" :
         phase==="waiting" ? "Waiting for your agent" : phase==="checking" ? "Running experiments" : "Thinking";

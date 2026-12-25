@@ -1,0 +1,51 @@
+// A chosen solver the agent could not use on this question waits for the researcher: the solver it offers in its
+// place, or a reply in words. Solvers an answer suggests wait in its setup, to add for the next turn.
+
+// The pause the latest turn waits on, as the desk keeps it: the last one, unanswered, while its turn has no answer.
+export function openPause(turn, phase) {
+  const pause = turn?.pauses?.at(-1);
+  return pause && phase === "waiting" && !turn.answer && !pause.accepted && !pause.reply ? pause : null;
+}
+
+// This turn's pauses in its notebook entry: each answered one in a line, the open one with what was tried and its action.
+export function pauses(body, turn, open, {add, button, icon, solverName, onAccept}) {
+  const key = JSON.stringify([turn.pauses, !!open]);
+  if (body.dataset.key === key) return;
+  body.dataset.key = key;
+  while (body.childElementCount > 1) body.lastElementChild.remove();
+  for (const pause of turn.pauses) {
+    const name = solverName(pause.solver), other = solverName(pause.alternative);
+    if (pause !== open) {
+      add(body, "p", "nb-note", pause.accepted ? `${other} took ${name}’s place on this question.` :
+        `${name} could not take this question. You replied: ${pause.reply}`);
+      continue;
+    }
+    add(body, "p", "nb-text", `${name} can’t take this question. ${pause.why}`);
+    add(body, "p", "nb-note", pause.tried);
+    add(body, "p", "nb-note", pause.seen);
+    const actions = add(body, "div", "nb-actions");
+    button(actions, `Use ${other} instead`, onAccept, "primary").prepend(icon("check"));
+  }
+}
+
+// The solvers a turn worked with: its choice, with each one the researcher took in a paused one's place.
+function used(turn) {
+  const taken = (turn.pauses || []).filter(p => p.accepted);
+  const chosen = [...(turn.formulation || turn.design).solvers, ...taken.map(p => p.alternative)];
+  return [...new Set(chosen)].filter(id => !taken.some(p => p.solver === id));
+}
+
+// An answer's suggested solvers in its setup, with one action that adds them to the setup the next turn starts from.
+export function suggestions(section, turn, thread, {add, button, icon, label, solverName, configure, ready, quiet}) {
+  const offered = turn.answer.suggestions || [];
+  if (!offered.length) return;
+  const row = add(section, "div");
+  label(row, "Suggested");
+  for (const {solver, adds} of offered) add(row, "p", "", `${solverName(solver)}: ${adds}`);
+  const base = thread.design.solvers.length ? thread.design.solvers : used(turn);
+  const solvers = [...new Set([...base, ...offered.map(s => s.solver)])];
+  if (!ready || offered.every(s => thread.design.solvers.includes(s.solver))) return;
+  const names = offered.map(s => solverName(s.solver));
+  const text = "Add " + (names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0]);
+  button(row, text, () => configure({...thread.design, solvers}), quiet ? "link" : "primary").prepend(icon("plus"));
+}

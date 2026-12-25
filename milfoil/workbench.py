@@ -47,7 +47,7 @@ WEB = Path(__file__).with_name("web")
 ASSETS = {"index.html": "text/html", "experiment.html": "text/html", "desk.css": "text/css",
           "story.js": "text/javascript", "story.css": "text/css",
           "reading.js": "text/javascript", "reading.css": "text/css",
-          "notebook.js": "text/javascript", "notebook.css": "text/css",
+          "notebook.js": "text/javascript", "notebook.css": "text/css", "pause.js": "text/javascript",
           "rerun.js": "text/javascript", "rerun.css": "text/css", "explore.js": "text/javascript",
           "futures.js": "text/javascript", "futures.css": "text/css",
           "board.js": "text/javascript", "board.css": "text/css",
@@ -522,7 +522,8 @@ def _sections(turn, review, has_files):
         yield dict(kind="files", title="Files")
     if turn["checks"] or answer.get("contrast"):
         yield dict(kind="evidence", title="Evidence")
-    if any(answer["proposal"].values()):
+    # Solvers the agent suggests for the next turn sit with the setup it proposes.
+    if any(answer["proposal"].values()) or answer.get("suggestions"):
         yield dict(kind="setup", title="Research setup")
     if review:
         yield dict(kind="review", title="Your input")
