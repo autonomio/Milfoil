@@ -17,6 +17,10 @@ const numbers = text => [...String(text).replaceAll("−", "-").replaceAll(",", 
 const near = (a, b, within = 6e-3) => Math.abs(a - b) <= within * Math.max(Math.abs(a), Math.abs(b), 1e-12);
 const link = (place, name) => place.querySelectorAll(".sympy-link").find(node => node.dataset.name === name);
 const value = (place, name) => link(place, name)?.children[0]?.textContent ?? null;
+// All the form says of a world: the sentence for it, each scale's tip and the steps.
+const shown = place => [place.querySelector(".sympy-here")?.textContent,
+  ...place.querySelectorAll(".sympy-link").map(node => node.children.map(child => child.textContent).join(" ")),
+  ...place.querySelectorAll(".sympy-step").map(item => item.textContent)].join("|");
 
 for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   const shows = evidence.details.shows, rule = shows.rule;
@@ -68,6 +72,22 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   check(place.querySelector(".sympy-here").textContent === "SymPy has nothing for this world.", `${name}: a world that is not one`);
   made.pull(null);
 
+  // The page draws a claim again when a pull is let go, and its thread tells the new form that world before the form's
+  // sentence is read. The move the page then asks for leaves that world on show, so that the form and the thread agree.
+  // Back on the claim's own world, the move ends on SymPy's own answers as before.
+  const redrawn = new Element("div");
+  const again = form.show(redrawn, evidence, {});
+  const own = shown(redrawn);
+  again.pull(pulled.world);
+  const there = shown(redrawn);
+  check(there !== own, `${name}: the pulled world says something of its own`);
+  again.move();
+  check(shown(redrawn) === there, `${name}: the page's move undid a pull the thread still shows: ${redrawn.querySelector(".sympy-here").textContent}`);
+  again.pull(null);
+  again.move();
+  check(shown(redrawn) === own && redrawn.querySelector(".sympy-here").textContent === "" &&
+    numbers(value(redrawn, top)).every((v, i) => near(v, (shows.flips[top] ?? [])[i])), `${name}: back on its own world, the move ends on SymPy's`);
+
   // The move, with reduced motion: every link lit at once.
   made.move();
   check(place.querySelectorAll(".sympy-link").every(node => node.classList.contains("lit")), `${name}: reduced motion lights every scale at once`);
@@ -115,6 +135,15 @@ await sleep(420 * 3);
 check(lit() === place.querySelectorAll(".sympy-link").length, "every scale is lit at the end");
 place.querySelector(".sympy-again").click();
 check(lit() === 0, "the button starts it again");
+// With motion too, the move only lights the scales: a world on the thread stays on show while they light, and after.
+const away = new Element("div");
+const pulledForm = form.show(away, till, {});
+pulledForm.pull(cases.till.pulled.world);
+const before = shown(away);
+pulledForm.move();
+await sleep(60 + 420 * 4 + 40);
+check(away.querySelectorAll(".sympy-link").every(node => node.classList.contains("lit")) && shown(away) === before,
+  `with motion, the move keeps the pulled world on show: ${away.querySelector(".sympy-here").textContent}`);
 check(form.show(new Element("div"), {details: {}}, {}) === null, "no form without what SymPy returned");
 
 if (problems.length) {
