@@ -458,6 +458,15 @@ def _rule(head, body):
     return A.Rule(_place(), head, [_moved(literal) for literal in body])
 
 
+def _chosen(atoms):
+    """A choice of each atom, { atom }., made from the atom itself and placed in Milfoil's own text. Its terms stay
+    shared, as clingo keeps them, so an atom whose terms double at each step costs no more than clingo made of it,
+    however long it is written out."""
+    here = _place()
+    return [A.Rule(here, A.Aggregate(here, None, [A.ConditionalLiteral(here, A.Literal(here, A.Sign.NoSign, A.SymbolicAtom(
+        A.SymbolicTerm(here, atom))), [])], None), []) for atom in atoms]
+
+
 def _own(text):
     """Statements Milfoil writes itself, read by the same parser and placed in Milfoil's own text."""
     found = []
@@ -1355,8 +1364,7 @@ def _doubts(program, statements, unknown, arises, silent, reference, combos, out
     where = sorted(combos, key=lambda mask: (bin(mask ^ near).count("1"), mask))[:max(1, TRIES // len(facts))]
     out["silent_in"] = len(where)
     try:
-        solver = Solver(program, statements, " ".join(f"{{ {atom} }}." for atom in facts) +
-                        " #external __strict. #show __wrap/1. " + _show(program.shown))
+        solver = Solver(program, [*statements, *_chosen(facts)], "#external __strict. #show __wrap/1. " + _show(program.shown))
     except Refused:
         out["silent_left"] = "numbers"  # a fact nobody stated drives a number too far, so none can be tried
         return

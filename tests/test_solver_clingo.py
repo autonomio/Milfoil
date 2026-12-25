@@ -884,6 +884,17 @@ class SecondReviewTests(unittest.TestCase):
         self.assertTrue(all(len(row["atom"]) <= engine.TEXT and len(row["fact"]) <= engine.TEXT for row in rows), rows[-1]["atom"][-20:])
         self.assertLess(len(json.dumps(evidence.details)), 128 << 10)
 
+    def test_a_fact_nobody_stated_is_tried_without_being_written_out(self):
+        # The facts tried as so are terms doubled at each step: written out, the deepest runs to half a megabyte, and
+        # reading them back as text took longer than the computing limit here.
+        deep = binding(["t(z,0).", "ok(z)."], ["t(g(X,X),N+1) :- t(X,N), N < 18.", "bad(N) :- t(X,N), not ok(X).",
+                                                "ok(X) :- t(X,N), N < 0."], ask=["bad/1"])
+        with patch.object(engine, "SECONDS", 10):
+            evidence = run(deep)
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        self.assertEqual(evidence.details["silent_read"], 18)
+        self.assertTrue(all(row["changes"] and row["tried_in"] == 1 for row in evidence.details["silent"]))
+
     def test_where_a_fact_nobody_stated_changes_the_answer_is_counted_past_the_list(self):
         many = binding(["f(0)."], ["p :- " + ", ".join(f"not f({k})" for k in range(1, 41)) + ".", "q :- u1.", "q :- u2.", "q :- u3.",
                             "q :- u4."], ["{ u1 }.", "{ u2 }.", "{ u3 }.", "{ u4 }."], ask=["p/0", "q/0"])
