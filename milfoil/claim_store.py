@@ -9,7 +9,7 @@ from ._claim_reader import ClaimReader, index_terms
 from .causal_memory import CausalHistory
 from .manifest import canonical
 from .resolvent import record_ids
-from .world import _entries, _history, claim_data, claim_detail, claim_reader, completed
+from .world import _entries, _history, claim_data, claim_detail, claim_reader, completed, inherited
 
 
 def _setup(db):
@@ -74,17 +74,22 @@ def update_index(db, book):
     # established that support. Repeated receipts and corrections can change
     # the visibility of an entire chain, so rederive those from the ledger.
     append = (old and turns and old == (turns[-1].get("previous") or thread)
-              and not turns[-1]["answer"].get("supersedes"))
+              and not turns[-1]["answer"].get("supersedes")
+              and not turns[-1].get("world", {}).get("withdrawn"))
     if append:
+        cited = inherited(turns[-1:])
         entries = {}
         for check, finding in _entries(turns[-1]):
             entries.setdefault(record_ids(check)[0], (turns[-1], check, finding))
-        append = not any(db.execute("SELECT 1 FROM claim_docs WHERE scope=? AND id=?",
-                                    (scope, key)).fetchone() for key in entries)
+        known = {key: row[0] for key in (*entries, *cited) if (row := db.execute(
+            "SELECT active FROM claim_docs WHERE scope=? AND id=?", (scope, key)).fetchone())}
+        append = not known.keys() & entries.keys() and all(known.values())
     if append:
-        active = entries.keys()
+        cited = {key: text for key, text in cited.items() if key not in known}
+        active = entries.keys() | cited.keys()
         amount += len(entries)
     else:
+        cited = inherited(turns)
         entries, active = _history(turns)
         amount = len(entries)
         for table in ("claim_docs", "claim_terms", "claim_edges"):
@@ -100,6 +105,9 @@ def update_index(db, book):
                        ((scope, key, prior, kind, via) for kind, prior, via in edges))
     for key, entry in entries.items():
         store(key, key in active, *claim_data(*entry))
+    for key, text in cited.items():
+        store(key, key in active, text, (), dict(statement=text))
+    amount += len(cited)
     if not append or turns[-1]["answer"].get("contrast"):
         for row in CausalHistory(turns).rows():
             if not append or row[-1]["source"]["locator"].startswith(revision + "#"):

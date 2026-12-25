@@ -17,11 +17,11 @@ On Windows use `.venv\Scripts\Activate.ps1` in PowerShell. The prediction should
 | Install from the checkout | Use it for |
 | --- | --- |
 | `python -m pip install .` | Python API, CLI, JSON agent, catalogs, exact intervals and basic predictions |
-| `python -m pip install '.[solvers]'` | Also install Z3, SciPy, PyMC, ArviZ and CoolProp for solver plans and model checks |
+| `python -m pip install '.[solvers]'` | Also install Z3, SciPy, PyMC, SimPy, ArviZ, CoolProp, clingo, pyAgrum and AEON for solver plans and model checks |
 | `python -m pip install -e '.[solvers,notebook]'` | Develop in place and run the [three research notebooks](research.md) |
 | `python -m pip install -e '.[benchmark]'` | Reproduce the pinned Z3 connection benchmark |
 
-A wheel contains the Python modules, catalogs, data tables, notices and two Codex skills. Keep a checkout for the examples, notebooks, benchmarks, import scripts and Lean project. Use `pip install '.[solvers]'` again after updating a non-editable checkout. Reinstall after changing metadata or dependencies even for an editable install.
+A wheel contains the Python modules, catalogs, data tables, notices and two Codex skills. Keep a checkout for the examples, notebooks, benchmarks, import scripts and Lean project. Use `pip install '.[solvers]'` again after updating a non-editable checkout. Reinstall after changing metadata or dependencies even for an editable install. [Code beside a model](plans.md#add-code-to-the-model) needs macOS or Linux.
 
 ## Follow the production release
 

@@ -155,6 +155,8 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
 /* What the shown turn used, beside what the next turn will use. */
 #setup-note, #grades { margin:0; color:var(--muted); font-size:14px; line-height:1.35 }
 #grades { font-size:13px }
+/* A solver is picked by the question it answers. Its library follows in small print. */
+.item .library { margin-left:6px; color:var(--muted); font-size:13px; white-space:nowrap }
 .item .used {
   margin-left:8px; padding:1px 6px; border:1px solid var(--edge); border-radius:999px;
   color:var(--blue); font-size:12px; letter-spacing:.02em; white-space:nowrap

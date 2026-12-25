@@ -75,7 +75,7 @@ def _tried(design, reports):
     return tally
 
 
-def _pending(turns, models):
+def _pending(turns, models, withdrawn):
     used = set()
     active = None
     for n in range(len(turns), 0, -1):
@@ -93,7 +93,7 @@ def _pending(turns, models):
             if not spec.get("worlds") or spec["worlds"]["basis"] != "observed":
                 continue
             if active is None:
-                active = _history(turns)[1]
+                active = _history(turns, withdrawn=withdrawn)[1]
             # The newest study takes further results. Withdrawing it reopens the one it came from.
             if record_ids(check)[0] not in active:
                 continue
@@ -115,7 +115,7 @@ def _pending(turns, models):
                 yield item | dict(tried=tried[test]) if test in tried else item
 
 
-def pending(turns, *, remove=()):
+def pending(turns, *, remove=(), withdrawn=()):
     """Keep proposals and observations together without sending the transcript."""
     models = CausalHistory(turns, remove=remove).active()
     view = {}
@@ -128,7 +128,7 @@ def pending(turns, *, remove=()):
         view.setdefault("causal_models", []).append(model)
     items = []
     remaining = 16 * 1024
-    for item in _pending(turns, models):
+    for item in _pending(turns, models, withdrawn):
         remaining -= size(item) + 2
         if remaining < 0:
             return dict(view, open_tests=items, open_tests_omitted=True)
@@ -143,7 +143,8 @@ def _same(left, right):
 def match(previous, turn, report, *, remove=()):
     if not report.quote.strip() or report.quote not in turn["input"]:
         raise ValueError("Quote the actual observation verbatim from the current input")
-    item = next((p for p in pending(previous, remove=remove).get("open_tests", [])
+    withdrawn = turn.get("world", {}).get("withdrawn", ())
+    item = next((p for p in pending(previous, remove=remove, withdrawn=withdrawn).get("open_tests", [])
                  if (p["turn"], p["check"], p["test"]) == (report.turn, report.check, report.test)), None)
     if item is None:
         raise ValueError("Use an open test on this branch or clarify which intervention was tried")

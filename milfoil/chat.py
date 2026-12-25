@@ -10,6 +10,7 @@ import sys
 from .claim_store import read_saved
 from .inquiry import Inquiry, codex_turn
 from .manifest import digest
+from .project_world import ProjectWorld, turn_runs
 from .resolvent import contribution
 from .sync import chat_database, publish_chat
 from .workbench import Conflict
@@ -36,6 +37,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="milfoil chat", description=__doc__)
     parser.add_argument("--thread", default=os.environ.get("CODEX_THREAD_ID"),
                         help="Stable local chat ID, defaults to CODEX_THREAD_ID")
+    parser.add_argument("--world", metavar="FILE",
+                        help="Build this turn on a project's world model, from its exported research state")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--state", action="store_true", help="Inspect this thread's active world")
     actions.add_argument("--progress", action="store_true", help="Read this thread's latest worker observation")
@@ -44,12 +47,20 @@ def main(argv=None):
     actions.add_argument("--find", metavar="WORDS", help="Find earlier claims by keyword, or list with an empty query")
     actions.add_argument("--expand", metavar="ID", help="Follow earlier claim links")
     actions.add_argument("--inspect", metavar="ID", help="Page through a claim, evidence and saved calculation")
+    parser.add_argument("--by-turn", action="store_true",
+                        help="With --contribution, list one run per turn for a project to admit")
     parser.add_argument("--offset", type=int, default=0, help="Continue a read from its next_offset")
     parser.add_argument("--include-retired", action="store_true", help="Include historical findings in a read")
     args = parser.parse_args(argv)
     read = next((op for op in ("find", "expand", "inspect") if getattr(args, op) is not None), None)
     if not read and (args.offset or args.include_retired):
         parser.error("Use --offset and --include-retired only for claim reads")
+    if args.by_turn and not args.contribution:
+        parser.error("Use --by-turn only with --contribution")
+    if args.world == "":
+        parser.error("Name the project's exported research state after --world")
+    if args.world and (read or args.state or args.progress or args.contribution):
+        parser.error("Use --world only to answer a turn")
     if not args.thread or not args.thread.strip():
         parser.error("Set CODEX_THREAD_ID or supply a unique --thread ID")
     thread = digest(args.thread)[7:31]
@@ -64,16 +75,22 @@ def main(argv=None):
                               include_retired=args.include_retired)
             print(json.dumps(page, ensure_ascii=False))
             return
-        desk = Inquiry(database, responder=codex_turn, thread_id=thread)
+        project = ProjectWorld.load(args.world) if args.world else None
+        desk = Inquiry(database, responder=codex_turn, thread_id=thread, project=project)
         with closing(desk.db):
             if args.state or args.contribution:
-                result = continuation(desk.book)
-                if args.contribution:
-                    result = contribution(desk.book, result["research_state"])
-                else:
+                result = turn_runs(desk.book) if args.by_turn else continuation(desk.book)
+                if args.state:
                     result.update(pending(completed(desk.book)))
+                elif not args.by_turn:
+                    result = contribution(desk.book, result["research_state"])
                 print(json.dumps(result, ensure_ascii=False))
                 return
+            if not project and any("world" in turn for turn in desk.book["turns"]):
+                parser.error("This thread builds on a project's world model. Supply its current state with --world")
+            if project and (name := project.other(completed(desk.book))):
+                parser.error(f"This thread builds on {name}, but the file is from {project.source['repository']}. "
+                             "Use another --thread for that project")
             if args.retry:
                 event = dict(action="retry")
             elif desk.book["phase"] == "interrupted":
@@ -89,6 +106,8 @@ def main(argv=None):
             records = {key: current[key] for key in ("claims", "evidence", "sources", "coverage")}
             if turn.get("follow_up"):
                 records["follow_up"] = turn["follow_up"]
+            if turn.get("world"):
+                records["world"] = turn["world"]
             print(json.dumps(turn["answer"] | records, ensure_ascii=False))
             try:
                 publish_chat(desk)

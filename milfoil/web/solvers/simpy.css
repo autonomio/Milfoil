@@ -1,0 +1,54 @@
+/* SimPy's living form: one day, person by person, among the days at the best guess. Ink strokes are people, the column on
+   the right holds one stroke per day, pink is the claim and blue is the person or day the reader holds. The form's rules
+   sit under its place, and the drawing in the sentence under a class of its own. */
+.solver-form[data-solver="simpy"] .simpy-form { display:grid; gap:8px; min-width:0; margin:10px 0 20px; color:var(--ink) }
+.solver-form[data-solver="simpy"] p { margin:0; white-space:normal; overflow-wrap:anywhere }
+.solver-form[data-solver="simpy"] .simpy-title { color:var(--muted); font-size:13px; letter-spacing:.01em }
+.solver-form[data-solver="simpy"] .simpy-tally { font-size:19px; line-height:1.3; letter-spacing:-.01em; text-wrap:pretty }
+.solver-form[data-solver="simpy"] .simpy-form[data-state=pulled] .simpy-tally { color:var(--pink) }
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-tally { color:var(--muted) }
+.solver-form[data-solver="simpy"] .simpy-readout { color:var(--muted); line-height:1.4; min-height:2.8em }
+.solver-form[data-solver="simpy"] .simpy-legend, .solver-form[data-solver="simpy"] .simpy-note { color:var(--muted); font-size:13px; line-height:1.4 }
+.solver-form[data-solver="simpy"] .simpy-note:empty { display:none }
+/* Where nothing was played, there is nothing to draw, turn or describe. */
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-figure,
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-tools,
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-legend { display:none }
+.solver-form[data-solver="simpy"] .simpy-figure { min-width:0; overflow:hidden }
+.solver-form[data-solver="simpy"] .simpy-svg { display:block; max-width:100%; height:auto; overflow:visible; border-radius:6px; outline-offset:3px; touch-action:manipulation }
+.solver-form[data-solver="simpy"] .simpy-svg:focus-visible { outline:2px solid var(--blue) }
+.solver-form[data-solver="simpy"] .simpy-small { fill:var(--muted); stroke:none; font-size:11px; font-weight:400; font-family:inherit; paint-order:normal }
+.solver-form[data-solver="simpy"] .simpy-claimed { fill:var(--pink) }
+.solver-form[data-solver="simpy"] .simpy-label, .solver-form[data-solver="simpy"] .simpy-claimed { paint-order:stroke; stroke:var(--paper); stroke-width:3px; stroke-linejoin:round }
+.solver-form[data-solver="simpy"] .simpy-axis { stroke:var(--edge); stroke-width:1; fill:none }
+.solver-form[data-solver="simpy"] .simpy-strokes { stroke:var(--ink); stroke-width:1.1; fill:none; opacity:.9 }
+.solver-form[data-solver="simpy"] .simpy-none { stroke:var(--muted); stroke-width:1; fill:none; opacity:.7 }
+.solver-form[data-solver="simpy"] .simpy-capped { fill:var(--ink) }
+.solver-form[data-solver="simpy"] .simpy-who { stroke:var(--blue); stroke-width:2.4; fill:none }
+.solver-form[data-solver="simpy"] .simpy-limit { stroke:var(--pink); stroke-width:1.5; stroke-dasharray:5 4; fill:none }
+.solver-form[data-solver="simpy"] .simpy-mean { stroke:var(--blue); stroke-width:1.6; fill:none }
+.solver-form[data-solver="simpy"] .simpy-sign { stroke:var(--muted); stroke-width:1; stroke-dasharray:1.5 3; fill:none }
+.solver-form[data-solver="simpy"] .simpy-end { stroke:var(--edge); stroke-width:1.2; fill:none }
+.solver-form[data-solver="simpy"] .simpy-began { fill:var(--pink); opacity:.85 }
+.solver-form[data-solver="simpy"] .simpy-day { stroke:var(--ink); stroke-width:1.6; fill:none }
+.solver-form[data-solver="simpy"] .simpy-day.simpy-miss { stroke:var(--muted); stroke-width:1.1 }
+.solver-form[data-solver="simpy"] .simpy-day.simpy-today { stroke:var(--blue); stroke-width:3.4 }
+.solver-form[data-solver="simpy"] .simpy-run { stroke:var(--ink); stroke-width:1; opacity:.55; fill:none }
+.solver-form[data-solver="simpy"] .simpy-run.simpy-miss { stroke:var(--muted); opacity:.45 }
+.solver-form[data-solver="simpy"] .simpy-tools { display:flex; flex-wrap:wrap; gap:6px }
+.solver-form[data-solver="simpy"] .simpy-button { min-height:34px; min-width:34px; padding:0 12px; border:1px solid var(--line); border-radius:8px;
+  color:var(--ink); background:transparent; font:inherit; cursor:pointer }
+.solver-form[data-solver="simpy"] .simpy-button:hover { background:var(--line) }
+.solver-form[data-solver="simpy"] .simpy-button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+
+/* Its mark on the claim's thread: one stroke for each kept run, at what it gave on the result's scale, as in the form's
+   column. */
+.thread-mark[data-solver="simpy"] .simpy-mark { stroke:var(--ink); stroke-width:1.4; fill:none }
+.thread-mark[data-solver="simpy"] .simpy-mark-miss { stroke:var(--muted); stroke-width:1.1 }
+.thread-mark[data-solver="simpy"] .simpy-mark-past { fill:var(--muted); stroke:none }
+
+.simpy-counted { display:inline-flex; flex-direction:column; align-items:flex-start; vertical-align:top; line-height:inherit }
+.simpy-glyph { display:block; margin-top:1px; overflow:visible }
+.simpy-glyph .simpy-g-base { stroke:currentColor; stroke-width:1; opacity:.45; fill:none }
+.simpy-glyph .simpy-g-strokes { stroke:currentColor; stroke-width:.8; fill:none }
+@media (prefers-reduced-motion: reduce) { .solver-form[data-solver="simpy"] * { transition:none !important } }

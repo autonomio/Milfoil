@@ -12,6 +12,8 @@ import {futures} from "./futures.js";
 import {stage} from "./explore.js";
 import {board} from "./board.js";
 import {watch, seen, stale, returned, arrived} from "./renew.js";
+import {solverForms, keepFocus} from "./solver-forms.js";
+import {drawThread, settles} from "./thread.js";
 
 const $ = id => document.getElementById(id);
 const api = "/api/v1/inquiry";
@@ -65,13 +67,22 @@ function label(parent, text) {
 }
 const plural=(n,name) => n+" "+name+(n===1 ? "" : name==="lens" ? "es" : "s");
 const same=(a,b) => JSON.stringify(a)===JSON.stringify(b);
-const solverNames={z3:"Z3",information:"Information",interval:"Interval",pymc:"PyMC",scipy:"SciPy",coolprop:"CoolProp"};
+// A table the data gives, looked up by a name the data gives: a quantity named as every object's own members are, such as
+// toString, finds nothing it does not hold.
+const ownOf=(table,name) => table!=null && Object.hasOwn(table,name) ? table[name] : undefined;
+// Each solver's library name, and its living form if it has one, from its card in the catalog.
+const solverNames={};
+let forms=solverForms();
 const phaseText={empty:"Ready", ready:"Your turn", thinking:"Thinking", checking:"Interpreting results",
   waiting:"Waiting for agent", interrupted:"Interrupted", finished:"Finished"};
 const drafts=new Map();
 const draftKey=book=>book.turns.length ? book.id : "untitled";
 if (returned?.draft) drafts.set(returned.draft.key,{text:returned.draft.text,choice:returned.draft.choice});
 let state, catalog, design, choice=null, writing=false, reading=false, boardView=null, arrival=null;
+// A claim's thread on the page settles its pull into the canvas view itself, and its forms follow the pull themselves.
+// settling holds the views the page settles itself, in flight or waiting to go. claimThreads are the threads on the page.
+const settling=settles();
+let claimThreads=[];
 
 function notice(message) {
   $("notice").textContent=message;
@@ -122,6 +133,8 @@ async function read() {
       const response=await request(api+"/catalog");
       if (!response.ok) throw new Error("Cannot open Milfoil");
       catalog=await response.json();
+      for (const [id,card] of Object.entries(catalog.cards||{})) solverNames[id]=card.library;
+      forms=solverForms(catalog.cards);
       if (!catalog.settings) openSettings=mountSettings(null,null,request,showRepository);
     }
     let first=false;
@@ -131,7 +144,7 @@ async function read() {
       applySettings(await response.json());
       openSettings=mountSettings(settings,applySettings,request,showRepository);
       if (catalog.sharing) {
-        sharing=mountSharing({request,getState:()=>state,render,notice,visuals:catalog.visuals,lenses:catalog.lenses,solverNames});
+        sharing=mountSharing({request,getState:()=>state,render,notice,visuals:catalog.visuals,lenses:catalog.lenses,solverNames,told});
         const refresh=()=>{ if (!document.hidden && state) sharing.refresh(); };
         setInterval(refresh,20000);
         document.addEventListener("visibilitychange",refresh);
@@ -163,8 +176,9 @@ async function read() {
   finally { reading=false; }
 }
 // Actions a reader cannot repeat, such as keeping a rerun, wait for the one in flight instead of being dropped.
+// asked is the view the page settles itself that this write sends, if it is one.
 const queued=[];
-async function send(action, data={}, {wait=false}={}) {
+async function send(action, data={}, {wait=false, asked=null}={}) {
   if (writing && wait) return new Promise(done => queued.push(() => send(action,data,{wait}).then(done)));
   if (writing || !state || (action==="turn" || action==="retry" || action==="fork" && data.choice!=null) && !canAnswer()) return;
   writing=true;
@@ -180,14 +194,26 @@ async function send(action, data={}, {wait=false}={}) {
       $("input").value="";
       rewordFor=null;
     }
+    settling.answer(asked);
     render(result);
   } catch (error) { notice(error.message); }
   finally {
+    settling.done(asked);
     writing=false;
     queued.shift()?.();
   }
 }
 const view=layout => send("view",{layout});
+// A view the page settles itself, as a claim's pull or a figure's rerun, is never dropped. One asked for while a write is
+// in flight waits behind the actions asked for before it, and takes the place of one that waited, so the newest goes.
+function settleView(inspect, thread=null) {
+  const asked=settling.ask(inspect,thread,writing);
+  if (!writing) return send("view",{layout:{inspect}},{asked});
+  const older=queued.findIndex(run=>run.settle);
+  if (older>=0) queued.splice(older,1);
+  const run=()=>settling.next()===asked ? send("view",{layout:{inspect}},{asked}) : queued.shift()?.();
+  queued.push(Object.assign(run,{settle:true}));
+}
 const show=focus => view({page:"current",focus});
 const setup=setup => view({setup,right:true,left:false});
 const pending=() => ["thinking","waiting","checking"].includes(state.thread.phase);
@@ -487,12 +513,17 @@ function options() {
   list.replaceChildren();
   if (rubric) return;
   const query=$("filter").value.trim().toLowerCase();
-  const names=Object.keys(catalog[section]).sort((a,b)=>a.localeCompare(b));
+  // Solvers come by the question each one answers, in their cards' order. A saved inquiry may still select one that is
+  // no longer offered.
+  const names=section==="lenses" ? Object.keys(catalog.lenses).sort((a,b)=>a.localeCompare(b)) :
+    Object.keys(catalog.cards).filter(id=>catalog.guide[id] || design.solvers.includes(id))
+      .sort((a,b)=>catalog.cards[a].order-catalog.cards[b].order);
   for (const id of names) {
-    const name=section==="lenses"?catalog.lenses[id].name:solverNames[id]||id;
+    const card=section==="lenses"?null:catalog.cards[id];
+    const name=card?card.asks:catalog.lenses[id].name;
     const {question,standing}=section==="lenses"?catalog.lenses[id]:{};
-    const detail=question||catalog.guide[id];
-    if (!(id+" "+name+" "+detail+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
+    const detail=question?[question]:catalog.guide[id]||[];
+    if (!(id+" "+name+" "+(card?.library||"")+" "+detail.join(" ")+" "+(standing?.grade||"")).toLowerCase().includes(query)) continue;
     const item=add(list,"label","item");
     const box=add(item,"input");
     box.type="checkbox";
@@ -504,6 +535,7 @@ function options() {
       setupNote();
     };
     const copy=add(item,"div","",name);
+    if (card) add(copy,"small","library",card.library);
     if (used.includes(id)) add(copy,"span","used","Turn "+(index+1));
     if (standing) {
       const lines=[question,...standing.lines];
@@ -524,7 +556,7 @@ function options() {
       box.onfocus=()=>requestAnimationFrame(()=>{
         if (box.matches(":focus-visible")) showLensTip(item,lines);
       });
-    } else add(copy,"p","",detail);
+    } else for (const line of detail) add(copy,"p","",line);
   }
   if (!list.childElementCount) add(list,"p","muted","No matches");
 }
@@ -696,10 +728,34 @@ const verdicts={supported:"supports it", counterexample:"found a counterexample"
   unavailable:"was not available", error:"could not run", skipped:"skipped it"};
 function verdict(check) {
   const who=solverNames[check.solver]||check.solver;
+  if (check.details?.says) return who+" · "+check.details.says;
   const at=check.counterexample?.assignments;
   return who+" "+(verdicts[check.status]||check.status)+
     (at?": "+Object.entries(at).map(([k,v])=>k+" = "+v).join(", "):"")+
     (check.counterexample?.value!=null?" gives "+check.counterexample.value:"")+".";
+}
+const claimed=({result})=>Object.values(result?.result?.evidence?.profiles || result?.profiles || {}).flat();
+// A claim whose solvers each say what they found. Say once what they were asked, with what it rests on and its ranges,
+// if it has any, then what each one found. A claim with neither leaves its second line empty.
+function told({claim,evidence}) {
+  if (!evidence.some(check=>check.details?.says)) return null;
+  const {statement,assumptions,domain,units}=claim;
+  const spans=Object.entries(domain).map(([key,{low,high,choice}])=>key.replaceAll("_"," ")+" "+number(low)+
+    (high>low?" to "+number(high):"")+(ownOf(units,key)?" "+units[key]:"")+(choice?" (a choice)":""));
+  return ["“"+statement+".”",[...assumptions.map(line=>line.replace(/[\s.]+$/,"")+"."),
+    ...(spans.length?["Ranges: "+spans.join(", ")+"."]:[])].join(" "),
+    ...evidence.map(verdict)];
+}
+// The same lines, each beside the code that a solver ran for it, if an agent wrote any, and the check a line says.
+// Each claim's lines, with the context its forms and its thread draw from. source is the turn's check that asked it.
+function findings({request,response},source) {
+  const asked=(request.document||request).claims||[];
+  return claimed(response).map(item=>{
+    const spec=asked.find(({id})=>id===item.claim.id)?.parameters;
+    const code=spec?.fuller||{};
+    const context={claim:item.claim,checks:item.evidence,model:spec?.model??null,source};
+    return told(item)?.map((line,i)=>({line,code:code[item.evidence[i-2]?.solver]?.code,check:item.evidence[i-2],context}));
+  }).filter(Boolean);
 }
 // A target is a statement about every setting swept. Say it, then where it holds and where it first fails.
 function targetLines(receipt) {
@@ -707,7 +763,7 @@ function targetLines(receipt) {
   // A miss names the settings that vary. Inputs held at one value are the same everywhere.
   const moving=varied(rows);
   const wants=Object.entries(manifest.targets).flatMap(([display,sides])=>Object.entries(sides)
-    .filter(([,v])=>v!=null).map(([side,v])=>display.replaceAll("_"," ")+" "+(side==="min"?"at least ":"at most ")+v+" "+(displays[display]||"")));
+    .filter(([,v])=>v!=null).map(([side,v])=>display.replaceAll("_"," ")+" "+(side==="min"?"at least ":"at most ")+v+" "+(ownOf(displays,display)||"")));
   const names=manifest.hypotheses && Object.keys(targets.cases).length>1;
   return Object.entries(targets.cases).map(([key,check])=>{
     const surface=surfaces[key];
@@ -717,7 +773,7 @@ function targetLines(receipt) {
     const miss=check.witness, where=Object.entries(miss.controls).filter(([k])=>!moving.length || moving.includes(k))
       .map(([k,v])=>k+" "+number(v)).join(", ");
     return head+"met at "+surface.hits+" of "+surface.count+" settings. Missed at "+where+", where "+
-      check.display.replaceAll("_"," ")+" is "+number(miss.value)+" "+(displays[check.display]||"")+".";
+      check.display.replaceAll("_"," ")+" is "+number(miss.value)+" "+(ownOf(displays,check.display)||"")+".";
   });
 }
 function evidence(parent, turn, index) {
@@ -823,11 +879,17 @@ function evidence(parent, turn, index) {
       }
       if (!values.evidence) add(row,"p","","Simulation only · No independent solver check in this experiment");
     }
-    // Each solver line says what was checked and what the solver found.
-    const profiles=values?.evidence?.profiles || result?.profiles || {};
-    for (const group of Object.values(profiles)) for(const claim of group) {
+    // Each solver line says what was checked and what the solver found. The record repeats the reading's sentences, so a
+    // form drawn here is a copy: it keeps its words to itself while the copy in the reading speaks them.
+    for (const claim of claimed(response)) {
       const said=claim.claim?.statement?.replace(/[\s.]+$/,"");
-      for(const check of claim.evidence) add(row,"p","",(said?"“"+said+".” ":"")+verdict(check));
+      const shared=told(claim), first=shared?2:0, context={claim:claim.claim,checks:claim.evidence,copy:true};
+      const lines=shared||claim.evidence.map(check=>(said?"“"+said+".” ":"")+verdict(check));
+      lines.forEach((line,i)=>{
+        if (!line) return;
+        const sentence=add(row,"p","",line);
+        if (i>=first) forms.attach(sentence,claim.evidence[i-first],context);
+      });
     }
     const summary=record.checks[i];
     if (summary.source_receipt_ids?.length) {
@@ -872,6 +934,27 @@ function canvas(parent,turn,index,anchor) {
   else button(actions,"View thread",()=>$("path").click(),"link").append(icon("path"));
   forkButton(actions).id="fork";
   const applied=same(answer.proposal,thread.design);
+  // A claim's thread is the what-if of its small model. It is pulled, kept, reset and asked about as a figure's rerun is,
+  // and a pull settles into the canvas view the same way.
+  function pulls(holder,context) {
+    const {claim,source}=context, id=claim.id;
+    const ours=k=>k.check===source && k.claim===id;
+    const at=fixed=>({inspect:{check:source,claim:id,fixed}});
+    const shelve=action=>fixed=>send(action,{kept:{turn:index,check:source,claim:id,fixed},layout:at(fixed)},{wait:true});
+    // Back at the claim's own world, the thread empties the canvas view if that holds its pull, or will once the views
+    // in flight and waiting have gone.
+    const settle=fixed=>{
+      if (!fixed && !ours(settling.will(state.layout.inspect))) return null;
+      return settleView(fixed?at(fixed).inspect:{},drawn);
+    };
+    const drawn=drawThread({holder,context,forms,add,button,icon,key:"claim-"+index+"-"+source+"-"+String(id).replace(/[^\w-]/g,"_"),
+      saved:ours(layout.inspect)?layout.inspect.fixed:null, settle,
+      kept:(thread.kept??[]).filter(k=>k.turn===index && ours(k)).map(k=>k.fixed),
+      keep:shelve("keep"),unkeep:shelve("unkeep"),
+      ask:$("composer").hidden?null:draftAbout});
+    if (drawn) claimThreads.push({ours,thread:drawn});
+    return drawn;
+  }
   function setup(frame) {
     const plan=answer.proposal;
     const section=add(frame,"div","approach");
@@ -895,7 +978,7 @@ function canvas(parent,turn,index,anchor) {
     delete drawn.rerun;
     let scene=null;
     // A case or point chosen on an explored figure keeps its rerun and the reader's reading.
-    const inspect=value=>scene?scene.commit(value):view({inspect:{element:i,...value}});
+    const inspect=value=>scene?scene.commit(value):settleView({element:i,...value});
     const make=(extra={})=>{
       const node=figure({...item,...drawn,...extra},turn,selected,inspect,catalog.visuals);
       node.dataset.element=i;
@@ -911,7 +994,7 @@ function canvas(parent,turn,index,anchor) {
       // Keeping a rerun also keeps the view, so the figure still shows it once the shelf redraws.
       const shelve=action=>fixed=>send(action,{kept:{turn:index,element:i,fixed},layout:settle(scene.explored())},{wait:true});
       scene=stage(frame,make,{saved:{...(selected.fixed && {fixed:selected.fixed}),...(selected.reading && {reading:selected.reading})},
-        keep:explored=>view(settle(explored)),notes:[drawings[i].figure?.note,...drawings[i].notes??[]]});
+        keep:explored=>settleView(settle(explored).inspect),notes:[drawings[i].figure?.note,...drawings[i].notes??[]]});
       if (givens) {
         rerun({key:thread.id+":"+index+":"+i,stage:scene,givens,drawing:drawings[i],saved,purpose:check.purpose,title:item.title,
           kept:(thread.kept??[]).filter(k=>k.turn===index && k.element===i).map(k=>k.fixed),
@@ -951,6 +1034,9 @@ function canvas(parent,turn,index,anchor) {
       add(copy,"span");
       illustration(copy,add(holder,"div","r-figure"),i);
     },
+    solvers:turn.checks.flatMap(findings),
+    forms,
+    thread:pulls,
     record:node=>{ evidence(node,turn,index); executionLog(node,index); },
     setup,
     files:frame=>files(frame,answer,index),
@@ -1221,8 +1307,13 @@ const stages={
   received:"Receiving the answer",validating:"Checking the answer",reply_rejected:"Correcting the answer",
   provider_warning:"Provider reported an issue",cancelling:"Cancelling"
 };
+// The phase line is read out whenever it changes, so it is written only when it says something new: not again after
+// every write the page sends, such as each pull that settles.
+function phaseLine(text) {
+  if ($("phase").textContent!==text) $("phase").textContent=text;
+}
 function showProgress(progress) {
-  if (progress) $("phase").textContent=progress.cancelling?"Cancelling":stages[progress.status]||"Working";
+  if (progress) phaseLine(progress.cancelling?"Cancelling":stages[progress.status]||"Working");
 }
 
 function render(next) {
@@ -1263,7 +1354,7 @@ function render(next) {
   $("status").ariaPressed=l.status;
   $("meta").hidden=!l.status;
   $("agent").textContent=next.agent;
-  $("phase").textContent=phaseText[phase];
+  if (!next.progress) phaseLine(phaseText[phase]);
   showProgress(next.progress);
   repositoryStatus(next.repository);
   const selected=turn?.formulation||turn?.design||book.design;
@@ -1317,9 +1408,16 @@ function render(next) {
   // The board stays where the reader left it and redraws its lanes only when the library changes.
   const stay=onBoard && boardView && old.layout.page==="board";
   if (stay && boardKey(old)!==boardKey(next)) boardView.refresh();
-  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect)
+  // A claim's pull that this page settled itself is on show already, in its thread and in the claim's forms. Drawing the
+  // page again would take what the reader did in every form, close the record and drop the focus, so the page stays.
+  if (changed) settling.drop();
+  const own=!changed && settling.own(old?.layout.inspect,l.inspect);
+  const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect) && !own
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
     || turn?.checks.length!==old.thread.turns[index]?.checks.length);
+  // The canvas view keeps one claim's pull. Another claim's thread that the view no longer keeps goes back to its world,
+  // unless the reader has moved it since, or its own pull waits to go.
+  if (own && !redraw) settling.others(claimThreads,l.inspect);
   if (keep) {
     updateFormed(next.progress);
     // Without live progress, such as with an attached agent, the log times each step as it lands.
@@ -1344,9 +1442,13 @@ function render(next) {
     surface.classList.toggle("boarding",onBoard);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
+    // A control in a solver's form under a claim gets the focus back in the same form drawn again.
+    const formFocus=keepFocus(page);
     // A figure on the full canvas stays there through the redraw.
     const whole=leaveFull();
     disposeFigures();
+    claimThreads=[];
+    settling.redrawn();
     page.replaceChildren();
     page.className=forming?"notebook":current?"answer":path?"timeline":onBoard?"board-page":"journal";
     if (path) thread(page);
@@ -1376,6 +1478,7 @@ function render(next) {
       restore();
       requestAnimationFrame(()=>{if(document.activeElement===document.body) restore();});
     }
+    formFocus();
   }
   shownForming=forming;
   if (!old || $("notice").textContent.endsWith("Retrying")) notice("");

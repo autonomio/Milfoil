@@ -1,0 +1,78 @@
+/* PyMC's living form. A thread for each of 100 worlds, a bead for each result: blue where the claim holds. Pink is the
+   reader's: the limit on the result and any ring of a measurement. */
+.solver-form[data-solver="pymc"] { margin:10px 0 18px; container-type:inline-size }
+.solver-form[data-solver="pymc"] .pymc {
+  --pm-ink:var(--ink,#252d33); --pm-muted:var(--muted,#626b72); --pm-line:var(--line,#d4dadd); --pm-blue:var(--blue,#2f51a8);
+  --pm-pink:var(--pink,#cf4a93); --pm-panel:var(--panel,#fdfdfa); --pm-edge:var(--edge,#aeb8bf);
+  display:grid; gap:8px; padding:14px 16px; border:1px solid var(--pm-line); border-radius:12px; background:var(--pm-panel);
+  color:var(--pm-ink); font-size:15px; line-height:1.35; max-width:760px; min-width:0
+}
+.solver-form[data-solver="pymc"] p { margin:0; white-space:normal }
+.solver-form[data-solver="pymc"] .pymc-head,
+.solver-form[data-solver="pymc"] .pymc-note { color:var(--pm-muted); font-size:13px }
+.solver-form[data-solver="pymc"] .pymc-line { min-height:2.7em }
+.solver-form[data-solver="pymc"] .pymc-art { display:block; width:100%; height:auto; max-width:100%; overflow:visible; stroke:none; fill:none }
+.solver-form[data-solver="pymc"] .pymc-name,
+.solver-form[data-solver="pymc"] .pymc-end { paint-order:stroke; stroke:var(--pm-panel); stroke-width:4px; stroke-linejoin:round }
+.solver-form[data-solver="pymc"] .pymc-name { fill:var(--pm-ink); font-size:13px }
+.solver-form[data-solver="pymc"] .pymc-result .pymc-name { font-weight:600 }
+.solver-form[data-solver="pymc"] .pymc-end { fill:var(--pm-muted); font-size:11px }
+.solver-form[data-solver="pymc"] .pymc-axis { stroke:var(--pm-edge); stroke-width:1.2 }
+.solver-form[data-solver="pymc"] .pymc-hit { stroke:transparent; stroke-width:16; cursor:crosshair; pointer-events:stroke }
+.solver-form[data-solver="pymc"] .pymc-held .pymc-hit { cursor:default }
+.solver-form[data-solver="pymc"] .pymc-limit { stroke:var(--pm-pink); stroke-width:2 }
+.solver-form[data-solver="pymc"] .pymc-band { fill:color-mix(in srgb,var(--pm-pink) 22%,transparent); pointer-events:none }
+.solver-form[data-solver="pymc"] .pymc-ringed { fill:none; stroke:var(--pm-pink); stroke-width:2; pointer-events:none }
+.solver-form[data-solver="pymc"] .pymc-thread { fill:none; stroke:var(--pm-muted); stroke-opacity:.3; stroke-width:1; pointer-events:none }
+.solver-form[data-solver="pymc"] .pymc-thread.pymc-yes { stroke:var(--pm-blue); stroke-opacity:.42 }
+.solver-form[data-solver="pymc"] .pymc-bead { fill:var(--pm-panel); stroke:var(--pm-muted); stroke-width:1 }
+.solver-form[data-solver="pymc"] .pymc-bead.pymc-yes { fill:var(--pm-blue); stroke:var(--pm-blue) }
+.solver-form[data-solver="pymc"] .pymc-lost .pymc-bead { fill:none; stroke-dasharray:2 2; opacity:.55 }
+.solver-form[data-solver="pymc"] .pymc-threads { transition:opacity .45s }
+.solver-form[data-solver="pymc"] .pymc-moving .pymc-threads { opacity:0; transition:none }
+.solver-form[data-solver="pymc"] .pymc-off-limit { fill:var(--pm-pink); stroke:none }
+@media (prefers-reduced-motion: reduce) { .solver-form[data-solver="pymc"] .pymc-threads { transition:none } }
+.solver-form[data-solver="pymc"] .pymc-controls { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center }
+.solver-form[data-solver="pymc"] .pymc-ring,
+.solver-form[data-solver="pymc"] .pymc-detail { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; min-width:0 }
+.solver-form[data-solver="pymc"] .pymc-at,
+.solver-form[data-solver="pymc"] .pymc-pm { color:var(--pm-muted); font-size:13px }
+.solver-form[data-solver="pymc"] select,
+.solver-form[data-solver="pymc"] input[type="number"],
+.solver-form[data-solver="pymc"] .pymc-clear,
+.solver-form[data-solver="pymc"] .pymc-side {
+  min-height:32px; padding:0 9px; border:1px solid var(--pm-line); border-radius:8px; color:var(--pm-ink); background:var(--pm-panel);
+  font:inherit; font-size:14px; min-width:0; max-width:100%
+}
+.solver-form[data-solver="pymc"] input[type="number"] { width:6.5em }
+.solver-form[data-solver="pymc"] input[type="range"] { width:min(220px,100%); accent-color:var(--pm-pink) }
+.solver-form[data-solver="pymc"] input:disabled,
+.solver-form[data-solver="pymc"] .pymc-side[aria-disabled="true"] { opacity:.45; cursor:default }
+.solver-form[data-solver="pymc"] .pymc-when { display:flex; gap:4px }
+.solver-form[data-solver="pymc"] .pymc-side[aria-checked="true"] { border-color:var(--pm-blue); color:var(--pm-blue) }
+.solver-form[data-solver="pymc"] :focus-visible { outline:2px solid var(--pm-blue); outline-offset:2px }
+@container (max-width:460px) {
+  .solver-form[data-solver="pymc"] .pymc { padding:12px }
+  .solver-form[data-solver="pymc"] .pymc-ring { width:100% }
+  .solver-form[data-solver="pymc"] select { width:100% }
+}
+
+/* The glyph: 100 tiny beads under the sentence's number. */
+.pymc-number { display:inline-flex; flex-direction:column; align-items:center; vertical-align:top; line-height:inherit }
+.pymc-glyph { min-height:0; min-width:0; height:12px; padding:1px 2px; margin:0 -8px; border-radius:3px; line-height:0; background:none; border:none }
+.pymc-glyph svg { display:block; stroke:none }
+.pymc-glyph .pymc-glyph-yes { fill:var(--blue,#2f51a8) }
+.pymc-glyph .pymc-glyph-no { fill:none; stroke:var(--muted,#626b72); stroke-width:.45 }
+.pymc-glyph:focus-visible { outline:2px solid var(--blue,#2f51a8); outline-offset:1px }
+
+/* Its mark on the claim's thread: the band its worlds make on each scale it drew, the middle half darker, and a tick
+   where half lie on either side. The thread's layer takes no pointer, and nothing here gives it one back. */
+.thread-mark[data-solver="pymc"] .pymc-mark-band,
+.thread-mark[data-solver="pymc"] .pymc-mark-core { fill:none; stroke:var(--blue,#2f51a8); stroke-width:11; stroke-linecap:butt; stroke-linejoin:round }
+.thread-mark[data-solver="pymc"] .pymc-mark-band { stroke-opacity:.14 }
+.thread-mark[data-solver="pymc"] .pymc-mark-core { stroke-opacity:.3 }
+.thread-mark[data-solver="pymc"] .pymc-mark-middle { fill:none; stroke:var(--blue,#2f51a8); stroke-width:2; stroke-linecap:round }
+@container (max-width:520px) {
+  .thread-mark[data-solver="pymc"] .pymc-mark-band,
+  .thread-mark[data-solver="pymc"] .pymc-mark-core { stroke-width:9 }
+}

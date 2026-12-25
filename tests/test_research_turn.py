@@ -7,12 +7,14 @@ import unittest
 from unittest.mock import patch
 
 from formalgen.phenomena import FAMILIES
+from formalgen.milfoil import CARDS
 from milfoil import agent, run_experiment
 from milfoil.inquiry import Inquiry, Reply, context_for
 from milfoil.manifest import canonical, digest, template
 from milfoil.portable import pack, replay, unpack
 from milfoil.workbench import experiments
 
+from test_causal_inquiry import QUESTION, conclusion, proposal, report
 from test_inquiry import DESIGN, PLOT, answer, checks, send, wait_for_answer
 
 
@@ -20,6 +22,18 @@ def batch(*docs, limits=()):
     return dict(checks=[dict(purpose=doc["question"], request_json=canonical(
         dict(version="milfoil/v1", operation="experiment", action="run", document=doc))) for doc in docs],
         limits=list(limits), answer=None)
+
+
+def shared(doc, *stages, limits=()):
+    """An experiment beside checks of one small model, one check per list of solvers or of stages."""
+    model = dict(quantities=dict(inflow=dict(low=3, high=4, unit="L/s")), result="volume", unit="L",
+                 formula="12 + 4*(inflow - 2)", claim=["<=", 19])
+    reply = batch(doc, limits=limits)
+    reply["checks"] += [dict(purpose="Does it hold?", request_json=canonical(dict(
+        version="milfoil/v1", operation="evaluate", claims=[dict(
+            id=f"answer-{i}", parameters=dict(model=model),
+            stages=rows if isinstance(rows[0], dict) else [dict(solvers=rows)])]))) for i, rows in enumerate(stages)]
+    return reply
 
 
 def prepare(design):
@@ -79,19 +93,19 @@ class ResearchTests(unittest.TestCase):
                 self.assertTrue(context_for(desk.book)["plot_sources"])
 
     def test_choices_are_fixed_before_execution_and_omissions_are_explicit(self):
-        mandatory = DESIGN | dict(lenses=["balance", "heat"], solvers=["interval", "z3"])
+        mandatory = DESIGN | dict(lenses=["balance", "heat"], solvers=["interval", "information"])
         desk = self.desk(mandatory)
-        for override in (dict(lenses=["heat"]), dict(solvers=["z3"]), dict(rubric="Other objective")):
+        for override in (dict(lenses=["heat"]), dict(solvers=["information"]), dict(rubric="Other objective")):
             with self.assertRaisesRegex(ValueError, "unchanged"):
                 send(desk, "respond", reply=prepare(mandatory | override))
         heat, tank = (experiments()[k] for k in ("Heat transfer", "Tank capacity"))
         with patch("milfoil.agent.run") as engine:
             for proposal in [checks(), batch(tank, heat), batch(tank, heat, limits=[dict(item="heat", reason="X")]),
-                             batch(tank, heat, limits=[dict(item="z3", reason=" ")])]:
+                             batch(tank, heat, limits=[dict(item="information", reason=" ")])]:
                 with self.assertRaises(ValueError):
                     send(desk, "respond", reply=proposal)
             engine.assert_not_called()
-        limits = [dict(item="z3", reason="No independent linear claim on the exponential response.")]
+        limits = [dict(item="information", reason="Nothing here concerns entropy.")]
         send(desk, "respond", reply=batch(tank, heat, limits=limits))
         send(desk, "respond", reply=answer(PLOT, discussion=False))
         doc = pack(desk.book, desk.layout)
@@ -100,8 +114,68 @@ class ResearchTests(unittest.TestCase):
         turn = forged["turns"][0]
         turn["limits"] = []
         turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
-        with self.assertRaisesRegex(ValueError, "z3"):
+        with self.assertRaisesRegex(ValueError, "information"):
             unpack(forged)
+
+    def test_a_selected_general_solver_runs_whenever_a_turn_calculates(self):
+        desk = self.desk(dict(lenses=["balance"], solvers=["z3", "simpy"], rubric="At most 19 L"))
+        context = context_for(desk.book)
+        # Code does not run here, but input in a selected card's own plain shape is parsed and never evaluated, so its format comes.
+        plain = {name: CARDS[name].code.plain.format for name in desk.book["design"]["solvers"] if CARDS[name].code and CARDS[name].code.plain}
+        self.assertEqual(context["bindings"].pop("fuller", {}), plain)
+        # A selected solver with a guide of its own adds guides before its binding.
+        guided = sorted(name for name in desk.book["design"]["solvers"] if CARDS[name].guide)
+        self.assertEqual(list(context["bindings"]), ["model", *(["guides"] if guided else []), "z3"])
+        self.assertEqual(sorted(context["bindings"].get("guides", {})), guided)
+        self.assertNotIn("interval", context["solvers"])
+        tank = experiments()["Tank capacity"] | dict(claims=[])
+        excuse = [dict(item=name, reason="It does not fit.") for name in ("z3", "simpy")]
+        late = [dict(solvers=["z3"]), dict(solvers=["simpy"], requires_support=["z3"])]
+        with patch("milfoil.agent.run") as engine:
+            for proposal in (batch(tank), batch(tank, limits=excuse), shared(tank, ["simpy"]), shared(tank, ["simpy"], limits=excuse[:1]),
+                             shared(tank, ["z3"], ["simpy"]), shared(tank, late)):
+                with self.assertRaisesRegex(ValueError, "one evaluate claim with parameters.model"):
+                    send(desk, "respond", reply=proposal)
+            with self.assertRaisesRegex(ValueError, "requested solvers"):
+                send(desk, "respond", reply=shared(tank, ["z3", "simpy", "pymc"]))
+            engine.assert_not_called()
+        send(desk, "respond", reply=shared(tank, ["z3", "simpy"]))
+        self.assertIn("The nearest case where it fails is inflow 3.75", context_for(desk.book)["checks"][1]["result_excerpt"])
+        send(desk, "respond", reply=answer(PLOT, discussion=False))
+        self.assertTrue(desk.book["turns"][0]["replayed"])
+        saved = unpack(pack(desk.book, desk.layout))[0]
+        self.assertEqual([row["matched"] for row in replay(saved)], [True, True])
+        send(desk, "turn", text="And tomorrow?")
+        claims = context_for(desk.book)["research_state"]["claims"]
+        self.assertTrue(any("Volume is at most 19 L reported z3: The nearest case" in claim["statement"] for claim in claims))
+
+    def test_a_selected_solver_joins_a_causal_study_and_its_update(self):
+        desk = Inquiry()
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text=QUESTION, design=dict(lenses=[], solvers=["sympy"], rubric=""))
+        for text, study, early in ((None, proposal(solvers=["sympy"]), 10), ("Early was late.", report("Early was late."), 11)):
+            if text:
+                send(desk, "turn", text=text)
+            send(desk, "respond", reply=study)
+            with self.assertRaisesRegex(ValueError, "one evaluate claim with parameters.model"):
+                send(desk, "respond", reply=conclusion())
+            model = dict(quantities={name: dict(low=0, high=1) for name in ("early", "split")}, result="lead", formula="early - split",
+                         claim=[">", 0], data=[dict(of="early", yes=8, total=early), dict(of="split", yes=7, total=10)])
+            send(desk, "respond", reply=dict(answer=None, checks=[dict(purpose="Is early better?", request_json=canonical(dict(
+                version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=dict(model=model),
+                                                                         stages=[dict(solvers=["sympy"])])])))]))
+            send(desk, "respond", reply=conclusion())
+        saved = unpack(pack(desk.book, desk.layout))[0]
+        self.assertEqual([len(turn["checks"]) for turn in saved["turns"]], [2, 2])
+        self.assertTrue(all(row["matched"] for row in replay(saved)))
+
+    def test_a_turn_saved_before_that_rule_still_opens(self):
+        desk = self.desk(dict(lenses=["balance"], solvers=["z3"], rubric="At most 19 L"))
+        limits = [dict(item="z3", reason="No linear claim.")]
+        with patch("milfoil.inquiry.GENERAL", ()):
+            send(desk, "respond", reply=batch(experiments()["Tank capacity"] | dict(claims=[]), limits=limits))
+        send(desk, "respond", reply=answer(PLOT, discussion=False))
+        self.assertEqual(unpack(pack(desk.book, desk.layout))[0]["turns"][0]["limits"], limits)
 
     def test_disconnected_lens_and_solver_errors_cannot_pass_as_checks(self):
         desk = self.desk(dict(lenses=["feedback", "heat"], solvers=[], rubric="Temperature"))

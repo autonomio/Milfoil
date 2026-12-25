@@ -35,11 +35,12 @@ codex-world = "codex_world:main"
 notebook = ["jupyterlab==4.6.4", "ipykernel", "nbclient", "nbformat==5.11.1",
             "nbconvert==7.17.1", "beautifulsoup4==4.15.0", "Pillow"]
 benchmark = ["z3-solver==5.1.0.0"]
-solvers = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0"]
+solvers = ["z3-solver>=4.13", "scipy>=1.14", "pymc>=5.17", "arviz>=0.18,<2", "CoolProp==8.1.0", "simpy>=4.1", "clingo==5.8.3",
+           "pyagrum==3.5.1", "biodivine_aeon==1.4.2"]
 
 [tool.setuptools]
 include-package-data = false
-packages = ["kernelplan", "milfoil", "milfoil.behavior", "milfoil.studies", "formalgen", "formalgen.phenomena"]
+packages = ["kernelplan", "milfoil", "milfoil.behavior", "milfoil.studies", "formalgen", "formalgen.phenomena", "formalgen.solvers"]
 py-modules = ["codex_world"]
 
 [tool.setuptools.package-dir]
@@ -51,7 +52,7 @@ version = {attr = "milfoil.__version__"}
 [tool.setuptools.package-data]
 "milfoil.behavior" = ["*.json"]
 "milfoil.studies" = ["*.yaml"]
-milfoil = ["web/*.js", "web/*.css", "web/*.html", "web/*.woff2", "web/*.svg", "web/*.png", "web/OFL.txt", "data/symbolic.json", "data/resolvent-1.5.json", "data/RESOLVENT-LICENSE.txt", "data/Eight-Characters-MIT.txt"]
+milfoil = ["web/*.js", "web/*.css", "web/solvers/*.js", "web/solvers/*.css", "web/*.html", "web/*.woff2", "web/*.svg", "web/*.png", "web/OFL.txt", "data/symbolic.json", "data/resolvent-1.5.json", "data/RESOLVENT-LICENSE.txt", "data/Eight-Characters-MIT.txt"]
 "formalgen.phenomena" = ["npl.csv", "standing.json", "data/*.json", "Trading-MIT.txt"]
 formalgen = ["units.json", "scales.json", "supervisor.md", "data/relationships/*.json", "data/training/*.json",
              "data/equations/*.json", "data/equations/*.txt",

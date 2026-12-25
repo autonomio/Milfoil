@@ -1,5 +1,6 @@
 import {SAVED} from "./figures.js";
 import {shown, toShown} from "./plot.js";
+import {voice} from "./solver-forms.js";
 
 // Rerun: change what an experiment held fixed and the engine answers at once. The turn's
 // written answer, receipts and replay stay as they were. Only the figure follows the givens.
@@ -38,8 +39,15 @@ function ghosted(latest, saved, drawing, changed = []) {
 const shelves = new Map();
 const KEPT = 8;
 
+// Words for a figure that answers without the engine, such as a claim's thread.
+const WORDS = {label:"Rerun", hint:"Drag a value, or select it to type one, and the engine reruns", was:"written for"};
+
+// post answers for the givens moved. Its answer may carry values, worked out for other givens, which then show too.
+// question, if given, writes what Ask drafts: question(changed, values, start, latest). quiet lists givens the bar leaves
+// out of what it lists, as a figure's own result, which its Assuming line already shows.
 export function rerun({key, stage, givens, drawing, saved, purpose, title, add, button, icon, post, ask,
-                       kept = [], keep = null, unkeep = null}) {
+                       kept = [], keep = null, unkeep = null, words = {}, question = null, quiet = []}) {
+  words = {...WORDS, ...words};
   const start = Object.fromEntries(givens.map(g => [g.key, g.value]));
   let values = {...start, ...drawing.rerun?.fixed}, latest = drawing.rerun ?? null;
   let busy = false, queued = false, ready = false;
@@ -52,6 +60,9 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
   bar.onanimationend = () => bar.classList.remove("fresh");
   const status = add(bar, "span", "rerun-status");
   status.role = "status";
+  // What the bar says is read out where the reader works on this figure, when it changes: not when the page puts the
+  // givens back for another claim, and once at the end of a drag.
+  const speak = voice(status, () => bar.closest("figure") ?? bar);
   const tools = add(bar, "span", "rerun-tools");
   // Reruns kept on this turn, on the same line. Each brings its givens back, and the figure reruns at once.
   const shelf = add(bar, "span", "kept");
@@ -67,7 +78,7 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
   // The kept rerun these givens match, if any.
   const matches = entry => {
     const now = moved();
-    return now.length === Object.keys(entry).length && now.every(g => g.key in entry && close(values[g.key], entry[g.key]));
+    return now.length === Object.keys(entry).length && now.every(g => Object.hasOwn(entry, g.key) && close(values[g.key], entry[g.key]));
   };
   stage.add([sentence, bar], {
     look: extra => active() ?
@@ -107,7 +118,7 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
     if (!kept.length) return;
     add(shelf, "span", "kept-lead", "Kept");
     kept.forEach((entry, n) => {
-      const some = givens.filter(g => g.key in entry);
+      const some = givens.filter(g => Object.hasOwn(entry, g.key));
       const chip = button(shelf, list(some, {...start, ...entry}), () => matches(entry) ? reset(false) : restore(entry), "kept-chip");
       chip.dataset.figureControl = "kept-"+n;
       chip.ariaLabel = "Rerun with "+chip.textContent;
@@ -213,6 +224,13 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
     } catch {
       latest = {fixed:asked, error:"The rerun did not reach the engine. Check your connection."};
     }
+    // Values the figure worked out for other givens show too, unless the reader has moved that given since.
+    for (const [k, v] of Object.entries(latest?.values ?? {})) {
+      const g = givens.find(g => g.key === k);
+      if (!g || asked && Object.hasOwn(asked, k) && !close(values[k], asked[k])) continue;
+      values = {...values, [k]:v};
+      if (token(g)) mark(token(g), g);
+    }
     busy = false;
     if (queued) { queued = false; return run(); }
     stage.paint();
@@ -238,17 +256,20 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
     // The bar eases in when a change starts a rerun, not when a settled rerun is redrawn.
     if (ready && !bar.classList.contains("active") && changed.length) bar.classList.add("fresh");
     bar.classList.toggle("active", !!changed.length);
-    status.replaceChildren();
     tools.replaceChildren();
+    const wording = document.createElement("span");
     if (!changed.length) {
-      if (!kept.length) add(status, "span", "rerun-hint", "Drag a value, or select it to type one, and the engine reruns");
+      if (!kept.length) add(wording, "span", "rerun-hint", words.hint);
+      speak(...wording.childNodes);
       return;
     }
-    add(status, "span", "rerun-label").append(icon("rerun"), "Rerun");
-    add(status, "span", "rerun-what", list(changed, values));
-    if (active()) add(status, "span", "rerun-was", "written for "+list(changed, start));
-    if (latest?.error) add(status, "span", "rerun-error", latest.error);
-    else if (latest?.ms != null) add(status, "span", "rerun-time", "engine "+Math.max(1, Math.round(latest.ms))+" ms");
+    add(wording, "span", "rerun-label").append(icon("rerun"), words.label);
+    const listed = changed.some(g => !quiet.includes(g.key)) ? changed.filter(g => !quiet.includes(g.key)) : changed;
+    add(wording, "span", "rerun-what", list(listed, values));
+    if (active()) add(wording, "span", "rerun-was", words.was+" "+list(listed, start));
+    if (latest?.error) add(wording, "span", "rerun-error", latest.error);
+    else if (latest?.ms != null) add(wording, "span", "rerun-time", "engine "+Math.max(1, Math.round(latest.ms))+" ms");
+    speak(...wording.childNodes);
     // A rerun can be kept once the engine has answered for exactly these givens.
     if (keep && active()) {
       const on = current >= 0, full = !on && kept.length >= KEPT;
@@ -269,6 +290,7 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
     button(tools, "Reset", () => reset()).prepend(icon("close"));
     // The question names the figure as the reader saw it, and the case it shows when there are several.
     if (ask && latest && !latest.error) button(tools, "Ask about this", () => {
+      if (question) return ask(question(changed, values, start, latest), bar);
       const cases = latest.figure.cases || {}, which = Object.keys(cases).length > 1 && cases[latest.case];
       const named = (title || purpose).replace(/[\s.!?:;,]+$/, "");
       ask("I reran “"+named+"”"+(which ? " for "+which : "")+" with "+list(changed, values)+" instead of "+list(changed, start)+
@@ -277,4 +299,8 @@ export function rerun({key, stage, givens, drawing, saved, purpose, title, add, 
   }
 
   line();
+  // A figure that can be pulled directly sets a given as the reader would. Its page can put the givens back, as Reset does,
+  // without moving the focus.
+  return {set:(k, value, exact = false) => { const g = givens.find(g => g.key === k); if (g) set(g, value, exact); },
+          values:() => ({...values}), reset:() => reset(false)};
 }

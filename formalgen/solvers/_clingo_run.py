@@ -1,0 +1,1888 @@
+"""Runs one clingo program in a process of its own: what follows in every case the unknowns leave open.
+
+The job comes in as JSON on standard input, the answer leaves on standard output. Once the job is read, this process
+can open no file at all, so an #include has nothing to read and cannot wait on a pipe. clingo's own parser then reads
+each fact, unknown and rule, and every statement it finds is checked against a short list before anything is grounded.
+Limits count steps, never seconds, so a repeat gives the same answer: the ground statements clingo makes, with each
+combination of values a rule goes through counted as one of them, the conflicts of the search, the models it goes
+through, and the atoms read from them or, with each of their terms, for their numbers. Only the standard library
+loads with this file, so it can be found without loading clingo.
+"""
+
+import collections
+import itertools
+import json
+import re
+import resource
+import sys
+
+
+GROUND = 200_000  # ground statements in one program, each combination of values a rule goes through counted as one
+CONFLICTS = 400_000  # for the whole job
+MODELS = 300_000_000  # models for the whole job, each counted as many as there are atoms that could go either way
+NAMED = 4_000_000  # atoms read for the whole job: from the models the searches end on, and with their terms, for numbers
+SECONDS = 120  # a backstop on computing. Reaching it is an error, never an answer
+ANSWER = 16 << 20  # bytes of answer, as many as the parent reads
+GIVE_UP = 8  # smallest ways to give up rules, for one combination
+RULED = 32  # combinations ruled out that are worked through
+CLASHES = 8  # of those, the ones whose clash is worked out
+SILENT = 64  # facts nobody stated that are tried, one at a time
+TRIES = 512  # a fact tried in one combination of the unknowns, counted for all of them together
+LARGEST = 10**8  # for a number written in the input
+WRAP = 10**9  # a number this large means clingo's own numbers may have wrapped round past 2,147,483,647
+
+C = A = None  # clingo and clingo.ast, loaded before the files close
+
+
+class Refused(Exception):
+    """The input cannot run as it is. The message says what to change."""
+
+
+class Stopped(Exception):
+    """A limit was reached. Reaching one is never an answer."""
+
+
+class Grew(Stopped):
+    """The rules grew past the statements, or the values, that are counted before the search begins."""
+
+
+class TooLong(Stopped):
+    """The atoms read, written out, would run past the answer the parent reads. No part of the job can go on without
+    them, so this ends the job, wherever it is reached."""
+
+
+_NOT_HERE = {
+    "Script": "scripts are not available. Write the rule in clingo itself",
+    "Definition": "#const is not available. Write the value into the rule, or state it as a fact",
+    "ShowSignature": "leave #show out. ask says what to report",
+    "ShowTerm": "leave #show out. ask says what to report",
+    "Minimize": "#minimize and weak constraints are not available. This works out what follows, not what is best",
+    "External": "#external is not available. Declare what nobody knows in unknowns",
+    "Program": "#program is not available. Write one program",
+    "Heuristic": "#heuristic is not available",
+    "Edge": "#edge is not available",
+    "ProjectAtom": "#project is not available",
+    "ProjectSignature": "#project is not available",
+    "Defined": "#defined is not available. Declare what nobody knows in unknowns",
+    "HeadAggregate": "write a choice such as { a; b } in place of an aggregate in the head",
+}
+_ALLOWED = {"Rule", "Literal", "SymbolicAtom", "BooleanConstant", "Comparison", "Guard", "Aggregate", "ConditionalLiteral",
+            "BodyAggregate", "BodyAggregateElement", "Disjunction", "Function", "Variable", "SymbolicTerm", "UnaryOperation",
+            "BinaryOperation", "Interval", "Pool"}
+_OPERATORS = {"Power": "powers are not available. Multiply it out",
+              "XOr": "^ means exclusive or in clingo, not a power. Multiply it out",
+              "Or": "bitwise operators (? and &) are not available", "And": "bitwise operators (? and &) are not available"}
+_UNKNOWN = "If nobody knows whether it holds, declare it in unknowns, such as {example}. If it is so, state it as a fact"
+
+
+# Reading and checking. Nothing here grounds or solves.
+
+def _nodes(node):
+    """Every node of a statement, without recursion, so a deep term cannot overflow the stack."""
+    todo = [node]
+    while todo:
+        node = todo.pop()
+        yield node
+        for key in node.child_keys:
+            child = getattr(node, key)
+            if child is None:
+                continue
+            if isinstance(child, A.AST):
+                todo.append(child)
+            else:
+                todo.extend(child)
+
+
+def _symbol_problem(symbol):
+    """What is wrong with a value clingo has already read, if anything."""
+    kind = symbol.type
+    if kind == C.SymbolType.Number:
+        if abs(symbol.number) >= LARGEST:
+            return f"numbers stop below {LARGEST:,}. Choose a larger unit, such as thousands"
+    elif kind == C.SymbolType.String:
+        text = symbol.string
+        if len(text) > 60 or not all(" " <= c <= "~" for c in text):
+            return "text in quotes can only be up to 60 plain characters"
+    elif kind == C.SymbolType.Function:
+        if symbol.name.startswith("_"):
+            return f"{symbol.name} cannot start with _, which is kept for Milfoil"
+        for argument in symbol.arguments:
+            if problem := _symbol_problem(argument):
+                return problem
+    return None
+
+
+def _problem(node):
+    """What is wrong with one part of a statement, if anything."""
+    kind = node.ast_type.name
+    if kind == "Comment":
+        return None
+    if kind in _NOT_HERE:
+        return _NOT_HERE[kind]
+    if kind.startswith("Theory"):
+        return "theory atoms (&...) are not available"
+    if kind not in _ALLOWED:
+        return f"{kind} is not available"
+    if kind == "Function":
+        if node.external:
+            return f"@{node.name} calls a function written in Python or Lua, and nothing here runs code"
+        if node.name.startswith("_"):
+            return f"{node.name} cannot start with _, which is kept for Milfoil"
+    if kind == "Variable" and node.name.startswith("_") and node.name != "_":
+        return f"{node.name} cannot start with _, which is kept for Milfoil"
+    if kind == "SymbolicTerm":
+        return _symbol_problem(node.symbol)
+    if kind == "BinaryOperation":
+        return _OPERATORS.get(A.BinaryOperator(node.operator_type).name)
+    if kind == "UnaryOperation" and A.UnaryOperator(node.operator_type).name == "Negation":
+        return "~ is a bitwise operator, and those are not available"
+    if kind == "Pool":
+        functions = [part for part in node.arguments if part.ast_type.name == "Function"]
+        if (len(functions) == len(node.arguments) and len({part.name for part in functions}) == 1
+                and len({len(part.arguments) for part in functions}) > 1):
+            name, parts = functions[0].name, [len(part.arguments) for part in functions]
+            return (f"{name}(...) gives atoms with {_listed_numbers(sorted(set(parts)))} arguments. In clingo a ; inside the brackets splits "
+                    "the whole list, so child(aunt,son;daughter) means child(aunt,son) and child(daughter). Put the choices in brackets "
+                    "of their own, as in child(aunt,(son;daughter))")
+    return None
+
+
+def _listed_numbers(numbers):
+    return " and ".join(str(number) for number in numbers)
+
+
+def _explain(said, offset):
+    """clingo's own message, pointed at the entry's own lines."""
+    for message in said:
+        if "could not be opened" in message or "#include" in message:
+            return "#include reads another file, and nothing here reads files. Write the facts and rules here instead"
+    message = " ".join(" ".join(said).split()) or "clingo cannot read it"
+    if message.startswith("<string>:"):
+        place, _, rest = message.partition(": ")
+        try:
+            message = f"line {int(place.split(':')[1]) - offset}: {rest.removeprefix('error: ')}"
+        except (IndexError, ValueError):
+            pass
+    return message[:300]
+
+
+def _covered(text, statements):
+    """Where clingo read nothing although something is written. A directive that leaves no statement shows up here."""
+    lines = text.split("\n")
+    marks = [[False] * (len(line) + 1) for line in lines]
+    for statement in statements:
+        begin, end = statement.location.begin, statement.location.end
+        for line in range(begin.line, end.line + 1):
+            row = line - 1
+            if not 0 <= row < len(marks):
+                continue
+            first = begin.column - 1 if line == begin.line else 0
+            last = end.column - 1 if line == end.line else len(marks[row])
+            for column in range(max(0, first), min(last, len(marks[row]))):
+                marks[row][column] = True
+    first_line = next((row for row, line in enumerate(lines) if line.strip()), 0)
+    for row, line in enumerate(lines):
+        for column, character in enumerate(line):
+            if not character.isspace() and not marks[row][column]:
+                left = line[column:].strip()
+                if left.startswith("#include"):
+                    return "#include reads another file, and nothing here reads files. Write the facts and rules here instead"
+                return f"line {row - first_line + 1}: clingo reads {left[:40]!r} as no fact or rule. Leave it out"
+    return None
+
+
+def read(text, offset, where):
+    """clingo's own reading of one entry, with every statement checked. Nothing is grounded."""
+    found, said = [], []
+    padded = "\n" * offset + text
+    try:
+        A.parse_string(padded, found.append, logger=lambda code, message: said.append(message), message_limit=4)
+    except RuntimeError:
+        raise Refused(f"{where}: {_explain(said, offset)}") from None
+    statements = []
+    for statement in found:
+        begin, end = statement.location.begin, statement.location.end
+        if statement.ast_type.name == "Program" and (begin.line, begin.column) == (end.line, end.column):
+            continue  # clingo starts every text with an empty #program base.
+        if begin.filename != "<string>" or end.filename != "<string>":
+            raise Refused(f"{where}: #include reads another file, and nothing here reads files. Write the facts and rules here instead")
+        for node in _nodes(statement):
+            if problem := _problem(node):
+                line = (node.location if "location" in node.keys() else statement.location).begin.line - offset
+                raise Refused(f"{where}, line {line}: {problem}")
+        statements.append(statement)
+    if problem := _covered(padded, statements):
+        raise Refused(f"{where}: {problem}")
+    return [statement for statement in statements if statement.ast_type.name != "Comment"]
+
+
+def _signatures(term):
+    """The predicates a head or body atom names: name, number of arguments, and whether it is classically negated."""
+    kind = term.ast_type.name
+    if kind == "Function":
+        return {(term.name, len(term.arguments), True)}
+    if kind == "Pool":
+        return set().union(*(_signatures(part) for part in term.arguments))
+    if kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+        return {(name, arity, not positive) for name, arity, positive in _signatures(term.argument)}
+    if kind == "SymbolicTerm" and term.symbol.type == C.SymbolType.Function:
+        return {(term.symbol.name, len(term.symbol.arguments), term.symbol.positive)}
+    return set()
+
+
+def _atoms(node):
+    """Every predicate named anywhere below a node."""
+    found = set()
+    for part in _nodes(node):
+        if part.ast_type.name == "SymbolicAtom":
+            found |= _signatures(part.symbol)
+    return found
+
+
+def _head(rule):
+    """What a rule makes true, and what its head only reads, as in the condition of a choice."""
+    return _made(rule)[:2]
+
+
+def _made(rule):
+    """The kinds of atom a rule makes true, the kinds its head only reads, and the atoms of its head as written."""
+    head = rule.head
+    if head.ast_type.name == "Literal":
+        if head.atom.ast_type.name == "SymbolicAtom":
+            if head.sign != A.Sign.NoSign:
+                raise Refused("a head cannot start with not. Write the rule the other way round, or as a rule without a head")
+            return _signatures(head.atom.symbol), set(), [head.atom.symbol]
+        return set(), set(), []
+    made, read, terms = set(), set(), []
+    for element in head.elements:
+        literal = element.literal
+        if literal.atom.ast_type.name != "SymbolicAtom" or literal.sign != A.Sign.NoSign:
+            raise Refused("each part of a choice or of an either-or head must be an atom")
+        made |= _signatures(literal.atom.symbol)
+        terms.append(literal.atom.symbol)
+        for condition in element.condition:
+            read |= _atoms(condition)
+    return made, read, terms
+
+
+def _unifies(term, symbol):
+    """Whether an atom as written could ever be this ground atom. Anything worked out counts as could."""
+    todo = [(term, symbol)]
+    while todo:
+        term, symbol = todo.pop()
+        kind = term.ast_type.name
+        if kind == "Variable":
+            continue
+        if kind == "SymbolicTerm":
+            if term.symbol != symbol:
+                return False
+        elif kind == "Function":
+            if (symbol.type != C.SymbolType.Function or symbol.name != term.name or symbol.negative
+                    or len(symbol.arguments) != len(term.arguments)):
+                return False
+            todo.extend(zip(term.arguments, symbol.arguments))
+        elif kind == "Pool":
+            if not any(_unifies(part, symbol) for part in term.arguments):
+                return False
+        elif kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus" \
+                and term.argument.ast_type.name in ("Function", "Pool"):
+            return False  # A classically negated atom is never an unknown, which is always positive.
+        elif symbol.type != C.SymbolType.Number:
+            return False  # Arithmetic and ranges only ever give numbers.
+    return True
+
+
+def _ground(node):
+    return not any(part.ast_type.name in ("Variable", "Interval", "Pool") for part in _nodes(node))
+
+
+def _sig(signature):
+    name, arity, positive = signature
+    return f"{'' if positive else '-'}{name}/{arity}"
+
+
+class Program:
+    """The facts, unknowns and rules, read and checked, with what each one defines and reads."""
+
+    def __init__(self, job):
+        self.entries, self.unknowns, offset = [], [], 0
+        for section in ("facts", "unknowns", "rules"):
+            for number, entry in enumerate(job[section], 1):
+                where = f"{section[:-1].capitalize()} {number}"
+                statements = read(entry["text"], offset, where)
+                if not statements:
+                    one = {"facts": "a fact", "unknowns": "an unknown", "rules": "a rule"}[section]
+                    raise Refused(f"{where}: write {one}, not only a comment")
+                item = dict(section=section, number=number, where=where, statements=statements, fixed=bool(entry.get("fixed")),
+                            id=f"{section[0]}{number}", first=offset + 1, last=offset + entry["text"].count("\n") + 1)
+                getattr(self, f"_{section}")(item)
+                (self.unknowns if section == "unknowns" else self.entries).append(item)
+                offset += entry["text"].count("\n") + 2
+        self.items = [*self.entries, *self.unknowns]
+        self.ask = [(name.lstrip("-"), int(arity), not name.startswith("-")) for name, arity in
+                    (signature.rsplit("/", 1) for signature in job["ask"])]
+        self.claim = self._claim(job.get("claim"))
+        self._check()
+        _ordered(self.entries)
+
+    def _facts(self, item):
+        for statement in item["statements"]:
+            if (statement.ast_type.name != "Rule" or statement.body or statement.head.ast_type.name != "Literal"
+                    or statement.head.atom.ast_type.name != "SymbolicAtom" or statement.head.sign != A.Sign.NoSign):
+                raise Refused(f"{item['where']}: a fact is an atom with a full stop, such as married(husband). Put rules in rules")
+            if any(part.ast_type.name == "Variable" for part in _nodes(statement)):
+                raise Refused(f"{item['where']}: a fact cannot hold a variable. Put rules in rules")
+        item["made"] = set().union(*(_head(statement)[0] for statement in item["statements"]))
+        item["heads"] = [term for statement in item["statements"] for term in _made(statement)[2]]
+        item["read"] = set()
+
+    def _unknowns(self, item):
+        statements = item["statements"]
+        head = statements[0].head if len(statements) == 1 and statements[0].ast_type.name == "Rule" else None
+        element = head.elements[0] if head is not None and head.ast_type.name == "Aggregate" and len(head.elements) == 1 else None
+        where = item["where"]
+        if element is not None and (head.left_guard or head.right_guard):
+            raise Refused(f"{where}: an unknown may be so or not, so leave out the numbers around its braces, as in {{ court_separation }}.")
+        if element is not None and element.condition:
+            raise Refused(f"{where}: put the condition after :- , as in {{ adopted(aunt,son) }} :- step(aunt,son).")
+        if element is not None and element.literal.atom.ast_type.name == "SymbolicAtom" and not _ground(element.literal):
+            raise Refused(f"{where}: an unknown is one atom without variables, ranges or ;, so write each out, such as "
+                          "{ busy(1) }. and { busy(2) }. Declare up to 10")
+        if element is not None and statements[0].body and not _ground(statements[0]):
+            raise Refused(f"{where}: an unknown's condition cannot hold a variable. Write it out, as in {{ adopted(aunt,son) }} :- step(aunt,son).")
+        if (element is None or element.literal.sign != A.Sign.NoSign or element.literal.atom.ast_type.name != "SymbolicAtom"
+                or element.literal.atom.symbol.ast_type.name not in ("Function", "SymbolicTerm")):
+            raise Refused(f"{where}: declare one unknown atom as a choice, such as {{ court_separation }}. "
+                          "or, when it only arises sometimes, { adopted(aunt,son) } :- step(aunt,son).")
+        atom = C.parse_term(str(element.literal.atom.symbol))
+        if atom.type != C.SymbolType.Function or atom.negative:
+            raise Refused(f"{item['where']}: an unknown is an atom, such as court_separation")
+        item["atom"] = atom
+        item["made"] = _signatures(element.literal.atom.symbol)
+        item["read"] = set().union(*(_atoms(literal) for literal in statements[0].body))
+
+    def _rules(self, item):
+        statements = item["statements"]
+        if len(statements) != 1 or statements[0].ast_type.name != "Rule":
+            raise Refused(f"{item['where']}: write exactly one rule in each entry, so that each has its own source")
+        rule = statements[0]
+        try:
+            made, read, item["heads"] = _made(rule)
+        except Refused as error:
+            raise Refused(f"{item['where']}: {error}") from None
+        item["made"] = made
+        item["read"] = read | set().union(*(_atoms(literal) for literal in rule.body))
+        # A head that may not hold makes a rule forbid, as a rule without a head does: #false, or a comparison, as in X < 5.
+        item["constraint"] = rule.head.ast_type.name == "Literal" and rule.head.atom.ast_type.name in ("BooleanConstant", "Comparison")
+
+    def _claim(self, text):
+        if text is None:
+            return None
+        statements = read(text + ".", 0, "claim")
+        if (len(statements) != 1 or statements[0].body or statements[0].head.ast_type.name != "Literal"
+                or statements[0].head.atom.ast_type.name != "SymbolicAtom" or not _ground(statements[0].head)):
+            raise Refused("claim: name one atom without variables, such as most(husband)")
+        return C.parse_term(str(statements[0].head.atom.symbol))
+
+    def _check(self):
+        """Every predicate is stated, derived or declared unknown, and no unknown is also made true."""
+        made, unknown = {}, {}
+        for item in self.entries:
+            for signature in sorted(item["made"]):
+                made.setdefault(signature, item)
+        for item in self.unknowns:
+            for other in self.entries:
+                if any(_unifies(term, item["atom"]) for term in other["heads"]):
+                    raise Refused(f"{item['where']} ({item['atom']}) could also be made true by {other['where']}. An unknown is "
+                                  "what nobody knows, so no fact or rule may make it true. Give one of them another name")
+            for signature in sorted(item["made"]):
+                unknown.setdefault(signature, item)
+        atoms = [str(item["atom"]) for item in self.unknowns]
+        for atom in atoms:
+            if atoms.count(atom) > 1:
+                raise Refused(f"Each unknown needs its own atom, and {atom} is declared twice")
+        for item in self.items:
+            for signature in sorted(item["read"] - made.keys() - unknown.keys()):
+                example = f"{{ {signature[0]}{'(' + ','.join('...' for _ in range(signature[1])) + ')' if signature[1] else ''} }}."
+                raise Refused(f"{item['where']} reads {_sig(signature)}, but no fact states it, no rule makes it true and no unknown "
+                              f"declares it. {_UNKNOWN.format(example=example)}")
+        for signature in self.ask:
+            if signature in unknown and signature not in made:
+                raise Refused(f"ask names {_sig(signature)}, which is an unknown. Ask for what follows from it")
+            if signature not in made:
+                raise Refused(f"ask names {_sig(signature)}, but no fact or rule makes it true")
+        shown = set(self.ask)
+        if self.claim is not None:
+            signature = (self.claim.name, len(self.claim.arguments), self.claim.positive)
+            if signature not in made:
+                raise Refused(f"claim names {_sig(signature)}, but no fact or rule makes it true")
+            shown.add(signature)
+        self.shown = sorted(shown)
+
+
+# Terms the rules build on themselves. clingo orders two terms argument by argument, and where the first is not the
+# smaller it goes down both again the other way round, so ordering two terms nested D deep that differ near the bottom
+# costs it about D * D steps: 32 CPU-s for ten such terms 10,000 deep, compared each with each, while every count stays
+# far inside its limit. Nothing Milfoil counts sees that work, so a rule that orders such terms is declined before clingo
+# starts. Whether they can grow without end is read from the rules alone: each place an argument of an atom stands in, the
+# places its values come from, and how much deeper a rule nests them, with a cycle that nests them deeper each time round.
+
+_ORDERS = {"LessThan": "<", "LessEqual": "<=", "GreaterThan": ">", "GreaterEqual": ">="}
+
+
+def _held(term):
+    """Each variable in a term, with how many compound terms hold it there: in f(g(X),Y), X at 2 and Y at 1."""
+    found, todo = [], [(term, 0)]
+    while todo:
+        node, at = todo.pop()
+        kind = node.ast_type.name
+        if kind == "Variable":
+            found.append((node.name, at))
+        elif kind == "Function":
+            todo += [(argument, at + 1) for argument in node.arguments]
+        elif kind == "Pool":
+            todo += [(argument, at) for argument in node.arguments]
+        elif kind == "UnaryOperation":
+            todo.append((node.argument, at))
+        elif kind in ("BinaryOperation", "Interval"):
+            todo += [(node.left, at), (node.right, at)]
+    return found
+
+
+def _places(atom):
+    """The places of an atom's arguments, each with the term in it: (name, arity, positive, index)."""
+    found, todo = [], [(atom.symbol, True)]
+    while todo:
+        term, positive = todo.pop()
+        kind = term.ast_type.name
+        if kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+            todo.append((term.argument, not positive))
+        elif kind == "Pool":
+            todo += [(part, positive) for part in term.arguments]
+        elif kind == "Function":
+            found += [((term.name, len(term.arguments), positive, at), argument) for at, argument in enumerate(term.arguments)]
+    return found
+
+
+def _sources(literals, outer=None):
+    """Where each variable of these literals takes its values from: for each place, how many more compound terms hold
+    the value than hold the term in that place, the most it can be. X in t(f(X)) is one less deep than t's argument, and
+    Y in Y = f(X) one deeper than X."""
+    found = {name: dict(places) for name, places in (outer or {}).items()}
+
+    def add(name, place, over):
+        places = found.setdefault(name, {})
+        if over > places.get(place, -_DEEPEST):
+            places[place] = over
+            return True
+        return False
+    for literal in literals:
+        if literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom":
+            for place, term in _places(literal.atom):
+                for name, at in _held(term):
+                    add(name, place, -at)
+    equal = [literal.atom for literal in literals if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "Comparison"
+             and len(literal.atom.guards) == 1 and A.ComparisonOperator(literal.atom.guards[0].comparison).name == "Equal"]
+    for _ in range(len(equal)):  # each = passes values on one step, so as many rounds as there are reach every chain
+        for atom in equal:
+            for one, other in ((atom.term, atom.guards[0].term), (atom.guards[0].term, atom.term)):
+                for name, at in _held(one):
+                    for source, over in _held(other):
+                        for place, depth in list(found.get(source, {}).items()):
+                            add(name, place, min(_DEEPEST, depth + over - at))
+    return found
+
+
+_DEEPEST = 1 << 20  # deeper than any term written in a rule, so an offset never needs to be more
+
+
+def _contexts(rule):
+    """Each part of a rule with the literals that give its variables their values: the head's atoms, and the literals
+    of the body, of each condition and of each element of an aggregate, each with the sources of its variables."""
+    body = [literal for literal in rule.body if literal.ast_type.name == "Literal"]
+    outer = _sources(body)
+    found = [("body", None, list(rule.body), outer)]
+    head = rule.head
+    if head.ast_type.name == "Literal":
+        found.append(("head", head, [], outer))
+    elif head.ast_type.name in ("Aggregate", "Disjunction"):
+        found += [("head", element.literal, list(element.condition), _sources(element.condition, outer)) for element in head.elements]
+    elif head.ast_type.name == "HeadAggregate":
+        found += [("head", element.condition.literal, list(element.condition.condition), _sources(element.condition.condition, outer))
+                  for element in head.elements]
+    for literal in rule.body:
+        if literal.ast_type.name == "ConditionalLiteral":
+            found.append(("body", None, [literal.literal, *literal.condition], _sources(literal.condition, outer)))
+        elif literal.atom.ast_type.name == "BodyAggregate":
+            found += [("element", (literal.atom, element), list(element.condition), _sources(element.condition, outer))
+                      for element in literal.atom.elements]
+    if head.ast_type.name == "HeadAggregate":
+        found += [("element", (head, element), list(element.condition.condition), _sources(element.condition.condition, outer))
+                  for element in head.elements]
+    return found
+
+
+def _growing(entries):
+    """The places whose terms the rules can nest deeper without end, each with the place on a cycle that nests them:
+    those on a cycle of places that nests them deeper each time round, and every place that takes values from one."""
+    edges = []
+    for item in entries:
+        for statement in item["statements"]:
+            if statement.ast_type.name != "Rule":
+                continue
+            for kind, head, _, sources in _contexts(statement):
+                if kind != "head" or head is None or head.ast_type.name != "Literal" or head.atom.ast_type.name != "SymbolicAtom":
+                    continue
+                for place, term in _places(head.atom):
+                    for name, at in _held(term):
+                        edges += [(source, place, over + at) for source, over in sources.get(name, {}).items()]
+    places = {place for edge in edges for place in edge[:2]}
+    longest = dict.fromkeys(places, 0)
+    for _ in range(len(places)):  # the longest nesting along any path, which settles unless a cycle nests deeper
+        moved = False
+        for source, place, over in edges:
+            if longest[source] + over > longest[place]:
+                longest[place] = longest[source] + over
+                moved = True
+        if not moved:
+            return {}
+    reach = _reached(edges, {place for source, place, over in edges if longest[source] + over > longest[place]})
+    # A cycle that nests deeper has a rule on it that nests deeper: the place it makes is the one a reason names.
+    nesting = sorted({place for source, place, over in edges if over > 0 and source in reach and place in reach
+                      and source in _reached(edges, {place})})
+    grows = {place: place for place in nesting}
+    todo = collections.deque(nesting)
+    while todo:
+        here = todo.popleft()
+        for source, place, _ in edges:
+            if source == here and place not in grows:
+                grows[place] = grows[here]
+                todo.append(place)
+    return grows
+
+
+def _reached(edges, start):
+    """The places these edges lead to from start, start among them."""
+    found, todo = set(start), list(start)
+    while todo:
+        here = todo.pop()
+        for source, place, _ in edges:
+            if source == here and place not in found:
+                found.add(place)
+                todo.append(place)
+    return found
+
+
+def _ordered(entries):
+    """Refuse a rule that orders terms the rules can nest deeper without end: with <, <=, > or >= between two of them,
+    or with #min or #max over them, which orders each against the others."""
+    grows = _growing(entries)
+    if not grows:
+        return
+
+    def deep(term, sources):
+        return next((grows[place] for name, _ in _held(term) for place in sources.get(name, {}) if place in grows), None)
+    for item in entries:
+        for statement in item["statements"]:
+            if statement.ast_type.name != "Rule":
+                continue
+            for kind, part, literals, sources in _contexts(statement):
+                if kind == "element":
+                    aggregate, element = part
+                    function = A.AggregateFunction(aggregate.function).name
+                    terms = element.terms
+                    place = deep(terms[0], sources) if function in ("Min", "Max") and terms else None
+                    if place is not None:
+                        raise Refused(_ordering(item, f"takes the {'smallest' if function == 'Min' else 'largest'} of", place,
+                                                f"Take the #{function.lower()} of numbers instead"))
+                checked = literals + ([part] if kind == "head" and part is not None else [])
+                for literal in checked:
+                    if literal.ast_type.name != "Literal" or literal.atom.ast_type.name != "Comparison":
+                        continue
+                    left = literal.atom.term
+                    for guard in literal.atom.guards:
+                        operator = _ORDERS.get(A.ComparisonOperator(guard.comparison).name)
+                        one, other = deep(left, sources), deep(guard.term, sources)
+                        if operator and one is not None and other is not None:
+                            raise Refused(_ordering(item, f"orders with {operator}", one, "Compare numbers instead"))
+                        left = guard.term
+
+
+def _ordering(item, does, place, instead):
+    name, arity, positive, at = place
+    return (f"{item['where']} {does} terms that the rules nest deeper step after step, as they do in argument {at + 1} of "
+            f"{_sig((name, arity, positive))}. clingo's work to order two such terms grows with the square of how deep they "
+            f"are, and nothing counts that work before it starts. {instead}, such as the step each term was built at, or "
+            "test the terms with = or !=")
+
+
+# Building what is grounded. Every statement the input holds reaches clingo as the node clingo's parser made of it.
+
+_HERE = None
+
+
+def _place():
+    """Where Milfoil's own statements are, so that clingo's messages about them are never taken for the input's."""
+    global _HERE
+    if _HERE is None:
+        spot = A.Position("<milfoil>", 1, 1)
+        _HERE = A.Location(spot, spot)
+    return _HERE
+
+
+def _moved(node):
+    """The same node, placed in Milfoil's own text."""
+    changes = {}
+    for key in node.child_keys:
+        child = getattr(node, key)
+        if child is None:
+            continue
+        changes[key] = _moved(child) if isinstance(child, A.AST) else [_moved(part) for part in child]
+    if "location" in node.keys():
+        changes["location"] = _place()
+    return node.update(**changes)
+
+
+def _term(value):
+    return A.SymbolicTerm(_place(), C.Number(value) if isinstance(value, int) else value)
+
+
+def _atom(name, *arguments):
+    """An atom of Milfoil's own, which no input can name, because its name starts with _."""
+    return A.Literal(_place(), A.Sign.NoSign, A.SymbolicAtom(A.Function(_place(), name, [
+        argument if isinstance(argument, A.AST) else _term(argument) for argument in arguments], 0)))
+
+
+def _rule(head, body):
+    return A.Rule(_place(), head, [_moved(literal) for literal in body])
+
+
+def _chosen(atoms):
+    """A choice of each atom, { atom }., made from the atom itself and placed in Milfoil's own text. Its terms stay
+    shared, as clingo keeps them, so an atom whose terms double at each step costs no more than clingo made of it,
+    however long it is written out."""
+    here = _place()
+    return [A.Rule(here, A.Aggregate(here, None, [A.ConditionalLiteral(here, A.Literal(here, A.Sign.NoSign, A.SymbolicAtom(
+        A.SymbolicTerm(here, atom))), [])], None), []) for atom in atoms]
+
+
+def _own(text):
+    """Statements Milfoil writes itself, read by the same parser and placed in Milfoil's own text."""
+    found = []
+    A.parse_string(text, found.append)
+    return [_moved(statement) for statement in found[1:]]
+
+
+def _pure(literal):
+    """A positive atom with nothing worked out in it, which gives each of its variables a value."""
+    if literal.ast_type.name != "Literal" or literal.sign != A.Sign.NoSign or literal.atom.ast_type.name != "SymbolicAtom":
+        return False
+    term = literal.atom.symbol
+    if term.ast_type.name == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+        term = term.argument
+    todo = [term]
+    while todo:
+        term = todo.pop()
+        kind = term.ast_type.name
+        if kind == "Function":
+            todo.extend(term.arguments)
+        elif kind not in ("Variable", "SymbolicTerm"):
+            return False
+    return True
+
+
+def _variables(node):
+    return {part.name for part in _nodes(node) if part.ast_type.name == "Variable"}
+
+
+def _matched(term):
+    """The variables clingo gives a value by matching this term against a value it already has: a variable, one under a
+    function or in brackets, and one with a number added, taken away or multiplied by, as in f(X), X+1 or 2*X. clingo
+    works out anything else from values it already has, and matches nothing in it."""
+    kind = term.ast_type.name
+    if kind == "Variable":
+        return {term.name}
+    if kind == "Function":
+        return set().union(*(_matched(argument) for argument in term.arguments))
+    if kind == "Pool":
+        return set.intersection(*(_matched(part) for part in term.arguments)) if term.arguments else set()
+    if kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+        return _matched(term.argument)
+    if kind == "BinaryOperation" and A.BinaryOperator(term.operator_type).name in ("Plus", "Minus", "Multiplication"):
+        if _variables(term.left) and _variables(term.right):
+            return set()
+        inside = _matched(term.right if _variables(term.right) else term.left)
+        return inside if len(inside) == 1 and sum(part.ast_type.name == "Variable" for part in _nodes(term)) == 1 else set()
+    return set()
+
+
+def _gives(literal, bound):
+    """The variables a literal gives a value, once those in bound have theirs: an atom that is so, = with one side known,
+    or an aggregate such as S = #sum { ... } with everything in it known. None where it gives nothing yet, or only tests."""
+    if literal.ast_type.name != "Literal" or literal.sign != A.Sign.NoSign:
+        return None
+    atom, kind = literal.atom, literal.atom.ast_type.name
+    if kind == "SymbolicAtom":
+        term = atom.symbol
+        if term.ast_type.name == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+            term = term.argument  # an atom that is classically negated, such as -a(X)
+        new = _matched(term) - bound
+        return new if _variables(atom) <= bound | new else None  # An atom is joined over even where it gives nothing new.
+    if kind == "Comparison":
+        if len(atom.guards) != 1 or A.ComparisonOperator(atom.guards[0].comparison).name != "Equal":
+            return None
+        for known, other in ((atom.term, atom.guards[0].term), (atom.guards[0].term, atom.term)):
+            if _variables(known) <= bound and not _variables(other) <= bound:
+                new = _matched(other) - bound
+                return new if new and _variables(other) <= bound | new else None
+        return None
+    if kind in ("BodyAggregate", "Aggregate"):
+        guards = [atom.left_guard, atom.right_guard]
+        for at, guard in enumerate(guards):
+            other = guards[1 - at]
+            if guard is None or A.ComparisonOperator(guard.comparison).name != "Equal" or _variables(guard.term) <= bound:
+                continue
+            if other is not None and not _variables(other.term) <= bound:
+                return None
+            new = _matched(guard.term) - bound
+            if new and _variables(guard.term) <= bound | new and all(_inside(element, bound) for element in atom.elements):
+                return new
+        return None
+    return None
+
+
+def _inside(element, bound):
+    """Whether everything in an element of an aggregate has a value, from its condition or from outside."""
+    if element.ast_type.name == "ConditionalLiteral":
+        parts, condition = [element.literal, *element.condition], [element.literal, *element.condition]
+    else:
+        parts, condition = [*element.terms, *element.condition], list(element.condition)
+    _, inner = _binding(condition, bound)
+    return set().union(*(_variables(part) for part in parts)) <= inner
+
+
+def _binding(literals, bound=()):
+    """The literals that give variables their values, in an order in which each can, each with the variables it gives,
+    and every variable they give."""
+    bound, given, left = {"_", *bound}, [], list(literals)
+    while True:
+        for at, literal in enumerate(left):
+            new = _gives(literal, bound)
+            if new is not None:
+                given.append((literal, new))
+                bound |= new
+                del left[at]
+                break
+        else:
+            return given, bound
+
+
+def _binds(literals, bound=()):
+    """Variables these literals give a value for certain."""
+    return _binding(literals, bound)[1]
+
+
+def _safe(literals, bound=()):
+    """The literals that keep their meaning on their own: those that give variables values, and anything over the
+    variables they give."""
+    given, bound = _binding(literals, bound)
+    giving = {id(literal) for literal, _ in given}
+    return [literal for literal in literals if id(literal) in giving or _variables(literal) <= bound], bound
+
+
+def _silent_probes(number, rule, stated):
+    """Rules that note which atoms a rule reads and finds missing. They change nothing else.
+
+    A rule reads a fact as missing where it says not, or where it needs a stated kind of fact, with its variables
+    already given. Only the kinds a fact or an unknown states count: a missing case of something the rules work out
+    for themselves is what the rules say, not a fact anybody left unstated."""
+    found, body = [], list(rule.body)
+
+    def missing(literal):
+        if (literal.ast_type.name != "Literal" or literal.atom.ast_type.name != "SymbolicAtom"
+                or literal.atom.symbol.ast_type.name == "Pool" or "_" in _variables(literal)):
+            return False
+        kinds = _signatures(literal.atom.symbol)
+        if literal.sign == A.Sign.Negation:
+            return kinds <= stated
+        return literal.sign == A.Sign.NoSign and _pure(literal) and kinds <= stated
+
+    for at, literal in enumerate(body):
+        rest = body[:at] + body[at + 1:]
+        if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "SymbolicAtom":
+            if missing(literal) and _variables(literal) <= _binds(rest):
+                found.append((literal.atom.symbol, rest))
+        elif literal.ast_type.name == "ConditionalLiteral":
+            if missing(literal.literal):
+                where, bound = _safe([*literal.condition, *rest])
+                if _variables(literal.literal) <= bound:
+                    found.append((literal.literal.atom.symbol, where))
+        elif literal.atom.ast_type.name == "BodyAggregate":
+            for element in literal.atom.elements:
+                condition = list(element.condition)
+                for inside, part in enumerate(condition):
+                    if missing(part):
+                        where, bound = _safe([*condition[:inside], *condition[inside + 1:], *rest])
+                        if _variables(part) <= bound:
+                            found.append((part.atom.symbol, where))
+    return [_rule(_atom("__read", number, _moved(term)), where) for term, where in found]
+
+
+_CHECKS = {  # how each operation shows that clingo's numbers wrapped round, read from the values it worked out
+    "Plus": ["__wrap({n}) :- __op({n},{i},_L,_R,_V), _L > 0, _R > 0, _V < 0.", "__wrap({n}) :- __op({n},{i},_L,_R,_V), _L < 0, _R < 0, _V >= 0."],
+    "Minus": ["__wrap({n}) :- __op({n},{i},_L,_R,_V), _L >= 0, _R < 0, _V < 0.", "__wrap({n}) :- __op({n},{i},_L,_R,_V), _L < 0, _R > 0, _V >= 0."],
+    "Multiplication": ["__div({n},{i},_R,_V/_L) :- __op({n},{i},_L,_R,_V), _L != 0.", "__wrap({n}) :- __div({n},{i},_R,_B), _B != _R."],
+    "Division": ["__rem({n}) :- __op({n},{i},_L,_R,_M), _M != 0."],
+}
+
+
+def _number_probes(number, rule):
+    """Rules that note where a sum, difference or product passes what clingo's numbers hold, and where a division drops
+    a remainder. Each changes nothing else.
+
+    Each operation's parts and result are first put into an atom of Milfoil's own, so clingo works them out as plain
+    numbers, and only then compared. clingo reasons about a comparison with arithmetic in it as a whole, which can hide
+    a number that wrapped round. Every operation is checked: where the values it works with do not all come from what
+    this analysis follows, its check reads the literals around it as written, as clingo reads them."""
+    places = []  # each operation, with the literals that give its variables values (None for the rule's whole body),
+    # and the comparison it sits in where clingo may match a value against it rather than work it out
+
+    def collect(node, context, own=None):
+        places.extend((part, context, own) for part in _nodes(node) if part.ast_type.name == "BinaryOperation")
+
+    def one(literal, others):
+        """A literal of a body or a condition, with the others to give its variables values. An atom that is so may give
+        its own as well: a number that wrapped round can only make it match a fact it should not, and its check then
+        holds too, for no fact holds a number past what clingo's numbers hold. Anything else never gives its own: a
+        comparison that wrapped round could hide its own check."""
+        if literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom":
+            collect(literal, [literal, *others])
+        elif (literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "Comparison"
+              and len(literal.atom.guards) == 1 and A.ComparisonOperator(literal.atom.guards[0].comparison).name == "Equal"):
+            collect(literal, others, literal)
+        else:
+            collect(literal, others)
+
+    def parts(condition, rest):
+        for at, part in enumerate(condition):
+            one(part, [*condition[:at], *condition[at + 1:], *rest])
+
+    def element(item, rest):
+        if item.ast_type.name == "ConditionalLiteral":
+            collect(item.literal, [*item.condition, *rest])
+        else:
+            for term in item.terms:
+                collect(term, [*item.condition, *rest])
+        parts(list(item.condition), rest)
+
+    body = list(rule.body)
+    head = rule.head
+    if head.ast_type.name == "Literal":
+        collect(head, None)
+    else:
+        for guard in (getattr(head, "left_guard", None), getattr(head, "right_guard", None)):
+            if guard is not None:
+                collect(guard, None)
+        for item in head.elements:
+            element(item, body)
+    for at, literal in enumerate(body):
+        rest = body[:at] + body[at + 1:]
+        if literal.ast_type.name == "ConditionalLiteral":
+            element(literal, rest)
+        elif literal.atom.ast_type.name in ("BodyAggregate", "Aggregate"):
+            for guard in (literal.atom.left_guard, literal.atom.right_guard):
+                if guard is not None:
+                    collect(guard, rest)
+            for item in literal.atom.elements:
+                element(item, rest)
+        else:
+            one(literal, rest)
+    probes = []
+    for node, context, own in places:
+        kind = A.BinaryOperator(node.operator_type).name
+        if kind not in _CHECKS:
+            continue
+        if context is None:
+            where = body
+        else:
+            where, bound = _safe(context)
+            if not _variables(node) <= bound:
+                # Not every value it works with comes from what this analysis follows, as where clingo matches a value
+                # against it, as in Y+1 = X. Then the check reads the literals as written, as clingo reads them, with the
+                # comparison that matches, so whatever clingo works out, the check works out too. A comparison that
+                # only tests is never read by its own check, and clingo gives its variables values from the rest.
+                where = [*([own] if own is not None else []), *context]
+        left, right = _moved(node.left), _moved(node.right)
+        operator = A.BinaryOperator.Modulo if kind == "Division" else A.BinaryOperator(node.operator_type)
+        index = len(probes)
+        probes.append(_rule(_atom("__op", number, index, left, right, A.BinaryOperation(_place(), operator, left, right)), where))
+        probes += _own(" ".join(check.format(n=number, i=index) for check in _CHECKS[kind]))
+    return probes
+
+
+def _sum_probes(number, rule):
+    """Rules that note, for each sum in a rule, how many terms it adds and the largest of them, so that whether the sum
+    could pass what clingo's numbers hold is worked out here, outside clingo's own arithmetic."""
+    probes, body = [], list(rule.body)
+    for at, literal in enumerate(body):
+        if literal.ast_type.name != "Literal" or literal.atom.ast_type.name != "BodyAggregate":
+            continue
+        if A.AggregateFunction(literal.atom.function).name not in ("Sum", "SumPlus"):
+            continue
+        where, _ = _safe(body[:at] + body[at + 1:])
+        # Names of Milfoil's own: the rule's own N or M must never turn the count or the largest term into a test.
+        size, top = A.Variable(_place(), "_N"), A.Variable(_place(), "_M")
+        counted = [A.BodyAggregateElement([_moved(term) for term in element.terms], [_moved(part) for part in element.condition])
+                   for element in literal.atom.elements]
+        largest = [A.BodyAggregateElement([A.UnaryOperation(_place(), A.UnaryOperator.Absolute, _moved(element.terms[0])),
+                                           *(_moved(term) for term in element.terms)], [_moved(part) for part in element.condition])
+                   for element in literal.atom.elements if element.terms]
+        aggregate = lambda function, elements, variable: A.Literal(_place(), A.Sign.NoSign, A.BodyAggregate(
+            _place(), A.Guard(A.ComparisonOperator.Equal, variable), getattr(A.AggregateFunction, function), elements, None))
+        probes.append(A.Rule(_place(), _atom("__sum", number, at, size, top),
+                             [*(_moved(part) for part in where), aggregate("Count", counted, size), aggregate("Max", largest, top)]))
+    return probes
+
+
+def _alone(literal):
+    """Whether a literal holds one range and no choice of values, so the values it goes through are the range's own and
+    _ranges counts them all. Two in one term, as in X = (1..1000,1..1000), go through every pair of their values, a million,
+    where _ranges adds 2,000, so such a literal is counted as clingo goes through it."""
+    kinds = [node.ast_type.name for node in _nodes(literal)]
+    return kinds.count("Interval") == 1 and "Pool" not in kinds
+
+
+def _ranged(literal):
+    """Whether = gives a variable a range or a choice of values, as in X = 1..N or X = (1;2), each one more to go through."""
+    return literal.atom.ast_type.name == "Comparison" and any(part.ast_type.name in ("Interval", "Pool") for part in _nodes(literal))
+
+
+class Counts:
+    """Rules of Milfoil's own that count each combination of values a statement's atoms go through, before clingo goes
+    through them.
+
+    clingo counts what it makes, and a rule whose comparisons throw away every combination makes nothing, however many it
+    went through. So each join that can grow past what clingo counts anyway gets a rule of Milfoil's own, which makes an
+    atom __try for each combination of values the join's atoms go through, in the order they are written, with nothing
+    that tests them, so it makes at least as many statements as the join goes through, and the limit on statements stops
+    it. The statement then reads __counted, which only that rule's atoms make, so clingo must work the count out before
+    the statement itself. __counted is also a fact, so reading it never leaves anything out, and clingo goes through the
+    statement just as it would have, saying the same about it. What clingo says about the count itself is Milfoil's own."""
+
+    def __init__(self, number):
+        self.number, self.rules, self.seen, self.spread = number, [], {}, itertools.count()
+
+    def literal(self, given):
+        """The atom that makes a join counted first, or None where the join cannot grow past what clingo counts anyway:
+        a join over one atom goes through no more combinations than clingo made of that atom, and a range alone, with
+        numbers for its bounds, goes through the values _ranges counts before clingo starts. The count goes over the
+        atoms that give a value, and an assignment one of them needs a value from, as in a(X), Y = X+1, b(Y,Z). An atom
+        or a test that gives nothing new only throws combinations away, so it is left out, as is an assignment that only
+        works out a value from them."""
+        growing = {id(literal) for literal, new in given if new and (literal.atom.ast_type.name == "SymbolicAtom" or _ranged(literal))}
+        ranged = any(_ranged(literal) for literal, _ in given if id(literal) in growing)
+        if len(growing) < 2 and not ranged:
+            return None
+        if len(growing) == 1 and all(_bounded(literal) and _alone(literal) for literal, _ in given if id(literal) in growing):
+            return None  # _ranges counts it before clingo starts, and a count of its own would only go through it again
+        kept, needs = [], set()
+        for literal, new in reversed(given):
+            if id(literal) in growing or new & needs:
+                kept.insert(0, literal)
+                needs |= _variables(literal) - new
+        key = tuple(str(literal) for literal in kept)
+        if key not in self.seen:
+            index, names = len(self.seen), itertools.count()
+            body = [_moved(_unnamed(literal, names)) for literal in kept]  # each _ gets a name, so each value it stands for counts
+            variables = sorted(_outside(body) - {"_"})  # an aggregate's own variables stay inside it
+            made = _atom("__try", self.number, index, *(A.Variable(_place(), name) for name in variables))
+            read = _atom("__try", self.number, index, *(A.Variable(_place(), "_") for _ in variables))
+            self.rules += [A.Rule(_place(), made, body), _rule(_atom("__counted", self.number, index), [read]),
+                           _rule(_atom("__counted", self.number, index), [])]
+            self.seen[key] = index
+        return _atom("__counted", self.number, self.seen[key])
+
+    def rule(self, statement):
+        """The statement, with each of its joins counted before clingo goes through it."""
+        if statement.ast_type.name != "Rule":
+            return statement
+        body = list(statement.body)
+        given, _ = _binding(body)
+        order = [id(literal) for literal, _ in given]
+        # Aggregates that give a value go first, in the order they give it, so each is counted with what it reads counted.
+        for at in sorted(range(len(body)), key=lambda at: (order.index(id(body[at])) if id(body[at]) in order else len(body) + at)):
+            literal = body[at]
+            if literal.ast_type.name == "ConditionalLiteral":
+                body[at] = self._element(literal, body[:at] + body[at + 1:])
+            elif literal.atom.ast_type.name in ("BodyAggregate", "Aggregate"):
+                rest = body[:at] + body[at + 1:]
+                body[at] = literal.update(atom=literal.atom.update(
+                    elements=[self._element(item, rest) for item in literal.atom.elements]))
+        head = statement.head
+        if head.ast_type.name in ("Aggregate", "Disjunction"):
+            head = head.update(elements=[self._element(item, body) for item in head.elements])
+        count = self.literal(_binding(body)[0])
+        return statement.update(head=head, body=[*body, *([count] if count is not None else [])])
+
+    def _element(self, item, rest):
+        """An element with a condition, which clingo goes through again for each value of what it reads from outside:
+        counted with the literals outside that give those values. A range in what the element makes or counts, as in
+        1 { p(1..N) } 1 or #count { 1..N : n(N) }, makes an element for each value, all in one statement, so each range
+        is counted as an assignment of a name of Milfoil's own, as in _V0 = 1..N."""
+        condition = list(item.condition)
+        outer, bound = _binding(rest)
+        inner, _ = _binding(condition, bound)
+        spread = [(A.Literal(_place(), A.Sign.NoSign, A.Comparison(A.Variable(_place(), name), [A.Guard(A.ComparisonOperator.Equal, node)])),
+                   {name}) for part in _parts_of(item) for node in _nodes(part) if node.ast_type.name == "Interval"
+                  for name in [f"_V{next(self.spread)}"]]
+        inner += spread
+        if not inner:
+            return item
+        outside = set().union(*(_variables(part) for part in [*condition, *_parts_of(item)])) & bound
+        needed = []
+        for literal, new in reversed(outer):  # only what gives the element its values from outside
+            if new & outside:
+                needed.insert(0, (literal, new))
+                outside |= _variables(literal) - new
+        count = self.literal([*needed, *inner])
+        return item.update(condition=[*condition, count]) if count is not None else item
+
+
+def _parts_of(item):
+    """What an element works with besides its condition: the atom of a choice or a condition, or the terms of a tuple."""
+    return [item.literal] if item.ast_type.name == "ConditionalLiteral" else list(item.terms)
+
+
+def _unnamed(node, names):
+    """The same node with each anonymous variable given a name of its own, which no input can use, for it starts with _."""
+    if node.ast_type.name == "Variable":
+        return node.update(name=f"_U{next(names)}") if node.name == "_" else node
+    changes = {}
+    for key in node.child_keys:
+        child = getattr(node, key)
+        if child is not None:
+            changes[key] = _unnamed(child, names) if isinstance(child, A.AST) else [_unnamed(part, names) for part in child]
+    return node.update(**changes) if changes else node
+
+
+class Counter:
+    """Counts ground statements as clingo makes them, and stops it at the limit."""
+
+    def __init__(self):
+        self.count, self.weights = 0, 0
+
+    def _tick(self):
+        self.count += 1
+        if self.count > GROUND:
+            raise Grew(f"The rules, with Milfoil's own checks of them, grew past {GROUND:,} ground statements before the search "
+                       "began, counting each combination of values a rule went through. Narrow the ranges, such as 1..1000, or "
+                       "split the question")
+
+    def rule(self, choice, head, body):
+        self._tick()
+
+    def weight_rule(self, choice, head, lower_bound, body):
+        self._tick()
+        self.weights = max(self.weights, abs(lower_bound), sum(abs(weight) for _, weight in body))
+
+    def minimize(self, priority, literals):
+        self._tick()
+
+
+def _ranges(statement):
+    """How many values the ranges in a statement's body, its conditions and the elements of a choice go through where
+    both bounds are numbers, as in X = 1..1000 or { p(1..1000) }. clingo narrows the comparisons over such ranges before
+    it grounds anything, a step for each value at worst, and makes all of a choice's elements in one statement, so these
+    are counted before it starts. A range in the one atom a rule makes is made one statement for each value, and counted
+    as clingo makes them."""
+    if statement.ast_type.name != "Rule":
+        return 0
+    parts, head = list(statement.body), statement.head
+    if head.ast_type.name in ("Aggregate", "Disjunction"):
+        parts += [literal for item in head.elements for literal in [item.literal, *item.condition]]
+    total = 0
+    for part in parts:
+        for node in _nodes(part):
+            if node.ast_type.name == "Interval" and not _variables(node):
+                low, high = _number(node.left), _number(node.right)
+                if low is not None and high is not None:
+                    total += max(0, high - low + 1)
+    return total
+
+
+def _bounded(literal):
+    """Whether every range in a literal has numbers for its bounds, so _ranges counts each value it goes through."""
+    return all(not _variables(node) and _number(node.left) is not None and _number(node.right) is not None
+               for node in _nodes(literal) if node.ast_type.name == "Interval")
+
+
+def _mine(statement):
+    """Whether a statement is one of Milfoil's own, as its checks and counts are, rather than one the input holds."""
+    return statement.location.begin.filename == "<milfoil>"
+
+
+def _number(term):
+    """The number a term without variables works out to, or None where it is not a number."""
+    try:
+        value = C.parse_term(str(term))
+    except RuntimeError:
+        return None
+    return value.number if value.type == C.SymbolType.Number else None
+
+
+_TOO_MANY_NAMED = ("The search read more than {named:,} atoms from its answers, across the combinations of the unknowns, before "
+                   "it had read every case. Ask about fewer predicates, or declare fewer unknowns")
+_TOO_MANY_MODELS = ("The search went through as many models as it may, before it had gone through every case. Each model counts "
+                    "as many as there are atoms that could go either way, so ask about fewer atoms, or narrow the ranges")
+
+
+class Solver:
+    """One grounded program, and the conflicts, models, atoms read and bytes of atoms written the whole job may still
+    spend."""
+
+    budget, models, named, text = CONFLICTS, MODELS, NAMED, ANSWER
+
+    def __init__(self, program, statements, own="", strict=True):
+        said, negated = [], set()
+        statements = [_positive(statement, negated) for statement in [*statements, *_own(own)]]
+        statements += _own(_clashes(negated, strict))
+        written = sum(_ranges(statement) for statement in statements if not _mine(statement))
+        # A choice's copy without its bounds goes through the choice's own ranges again, and is charged to the choice: a
+        # bounded choice holds as many values as an unbounded one, as the limit was set for the rules as written.
+        checks = sum(_ranges(statement) for statement in statements if _mine(statement) and not _loose(statement))
+        if written + checks > GROUND:
+            raise Grew(f"The ranges written in the rules go through {written:,} values before the search begins, more than the "
+                       f"{GROUND:,} counted. Narrow the ranges, such as 1..1000, or split the question" if not checks else
+                       f"The ranges in the rules go through {written + checks:,} values before the search begins, more than the "
+                       f"{GROUND:,} counted: {written:,} as written, and {checks:,} in Milfoil's own checks of them. Narrow the "
+                       "ranges, such as 1..1000, or split the question")
+        self.ctl = C.Control(["--seed=1", "--parallel-mode=1"], logger=lambda code, message: said.append((code, message)),
+                             message_limit=1000)
+        counter = Counter()
+        self.ctl.register_observer(counter)
+        try:
+            with A.ProgramBuilder(self.ctl) as builder:
+                for statement in statements:
+                    builder.add(statement)
+            self.ctl.ground([("base", [])])
+        except RuntimeError:
+            raise Refused(_grounding(program, said)) from None
+        self.ground, self.weights = counter.count, counter.weights
+        for code, message in said:
+            if message.startswith("<milfoil>"):
+                continue  # A check of Milfoil's own, such as one that would divide by zero, which clingo then skips.
+            if code in (C.MessageCode.OperationUndefined, C.MessageCode.VariableUnbounded, C.MessageCode.GlobalVariable):
+                raise Refused(_undefined(program, message, code))
+        self.conf = self.ctl.configuration.solve
+        atoms = self.ctl.symbolic_atoms
+        _wrapped(program, [atom.symbol.arguments[0].number for atom in atoms.by_signature("__wrap", 1) if atom.is_fact])
+        _wrapped(program, [atom.symbol.arguments[0].number for atom in atoms.by_signature("__sum", 4)
+                           if atom.symbol.arguments[3].type == C.SymbolType.Number
+                           and atom.symbol.arguments[2].number * atom.symbol.arguments[3].number > 2**31 - 1], could=True)
+        self.largest = _numbers(atom.symbol for atom in self.ctl.symbolic_atoms)
+        if max(self.largest, self.weights) >= WRAP:
+            raise Refused(f"A number in the rules reached {max(self.largest, self.weights):,}. clingo's numbers wrap round past "
+                          "2,147,483,647 without a word, so the answer could not be trusted. Choose a larger unit, such as thousands")
+        self.size = max(1, sum(not atom.is_fact for atom in self.ctl.symbolic_atoms))  # what one model can go either way on
+
+    def _room(self):
+        """How many models this program may still go through, within what the whole job has left."""
+        if Solver.budget <= 0:
+            raise Stopped(f"The search stopped after {CONFLICTS:,} conflicts, before it had gone through every case")
+        room = Solver.models // self.size
+        if room < 1:
+            raise Stopped(_TOO_MANY_MODELS)
+        return room
+
+    def _spent(self):
+        """Charge the last search to the whole job: its conflicts, and its models, each counted as many as there are
+        atoms that could go either way, and a search that found none as if it found one."""
+        statistics = self.ctl.statistics
+        Solver.budget -= int(statistics["solving"]["solvers"]["conflicts"])
+        found = int(statistics["summary"]["models"]["enumerated"])
+        Solver.models -= max(1, found) * self.size
+        return found
+
+    def solve(self, assumptions=(), mode="auto", models=1, project="no", optimize="ignore", collect=None, limit=None):
+        """One search within the conflicts and models still left. Gives what collect made of each model, and whether there
+        was one. Where each model only adds to what may hold, or takes from what must, only the last one is read."""
+        room = self._room()
+        wanted = min(models, room) if models else room
+        self.conf.enum_mode, self.conf.models, self.conf.project, self.conf.opt_mode = mode, str(wanted), project, optimize
+        self.conf.solve_limit = str(Solver.budget)
+        seen, found, enough = [], False, False
+        if mode in ("brave", "cautious"):
+            result = self.ctl.solve(assumptions=_assumed(assumptions), on_last=lambda model: seen.append(collect(model)))
+            found = bool(result.satisfiable)
+        else:
+            with self.ctl.solve(assumptions=_assumed(assumptions), yield_=True) as handle:
+                for model in handle:
+                    found = True
+                    if collect is not None and (item := collect(model)) is not None:
+                        seen.append(item)
+                    if limit and len(seen) >= limit:
+                        enough = True
+                        handle.cancel()
+                        break
+                result = handle.get()
+        went = self._spent()
+        if result.unknown and not enough:
+            raise Stopped(f"The search stopped after {CONFLICTS:,} conflicts, before it had gone through every case")
+        if not enough and not result.exhausted and wanted < (models or wanted + 1) and went >= wanted:
+            raise Stopped(_TOO_MANY_MODELS)
+        # Reading a model's atoms here costs far more than clingo's search for them, so each atom read is counted too.
+        Solver.named -= sum(len(item) for item in seen if isinstance(item, (list, tuple)))
+        if Solver.named < 0:
+            raise Stopped(_TOO_MANY_NAMED.format(named=NAMED))
+        return seen, found
+
+    def core(self, assumptions):
+        """The assumptions that cannot all hold together, or None if they can."""
+        self._room()
+        self.conf.enum_mode, self.conf.models, self.conf.project, self.conf.opt_mode = "auto", "1", "no", "ignore"
+        self.conf.solve_limit = str(Solver.budget)
+        with self.ctl.solve(assumptions=_assumed(assumptions), yield_=True) as handle:
+            result = handle.get()
+            core = handle.core() if result.unsatisfiable else None
+        self._spent()
+        if result.unknown:
+            raise Stopped(f"The search stopped after {CONFLICTS:,} conflicts, before it had gone through every case")
+        return core
+
+    def literal(self, symbol):
+        found = self.ctl.symbolic_atoms[_as_grounded(symbol)]
+        return found.literal if found is not None else None
+
+    def fact(self, symbol):
+        found = self.ctl.symbolic_atoms[_as_grounded(symbol)]
+        return found is not None and found.is_fact
+
+
+def _assumed(assumptions):
+    return [(_as_grounded(symbol), value) for symbol, value in assumptions]
+
+
+def _wrapped(program, numbers, could=False):
+    """Refuse a program where an entry works out a number past what clingo's numbers hold."""
+    if numbers:
+        item = program.items[min(numbers)]
+        raise Refused(f"{item['where']} {'could work' if could else 'works'} out a number past 2,147,483,647, where clingo's numbers "
+                      "wrap round without a word, so the answer could not be trusted. Choose a larger unit, such as thousands")
+
+
+def _entry(program, message):
+    """The entry a message of clingo's is about, by its line."""
+    try:
+        line = int(message.split(":")[1])
+    except (IndexError, ValueError):
+        return "A rule"
+    return next((item["where"] for item in program.items if item["first"] <= line <= item["last"]), "A rule")
+
+
+_ADVICE = {
+    "OperationUndefined": "clingo would leave out that rule for those values without a word, so add a condition that keeps it to "
+                          "values where it is defined, such as N > 0",
+    "VariableUnbounded": "clingo would leave it out without a word, so give the variable a value from an atom first",
+    "GlobalVariable": "Work the value out in the condition instead, as in #sum { W,Z : a(Z), W = X*3 }",
+}
+
+
+def _undefined(program, message, code):
+    """A grounding message, pointed at the entry it is about, with what to change."""
+    first, *rest = message.strip().split("\n")
+    text = first.split(": ", 2)[-1].strip().rstrip(":")
+    detail = " ".join(part.strip() for part in rest)
+    return f"{_entry(program, message)}: {text}{f' ({detail})' if detail else ''}. {_ADVICE[code.name]}"
+
+
+def _grounding(program, said):
+    """Why clingo would not ground the program, pointed at the entry, with what to change."""
+    for code, message in said:
+        if message.startswith("<milfoil>") or code != C.MessageCode.RuntimeError:
+            continue
+        unsafe = re.findall(r"note: '([^']+)' is unsafe", message)
+        if unsafe:
+            names = " and ".join(dict.fromkeys(unsafe))
+            return (f"{_entry(program, message)}: {names} {'gets' if len(set(unsafe)) == 1 else 'get'} no value. Every variable in a "
+                    "rule needs its value from an atom in the same rule that is not under not, as X does in b(X) :- a(X)")
+        return f"{_entry(program, message)}: {message.strip().split(chr(10))[0].split(': ', 2)[-1]}"
+    return "clingo could not ground Milfoil's own checks of these rules, which is a fault in Milfoil. Write the rules more simply"
+
+
+def _guarded(statement, *names):
+    """The same statement, holding only while Milfoil's own atoms are true."""
+    return statement.update(body=[*statement.body, *(_atom(*name) for name in names)])
+
+
+def _not(name):
+    return A.Literal(_place(), A.Sign.Negation, A.SymbolicAtom(A.Function(_place(), name, [], 0)))
+
+
+def _strict(number, statement, item):
+    """A rule as the search reads it. A rule that can rule a case out by itself holds that part of it only while
+    __strict does, as a rule without a head does, so the combinations of the unknowns that can arise are found without
+    it: the bounds of a choice, as in { works(P) : person(P) } = 1, and a disjunction whose every part has a condition,
+    which holds nothing where no condition holds. A clash between an atom and its classical negation is guarded where
+    the program is grounded (_positive)."""
+    if item["constraint"]:
+        return [_guarded(statement, ("__strict",))]
+    head = statement.head
+    if head.ast_type.name == "Aggregate" and (head.left_guard is not None or head.right_guard is not None):
+        loose = statement.update(head=head.update(left_guard=None, right_guard=None))
+        return [_guarded(statement, ("__strict",)), _moved(loose.update(body=[*loose.body, _not("__strict")]))]
+    if head.ast_type.name == "Disjunction" and head.elements and all(element.condition for element in head.elements):
+        body = list(statement.body)
+        outside = [A.Variable(_place(), name) for name in sorted(_outside(body) - {"_"})]
+        none, some = _atom("__none", number, *outside), _atom("__some", number, *outside)
+        free = A.ConditionalLiteral(_place(), _atom("__free", number, *outside), [none, _not("__strict")])
+        return [statement.update(head=head.update(elements=[*head.elements, free])),
+                _rule(none, [*body, some.update(sign=A.Sign.Negation)]),
+                *(_rule(some, [*body, *element.condition]) for element in head.elements)]
+    return [statement]
+
+
+def _loose(statement):
+    """Whether a statement is a choice's copy without its bounds, which holds only while __strict does not."""
+    return statement.ast_type.name == "Rule" and any(
+        literal.ast_type.name == "Literal" and literal.sign == A.Sign.Negation and literal.atom.ast_type.name == "SymbolicAtom"
+        and literal.atom.symbol.ast_type.name == "Function" and literal.atom.symbol.name == "__strict" for literal in statement.body)
+
+
+def _outside(literals):
+    """The variables a rule's literals share with the rest of it: in an aggregate only those of its guards, for a
+    variable that occurs only inside one of its elements belongs to that element alone."""
+    found = set()
+    for literal in literals:
+        atom = literal.atom if literal.ast_type.name == "Literal" else None
+        if atom is not None and atom.ast_type.name in ("BodyAggregate", "Aggregate"):
+            found |= set().union(*(_variables(guard.term) for guard in (atom.left_guard, atom.right_guard) if guard is not None))
+        elif literal.ast_type.name != "ConditionalLiteral":
+            found |= _variables(literal)
+    return found
+
+
+_NEGATED = "__neg"  # -a(X) as clingo is given it: __neg(a(X)), an atom of Milfoil's own
+
+
+def _positive(statement, negated):
+    """The statement with each classically negated atom written as an atom of Milfoil's own: -works(anna) as
+    __neg(works(anna)), each signature so written added to negated. clingo rules out every case where an atom and its
+    negation both hold, whether __strict is set or not. Written so, that clash is a constraint of Milfoil's own, which
+    __strict guards as it guards every other. Only atoms change: a term such as the -p(X) in __read(1,-p(X)) stays."""
+    kind = statement.ast_type.name
+    if kind == "SymbolicAtom":
+        return statement.update(symbol=_unnegated(statement.symbol, negated))
+    if kind in ("Function", "SymbolicTerm", "Variable", "UnaryOperation", "BinaryOperation", "Interval", "Pool"):
+        return statement
+    changes = {}
+    for key in statement.child_keys:
+        child = getattr(statement, key)
+        if child is not None:
+            changes[key] = _positive(child, negated) if isinstance(child, A.AST) else [_positive(part, negated) for part in child]
+    return statement.update(**changes) if changes else statement
+
+
+def _unnegated(term, negated):
+    kind = term.ast_type.name
+    if kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+        inner = term.argument
+        if inner.ast_type.name == "Pool":
+            return inner.update(arguments=[_unnegated(A.UnaryOperation(part.location, A.UnaryOperator.Minus, part), negated)
+                                           for part in inner.arguments])
+        if inner.ast_type.name == "Function":
+            negated.add((inner.name, len(inner.arguments)))
+            return A.Function(term.location, _NEGATED, [inner], 0)
+        if inner.ast_type.name == "SymbolicTerm" and inner.symbol.type == C.SymbolType.Function:
+            negated.add((inner.symbol.name, len(inner.symbol.arguments)))
+            return A.Function(term.location, _NEGATED, [inner], 0)
+        return term
+    if kind == "SymbolicTerm" and term.symbol.type == C.SymbolType.Function and term.symbol.negative:
+        negated.add((term.symbol.name, len(term.symbol.arguments)))
+        return term.update(symbol=C.Function(_NEGATED, [_flipped(term.symbol)]))
+    if kind == "Pool":
+        return term.update(arguments=[_unnegated(part, negated) for part in term.arguments])
+    return term
+
+
+def _flipped(symbol):
+    return C.Function(symbol.name, symbol.arguments, not symbol.positive)
+
+
+def _as_grounded(symbol):
+    """An atom as clingo holds it: a classically negated one as an atom of Milfoil's own (_positive)."""
+    return C.Function(_NEGATED, [_flipped(symbol)]) if symbol.type == C.SymbolType.Function and symbol.negative else symbol
+
+
+def _clashes(negated, strict):
+    """For each signature written classically negated, a constraint that an atom and its negation never both hold,
+    guarded by __strict as every constraint is, where the program has it."""
+    found = []
+    for name, arity in sorted(negated):
+        terms = f"({','.join(f'_C{k}' for k in range(arity))})" if arity else ""
+        found.append(f":- {name}{terms}, {_NEGATED}({name}{terms}){', __strict' if strict else ''}.")
+    return " ".join(found)
+
+
+def _show(signatures):
+    """What to show of the atoms asked about. A classically negated atom is shown as the term it stands for, -a(X),
+    wherever Milfoil's own __neg(a(X)) holds."""
+    shown = []
+    for name, arity, positive in signatures:
+        if positive:
+            shown.append(f"#show {name}/{arity}.")
+        else:
+            terms = f"({','.join(f'_S{k}' for k in range(arity))})" if arity else ""
+            shown.append(f"#show -{name}{terms} : {_NEGATED}({name}{terms}).")
+    return " ".join(shown)
+
+
+_TOO_MANY_TERMS = ("Milfoil read more than {named:,} atoms and the terms in them, checking the numbers the rules made and reading "
+                   "the answers, before it had read every case. Narrow the ranges, such as 1..1000, or split the question")
+
+
+_TEXTS, _SIZES = {}, {}  # each atom read, written out once, and how long each term is written out
+
+
+def _text(symbol):
+    """An atom written out, once. The first time, its length counts against the answer's bytes before it is written,
+    so an atom whose terms double at each step ends the job at the size the parent reads, not past it. Every atom
+    read is in the answer at least once, so the answer would have run past that size anyway."""
+    text = _TEXTS.get(symbol)
+    if text is None:
+        _spend(_written(symbol))
+        text = _TEXTS[symbol] = str(symbol)
+    return text
+
+
+def _kept(answer):
+    """A new answer, its atoms counted against the answer's bytes once more, for the answer lists each of them again."""
+    _spend(sum(map(len, answer[0])) + sum(map(len, answer[1])))
+    return answer
+
+
+def _spend(size):
+    """Count bytes the answer will hold. Each count is less than they take in it, so a job stopped here would have
+    given an answer past the size the parent reads: it ends sooner, never otherwise."""
+    Solver.text -= size
+    if Solver.text < 0:
+        raise TooLong(f"The answer ran past {_in_bytes(ANSWER)}, more than Milfoil reads. Ask about fewer predicates, or split "
+                      "the question")
+
+
+def _written(symbol):
+    """How many characters a term takes written out, as str gives it, worked out once for each distinct term, whose
+    arguments are read once."""
+    todo = [(symbol, None)]
+    while todo:
+        top, arguments = todo[-1]
+        if top in _SIZES:
+            todo.pop()
+            continue
+        if arguments is None:
+            arguments = top.arguments if top.type == C.SymbolType.Function else ()
+            missing = [argument for argument in arguments if argument not in _SIZES]
+            if missing:
+                todo[-1] = (top, arguments)
+                todo.extend((argument, None) for argument in missing)
+                continue
+        if arguments:
+            count = len(arguments)
+            # name(a,b), -name(a,b), (a,b), and (a,) for a tuple of one
+            _SIZES[top] = (len(top.name) + (not top.positive) + 2 + sum(_SIZES[argument] for argument in arguments) + count - 1
+                           + (not top.name and count == 1))
+        else:
+            _SIZES[top] = len(str(top))
+        todo.pop()
+    return _SIZES[symbol]
+
+
+def _numbers(symbols):
+    """The largest number in these atoms. Each distinct atom and term is read once, however many atoms share it, and
+    each counts against the atoms the whole job may read, so a term made deep, or doubled at each step, as in
+    t(f(X,X),N+1) :- t(X,N), costs no more than the terms clingo made."""
+    largest, todo, seen = 0, list(symbols), set()
+    while todo:
+        symbol = todo.pop()
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        if len(seen) > Solver.named:
+            raise Stopped(_TOO_MANY_TERMS.format(named=NAMED))
+        if symbol.type == C.SymbolType.Number:
+            largest = max(largest, abs(symbol.number))
+        elif symbol.type == C.SymbolType.Function:
+            todo.extend(symbol.arguments)
+    Solver.named -= len(seen)
+    return largest
+
+
+def _parts(symbol):
+    """An atom in parts the page can put into words without clingo: its predicate and each argument."""
+    def part(argument):
+        if argument.type == C.SymbolType.Number:
+            return ["n", argument.number]
+        if argument.type == C.SymbolType.String:
+            return ["s", argument.string]
+        if argument.type == C.SymbolType.Function and not argument.arguments and argument.name:
+            return ["c", argument.name if argument.positive else "-" + argument.name]
+        return ["t", str(argument)]
+    return [f"{'' if symbol.positive else '-'}{symbol.name}/{len(symbol.arguments)}", [part(argument) for argument in symbol.arguments]]
+
+
+_KEYS = {}  # each atom's place among the atoms an answer lists, worked out once
+_RANKS = {}  # each term's rank at each level it sits at, in each order, so equal arguments share one rank
+LEVELS = 3  # how many levels below an atom go in clingo's order exactly, such as the 9 in late(date(2026,9,30))
+
+
+def _order(symbol):
+    """An atom's place among the atoms an answer lists: clingo's own order, by its signature and then its arguments, a
+    number by its value and a constant or a string by its characters, as far as LEVELS levels into its arguments, so
+    p(g(-3)) comes before p(g(3)), and date(2026,9,30) before date(2026,10,1). Below that, two terms alike in signature
+    go the shorter first and then by their text, so terms that grow at each step are listed smallest first. clingo's own
+    comparison of two deep atoms costs the square of their depth, counted nowhere. This one costs no more than their
+    text, which is counted before anything is built from it, and a term many atoms share is ranked once."""
+    key = _KEYS.get(symbol)
+    if key is None:
+        _text(symbol)
+        key = _KEYS[symbol] = _ranked(symbol, 0, True)
+    return key
+
+
+def _written_out(term):
+    text = str(term)  # part of an atom's text, counted with it
+    return len(text), text
+
+
+def _shallow(symbol):
+    """The same order as far as LEVELS levels into an atom's arguments, and no further. Nothing is written out for it,
+    so atoms alike that far keep the order they came in."""
+    return _ranked(symbol, 0, False)
+
+
+def _ranked(symbol, level, written):
+    """A term's rank as it sits level levels below an atom, worked out once for each: exact as far as LEVELS, and below
+    that by its length and text where written, or by nothing."""
+    found = _RANKS.get((symbol, level, written))
+    if found is None:
+        if level < LEVELS:
+            found = _rank(symbol, lambda term: tuple(_ranked(argument, level + 1, written) for argument in term.arguments))
+        else:
+            found = _rank(symbol, _written_out if written else lambda term: ())
+        _RANKS[(symbol, level, written)] = found
+    return found
+
+
+def _rank(symbol, inner):
+    """A term's place in clingo's order: #inf, numbers, constants, negated constants, strings, then terms with
+    arguments, by sign, by how many arguments, by name and then by inner(term), and #sup last."""
+    kind = symbol.type
+    if kind == C.SymbolType.Number:
+        return (1, symbol.number)
+    if kind == C.SymbolType.String:
+        return (4, symbol.string)
+    if kind == C.SymbolType.Function:
+        if not symbol.arguments:
+            return (2 if symbol.positive else 3, symbol.name)
+        return (5, not symbol.positive, len(symbol.arguments), symbol.name, inner(symbol))
+    return (0,) if kind == C.SymbolType.Infimum else (6,)
+
+
+# The work.
+
+def _limits(job):
+    """The limits the parent sets. Only it writes them, never the input."""
+    global GROUND, CONFLICTS, MODELS, NAMED, SECONDS, ANSWER
+    limits = job.get("limits") or {}
+    GROUND, CONFLICTS, MODELS, NAMED, SECONDS, ANSWER = (
+        int(limits.get(key, value)) for key, value in
+        (("ground", GROUND), ("conflicts", CONFLICTS), ("models", MODELS), ("named", NAMED), ("seconds", SECONDS),
+         ("answer", ANSWER)))
+    Solver.budget, Solver.models, Solver.named, Solver.text = CONFLICTS, MODELS, NAMED, ANSWER
+    _TEXTS.clear()
+    _SIZES.clear()
+    _KEYS.clear()
+
+
+def work(job):
+    program = Program(job)
+    unknown = [item["atom"] for item in program.unknowns]
+    facts = [statement for item in program.entries if item["section"] == "facts" for statement in item["statements"]]
+    choices = [item["statements"][0] for item in program.unknowns]
+    stated = ({signature for item in program.entries if item["section"] == "facts" for signature in item["made"]}
+              | {signature for item in program.unknowns for signature in item["made"]})
+    rules, probes = [], []
+    for number, item in enumerate(program.items):
+        counts = Counts(number)
+        for statement in item["statements"]:
+            if item["section"] == "rules":
+                rules += _strict(number, counts.rule(statement), item)
+            found = _number_probes(number, statement)
+            if statement.body:
+                found += _silent_probes(number, statement, stated)
+                found += _sum_probes(number, statement)
+            probes += [counts.rule(probe) for probe in found]
+        probes += counts.rules
+    probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
+    main = Solver(program, [*facts, *choices, *rules, *probes],
+                  "#external __strict. #show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
+    arises = [main.literal(atom) is not None for atom in unknown]
+
+    def fixed(mask):
+        """The unknowns as one combination has them. One whose condition never holds is not so, and needs no saying."""
+        return [(atom, bool(mask >> k & 1)) for k, atom in enumerate(unknown) if arises[k]]
+
+    def opened(model):
+        return sum(1 << k for k in range(len(unknown)) if model.contains(C.Function("__open", [C.Number(k)])))
+
+    noted, held = {"__wrap": set(), "__rem": set()}, [0]
+
+    def shown(model):
+        """The atoms a model shows, with Milfoil's own taken out: the unknowns whose condition holds go to held."""
+        found, held[0] = [], 0
+        for symbol in model.symbols(shown=True):
+            if symbol.name in noted:
+                noted[symbol.name].add(symbol.arguments[0].number)
+            elif symbol.name == "__open":
+                held[0] |= 1 << symbol.arguments[0].number
+            else:
+                found.append(symbol)
+        return found
+
+    # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out.
+    main.ctl.assign_external(C.Function("__strict"), False)
+    combos = {}
+    for mask in range(1 << len(unknown)):
+        if any(mask >> k & 1 and not arises[k] for k in range(len(unknown))):
+            continue  # Its condition never holds, so it cannot be so.
+        seen, found = main.solve(fixed(mask), collect=opened, limit=1)
+        if found:
+            combos[mask] = seen[0]
+    # Which of them the rules allow, and what follows in each.
+    main.ctl.assign_external(C.Function("__strict"), True)
+    answers, index, cases, atoms = [], {}, {}, {}
+    for mask in sorted(combos):
+        may, found = main.solve(fixed(mask), mode="brave", models=0, collect=shown)
+        if not found:
+            continue
+        must, _ = main.solve(fixed(mask), mode="cautious", models=0, collect=shown)
+        # Whose condition holds, as the rules have it: in every case of the combination. The pass that found it could
+        # arise holds without what only forbids, such as a choice's bounds, so its model can leave out what they make.
+        combos[mask] = held[0]
+        may, must = sorted(may[-1], key=_order), sorted(must[-1], key=_order)
+        for symbol in may:
+            atoms.setdefault(_text(symbol), symbol)
+        answer = (tuple(map(_text, must)), tuple(map(_text, may)))
+        if answer not in index:
+            index[answer] = len(answers)
+            answers.append(_kept(answer))
+        cases[mask] = index[answer]
+    _wrapped(program, sorted(noted["__wrap"]))
+    ruled = sorted(set(combos) - set(cases))
+    # Facts nobody stated that a rule reads and finds missing.
+    silent = {}
+    for atom in main.ctl.symbolic_atoms.by_signature("__read", 2):
+        number, read_atom = atom.symbol.arguments
+        if read_atom.type == C.SymbolType.Function and read_atom.name and main.literal(read_atom) is None:
+            silent[read_atom] = min(silent.get(read_atom, number.number), number.number)
+    out = dict(unknowns=[dict(atom=str(atom), arises=arises[k]) for k, atom in enumerate(unknown)],
+               combos=[[mask, combos[mask], cases.get(mask, -1)] for mask in sorted(combos)],
+               answers=[dict(must=list(must), may=list(may)) for must, may in answers],
+               dropped=[program.items[k]["id"] for k in sorted(noted["__rem"])],
+               largest=main.largest, ground=[main.ground], ruled=[], ruled_more=0)
+    if ruled or not cases:
+        _give_up(program, unknown, arises, ruled, cases, out)
+    reference = sum(1 << k for k, item in enumerate(job["unknowns"]) if item.get("usual"))
+    _doubts(program, [*facts, *choices, *rules, *probes], unknown, arises, silent, reference, combos, out, atoms)
+    # Every atom once, in the order each answer lists its atoms in, so the parent can list them so too.
+    out["atoms"] = {text: _parts(symbol) for text, symbol in sorted(atoms.items(), key=lambda item: _order(item[1]))}
+    if program.claim is not None:
+        out["claim"] = str(program.claim)  # as clingo writes it, as every atom of the answer is written
+    out["conflicts"] = CONFLICTS - Solver.budget
+    out["models"] = MODELS - Solver.models
+    out["named"] = NAMED - Solver.named
+    return out
+
+
+def _give_up(program, unknown, arises, ruled, cases, out):
+    """The fewest rules or facts to give up so that a case fits, and a set that cannot all hold together."""
+    givable = [k for k, item in enumerate(program.entries) if not item["fixed"]]
+    statements = []
+    for k, item in enumerate(program.entries):
+        statements += [_guarded(statement, ("__keep", k)) if k in givable else statement for statement in item["statements"]]
+    statements += [item["statements"][0] for item in program.unknowns]
+    own = " ".join(f"{{ __keep({k}) }}. :~ not __keep({k}). [1@0,{k}]" for k in givable) + " #project __keep/1. #show __keep/1."
+    solver = Solver(program, statements, own, strict=False)  # here every rule holds in full, and so does every clash
+    keep = {k: C.Function("__keep", [C.Number(k)]) for k in givable}
+    literal = {k: solver.literal(atom) for k, atom in keep.items()}
+
+    def dropped(model):
+        if not model.optimality_proven:
+            return None
+        return tuple(program.entries[k]["id"] for k in givable if not model.contains(keep[k]))
+
+    def fewest(assumptions):
+        seen, _ = solver.solve(assumptions, models=0, project="project", optimize="optN", collect=dropped, limit=GIVE_UP + 1)
+        unique = sorted(set(seen), key=lambda ids: (len(ids), [(i[0], int(i[1:])) for i in ids]))
+        return [list(ids) for ids in unique[:GIVE_UP]], len(unique) > GIVE_UP
+
+    def clash(assumptions):
+        """Rules and facts that cannot all hold, whatever else is given up, and each of them needed for that."""
+        core = solver.core([*assumptions, *((keep[k], True) for k in givable)])
+        if core is None:
+            return None
+        inside = [k for k in givable if literal[k] is not None and literal[k] in set(core)]
+        for k in list(inside):
+            trial = [j for j in inside if j != k]
+            if solver.core([*assumptions, *((keep[j], True) for j in trial)]) is not None:
+                inside = trial
+        return [program.entries[k]["id"] for k in inside]
+
+    def fix(mask):
+        return [(atom, bool(mask >> k & 1)) for k, atom in enumerate(unknown) if arises[k]]
+
+    if not cases:
+        sets, more = fewest([])
+        out["none"] = dict(give_up=sets, more=more, clash=clash([]))
+    for number, mask in enumerate(ruled[:RULED]):
+        sets, more = fewest(fix(mask))
+        out["ruled"].append([mask, dict(give_up=sets, more=more, clash=clash(fix(mask)) if number < CLASHES else None)])
+    out["ruled_more"] = max(0, len(ruled) - RULED)
+    out["ground"].append(solver.ground)
+
+
+def _doubts(program, statements, unknown, arises, silent, reference, combos, out, atoms):
+    """Each fact nobody stated that a rule read as not so, tried as if it were so, alone, in each combination of the
+    unknowns that can arise: in every one where TRIES allows it, or else in as many as it allows, the ones nearest the
+    combination the answer is read at first. Every fact tried is tried in the same combinations, and each try is charged
+    to the conflicts and models of the whole job. Where those run out, the facts not yet tried in full are left out.
+
+    Gives, for each fact tried, its answer in each combination as an index into silent_answers, or -1 where no case would
+    fit. A fact that would drive a number past what clingo's numbers hold is left out and counted in silent_wrapped."""
+    out.update(silent=[], silent_read=len(silent), silent_answers=[], silent_in=0, silent_wrapped=0, silent_left=None)
+    if not silent or not combos:
+        return
+    near = min(combos, key=lambda mask: (bin(mask ^ reference).count("1"), mask))
+    out["doubted_at"] = near
+    facts = sorted(silent, key=lambda atom: (silent[atom], _shallow(atom)))[:SILENT]
+    where = sorted(combos, key=lambda mask: (bin(mask ^ near).count("1"), mask))[:max(1, TRIES // len(facts))]
+    out["silent_in"] = len(where)
+    try:
+        solver = Solver(program, [*statements, *_chosen(facts)], "#external __strict. #show __wrap/1. " + _show(program.shown))
+    except Refused:
+        out["silent_left"] = "numbers"  # a fact nobody stated drives a number too far, so none can be tried
+        return
+    except Grew:
+        out["silent_left"] = "grew"  # with them, the rules would grow past what is counted
+        return
+    except TooLong:
+        raise
+    except Stopped:
+        out["silent_left"] = "stopped"  # what the whole job may read ran out on reading what the rules then make
+        return
+    solver.ctl.assign_external(C.Function("__strict"), True)
+    index, answers = {}, []
+
+    def shown(model):
+        return list(model.symbols(shown=True))  # read while the model lasts, and counted as atoms read
+
+    try:
+        for atom in facts:
+            tried, wraps = [], False
+            for mask in where:
+                assumptions = ([(other, bool(mask >> k & 1)) for k, other in enumerate(unknown) if arises[k]] +
+                               [(other, other == atom) for other in facts])
+                may, possible = solver.solve(assumptions, mode="brave", models=0, collect=shown)
+                if not possible:
+                    tried.append([mask, -1])
+                    continue
+                must, _ = solver.solve(assumptions, mode="cautious", models=0, collect=shown)
+                wraps = any(symbol.name == "__wrap" for symbol in may[-1])
+                if wraps:
+                    break
+                may, must = sorted(may[-1], key=_order), sorted(must[-1], key=_order)
+                answer = (tuple(map(_text, must)), tuple(map(_text, may)))
+                for symbol in may:
+                    atoms.setdefault(_text(symbol), symbol)
+                if answer not in index:
+                    index[answer] = len(answers)
+                    answers.append(_kept(answer))
+                tried.append([mask, index[answer]])
+            if wraps:
+                out["silent_wrapped"] += 1
+                continue
+            atoms.setdefault(_text(atom), atom)
+            out["silent"].append(dict(atom=_text(atom), by=program.items[silent[atom]]["id"], at=tried))
+    except TooLong:
+        raise
+    except Stopped:
+        out["silent_left"] = "stopped"  # the search ran out before every fact was tried; those tried in full stand
+    out["silent_answers"] = [dict(must=list(must), may=list(may)) for must, may in answers]
+    out["ground"].append(solver.ground)
+
+
+def _warm():
+    """Load whatever clingo loads lazily, while files can still be opened."""
+    ctl = C.Control(["--seed=1"], logger=lambda code, message: None)
+    ctl.register_observer(Counter())
+    with A.ProgramBuilder(ctl) as builder:
+        A.parse_string("#external e. { a; c }. b :- a, e. :~ c. [1@0] #show b/0. #project a/0.", builder.add)
+    ctl.ground([("base", [])])
+    ctl.assign_external(C.Function("e"), True)
+    for mode, opt in (("cautious", "ignore"), ("brave", "ignore"), ("auto", "optN")):
+        ctl.configuration.solve.enum_mode, ctl.configuration.solve.models, ctl.configuration.solve.opt_mode = mode, "0", opt
+        with ctl.solve(yield_=True, assumptions=[(C.Function("a"), True)]) as handle:
+            for model in handle:
+                model.symbols(shown=True)
+                model.optimality_proven
+            handle.get()
+    with ctl.solve(yield_=True, assumptions=[(C.Function("b"), False), (C.Function("a"), True)]) as handle:
+        handle.get()
+        handle.core()
+    ctl.configuration.solve.enum_mode, ctl.configuration.solve.models, ctl.configuration.solve.opt_mode = "brave", "0", "ignore"
+    result = ctl.solve(assumptions=[(C.Function("a"), True)], on_last=lambda model: model.symbols(shown=True))
+    result.exhausted, result.unknown, result.satisfiable
+    list(ctl.symbolic_atoms.by_signature("b", 0))
+    ctl.statistics["solving"]["solvers"]["conflicts"]
+    ctl.statistics["summary"]["models"]["enumerated"]
+    C.parse_term("a(1)")
+    json.dumps({"warm": [1, "a"]})
+
+
+def main():
+    global C, A
+    out, sys.stdout = sys.stdout, sys.stderr  # Libraries may print. Only the answer leaves here.
+    job = json.load(sys.stdin)
+    try:
+        import clingo
+        import clingo.ast
+    except ImportError:  # This process may not see the packages the one that started it saw.
+        json.dump(dict(unavailable=True), out)
+        out.flush()
+        return
+    C, A = clingo, clingo.ast
+    _limits(job)
+    _warm()
+    resource.setrlimit(resource.RLIMIT_CPU, (SECONDS, SECONDS + 5))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (0, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))  # From here no file opens.
+    try:
+        answer = work(job)
+    except (Refused, Stopped) as error:
+        answer = dict(error=str(error), stopped=isinstance(error, Stopped))
+    except Exception as error:  # clingo reports its own errors as RuntimeError. Anything else is a fault here, said plainly.
+        answer = dict(error=" ".join(f"{type(error).__name__}: {error}".split())[:300], stopped=False)
+    text = json.dumps(answer)  # ASCII only, so its length is its size in bytes
+    if len(text) > ANSWER:
+        text = json.dumps(dict(error=f"The answer ran past {_in_bytes(ANSWER)}, more than Milfoil reads. Ask about fewer predicates, "
+                                     "or split the question", stopped=True))
+    out.write(text)
+    out.flush()
+
+
+def _in_bytes(count):
+    """A number of bytes in words."""
+    return f"{count >> 20:,} MB" if count >= 1 << 20 and not count % (1 << 20) else f"{count:,} bytes"
+
+
+if __name__ == "__main__":
+    main()

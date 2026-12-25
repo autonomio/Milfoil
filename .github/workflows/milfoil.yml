@@ -31,7 +31,7 @@ jobs:
           '
   solver-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -103,7 +103,7 @@ jobs:
         run: |
           command -v ccx
           command -v lake
-          python -m unittest discover -s tests -v
+          python scripts/run_tests.py
       - name: Replay bounded chat memory under pressure
         run: python -m benchmark.chat_memory
       - name: Replay stable, changing and ambiguous user choices

@@ -1,0 +1,491 @@
+[
+ {
+  "name": "till",
+  "field": "everyday life",
+  "question": "With one till open from 9 to 5, will customers wait under 3 minutes on average?",
+  "model": {
+   "quantities": {
+    "minutes_between": {
+     "low": 2,
+     "high": 3,
+     "best": 2.5,
+     "unit": "min"
+    },
+    "seconds_at_till": {
+     "low": 75,
+     "high": 110,
+     "best": 92.5,
+     "unit": "s"
+    }
+   },
+   "result": "average_wait",
+   "unit": "min",
+   "formula": "(seconds_at_till / 60) ** 2 / (minutes_between - seconds_at_till / 60)",
+   "while": [
+    "seconds_at_till / 60 < minutes_between"
+   ],
+   "claim": [
+    "<",
+    3
+   ]
+  },
+  "steps": {
+   "unit": "min",
+   "come": {
+    "every": "minutes_between",
+    "until": 480,
+    "who": "customers"
+   },
+   "steps": [
+    {
+     "name": "till",
+     "takes": "seconds_at_till / 60",
+     "places": 1
+    }
+   ],
+   "measure": {
+    "of": "wait",
+    "take": "average"
+   }
+  },
+  "second": {
+   "share": 0.69325,
+   "runs": 4000,
+   "best": 0.79925,
+   "days": 4000,
+   "how": "A plain simulation written apart from SimPy and the replay rule: each comes, and at each step takes the earliest free place, first come first served, with luck drawn afresh. The steady-state formula for one till gives 2.48 min at the best guess; a day that starts empty averages 2.37."
+  }
+ },
+ {
+  "name": "appeals",
+  "field": "rules or law",
+  "question": "The law gives the appeals board 30 days to decide. With two members hearing appeals and one clerk writing decisions, will at least 90% of this year's appeals be decided in time?",
+  "model": {
+   "quantities": {
+    "days_between_appeals": {
+     "low": 2,
+     "high": 3,
+     "best": 2.4,
+     "unit": "days"
+    },
+    "days_per_hearing": {
+     "low": 3.5,
+     "high": 4.5,
+     "best": 4,
+     "unit": "days"
+    },
+    "days_to_write": {
+     "low": 0.3,
+     "high": 0.7,
+     "best": 0.5,
+     "unit": "days"
+    }
+   },
+   "result": "share_decided_in_time",
+   "unit": "%",
+   "formula": "100 * (1 - (days_per_hearing / days_between_appeals) ** 2 / (2 + days_per_hearing / days_between_appeals) * exp(-(2 / days_per_hearing - 1 / days_between_appeals) * (30 - days_per_hearing - days_to_write)))",
+   "while": [
+    "days_per_hearing / days_between_appeals < 2"
+   ],
+   "claim": [
+    ">=",
+    90
+   ]
+  },
+  "steps": {
+   "unit": "days",
+   "come": {
+    "every": "days_between_appeals",
+    "until": 365,
+    "who": "appeals"
+   },
+   "steps": [
+    {
+     "name": "hearing",
+     "takes": "days_per_hearing",
+     "places": 2,
+     "uneven": 0.8
+    },
+    {
+     "name": "written decision",
+     "takes": "days_to_write",
+     "places": 1,
+     "uneven": 0.5
+    }
+   ],
+   "measure": {
+    "of": "time in",
+    "take": "share within",
+    "than": 30
+   },
+   "run": "year"
+  },
+  "second": {
+   "share": 0.8642,
+   "runs": 4000,
+   "best": 0.8868,
+   "days": 4000,
+   "how": "A plain simulation written apart from SimPy and the replay rule: each comes, and at each step takes the earliest free place, first come first served, with luck drawn afresh."
+  }
+ },
+ {
+  "name": "emergency",
+  "field": "health",
+  "question": "Over a 12-hour evening shift, will the emergency department see 95% of patients within 4 hours?",
+  "model": {
+   "quantities": {
+    "minutes_between_patients": {
+     "low": 10,
+     "high": 15,
+     "best": 12,
+     "unit": "min"
+    },
+    "minutes_with_doctor": {
+     "low": 20,
+     "high": 30,
+     "best": 25,
+     "unit": "min"
+    }
+   },
+   "result": "share_within_4_hours",
+   "unit": "%",
+   "formula": "100 * (1 - min(1, 4.5 * (minutes_with_doctor / minutes_between_patients / 3) ** 3) * exp(-(3 / minutes_with_doctor - 1 / minutes_between_patients) * (240 - 5 - minutes_with_doctor - 13.5)))",
+   "while": [
+    "minutes_with_doctor / minutes_between_patients < 3"
+   ],
+   "claim": [
+    ">=",
+    95
+   ]
+  },
+  "steps": {
+   "unit": "min",
+   "come": {
+    "every": "minutes_between_patients",
+    "until": 720,
+    "who": "patients"
+   },
+   "steps": [
+    {
+     "name": "triage nurse",
+     "takes": 5,
+     "places": 1,
+     "uneven": 0.5
+    },
+    {
+     "name": "doctor",
+     "takes": "minutes_with_doctor",
+     "places": 3,
+     "uneven": 1
+    },
+    {
+     "name": "tests",
+     "takes": 45,
+     "places": 2,
+     "uneven": 0.7,
+     "share": 0.3
+    }
+   ],
+   "measure": {
+    "of": "time in",
+    "take": "share within",
+    "than": 240
+   },
+   "run": "shift"
+  },
+  "second": {
+   "share": 0.9695,
+   "runs": 4000,
+   "best": 0.9752,
+   "days": 4000,
+   "how": "A plain simulation written apart from SimPy and the replay rule: each comes, and at each step takes the earliest free place, first come first served, with luck drawn afresh."
+  }
+ },
+ {
+  "name": "cafe",
+  "field": "money or business",
+  "question": "With three baristas from 7 to 10 and a rush from 8 to 9, will 95% of customers wait under 8 minutes for their coffee?",
+  "model": {
+   "quantities": {
+    "minutes_between_orders": {
+     "low": 0.9,
+     "high": 1.3,
+     "best": 1.1,
+     "unit": "min"
+    },
+    "minutes_per_order": {
+     "low": 2,
+     "high": 2.8,
+     "best": 2.4,
+     "unit": "min"
+    }
+   },
+   "result": "wait_for_95_in_100",
+   "unit": "min",
+   "formula": "max(0, 60 * (1.8 / minutes_between_orders - 3 / minutes_per_order)) * minutes_per_order / 3 + minutes_per_order",
+   "claim": [
+    "<",
+    8
+   ]
+  },
+  "steps": {
+   "unit": "min",
+   "come": {
+    "every": "minutes_between_orders",
+    "until": 180,
+    "busier": [
+     [
+      60,
+      120,
+      1.8
+     ]
+    ],
+    "who": "customers"
+   },
+   "steps": [
+    {
+     "name": "barista",
+     "takes": "minutes_per_order",
+     "places": 3,
+     "uneven": 0.6
+    }
+   ],
+   "measure": {
+    "of": "wait",
+    "take": "percentile",
+    "p": 95
+   },
+   "run": "morning"
+  },
+  "second": {
+   "share": 0.1535,
+   "runs": 4000,
+   "best": 0.0530625,
+   "days": 16000,
+   "how": "A plain simulation written apart from SimPy and the replay rule: each comes, and at each step takes the earliest free place, first come first served, with luck drawn afresh, with the rush drawn by thinning a faster stream."
+  }
+ },
+ {
+  "name": "server",
+  "field": "engineering or science",
+  "question": "With four workers, will 99 in 100 requests get an answer within one second during a busy half minute?",
+  "model": {
+   "quantities": {
+    "seconds_between_requests": {
+     "low": 0.04,
+     "high": 0.06,
+     "best": 0.05,
+     "unit": "s"
+    },
+    "seconds_per_request": {
+     "low": 0.12,
+     "high": 0.18,
+     "best": 0.15,
+     "unit": "s"
+    }
+   },
+   "result": "slowest_answer_for_99_in_100",
+   "unit": "s",
+   "formula": "seconds_per_request * 4.6 + seconds_per_request * 1.6 * (seconds_per_request / seconds_between_requests / 4) ** 4 / (1 - seconds_per_request / seconds_between_requests / 4) * 4.6",
+   "while": [
+    "seconds_per_request / seconds_between_requests < 4"
+   ],
+   "claim": [
+    "<",
+    1
+   ]
+  },
+  "steps": {
+   "unit": "s",
+   "come": {
+    "every": "seconds_between_requests",
+    "until": 30,
+    "who": "requests"
+   },
+   "steps": [
+    {
+     "name": "worker",
+     "takes": "seconds_per_request",
+     "places": 4,
+     "uneven": 1.5
+    }
+   ],
+   "measure": {
+    "of": "time in",
+    "take": "percentile",
+    "p": 99
+   },
+   "run": "half minute"
+  },
+  "second": {
+   "share": 0.2285,
+   "runs": 2000,
+   "best": 0.074,
+   "days": 1000,
+   "how": "A plain simulation written apart from SimPy and the replay rule: each comes, and at each step takes the earliest free place, first come first served, with luck drawn afresh."
+  }
+ },
+ {
+  "name": "friend",
+  "field": "relationships",
+  "question": "My friend writes about every 12 days. Is a month without a word unusual over a year?",
+  "model": {
+   "quantities": {
+    "days_between_messages": {
+     "low": 8,
+     "high": 16,
+     "best": 12,
+     "unit": "days"
+    }
+   },
+   "result": "longest_silence",
+   "unit": "days",
+   "formula": "days_between_messages * (log(365 / days_between_messages) + 0.5772)",
+   "claim": [
+    "<",
+    30
+   ]
+  },
+  "steps": {
+   "unit": "days",
+   "come": {
+    "every": "days_between_messages",
+    "until": 365,
+    "who": "messages"
+   },
+   "measure": {
+    "of": "gap",
+    "take": "longest"
+   },
+   "run": "year"
+  },
+  "second": {
+   "share": 0.0848,
+   "runs": null,
+   "best": 0.0467,
+   "days": null,
+   "how": "Exact, without drawing: the chance that no silence reaches 30 days solves a renewal equation over the year, averaged over the range of days between messages."
+  }
+ },
+ {
+  "name": "bookclub",
+  "field": "taste or culture",
+  "question": "Eight of us each talk about the book in turn. Will everyone have spoken within 75 minutes?",
+  "model": {
+   "quantities": {
+    "minutes_each": {
+     "low": 6,
+     "high": 10,
+     "best": 8,
+     "unit": "min"
+    }
+   },
+   "result": "minutes_until_all_have_spoken",
+   "unit": "min",
+   "formula": "8 * minutes_each",
+   "claim": [
+    "<=",
+    75
+   ]
+  },
+  "steps": {
+   "unit": "min",
+   "come": {
+    "together": 8,
+    "who": "members"
+   },
+   "steps": [
+    {
+     "name": "turn to speak",
+     "takes": "minutes_each",
+     "places": 1,
+     "uneven": 0.6
+    }
+   ],
+   "measure": {
+    "of": "done",
+    "take": "longest"
+   },
+   "run": "evening"
+  },
+  "second": {
+   "share": 0.7628,
+   "runs": null,
+   "best": 0.7989,
+   "days": null,
+   "how": "Exact, without drawing: eight turns in a row add up to one gamma distribution, so its chance of ending within 75 minutes is read off directly."
+  }
+ },
+ {
+  "name": "clinic",
+  "field": "my choice: a vaccination clinic",
+  "question": "Booked every 2 minutes for 4 hours, through one check-in desk and two vaccinators, will nobody wait more than 10 minutes?",
+  "model": {
+   "quantities": {
+    "minutes_to_check_in": {
+     "low": 1,
+     "high": 1.8,
+     "best": 1.4,
+     "unit": "min"
+    },
+    "minutes_per_jab": {
+     "low": 3,
+     "high": 4.5,
+     "best": 3.6,
+     "unit": "min"
+    }
+   },
+   "result": "longest_wait",
+   "unit": "min",
+   "formula": "4 * (minutes_to_check_in / 2) / (1 - minutes_to_check_in / 2) * minutes_to_check_in / 2 + 4 * (minutes_per_jab / 4) ** 2 / (1 - minutes_per_jab / 4) * minutes_per_jab / 2 * 0.625",
+   "while": [
+    "minutes_to_check_in < 2",
+    "minutes_per_jab < 4"
+   ],
+   "claim": [
+    "<",
+    10
+   ]
+  },
+  "steps": {
+   "unit": "min",
+   "come": {
+    "every": 2,
+    "uneven": 0,
+    "until": 240,
+    "who": "people"
+   },
+   "steps": [
+    {
+     "name": "check-in desk",
+     "takes": "minutes_to_check_in",
+     "places": 1,
+     "uneven": 1
+    },
+    {
+     "name": "vaccinator",
+     "takes": "minutes_per_jab",
+     "places": 2,
+     "uneven": 0.5
+    },
+    {
+     "name": "observation",
+     "takes": 15,
+     "places": 0,
+     "uneven": 0
+    }
+   ],
+   "measure": {
+    "of": "wait",
+    "take": "longest"
+   }
+  },
+  "second": {
+   "share": 0.4395,
+   "runs": 4000,
+   "best": 0.4178,
+   "days": 4000,
+   "how": "A plain simulation written apart from SimPy and the replay rule: each comes, and at each step takes the earliest free place, first come first served, with luck drawn afresh, with people booked at 2, 4, ... 238 minutes."
+  }
+ }
+]

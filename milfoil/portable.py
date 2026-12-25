@@ -11,9 +11,10 @@ from .follow_up import FollowUp
 from .execution import Justification, match_work, resolve, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
-from .inquiry import (Answer, Design, Formulation, KeptRerun, Layout, Limit, NoRun,
+from .inquiry import (Answer, Design, Formulation, KeptPull, KeptRerun, Layout, Limit, NoRun,
                       _coverage, _design, _played, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
+from .project_world import Pin
 from .public_data import MAX_SOURCES, Source
 from .tracing import destination
 from .world import check_update
@@ -39,6 +40,7 @@ class _Check(Record):
 
 
 class _Turn(Record):
+    world: Pin | None = None
     follow_up: FollowUp | None = None
     input: str = Field(max_length=16000)
     selected: str
@@ -67,7 +69,7 @@ class _Thread(Record):
     turns: list[_Turn] = Field(min_length=1)
     origin: _Origin | None = None
     # Omitted when nothing is kept, so a thread without kept reruns keeps its earlier bytes.
-    kept: list[KeptRerun] = Field(default_factory=list, min_length=1)
+    kept: list[KeptRerun | KeptPull] = Field(default_factory=list, min_length=1)
 
 
 def pack(thread, layout):
@@ -193,6 +195,12 @@ def _check_receipt(check, design, previous):
 
 def _check_reference(previous, ref):
     """An inspected point, concept or frame must exist on the preceding canvas."""
+    if "pulled" in ref:
+        selection = dict(check=ref.get("check"), claim=ref.get("claim"), fixed=ref["pulled"])
+        Layout(inspect=selection).check([previous])
+        if canonical(_reference(previous, selection)) != canonical(ref):
+            raise ValueError("Invalid reference to the previous canvas")
+        return
     selection = {k: ref[k] for k in ("element", "progress", "case", "index", "selected", "parameters") if k in ref}
     if "rerun" in ref:
         # A rerun names the givens the reader changed. The canvas check below keeps them to held inputs.
@@ -252,7 +260,10 @@ def _check_thread(thread):
             if turn.id != digest({k: v for k, v in raw.items() if k != "id"}):
                 raise ValueError(f"Turn {n} integrity check failed")
             validate_answer(turn.answer, raw["checks"], sources=raw.get("sources", []))
-            if turn.answer.supersedes or "findings" in raw["answer"] or turn.answer.contrast:
+            if turn.world and not turn.world.claims.keys() <= {
+                    key for finding in turn.answer.findings or [] for key in finding.premise_claim_ids}:
+                raise ValueError(f"Turn {n} names a project claim that no finding relies on")
+            if turn.world or turn.answer.supersedes or "findings" in raw["answer"] or turn.answer.contrast:
                 check_update(raw, thread["turns"][:n - 1])
             if turn.checks and "justifications" in raw:
                 match_work(turn.answer.derivations, raw["justifications"])

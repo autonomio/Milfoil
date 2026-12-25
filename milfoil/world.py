@@ -52,19 +52,28 @@ def _supported(premises):
     return supported
 
 
-def _history(turns, *, remove=()):
+def inherited(turns):
+    """Project claims these turns rely on, as stated when they were cited."""
+    return {key: text for turn in turns for key, text in turn.get("world", {}).get("claims", {}).items()}
+
+
+def _history(turns, *, remove=(), withdrawn=()):
+    """Each finding's latest record, then the IDs that stand: findings and the project claims they rest on."""
     entries, retired = {}, set()
     for turn in turns:
-        retired.update(turn["answer"].get("supersedes", []))
+        world = turn.get("world", {})
+        # A project can support a claim again. Citing it then puts it back.
+        retired.difference_update(world.get("claims", ()))
+        retired.update(turn["answer"].get("supersedes", []), world.get("withdrawn", []))
         # Match research_state: newest turn, first check per receipt in that turn.
         for check, finding in reversed(list(_entries(turn))):
             key = record_ids(check)[0]
             retired.discard(key)
             entries[key] = (turn, check, finding)
-    retired.update(remove)
-    premises = {key: (finding or {}).get("premise_claim_ids", [])
-                for key, (_, _, finding) in entries.items() if key not in retired}
-    return entries, _supported(premises)
+    retired.update(remove, withdrawn)
+    premises = dict.fromkeys(inherited(turns), ())
+    premises.update((key, (finding or {}).get("premise_claim_ids", [])) for key, (_, _, finding) in entries.items())
+    return entries, _supported({key: rests for key, rests in premises.items() if key not in retired})
 
 
 def completed(book):
@@ -90,14 +99,23 @@ def claim_detail(check, replayed, finding):
                 request=check["request"], response=check["response"])
 
 
-def claim_reader(book):
+def claim_reader(book, project=None, asked=None):
     """Pin reads to completed checks on this branch. Never expose the transcript."""
     turns = completed(book)
-    entries, active = _history(turns)
+    entries, active = _history(turns, withdrawn=project.withdrawn if project else ())
     history = CausalHistory(turns)
     claims, links = {}, []
+    outside = {key: dict(statement=text) for key, text in inherited(turns).items()}
+    claims.update((key, dict(record, state="active" if key in active else "retired"))
+                  for key, record in outside.items())
+    for key, statement, edges, record in project.rows(turns, asked) if project else ():
+        outside[key] = record
+        claims[key] = dict(statement=statement, state="active")
+        links.extend((key, *edge) for edge in edges)
 
     def detail(key):
+        if key in outside:
+            return outside[key]
         if key in history.records:
             return json.loads(canonical(history.records[key]))  # Same inspection page offsets as SQLite.
         turn, check, finding = entries[key]
@@ -137,31 +155,40 @@ def check_update(turn, previous):
             raise ValueError("Repeated checks must agree on their premises")
         if key in removed:
             raise ValueError("A repeated check cannot supersede itself")
-    if removed or any(support.values()):
+    lost = turn.get("world", {}).get("withdrawn", [])
+    if removed or lost or any(support.values()):
         _, active = _history(previous)
+        if not active.issuperset(lost):
+            raise ValueError("A project can only withdraw claims that this thread still held")
         if len(set(removed)) != len(removed) or not active.issuperset(removed):
             raise ValueError("Only supersede distinct active claim IDs from this thread")
         # A correction can invalidate other claims which depend on its targets.
-        available = _history(previous, remove=removed)[1] if removed else active
+        available = _history(previous, remove=removed, withdrawn=lost)[1] if removed or lost else active
+        available = available.union(inherited([turn]))
         for premises in support.values():
             if len(set(premises)) != len(premises) or not available.issuperset(premises):
-                raise ValueError("Use distinct active premises from earlier turns in this thread")
+                raise ValueError("Use distinct active premises from earlier turns or the project's world")
         if any(support.values()):
             _history([*previous, turn])  # Reject cycles through repeated receipt IDs.
 
 
-def continuation(book, *, legacy=False, worker=False, reserved=0):
+def continuation(book, *, legacy=False, worker=False, reserved=0, withdrawn=()):
     turns = completed(book)
-    state = research_state(book["id"], turns, legacy=legacy, worker=worker, reserved=reserved)
+    state = research_state(book["id"], turns, legacy=legacy, worker=worker, reserved=reserved, withdrawn=withdrawn)
     return dict(continue_research=bool(turns), research_state=state)
 
 
-def research_state(thread, turns, *, legacy=False, worker=False, reserved=0, delta=False):
+def research_state(thread, turns, *, legacy=False, worker=False, reserved=0, delta=False, withdrawn=()):
     """Only completed turns from this branch. Keep each claim and its support together."""
     state = dict(kind="milfoil.research-state", protocol="1.5",
                  provenance=dict(thread=thread, revision=turns[-1]["id"] if turns else None),
                  claims=[], sources=[], evidence=[], next_questions=[], focus=None, files=[],
                  coverage=dict(omitted=False))
+    project = inherited(turns)
+    if project:
+        standing = _history(turns, withdrawn=withdrawn)[1]
+        project = {key: text for key, text in project.items() if key in standing}
+        state["world"] = turns[-1].get("world", {}) | dict(claims=[dict(id=k, statement=v) for k, v in project.items()])
     remaining = WORLD_BYTES - size(state) - reserved
     claim_budget = INITIAL_CLAIM_BYTES if worker else WORLD_BYTES
     if turns:
@@ -176,7 +203,7 @@ def research_state(thread, turns, *, legacy=False, worker=False, reserved=0, del
         else:
             state["coverage"]["omitted"] = True
 
-    seen, paths = set(), set()
+    seen, paths = set(withdrawn), set()
     for index in reversed(range(len(turns))):
         turn = turns[index]
         for check, finding in _entries(turn):
@@ -199,7 +226,7 @@ def research_state(thread, turns, *, legacy=False, worker=False, reserved=0, del
                 state["coverage"]["omitted"] = True
                 if worker:
                     claim_budget = 0  # No need to render every older receipt to start a turn.
-        seen.update(turn["answer"].get("supersedes", []))
+        seen.update(turn["answer"].get("supersedes", []), turn.get("world", {}).get("withdrawn", []))
         for item in files_for(turn["answer"]):
             if item["path"] in paths:
                 continue
@@ -215,8 +242,9 @@ def research_state(thread, turns, *, legacy=False, worker=False, reserved=0, del
     # never export dangling references or silently drop a joint premise.
     if not delta and any(row["premise_claim_ids"] for row in state["evidence"]):
         keys = [c["id"] for c in state["claims"]]
-        included = _supported({k: e["premise_claim_ids"] for k, e in zip(keys, state["evidence"])})
-        if len(included) < len(keys):
+        premises = {key: row["premise_claim_ids"] for key, row in zip(keys, state["evidence"])}
+        included = _supported(dict.fromkeys(project, ()) | premises)
+        if not included.issuperset(keys):
             state["coverage"]["omitted"] = True
             for field in ("claims", "evidence", "sources"):
                 state[field] = [row for key, row in zip(keys, state[field]) if key in included]

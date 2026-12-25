@@ -33,28 +33,230 @@ Save as `range.json` and run `milfoil range.json`. Both checks should report `su
 
 | Field | Contract |
 | --- | --- |
-| `id`, `statement` | Nonempty strings. Use a unique ID per claim. |
+| `id`, `statement` | Nonempty strings. Use a unique ID per claim. Leave out the statement beside a shared model. |
 | `question` | One of `logical_possibility`, `mathematical_possibility` (default), `physical_feasibility`, `practical_feasibility` or `empirical_validity`. This labels the question. It cannot change the strength of the evidence. |
 | `assumptions`, `domain`, `units` | Optional list of strings and two objects. Copy the relevant constraints into the actual solver bindings. Text alone does not constrain a solver. |
-| `parameters` | An object keyed by solver name. Supply a binding object for each scheduled solver. An optional [investigation](investigation.md) orders checks by expected gain. |
+| `parameters` | An object keyed by solver name. Supply a binding object for each scheduled solver, or one [shared model](#share-one-model). An optional [investigation](investigation.md) orders checks by expected gain. |
 | `stages` | A nonempty array. Each stage lists one or more distinct solvers. Schedule each solver once per claim. Optional `requires_support` names solvers from earlier stages. All must report support for this stage to run. |
+
+## Share one model
+
+`sympy`, `z3`, `scipy`, `pymc` and `simpy` can all answer the same question. Write one small model in `parameters.model` and list them in one stage. [One example](../examples/milfoil/shift.json) asks whether an early shift gets you home on time more often than a split shift.
+
+```json
+{
+  "claims": [{
+    "id": "early-or-split",
+    "parameters": {
+      "model": {
+        "quantities": {
+          "early": {"low": 0, "high": 1},
+          "split": {"low": 0, "high": 1}
+        },
+        "result": "lead",
+        "formula": "early - split",
+        "claim": [">", 0],
+        "data": [
+          {"of": "early", "yes": 8, "total": 10},
+          {"of": "split", "yes": 7, "total": 10}
+        ]
+      }
+    },
+    "stages": [{"solvers": ["sympy", "z3", "scipy", "pymc", "simpy"]}]
+  }]
+}
+```
+
+Leave out `statement`, `domain` and `units`. Milfoil writes them from the model, so the claim says exactly what was calculated.
+
+| Field | Contract |
+| --- | --- |
+| `quantities` | 1 to 12 names with `low` and `high`, how far each could plausibly be. Optional `best` defaults to the middle. Optional `unit`. Set `each_time` to true if it differs on every occasion. Otherwise it is one fixed unknown. Set `choice` to true if someone decides it. PyMC and SimPy then give the odds at `best`, and the values in its range with the best and the worst odds. |
+| `result`, `unit` | The one number that answers the question and its optional unit. If luck decides, as with goals scored, make it the chance of a yes, write that chance out as the formula and claim `[">", 0.5]`. The average over the runs is then the odds. |
+| `formula` | The result from the quantities. Use `+ - * / **`, numbers, `pi`, `exp`, `log`, `sqrt`, `sin`, `cos`, `floor`, `abs`, `min` and `max`. Every quantity must enter it. Milfoil parses this text and never executes it. |
+| `claim` | What would make the answer yes, as `["<", number]`. Use `<`, `<=`, `>` or `>=`. |
+| `while` | Optional comparisons that must hold for the formula to apply, such as `"load < 1"`. Up to six. |
+| `occasions` | Optional. Average the result over up to 1,000 occasions. At least one quantity must differ each time. |
+| `data` | Optional reported results, up to 20. Use `{"of": name, "yes": 8, "total": 10}`, `{"of": name, "events": 118, "over": 3}` or `{"of": name, "values": [4.1, 3.8]}`. Add `sd`, the error of one measurement, if the values do not differ. If results vary between occasions, put them on their typical level and add an `each_time` quantity for the swing around it. |
+
+Reported results narrow the ranges for all five solvers. Milfoil refuses a formula without a value somewhere in the ranges, and results that do not fit the rest of the model. The message says what to change.
+
+| Solver | Always | Cannot |
+| --- | --- | --- |
+| `sympy` | Gives the formula, where the answer flips and what moves it most | Give odds |
+| `z3` | Looks for the nearest case where the answer fails, or proves there is none in the ranges | Say how likely a failure is |
+| `scipy` | Finds the best and worst result | Prove those are the extremes |
+| `pymc` | Says what you believed before your results, what moved it and what to believe now, for this case, or what to measure first | Learn without results |
+| `simpy` | Plays the steps beside the model out in time, 1,000 times, and brings back an ordinary run, a bad one and, where it went wrong by running long, how it began, and the early sign with its odds where one stands out. Without steps it only draws the formula | Say why something is unusual, or show that its steps match real life |
+
+Read the finding in `details.says`. The numbers behind it are beside it. No solver can tell whether the model fits the situation, so check the formula and the ranges first.
+
+Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle. Its sentence names your results, says how far the ones that pulled most would move the odds on their own, where the draws can tell them apart from the rest, and says what the answer takes for granted. Its `details.shows` holds the draws, so its form on the page can count them again for a measurement you ring in, without running PyMC. When fewer than 200 draws' worth fit, the form says that PyMC has to draw again.
+
+On the desk, 100 small beads sit under the number in PyMC's sentence, filled where the claim holds. Its [living form](../milfoil/web/solvers/README.md) draws 100 worlds that fit what you know, each a thread from the unknowns to the result, and 100 beads on the result. Pressing the beads plays the one move: the worlds from before your results gather where the results put them, and the scale then opens around them. A pull of the claim's thread counts the same draws again for that world, and says so when PyMC drew nothing like it. While the thread is pulled, the form offers no ring on what the thread holds, Before and Now wait, and the form's note says why. While its sentence is read, PyMC marks the thread with the band its worlds make on each scale it drew: the middle half darker, and a tick where half lie on either side. Under a pull there is no band, since it would show the claim's own worlds.
+
+## Add code to the model
+
+`simpy` and `pymc` can also take code for what one formula cannot hold. SimPy plays out steps that feed each other, such as a queue, stock or rivals' prices. PyMC learns a trend, or how much groups differ, from reported results. Put the code in `parameters.fuller`, beside `parameters.model`. It works out the same `result`. [One example](../examples/milfoil/fuller.json) follows a fish pond year by year and forecasts sales from the last twelve months.
+
+SimPy also takes steps, on every desk: who comes and how, the steps they go through, and what one run measures. Steps are parsed against a strict shape and never evaluated, so a hosted desk takes them too. Each number may be a formula over the model's quantities.
+
+```json
+"fuller": {
+  "simpy": {
+    "steps": {
+      "unit": "min",
+      "come": {"who": "customers", "every": "minutes_between", "until": 480},
+      "steps": [{"name": "till", "takes": "seconds_at_till / 60", "places": 1}],
+      "measure": {"of": "wait", "take": "average"}
+    }
+  }
+}
+```
+
+SimPy plays the steps 1,000 times across the ranges and up to 100 times at the best guess. It keeps each person's luck at the best guess: the gap before them and their time at each step, as multiples of the average. It keeps 20,000 of these numbers at most, so the more people and steps a run has, the fewer runs at the best guess it keeps, and the words count only those. The desk replays those runs from it, person by person, and in a world you pull the same people with the same luck live the run again. On the claim's thread, each kept run leaves one stroke on the result's scale, in the world on show. That spread is luck alone, which no measuring shrinks. It brings back an ordinary run, the one that misses the claim most and, where it misses by running long, how that began, and the early sign with its odds where one stands out. The early sign is picked on half the runs and its odds are counted on the other half. Where nobody reached the step measured, a count of people is 0. Any other measure gives no number there, and the words count such runs apart. It names what the steps take for granted, such as people coming at random, or one place at a step whose places the steps leave out, so a doubt can be worked in as a quantity of its own.
+
+```json
+"fuller": {
+  "pymc": {
+    "data": {"sales": [82, 85, 91, 88, 94, 99, 97, 103, 104, 110, 108, 115]},
+    "code": "level = Normal('level', 100, 50)\nrise = Normal('monthly_rise', 0, 10)\nswing = HalfNormal('monthly_swing', 20)\nNormal('sales', level + rise*arange(12), swing, observed=data['sales'])\nsales_next_month = Normal('next_month', level + rise*12, swing)"
+  }
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `simpy.code` | Plays out one run and sets the result. Milfoil plays it 1,000 times. `env`, the resources of SimPy, draws such as `exponential(mean)` and the quantities of the model are ready by name. |
+| `simpy.steps` | In place of `simpy.code`, on every desk. `unit`, `come`, `steps` and `measure`, and optional `run`, the name of one run. `unit` is the unit of every time in the steps, and the result's own where the result is a time: `ms`, `s`, `min`, `h`, `day`, `week`, `month` or `year`, or in full, such as `minutes`. A unit of time it does not know is refused. `come` is `{"together": 8}`, or `every` with `until` or `count`, and optional `uneven` from 0, evenly spaced, through 1, at random, to 2, bunched, and `busier` stretches. Up to 6 steps, each with `name`, `takes`, and optional `places`, `uneven` and `share`. `measure` has `of`, one of `wait`, `time in`, `done` or `gap`, and `take`. The formulas in the steps have 400 parts in all. One run may bring 3,000 and play 20,000 events, and all the runs of a claim 4,000,000. Where the runs' own luck shows, before they are played, that they would pass that, the claim is refused then. |
+| `simpy.quantities` | Optional. Up to 12 unknowns that the formula leaves out, in the format of the model. The steps may use them by name. |
+| `pymc.code` | Says what could have produced the reported numbers and draws the result. Write the distributions of PyMC without `pm.` in front. |
+| `pymc.data` | 1 to 20 named lists of reported numbers. |
+
+The answer from the code or the steps comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
+
+Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
+
+Only a local desk and the command line take code. They need macOS or Linux for it. A solver that runs only on your computer is refused on a hosted desk in the same way. Input in a solver's own plain shape, which is parsed and never evaluated, is taken on every desk in place of code. So `bindings.fuller` gives that plain format on every desk, and the format for code only where code runs. Its being there is no leave to write code: the agent sends code only where `bindings.fuller` gives a format for it.
+
+## Ask what follows from rules
+
+`clingo` says what follows from rules in every case that is still possible, and which unknown fact turns the answer over. Write the facts, the rules and their exceptions in clingo's own language, each with its source. Declare every fact nobody has stated that could matter as an unknown. Milfoil works out every combination of the unknowns in advance, up to 10 unknowns and so 1,024 combinations. Where no case fits, it names the fewest rules or facts to give up.
+
+```json
+{
+  "facts": [{"text": "bird(tweety;pingu).", "source": "the question"}, {"text": "penguin(pingu).", "source": "the question"}],
+  "unknowns": [{"text": "{ injured(tweety) }.", "means": "Tweety is injured"}],
+  "rules": [{"text": "flies(X) :- bird(X), not penguin(X), not injured(X).", "means": "birds fly unless they are penguins or injured", "source": "usual"}],
+  "ask": ["flies/1"],
+  "words": {"flies/1": "{0} flies"}
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `facts` | Up to 80 entries of atoms someone stated as so, each with its `source`. Add `"fixed": true` to one nobody could change, so it is never offered to give up. |
+| `unknowns` | Up to 10 choices of one atom without variables each, such as `{ court_separation }.`, with a condition after `:-` if it can only be so sometimes. `means` reads after "whether". Add `"usual": true` to one that is usually so. No fact or rule may make an unknown true. |
+| `rules` | 1 to 80 rules, each with `means` and `source`. An exception is a `not` in the rule it overrides. A rule without a head forbids something, and so do the bounds of a choice, a comparison for a head, a disjunction whose every part has a condition, and an atom with its classical negation: a combination of the unknowns one of them rules out is said to be ruled out. Every variable takes its value from an atom in its rule that is not under `not`, or from `=`, as in `Y = X*2`. A rule may not order terms that the rules nest deeper step after step, such as a list built by recursion, with `<`, `<=`, `>`, `>=`, `#min` or `#max`, since clingo's work to order two such terms grows with the square of their depth and nothing counts it: ten such terms 10,000 deep took 32 seconds of computing, every count far inside its limit. Which places grow is read from the rules alone, so such a rule is declined at any depth. |
+| `ask` | The predicates that answer the question, as `name/arity`, or `[]` to ask only whether the rules can all hold. |
+| `words` | Optional. Plain words for a predicate, with `{0}` and `{1}` for its arguments. Each atom's words are cut at 240 characters. |
+| `claim` | Optional. One atom the person expects to follow, read as clingo writes it, however it is spaced. The status is `supported` only if it follows in every case, and otherwise `counterexample` with the nearest case where it does not. |
+
+Without a claim the status is `supported`, or `counterexample` if no case fits the rules. A limit reached makes it `inconclusive`. Read the finding in `details.says`. `details.follows` holds what follows in every case and in some, up to 8 of each in the order the sentence names them, with a count of the rest: clingo's own order, numbers by their value, as far as three levels into an atom's arguments, where everyday terms such as `date(2026,9,30)` nest, and below that two terms alike in signature go the shorter first and then by their text, `details.hinge` the unknowns that turn the answer over, and `details.either_way` the answer with and without each.
+
+Anything neither stated nor declared counts as not so. That is the main risk, so `details.silent` names each such fact a rule read, up to 64, and cuts one at 600 characters, more than any entry may state. Each is tried as so on its own, in every combination of the unknowns, or in the ones nearest the combination shown first where that would pass 512 tries, and the row says where it would change the answer, up to 8 places with a count of the rest. The sentence says how many were read and tried, and where. State such a fact or declare it, and run again. Numbers are whole and stay below 100,000,000. A rule whose arithmetic could pass 2,147,483,647 is refused, whether its values come from atoms or from `=`, because clingo's numbers wrap round without a word. Write money in whole units and name the unit in the words. A count of cases is never a chance.
+
+clingo's own parser reads the rules in a process of its own that can open no file, and nothing is grounded until every statement has passed. `#include`, `#script`, `@` functions, `#show`, `#const`, `#external`, `#program`, `#minimize`, `#heuristic`, `#project`, `#edge`, theory atoms and names that start with `_` are refused. Limits count steps, never seconds, so a repeat gives the same answer on a busy computer as on an idle one. They count 200,000 ground statements, where each combination of values a rule goes through counts even when it makes nothing, and the values of the ranges in the rules count before clingo starts, Milfoil's own checks of the rules included, and the reason says how many are whose, but a choice's copy without its bounds, which Milfoil makes to find the combinations that can arise, is charged to the choice, so a bounded choice holds as many values as one without, while ranges in one term, as in `X = (1..1000,1..1000)`, go through every combination of their values and count so; 400,000 conflicts; 300,000,000 atoms across the models the search goes through, each model counting as many as there are atoms that could go either way; and 4,000,000 atoms read, from the answers the searches end on and, with each distinct term in them once, to check their numbers. Atoms are put in that order at a cost no more than their text, which is counted, where clingo's own comparison of deep atoms would cost the square of their depth. Past 1 GB of memory or 120 seconds of computing the process is stopped, and the check returns an error instead of a partial answer. If clingo itself crashes, the error says so and names the signal: terms nested very deep can do it, wherever clingo goes through one. A choice of values written with `;` is left to those backstops: clingo makes a copy of its rule, or of its element, for each value before anything is grounded or counted, so 16 such choices in one rule's body made 65,536 rules and took 1.2 GB, and a condition such as `q(X) : p0(0;1), …, p9(0;1)` made 1,024 copies of itself, which took 4.7 seconds and grew about eightfold each time they doubled. So is a process that sleeps for 300 seconds without computing anything, which only a fault could cause. A process that waits for the computer or the disk is never stopped for it, however long a busy computer keeps it waiting, unless it gets no time on the computer at all for an hour. An answer longer than 16 MB is a limit reached too, counted as each atom is first written out and as each new answer lists them, so it is reached before the answer is built. Milfoil reads no more than that from the process, and only the last 4 KB of what it says went wrong, of which it shows at most 600 characters. `details.search` gives what the job spent. `ground` and `named` come from grounding, the same on every platform. `conflicts` and `models` follow clasp's search, which each platform's build of clingo may take its own way, and with it whether a search close to a limit finishes. Only a local desk and the command line run it.
+
+On the desk, a small square for each combination sits under the count of cases in clingo's sentence, and its [living form](../milfoil/web/solvers/README.md) gives each unknown a switch. The page looks up each combination's answer in `details.shows` and never works one out. Each combination there names the unknowns whose condition holds in every case of it, as the rules have it. A pull of the claim's thread names unknowns by their atoms, each `true` or `false`, or a fact nobody stated as `true`. For a world that was never worked out, the form says so and shows no other answer.
+
+## Ask what caused it
+
+`pyagrum` answers from a drawing of what can influence what. Name the `things` and their states, draw the `arrows` as
+`"cause -> effect"`, and name any cause nobody measured under `hidden`. Give `counts` of every combination, or `chances`
+of each thing given its causes. Then ask one question:
+
+| Question | What it works out |
+| --- | --- |
+| `effect` | The plain comparison, and the fair one with the right things held equal. It says what to hold equal and what never to, or that these numbers cannot say, and what would let them. Margins come from redrawing the counts 1,000 times. |
+| `diagnose` | How likely each cause is, which check to do first for what it costs, which check is worth nothing because no answer would change what you do, and how much a fix that fails would have to cost for another check to come first. |
+| `wait` | Whether to act now or wait, period by period, and how far each number would have to move to change that. |
+
+[Smoking](../examples/milfoil/smoking.json) asks about 1,314 women in Whickham. Plainly, smokers died less often. At
+equal age they died more often, and without their ages the counts cannot say. The binding takes no files and no code.
+pyAgrum runs in a process of its own with its memory watched, and every table goes through pyAgrum's own check. Only a
+local desk and the command line run it.
+
+The arrows are a belief. One forgotten common cause can make a wrong answer look solid, so the desk shows the drawing
+for the reader to correct. `details.leans_on` names what the answer takes for granted and where in the binding to change it.
+
+A hidden cause of just the two things compared may give a `strength` for everything not drawn, as two numbers and never
+one: `common`, at most how many times as common it is in one group as in the other, either way round, and `changes`, at
+most how many times it changes the chance of the outcome. Both hold within each group of what the answer holds equal,
+such as each age. One number would hide two separate assumptions, so it is refused. The answer then bounds the ratio of
+the two chances and states both numbers as given, and what was held equal, for the reader to judge each. With something
+held equal, the bound is wider than with nothing: the cause can lean one way in one group and the other way in another.
+An answer worked out by a longer formula, neither holding things equal nor going through something, is not bounded by a
+strength at all, and stays undecided. Where nothing leads from x to y, none is needed: doing x cannot change y, whatever
+influences both.
+
+## Ask why it keeps happening
+
+`aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so. It names the best two held together where they end it in more ways than any one change, and says how many other pairs do as well; a pair never holds an outside fact as the story gives it. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
+
+```json
+"parameters": {
+  "arrows": [
+    {"arrow": "left_out -> pushing", "basis": "told", "source": "When I feel left out I push for a talk"},
+    {"arrow": "pushing -> criticised", "basis": "told", "source": "When I push, she feels criticised"},
+    {"arrow": "criticised -> shut_down", "basis": "told", "source": "When she feels criticised she shuts down"},
+    {"arrow": "shut_down -> left_out", "basis": "told", "source": "When she shuts down I feel left out"},
+    {"arrow": "long_hours -> shut_down", "basis": "told", "source": "Long hours at work make her shut down sooner"},
+    {"arrow": "evenings_together -| left_out", "basis": "told", "source": "Our evenings together help"},
+    {"arrow": "pushing -| evenings_together", "basis": "told", "source": "There are no evenings together while I push"},
+    {"arrow": "shut_down -| evenings_together", "basis": "told", "source": "There are no evenings together while she is shut down"}
+  ],
+  "outside": {"long_hours": "open"},
+  "trouble": {"called": "the fight", "when": {"pushing": true, "shut_down": true}},
+  "calm": {"called": "calm", "when": {"pushing": false, "shut_down": false}}
+}
+```
+
+| Field | Contract |
+| --- | --- |
+| `arrows` | 1 to 40 of `{"arrow", "basis", "source"}`. Write `a ->? b` when the arrow may not matter at all. `basis` is `told`, `read` or `usual`. Add `"alone": true` when the story says this arrow on its own starts its target (`->`) or stops it (`-|`), or `"needed": true` (`->` only) when the target can be on only while this is on. |
+| `rules` | Optional. A thing's rule when someone said how its arrows combine: `all`, `any` or a rule over its own arrows with `!`, `&`, `|` and brackets, with `basis` and `source`. Then no arrow into that thing is marked `?`, `alone` or `needed`, as the rule already says how they combine. Without one, every rule that fits the arrows is tried. |
+| `outside` | Every thing no arrow points into: `"open"`, which tries on and off, or `{"is": true or false, "basis", "source"}`. |
+| `trouble`, `calm` | `{"called": "a few of the reader's words", "when": {thing: true or false}}`. Calm differs from the trouble on at least one thing. The statement is "the fight keeps going", with the trouble's own words. |
+
+It is `supported` when the trouble can keep going in every way, `counterexample` in none, and `inconclusive` in some. Each thing is on or off, and one thing changes at a time, in any order. Milfoil writes the AEON text itself from the checked arrows, so nothing in the binding reaches AEON as text. Up to 14 things, 4 arrows into a thing whose rule is left open, and 1,048,576 ways are taken. Up to 40 loops are listed, the main one first and then those through the trouble. The search for loops stops after 200,000 steps, and the answer then says so. AEON runs in a process of its own that may work through 120 million symbolic nodes for the single changes, and 120 million more each for two held together and for the drawings with an arrow left out, with no set above 250,000. After 120 seconds of computing or 2 GB of memory it is stopped, and the check returns an error that says what to draw differently. One that is blocked for 120 seconds, neither computing nor waiting to, is taken to be stuck and stopped too. Nothing that stops it ever changes an answer. Only a local desk and the command line run it.
 
 ## Choose a backend
 
 | Name | What it checks | Binding or example |
 | --- | --- | --- |
+| `sympy`, `simpy` | A [shared model](#share-one-model) only | [Shift](../examples/milfoil/shift.json) |
 | `interval` | Exact arithmetic enclosure over a closed box | [Tank](../examples/milfoil/tank.json). Use `box`, `expression`, `target` and optional `integer_variables`. Each binary node is `[operator, left, right]` with `+`, `-` or `*`. Maximum 63 nodes. |
-| `z3` | Whether an affine target follows from affine assumptions | [Range](../examples/milfoil/information-routing.json). Declare `int` or `real` variables and comparisons with `coefficients`, `op` and `rhs`. Use `<`, `<=`, `==`, `!=`, `>=` or `>`. |
+| `z3` | A shared model, or whether an affine target follows from affine assumptions | [Range](../examples/milfoil/information-routing.json). Declare `int` or `real` variables and comparisons with `coefficients`, `op` and `rhs`. Use `<`, `<=`, `==`, `!=`, `>=` or `>`. |
 | `information` | Finite discrete entropy implications using Shannon inequalities | [Two implications](../examples/milfoil/information.json). Up to six variables. An abstract entropy vector may have no realizing distribution. |
 | `lean` | A named theorem against a supplied proposition and allowed axioms | [Standalone](../examples/milfoil/spring.json) or [Mathlib project](../examples/equations/information-proofs.json). Supply certificate, theorem and proposition. Select standalone mode or a Lake project. |
-| `scipy` | An undamped oscillator trajectory at one parameter point | [Spring](../examples/milfoil/spring.json). Supply mass, stiffness, time, initial displacement, expected displacement and absolute tolerance. |
+| `scipy` | A shared model, or an undamped oscillator trajectory at one parameter point | [Spring](../examples/milfoil/spring.json). Supply mass, stiffness, time, initial displacement, expected displacement and absolute tolerance. |
 | `calculix` | Simulation readouts and mesh convergence | [Pressure](../examples/calculix/pressure.json). Supply a model, protocol and at least two meshes using trusted decks or deck files. |
-| `pymc` | A seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
+| `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
+| `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
+| `pyagrum` | What caused it, what is wrong, or whether to wait, from a drawing of what can influence what | [Smoking](../examples/milfoil/smoking.json). See [Ask what caused it](#ask-what-caused-it). Local only. |
+| `aeon` | What keeps a trouble going and which one lasting change ends it, over every way the arrows could combine | [Ask why it keeps happening](#ask-why-it-keeps-happening). Supply arrows, the outside facts, the trouble and calm. Local only. |
 
 For rational inputs use JSON integers or exact strings such as `"0.1"` and `"1/3"`. For a point use equal endpoints. Reusing the same variable in an interval expression can widen an enclosure. An enclosure that extends past the target needs a verified witness before it can disprove the claim.
 
 The CLI resolves relative certificate, project and deck paths against the plan's directory. Use only trusted inputs for native tools. Preserve the plan with its referenced files. The output omits the parameter bindings.
+
+## Add a solver
+
+Each solver is one module in `formalgen/solvers` that defines `CARD`. Milfoil finds it there, and nothing else lists solvers. Helpers of its own, such as the code that runs in its engine's own process, go beside it in a module whose name starts with `_`. The card holds its name, its kind of evidence, its place in every list, the question people pick it by, what it always does and cannot do, and the function that reads the shared model or its own binding. It also holds what the agent is told: the binding and a guide to using it well, wherever it runs, and any code it takes beside the model, with its format and when to write it, only where that code runs. A solver may draw a [living form](../milfoil/web/solvers/README.md) beside its sentence on the desk.
+
+Beside its code a solver may take input in a plain shape of its own, with `Code.plain`: the field it sits in, its format, and a function that parses it and names the quantities it uses. That input is parsed against its shape and never evaluated, so every desk takes it, a hosted one too, and `bindings.fuller` gives its format wherever the solver runs. The format for code comes after it only where code runs. It is worked out like code: in a process of its own, with memory watched from outside, and read back in the same way.
 
 ## Read the result
 

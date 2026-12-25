@@ -15,6 +15,23 @@ The desktop chat uses the [local workbench settings](workbench.md#local-storage-
 
 The linked, completed turns are the durable ledger. The active state is derived from that prefix, newest first, with a 512 KiB UTF-8 budget. A claim and its evidence and source travel together. Repeated receipts count once. When whole records or files do not fit, `coverage.omitted` is true. Earlier file versions never substitute for a newer omitted version. A correction can name any active claim ID from this thread in `answer.supersedes`, including an ID supplied by the user for a claim outside the current view. This removes them from future active state and retains the original receipts. A comparison keeps both scenarios. `--retry` resumes an interrupted calculation without admitting it prematurely. Forks start with only the selected prefix.
 
+## Start from a project's world model
+
+A project's [Resolvent world](https://github.com/autonomio/resolvent) outlives any one chat. Give each turn its current state and the thread builds on what other chats, reviews and agents already admitted.
+
+```sh
+echo 'What follows if the outflow stays at 2 L/s?' | milfoil chat --thread tank --world project.json
+milfoil chat --thread tank --contribution --by-turn
+```
+
+The file is the object Canary takes as `research_state`, at most 10 MiB. Milfoil reads its `repository`, `build.source_revision`, `claims`, `evidence`, `sources` and `questions`. A Resolvent `research-state` export has them for one question.
+
+The worker opens with up to 64 KiB of project claims, starting with those this thread relies on. Then come the claims nearest the request and the first ones in the file, in turns, so list the most useful claims first. A file in ID order, such as Resolvent's own export, is ranked by the request alone. Recall searches the rest of the file. `unexported` counts claims the file leaves out. Project claims are earlier findings with their own uncertainty, never fresh evidence. A finding that depends on one lists its ID in `premise_claim_ids`. The turn keeps the cited statement with the repository, revision and digest of the state, so the thread still reads, exports and archives without the file.
+
+Export the state again for every turn. Once a thread builds on a project, `milfoil chat` refuses a turn without `--world`. Claims admitted since the last turn then appear, and the thread's own admitted findings are not repeated. When the project withdraws a claim, the findings that rest on it retire here too. The worker is told which, and the turn records the withdrawal. Milfoil also leaves out a project claim when every line of its evidence rests on a withdrawn claim. Only the project can withdraw its claims, so they never belong in `answer.supersedes`.
+
+`--contribution --by-turn` lists one Resolvent run for each turn that calculated something. A run keeps its ID and names the previous one as its parent. After a correction or a withdrawal the same run comes back without the retired claims, ready to be admitted as its next edition. A premise found in an earlier turn is named `RUN-ID#claim` until admission gives it a project ID. A whole-thread snapshot can omit older claims to fit its budget. Runs by turn hold each turn's claims on their own. Milfoil submits nothing. Admission belongs to the project.
+
 ## Learning from reported outcomes
 
 The worker and `milfoil chat --state` include up to 16 KiB of `open_tests` derived from this branch, newest first. These describe qualitative contrasts and binary trials from active observed causal studies. The newest study in a chain accepts results for every action it or an earlier one proposed, and more trials of an action already tried. `recommended` marks the best next trial. `tried` holds the successes, the total and the latest quotes, so the same story is not counted twice. `follow_up` takes one `outcome`, or `trials` with the `successes` and `total` of several new ones. The worker counts these tests against its memory budget. A model matches the current observation and interprets its meaning. Milfoil verifies the quoted text and test identity, keeps the original study intact and links a new computed finding to its premise. A later correction to that premise also retires the dependent finding. Retiring an updated finding reopens the study it came from for the corrected result. Qualitative updates remain hypotheses. After an engine upgrade, a quantitative update requires reproducing the earlier findings under the new engine first. The advice on what to test next may differ.

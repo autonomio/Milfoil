@@ -1,6 +1,7 @@
 """Compare a fresh PyMC fit with a pinned PosteriorDB reference posterior."""
 
 from importlib import import_module
+from importlib.util import find_spec
 from importlib.resources import files
 import json
 import math
@@ -28,6 +29,11 @@ def _fit_eight_schools(pm, data):
         pm.Normal("y", mu=theta, sigma=data["sigma"], observed=data["y"], dims="school")
         return pm.sample(draws=_DRAWS, tune=_WARMUP, chains=_CHAINS, cores=1, random_seed=_SEED,
                          target_accept=0.98, progressbar=False, compute_convergence_checks=False)
+
+
+# ArviZ's statistics alone: the whole of ArviZ loads matplotlib, which can fail on a busy Mac whose font cache is cold.
+# Before ArviZ 1 they lived in arviz itself.
+_STATISTICS = "arviz_stats" if find_spec("arviz_stats") else "arviz"
 
 
 def _compare(samples, reference, np, az):
@@ -67,7 +73,7 @@ def compare_posterior(claim: Claim) -> Evidence:
         return evidence("error", reason="Unknown posterior benchmark")
 
     try:
-        pm, np, az = (import_module(name) for name in ("pymc", "numpy", "arviz"))
+        pm, np, az = (import_module(name) for name in ("pymc", "numpy", _STATISTICS))
         asset = json.loads(files("formalgen").joinpath("data/posteriors/eight-schools.json").read_text())
         samples = _fit_eight_schools(pm, asset["data"])
         comparisons = _compare(samples, asset["reference"], np, az)

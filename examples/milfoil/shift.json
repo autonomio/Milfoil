@@ -1,0 +1,25 @@
+{
+  "claims": [
+    {
+      "id": "early-or-split",
+      "parameters": {
+        "model": {
+          "quantities": {
+            "early": {"low": 0, "high": 1},
+            "split": {"low": 0, "high": 1}
+          },
+          "result": "lead",
+          "formula": "early - split",
+          "claim": [">", 0],
+          "data": [
+            {"of": "early", "yes": 8, "total": 10},
+            {"of": "split", "yes": 7, "total": 10}
+          ]
+        }
+      },
+      "stages": [
+        {"solvers": ["sympy", "z3", "scipy", "pymc", "simpy"]}
+      ]
+    }
+  ]
+}

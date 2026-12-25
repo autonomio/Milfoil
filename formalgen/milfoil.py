@@ -2,33 +2,65 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from importlib import import_module
 import json
 from pathlib import Path
 import sys
+from threading import Lock
 
 from .solver_evidence import Claim, Evidence, QUESTIONS, STATUSES
 from .inference import Investigation, investigate
+from .solvers import cards
 
 
-BACKENDS = {
-    "lean": ("solver_legacy", "proof"),
-    "calculix": ("solver_legacy", "physical_simulation"),
-    "z3": ("solver_bounds", "constraint"),
-    "information": ("solver_information", "constraint"),
-    "interval": ("solver_bounds", "bound"),
-    "scipy": ("solver_numeric", "simulation"),
-    "pymc": ("solver_numeric", "uncertainty"),
-    "coolprop": ("solver_thermo", "simulation"),
-}
+# Every solver, from its card in formalgen/solvers. Nothing below names one.
+CARDS = dict(cards())
+# Where each one's code lives, and the kind of evidence it gives.
+BACKENDS = {name: ((card.run or card.model).__module__.removeprefix(f"{__package__}."), card.kind) for name, card in CARDS.items()}
+# These read one small model in place of a binding each, so all of them answer the same question.
+GENERAL = tuple(name for name, card in CARDS.items() if card.model)
+# These must run one at a time in a process.
+_ALONE = {name: Lock() for name, card in CARDS.items() if card.alone}
+# The solvers that can take code beside the model.
+CODE = tuple(name for name, card in CARDS.items() if card.code)
+# Those of them that take it here. An agent writes that code, so only the local desk and the command line turn this on.
+# A hosted desk refuses it. Input in a solver's own plain shape is parsed and never evaluated, so every desk takes that.
+FULLER = ()
+# Whether solvers that run only on this computer may run. The local desk and the command line turn this on too.
+LOCAL = False
+# The most a solver may return in details.shows, for the page to turn, look up, count, weigh and replay.
+SHOWS = 256 << 10
 
 
 @dataclass(frozen=True)
 class Stage:
     solvers: tuple[str, ...]
     requires_support: tuple[str, ...] = ()
+
+
+def _plain(name, spec):
+    """The solver's own plain input, if that is what was sent. It is parsed and never evaluated, so every desk takes it."""
+    code = CARDS[name].code if name in CARDS else None
+    return code.plain.field if code and code.plain and isinstance(spec, dict) and code.plain.field in spec else None
+
+
+def _check_fuller(fuller, scheduled):
+    plain = [f"{card.code.plain.field} for {name}" for name, card in CARDS.items() if card.code and card.code.plain]
+    takes = " or ".join(plain + ([f"code for {' or '.join(FULLER)}"] if FULLER else [])) or "nothing on this desk"
+    if not isinstance(fuller, dict) or not fuller:
+        raise ValueError(f"fuller takes {takes}, each scheduled on the same claim")
+    for name, spec in fuller.items():
+        if not FULLER and name in CODE and not _plain(name, spec):
+            field = CARDS[name].code.plain.field if CARDS[name].code.plain else None
+            if not field and not (isinstance(spec, dict) and "code" in spec):
+                raise ValueError(f"{CARDS[name].library} takes nothing beside the model on this desk. Leave fuller out")
+            raise ValueError("Code beside a model runs only on a local desk or the command line. "
+                             + (f"Send {field} in its place, or leave fuller out" if field else "Leave fuller out"))
+        if name not in scheduled or not (_plain(name, spec) or name in FULLER):
+            raise ValueError(f"fuller takes {takes}, each scheduled on the same claim")
 
 
 def _validate_plan(claim, stages):
@@ -44,18 +76,31 @@ def _validate_plan(claim, stages):
         raise ValueError("Domain, units, and parameters must be objects")
     if not stages:
         raise ValueError("Each claim needs at least one solver stage")
-    previous = set()
+    shared, previous = "model" in claim.parameters, set()
+    if shared and set(claim.parameters) - {"model", "fuller", "investigation"}:
+        raise ValueError("A claim with a model takes no other solver parameters")
     for stage in stages:
         if not stage.solvers or len(set(stage.solvers)) != len(stage.solvers):
             raise ValueError("A stage needs unique solver names")
         for solver in stage.solvers:
             if solver not in BACKENDS:
                 raise ValueError(f"Unknown solver {solver!r}")
-            if solver in previous or not isinstance(claim.parameters.get(solver), dict):
+            card = CARDS[solver]
+            if not (card.hosted or LOCAL):
+                raise ValueError(f"{solver} runs only on a local desk or the command line. Leave it out")
+            if shared and card.model is None:
+                raise ValueError(f"{solver} cannot read a model. Give it a claim of its own")
+            if not shared and card.run is None:
+                raise ValueError(f"{solver} reads a model. Supply parameters.model")
+            if solver in previous or not isinstance(claim.parameters.get("model" if shared else solver), dict):
                 raise ValueError(f"{solver} needs a unique stage and an object of parameters")
         if not set(stage.requires_support) <= previous:
             raise ValueError("Stage prerequisites must refer to an earlier stage")
         previous.update(stage.solvers)
+    if "fuller" in claim.parameters:
+        if not shared:
+            raise ValueError("fuller goes beside a model. Supply parameters.model")
+        _check_fuller(claim.parameters["fuller"], previous)
 
 
 def _investigation(claim, stages):
@@ -93,12 +138,27 @@ def _by_information(claim, names, study):
     return {name: results[name] for name in names}
 
 
+def _shows(evidence):
+    """What a solver returned for its form on the page: a JSON object, small enough to send with every answer."""
+    shows = evidence.details.get("shows")
+    if shows is not None and (not isinstance(shows, dict) or len(json.dumps(shows, allow_nan=False)) > SHOWS):
+        raise ValueError(f"details.shows must be a JSON object of at most {SHOWS >> 10} KB")
+
+
 def _evaluate_backend(name, claim):
-    module, kind = BACKENDS[name]
+    card = CARDS[name]
+    kind = card.kind
+    source = "model" if "model" in claim.parameters else name
     try:
-        backend = getattr(import_module(f".{module}", __package__), name)
-        binding = replace(deepcopy(claim), parameters=deepcopy(claim.parameters[name]))
-        evidence = backend(binding)
+        solve = card.model if source == "model" else card.run
+        backend = getattr(import_module(solve.__module__), solve.__name__)
+        binding = replace(deepcopy(claim), parameters=deepcopy(claim.parameters[source]))
+        with ThreadPoolExecutor(1) as beside:
+            if code := name in claim.parameters.get("fuller", {}):
+                fuller = import_module(".fuller_model", __package__)
+                found = beside.submit(fuller.work_out, name, deepcopy(claim))  # In a process of its own.
+            with _ALONE.get(name, nullcontext()):
+                evidence = backend(binding)
         if (
             not isinstance(evidence, Evidence)
             or (evidence.solver, evidence.claim_id, evidence.kind) != (name, claim.id, kind)
@@ -106,6 +166,9 @@ def _evaluate_backend(name, claim):
             or not isinstance(evidence.details, dict)
         ):
             raise ValueError("Backend returned evidence outside its contract")
+        if code and evidence.status != "unavailable":
+            evidence = fuller.beside(evidence, found.result())
+        _shows(evidence)
         json.dumps(asdict(evidence), allow_nan=False)
         return evidence
     except Exception as error:
@@ -131,8 +194,9 @@ def evaluate(claim, stages, *, first=None):
                 continue
             if study is not None:
                 evidence.update(_by_information(claim, stage.solvers, study))
-            elif first in stage.solvers and stage is stages[0] and set(stage.solvers) == {"interval", "z3"}:
-                ordered = (first, next(name for name in stage.solvers if name != first))
+            elif first in stage.solvers and stage is stages[0]:
+                # One of them first, then the others, for a router that learns which solver to trust.
+                ordered = (first, *(name for name in stage.solvers if name != first))
                 results = {name: _evaluate_backend(name, claim) for name in ordered}
                 evidence.update((name, results[name]) for name in stage.solvers)
             else:
@@ -149,6 +213,26 @@ def _text_list(value, field):
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ValueError(f"{field} must be an array of strings")
     return tuple(value)
+
+
+def _describe(fields, scheduled):
+    """Write a claim's words from its model, so they cannot say more than the calculation does."""
+    from .small_model import Model, sentence
+
+    if any(fields.get(key) for key in ("statement", "domain", "units")):
+        raise ValueError("Leave out statement, domain and units. Milfoil writes them from the model")
+    model = Model(fields["parameters"]["model"])
+    decided = model.decided()  # Refuse now if a choice at its best value leaves no room for the rest.
+    domain, units, notes = model.domain, model.units, model.assumptions
+    if "fuller" in fields["parameters"]:
+        from .fuller_model import describe
+
+        _check_fuller(fields["parameters"]["fuller"], scheduled)
+        extra, reported = describe(fields["parameters"]["fuller"], decided)
+        domain |= {name: {key: row[key] for key in ("low", "best", "high")} for name, row in extra.items()}
+        units |= {name: row["unit"] for name, row in extra.items() if row["unit"]}
+        notes += tuple(reported)
+    return fields | dict(statement=sentence(model.statement), domain=domain, units=units, assumptions=(*notes, *fields["assumptions"]))
 
 
 def compile_claims(document, *, base=None):
@@ -170,15 +254,11 @@ def compile_claims(document, *, base=None):
         fields = {name: deepcopy(value) for name, value in spec.items() if name != "stages"}
         fields["assumptions"] = _text_list(spec.get("assumptions", []), "assumptions")
         if base is not None and isinstance(fields.get("parameters"), dict):
-            parameters = fields["parameters"].get("lean")
-            if isinstance(parameters, dict):
-                for key in ("lean_certificate", "lean_project"):
-                    if isinstance(parameters.get(key), str) and parameters[key].strip():
-                        parameters[key] = str(base / parameters[key])
-            parameters = fields["parameters"].get("calculix")
-            if isinstance(parameters, dict) and "calculix_deck_files" in parameters:
-                paths = _text_list(parameters["calculix_deck_files"], "calculix_deck_files")
-                parameters["calculix_deck_files"] = [str(base / path) for path in paths]
+            for name, card in CARDS.items():
+                if card.files and isinstance(fields["parameters"].get(name), dict):
+                    card.files.resolve(fields["parameters"][name], base)
+        if isinstance(fields.get("parameters"), dict) and "model" in fields["parameters"]:
+            fields = _describe(fields, {name for stage in stages for name in stage.solvers})
         claim = Claim(**fields)
         _validate_plan(claim, stages)
         _investigation(claim, stages)
