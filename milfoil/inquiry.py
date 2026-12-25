@@ -1303,11 +1303,16 @@ class _Failed(ValueError):
         self.seen = seen
 
 
+def _claims(request):
+    """The claims a request carries, in an experiment's manifest or an evaluation."""
+    holder = request.get("document") or {} if request["operation"] == "experiment" else request
+    return holder.get("claims") or []
+
+
 def _scheduled(request):
     """The solvers a request's claims put to work."""
-    holder = request.get("document") or {} if request["operation"] == "experiment" else request
-    claims = holder.get("claims") or []
-    return list(dict.fromkeys(name for claim in claims for stage in claim.get("stages", []) for name in stage.get("solvers", [])))
+    return list(dict.fromkeys(name for claim in _claims(request) for stage in claim.get("stages", [])
+                              for name in stage.get("solvers", [])))
 
 
 # What a saved check's evidence row says a solver did, for a pause that cites it.
@@ -2120,7 +2125,10 @@ class Inquiry:
                 result = turn["checks"][index]["response"]["result"]
                 row = next((row for row in evidence_rows(result) if row["solver"] == pause.solver), None)
                 if row and index not in cited:
-                    says = row["details"].get("says")
+                    # Its own words where it gives them, else the claim it was sent.
+                    says = row["details"].get("says") or next(
+                        (claim.get("statement") for claim in _claims(turn["checks"][index]["request"])
+                         if claim.get("id") == row["claim_id"]), None)
                     check, seen = index, _said(pause.solver, _OUTCOMES[row["status"]] + (f": {says}" if says else ""))
                     break
         if seen is None:

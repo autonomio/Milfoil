@@ -1012,9 +1012,9 @@ function canvas(parent,turn,index,anchor) {
       add(row,"p","",values.join(" · "));
     }
     const use=!past && !applied && thread.phase==="ready" && Object.values(plan).some(v=>v.length);
-    if (use) button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
     suggestions(section,turn,thread,{add,button,icon,label,solverName:id=>solverNames[id]||id,
       configure:design=>send("configure",{design}),ready:!past && thread.phase==="ready",quiet:use});
+    if (use) button(section,"Use this setup",()=>send("configure",{design:plan}),"primary").prepend(icon("check"));
   }
 
   function illustration(copy,frame,i) {
@@ -1447,7 +1447,7 @@ function render(next) {
   const answering=current && latest && !!openPause(turn,phase);
   $("composer").hidden=!current||!(latest||resumable)||!(editable||rewording||resumable||answering)||forming&&!rewording&&!answering;
   if (!$("composer").hidden) decision(rewording?turns[index-1]?.answer:turn?.answer);
-  if (answering) $("input").placeholder="Or reply in your own words…";
+  if (answering) { $("input").placeholder="Or reply in your own words…"; atEnd(); }
   if (starting) {
     $("prompt").textContent="What do you want to find out?";
     $("activity").textContent=book.error;

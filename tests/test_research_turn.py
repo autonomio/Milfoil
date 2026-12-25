@@ -446,7 +446,7 @@ class SolversAlwaysWork(unittest.TestCase):
         send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(WATER)))
         entry, = send(desk, "respond", reply=pause())["thread"]["turns"][0]["pauses"]
         self.assertEqual(entry["check"], 2)
-        self.assertTrue(entry["seen"].startswith("CoolProp held the claim"))
+        self.assertEqual(entry["seen"], "CoolProp held the claim: " + WATER["statement"])
         # A pause waits for the researcher on any desk that reopens it.
         reopened = Inquiry(path, responder=Mock())
         self.assertEqual(reopened.book["phase"], "waiting")
