@@ -174,6 +174,38 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(aeon.ways(aeon.binding(small(*[f"s{i} -> x" for i in range(4)], outside=given))), 114)
         self.assertEqual(aeon.ways(aeon.binding(small(*[f"s{i} ->? x" for i in range(4)], outside=given))), 168)
 
+    def test_a_rule_is_worked_out_once_on_every_row_of_its_inputs(self):
+        # The review's drawing: two things with 14 arrows in, each with a rule of 400 characters. Each arrow was checked
+        # by working the rule out afresh on every row, 4.4 seconds of computing outside the watched process. Now each
+        # rule is worked out once on each of its 16,384 rows, and every arrow is read from that table.
+        names = [f"s{i}" for i in range(12)] + ["x", "y"]
+
+        def written(inputs):
+            terms = []
+            while True:
+                term = [inputs[(len(terms) + j) % len(inputs)] for j in range(3)]
+                text = " | ".join("(" + " & ".join(part) + ")" for part in terms + [term])
+                if len(text) > 400 or len(aeon._TOKEN.findall(text)) > 200:
+                    return " | ".join("(" + " & ".join(part) + ")" for part in terms)
+                terms.append(term)
+        wide = small(*[f"{name} -> x" for name in names], *[f"{name} -> y" for name in names],
+                     outside={name: "open" for name in names[:12]},
+                     rules={"x": dict(rule=written(names), basis="told", source="x"), "y": dict(rule=written(names[::-1]), basis="told", source="y")})
+        calls, depth, real = [0], [0], aeon._evaluate
+
+        def evaluate(tree, values):
+            calls[0] += depth[0] == 0
+            depth[0] += 1
+            try:
+                return real(tree, values)
+            finally:
+                depth[0] -= 1
+        with patch.object(aeon, "_evaluate", evaluate):
+            drawing = aeon.binding(wide)
+        self.assertEqual((len(drawing.arrows), aeon.ways(drawing), calls[0]), (28, 4096, 2 * 2 ** 14))
+        # The table reads each arrow's sign as before: a rule that lets an input hold it down is still refused.
+        self.refused(dict(wide, rules={"x": dict(rule="s0 & !s1", basis="told", source="x")}), "The rule for x lets s1 hold it down")
+
     def test_a_drawing_beyond_the_limits_is_refused_with_what_to_change(self):
         many = small(*[f"t{i} -> t{i + 1}" for i in range(14)], "t14 -> t0", trouble={"t0": True}, calm={"t0": False})
         self.refused(many, "join 15 things. AEON takes up to 14")

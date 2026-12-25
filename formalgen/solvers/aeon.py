@@ -293,14 +293,16 @@ def _rule(thing, row, into):
             tree = _parse_rule(words, inputs)
         except ValueError as error:
             raise ValueError(f"{what}: {error}") from None
-    rows = [dict(zip(inputs, values)) for values in product((False, True), repeat=len(inputs))]
-    for arrow in into:
-        flips = [(row, {**row, arrow.source: True}) for row in rows if not row[arrow.source]]
-        if not any(_evaluate(tree, low) != _evaluate(tree, high) for low, high in flips):
+    # The rule on every row of its inputs, worked out once. In row r, input i is on where bit k - 1 - i of r is set.
+    k = len(inputs)
+    table = [_evaluate(tree, dict(zip(inputs, values))) for values in product((False, True), repeat=k)]
+    for i, arrow in enumerate(into):
+        bit = 1 << (k - 1 - i)
+        flips = [(table[r], table[r | bit]) for r in range(1 << k) if not r & bit]
+        if not any(low != high for low, high in flips):
             raise ValueError(f"{what} never uses {arrow.source}, but the arrow {arrow.text} says it matters. Use it, "
                              "or mark the arrow ? if it may not matter")
-        wrong = any(_evaluate(tree, low) and not _evaluate(tree, high) for low, high in flips) if arrow.sign > 0 else any(
-            not _evaluate(tree, low) and _evaluate(tree, high) for low, high in flips)
+        wrong = any(low and not high for low, high in flips) if arrow.sign > 0 else any(not low and high for low, high in flips)
         if wrong:
             raise ValueError(f"{what} lets {arrow.source} {'hold it down' if arrow.sign > 0 else 'push it up'}, but the arrow "
                              f"{arrow.text} says it {'pushes it up' if arrow.sign > 0 else 'holds it down'}")
