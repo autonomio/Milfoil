@@ -1608,6 +1608,19 @@ class TheThirdPass(unittest.TestCase):
         self.assertEqual(len({place["group"] for place in places}), 30)
 
     @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_ways_whose_moves_read_the_same_in_whole_percents_are_said_to_differ_more_finely(self):
+        # Ways are told apart by their exact shares, so two can be written alike: in the segment game row plays T half the time
+        # in one and 1000001/2000001 of the time in the other, both "T 50% of the time". The sentence says why they are two.
+        for first in ("T", "B"):
+            with self.subTest(first=first):
+                self.assertIn("In ways (1) and (2) the moves read the same: they differ only in shares finer than whole percents, "
+                              "or where play comes too rarely to name.", once(segment(first)).details["says"])
+        # Where the ways listed read differently, nothing of the kind is said.
+        says = once(dispute(q=4)).details["says"]
+        self.assertIn("It can settle in 3 ways", says)
+        self.assertNotIn("read the same", says)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
     def test_the_one_way_where_every_side_has_a_best_move_is_checked_or_not_claimed(self):
         from formalgen.solvers import _openspiel_run as child
         # A line of chances of 1 in a 30-digit prime, so counting's numbers are long and every step is paid for; below it you

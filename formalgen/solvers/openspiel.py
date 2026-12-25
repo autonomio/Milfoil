@@ -1309,11 +1309,18 @@ def _story(spec, work, found):
             words.append(f"It settles there in {len(ways[0])} ways that differ only in moves "
                          + ("nobody gets to make." if apart is None else f"made rarely, {_once(apart, reader.times)}."))
     else:
-        shown = ways[:4]
-        listed = "; ".join(f"({k}) {said(members)}, and you get {yours[k - 1]}" for k, members in enumerate(shown, 1))
+        shown = [said(members) for members in ways[:4]]
+        listed = "; ".join(f"({k}) {text}, and you get {yours[k - 1]}" for k, text in enumerate(shown, 1))
         more = f", and {len(ways) - 4} more {'way' if len(ways) == 5 else 'ways'}" if len(ways) > 4 else ""
         words.append(f"{len(ways)} ways to play pay you the same: {listed}{more}." if choosing == [me] else
                      f"{lead}It can settle in {len(ways)} ways, and these numbers alone do not say which: {listed}{more}.")
+        # Ways are told apart by their exact shares, so two can read the same in whole percents: say so, never leave it to look
+        # like the same way twice.
+        for text in dict.fromkeys(shown):
+            alike = [f"({k})" for k, other in enumerate(shown, 1) if other == text]
+            if len(alike) > 1:
+                words.append(f"In ways {_listed(alike)} the moves read the same: they differ only in shares finer than whole "
+                             "percents, or where play comes too rarely to name.")
         if any(places[a]["group"] != places[b]["group"] for a, b in found["ranges"]):
             words.append("Between two ways that differ in one side's mix alone, every mix settles too.")
     exact = all(row["exact"] for row in places)
