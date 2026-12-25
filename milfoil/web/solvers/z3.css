@@ -77,3 +77,11 @@
 .z3-glyph .z3-g-clash { fill:var(--pink, #cf4a93) }
 .z3-glyph .z3-g-rests { fill:var(--ink, #252d33) }
 .z3-glyph .z3-g-other { fill:none; stroke:var(--muted, #626b72); stroke-width:.8 }
+
+/* Its mark on the claim's thread, for the world on show: the box Z3 proved that holds it, hatched across each scale, and
+   the nearest case it found where the claim fails, a pink stroke on each scale with that case's own thread, dashed. */
+.thread-mark[data-solver="z3"] .z3-thread-hatch { stroke:currentColor; stroke-width:1.2 }
+.thread-mark[data-solver="z3"] .z3-thread-proved { stroke:currentColor; stroke-width:1; stroke-linejoin:round }
+.thread-mark[data-solver="z3"] .z3-thread-case { fill:none; stroke:var(--pink, #cf4a93); stroke-width:1.4; stroke-dasharray:5 4;
+  stroke-linecap:round; stroke-linejoin:round; opacity:.85 }
+.thread-mark[data-solver="z3"] .z3-thread-at { stroke:var(--pink, #cf4a93); stroke-width:3.5; stroke-linecap:round }

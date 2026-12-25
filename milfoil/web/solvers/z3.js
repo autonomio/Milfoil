@@ -3,7 +3,7 @@
 // The page may turn, look up, count, weigh and replay what a solver returned. It may never search, prove, draw anything
 // new or invent. Every hatched box here is one Z3 proved when it ran, and every exception is a case it found then. The
 // jaws only choose how far to look: the form looks up which proved box holds them and which case lies nearest. It never
-// works out the formula. Only proof is hatched.
+// works out the formula. Only proof is hatched. On the claim's thread it marks the same two things for the world on show.
 
 const motionOK = () => !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches &&
   document.documentElement?.dataset?.motion !== "reduced";
@@ -101,6 +101,21 @@ function room(rows, box, center) {
     if (c < high) share = Math.min(share, (hi - c) / (high - c));
   }
   return Math.max(0, share);
+}
+
+// A band along one scale of the claim's thread, from lo to hi and half wide on each side, bending where the scale bends.
+// A box one value wide on that scale is still drawn, two pixels long.
+function band(chart, name, lo, hi, half) {
+  let marks = [];
+  for (let i = 0; i <= 24; i++) {
+    const value = lo + (hi - lo) * i / 24, p = chart.at(name, value);
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) marks.push({p, t: chart.along(name, value)});
+  }
+  if (!marks.length) return "";
+  const {p, t} = marks[0], end = marks.at(-1).p;
+  if (Math.hypot(end.x - p.x, end.y - p.y) < 2) marks = [-1, 1].map(k => ({p: {x: p.x + k * t.x, y: p.y + k * t.y}, t}));
+  const side = k => marks.map(({p, t}) => [p.x - k * t.y * half, p.y + k * t.x * half]);
+  return "M" + [...side(1), ...side(-1).reverse()].map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L") + "Z";
 }
 
 const inside = (box, point) => Object.entries(box).every(([name, [lo, hi]]) => point[name] >= lo - EPS && point[name] <= hi + EPS);
@@ -274,6 +289,12 @@ export function show(place, check, context = {}) {
     return null;
   }
   const note = el("p", "z3-note", "", root);
+  let threaded = false;  // Whether the claim's thread carries the form's mark.
+  const explained = () => proof ? `Hatched: proved by Z3${drawn.some(track => track.elsewhere.length) ? "; lighter, proved from its other starting points" : ""}. ` +
+    "Dashed: how far you look. The pink stroke: the nearest case it found where the claim fails." +
+    (threaded ? " The thread above marks the same for the world on show: the box proved that holds it, hatched, and the nearest failing case, in pink." : "") +
+    (statements.length ? " Press a statement to read what it does." : "")
+    : statements.length ? (clash.length || all ? "Press a statement to read what giving it up does." : "Press a statement to read what it does.") : "";
   const back = el("button", "z3-back", "Back to the answer given", root);
   back.type = "button";
   back.addEventListener("click", () => { stop(); state = start(); paint(); });
@@ -397,10 +418,7 @@ export function show(place, check, context = {}) {
     line.textContent = say(state);
     root.dataset.found = (hit && (asked > proved + EPS || hit.far <= EPS)) || (past && !holds) ? "exception" : "none";
     root.dataset.away = away.length ? "true" : "false";
-    note.textContent = proof ? `Hatched: proved by Z3${drawn.some(track => track.elsewhere.length) ? "; lighter, proved from its other starting points" : ""}. ` +
-      "Dashed: how far you look. The pink stroke: the nearest case it found where the claim fails." +
-      (statements.length ? " Press a statement to read what it does." : "")
-      : statements.length ? (clash.length || all ? "Press a statement to read what giving it up does." : "Press a statement to read what it does.") : "";
+    note.textContent = explained();
     for (const [item, button] of buttons) button.setAttribute("aria-pressed", String(pressed === item));
     const moved = !same(rows, center, best) || Math.abs(asked - first) > EPS || !!pressed || away.length > 0;
     root.classList.toggle("z3-moved", moved);
@@ -484,7 +502,67 @@ export function show(place, check, context = {}) {
     return {asked: state.asked};
   }
 
+  // The box Z3 proved that holds a point, the one with the most room around it, or null where none does.
+  function holding(center) {
+    let found = null, most = -1;
+    for (const start of starts) {
+      if (!start.box || !inside(start.box, center)) continue;
+      const share = room(rows, start.box, center);
+      if (share > most + EPS) { found = start.box; most = share; }
+    }
+    return found;
+  }
+
+  // Its mark on the claim's thread, drawn again on every pull: the box Z3 proved that holds the world on show, hatched
+  // across each scale, and the nearest case it found where the claim fails, a pink stroke on each scale with that case's
+  // own thread through them. Both are looked up as the line looks them up. A world Z3 did not work with gets no mark.
+  function mark(layer, chart) {
+    const names = (chart?.names ?? []).filter(name => Array.isArray(chart.ranges?.[name]));
+    const known = new Set(rows.map(row => row.name)), center = {...best};
+    for (const name of names) {
+      const value = chart.world?.[name], own = chart.saved?.[name], [low, high] = chart.ranges[name];
+      if (!Number.isFinite(value) || Math.abs(value - own) <= 1e-9 * (Math.abs(high - low) + Math.abs(own))) continue;
+      if (!known.has(name)) return;
+      center[name] = value;
+    }
+    if (outside(center)) return;
+    if (!threaded) { threaded = true; note.textContent = explained(); }
+    const box = holding(center), hit = nearest(center, 1), half = chart.small ? 4 : 5, across = chart.small ? 7 : 8;
+    const ours = names.filter(name => known.has(name));
+    // Only a case on the scales: one past the ends of the ranges lies off the thread.
+    const off = ([name, value]) => {
+      const [low, high] = chart.ranges[name], slack = 1e-6 * (high - low);
+      return !(value >= low - slack && value <= high + slack);
+    };
+    const places = hit && !hit.found.past ? ours.map(name => [name, hit.found.at[name]]) : [];
+    if (places.some(off)) places.length = 0;
+    if (places.length && chart.result && chart.result === shows.result && Number.isFinite(hit.found.value)) places.push([chart.result, hit.found.value]);
+    // The case's own thread, where Z3 gave a value for every scale on it.
+    if (places.length && ours.length === names.length && (!chart.result || places.some(([name]) => name === chart.result))) {
+      const d = chart.line(Object.fromEntries(places));
+      if (d) draw("path", {d, class: "z3-thread-case"}, layer);
+    }
+    if (box) {
+      const id = `z3-t${++made}`;
+      const pattern = draw("pattern", {id, width: 4.5, height: 4.5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"},
+        draw("defs", {}, layer));
+      draw("line", {x1: 1, y1: 0, x2: 1, y2: 4.5, class: "z3-thread-hatch"}, pattern);
+      for (const name of ours) {
+        const [low, high] = chart.ranges[name], [a, b] = box[name] ?? [low, high], lo = Math.max(a, low), hi = Math.min(b, high);
+        const d = lo <= hi ? band(chart, name, lo, hi, half) : "";
+        if (d) draw("path", {d, fill: `url(#${id})`, class: "z3-thread-proved", "data-name": name, "data-low": lo, "data-high": hi}, layer);
+      }
+    }
+    for (const [name, value] of places) {
+      const p = chart.at(name, value);
+      if (!p) continue;
+      const t = chart.along(name, value), n = {x: -t.y * across, y: t.x * across};
+      draw("line", {x1: (p.x - n.x).toFixed(1), y1: (p.y - n.y).toFixed(1), x2: (p.x + n.x).toFixed(1), y2: (p.y + n.y).toFixed(1),
+        class: "z3-thread-at", "data-name": name, "data-value": value}, layer);
+    }
+  }
+
   state = start();
   paint();
-  return {move, pull};
+  return proof ? {move, pull, mark} : {move, pull};
 }
