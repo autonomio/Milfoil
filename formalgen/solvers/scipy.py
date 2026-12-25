@@ -801,6 +801,17 @@ def _inside(node):
     return [part for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)] + [key.value for key in getattr(node, "keywords", [])]
 
 
+def _givers(root):
+    """Each name with every part of the code that gives it a value: an =, a loop, an argument or a def, anywhere."""
+    found = {}
+    for node in ast.walk(root):
+        name = node.id if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load) else node.arg if isinstance(node, ast.arg) else (
+            node.name if isinstance(node, (ast.FunctionDef, ast.ExceptHandler)) else None)
+        if name:
+            found.setdefault(name, []).append(node)
+    return found
+
+
 def _straight(root, function, decide):
     """Whether the plan's result and every need are straight lines in its numeric choices, read from the code alone. A
     branch, loop or comparison on a choice bends it, and so do min, max, abs, rounding, sorting, powers and every other
@@ -810,9 +821,9 @@ def _straight(root, function, decide):
     again until nothing changes. A list, dict or set changed in place changes for every name that may reach it: a second
     name, a loop over it, a list it went into, or a function of the code it was handed. Anything the reading cannot follow,
     such as a function written inside another, bends the plan, so that the search takes over."""
-    named = {node.id for node in ast.walk(root) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)} | {
-        node.arg for node in ast.walk(root) if isinstance(node, ast.arg)}
-    functions = {node.name: node for node in root.body if isinstance(node, ast.FunctionDef) and node.name not in named}
+    # A function is read only where its own def, outside every other line, is the one thing that gives its name a value.
+    givers = _givers(root)
+    functions = {node.name: node for node in root.body if isinstance(node, ast.FunctionDef) and givers[node.name] == [node]}
     calls = {name: {node.func.id for node in ast.walk(each) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                     and node.func.id in functions} for name, each in functions.items()}
     # The functions that change a list, dict or set in place, themselves or through one they call.
@@ -1152,6 +1163,8 @@ def _prepare(spec, m, job, nodes, drawn):
     if call.func.id not in functions:
         raise ValueError(f"{call.func.id} must be the plan, a function written in the code")
     function = functions[call.func.id]
+    if others := [node for node in _givers(root)[function.name] if node is not function]:
+        raise ValueError(f"Line {others[0].lineno}: {function.name} is the plan, so nothing else may take its name. Give this another name")
     arguments = function.args
     if arguments.vararg or arguments.kwarg or arguments.kwonlyargs or arguments.posonlyargs or arguments.defaults:
         raise ValueError("Give the plan one plain argument for each thing the person can change")

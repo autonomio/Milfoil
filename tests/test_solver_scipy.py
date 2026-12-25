@@ -924,6 +924,28 @@ class StraightTests(unittest.TestCase):
         self.assertEqual(row["details"]["shows"]["plan"]["how"], "proved")
         self.assertIn("No plan reaches at least 200 EUR, even then.", row["details"]["says"])
 
+    def test_nothing_but_the_plan_s_own_def_gives_its_name_a_value(self):
+        """The reading reads def plan, and the run calls what the name holds when the setup ends: so nothing else may give
+        the name a value. A helper's name may, and then the reading leaves the helper to the search."""
+        straight_plan, decide = "def plan(x):\n    return 10.0 * x + 1.0 + 0 * u\n", dict(x=dict(low=0, high=10))
+        bent = f"def other(x):\n    return 10.0 * x + {SWEET} + 1.0 + 0 * u\n"
+        for name, code, line in (("another function", straight_plan + bent + "plan = other\n", 5),
+                                 ("a tuple", straight_plan + bent + "plan, spare = other, 0\n", 5),
+                                 ("a loop", straight_plan + bent + "for plan in [other]:\n    pass\n", 5),
+                                 ("a dict read back", straight_plan + bent + "table = {'p': other}\nplan = table['p']\n", 6),
+                                 ("a second def", straight_plan + bent.replace("def other", "def plan"), 1)):
+            with self.subTest(name):
+                response = agent.run(request(PROFIT, scipy=dict(code=code + "profit = plan(x=0)", decide=decide)))
+                self.assertEqual((response["ok"], response.get("error")), (False, "invalid_request"))
+                self.assertEqual(response["message"], f"Line {line}: plan is the plan, so nothing else may take its name. Give this another name")
+        # By hand: 10 x, 1, and up to 300 more near x 2.5, so x 2.5 gives 326 EUR.
+        for name, code in (("a helper given twice", f"def add(x):\n    return 0.0 * x\ndef add(x):\n    return {SWEET}\n"),
+                           ("a helper rebound", f"def add(x):\n    return 0.0 * x\ndef bent(x):\n    return {SWEET}\nadd = bent\n")):
+            with self.subTest(name):
+                row = evidence(PROFIT, scipy=dict(code=code + "def plan(x):\n    return 10.0 * x + add(x) + 1.0 + 0 * u\nprofit = plan(x=0)", decide=decide))
+                self.assertEqual(row["details"]["shows"]["plan"]["how"], "search")
+                self.assertIn("the best plan a search found is x 2.5, for profit 326 EUR", row["details"]["says"])
+
     def test_the_plan_is_the_function_the_last_line_calls(self):
         # A helper written after the plan, with an argument of the same name. By hand the plan gives 1,000 x: 10,000 EUR at x 10.
         code = "def plan(x):\n    return -twice(x) + 0 * u\ndef twice(x):\n    return -1000 * x\nprofit = plan(x=0)"
