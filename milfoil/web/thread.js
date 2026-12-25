@@ -430,27 +430,48 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     }
     svg("path", {d:minor, class:"thread-minor"}, L.scales);
     svg("path", {d:major, class:"thread-scale"}, L.scales);
-    // Each scale's name over its upper end, in a second row where the first has no room, and shortened if even that has none.
+    // Each scale's name over its upper end, in a second row where the first has no room. The scales' ends stand at heights
+    // of their own, so a row is counted from each name's own end, and a name has room only where it meets no other name,
+    // no value's label and no scale. A name with no room gives up its unit, then letters from its end. Where even that
+    // leaves one without room, every name is cut shorter, so that each keeps a part of its own. Its whole name is its title.
     titles.sort((a, b) => a.high.x - b.high.x);
-    const rows = [[], []], width = text => text.length * (G.small ? 6.4 : 7) + 6;
-    for (const {name, high} of titles) {
-      const named = label(name) + (units[name] ? ", " + units[name] : "");
-      const fit = text => {
-        const w = width(text), x = clamp(high.x, w / 2 + 2, G.width - w / 2 - 2), b = {x0:x - w / 2, x1:x + w / 2, x};
-        const row = rows.findIndex(row => row.every(o => b.x0 >= o.x1 || b.x1 <= o.x0));
-        return row < 0 ? null : {box:b, row};
-      };
-      let text = named, found = fit(text);
-      while (!found && text.length > 6) {
-        text = named.slice(0, text.length - 3).trimEnd() + "…";
-        found = fit(text);
+    const width = text => text.length * (G.small ? 6.4 : 7) + 6;
+    const apart = (a, b) => a.x1 <= b.x0 || a.x0 >= b.x1 || a.y1 <= b.y0 || a.y0 >= b.y1;
+    const scales = order.map(name => traced[name].map(p => px(p)));
+    const named = name => label(name) + (units[name] ? ", " + units[name] : "");
+    const texts = name => {
+      const all = [named(name)], plain = label(name);
+      if (units[name]) all.push(plain);
+      for (let n = plain.length - 3; n >= 5; n -= 3) all.push(plain.slice(0, n).trimEnd() + "…");
+      return all;
+    };
+    const lay = (most, loose = false) => {
+      const placed = [];
+      const room = b => loose || placed.every(o => apart(b, o)) && labelled.every(({box}) => apart(b, box)) &&
+        scales.every(line => line.every((p, k) => !k || !cuts(line[k - 1], p, b)));
+      for (const {name, high} of titles) {
+        let found = null;
+        for (const whole of texts(name)) {
+          const text = whole.length <= most ? whole : whole.slice(0, most - 1).trimEnd() + "…";
+          const w = width(text), x = clamp(high.x, w / 2 + 2, G.width - w / 2 - 2);
+          for (const row of loose ? [0] : [0, 1]) {
+            const y = Math.max(12, high.y - 14 - row * 17), b = {x0:x - w / 2, x1:x + w / 2, y0:y - 11, y1:y + 3, x, y, text, name};
+            if (room(b)) { found = b; break; }
+          }
+          if (found) break;
+        }
+        if (!found) return null;
+        placed.push(found);
       }
-      const {box, row} = found ?? {box:{x:clamp(high.x, 2, G.width - 2), x0:0, x1:0}, row:0};
-      rows[row].push(box);
-      const title = svg("text", {x:f(box.x), y:f(Math.max(12, high.y - 14 - row * 17)), class:"thread-name" + (name === result ? " thread-answer" : ""),
+      return placed;
+    };
+    let laid = null;
+    for (const most of [Infinity, 40, 32, 26, 21, 17, 14, 11, 8, 6]) if ((laid = lay(most))) break;
+    for (const {x, y, text, name} of laid ?? lay(6, true)) {
+      const title = svg("text", {x:f(x), y:f(y), class:"thread-name" + (name === result ? " thread-answer" : ""),
         "text-anchor":"middle"}, L.labels);
       title.textContent = text;
-      svg("title", {}, title).textContent = named;
+      svg("title", {}, title).textContent = named(name);
     }
     // The claim's own limit on the result's scale.
     if (result && limit) {

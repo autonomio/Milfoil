@@ -356,6 +356,54 @@ for (const name of Object.keys(cases)) {
   handle.dispose();
 }
 
+// ---------------------------------------------------------------- Names over the scales
+
+// Each scale's name stands over its upper end and meets no other name, no value's label and no scale, at every width from
+// a phone's to a wide page's. In the cafe's rule, as a solver returned it on the desk, the scales end at heights of their
+// own, so one name's second row is another's first.
+{
+  const titled = {...cases, ...JSON.parse(readFileSync(new URL("./fixtures/thread_titles.json", import.meta.url), "utf8"))};
+  let wide = 640;
+  Object.defineProperty(Element.prototype, "clientWidth", {configurable:true,
+    get() { return this.classes?.().includes("thread-frame") ? wide : undefined; }});
+  const words = node => node.childNodes.filter(n => n.nodeType === 3).map(n => n.textContent).join("");
+  const box = (node, each, rise, drop) => {
+    const x = +node.getAttribute("x"), y = +node.getAttribute("y"), anchor = node.getAttribute("text-anchor") ?? "start";
+    const w = words(node).length * each + 2, x0 = anchor === "end" ? x - w : anchor === "middle" ? x - w / 2 : x;
+    return {x0, x1:x0 + w, y0:y - rise, y1:y + drop};
+  };
+  const meet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  for (const [name, {claim, checks, model}] of Object.entries(titled)) {
+    for (wide of [300, 343, 375, 440, 519, 520, 600, 655, 720]) {
+      const holder = new Element("div");
+      holder.connected = true;
+      const handle = drawThread({holder, context:{claim, checks, model}, forms:null, add, button, icon, key:"titles-" + name});
+      if (!handle) continue;
+      const small = wide < 520, texts = holder.querySelectorAll("text");
+      const names = texts.filter(n => n.classes().includes("thread-name"))
+        .map(n => ({text:words(n), whole:n.querySelector("title")?.textContent, box:box(n, small ? 6.4 : 7, 11, 3)}));
+      const ticks = texts.filter(n => n.classes().includes("thread-tick")).map(n => ({text:words(n), box:box(n, small ? 6.2 : 6.8, 10, 2)}));
+      const lines = (holder.querySelector("path.thread-scale")?.getAttribute("d") ?? "").split("M").filter(Boolean)
+        .map(part => part.split("L").map(at => { const [x, y] = at.trim().split(/\s+/).map(Number); return {x, y}; }));
+      const met = [];
+      names.forEach((one, i) => {
+        for (const two of names.slice(i + 1)) if (meet(one.box, two.box)) met.push(`"${one.text}" on "${two.text}"`);
+        for (const tick of ticks) if (meet(one.box, tick.box)) met.push(`"${one.text}" on the label "${tick.text}"`);
+        if (lines.some(line => line.some((p, k) => k && cuts(line[k - 1], p, one.box)))) met.push(`"${one.text}" on a scale`);
+      });
+      expect(!met.length, `${name} at ${wide} px: ${met.join("; ")}`);
+      // A name with no room gives up its unit, then letters from its end, keeping a part of its own. Its whole name is its
+      // title.
+      const own = n => n.text === n.whole || n.whole.startsWith(n.text + ", ") ||
+        n.text.endsWith("…") && n.text.length >= 4 && n.whole.startsWith(n.text.slice(0, -1));
+      expect(names.every(n => n.whole && own(n)),
+        `${name} at ${wide} px: a scale's name is not its own: ${names.map(n => `${n.text} (${n.whole})`)}`);
+      handle.dispose();
+    }
+  }
+  delete Element.prototype.clientWidth;
+}
+
 // ---------------------------------------------------------------- Dragging an end, a kept pull and a saved one
 
 {
