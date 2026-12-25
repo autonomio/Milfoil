@@ -21,11 +21,13 @@ SEED = 2027
 REDRAWS = 1000  # pyAgrum's calculation is exact. Redrawing the counts this many times gives it margins.
 DRAWS = 4_000_000_000  # Words drawn for all the redraws, at most. A million people, the most counted, need about a quarter.
 DIGITS = 12  # Significant digits kept of each number pyAgrum's compiled code or the maths library gives back.
-HALVINGS = 40  # To find where advice flips.
+HALVINGS = 40  # To find where acting now and waiting trade places.
+SCALES, TOP, TURNS = 20, 10.0, 20  # What a failed fix costs, tried at 20 multiples on each side of the one given, from
+# nothing to 10 times as much, then 20 halvings between the last that keeps the first step and the first that does not.
 PATHS = 400  # Paths followed between a cause and its effect, at most.
 STEPS = 200_000  # Steps taken while following paths through the drawing, at most.
 CLOSE = 1e-9  # Two costs closer than this, relative to their size, are a tie.
-UNSEEN = 60  # Groups nobody was counted in, tried one by one, at most.
+UNSEEN = 4_000  # Times the formula is worked out while looking for the groups nobody was counted in that matter, at most.
 FIX, COST = "the fix", "the cost"  # Their names hold a space, which no thing's name can, so they never meet one.
 
 
@@ -35,6 +37,11 @@ class Problem(Exception):
 
 def _label(name):
     return name.replace("_", " ")
+
+
+def _listed(items, word="and"):
+    items = [str(item) for item in items]
+    return f" {word} ".join(items) if len(items) < 3 else ", ".join(items[:-1]) + f" {word} " + items[-1]
 
 
 def _same(value):
@@ -190,41 +197,52 @@ def _below(edges, start):
 
 
 def _paths(edges, x, y, held=()):
-    """Every path between x and y that still links them once `held` is held equal, and whether it is x's own doing."""
+    """The paths between x and y that still link them once `held` is held equal, each with whether it is x's own doing,
+    and whether the walk was cut short.
+
+    The walk goes breadth first, all paths of one length before any longer one, so the direct arrow and the short paths
+    are always in. A path that something blocks is followed no further, since nothing beyond can open it again. Each step
+    along an arrow is counted: past PATHS paths or STEPS steps the walk stops, and says so.
+    """
     near = {}
     for a, b in edges:
         near.setdefault(a, []).append((b, 1))
         near.setdefault(b, []).append((a, -1))
     below = {node: _below(edges, node) for node in near}
-    held, found, steps = set(held), [], [0]
-
-    def walk(node, path, ways):
-        steps[0] += 1
-        if len(found) >= PATHS or steps[0] > STEPS:
-            return
-        if node == y:
-            for i in range(1, len(path) - 1):
-                meet = ways[i - 1] == 1 and ways[i] == -1  # Both arrows point into it.
-                if meet and not ({path[i]} | below[path[i]]) & held or not meet and path[i] in held:
-                    return
-            found.append(dict(path=path, causal=all(way == 1 for way in ways)))
-            return
-        for nxt, way in sorted(near.get(node, [])):
-            if nxt not in path:
-                walk(nxt, path + [nxt], ways + [way])
-
-    walk(x, [x], [])
-    return found
+    held, found, steps, level = set(held), [], 0, [((x,), ())]
+    while level:
+        longer = []
+        for path, ways in level:
+            node = path[-1]
+            for nxt, way in sorted(near.get(node, [])):
+                if nxt in path:
+                    continue
+                steps += 1
+                if steps > STEPS:
+                    return found, True
+                if len(path) > 1:  # The node walked through: both arrows pointing into it block, unless it is held equal or
+                    meet = ways[-1] == 1 and way == -1  # something after it is; any other blocks only where it is held.
+                    if meet and not ({node} | below[node]) & held or not meet and node in held:
+                        continue
+                if nxt == y:
+                    found.append(dict(path=[*path, y], causal=all(w == 1 for w in (*ways, way))))
+                    if len(found) >= PATHS:
+                        return found, True
+                else:
+                    longer.append(((*path, nxt), (*ways, way)))
+        level = longer
+    return found, False
 
 
 def _threads(edges, x, y, held=()):
-    """The arrows on paths that still link x and y: 'causal' where they carry what x does, 'link' where only a link."""
-    taut = {}
-    for path in _paths(edges, x, y, held):
+    """The arrows on paths that still link x and y, 'causal' where they carry what x does and 'link' where only a link, and
+    whether the walk was cut short, which leaves arrows out."""
+    taut, (paths, cut) = {}, _paths(edges, x, y, held)
+    for path in paths:
         for a, b in zip(path["path"], path["path"][1:]):
             arrow = (a, b) if (a, b) in edges else (b, a)
             taut[arrow] = "causal" if path["causal"] or taut.get(arrow) == "causal" else "link"
-    return [[a, b, kind] for (a, b), kind in sorted(taut.items())]
+    return [[a, b, kind] for (a, b), kind in sorted(taut.items())], cut
 
 
 # ---------------------------------------------------------------- pyAgrum's formula, worked out on the chances as seen
@@ -237,33 +255,43 @@ def _to(values, have, names):
     return values.reshape([values.shape[present.index(name)] if name in have else 1 for name in names])
 
 
-def _term(tree, joint, names, fill):
-    """One step of the formula. A chance within a group nobody was in is unknown, unless fill says what to take there."""
+def _term(tree, joint, names, fill, cache=None):
+    """One step of the formula. A chance within a group nobody was in is unknown, unless fill says what to take there: the
+    state it names, as certain, or None to leave it unknown. cache keeps the chances as seen, which no fill changes."""
     import numpy as np
 
     op = tree["op"]
     if op == "P":
         wanted, knowing = list(tree["vars"]), list(tree.get("knowing") or [])
-        within = _marginal(joint, names, knowing + wanted)
+        key = (tuple(wanted), tuple(knowing))
+        if cache is None or key not in cache:
+            within = _marginal(joint, names, knowing + wanted)
+            total = within.sum(axis=tuple(range(len(knowing), within.ndim)), keepdims=True) if knowing else None
+            seen = (within, total, np.where(total > 0, within / np.where(total > 0, total, 1), np.nan) if knowing else None)
+            if cache is None:
+                cache = {}
+            cache[key] = seen
+        within, total, values = cache[key]
         if not knowing:
             return wanted, within
-        total = within.sum(axis=tuple(range(len(knowing), within.ndim)), keepdims=True)
-        values = np.where(total > 0, within / np.where(total > 0, total, 1), np.nan)
-        for group in np.argwhere(total.reshape(total.shape[:len(knowing)]) == 0):
-            key = (tuple(wanted), tuple(knowing), tuple(int(i) for i in group))
-            if fill is not None:
-                hot = np.zeros(within.shape[len(knowing):])
-                hot.flat[fill.get(key, fill.get("*", 0)) % hot.size] = 1
-                values[tuple(group)] = hot
+        empty = np.argwhere(total.reshape(total.shape[:len(knowing)]) == 0)
+        if fill is not None and len(empty):
+            values = values.copy()
+            for group in empty:
+                state = fill.get((*key, tuple(int(i) for i in group)), fill.get("*", 0))
+                if state is not None:
+                    hot = np.zeros(within.shape[len(knowing):])
+                    hot.flat[state % hot.size] = 1
+                    values[tuple(group)] = hot
         return knowing + wanted, values
     if op == "sum":
-        have, values = _term(tree["term"], joint, names, fill)
+        have, values = _term(tree["term"], joint, names, fill, cache)
         if tree["var"] not in have:
             raise Problem(f"pyAgrum's formula adds up over {tree['var']}, which its step does not hold")
         i = have.index(tree["var"])
         return have[:i] + have[i + 1:], values.sum(axis=i)
     if op in ("*", "/", "+", "-"):
-        (one, a), (two, b) = _term(tree["op1"], joint, names, fill), _term(tree["op2"], joint, names, fill)
+        (one, a), (two, b) = _term(tree["op1"], joint, names, fill, cache), _term(tree["op2"], joint, names, fill, cache)
         have = one + [name for name in two if name not in one]
         a, b = _to(a, one, have), _to(b, two, have)
         if op == "*":  # Nothing times an unknown is still nothing: a group nobody can be in does not count.
@@ -274,7 +302,25 @@ def _term(tree, joint, names, fill):
     raise Problem(f"pyAgrum's formula holds a step this engine cannot read: {op}")
 
 
-def _formula(tree, joint, drawing, x, y, outcome, states, fill=None, spread=None):
+def _chosen(tree, joint, drawing, x, y, outcome, states, fill=None, cache=None):
+    """The formula worked out, at the outcome and each state of x: what else it keeps, how common each of that is, and the
+    values, with NaN where a group nobody was in leaves one unknown."""
+    import numpy as np
+
+    have, values = _term(tree, joint, drawing.names, fill, cache)
+    extra = [name for name in have if name not in (x, y)]
+    if cache is not None and extra:
+        weights = cache.setdefault(("weights", tuple(extra)), np.asarray(_marginal(joint, drawing.names, extra), float))
+    else:
+        weights = np.asarray(_marginal(joint, drawing.names, extra), float) if extra else None
+    chosen = {}
+    for state in states:
+        index = tuple(drawing.things[name].index(outcome if name == y else state) if name in (x, y) else slice(None) for name in have)
+        chosen[state] = np.asarray(values[index], float)
+    return extra, weights, chosen
+
+
+def _formula(tree, joint, drawing, x, y, outcome, states, fill=None, spread=None, cache=None):
     """P(outcome | do(x = state)) for each state, None where the counts cannot say.
 
     Some formulas keep a thing they must not depend on, such as z in w -> z -> x -> y with w sharing hidden causes with
@@ -283,13 +329,10 @@ def _formula(tree, joint, drawing, x, y, outcome, states, fill=None, spread=None
     """
     import numpy as np
 
-    have, values = _term(tree, joint, drawing.names, fill)
-    extra = [name for name in have if name not in (x, y)]
-    weights = np.asarray(_marginal(joint, drawing.names, extra), float) if extra else None
+    extra, weights, chosen_by_state = _chosen(tree, joint, drawing, x, y, outcome, states, fill, cache)
     found = {}
     for state in states:
-        index = tuple(drawing.things[name].index(outcome if name == y else state) if name in (x, y) else slice(None) for name in have)
-        chosen = np.asarray(values[index], float)
+        chosen = chosen_by_state[state]
         known = ~np.isnan(chosen)
         if not known.any():
             found[state] = None
@@ -328,15 +371,44 @@ def _unknowns(tree, joint, drawing):
 
 
 def _unseen(tree, joint, drawing, x, y, outcome, states):
-    """The groups nobody was counted in whose outcome would change the fair comparison. Where one does, it cannot be known."""
-    keys = _unknowns(tree, joint, drawing)
-    base = _formula(tree, joint, drawing, x, y, outcome, states, {"*": 0})
+    """The groups nobody was counted in whose outcome would change the fair comparison. Where one does, it cannot be known.
+
+    Every group is looked at. First, which of them reach the comparison at all: left unknown, such a group leaves a value
+    of the comparison unknown, and a set of groups that reaches it holds one that does, so the groups are halved until each
+    that reaches it is found. Then each of those is filled with every state of what it leaves unknown, to see whether the
+    comparison changes. Each working out of the formula is counted: past UNSEEN the search stops, and only what it found
+    so far is named.
+    """
+    import numpy as np
+
+    cache, keys, steps = {}, _unknowns(tree, joint, drawing), [0]
+
+    def worked(fill):
+        steps[0] += 1
+        return _chosen(tree, joint, drawing, x, y, outcome, states, fill, cache)[2]
+
+    def holes(fill):
+        return np.concatenate([np.isnan(values).ravel() for values in worked(fill).values()])
+
+    base = _formula(tree, joint, drawing, x, y, outcome, states, {"*": 0}, cache=cache)
+    plain, reach, todo = holes({"*": 0}), [], [list(range(len(keys)))] if keys else []
+    while todo and steps[0] < UNSEEN:
+        batch = todo.pop(0)
+        if (holes({"*": 0, **{keys[i]: None for i in batch}}) & ~plain).any():
+            if len(batch) == 1:
+                reach.append(batch[0])
+            else:
+                todo[:0] = [batch[:len(batch) // 2], batch[len(batch) // 2:]]  # Depth first, so groups come in order.
     found = []
-    for key in keys[:UNSEEN]:
-        wanted, knowing, group = key
+    for at in reach:
+        wanted, knowing, group = keys[at]
         size = math.prod(drawing.size(name) for name in wanted)
-        if any(_formula(tree, joint, drawing, x, y, outcome, states, {"*": 0, key: k}) != base for k in range(1, size)):
-            found.append(dict(thing=wanted[0], given={name: drawing.things[name][i] for name, i in zip(knowing, group)}))
+        if steps[0] + size - 1 > UNSEEN:
+            break
+        steps[0] += size - 1
+        if any(_formula(tree, joint, drawing, x, y, outcome, states, {"*": 0, keys[at]: k}, cache=cache) != base
+               for k in range(1, size)):
+            found.append(dict(thing=wanted[0], given={name: drawing.things[name][j] for name, j in zip(knowing, group)}))
     return found or [dict(thing=None, given={})]
 
 
@@ -419,16 +491,23 @@ def tipping(ratio):
     return ratio + math.sqrt(ratio * (ratio - 1))
 
 
-def bounded(p1, p0, strength):
-    """The fair difference once a cause nobody measured, this strongly tied to both, may push it either way.
+def factor(common, changes):
+    """How many times over everything not drawn can move the ratio of the two chances, either way, if at each of its levels
+    it is at most `common` times as common in one group as in the other, and changes the chance of the outcome at most
+    `changes`-fold. Ding and VanderWeele, Epidemiology 2016, their bounding factor."""
+    return common * changes / (common + changes - 1)
 
-    Ding and VanderWeele, Epidemiology 2016: the ratio of the two chances moves by at most s*s/(2s-1). The chance in the
-    other state is kept as worked out.
+
+def bounded(ratios, common, changes):
+    """The lowest and highest the ratio P(outcome | do(doing)) / P(outcome | do(instead)) may be, given the ratios worked
+    out and a strength for everything not drawn: the lowest divided by the bounding factor, the highest multiplied by it.
+
+    Only the ratio is bounded. The difference in points also depends on the chance among those instead, which such a
+    cause moves as well, so a bound on the difference that holds that chance where it was worked out can leave the truth
+    out.
     """
-    factor, ratio = strength * strength / (2 * strength - 1), _ratio(p1, p0)
-    if not math.isfinite(ratio):
-        return None
-    return [max(-p0, p0 * (ratio / factor - 1)), min(1 - p0, p0 * (ratio * factor - 1))]
+    times = factor(common, changes)
+    return [min(ratios) / times, max(ratios) * times]
 
 
 def _model(drawing, joint):
@@ -451,24 +530,28 @@ def effect(job, main=False):
         found["tree"], found["formula"], spread = impact.toDict(), impact.toLatex(), {}
         fair = _formula(found["tree"], joint, drawing, x, y, outcome, states, spread=spread)
         found["spread"] = spread if any(high - low > 1e-9 for low, high in spread.values()) else None
-        if None in fair.values():
-            found["unseen"] = _unseen(found["tree"], joint, drawing, x, y, outcome, states)
-        else:
+        if None not in fair.values():
             found["fair"] = fair
-    else:
+        elif not main:  # Within a range only the number counts, so which group leaves it unknown is looked for once.
+            found["unseen"] = _unseen(found["tree"], joint, drawing, x, y, outcome, states)
+    elif not main:
         found["knowable_if_measured"] = _knowable(drawing, x, y)
     if main:
         return found
     found["hold_sets"], found["never_hold"] = _choices(cm, drawing, x, y, found.get("hold")) if found["identified"] else ([], [])
     done = [edge for edge in drawing.edges() if edge[1] != x]  # As if everybody were put in a state: nothing decides x.
-    found["threads"] = dict(seen=_threads(drawing.edges(), x, y), fair=_threads(done, x, y) if found["identified"] else None)
+    seen, cut = _threads(drawing.edges(), x, y)
+    fair, cut_fair = _threads(done, x, y) if found["identified"] else (None, False)
+    found["threads"] = dict(seen=seen, fair=fair, cut_short=cut or cut_fair)
     return found
 
 
 def effect_main(found, ask):
-    """The number a claim is about, the fair difference as a share, None where it cannot be known, and no advice."""
+    """The number a claim is about, the fair difference as a share, None where it cannot be known, and no advice; then the
+    two chances it comes from, whose ratio a strength for everything not drawn bounds."""
     fair = found["fair"]
-    return [None if fair is None else fair[ask["doing"]] - fair[ask["instead"]], None]
+    return [None if fair is None else fair[ask["doing"]] - fair[ask["instead"]], None,
+            None if fair is None else [fair[ask["doing"]], fair[ask["instead"]]]]
 
 
 def _redraws(drawing, counts):
@@ -523,9 +606,12 @@ def effect_redraws(job, found):
     margins = dict(used=len(rows["plain"]), tried=REDRAWS)
     for key, values in rows.items():
         values = np.asarray(values, float)
-        values = values[np.isfinite(values)]
+        # A ratio is endless where nobody among those instead had the outcome. It stays in, and an end that falls there
+        # is given as None, since JSON has no infinity.
+        values = np.where(np.isinf(values), 1e300, values) if key == "ratio" else values[np.isfinite(values)]
         if len(values):
-            margins[key] = [float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975))]
+            ends = [float(np.quantile(values, 0.025)), float(np.quantile(values, 0.975))]
+            margins[key] = [None if end >= 1e100 else end for end in ends]
             margins[key + "_above"] = float((values > (1 if key == "ratio" else 0)).mean())
     return margins
 
@@ -589,19 +675,21 @@ def effect_pulls(job, found):
         choices.append(found["hold"])
     for held in choices:
         fair = found["identified"] and gum.DoorCriteria.satisfiesBackdoorCriterion(dag, at(x), at(y), [at(n) for n in held])
+        threads, short = _threads(drawing.edges(), x, y, held)
         pulls.append(dict(pull="hold", held=held, compare=_held(joint, drawing, x, y, outcome, states, held), fair=bool(fair),
-                          threads=_threads(drawing.edges(), x, y, held)))
+                          threads=threads, cut_short=short))
     for arrow in drawing.arrows:
         cut = Drawing(job, arrow)
         seen, unknown = _cut(joint, drawing, *arrow)
+        threads, short = _threads(cut.edges(), x, y)
         if unknown:  # What b would do with a copy of a it was never seen with cannot be read from the counts.
-            pulls.append(dict(pull="cut", arrow=list(arrow), compare=None, fair_compare=None, unseen=True,
-                              threads=_threads(cut.edges(), x, y)))
+            pulls.append(dict(pull="cut", arrow=list(arrow), compare=None, fair_compare=None, unseen=True, threads=threads,
+                              cut_short=short))
             continue
         _, impact = _model(cut, seen)
         fair = _formula(impact.toDict(), seen, cut, x, y, outcome, states) if impact.isIdentified() else None
         pulls.append(dict(pull="cut", arrow=list(arrow), compare=_plain(seen, cut, x, y, outcome, states),
-                          fair_compare=fair if fair and None not in fair.values() else None, threads=_threads(cut.edges(), x, y)))
+                          fair_compare=fair if fair and None not in fair.values() else None, threads=threads, cut_short=short))
     return pulls
 
 
@@ -647,10 +735,21 @@ def _plan(bn, drawing, ask, seen, first=None):
     """The expected cost of putting it right: acting now, or after one check, with the fix after each answer.
 
     pyAgrum works out the cost. The fix is the one that costs least on average by the chances pyAgrum gives, and the first
-    by name of two that cost the same.
+    by name of two that cost the same. With one fix there is nothing to choose, so it is worked out here: what it costs on
+    average now, and a check adds only its own cost, since no answer can change what you do.
     """
     import pyagrum as gum
 
+    if len(ask["fixes"]) == 1:
+        fix, cause = ask["fixes"][0], ask["cause"]
+        belief = _belief(bn, drawing, cause, seen)
+        cost = _same(sum(belief[state] * (fix["takes"] + (1 - works) * ask["if_it_fails"])
+                         for state, works in zip(drawing.things[cause], fix["works"])))
+        if not first:
+            return dict(cost=cost, fix=fix["name"])
+        chance = _inference(bn, seen).posterior(first)
+        return dict(cost=cost + ask["checks"][first],
+                    after={a: fix["name"] for a in drawing.things[first] if _same(chance[{first: a}]) > 0})
     known = {name: state for name, state in seen.items() if isinstance(state, str)}  # Ruling a cause out is no answer.
     solver = gum.ShaferShenoyLIMIDInference(_diagram(bn, drawing, ask, {*known, *([first] if first else [])}))
     if seen:
@@ -710,35 +809,79 @@ def _checks(bn, drawing, ask, seen):
     return now, found, first
 
 
-def _diagnose_flips(bn, drawing, ask, first):
-    """How far what a failed fix costs may move before another check, or acting at once, comes first: the nearest multiple
-    of it below and above, from nothing to ten times as much. Each is found in a counted number of halvings."""
+def _diagnose_flips(bn, drawing, ask):
+    """How far what a failed fix costs may move before another first step is best: another check first, or another fix at
+    once where no check comes first. On each side of the cost given, SCALES multiples of it are tried, from the one given
+    out: down to nothing, and up to TOP times as much. Between the last that keeps the first step and the first that does
+    not, TURNS halvings find where it turns. Past that first turn nothing is looked at, and where no multiple tried on a
+    side turns it, nothing is said of costs between them but that each one tried keeps it."""
 
-    def at(scale):
-        now, _, found = _checks(bn, drawing, dict(ask, if_it_fails=ask["if_it_fails"] * scale), ask["seen"])
-        return found, now["fix"]
+    def step(scale):
+        now, _, first = _checks(bn, drawing, dict(ask, if_it_fails=ask["if_it_fails"] * scale), ask["seen"])
+        return first, None if first else now["fix"]
 
-    flips = []
-    for end in (0.0, 10.0):
-        if at(end)[0] == first:
-            continue
-        near, far = 1.0, end
-        for _ in range(HALVINGS):
-            middle = (near + far) / 2
-            near, far = (middle, far) if at(middle)[0] == first else (near, middle)
-        then, fix = at(far)
-        flips.append(dict(of="if_it_fails", scale=(near + far) / 2, side="under" if end == 0 else "over", first=then, fix=fix))
+    keep, flips = step(1.0), []
+    for side, scales in (("under", [1 - j / SCALES for j in range(1, SCALES + 1)]),
+                         ("over", [1 + (TOP - 1) * j / SCALES for j in range(1, SCALES + 1)])):
+        near = 1.0
+        for far in scales:
+            if step(far) != keep:
+                for _ in range(TURNS):
+                    middle = (near + far) / 2
+                    near, far = (middle, far) if step(middle) == keep else (near, middle)
+                then = step(far)
+                now = _checks(bn, drawing, dict(ask, if_it_fails=ask["if_it_fails"] * far), ask["seen"])[0]
+                flips.append(dict(of="if_it_fails", scale=(near + far) / 2, side=side, first=then[0], fix=now["fix"]))
+                break
+            near = far
     return flips
+
+
+def _chance(drawing, tables):
+    """The chance of seeing some states of some things, by the network these tables make: pyAgrum's own chances."""
+    import numpy as np
+
+    joint = np.ones([drawing.size(name) for name in drawing.names])
+    for name in drawing.names:
+        joint = joint * _expand(tables[name], drawing.parents[name] + [name], drawing.names)
+    return lambda some: float(joint[tuple(drawing.things[name].index(some[name]) if name in some else slice(None)
+                                          for name in drawing.names)].sum())
+
+
+def _possible(drawing, tables, seen):
+    """Stop, in plain words, where what is seen cannot happen together by these chances, naming what to drop. pyAgrum
+    would stop too, in its own words."""
+    signs = {name: state for name, state in seen.items() if isinstance(state, str)}
+    chance = _chance(drawing, tables)
+    if not signs or chance(signs) > 0:
+        return
+    # Named as the binding names them, so what to drop from seen is plain.
+    if never := [name for name in signs if chance({name: signs[name]}) == 0]:
+        one = len(never) == 1
+        raise Problem(f"By the chances given, {_listed([f'{name} is never {signs[name]}' for name in never])}, so "
+                      f"{'it' if one else 'they'} cannot be seen. Drop {_listed(never)} from seen, or give "
+                      f"{'it' if one else 'them'} a chance above 0")
+    drop = [name for name in signs if chance({other: signs[other] for other in signs if other != name}) > 0]
+    together = _listed([f"{name} {state}" for name, state in signs.items()])
+    if drop:
+        raise Problem(f"By the chances given, {together} never happen together, so they cannot all be seen. Drop "
+                      f"{_listed(drop, 'or')} from seen, or check the chances")
+    raise Problem(f"By the chances given, {together} never happen together, and dropping any one of them is not enough. "
+                  "Drop more of them from seen, or check the chances")
 
 
 def diagnose(job, main=False):
     drawing, ask = Drawing(job), job["question"]
-    bn = _network(drawing, _tables(drawing, _joint(drawing, job["counts"]))[0])
+    tables = _tables(drawing, _joint(drawing, job["counts"]))[0]
+    _possible(drawing, tables, ask["seen"])
+    bn = _network(drawing, tables)
     now, checks, first = _checks(bn, drawing, ask, ask["seen"])
     found = dict(belief=_belief(bn, drawing, ask["cause"], ask["seen"]), now=now, first=first)
     if main:
         return found
-    return found | dict(checks=checks, flips=_diagnose_flips(bn, drawing, ask, first) if ask["fixes"] else [])
+    # With one fix, or nothing at stake when a fix fails, nothing can turn.
+    turns = len(ask["fixes"]) > 1 and ask["if_it_fails"] > 0
+    return found | dict(checks=checks, flips=_diagnose_flips(bn, drawing, ask) if turns else [])
 
 
 def diagnose_main(found, ask):
@@ -780,7 +923,9 @@ def diagnose_redraws(job, found):
     beliefs, firsts = [], []
     for counts in _redraws(drawing, job["counts"]):
         tables, gaps = _tables(drawing, _joint(drawing, counts))
-        if set(gaps) - known:  # A group the records did hold came out empty. That draw is left out.
+        # A group the records did hold came out empty, or what is seen never happens in the counts drawn. That draw is
+        # left out.
+        if set(gaps) - known or ask["seen"] and not _chance(drawing, tables)(ask["seen"]) > 0:
             continue
         bn = _network(drawing, tables)
         beliefs.append(_belief(bn, drawing, ask["cause"], ask["seen"])[ask["claim"][0]])
@@ -871,7 +1016,8 @@ def _scaled(ask, key, scale):
 def _wait_flips(ask):
     """For each kind of number, the multiple of it at which acting now and waiting trade places, if there is one.
 
-    Costs and gains are tried from nothing to ten times as much, chances from nothing to certain.
+    Costs and gains are tried from nothing to ten times as much, chances from nothing to certain. Where they trade places
+    at the numbers as given, acting now and waiting cost the same, which the answer says; a turn there is no turn.
     """
     flips = []
     for key in ("act_cost", "wrong_cost", "gain", "chance"):
@@ -888,7 +1034,9 @@ def _wait_flips(ask):
         for _ in range(HALVINGS):
             middle = (low + high) / 2
             low, high = (middle, high) if _wait_best(_scaled(ask, key, middle))[1] == below else (low, middle)
-        flips.append(dict(of=key, scale=(low + high) / 2, below=below, above=above))
+        # Two costs within CLOSE of each other are a tie, so a tie at the numbers as given turns within about that of 1.
+        if abs((low + high) / 2 - 1) > 1e-6:
+            flips.append(dict(of=key, scale=(low + high) / 2, below=below, above=above))
     return flips
 
 

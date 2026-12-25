@@ -347,6 +347,9 @@ function effect(place, s, check) {
     ends: [s.of, s.on],
     press: name => holds.has(name) ? () => choose(holds.get(name)) : null,
     cut: (a, b) => cuts.has(a + ">" + b) ? () => choose(cuts.get(a + ">" + b)) : null});
+  // The walk along the drawing stops after so many paths, shortest first, and says so.
+  if (s.threads?.cut_short) el("p", "pyagrum-key", `${cap(say(s.of))} and ${say(s.on)} are linked in too many ways to follow them all, ` +
+    "so only the shortest are drawn.", place);
   const shares = bars(place, states.map((state, i) => ({label: cap(group(state)), kind: i ? "instead" : "doing"})));
   el("p", "pyagrum-key", `The share who ${outcome}. The thin mark is where just comparing puts them.`, place);
   const note = el("p", "pyagrum-note", "", place);
@@ -399,9 +402,12 @@ function effect(place, s, check) {
     const margin = !s.margins ? "" : low >= 0 ? ` (${points(low)} to ${points(high)} ${draws})`
       : high <= 0 ? ` (${points(high)} to ${points(low)} ${draws})`
       : ` (from ${counted(points(low), "point")} lower to ${counted(points(high), "point")} higher ${draws})`;
+    // Margins only where enough redraws kept somebody in every group; the solver leaves them out otherwise.
+    const few = s.few ? ` Too few were counted in some groups to say how sure this is: only ${s.redraws.toLocaleString("en-US")} ` +
+      "of the 1,000 redraws of the counts could be used." : "";
     return {head: lead + ".", values, marks: pair(s.plain), threads: s.threads?.fair || [], held: s.hold || [], through: s.through || [], tags,
-      note: Math.abs(gap) < 5e-4 ? "No different."
-        : `${counted(points(gap), "point")} ${gap > 0 ? "higher" : "lower"} for ${group(s.doing)}${margin}.`};
+      note: (Math.abs(gap) < 5e-4 ? "No different."
+        : `${counted(points(gap), "point")} ${gap > 0 ? "higher" : "lower"} for ${group(s.doing)}${margin}.`) + few};
   })();
 
   function view(p) {

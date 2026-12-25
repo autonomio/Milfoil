@@ -150,7 +150,7 @@ class Binding(unittest.TestCase):
 
         self.assertTrue(plain(job))
         self.assertEqual(set(job), {"kind", "things", "arrows", "hidden", "labels", "counted", "counts", "stated", "rows", "seconds",
-                                    "question", "ranges"})
+                                    "question", "ranges", "work"})
 
     def test_sizes_are_limited_before_anything_runs(self):
         many = {f"t{i}": ["a", "b"] for i in range(13)}
@@ -223,7 +223,8 @@ class Guards(unittest.TestCase):
         with patch.object(engine, "SECONDS", 1):
             found = ask(car())
         self.assertEqual(found.status, "error")
-        self.assertIn("stopped after 1 seconds of computing", found.details["reason"])
+        self.assertTrue(found.details["reason"].startswith("pyAgrum reached its limit of 1 second of computing and was stopped. "
+                                                           "The work was counted before it ran"), found.details["reason"])
 
     def test_the_process_starts_with_nothing_of_this_one(self):
         seen = {}
@@ -270,11 +271,18 @@ class Guards(unittest.TestCase):
         self.assertEqual(shown.split(), ["False", "False"])
 
     def test_following_paths_is_limited_in_steps(self):
-        names = [f"t{i}" for i in range(16)]
-        edges = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]][:54]
+        # Twelve common causes of x and y, each a cause of every later one: tens of thousands of open paths.
+        causes = [f"z{i:02d}" for i in range(12)]
+        edges = [(a, b) for i, a in enumerate(causes) for b in causes[i + 1:]] + [(z, end) for z in causes for end in "xy"]
         start = time.process_time()
-        found = work._paths(edges, "t0", "t15")
-        self.assertLessEqual(len(found), work.PATHS)
+        found, cut = work._paths(edges, "x", "y")
+        self.assertTrue(cut)
+        self.assertEqual(len(found), work.PATHS)
+        self.assertEqual([len(path["path"]) for path in found], sorted(len(path["path"]) for path in found))  # Shortest first.
+        self.assertEqual(found[0]["path"], ["x", "z00", "y"])
+        with patch.object(work, "PATHS", 10**9):
+            found, cut = work._paths(edges, "x", "y")
+        self.assertTrue(cut)  # Then the steps stop it.
         self.assertLess(time.process_time() - start, 20)
 
 
@@ -443,16 +451,28 @@ class Formula(unittest.TestCase):
 class Answers(unittest.TestCase):
     """What the evidence says in other shapes of question, each checked by hand."""
 
-    def test_a_cause_nobody_measured_with_a_strength_bounds_the_answer(self):
+    def test_a_cause_nobody_measured_with_a_strength_bounds_the_ratio(self):
         binding = whickham()
         binding["hidden"] = {"other": {"affects": ["smokes", "died"], "strength": 2}}
         found = ask(binding)
-        p1, p0 = found.details["fair"]["yes"], found.details["fair"]["no"]
-        factor = 4 / 3  # s * s / (2s - 1), Ding and VanderWeele 2016.
-        self.assertAlmostEqual(found.details["bounded"][0], p0 * (p1 / p0 / factor - 1), places=5)
-        self.assertAlmostEqual(found.details["bounded"][1], p0 * (p1 / p0 * factor - 1), places=5)
+        fair = found.details["fair"]
+        ratios = [fair["yes"] / fair["no"], *found.details["margins"]["ratio"]]
+        factor = 2 * 2 / (2 + 2 - 1)  # common * changes / (common + changes - 1), Ding and VanderWeele 2016.
+        self.assertAlmostEqual(found.details["bounded"][0], min(ratios) / factor, places=4)
+        self.assertAlmostEqual(found.details["bounded"][1], max(ratios) * factor, places=4)
+        self.assertEqual(found.status, "inconclusive")  # From 0.77 to 1.8 times as high: it could be the same.
+        self.assertIn("If everything not drawn were at most 2 times as common among smokers as among non-smokers, or the other way "
+                      "round, and changed the chance that they died within 20 years at most 2-fold, that chance would be from 0.77 "
+                      "to 1.8 times as high among smokers as among non-smokers, so it could be the same.", found.details["says"])
+        low, high = found.details["bounded"]
+        self.assertAlmostEqual(found.details["room"][0], low - 1, places=4)  # The difference, with the chance among non-smokers free.
+        self.assertAlmostEqual(found.details["room"][1], 1 - 1 / high, places=4)
+        binding["hidden"]["other"]["strength"] = {"common": 1.2, "changes": 1.1}
+        self.assertEqual(ask(binding).status, "supported")
+        binding["effect"]["claim"] = [">", 0.01]  # Against another number it holds only with that chance left free, and so not here.
+        found = ask(binding)
         self.assertEqual(found.status, "inconclusive")
-        self.assertIn("If something not drawn made both smoking and dying within 20 years 2 times as likely", found.details["says"])
+        self.assertIn("That bounds only the ratio", found.details["says"])
 
     def test_the_e_value_matches_the_published_example(self):
         self.assertAlmostEqual(work.tipping(3.9), 7.26, places=2)  # VanderWeele and Ding 2017: 3.9 gives 7.26.
@@ -569,9 +589,10 @@ class Answers(unittest.TestCase):
         found = ask(whickham())
         first = found.details["leans_on"][0]
         self.assertEqual(first["path"], ["hidden", "something_else"])
-        self.assertEqual(first["put"], {"affects": ["died", "smokes"], "strength": "times as likely"})
+        self.assertEqual(first["put"], {"affects": ["died", "smokes"], "strength": {"common": "times as common",
+                                                                                     "changes": "times the chance"}})
         pushed = whickham()
-        pushed["hidden"] = {"something_else": {"affects": ["died", "smokes"], "strength": 1.5}}
+        pushed["hidden"] = {"something_else": {"affects": ["died", "smokes"], "strength": {"common": 1.5, "changes": 1.5}}}
         self.assertIsNotNone(ask(pushed).details["bounded"])
         fixing = ask(wifi()).details["leans_on"]
         self.assertEqual([row["path"] for row in fixing], [["things", "fault"], ["chances", 0, "chances", "neighbours crowd the channel"],

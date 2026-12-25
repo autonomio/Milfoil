@@ -69,6 +69,28 @@ for (const [value, unit, said] of [[1561.03, "pounds", "1,561 pounds"], [78.75, 
     "one point: " + note);
 }
 
+{ // Where too few redraws kept somebody in every group, the solver sends no margin, and the form says how many were used.
+  const check = load("whickham");
+  check.details.shows = {...check.details.shows, margins: null, redraws: 12, few: true};
+  const place = document.createElement("div");
+  show(place, check, {claim: {statement: "few"}, checks: [check]});
+  const note = text(place, "pyagrum-note")[0];
+  expect(note === "4.4 points higher for smokers. Too few were counted in some groups to say how sure this is: only 12 of the " +
+    "1,000 redraws of the counts could be used.", "few: " + note);
+}
+
+{ // A walk along the drawing cut short is said under the board.
+  const check = load("whickham");
+  check.details.shows = {...check.details.shows, threads: {...check.details.shows.threads, cut_short: true}};
+  const place = document.createElement("div");
+  show(place, check, {claim: {statement: "cut short"}, checks: [check]});
+  expect(text(place, "pyagrum-key").includes("Smoking and dying within 20 years are linked in too many ways to follow them all, " +
+    "so only the shortest are drawn."), "cut short: " + text(place, "pyagrum-key"));
+  const whole = document.createElement("div");
+  show(whole, load("whickham"), {claim: {statement: "whole"}, checks: [load("whickham")]});
+  expect(!text(whole, "pyagrum-key").some(key => key.includes("too many ways")), "not cut short: nothing said");
+}
+
 { // Too much to send: the solver drops it, and the form draws nothing rather than half of it.
   const sentence = document.createElement("p"), place = document.createElement("div");
   sentence.textContent = "pyagrum · Just comparing.";

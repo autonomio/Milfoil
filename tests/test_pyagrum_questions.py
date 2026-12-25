@@ -339,8 +339,9 @@ class Wifi(unittest.TestCase):
         self.assertEqual(first_by_hand(at * 1.0001), "cable_slow")
         self.assertEqual(first_by_hand(at * 0.9999), "better_5ghz")
         self.assertEqual(first_by_hand(180 * 10), "cable_slow")  # Ten times as much changes nothing.
-        self.assertIn("Checking whether the cable is slow in the evening too first stays best while a fix that does not work "
-                      "costs over 98.6 minutes on top; with less, check whether it is better on the 5 GHz band first.",
+        self.assertIn("Checking whether the cable is slow in the evening too first stays best at every cost tried for a fix that "
+                      "does not work, from 98.6 minutes to 1,800 minutes on top, the most tried; with less, check whether it is "
+                      "better on the 5 GHz band first.",
                       self.found.details["says"])
 
     def test_what_the_cable_answer_tells_matches_bayes_by_hand(self):
@@ -618,8 +619,8 @@ class Car(unittest.TestCase):
             at = 120 * flip["scale"]
             self.assertEqual(self.first_by_hand(at * inside), "lights_dim")
             self.assertIsNone(self.first_by_hand(at / inside))
-        self.assertIn("between 27 minutes and 451 minutes on top: with less, jump start it at once; with more, call the "
-                      "breakdown service at once.", self.found.details["says"])
+        self.assertIn("at every cost tried for a fix that does not work, from 27 minutes to 451 minutes on top: with less, jump "
+                      "start it at once; with more, call the breakdown service at once.", self.found.details["says"])
 
 
 # ---------------------------------------------------------------- 10 money: a ticket now or later

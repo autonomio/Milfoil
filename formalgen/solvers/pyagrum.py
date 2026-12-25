@@ -14,21 +14,35 @@ import json
 import math
 import os
 from pathlib import Path
+import select
+import selectors
 import signal
 import site
 import subprocess
 import sys
 import tempfile
+import time
 
 from ..solver_evidence import Claim, Evidence
 from . import Card
 
 
 NAME, KIND, LIBRARY = "pyagrum", "causal", "pyAgrum"
-SECONDS, MEMORY = 300, 2 << 30  # Reaching either is an error, so neither can change an answer.
+# Faults only. The work is counted before anything runs and kept to WORK, far below what either allows, so reaching one
+# is an error and neither can change an answer.
+SECONDS, MEMORY = 300, 2 << 30
 LIMITS = dict(things=12, states=12, arrows=30, hidden=4, affects=6, cells=100_000, table=4_096, rows=4_096, chances=2_000,
               checks=8, fixes=8, periods=12, ranges=6, size=256_000, people=1_000_000)
 SHOWN = 256_000  # Most a living form may be sent.
+READ = 32 << 20  # Most read of what the process writes, on each of its two outputs.
+USED = 950  # Redraws of the 1,000 that must keep somebody in every group, for an answer from counts to rest on its margins.
+# The most work one question may take, in steps of about 25 nanoseconds on a busy computer: about 40 seconds of computing
+# there, so that even a computer several times slower stays far inside SECONDS. What each kind of work costs, in steps,
+# weighed against that computer: one solve of pyAgrum's influence diagram before its tables; one causal model built and its
+# formula found; one network built; one inference; one redraw before its people; one step of a walk along the drawing;
+# and one solve of a plan for waiting, for each period.
+WORK = 1_600_000_000
+SOLVE, MODEL, NETWORK, INFER, REDRAW, WALK, WAITING = 60_000, 500_000, 20_000, 6_000, 10_000, 40, 40_000
 
 ASKS = "What caused it, or what is it?"
 ALWAYS = "Always says whether your numbers can say what caused it, what to hold equal, and which check to do first."
@@ -42,9 +56,11 @@ FORMAT = (
     'noun, as "smokes":"smoking" or "died":"dying within 20 years", or for a check a whether-phrase, as "cable_slow":'
     '"whether the cable is slow too". arrows lists what can influence what, each as "age -> died", with no circle. Draw '
     'every arrow you believe in: a missing arrow says there is none. Optional hidden names a cause nobody measured and the '
-    '2 to 6 things it could influence, as "hidden":{"fitness":["exercises","died"]}. A hidden cause of just the two things '
-    'compared may instead say how strong it could be, as "fitness":{"affects":["exercises","died"],"strength":2}: at most '
-    'how many times as likely it makes each of them, from 1.01 to 100, and the answer is then bounded. counts gives how many '
+    '2 to 6 things it could influence, as "hidden":{"fitness":["exercises","died"]}. One hidden cause of just the two things '
+    'compared may instead give a strength for everything not drawn that could influence both, as "fitness":{"affects":'
+    '["exercises","died"],"strength":2}: at most how many times as common it is among doing as among instead, or the other '
+    'way round, and how many times it changes the chance of outcome, from 1.01 to 100, or as {"common":3,"changes":2}. The '
+    'ratio of the two chances is then bounded. counts gives how many '
     'were seen in each combination of the things counted, every combination once, 0 included, adding up to at most '
     '1,000,000, as '
     '[{"age":"under 45","smokes":"yes","died":"no","n":53},...]. A counted thing needs its causes counted too. chances '
@@ -274,10 +290,20 @@ def _hidden(value, things):
         if (not isinstance(affects, list) or not 2 <= len(affects) <= LIMITS["affects"] or len(set(map(str, affects))) < len(affects)
                 or any(thing not in things for thing in affects)):
             raise _Wrong(f"hidden {name} lists 2 to {LIMITS['affects']} different things it could influence, from {_listed(things)}")
-        strength = spec.get("strength")
-        hidden[name] = dict(affects=sorted(affects), strength=None if strength is None else _number(
-            strength, f"The strength of {name}, how many times as likely it makes each,", 1.01, 100))
+        hidden[name] = dict(affects=sorted(affects), strength=_strength(spec.get("strength"), name))
     return hidden
+
+
+def _strength(value, name):
+    """A strength for everything not drawn, in the terms of the sentence on what would explain a difference away: at most how
+    many times as common it is in one group as in the other, and how many times it changes the chance of the outcome. One
+    number gives both."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        value = dict(common=value, changes=value)
+    _object(value, f"The strength of {name}", ("common", "changes"))
+    return {key: _number(value[key], f"The strength of {name}, {key},", 1.01, 100) for key in ("common", "changes")}
 
 
 def _counts(value, things, parents):
@@ -382,6 +408,10 @@ def _effect(value, things, hidden):
         if spec["strength"] is not None and spec["affects"] != sorted([x, y]):
             raise _Wrong(f"A strength works only for a hidden cause of {x} and {y} alone. Take the strength from {name}, or "
                          "what else it influences")
+    if len(strong := [name for name, spec in hidden.items() if spec["strength"] is not None]) > 1:
+        raise _Wrong(f"{_listed(strong)} each give a strength. Give one, on one hidden cause, for everything not drawn that "
+                     f"could influence both {x} and {y}: strengths of several causes do not add up, and the largest of them "
+                     "is no bound on them together")
     words = _object(ask.get("words", {}), "effect words", (), ("doing", "instead", "outcome"))
     return dict(of=x, on=y, doing=ask["doing"], instead=ask["instead"], outcome=ask["outcome"], claim=_claim(ask["claim"], "the effect"),
                 words={key: _words(words[key], f"effect words {key}", 60) for key in sorted(words)})
@@ -495,7 +525,70 @@ def check(binding):
         job["rows"] = {"|".join((name, *combination)): i for (name, combination), i in rows.items()}
         job["question"] = _effect(binding[kind], things, hidden) if kind == "effect" else _diagnose(binding[kind], things, ranges)
     job["ranges"] = ranges.found
+    job["work"] = _work(job)
+    _too_much(job)
     return job
+
+
+def _work(job):
+    """How much working the job out takes, counted from the sizes in the binding before anything runs, and what it goes on.
+
+    A step is about one number of a table worked through once. What each kind of work costs in steps was weighed once
+    against CPU seconds on a busy computer, at about 25 nanoseconds a step, and each is counted at its most: every check,
+    fix, turning point, pull, redraw, range and walk, and each person drawn again. The same binding counts the same on
+    every computer, and nothing about this computer enters it.
+    """
+    from ._pyagrum_run import HALVINGS, REDRAWS, SCALES, STEPS, TURNS, UNSEEN
+
+    ask, corners = job["question"], 3 ** len(job["ranges"]) if job["ranges"] else 0
+    if job["kind"] == "wait":
+        n = len(ask["periods"])
+        best, plan = WAITING * (n + 1), WAITING * n // 3 + WAITING // 4  # Remembering all it has seen; one fixed plan.
+        parts = dict(answer=best + (n + 1) * plan + 4 * (3 + HALVINGS) * best, ranges=corners * (best + (n + 1) * plan))
+    else:
+        cells, things = math.prod(len(states) for states in job["things"].values()), len(job["things"])
+        people = sum(job["counts"]) if job["counts"] is not None else 0
+        redraws = REDRAWS if job["counts"] is not None else 0
+        if job["kind"] == "effect":
+            model = MODEL + cells * things // 2  # Tables, network, pyAgrum's causal model and its formula.
+            formula, walk = cells * (things + 4) // 25 + 2_000, WALK * STEPS
+            parts = dict(answer=model + formula + UNSEEN * (2_000 + cells // 25) + 12 * MODEL + 2 * walk,
+                         pulls=(things - 1) * (cells // 25 + walk) + len(job["arrows"]) * (model + formula + walk),
+                         redraws=redraws * (REDRAW + formula + people), ranges=corners * (model + formula))
+        else:
+            k, fixes = len(ask["checks"]), len(ask["fixes"])
+            solve = SOLVE + cells * max(fixes, 1)
+            checks = 6 * (1 + k) * solve // 5 if fixes else k * (INFER + cells)
+            network, belief = NETWORK + cells * things // 2, INFER + cells
+            answers = sum(len(job["things"][name]) for name in ask["checks"]) + 2 * len(job["things"][ask["cause"]])
+            turns = (2 * SCALES + 2 * TURNS + 5) * checks if fixes > 1 and ask["if_it_fails"] > 0 else 0
+            parts = dict(answer=network + checks + belief + turns, pulls=answers * (checks + belief),
+                         redraws=redraws * (2 * network + belief + (checks if fixes else 0) + people),
+                         ranges=corners * (network + checks + belief))
+    return dict(steps=sum(parts.values()), most=WORK, parts=parts)
+
+
+def _too_much(job):
+    """Refuse a job whose work counts past WORK, saying what most of it goes on and what to cut."""
+    work, kind, ranges = job["work"], job["kind"], len(job["ranges"])
+    if work["steps"] <= WORK:
+        return
+    goes = dict(redraws="redrawing the counts 1,000 times for the margins",
+                ranges=f"every combination of the low, middle and high of the {ranges} ranges, {3 ** ranges:,} in all",
+                pulls="each answer of each check, and each cause ruled out or known, worked out in advance",
+                answer=dict(effect="the answer, and what holding each thing equal or cutting each arrow would change",
+                            diagnose="the answer, and where a failed fix would make another first step best",
+                            wait="the answer, and where acting now and waiting would trade places")[kind])
+    cuts = dict(redraws="give chances worked out from the counts instead of the counts, which need no redraws" + (
+                    ", or fewer checks or fixes, which each redraw works out again" if kind == "diagnose" else ""),
+                ranges="settle some ranges on one number, as each one triples the work", pulls="give fewer checks",
+                answer=dict(effect="draw fewer things, states or arrows", diagnose="give fewer checks or fixes",
+                            wait="give fewer periods")[kind])
+    parts = sorted(((steps, part) for part, steps in work["parts"].items() if steps), reverse=True)
+    (top, part), more = parts[0], [other for steps, other in parts[1:] if steps >= work["steps"] / 10]
+    raise _Wrong(f"This question takes about {work['steps'] / WORK:.1f} times the most work one question may take. Most of it, "
+                 f"{top / work['steps']:.0%}, goes on {goes[part]}. To cut it, {cuts[part]}"
+                 + "".join(f"; or {cuts[other]}" for other in more))
 
 
 # ---------------------------------------------------------------- the process of its own
@@ -509,38 +602,78 @@ def _memory(pid):
         return int(shown or 0) * 1024
 
 
+def _talk(process, given):
+    """Send the job, and read what comes back on both outputs, at most READ bytes of each, the memory looked at every half
+    second. What was read, and why the process was stopped: "heavy" past MEMORY, "flood" past READ, or None."""
+    out, problem, sent = bytearray(), bytearray(), 0
+    with selectors.DefaultSelector() as ready:
+        ready.register(process.stdin, selectors.EVENT_WRITE)
+        ready.register(process.stdout, selectors.EVENT_READ, out)
+        ready.register(process.stderr, selectors.EVENT_READ, problem)
+        look = time.monotonic() + 0.5
+        while ready.get_map():
+            for key, _ in ready.select(timeout=0.5):
+                if key.fileobj is process.stdin:
+                    try:
+                        sent += os.write(key.fd, given[sent:sent + select.PIPE_BUF])
+                    except BrokenPipeError:
+                        sent = len(given)
+                    if sent >= len(given):
+                        ready.unregister(process.stdin)
+                        process.stdin.close()
+                elif chunk := os.read(key.fd, 1 << 16):
+                    key.data.extend(chunk)
+                    if len(key.data) > READ:
+                        return out, problem, "flood"
+                else:
+                    ready.unregister(key.fileobj)
+            if time.monotonic() >= look:
+                look = time.monotonic() + 0.5
+                if _memory(process.pid) > MEMORY:
+                    return out, problem, "heavy"
+    return out, problem, None
+
+
 def _isolated(job):
     """Work the job out in a process of its own, with none of this one's settings, keys or files, its memory watched."""
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MPLBACKEND="Agg", MPLCONFIGDIR=box)
         process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_pyagrum_run.py"))], cwd=box, env=env,
-                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=True)
-        given, heavy = json.dumps(job), False
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        stopped = "fault"
         try:
-            while True:
-                try:
-                    out, problem = process.communicate(given, timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    given = None
-                    if _memory(process.pid) > MEMORY:
-                        heavy = True
-                        os.killpg(process.pid, signal.SIGKILL)
+            out, problem, stopped = _talk(process, json.dumps(job).encode())
         finally:
-            if process.poll() is None:
+            if stopped:
                 os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-    if heavy:
+            # Its own CPU seconds, from the system as it ends, tell its own limit from a stop from outside.
+            _, status, used = os.wait4(process.pid, 0)
+            process.returncode, seconds = os.waitstatus_to_exitcode(status), used.ru_utime + used.ru_stime
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                pipe.close()
+    if stopped == "heavy":
         raise ValueError(f"pyAgrum needed more than {MEMORY >> 20:,} MB of memory and was stopped. Draw fewer things or states")
-    if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
-        raise ValueError(f"pyAgrum was stopped after {SECONDS} seconds of computing. Draw fewer things or states")
-    if process.returncode:
-        raise ValueError(f"pyAgrum stopped. {' '.join(problem.split())[-300:]}")
-    got = json.loads(out)
-    if "error" in got:
-        raise ValueError(got["error"])
+    if stopped == "flood":
+        raise ValueError(f"pyAgrum wrote more than {READ >> 20:,} MB and was stopped")
+    code = process.returncode
+    limit = _counted(f"{SECONDS:,}", "second")
+    if code == -signal.SIGXCPU or code == -signal.SIGKILL and seconds >= SECONDS:
+        raise ValueError(f"pyAgrum reached its limit of {limit} of computing and was stopped. The work was counted before it "
+                         "ran and needs far less, so this computer is much slower or busier than it should be. Try again later")
+    if code < 0:
+        raise ValueError(f"pyAgrum was stopped from outside, by {signal.Signals(-code).name}, after "
+                         f"{_counted(f'{seconds:.0f}', 'second')} of computing, short of its own limit of {limit}")
+    if code:
+        raise ValueError(f"pyAgrum stopped. {' '.join(problem.decode(errors='replace').split())[-300:]}")
+    try:
+        got = json.loads(out)
+    except ValueError:
+        got = None
+    if not isinstance(got, dict) or not ("error" in got or "found" in got):
+        raise ValueError("pyAgrum gave back no answer")
+    if "error" in got:  # The process's own words, which its own plain sentences never come near.
+        raise ValueError(" ".join(str(got["error"]).split())[:1000])
     return got
 
 
@@ -595,6 +728,7 @@ def _times(value):
 
 def _num(value, unit=""):
     shown = f"{value:,.0f}" if abs(value) >= 100 else f"{value:,.3g}"
+    shown = shown.lstrip("-") if float(shown.replace(",", "")) == 0 else shown  # 0 pounds, never -0 pounds.
     if shown == "1" and unit.endswith("s") and not unit.endswith("ss"):
         unit = unit[:-1]  # 1 minute, 1 pound.
     return shown + (f" {unit}" if unit else "")
@@ -654,7 +788,25 @@ def _margin(span, gap, used):
     return f" ({shown} in 95% of {_counted(f'{used:,}', 'redraw')} of the counts)"
 
 
-def _effect_says(job, found, margins, tip, bound):
+def _effect_says(job, found, margins, tip, bound, few):
+    says, ask, say = _effect_found(job, found, margins, tip, bound, few), job["question"], _sayer(job)
+    if (found.get("threads") or {}).get("cut_short"):
+        says += (f" The drawing links {say(ask['of'])} and {say(ask['on'])} in too many ways to follow them all, so only the "
+                 "shortest are drawn.")
+    return says
+
+
+def _few(job, margins):
+    """Whether too few redraws kept somebody in every group the answer needs for it to rest on its margins."""
+    return job["counts"] is not None and margins is not None and margins.get("used", 0) < USED
+
+
+def _too_few(margins):
+    return (f"Too few were counted in some groups to say how sure this is: only {margins['used']:,} of the "
+            f"{margins['tried']:,} redraws of the counts kept somebody in every group the answer needs.")
+
+
+def _effect_found(job, found, margins, tip, bound, few):
     ask, say = job["question"], _sayer(job)
     x, y, d, i = ask["of"], ask["on"], ask["doing"], ask["instead"]
     words = ask["words"]
@@ -694,10 +846,23 @@ def _effect_says(job, found, margins, tip, bound):
         how = f"Worked out as if everybody were put in each group, it is {_pct(fair[d])} against {_pct(fair[i])}"
     used = margins.get("used", 0) if margins else 0
     difference = "no difference" if abs(gap) < 5e-4 else f"{_side(gap)} for {group[d]}"
-    says.append(f"{how}: {difference}{_margin(margins and margins.get('fair'), gap, used)}.")
+    says.append(f"{how}: {difference}{'' if few else _margin(margins and margins.get('fair'), gap, used)}.")
+    if few:
+        says.append(_too_few(margins))
     if bound:
-        says.append(f"If something not drawn made both {say(x)} and {say(y)} {_strength(job)} times as likely, the difference "
-                    f"could be anywhere from {_side(bound[0])} to {_side(bound[1])}.")
+        strength = next(spec["strength"] for spec in job["hidden"].values() if spec["strength"])
+        low, high = bound
+        among = f"among {group[d]} as among {group[i]}"
+        then = (f"stay above nothing among {group[d]} and at nothing among {group[i]}" if not math.isfinite(low)
+                else f"be at least {_times(low)} times as high {among}" if not math.isfinite(high)
+                else f"be from {_times(low)} to {_times(high)} times as high {among}")
+        says.append(f"If everything not drawn were at most {_times(strength['common'])} times as common among {group[d]} as "
+                    f"among {group[i]}, or the other way round, and changed the chance that they {outcome} at most "
+                    f"{_times(strength['changes'])}-fold, that chance would {then}"
+                    f"{', so it could be the same' if low <= 1 <= high else ''}.")
+        if ask["claim"][-1] != 0:
+            says.append(f"That bounds only the ratio: how many points apart they are also depends on the chance among "
+                        f"{group[i]}, which such a cause could move too.")
     elif tip and way == "hold" and abs(gap) >= 5e-4:
         held = f", with {_listed(map(say, found['hold']))} held equal," if found["hold"] else ""
         says.append(f"To explain it away, something not drawn would have to be {_times(tip)} times as common among {group[d]} as "
@@ -717,11 +882,7 @@ def _effect_says(job, found, margins, tip, bound):
     return " ".join(says)
 
 
-def _strength(job):
-    return f"{max(spec['strength'] for spec in job['hidden'].values() if spec['strength'] is not None):g}"
-
-
-def _diagnose_says(job, found):
+def _diagnose_says(job, found, margins=None, few=False):
     ask, say = job["question"], _sayer(job)
     cause, unit = ask["cause"], ask["unit"]
     states = job["things"][cause]
@@ -740,32 +901,45 @@ def _diagnose_says(job, found):
         says.append(f"No check pays for itself: {now['fix']} at once, {_num(now['cost'], unit)} on average.")
     elif first:
         says.append(f"First check {say(first)}: it tells the most about {say(cause)} for what it costs.")
-    if now and found.get("flips"):
-        says.append(_turns(ask, first, found["flips"], say))
+    if now and len(ask["fixes"]) > 1 and ask["if_it_fails"] > 0:  # With one fix, or nothing at stake, nothing can turn.
+        says.append(_turns(ask, first, found.get("flips") or [], say))
     if now and (idle := [say(name) for name, row in checks.items() if row["changes_nothing"]]):
         says.append(f"Checking {_listed(idle, 'or')} is worth nothing: no answer would change what you do.")
     elif not now and (idle := [say(name) for name, row in checks.items() if row["bits"] < 1e-9]):
         says.append(f"Checking {_listed(idle, 'or')} tells nothing about {say(cause)}.")
+    if few:
+        says.append(_too_few(margins))
     return " ".join(says)
 
 
 def _turns(ask, first, flips, say):
-    """Where what a failed fix costs would put another check, or acting at once, first."""
-    keep = f"Checking {say(first)} first stays best" if first else "Acting at once stays best"
+    """Where what a failed fix costs would make another first step best: another check first, or another fix at once. Only
+    what was tried is said: from nothing to TOP times the cost given."""
+    from ._pyagrum_run import TOP
+
+    keep = f"Checking {say(first)} first stays best" if first else "That stays best"
     side = {flip["side"]: flip for flip in flips}
 
-    def cost(flip):
-        return _num(ask["if_it_fails"] * flip["scale"], ask["unit"])
+    def cost(scale):
+        return _num(ask["if_it_fails"] * scale, ask["unit"])
 
     def instead(flip):
         return f"check {say(flip['first'])} first" if flip["first"] else f"{flip['fix']} at once"
 
-    if len(side) == 2:
-        return (f"{keep} while a fix that does not work costs between {cost(side['under'])} and {cost(side['over'])} on top: "
-                f"with less, {instead(side['under'])}; with more, {instead(side['over'])}.")
-    if "under" in side:
-        return f"{keep} while a fix that does not work costs over {cost(side['under'])} on top; with less, {instead(side['under'])}."
-    return f"{keep} while a fix that does not work costs under {cost(side['over'])} on top; with more, {instead(side['over'])}."
+    under, over = side.get("under"), side.get("over")
+    # A turn at the cost given is a tie there, which the first step only breaks by name.
+    tied = "".join(f" At the {cost(1)} given, {instead(flip)} costs as much." for flip in (under, over)
+                   if flip and abs(flip["scale"] - 1) <= 1e-6)
+    tried = f"{keep} at every cost tried for a fix that does not work"
+    if under and over:
+        return (f"{tried}, from {cost(under['scale'])} to {cost(over['scale'])} on top: with less, {instead(under)}; with more, "
+                f"{instead(over)}.{tied}")
+    if under:
+        return (f"{tried}, from {cost(under['scale'])} to {cost(TOP)} on top, the most tried; with less, {instead(under)}."
+                f"{tied}")
+    if over:
+        return f"{tried}, from nothing to {cost(over['scale'])} on top; with more, {instead(over)}.{tied}"
+    return f"{tried}, from nothing to {cost(TOP)} on top."
 
 
 def _wait_says(job, found):
@@ -785,12 +959,13 @@ def _wait_says(job, found):
         says = [f"Best to wait through {periods[-1]}: {_num(plans[best], unit)} on average, against {_num(plans[0], unit)} to {act} "
                 f"now, as long as nothing more is paid after {periods[-1]}."]
 
-    def far(flip):  # Nearest first: max(s, 1/s) orders as the size of log(s) does, without the maths library.
-        return max(flip["scale"], 1 / flip["scale"]) if flip["scale"] > 0 else math.inf
+    def far(flip):  # Nearest first: max(s, 1/s) orders as the size of log(s) does, without the maths library. To six digits,
+        # as the answer gives them, so of two as near the first by name is said, never the one the last bits favour.
+        return float(f"{max(flip['scale'], 1 / flip['scale']):.6g}") if flip["scale"] > 0 else math.inf
 
     turns = sorted(found["flips"], key=lambda flip: (far(flip), flip["of"]))
-    if turns:
-        flip, other = turns[0], "acting now" if plan[0] == "wait" else "waiting"
+    if turns:  # What it turns to comes from the same place as what is best now.
+        flip, other = turns[0], "acting now" if best > 0 else "waiting"
         side = "under" if flip["below"] == ("act" if other == "acting now" else "wait") else "over"
         named = dict(act_cost="the cost of acting", wrong_cost=f"the cost when {risk}", gain="the gain in each period",
                      chance=f"the chance that {risk}")[flip["of"]]
@@ -817,8 +992,10 @@ def _leans(job, found):
     notes = [dict(asks=f"Is each arrow right, and is any missing? Drawn: {drawn}.", path=["arrows"], now=job["arrows"])]
     if kind == "effect":
         x, y = ask["of"], ask["on"]
-        notes.insert(0, dict(asks=f"Does something not drawn make both {say(x)} and {say(y)} more likely, and how many times as likely?",
-                             path=["hidden", "something_else"], now=None, put={"affects": sorted([x, y]), "strength": "times as likely"}))
+        notes.insert(0, dict(asks=f"Could something not drawn be more common with one state of {say(x)} than the other, and change "
+                                  f"the chance of {say(y)}, and how many times over each?", path=["hidden", "something_else"],
+                             now=None, put={"affects": sorted([x, y]), "strength": {"common": "times as common",
+                                                                                    "changes": "times the chance"}}))
     else:
         cause, states = ask["cause"], job["things"][ask["cause"]]
         top = max(states, key=lambda state: (found["belief"][state], -states.index(state)))
@@ -880,44 +1057,57 @@ def _drawing(job):
 
 
 def _effect_evidence(job, got):
-    from ._pyagrum_run import bounded, tipping
+    from ._pyagrum_run import _ratio, bounded, tipping
 
     ask, found, margins = job["question"], got["found"], got.get("margins")
-    d, i = ask["doing"], ask["instead"]
-    known = found["fair"] is not None
+    d, i, claim = ask["doing"], ask["instead"], ask["claim"]
+    few, known = _few(job, margins), found["fair"] is not None
     value = found["fair"][d] - found["fair"][i] if known else None
-    tip = bound = None
+    corners = [row for row in got.get("grid", []) if row[0] is not None]
+    grid = [row[0] for row in corners]
+    room = _room(value, None if few else margins and margins.get("fair"), grid and [min(grid), max(grid)])
+    status, tip, bound = _status(value, room, claim), None, None
+    strength = next((spec["strength"] for spec in job["hidden"].values() if spec["strength"]), None)
     if known:
         p1, p0 = found["fair"][d], found["fair"][i]
         tip = tipping(p1 / p0) if p0 > 0 and p1 > 0 else None
-        strong = [spec["strength"] for spec in job["hidden"].values() if spec["strength"] is not None]
-        bound = bounded(p1, p0, max(strong)) if strong else None
-    grid = [row[0] for row in got.get("grid", []) if row[0] is not None]
-    room = _room(value, margins and margins.get("fair"), grid and [min(grid), max(grid)], bound)
-    details = dict(says=_effect_says(job, found, margins, tip, bound), question="effect", plain=found["plain"], fair=found["fair"],
-                   difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),
+        if strength:
+            # Ding and VanderWeele bound the ratio, so the ratio is what is bounded: at its margins and across its ranges.
+            ratios = [_ratio(p1, p0)] + [_ratio(*row[2]) for row in corners]
+            if margins and margins.get("ratio") and not few:
+                ratios += [math.inf if end is None else end for end in margins["ratio"]]
+            bound = bounded(ratios, strength["common"], strength["changes"])
+            # The difference in points, as far as that ratio takes it with the chance among those instead left free.
+            room = _room(value, room, [min(0.0, bound[0] - 1), max(0.0, 1 - 1 / bound[1])])
+            # Against 0, a difference is above it just where the ratio is above 1. Against another number, it holds only
+            # where it holds whatever the chance among those instead.
+            status = _status(_ratio(p1, p0), bound, [claim[0], 1.0]) if claim[-1] == 0 else _status(value, room, claim)
+    details = dict(says=_effect_says(job, found, margins, tip, bound, few), question="effect", plain=found["plain"],
+                   fair=found["fair"], difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),
                    hold_sets=found.get("hold_sets"), never_hold=found.get("never_hold"), cannot=None if known else found["why"],
                    knowable_if_measured=found.get("knowable_if_measured"), unseen=found["unseen"], formula=found.get("formula"),
                    margins=margins, tipping=tip, bounded=bound, room=room, spread=found.get("spread"))
     shows = dict(kind="effect", drawing=_drawing(job), of=ask["of"], on=ask["on"], doing=d, instead=i, outcome=ask["outcome"],
                  words=ask["words"], plain=found["plain"], fair=found["fair"], way=found["way"], hold=found.get("hold"),
                  through=found.get("through"), threads=found["threads"], never_hold=found.get("never_hold"), cannot=not known,
-                 measure=found.get("knowable_if_measured"), unseen=found["unseen"], margins=margins and margins.get("fair"),
-                 redraws=margins and margins.get("used"), tipping=tip, bounded=bound, pulls=got["pulls"])
-    return value, room, details, shows
+                 measure=found.get("knowable_if_measured"), unseen=found["unseen"],
+                 margins=None if few else margins and margins.get("fair"), redraws=margins and margins.get("used"), few=few,
+                 tipping=tip, bounded=bound, pulls=got["pulls"])
+    return value, room, details, shows, "inconclusive" if few else status
 
 
 def _diagnose_evidence(job, got):
     ask, found, margins = job["question"], got["found"], got.get("margins")
-    value = found["belief"][ask["claim"][0]]
+    few, value = _few(job, margins), found["belief"][ask["claim"][0]]
     grid = got.get("grid", [])
-    room = _room(value, margins and margins.get("belief"), grid and [min(r[0] for r in grid), max(r[0] for r in grid)])
-    details = dict(says=_diagnose_says(job, found), question="diagnose", belief=found["belief"], now=found["now"], first=found["first"],
-                   checks=found["checks"], flips=found["flips"], margins=margins, room=room,
+    room = _room(value, None if few else margins and margins.get("belief"),
+                 grid and [min(r[0] for r in grid), max(r[0] for r in grid)])
+    details = dict(says=_diagnose_says(job, found, margins, few), question="diagnose", belief=found["belief"], now=found["now"],
+                   first=found["first"], checks=found["checks"], flips=found["flips"], margins=margins, room=room,
                    first_in_ranges=sorted({r[1] or "none" for r in grid}) if grid else None)
     shows = dict(kind="diagnose", drawing=_drawing(job), cause=ask["cause"], seen=ask["seen"], unit=ask["unit"], belief=found["belief"],
                  now=found["now"], first=found["first"], checks=found["checks"], pulls=got["pulls"])
-    return value, room, details, shows
+    return value, room, details, shows, "inconclusive" if few else _status(value, room, ask["claim"])
 
 
 def _wait_evidence(job, got):
@@ -929,10 +1119,10 @@ def _wait_evidence(job, got):
     shows = dict(kind="wait", act=ask["act"], risk=ask["risk"], periods=ask["periods"], chance=ask["chance"], act_cost=ask["act_cost"],
                  wrong_cost=ask["wrong_cost"], gain=ask["gain"], after=ask["after"], discount=ask["discount"], unit=ask["unit"],
                  plans=found["plans"], plan=found["plan"], flips=found["flips"])
-    return value, room, details, shows
+    return value, room, details, shows, _status(value, room, ask["claim"])
 
 
-def _limits(job):
+def _limits(job, got):
     if job["kind"] == "wait":
         notes = ["The plan follows the chances and costs as given. It cannot know that they are right."]
     elif job["kind"] == "diagnose":
@@ -941,7 +1131,9 @@ def _limits(job):
     else:
         notes = ["The arrows are a belief: one forgotten common cause can make a wrong answer look solid. Check the drawing."]
     if job["counts"] is not None:
-        notes.append("Margins come from redrawing the counts 1,000 times. They cannot show what the counts leave out.")
+        margins = got.get("margins") or dict(used=0, tried=1000)
+        notes.append(f"Margins come from redrawing the counts {margins['tried']:,} times, of which {margins['used']:,} kept "
+                     "somebody in every group the answer needs and were used. They cannot show what the counts leave out.")
     elif job["kind"] != "wait":
         notes.append("The chances are stated, not counted, so the answer has no margin beyond the ranges given.")
     if job["ranges"]:
@@ -961,15 +1153,15 @@ def run(claim: Claim) -> Evidence:
         got = _isolated(job)
     except ValueError as error:
         return Evidence(NAME, claim.id, KIND, "error", {"reason": str(error)})
-    value, room, details, shows = dict(effect=_effect_evidence, diagnose=_diagnose_evidence, wait=_wait_evidence)[job["kind"]](job, got)
-    claimed = job["question"]["claim"]
-    details |= dict(claim=claimed, leans_on=_leans(job, got["found"]), version=got["version"],
+    evidence = dict(effect=_effect_evidence, diagnose=_diagnose_evidence, wait=_wait_evidence)[job["kind"]]
+    value, room, details, shows, status = evidence(job, got)
+    details |= dict(claim=job["question"]["claim"], leans_on=_leans(job, got["found"]), version=got["version"], work=job["work"],
                     ranges=[{key: spec[key] for key in ("what", "low", "mid", "high")} for spec in job["ranges"]])
     # As many digits as the sentence's: the form writes amounts from these, such as where the choice turns.
     shown = json.dumps(tidy(shows), allow_nan=False)
     if len(shown.encode()) > SHOWN:
         shown = json.dumps(tidy(dict(kind=shows["kind"], drawing=shows.get("drawing"), dropped=True)), allow_nan=False)
-    return Evidence(NAME, claim.id, KIND, _status(value, room, claimed), tidy(details) | dict(shows=json.loads(shown)), _limits(job))
+    return Evidence(NAME, claim.id, KIND, status, tidy(details) | dict(shows=json.loads(shown)), _limits(job, got))
 
 
 CARD = Card(name=NAME, kind=KIND, order=70, library=LIBRARY, asks=ASKS, always=ALWAYS, cannot=CANNOT, run=run, binding=FORMAT,
