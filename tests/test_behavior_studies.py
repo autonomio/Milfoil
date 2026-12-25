@@ -91,23 +91,28 @@ class Access(unittest.TestCase):
     def test_inquiry_uses_estimate_in_a_lens_and_replays_both(self):
         desk = Inquiry()
         self.addCleanup(desk.db.close)
-        design = dict(lenses=["behavior"], solvers=[], rubric="How often does an action follow?")
+        # A research turn works a solver too: SymPy on how many urges go unreported when only some are noticed.
+        design = dict(lenses=["behavior"], solvers=["sympy"], rubric="How often does an action follow?")
         desk.update(
             dict(action="turn", revision=desk.revision, text="Separate detection from response", design=design)
         )
 
-        def send(doc, partial):
-            check = dict(purpose="Trace a report", request_json=json.dumps(doc))
-            reply = dict(checks=[check], partial=partial, answer=None)
+        def send(partial, *docs):
+            checks = [dict(purpose="Trace a report", request_json=json.dumps(doc)) for doc in docs]
+            reply = dict(checks=checks, partial=partial, answer=None)
             desk.update(dict(action="respond", revision=desk.revision, reply=reply))
 
-        send(request(study="R03", data=dict(reported=0.25, sensitivity=0.5, specificity=1)), True)
+        send(True, request(study="R03", data=dict(reported=0.25, sensitivity=0.5, specificity=1)))
         doc = experiments()["Noticing an urge"]
         doc["hypotheses"]["reference"]["state"] = {"$check": 0, "path": ["estimates", "prevalence"]}
-        send(dict(version="milfoil/v1", operation="experiment", action="run", document=doc), False)
+        unreported = dict(quantities=dict(reported=dict(low=0.2, high=0.3), sensitivity=dict(low=0.4, high=0.6)),
+                          result="unreported", formula="reported / sensitivity - reported", claim=[">", 0])
+        send(False, dict(version="milfoil/v1", operation="experiment", action="run", document=doc),
+             dict(version="milfoil/v1", operation="evaluate", claims=[dict(
+                 id="answer", parameters=dict(model=unreported), stages=[dict(solvers=["sympy"])])]))
         thread, _, report = unpack(pack(desk.book, desk.layout))
-        self.assertEqual(report["checks"], 2)
-        first, second = thread["turns"][0]["checks"]
+        self.assertEqual(report["checks"], 3)
+        first, second, _ = thread["turns"][0]["checks"]
         self.assertEqual(second["request"]["document"]["hypotheses"]["reference"]["state"], 0.5)
         self.assertEqual(second["source_receipt_ids"], [first["receipt_id"]])
         self.assertTrue(all(r["matched"] for r in replay(thread)))
