@@ -869,8 +869,9 @@ def _closest_shown(point):
 def _nearer(m, value, never, op):
     """The result one digit nearer the limit than the sentence shows value, where that falls short of the limit and of
     never, the level Z3 proved the result never reaches: no case lies past it. None where it does not, or where the
-    sentence shows the result as 0."""
-    if not math.isfinite(value) or abs(value) < 1e-6 * m.scale and m.holds(0.0) == m.holds(value):
+    sentence shows the result as 0, as m.reading has it. 0 itself has no last digit to step from, also where most draws
+    give 0, so that their scale is 0."""
+    if not math.isfinite(value) or value == 0 or abs(value) < 1e-6 * m.scale and m.holds(0.0) == m.holds(value):
         return None
     digits = next((n for n in range(4, 13) if m.holds(float(f"{value:.{n}g}")) == m.holds(value)), 12)  # As m.reading has it.
     step = 10.0 ** (math.floor(math.log10(abs(value))) - digits + 1)

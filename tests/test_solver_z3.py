@@ -189,6 +189,21 @@ class SmallModelTests(unittest.TestCase):
                 "claim": ["<=", 325]}
         self.assertEqual(ask(wave)["details"]["says"], "No exception exists inside your ranges. It comes closest at t 45.62378 s, where v is 325 V.")
 
+    def test_a_closest_result_of_zero_asks_for_no_nearer_digit(self):
+        """Found while measuring the confirming pass. 0 has no last digit to step from. Where the result is 0 in most of
+        the draws, their scale is 0 too, so the last question took the logarithm of 0 and the claim failed with "math
+        domain error": a * 0, floor(a) below 1, and code whose result is 0 wherever what was said holds."""
+        for formula, low, high, claim, middle in (("a * 0", 1, 2, ["<", 1], "1.5"), ("max(0, a - 1.8)", 1, 2, [">", -1], "1.5"),
+                                                  ("floor(a)", 0, 0.9, ["<", 1], "0.45")):
+            found = ask({"quantities": {"a": {"low": low, "high": high}}, "result": "r", "formula": formula, "claim": claim})
+            self.assertEqual(found["status"], "supported", formula)
+            self.assertIn(f"No exception exists inside your ranges. It comes closest at a {middle}, where r is 0.", found["details"]["says"])
+        with patch.object(solving, "FULLER", ("z3",)):  # The same beside code.
+            found = ask({"quantities": {"a": {"low": 1, "high": 2}}, "result": "r", "formula": "a * 0", "claim": ["<", 1]},
+                        'x = whole("x", 1, 1000)\nsaid("x is at most 500", x <= 500)\nr = 0 * a + If(x > 500, 1, 0)')
+        self.assertEqual(found["status"], "supported")
+        self.assertIn(" It comes closest at a 1, x 1, where r is 0. ", found["details"]["says"])
+
     def test_the_evidence_keeps_no_six_digit_copy_of_a_closest_case_that_needs_more(self):
         """From the confirming pass. The evidence holds six digits of each value, and the sentence prints as many as the
         case needs, so the copy named another case: t 3,351.57, where v is 252.4 V, for "t 3,351.5678 s, where v is 325 V",
