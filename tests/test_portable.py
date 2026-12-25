@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 
 from formalgen.milfoil import main
 from milfoil import __version__
-from test_inquiry import DISCUSSION, without_lenses
+from test_inquiry import DISCUSSION, found, without_lenses
 from milfoil.inquiry import Inquiry, Reply
 from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, replay, unpack
@@ -26,6 +26,8 @@ POINT = dict(element=0, case="baseline", index=2)
 
 
 def send(desk, action, **data):
+    if "reply" in data:
+        data["reply"] = found(desk, data["reply"])
     return desk.update(dict(action=action, revision=desk.revision, **data))
 
 

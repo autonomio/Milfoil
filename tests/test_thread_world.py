@@ -37,8 +37,18 @@ def tank(rate):
 DESIGN = dict(lenses=["balance"], solvers=["interval"], rubric="At most 19 L")
 
 
-def finish(desk, *supersedes):
+def concluded(rate=3):
+    """The answer to a run of the tank: the volume it ends at, and whether Interval finds that within the limit."""
     reply = answer(discussion=False)
+    volume = 12 + 4 * (rate - 2)
+    reply["answer"]["findings"] = [dict(check=0, reading=dict(row=0, case="baseline", display="volume"), statement=(
+        f"At an inflow of {rate} L/s the tank ends at {volume} L, and Interval finds that "
+        f"{'within' if volume <= 19 else 'over'} the 19 L limit"))]
+    return reply
+
+
+def finish(desk, *supersedes):
+    reply = concluded(desk.book["turns"][-1]["checks"][0]["request"]["document"]["controls"]["inflow"][0])
     reply["answer"].update(supersedes=list(supersedes), context="Use the ideal tank.")
     send(desk, "respond", reply=reply)
 
@@ -281,7 +291,9 @@ class ThreadWorldTests(unittest.TestCase):
         desk = self.desk
         send(desk, "turn", text="Measure", design=DESIGN)
         send(desk, "respond", reply=tank(3.0))
-        finish(desk)
+        # A run as a turn saved before an answer said what each chosen solver found records it, with no interpretation.
+        with patch("milfoil.inquiry._found"):
+            desk.update(dict(action="respond", revision=desk.revision, reply=answer(discussion=False)))
         state = continuation(desk.book)["research_state"]
         claim, = state["claims"]
         # Built from this receipt by canary.claim_envelopes.build at ea94705.
@@ -349,7 +361,7 @@ class ThreadWorldTests(unittest.TestCase):
 
     def test_chat_outputs_only_fresh_claims_in_the_same_envelope(self):
         self.enterContext(patch("pathlib.Path.home", return_value=self.home))
-        turns = [prepare(DESIGN), tank(3.0), answer(discussion=False), answer()]
+        turns = [prepare(DESIGN), tank(3.0), concluded(), answer()]
         self.enterContext(patch("milfoil.chat.codex_turn", side_effect=[Reply.model_validate(t) for t in turns]))
 
         def call(*args):

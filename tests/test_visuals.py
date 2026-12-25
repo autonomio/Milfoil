@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks, without_lenses
+from test_inquiry import DESIGN, DISCUSSION, answer as reply_with, checks as tank_checks, found, without_lenses
 from milfoil.execution import Derivation
 from milfoil.inquiry import Inquiry, Reply, _Completion, _read, _stated, context_for, parse_reply
 from milfoil.manifest import canonical, digest
@@ -42,6 +42,8 @@ def example(form):
 
 
 def send(desk, action, **args):
+    if "reply" in args:
+        args["reply"] = found(desk, args["reply"])
     return desk.update(dict(action=action, revision=desk.revision, **args))
 
 

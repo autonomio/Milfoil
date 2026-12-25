@@ -13,7 +13,7 @@ from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import experiments, inquiry_view, verify, verify_main
 
-from test_inquiry import ACTIONS, DESIGN, answer, automatic, checks, send, wait_for_answer, without_lenses
+from test_inquiry import ACTIONS, DESIGN, answer, automatic, checks, send, tank, wait_for_answer, without_lenses
 from test_research_turn import batch, prepare
 
 
@@ -156,7 +156,7 @@ class ExecutionTests(unittest.TestCase):
 
     def test_automatic_preprocessing_and_postprocessing(self):
         first = PLAN | dict(kind="external", checks=[], method="Prepare input")
-        reply = automatic(discussion=False)
+        reply = tank()
         reply["answer"]["derivations"] = [WORK | dict(kind="external", checks=[], method=first["method"]), WORK]
         steps = iter([justify(first), checks(), justify(PLAN), reply])
         contexts = []
