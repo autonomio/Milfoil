@@ -27,20 +27,21 @@ from test_pyagrum_questions import berkeley, boiler, car, oak, stones, ticket, w
 
 def strength_world():
     """strength2.json: u makes x yes 0.9 against 0.45 and y yes 0.4 against 0.2, and x does nothing to y. A million people,
-    counted exactly as the chances say."""
+    counted exactly as the chances say. The review's strength was the one number 2, which is now refused; here it is 2 for
+    each part."""
     joint = {}
     for u, x, y in product((0, 1), repeat=3):
         px, py = (Fraction(9, 20), Fraction(9, 10))[u], (Fraction(1, 5), Fraction(2, 5))[u]
         joint[x, y] = joint.get((x, y), 0) + Fraction(1, 2) * (px if x else 1 - px) * (py if y else 1 - py)
     return {"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
-            "hidden": {"u": {"affects": ["x", "y"], "strength": 2}},
+            "hidden": {"u": {"affects": ["x", "y"], "strength": {"common": 2, "changes": 2}}},
             "counts": [{"x": ("no", "yes")[x], "y": ("no", "yes")[y], "n": int(joint[x, y] * 1_000_000)} for x, y in sorted(joint)],
             "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
 
 
 def two_hidden():
     """two_hidden.py: two hidden causes, each doubling the chance of x and of y, and x doing nothing to y. Its chances, and
-    the binding the review sent, each cause with strength 2."""
+    the binding the review sent, each cause with its strength of 2, here 2 for each part."""
     chances = {}
     for u1, u2 in product((0, 1), repeat=2):
         chances[u1, u2] = (Fraction(1, 5) * 2 ** (u1 + u2), Fraction(1, 10) * 2 ** (u1 + u2))
@@ -48,7 +49,7 @@ def two_hidden():
     for (px, py), x, y in product(chances.values(), (0, 1), (0, 1)):
         joint[x, y] = joint.get((x, y), 0) + Fraction(1, 4) * (px if x else 1 - px) * (py if y else 1 - py)
     return chances, {"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
-                     "hidden": {"u1": {"affects": ["x", "y"], "strength": 2}, "u2": {"affects": ["x", "y"], "strength": 2}},
+                     "hidden": {name: {"affects": ["x", "y"], "strength": {"common": 2, "changes": 2}} for name in ("u1", "u2")},
                      "counts": [{"x": ("no", "yes")[x], "y": ("no", "yes")[y], "n": int(joint[x, y] * 10**6)} for x, y in sorted(joint)],
                      "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
 
@@ -270,7 +271,8 @@ def child(source):
 
 class Strength(unittest.TestCase):
     """Must fix 1. A strength is asked in the E-value's own terms, as one strength for everything not drawn, and bounds the
-    ratio of the two chances, Ding and VanderWeele's bound. The truth is inside in every world the review tried."""
+    ratio of the two chances, Ding and VanderWeele's bound. The truth is inside in every world the review tried. It is two
+    numbers, never one, and the sentence states both."""
 
     def test_the_review_s_world_with_its_strength_in_those_terms_holds_the_truth(self):
         # Each level of u is at most 4.33 times as common among x yes as among x no, the other way round included, and
@@ -284,12 +286,43 @@ class Strength(unittest.TestCase):
         self.assertTrue(low < 1 < high, found.details["bounded"])  # x does nothing to y: the true ratio is 1.
         self.assertTrue(found.details["room"][0] < 0 < found.details["room"][1])  # And the true difference 0.
         self.assertEqual(found.status, "inconclusive")
+        # A million people put both ends of the margin at 10 points, said once.
+        self.assertEqual([engine._points(end) for end in found.details["margins"]["fair"]], ["10", "10"])
+        self.assertIn("so that is already the fair comparison: 10 points higher for those with x yes (10 in 95% of 1,000 redraws "
+                      "of the counts).", found.details["says"])
         self.assertIn("If everything not drawn were at most 4.3 times as common among those with x yes as among those with x no, "
                       "or the other way round, and changed the chance that they had y yes at most 2-fold, that chance would be from "
                       "0.88 to 2.4 times as high among those with x yes as among those with x no, so it could be the same.",
                       found.details["says"])
-        self.assertIn("at most how many times as common it is among doing as among instead, or the other way round, and how many "
-                      "times it changes the chance of outcome", engine.FORMAT)
+
+    def test_one_number_is_refused_with_the_two_it_hides_and_what_each_means(self):
+        # The review sent the one number 2. Read as both parts, it hid two assumptions, and the first was false of the world.
+        for sent in (2, [4.34, 2], {"common": 4.34}, {"common": 4.34, "changes": 2, "fitness": 2}, "strong"):
+            binding = strength_world()
+            binding["hidden"]["u"]["strength"] = sent
+            refused(self, binding, 'The strength of u is two numbers, as {"common":3,"changes":2}: common is at most how many '
+                    "times as common everything not drawn is among those with x yes as among those with x no, or the other way "
+                    "round, and changes is at most how many times it changes the chance that they had y yes, each from 1.01 to "
+                    "100. One number would hide two separate assumptions, and a reader should be able to judge each on its own")
+        self.assertIn('as two numbers, never one, from 1.01 to 100: "fitness":{"affects":["exercises","died"],"strength":'
+                      '{"common":3,"changes":2}}, common at most how many times as common it is among doing as among instead, or '
+                      "the other way round, and changes how many times it changes the chance of outcome.", engine.FORMAT)
+        self.assertIn("A strength is two guesses, asked apart: how much more common it is in one group, and how much it changes "
+                      "the outcome.", engine.GUIDE)
+
+    def test_a_bound_whose_two_ends_read_the_same_is_said_once(self):
+        binding = {"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
+                   "hidden": {"u": {"affects": ["x", "y"], "strength": {"common": 1.01, "changes": 1.01}}},
+                   "chances": [{"of": "x", "chances": {"no": 0.5, "yes": 0.5}},
+                               {"of": "y", "given": {"x": "yes"}, "chances": {"no": 0.6, "yes": 0.4}},
+                               {"of": "y", "given": {"x": "no"}, "chances": {"no": 0.8, "yes": 0.2}}],
+                   "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": [">", 0]}}
+        found = ask(binding)
+        low, high = found.details["bounded"]
+        self.assertAlmostEqual(low, 2 / work.factor(1.01, 1.01), places=4)  # 1.9998 and 2.0002: both 2.
+        self.assertAlmostEqual(high, 2 * work.factor(1.01, 1.01), places=4)
+        self.assertIn("that chance would be 2 times as high among those with x yes as among those with x no.", found.details["says"])
+        self.assertEqual(found.status, "supported")
 
     def test_several_hidden_strengths_are_refused_and_one_for_them_together_holds_the_truth(self):
         chances, binding = two_hidden()
@@ -380,6 +413,15 @@ class Margins(unittest.TestCase):
         self.assertFalse(found.details["shows"]["few"])
         self.assertIn("in 95% of 1,000 redraws of the counts", found.details["says"])
 
+    def test_two_ends_that_read_the_same_are_said_once(self):
+        said = {((0.1007, 0.1044), 0.1026): " (10 in 95% of 1,000 redraws of the counts)",
+                ((-0.1044, -0.1007), -0.1026): " (10 in 95% of 1,000 redraws of the counts)",
+                ((-0.0004, 0.0004), 0.0002): " (no different in 95% of 1,000 redraws of the counts)",
+                ((0.093, 0.117), 0.1): " (9.3 to 12 in 95% of 1,000 redraws of the counts)",
+                ((-0.0099, 0.12), 0.044): " (from 1 point lower to 12 points higher in 95% of 1,000 redraws of the counts)"}
+        for (span, gap), words in said.items():
+            self.assertEqual(engine._margin(span, gap, 1000), words)
+
 
 class Work(unittest.TestCase):
     """Must fix 3. The work is counted when the binding is checked, before anything runs, and a question past one fixed
@@ -448,6 +490,12 @@ class Turns(unittest.TestCase):
         self.assertEqual(found.details["flips"], [])
         self.assertIn("That stays best at every cost tried for a fix that does not work, from nothing to 300 minutes on top.",
                       found.details["says"])
+
+    def test_two_turns_that_read_as_one_cost_are_said_once(self):
+        flips = [dict(side="under", scale=0.9996, first="cable", fix=None), dict(side="over", scale=1.0004, first=None, fix="reset")]
+        self.assertEqual(engine._turns({"if_it_fails": 60, "unit": "minutes"}, "router", flips, str),
+                         "Checking router first stays best for a fix that does not work only at 60 minutes on top: with less, "
+                         "check cable first; with more, reset at once.")
 
     def test_a_turn_at_the_cost_given_is_said_as_the_tie_it_is(self):
         found = ask(sparse_records())  # Replacing takes 20 minutes; resetting 5, and half the time 30 more: 20 too.

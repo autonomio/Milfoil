@@ -399,9 +399,11 @@ function effect(place, s, check) {
       : `Worked out as if everybody were put in each group, it is ${fair}`;
     const gap = values[0] - values[1], [low, high] = s.margins || [];
     const draws = s.redraws ? `in 95% of ${counted(s.redraws.toLocaleString("en-US"), "redraw")} of the counts` : "";
-    const margin = !s.margins ? "" : low >= 0 ? ` (${points(low)} to ${points(high)} ${draws})`
-      : high <= 0 ? ` (${points(high)} to ${points(low)} ${draws})`
-      : ` (from ${counted(points(low), "point")} lower to ${counted(points(high), "point")} higher ${draws})`;
+    // As the solver says them: the way the difference is where both ends lie that way, and once where both read the same.
+    const side = share => Math.abs(share) < 5e-4 ? "no different" : `${counted(points(share), "point")} ${share > 0 ? "higher" : "lower"}`;
+    const along = Math.abs(gap) >= 5e-4 && low * gap > 0 && high * gap > 0;
+    const ends = !s.margins ? [] : along ? [Math.abs(low), Math.abs(high)].sort((a, b) => a - b).map(points) : [side(low), side(high)];
+    const margin = !s.margins ? "" : ` (${ends[0] === ends[1] ? ends[0] : `${along ? "" : "from "}${ends[0]} to ${ends[1]}`} ${draws})`;
     // Margins only where enough redraws kept somebody in every group; the solver leaves them out otherwise.
     const few = s.few ? ` Too few were counted in some groups to say how sure this is: only ${s.redraws.toLocaleString("en-US")} ` +
       "of the 1,000 redraws of the counts could be used." : "";

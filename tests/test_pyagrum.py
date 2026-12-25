@@ -113,7 +113,14 @@ class Binding(unittest.TestCase):
         refused(self, simple(doing="maybe"), "not a state of x")
         refused(self, simple(instead="yes"), "two different states")
         refused(self, simple(claim=["=", 0]), "<, <=, > or >=")
-        refused(self, {**simple(), "hidden": {"h": {"affects": ["x", "y"], "strength": 0.5}}}, "strength", "1.01")
+        refused(self, {**simple(), "hidden": {"h": {"affects": ["x", "y"], "strength": {"common": 0.5, "changes": 2}}}},
+                "The strength of h, common, must be a number from 1.01 to 100")
+        named = whickham()  # One number is refused in the question's own words for its two groups and what happened to them.
+        named["hidden"] = {"other": {"affects": ["smokes", "died"], "strength": 2}}
+        refused(self, named, 'The strength of other is two numbers, as {"common":3,"changes":2}: common is at most how many times '
+                "as common everything not drawn is among smokers as among non-smokers, or the other way round, and changes is at "
+                "most how many times it changes the chance that they died within 20 years, each from 1.01 to 100. One number "
+                "would hide two separate assumptions")
         both = simple()
         both["wait"] = boiler()["wait"]
         refused(self, both, "exactly one thing")
@@ -453,7 +460,7 @@ class Answers(unittest.TestCase):
 
     def test_a_cause_nobody_measured_with_a_strength_bounds_the_ratio(self):
         binding = whickham()
-        binding["hidden"] = {"other": {"affects": ["smokes", "died"], "strength": 2}}
+        binding["hidden"] = {"other": {"affects": ["smokes", "died"], "strength": {"common": 2, "changes": 2}}}
         found = ask(binding)
         fair = found.details["fair"]
         ratios = [fair["yes"] / fair["no"], *found.details["margins"]["ratio"]]

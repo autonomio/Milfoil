@@ -69,6 +69,18 @@ for (const [value, unit, said] of [[1561.03, "pounds", "1,561 pounds"], [78.75, 
     "one point: " + note);
 }
 
+{ // Two ends that read the same are said once, the way the solver says them: never 4.4 to 4.4.
+  for (const [margins, said] of [[[0.0436, 0.0444], "(4.4 in 95%"], [[0.03, 0.06], "(3 to 6 in 95%"],
+                                 [[0, 0.06], "(from no different to 6 points higher in 95%"], [[-0.0004, 0.0004], "(no different in 95%"]]) {
+    const check = load("whickham");
+    check.details.shows = {...check.details.shows, margins, redraws: 1000};
+    const place = document.createElement("div");
+    show(place, check, {claim: {statement: "once"}, checks: [check]});
+    const note = text(place, "pyagrum-note")[0];
+    expect(note === `4.4 points higher for smokers ${said} of 1,000 redraws of the counts).`, `once ${margins}: ` + note);
+  }
+}
+
 { // Where too few redraws kept somebody in every group, the solver sends no margin, and the form says how many were used.
   const check = load("whickham");
   check.details.shows = {...check.details.shows, margins: null, redraws: 12, few: true};

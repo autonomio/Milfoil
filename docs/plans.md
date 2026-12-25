@@ -170,6 +170,11 @@ local desk and the command line run it.
 The arrows are a belief. One forgotten common cause can make a wrong answer look solid, so the desk shows the drawing
 for the reader to correct. `details.leans_on` names what the answer takes for granted and where in the binding to change it.
 
+A hidden cause of just the two things compared may give a `strength` for everything not drawn, as two numbers and never
+one: `common`, at most how many times as common it is in one group as in the other, either way round, and `changes`, at
+most how many times it changes the chance of the outcome. One number would hide two separate assumptions, so it is
+refused. The answer then bounds the ratio of the two chances and states both numbers, for the reader to judge each.
+
 ## Ask why it keeps happening
 
 `aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so, names the best two held together and says how many other pairs do as well. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.

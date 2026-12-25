@@ -57,10 +57,10 @@ FORMAT = (
     '"whether the cable is slow too". arrows lists what can influence what, each as "age -> died", with no circle. Draw '
     'every arrow you believe in: a missing arrow says there is none. Optional hidden names a cause nobody measured and the '
     '2 to 6 things it could influence, as "hidden":{"fitness":["exercises","died"]}. One hidden cause of just the two things '
-    'compared may instead give a strength for everything not drawn that could influence both, as "fitness":{"affects":'
-    '["exercises","died"],"strength":2}: at most how many times as common it is among doing as among instead, or the other '
-    'way round, and how many times it changes the chance of outcome, from 1.01 to 100, or as {"common":3,"changes":2}. The '
-    'ratio of the two chances is then bounded. counts gives how many '
+    'compared may instead give a strength for everything not drawn that could influence both, as two numbers, never one, '
+    'from 1.01 to 100: "fitness":{"affects":["exercises","died"],"strength":{"common":3,"changes":2}}, common at most how '
+    'many times as common it is among doing as among instead, or the other way round, and changes how many times it '
+    'changes the chance of outcome. The ratio of the two chances is then bounded. counts gives how many '
     'were seen in each combination of the things counted, every combination once, 0 included, adding up to at most '
     '1,000,000, as '
     '[{"age":"under 45","smokes":"yes","died":"no","n":53},...]. A counted thing needs its causes counted too. chances '
@@ -94,7 +94,8 @@ GUIDE = (
     "or whether to act now or wait. "
     "Must find out first: what could influence what, above all a common cause of the two things being compared, such as "
     "age, health, money, season or who chose what. Draw it as an arrow, or as hidden if nobody measured it: a missing arrow "
-    "says there is none, and one forgotten common cause makes a wrong answer look solid. Take counts from the person or "
+    "says there is none, and one forgotten common cause makes a wrong answer look solid. A strength is two guesses, asked "
+    "apart: how much more common it is in one group, and how much it changes the outcome. Take counts from the person or "
     "from a source read this turn, every combination once. Take chances from the same places or from what is usual, say "
     "which, and give a range where you are unsure. "
     "Goes as deep as: the fair comparison, with the right things held equal, or why these numbers cannot say and what to "
@@ -290,19 +291,20 @@ def _hidden(value, things):
         if (not isinstance(affects, list) or not 2 <= len(affects) <= LIMITS["affects"] or len(set(map(str, affects))) < len(affects)
                 or any(thing not in things for thing in affects)):
             raise _Wrong(f"hidden {name} lists 2 to {LIMITS['affects']} different things it could influence, from {_listed(things)}")
-        hidden[name] = dict(affects=sorted(affects), strength=_strength(spec.get("strength"), name))
+        # A strength is read with the question, which names the groups its refusal speaks of.
+        hidden[name] = dict(affects=sorted(affects), strength=spec.get("strength"))
     return hidden
 
 
-def _strength(value, name):
+def _strength(value, name, groups, outcome):
     """A strength for everything not drawn, in the terms of the sentence on what would explain a difference away: at most how
-    many times as common it is in one group as in the other, and how many times it changes the chance of the outcome. One
-    number gives both."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        value = dict(common=value, changes=value)
-    _object(value, f"The strength of {name}", ("common", "changes"))
+    many times as common it is in one group as in the other, and how many times it changes the chance of the outcome. Two
+    numbers, never one: one would hide two separate assumptions, and a reader should be able to judge each on its own."""
+    if not isinstance(value, dict) or set(value) != {"common", "changes"}:
+        raise _Wrong(f'The strength of {name} is two numbers, as {{"common":3,"changes":2}}: common is at most how many times as '
+                     f"common everything not drawn is among {groups[0]} as among {groups[1]}, or the other way round, and changes "
+                     f"is at most how many times it changes the chance that they {outcome}, each from 1.01 to 100. One number "
+                     "would hide two separate assumptions, and a reader should be able to judge each on its own")
     return {key: _number(value[key], f"The strength of {name}, {key},", 1.01, 100) for key in ("common", "changes")}
 
 
@@ -404,6 +406,8 @@ def _effect(value, things, hidden):
             raise _Wrong(f"effect {key}: {str(ask[key])[:40]!r} is not a state of {name}: {_listed(things[name], 'or')}")
     if ask["doing"] == ask["instead"]:
         raise _Wrong("effect: doing and instead must be two different states")
+    words = _object(ask.get("words", {}), "effect words", (), ("doing", "instead", "outcome"))
+    words = {key: _words(words[key], f"effect words {key}", 60) for key in sorted(words)}
     for name, spec in hidden.items():
         if spec["strength"] is not None and spec["affects"] != sorted([x, y]):
             raise _Wrong(f"A strength works only for a hidden cause of {x} and {y} alone. Take the strength from {name}, or "
@@ -412,9 +416,12 @@ def _effect(value, things, hidden):
         raise _Wrong(f"{_listed(strong)} each give a strength. Give one, on one hidden cause, for everything not drawn that "
                      f"could influence both {x} and {y}: strengths of several causes do not add up, and the largest of them "
                      "is no bound on them together")
-    words = _object(ask.get("words", {}), "effect words", (), ("doing", "instead", "outcome"))
+    groups = [words.get(key) or f"those with {x} {ask[key]}" for key in ("doing", "instead")]
+    for name in strong:
+        hidden[name]["strength"] = _strength(hidden[name]["strength"], name, groups,
+                                             words.get("outcome") or f"had {y} {ask['outcome']}")
     return dict(of=x, on=y, doing=ask["doing"], instead=ask["instead"], outcome=ask["outcome"], claim=_claim(ask["claim"], "the effect"),
-                words={key: _words(words[key], f"effect words {key}", 60) for key in sorted(words)})
+                words=words)
 
 
 def _diagnose(value, things, ranges):
@@ -775,16 +782,20 @@ def _side(gap):
     return "no different" if abs(gap) < 5e-4 else f"{_counted(_points(gap), 'point')} {'higher' if gap > 0 else 'lower'}"
 
 
+def _span(low, high, start=""):
+    """Two ends as shown, or one where both read the same: never 10 to 10."""
+    return low if low == high else f"{start}{low} to {high}"
+
+
 def _margin(span, gap, used):
     """The margins in words, said the way the difference itself was."""
     if not span:
         return ""
     low, high = span
     if abs(gap) >= 5e-4 and low * gap > 0 and high * gap > 0:
-        ends = sorted((abs(low), abs(high)))
-        shown = f"{_points(ends[0])} to {_points(ends[1])}"
+        shown = _span(*(_points(end) for end in sorted((abs(low), abs(high)))))
     else:
-        shown = f"from {_side(low)} to {_side(high)}"
+        shown = _span(_side(low), _side(high), "from ")
     return f" ({shown} in 95% of {_counted(f'{used:,}', 'redraw')} of the counts)"
 
 
@@ -855,7 +866,7 @@ def _effect_found(job, found, margins, tip, bound, few):
         among = f"among {group[d]} as among {group[i]}"
         then = (f"stay above nothing among {group[d]} and at nothing among {group[i]}" if not math.isfinite(low)
                 else f"be at least {_times(low)} times as high {among}" if not math.isfinite(high)
-                else f"be from {_times(low)} to {_times(high)} times as high {among}")
+                else f"be {_span(_times(low), _times(high), 'from ')} times as high {among}")
         says.append(f"If everything not drawn were at most {_times(strength['common'])} times as common among {group[d]} as "
                     f"among {group[i]}, or the other way round, and changed the chance that they {outcome} at most "
                     f"{_times(strength['changes'])}-fold, that chance would {then}"
@@ -931,6 +942,9 @@ def _turns(ask, first, flips, say):
     tied = "".join(f" At the {cost(1)} given, {instead(flip)} costs as much." for flip in (under, over)
                    if flip and abs(flip["scale"] - 1) <= 1e-6)
     tried = f"{keep} at every cost tried for a fix that does not work"
+    if under and over and cost(under["scale"]) == cost(over["scale"]):  # Both turns read as one cost: say it once.
+        return (f"{keep} for a fix that does not work only at {cost(under['scale'])} on top: with less, {instead(under)}; with "
+                f"more, {instead(over)}.{tied}")
     if under and over:
         return (f"{tried}, from {cost(under['scale'])} to {cost(over['scale'])} on top: with less, {instead(under)}; with more, "
                 f"{instead(over)}.{tied}")
