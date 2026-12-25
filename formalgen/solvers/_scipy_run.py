@@ -37,7 +37,8 @@ LAWS = ("binom", "norm", "poisson")
 USES = ("cdf", "pdf", "pmf", "ppf", "sf")
 _GAP = {"Lt": lambda a, b: b - a, "LtE": lambda a, b: b - a, "Gt": lambda a, b: a - b, "GtE": lambda a, b: a - b,
         "Eq": lambda a, b: a - b}
-_HUGE = 1e30
+_HUGE = 1e150  # Above every plan that keeps the needs, and squared still a float.
+_FAR = 1e100  # Past this either way, a kept plan weighs by the logarithm of its result: at most about 5e102.
 
 
 def written(row, value, extra=0):
@@ -334,12 +335,14 @@ class _Search:
     def energy(self, found, drop=()):
         """Smaller is better: the result where every need holds, else how far the needs miss, above every plan that keeps
         them. The miss counts through a logarithm: added to a weight that large, it would be lost to rounding, and every
-        plan that breaks a need would weigh the same, so that nothing leads a search towards one that keeps it."""
+        plan that breaks a need would weigh the same, so that nothing leads a search towards one that keeps it. A plan
+        that keeps every need weighs less than one that breaks one however far its result goes, in the same order."""
         value, broken, gaps = found
         if not math.isfinite(value):
             return 32 * _HUGE
         if not any(place not in drop for place in broken):
-            return self._level(-self.better * value)
+            kept = self._level(-self.better * value)
+            return kept if abs(kept) <= _FAR else math.copysign(_FAR * (1 + math.log(abs(kept) / _FAR)), kept)
         miss = math.inf if gaps is None else sum(abs(gap) if kind == "Eq" else max(0.0, -gap) for place, gap, kind in gaps if place not in drop)
         return _HUGE * (1 + math.log1p(miss) / 64) if miss < math.inf else 16 * _HUGE  # Below 13 times it for any miss a float holds.
 

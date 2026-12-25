@@ -1208,6 +1208,20 @@ class CodePlanTests(unittest.TestCase):
         self.assertEqual(row["status"], "error")
         self.assertIn("gens is made before the plan, and the first plan to read it would use it up for every plan after", row["details"]["error"])
 
+    def test_a_plan_that_keeps_every_need_weighs_less_than_one_that_breaks_one_however_far_its_result_goes(self):
+        """The fourth review's: past about -1.2e31 a plan that kept the floor weighed more than one that broke it. By hand
+        the plan gives -s (1 + x) from x 1 on, so the lowest x that keeps the floor is best, at every size of s."""
+        model = dict(PROFIT, formula="0 * u - 1", claim=[">=", -1])
+        for scale, low, anyway, words in (
+                ("1e14 * 1e14 * 1e3", 0, 1, "what you would do anyway, x 1, is already the best plan a search found, for profit -2e+31 EUR"),
+                ("1e14 ** 11", 0, 1, "what you would do anyway, x 1, is already the best plan a search found, for profit -2e+154 EUR"),
+                ("1e14 ** 11", 3, 7, "the best plan a search found is x 3, for profit -4e+154 EUR, against -8e+154 EUR for what you would do anyway, x 7")):
+            with self.subTest(scale=scale, low=low):
+                code = f"def plan(x):\n    need(x >= 1, 'the floor')\n    return -{scale} * (1.0 + max(x, 1.0)) + 0 * u\nprofit = plan(x={anyway})"
+                says = evidence(model, scipy=dict(code=code, decide=dict(x=dict(low=low, high=10))))["details"]["says"]
+                self.assertIn(words, says)
+                self.assertNotIn("keeps the floor", says)
+
     def test_a_view_of_a_dict_made_before_the_plan_is_frozen_with_the_dict(self):
         """A dict's values or items, made before the plan, read the dict they came from: frozen with it, so a plan that
         changes a list through them stops with words, and a plan that copies first gets one world."""
