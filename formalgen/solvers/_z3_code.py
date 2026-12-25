@@ -28,6 +28,7 @@ TRIES = 300  # Sets of statements tried when looking for a shorter clash or a sm
 NAMED = 40  # Statements the code may make, besides the ends of the ranges.
 _FLIP = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "=="}
 _KINDS = ((engine.is_le, "<="), (engine.is_lt, "<"), (engine.is_ge, ">="), (engine.is_gt, ">"), (engine.is_eq, "=="))
+UNHASHED = "A set or a dict cannot hold an unknown, nor look one up. Write Or(n == 3, n == 4) in place of n in {3, 4}"
 
 
 def _plain(value):
@@ -113,8 +114,11 @@ class _Code:
     def _python(self):
         """While the code runs, Z3's terms keep Python's rules. A truth test on an unknown is refused, where z3 would
         answer price == 15 by comparing shapes, so that and, or, not, if, in and a chained comparison drop the condition
-        without a word. / divides exactly, also between whole numbers, and // and % round down, as Python's do."""
-        divide = engine.ArithRef.__truediv__
+        without a word. A set or a dict cannot hold an unknown: it would look one up by its shape, never by its value, so
+        that n in {3, 4} is false whatever n is. / divides exactly, also between whole numbers, and // and % round down,
+        as Python's do. A whole number to a power below zero, or to an unknown power, is a fraction, as in Python, where
+        z3 would give a whole number: 2 ** -1 is a half, not 0."""
+        divide, power = engine.ArithRef.__truediv__, engine.ArithRef.__pow__
 
         def real(value):
             if _plain(value):
@@ -136,16 +140,26 @@ class _Code:
         def left(a, b):
             return a - b * down(a, b)
 
+        def raised(a, b):
+            a, b = (int(side) if type(side) is bool else side for side in (a, b))
+            if whole(a) and whole(b) and not (type(b) is int and b >= 0):
+                a, b = real(a), real(b)
+            return power(self.term(a), b)
+
         def truth(condition):
             settled = engine.simplify(condition)  # Only what holds or fails whatever the unknowns, such as x == x.
             if engine.is_true(settled) or engine.is_false(settled):
                 return engine.is_true(settled)
             raise engine.Z3Exception("Symbolic expressions cannot be cast to concrete Boolean values.")
 
-        changes = {(engine.BoolRef, "__bool__"): truth,
+        def unhashed(term):
+            raise engine.Z3Exception(UNHASHED)
+
+        changes = {(engine.BoolRef, "__bool__"): truth, (engine.AstRef, "__hash__"): unhashed, (engine.ExprRef, "__hash__"): unhashed,
                    (engine.ArithRef, "__truediv__"): over, (engine.ArithRef, "__rtruediv__"): lambda b, a: over(a, b),
                    (engine.ArithRef, "__floordiv__"): down, (engine.ArithRef, "__rfloordiv__"): lambda b, a: down(a, b),
-                   (engine.ArithRef, "__mod__"): left, (engine.ArithRef, "__rmod__"): lambda b, a: left(a, b)}
+                   (engine.ArithRef, "__mod__"): left, (engine.ArithRef, "__rmod__"): lambda b, a: left(a, b),
+                   (engine.ArithRef, "__pow__"): raised, (engine.ArithRef, "__rpow__"): lambda b, a: raised(a, b)}
         kept = {key: vars(key[0]).get(key[1]) for key in changes}
         for (kind, name), method in changes.items():
             setattr(kind, name, method)
@@ -296,7 +310,8 @@ class _Code:
         return parts[0] if len(parts) == 1 else engine.And(parts)
 
     def _defined(self, roots):
-        """Every divisor in the code must not be zero: a case that divides by zero is no case."""
+        """Every divisor in the code must not be zero: a case that divides by zero is no case. So is one where Python has
+        no number for a power: 0 to a power below zero, or a number below zero to a fraction. z3 would give 0 there."""
         seen, todo, found = set(), list(roots), []
         while todo:
             node = todo.pop()
@@ -306,6 +321,11 @@ class _Code:
             if (engine.is_div(node) or engine.is_idiv(node) or engine.is_mod(node)) and not engine.is_rational_value(node.arg(1)) \
                     and not engine.is_int_value(node.arg(1)):
                 found.append(node.arg(1) != 0)
+            if engine.is_app_of(node, engine.Z3_OP_POWER):
+                base, exponent = node.arg(0), node.arg(1)
+                needs = [engine.Or(base != 0, exponent >= 0)]
+                needs += [engine.Or(base >= 0, engine.IsInt(exponent))] if engine.is_real(exponent) else []
+                found += [need for need in needs if not engine.is_true(engine.simplify(need))]
             todo += [node.arg(i) for i in range(node.num_args())]
         return found
 
@@ -590,7 +610,7 @@ class _Code:
         w, fm = self.w, self.fm
         tracked = soft + [(("rule", words, 0), condition) for words, condition in self.rules]
         rests = self.core(tracked, [*self.defs, self.failing()]) or []
-        closest, reached, never, own = self.closest(soft, hard)
+        closest, reached, never, own, settled = self.closest(soft, hard)
         # Name the ends of the ranges the closest case lies on. An end it keeps away from is not what holds the claim up.
         touched = set(_touched(w, closest))
         said = [key for key, _ in rests if isinstance(key, str) or len(key) == 2 and key in touched]
@@ -606,7 +626,8 @@ class _Code:
         elif needs:
             says += f" It rests on {_joined([f'“{rule}”' for rule in needs])}."
         if words:
-            says += f" It comes closest at {words}, where {label(fm.result)} is {w.reading(reached)}."
+            says += f" {'It comes closest at' if settled else 'The closest case Z3 found is'} {words}, where {label(fm.result)} is "
+            says += f"{w.reading(reached)}."
         if change:
             says += f" The smallest change that lets it fail is {change}."
         whole = _box_shown(w, {name: (row["low"], row["high"]) for name, row in w.quantities.items()})
@@ -626,14 +647,15 @@ class _Code:
     def closest(self, soft, hard):
         """Where a proved claim comes closest to failing: a case whose result lies as near the limit as twelve halvings
         find, the level Z3 proved the result never reaches, and the code's own unknowns in that case. Where the result
-        reaches the limit itself, as an at most claim allows, the case is there and no such level is named."""
+        reaches the limit itself, as an at most claim allows, the case is there and no such level is named. Last, whether
+        Z3 settled every halving: where it could not, the case is only the closest it found."""
         w, fm = self.w, self.fm
         op = "<" if fm.op in ("<", "<=") else ">"
         everything = [*hard, *(condition for _, condition in soft)]
         answer, solver = self.check(everything)
         if answer != "sat":
-            return {}, None, fm.limit, {}
-        found, never = solver.model(), fm.limit
+            return {}, None, fm.limit, {}, True
+        found, never, settled = solver.model(), fm.limit, True
         reached = _number(found.eval(self.result, model_completion=True))
         for _ in range(12):
             middle = (reached + never) / 2
@@ -644,6 +666,7 @@ class _Code:
             elif answer == "unsat":
                 never = middle
             else:
+                settled = False
                 break
         if never == fm.limit and fm.op in ("<=", ">="):  # It never passes the limit. Does it reach it?
             answer, solver = self.check([*everything, engine.Not(COMPARE[op](self.result, self.value(fm.limit)))])
@@ -661,7 +684,7 @@ class _Code:
             if answer == "sat":
                 found, point = solver.model(), rounded
                 reached = _number(found.eval(self.result, model_completion=True))
-        return point, reached, never, self.own_values(found)
+        return point, reached, never, self.own_values(found), settled
 
     def nearest(self):
         """The nearest case from the best guess where the claim fails: the point the sentence names, the value there and

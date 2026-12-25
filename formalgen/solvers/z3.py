@@ -901,9 +901,10 @@ FORMAT = (
     'same words make one statement. Words have 1 to 60 letters, digits and spaces. Compare with < <= == != >= >, and join '
     'conditions with And, Or, Not and Implies. If(condition, a, b) is a where the condition holds, else b. Arithmetic, min, max, '
     'abs, sum, sqrt, lists, loops and functions work as in Python, so / between whole numbers gives a fraction and // and % '
-    'round down. But if, while, and, or, not, in and a chain such as a < b < c cannot look at an unknown. Z3 '
-    'settles sums and If at once, but one unknown times another can be past it: count yes-or-no things with If and And, never by '
-    'multiplying. Set the result on the last line. Z3 asks whether what was said, the rules and an exception to the claim can all be true at once. '
+    'round down. But if, while, and, or, not, in and a chain such as a < b < c cannot look at an unknown, nor can a set '
+    'or a dict hold one, and is never compares numbers: write ==. Z3 settles sums and If at once, but one unknown times '
+    'another can be past it: count yes-or-no things with If and And, never by multiplying. Set the result on the last line. '
+    'Z3 asks whether what was said, the rules and an exception to the claim can all be true at once. '
     'It brings back that case, or the fewest statements that rule it out and the smallest change that frees it. To ask whether '
     'something can be done, claim that it cannot: a case then shows how. For example, with seen in the model:\n'
     'began = number("month the damp began")\n'
@@ -921,6 +922,12 @@ def _prepare(spec, m, job, nodes, drawn):
     if not named & {"said", "rule"}:
         raise ValueError('State what was said with said("words", condition) and the rules in force with rule("words", condition). '
                          "One sum anybody can see needs no Z3")
+    for node in nodes:  # is asks whether two things are one and the same, so n is 3 is false whatever n is.
+        sides = [node.left, *node.comparators] if isinstance(node, ast.Compare) else []
+        for kind, a, b in zip(getattr(node, "ops", []), sides, sides[1:]):
+            if isinstance(kind, (ast.Is, ast.IsNot)) and not any(isinstance(side, ast.Constant) and side.value is None for side in (a, b)):
+                raise ValueError(f"Line {node.lineno}: is asks whether two things are one and the same, not whether two numbers are "
+                                 "equal. Write == in place of is, and != in place of is not")
     left = m.narrowed().quantities
     rows = {name: dict(row, **{key: left[name][key] for key in ("low", "high", "best")}) if name in left else row
             for name, row in drawn.items()}

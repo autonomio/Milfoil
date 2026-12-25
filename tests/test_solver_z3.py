@@ -526,6 +526,60 @@ class CodeTests(unittest.TestCase):
         self.assertNotIn("__bool__", vars(z3.BoolRef))
         self.assertNotIn("__floordiv__", vars(z3.ArithRef))
 
+    def test_a_set_a_dict_or_is_never_looks_at_an_unknown(self):
+        """From the second review. A set or a dict looks a z3 term up by its shape, never by its value, so n in {3, 4} was
+        false whatever n is, and is compares two things, not two numbers. Each proved a claim the code contradicts, or
+        named a clash where there is none."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 100]}
+        head, tail = 'n = whole("diners", 1, 4)\n', 'rule("the diners are the people", people == n)\nbill = price * n + extra'
+        forms = {"in a set": (3, "extra = 0\nif n in {3, 4}:\n    extra = 50\n"), "not in a set": (3, "extra = 50\nif n not in {1, 2}:\n    extra = 0\n"),
+                 "get": (2, "extra = {1: 0, 2: 0, 3: 50, 4: 50}.get(n, 0)\n"), "in a dict": (3, 'extra = 0\nif n in {3: "big", 4: "big"}:\n    extra = 50\n'),
+                 "in set()": (3, "extra = 0\nif n in set([3, 4]):\n    extra = 50\n"), "a key": (2, "extra = {1: 0, 2: 0, 3: 50, 4: 50}[n]\n"),
+                 "said in a set": (2, 'said("three or four came", n in {3, 4})\nextra = 0\n'),
+                 "len of a set": (3, 'm = whole("second table", 1, 4)\nsaid("both tables seat as many", len({n, m}) == 1)\nextra = 0\n')}
+        for form, (line, middle) in forms.items():
+            with self.subTest(form):
+                self.failed(f"Line {line}: A set or a dict cannot hold an unknown, nor look one up", model, head + middle + tail)
+        response = agent.run(request(model, head + "extra = 0\nif n is 3 or n is 4:\n    extra = 50\n" + tail))
+        self.assertFalse(response["ok"])
+        self.assertIn("Line 3: is asks whether two things are one and the same, not whether two numbers are equal", response["message"])
+        found = ask(model, head + "extra = None\nif extra is None:\n    extra = 0\n" + tail)  # is None keeps its meaning.
+        self.assertEqual(found["status"], "supported", found["details"]["says"])
+        # Written with Or, the same rule is settled: three diners at 20 EUR pay 110.
+        found = ask(model, head + "extra = If(Or(n == 3, n == 4), 50, 0)\n" + tail)
+        self.assertIn("The nearest case where it fails is price 16.7 EUR, people 3, diners 3, where bill is 100.1 EUR.", found["details"]["says"])
+        # Outside the code z3's own terms are looked up as before.
+        import z3
+        from formalgen.solvers._z3_code import _Code
+        code = _Code.__new__(_Code)
+        code.ctx = z3.Context()
+        x, kept = z3.Int("x", code.ctx), (vars(z3.AstRef)["__hash__"], vars(z3.ExprRef)["__hash__"])
+        with code._python():
+            self.assertRaises(z3.Z3Exception, hash, x)
+        self.assertEqual({x: 1}[x], 1)
+        self.assertEqual((vars(z3.AstRef)["__hash__"], vars(z3.ExprRef)["__hash__"]), kept)
+
+    def test_a_power_of_whole_numbers_works_as_in_python(self):
+        """From the second review. z3 kept 2 ** -1 a whole number, 0, so a bill of 13.3 EUR read as 0 and three people
+        paying a third each read as a clash. In Python, 0 to a power below zero and a number below zero to a fraction
+        have no value, so they are no case, where z3 gives 0."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": [">", 0]}
+        head = 'n = whole("diners", 1, 4)\nrule("the diners are the people", people == n)\n'
+        found = ask(model, head + "bill = price * n * 2 ** -(n - 1)")
+        self.assertEqual(found["status"], "supported", found["details"]["says"])
+        # A halving Z3 cannot settle leaves the case only the closest it found, and the sentence says so.
+        self.assertIn(" The closest case Z3 found is price 10 EUR, people 1, diners 1, where bill is 10 EUR.", found["details"]["says"])
+        found = ask(model | {"claim": ["<", 100]}, head + 'said("each paid a third", 3 * n ** -1 == 1)\nbill = price * n')
+        self.assertIn("It comes closest at price 20 EUR, people 3, diners 3, where bill is 60 EUR.", found["details"]["says"])
+        found = ask(model, 'n = whole("diners", 0, 4)\nsaid("some may not come", n >= 0)\nbill = price * people * n ** -1')
+        self.assertNotEqual(found["status"], "counterexample", found["details"]["says"])
+        self.assertNotIn("diners 0,", found["details"]["says"])
+        found = ask({"quantities": {"a": {"low": 0, "high": 1}}, "result": "r", "formula": "a * 2", "claim": [">=", 0]},
+                    'x = number("x")\nrule("x lies between -1 and 1", And(x >= -1, x <= 1))\nr = x ** 0.5 + x + 0 * a')
+        self.assertEqual(found["status"], "supported", found["details"]["says"])
+
     def test_division_between_whole_numbers_works_as_in_python(self):
         """From the review. 30 guests at 4 tables is 7.5 a table, where z3 alone would divide the whole numbers to 7 and
         prove the claim of at most 7."""
