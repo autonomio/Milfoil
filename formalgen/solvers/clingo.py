@@ -71,7 +71,9 @@ FORMAT = (
     'most(husband). The result then says whether it follows in every case, in some or in none. Add "fixed":true to a fact or rule '
     'nobody could change, such as who is in the group or the days of the week, so it is never offered to give up. Numbers are whole, below 100,000,000. Write '
     'money in whole units, such as pounds, and name the unit in words. A division drops its remainder. #include, #script, @functions, '
-    '#show, #const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. For '
+    '#show, #const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. So '
+    'is ordering, with <, <=, >, >=, #min or #max, terms that rules nest deeper step after step, such as a list built by recursion: '
+    'compare a number instead, such as the step. For '
     'example: {"facts":[{"text":"bird(tweety;pingu).","source":"the question"},{"text":"penguin(pingu).","source":"the question"}],'
     '"unknowns":[{"text":"{ injured(tweety) }.","means":"Tweety is injured"}],"rules":[{"text":"flies(X) :- bird(X), not penguin(X), '
     'not injured(X).","means":"birds fly unless they are penguins or injured","source":"usual"}],"ask":["flies/1"],'
@@ -338,9 +340,12 @@ def _isolated(job):
     if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         raise ValueError(f"clingo was stopped after {SECONDS} second{'s' if SECONDS != 1 else ''} of computing. Narrow the ranges or "
                          "declare fewer unknowns")
-    if process.returncode in (-signal.SIGSEGV, -signal.SIGBUS):  # clingo's own stack, run out on writing a deep term
-        raise ValueError("clingo itself crashed, as it does when the answer's terms are nested too deep for it to show. Nest the terms "
-                         "less deeply, or ask about other predicates")
+    crashed = {-signal.SIGSEGV: "SIGSEGV", -signal.SIGBUS: "SIGBUS"}.get(process.returncode)
+    if crashed:  # Its own stack can run out on a term nested very deep, wherever it goes through one; nothing says where it was.
+        raise ValueError(f"clingo itself crashed ({crashed}). Terms nested very deep can do this, when rules build a term on itself "
+                         "step after step. Nest the terms less deeply" +
+                         (". A fault outside the rules can end it so too, such as clingo's own files changing while it runs"
+                          if crashed == "SIGBUS" else ""))
     said = " ".join(problem.decode("utf-8", "replace").split())
     if process.returncode or not out.strip():
         if not said:
@@ -366,10 +371,13 @@ def _value(part):
     return value
 
 
-def _listed(items, last="and"):
+def _listed(items, last="and", count=None):
+    """Items as a sentence lists them: the first LISTED, or one fewer and how many more. count is how many there are,
+    where items holds only the first of them, so only what is named needs putting into words."""
     items = list(items)
-    if len(items) > LISTED:
-        items = [*items[:LISTED - 1], f"{len(items) - LISTED + 1} more"]
+    count = len(items) if count is None else count
+    if count > LISTED:
+        items = [*items[:LISTED - 1], f"{count - LISTED + 1} more"]
     if len(items) < 2:
         return "".join(items)
     return f"{', '.join(items[:-1])} {last} {items[-1]}"
@@ -385,7 +393,24 @@ def _cut(text, most=WORDS):
 
 
 def _bits(mask):
-    return bin(mask).count("1")
+    return mask.bit_count()
+
+
+class _Answer(tuple):
+    """One answer as the process lists it, what must hold and what may, each kept as a set too, for looking an atom up,
+    and with its hash and what a reading makes of it worked out once. Looking an atom up in the tuples instead took the
+    atoms that may hold times those that must, for each sentence."""
+
+    def __new__(cls, must, may):
+        answer = super().__new__(cls, (tuple(must), tuple(may)))
+        answer.musts, answer.mays, answer.kept = frozenset(answer[0]), frozenset(answer[1]), {}
+        return answer
+
+    def __hash__(self):
+        found = self.kept.get("hash")
+        if found is None:
+            found = self.kept["hash"] = tuple.__hash__(self)
+        return found
 
 
 class _Reading:
@@ -393,15 +418,16 @@ class _Reading:
 
     def __init__(self, job, got):
         self.job, self.got = job, got
-        self.atoms, self.words, self.claim = got.get("atoms", {}), job["words"], job["claim"]
+        # The claim as clingo writes it, so gets(son, 220) is the atom gets(son,220) of the answers
+        self.atoms, self.words, self.claim = got.get("atoms", {}), job["words"], got.get("claim", job["claim"])
         self.asked = set(job["ask"])
         self.unknowns = job["unknowns"]
-        self.answers = [(tuple(row["must"]), tuple(row["may"])) for row in got["answers"]]
+        self.answers = [_Answer(row["must"], row["may"]) for row in got["answers"]]
         self.combos = {mask: (opened, answer) for mask, opened, answer in got["combos"]}
         self.cases = {mask: answer for mask, (_, answer) in self.combos.items() if answer >= 0}
         self.usual = sum(1 << k for k, row in enumerate(self.unknowns) if row.get("usual"))
         self.reference = min(self.combos, key=lambda mask: (_bits(mask ^ self.usual), mask)) if self.combos else None
-        self._outcomes = {}
+        self._outcomes, self._judged = {}, {}  # each combination's outcome, and each distinct outcome as a number
 
     def answer(self, mask):
         """The answer of one combination: what must hold and what may, or None where the rules rule it out."""
@@ -439,11 +465,19 @@ class _Reading:
     def shown(self, atoms):
         return tuple(atom for atom in atoms if self.atoms.get(atom, [None])[0] in self.asked)
 
+    def asked_of(self, answer):
+        """What was asked of an answer: what must hold, and what may hold besides, worked out once for each answer."""
+        found = answer.kept.get("asked")
+        if found is None:
+            musts = answer.musts
+            found = answer.kept["asked"] = (self.shown(answer[0]), self.shown(atom for atom in answer[1] if atom not in musts))
+        return found
+
     def holds(self, answer):
-        return [self.say(atom) for atom in self.shown(answer[0])]
+        return [self.say(atom) for atom in self.asked_of(answer)[0]]
 
     def also(self, answer):
-        return [self.say(atom) for atom in self.shown(atom for atom in answer[1] if atom not in answer[0])]
+        return [self.say(atom) for atom in self.asked_of(answer)[1]]
 
     def told(self, answer, against=None):
         """An answer in words: what holds in the case, what may hold as well, and what no longer holds of what held in
@@ -452,15 +486,22 @@ class _Reading:
             return "no case fits the rules"
         if not self.asked:
             return "the rules can all hold"
-        holds, also = self.holds(answer), self.also(answer)
-        gone = [atom for atom in self.zero() if atom not in answer[1]]
-        if against is not None and not holds and not also:
-            gone += [atom for atom in self.shown(against[0]) if atom not in answer[1] and atom not in gone]
-        nots = [self.say(atom) for atom in gone]
-        parts = [_listed(holds)] if holds else []
-        if also:
-            parts.append(also[0] + " may hold" if len(also) == 1 else f"any of these may hold: {_listed(also, 'or')}")
-            if holds:
+        musts, mays = self.asked_of(answer)  # only the atoms a sentence names are put into words
+        holds, also = [self.say(atom) for atom in musts[:LISTED]], [self.say(atom) for atom in mays[:LISTED]]
+        gone = [atom for atom in self.zero() if atom not in answer.mays]
+        if against is not None and not musts and not mays:
+            named = set(gone)
+            for atom in self.asked_of(against)[0]:
+                if atom not in answer.mays and atom not in named:
+                    gone.append(atom)
+                    named.add(atom)
+        nots = [self.say(atom) for atom in gone[:LISTED]]  # as many named as any list names, not every one gone
+        if len(gone) > LISTED:
+            nots[LISTED - 1:] = [f"any of {len(gone) - LISTED + 1} more holds"]
+        parts = [_listed(holds, count=len(musts))] if musts else []
+        if mays:
+            parts.append(also[0] + " may hold" if len(mays) == 1 else f"any of these may hold: {_listed(also, 'or', len(mays))}")
+            if musts:
                 parts[-1] = parts[-1].replace(" hold", " hold as well", 1)
         if nots:
             parts.append("it is not so that " + " nor that ".join(nots))
@@ -470,25 +511,32 @@ class _Reading:
         """What else that was asked holds in a case, beside the claim, in words, or nothing."""
         if answer is None:
             return ""
-        holds = [self.say(atom) for atom in self.shown(answer[0]) if atom != self.claim]
-        also = [self.say(atom) for atom in self.shown(atom for atom in answer[1] if atom not in answer[0]) if atom != self.claim]
-        parts = [_listed(holds)] if holds else []
-        if also:
-            parts.append((also[0] + " may hold" if len(also) == 1 else f"any of these may hold: {_listed(also, 'or')}") +
-                         (" as well" if holds else ""))
+        musts, mays = (tuple(atom for atom in atoms if atom != self.claim) for atoms in self.asked_of(answer))
+        holds, also = [self.say(atom) for atom in musts[:LISTED]], [self.say(atom) for atom in mays[:LISTED]]
+        parts = [_listed(holds, count=len(musts))] if musts else []
+        if mays:
+            parts.append((also[0] + " may hold" if len(mays) == 1 else f"any of these may hold: {_listed(also, 'or', len(mays))}") +
+                         (" as well" if musts else ""))
         return ", and ".join(parts)
 
     def truth(self, answer):
         """Whether the claim holds in a case: yes, no, open (in some ways the case can go and not others), or ruled out."""
         if answer is None:
             return "ruled out"
-        return "yes" if self.claim in answer[0] else "open" if self.claim in answer[1] else "no"
+        return "yes" if self.claim in answer.musts else "open" if self.claim in answer.mays else "no"
 
     def judged(self, answer):
-        """What counts as an answer: whether the claim holds in it, or else all that was asked."""
+        """What counts as an answer: whether the claim holds in it, or else all that was asked, as a number that two
+        answers share where all that was asked is the same in both, worked out once for each answer."""
         if self.claim:
             return self.truth(answer)
-        return None if answer is None else (self.shown(answer[0]), self.shown(answer[1]))
+        if answer is None:
+            return None
+        found = answer.kept.get("judged")
+        if found is None:
+            asked = (self.shown(answer[0]), self.shown(answer[1]))
+            found = answer.kept["judged"] = self._judged.setdefault(asked, len(self._judged))
+        return found
 
     def outcome(self, mask):
         """What counts as the answer of a combination, worked out once for each."""
@@ -586,7 +634,8 @@ def _silent(reading):
     """Each fact nobody stated that a rule read as not so, tried as if it were so: its answer in each combination of the
     unknowns it was tried in, and the combinations where that is not the answer the rules give without it."""
     got = reading.got
-    answers = [(tuple(row["must"]), tuple(row["may"])) for row in got.get("silent_answers", [])]
+    same = {answer: answer for answer in reading.answers}  # each answer that is the same as another is that very answer
+    answers = [same.setdefault(answer, answer) for answer in (_Answer(row["must"], row["may"]) for row in got.get("silent_answers", []))]
     found = []
     for row in got.get("silent", []):
         tried = {mask: answers[index] if index >= 0 else None for mask, index in row["at"]}
@@ -770,8 +819,7 @@ def _shows(reading, turns, hinge, silent, says):
     for index in reading.cases.values():
         counted[index] = counted.get(index, 0) + 1
 
-    def outcome(answer):  # what counts as the same answer, as the sentence counts it
-        return reading.truth(answer) if reading.claim else (reading.shown(answer[0]), reading.shown(answer[1]))
+    outcome = reading.judged  # what counts as the same answer, as the sentence counts it
     first = {}
     for index, answer in enumerate(answers):
         first.setdefault(outcome(answer), index)
