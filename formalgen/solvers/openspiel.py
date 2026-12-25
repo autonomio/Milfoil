@@ -46,7 +46,7 @@ SIDES, MOVES, CELLS, NODES, SETS, TEXT, LABEL, DEPTH = 6, 12, 4096, 20_000, 2_00
 NOTE = 300  # Characters in a remark on a number.
 NUMBERS, RANGED, SHOWS = 40, 6, 256_000
 STEPS = 2_000_000  # Steps of arithmetic this process may take to work out every ending, for every set of numbers.
-DIGITS = 30  # Digits after the point that all chances and endings' numbers may need together, so they count exactly.
+DIGITS = 3_000  # Digits after the point that counting's exact sums may need: chances multiplied along each path, and payoffs.
 ANSWER, TAIL = 64 << 20, 4096  # Bytes of the process's answer read at most, and of what it says on its error stream kept.
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[\w ,.;:'()\[\]/&+=*#@!?%€£$-]*")
@@ -77,8 +77,9 @@ FORMAT = (
     'share counts, such as "days"; assume, how another side is known to play, from data or the person, taken as given and not worked '
     'out: {"keeper":{"natural side":0.57,"other side":0.43}}, or for a side with several information sets {"agent":{"has no rival":'
     '{"claims":0.1,"accepts":0.9}}}, with shares that add up to 1 and may be names from numbers. Write numbers with the digits 0 '
-    'to 9, as 2.4, -3, 1/3 or 2.5e3. At most 6 sides, 12 moves at a place, 4,096 combinations in a table and 20,000 places in a '
-    'game.')
+    'to 9, as 2.4, -3, 1/3 or 2.5e3, and one of more than 15 digits as text, "350.00000000000000001", as JSON keeps no more. At '
+    'most 6 sides, 12 moves at a place, 4,096 combinations in a table and 20,000 places in a game, and chances that, multiplied '
+    f'along any path and with the payoffs, need at most {DIGITS:,} digits after the point.')
 
 GUIDE = (
     "Asks: where does it end once the others have answered your move? Must find out first: who can change the outcome, what each "
@@ -158,10 +159,11 @@ def _formula(text, known, what, choices=True):
         return "num", _exact(text, what)
     if not isinstance(text, str) or not text.strip() or len(text) > 600:
         _fail(f"{what} must be a number or a formula of up to 600 characters")
+    source = text.strip()
     try:
-        root = ast.parse(text.strip(), mode="eval").body
+        root = ast.parse(source, mode="eval").body
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        _fail(f"{what}: {text.strip()[:80]!r} cannot be read as a formula")
+        _fail(f"{what}: {source[:80]!r} cannot be read as a formula")
     count = [0]
 
     def walk(node):
@@ -169,7 +171,9 @@ def _formula(text, known, what, choices=True):
         if count[0] > 400:
             _fail(f"{what} is too long. Name a step of it in let or numbers")
         if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-            return "num", _exact(node.value, what)
+            # Its own text, by the one strict pattern. Python's reader has already made a float of it, rounded past 17 digits,
+            # and it reads 0x10, 1_000 and .5, and 1e-10000000 as 0.
+            return "num", _exact(ast.get_source_segment(source, node) or "", what)
         if isinstance(node, ast.Name):
             if node.id not in known:
                 _fail(f"{what} uses {node.id}, which is not {'a side, a number or a step in let' if choices else 'in numbers'}")
@@ -219,16 +223,31 @@ def _steps(game):
     return total + math.prod(map(len, game["table"])) * (sum(map(_size, steps.values())) + sum(map(_size, formulas.values())))
 
 
-def _common(pays, chances):
-    """Refuse chances and endings' numbers that together need more than DIGITS digits after the point. Counting multiplies
-    them along every path, so their common denominator decides how long its exact numbers grow."""
-    common = 1
-    for row in (*pays.values(), *chances.values()):
-        for value in row:
-            common = math.lcm(common, value.denominator)
-            if common >= 10**DIGITS:
-                _fail(f"Together these chances and payoffs need more than {DIGITS} digits after the point to count exactly. Round them, "
-                      "say to 4 decimal places, or give them a common denominator such as 1/12, 5/12 and 7/12")
+def _common(game, pays, chances):
+    """How many digits after the point counting's exact sums need, and a plain refusal past DIGITS. Counting multiplies the chances
+    along every path down to an ending and then by what the ending is worth, so what it needs is the common denominator of those
+    products, not of the chances alone: one chance repeated down a long path needs many digits. The process's work on long numbers
+    is paid for by its ledger, which this count sets."""
+    limit, need = 10**DIGITS, {}
+    refusal = (f"Together these chances and payoffs need more than {DIGITS:,} digits after the point to count exactly, once the chances "
+               "along each path are multiplied. Round them, say to 4 decimal places, or give them a common denominator such as 1/12, "
+               "5/12 and 7/12")
+    # Worked from the endings back: what a place needs is the common denominator of what each move from it needs, times the
+    # chance of that move. A number here is never longer than the part of the game below its place, nor than the bound.
+    for index in range(len(game["nodes"]) - 1, -1, -1):
+        node = game["nodes"][index]
+        if node["kind"] == "t":
+            here = math.lcm(*(value.denominator for value in pays[index]))
+        else:
+            here = 1
+            for at, child in enumerate(node["children"]):
+                here = math.lcm(here, need.pop(child) * (chances[index][at].denominator if index in chances else 1))
+                if here >= limit:
+                    _fail(refusal)
+        if here >= limit:
+            _fail(refusal)
+        need[index] = here
+    return len(str(need[0]))
 
 
 def _work(tree, values, what):
@@ -762,18 +781,18 @@ def binding(parameters):
                 if len(variants) > 1 else "")
         _fail(f"Working out every ending would take {steps * len(variants):,} steps of arithmetic, more than {STEPS:,}{each}. Give a "
               "range to fewer numbers, keep fewer moves, or name a step the formulas share in let")
-    worked = []
+    worked, digits = [], []
     for name, end, values in variants:
         try:
             pays, chances = _values(game, values)
-            _common(pays, chances)
+            digits.append(_common(game, pays, chances))
             worked.append((pays, chances))
         except ValueError as error:
             if not name:
                 raise
             _fail(f"With {name} at its {end} of {float(values[name]):g}: {error}")
     return dict(game=game, me=me, now=now, move=move, claim=claim, unit=unit, times=times, numbers=numbers,
-                variants=[(name, end, values) for name, end, values in variants], worked=worked)
+                variants=[(name, end, values) for name, end, values in variants], worked=worked, digits=digits)
 
 
 def _text(value):
@@ -830,9 +849,9 @@ def job(spec):
     sets = [dict(side=game["sets"][key]["side"], number=numbers_of_sets[key], label=game["sets"][key]["label"],
                  moves=game["sets"][key]["moves"]) for key in keys]
     variants = []
-    for (name, end, _), (pays, chances) in zip(spec["variants"], spec["worked"]):
+    for (name, end, _), (pays, chances), digits in zip(spec["variants"], spec["worked"], spec["digits"]):
         text, _ = efg_text(game, pays, chances)
-        variants.append(dict(name=name, end=end, efg=text,
+        variants.append(dict(name=name, end=end, efg=text, digits=digits,
                              pays={str(i): [_text(x) for x in row] for i, row in pays.items()},
                              chances={str(i): [_text(x) for x in row] for i, row in chances.items()}))
     assumed = [dict(side=game["sets"][key]["side"], label=game["sets"][key]["label"], moves=game["sets"][key]["moves"],
@@ -956,12 +975,22 @@ def _amount(value, unit):
     return _show(value) + (f" {unit}" if unit else "")
 
 
+def _places(value, places):
+    """An exact number rounded to so many places after the point, written out in full, without zeros at the end."""
+    rounded = round(value, places)
+    whole, part = divmod(int(abs(rounded) * 10**places), 10**places)
+    text = f"{whole:,}" + (f".{part:0{places}d}".rstrip("0") if part else "")
+    return f"-{text}" if rounded < 0 else text
+
+
 def _fine(value, against):
-    """A number written with just enough digits to tell it from another, where four are not enough."""
-    for digits in range(4, 13):
-        if _show(value, digits) != _show(against, digits):
-            return _show(value, digits)
-    return _show(value, 12)
+    """A number written with just enough digits to tell it from another, where four are not enough, worked out exactly. None
+    where the two differ only past the 30th place after the point."""
+    value, against = (Fraction(repr(x)) if isinstance(x, float) else Fraction(x) for x in (value, against))
+    for places in range(31):
+        if _places(value, places) != _places(against, places):
+            return _places(value, places)
+    return None
 
 
 def _span(values, unit):
@@ -1059,13 +1088,16 @@ def _meets(claim, place, me, now):
     return _COMPARE[claim[0]](got, float(limit))
 
 
-def _looked(found, choosing):
+def _looked(found, choosing, reader=None):
     """How hard counting looked for other places to settle, in a few words. It says there is no other way only where it
     went through every one."""
     looked = found["looked"]
+    firm = looked.get("fixed") or []
     if not looked["counted"]:
-        return ("The game has too many plans to go through them all, so there may be other places to settle besides the ones found "
-                "by learning" + (" and by working back from the endings" if found["perfect"] else "") + ".")
+        why = ("Its numbers are too long to count every combination of plans exactly" if looked.get("long") else
+               "The game has too many plans to go through them all")
+        return (f"{why}, so there may be other places to settle besides the ones found by learning"
+                + (" and by working back from the endings" if found["perfect"] else "") + ".")
     others = "no other" if len(found["places"]) == 1 else "no further"
     if looked.get("unique"):
         return f"As each side has a move that is best whatever the others do, there is {others} way to settle."
@@ -1075,6 +1107,14 @@ def _looked(found, choosing):
         return "Counting stopped before it had tried every mix, so there may be other places to settle."
     if looked.get("open_ties"):
         return "Where moves pay the same, counting could not check every mix, so there may be more ways to settle."
+    if looked.get("every") and firm and reader is not None:
+        names = _listed([reader.who(k) for k in firm])
+        has = ("have a move that is best whatever the others do, and make it" if firm == [reader.me] else
+               "has a move that is best whatever the others do, and makes it" if len(firm) == 1 else
+               "each have a move that is best whatever the others do, and each makes it")
+        rest = len(choosing) - len(firm)
+        return (f"{names[0].upper()}{names[1:]} {has} in every way to settle. Counting went through every mix of moves the other "
+                f"{'one' if rest == 1 else 'two'} could make, so there is {others} way to settle.")
     if looked.get("every"):
         return f"Counting went through every mix of moves the two could make, so there is {others} way to settle."
     word = {3: "three", 4: "four", 5: "five", 6: "six"}[len(choosing)]
@@ -1088,7 +1128,7 @@ def _turns_said(reader, found, start, moved):
     if start["settles"] is False:
         return f"{lead}, the moves never come to rest: after {len(steps)} changes they come round to the same moves again."
     if start["settles"] is None:
-        return f"{lead}, the moves had not come to rest after {len(steps)} changes."
+        return f"{lead}, the moves had not come to rest after {len(steps)} changes{', when counting stopped' if start.get('cut') else ''}."
     if not steps:
         return "Nobody wants to change from there." if moved else "Nobody wants to change from where things stand."
     return (f"{lead}, the moves come to rest after {len(steps)} change{'s' * (len(steps) > 1)}, at {reader.cell(steps[-1]['cell'])}, "
@@ -1200,16 +1240,19 @@ def _story(spec, work, found):
     else:
         loose = [members for members in ways if not places[members[0]]["exact"]]
         worst = max(max(places[members[0]]["gains"]) for members in loose)
-        after = f"{_amount(worst, unit)}, after {found['rounds']:,} rounds of learning"
-        if len(loose) == len(ways):
-            words.append(f"Nobody can gain by changing alone by more than {after}.")
+        rounds, other = f"{found['rounds']:,} rounds", "the other one" if len(loose) == 1 else f"the other {len(loose)}"
+        counted = f"In {len(ways) - len(loose)} of them nobody can gain by changing alone, counted exactly; in {other}, "
+        if _show(worst) != "0":
+            after = f"by more than {_amount(worst, unit)}, after {rounds} of learning"
+            words.append(f"Nobody can gain by changing alone {after}." if len(loose) == len(ways) else f"{counted}nobody can gain {after}.")
+        elif len(loose) == len(ways):
+            words.append(f"By learning's own numbers after {rounds}, nobody can gain by changing alone; counting did not check it exactly.")
         else:
-            words.append(f"In {len(ways) - len(loose)} of them nobody can gain by changing alone, counted exactly; in "
-                         f"{'the other one' if len(loose) == 1 else f'the other {len(loose)}'}, nobody can gain by more than {after}.")
+            words.append(f"{counted}nobody can gain either by learning's own numbers after {rounds}, but counting did not check it.")
     if learned.get("place") is None:
         words.append(f"Learning alone had not settled after {found['rounds']:,} rounds; counting found {'it' if len(ways) == 1 else 'them'}.")
     if len(choosing) > 1:
-        words.append(_looked(found, choosing))
+        words.append(_looked(found, choosing, reader))
     if found["opposed"] and len(choosing) > 1:
         words.append("What one side gains the other loses, so every way to settle gives each side the same.")
     if found["perfect"]:
@@ -1259,8 +1302,13 @@ def _verdict(claim, spec, found, ways, words):
     bound = now(found) if claim[1] == "now" else claim[1]
     close = [got for got in (_gets(places[members[0]], me) for members in ways)
              if bound is not None and got != bound and _show(got) == _show(bound)]
-    just = (f", if only just: you get {_fine(close[0], bound)}" + (f" against {_fine(bound, close[0])} now" if claim[1] == "now" else "")
-            if close and len(ways) == 1 else ", if only just" if close else "")
+    mine, theirs = (_fine(close[0], bound), _fine(bound, close[0])) if close and len(ways) == 1 else (None, None)
+    if mine is not None and theirs is not None:
+        just = f", if only just: you get {mine}" + (f" against {theirs} now" if claim[1] == "now" else "")
+    elif close and len(ways) == 1:
+        just = ", if only just: what you get differs from it only past the 30th place after the point"
+    else:
+        just = ", if only just" if close else ""
     if None in held:
         words.append(f"Whether you end up {relation} {limit} is too close to tell: in a way found by learning alone, what you get is "
                      "nearer to it than what a side could still gain there.")
