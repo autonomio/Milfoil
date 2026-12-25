@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from formalgen import milfoil as solving
+from formalgen import fuller_model, milfoil as solving
 from formalgen.solvers import _pymc_draws as draws
 from formalgen.solvers.pymc import ENOUGH, FORMAT, SHOWN, _diagnosed, _moved, _observed, _picked
 from milfoil import agent
@@ -300,6 +300,21 @@ print(sorted(name for name in sys.modules if name.split(".")[0] in ("matplotlib"
         run = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, timeout=900)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.assertEqual(run.stdout.splitlines()[-1], "[]")
+
+    def test_where_the_draws_do_not_settle_it_still_says_what_you_believed_before(self):
+        always = solving.CARDS["pymc"].always
+        self.assertTrue(always.startswith("Always says what you believed before your results and, once its draws settle, "), always)
+        unsettled = "Learning from your results did not settle, so what to believe after them is left out."
+        with patch("formalgen.solvers.pymc._settled", return_value=(1.3, 4000.0)):
+            row = ask(SHIFT)
+        self.assertEqual((row["status"], row["details"]["says"]),
+                         ("inconclusive", f"Before your results, your ranges put the chance that lead is above 0 at 50%. {unsettled}"))
+        # Code beside the model, its process stood in for: half of its draws from before the results are above 115.
+        got = dict(before=[110.0, 120.0] * 2000, after=[116.0] * 4000, r_hat=1.3, effective_draws=4000.0, odd={}, learned={}, drawn={})
+        with patch.object(solving, "FULLER", ("pymc",)), patch.object(fuller_model, "_isolated", return_value=got):
+            row = ask(SALES, **SALES_CODE)
+        self.assertEqual((row["status"], row["details"]["says"]), ("inconclusive", "Before your results, the starting guesses in the code put the "
+                                                                   f"chance that sales next month is above 115 thousand euros at 50%. {unsettled}"))
 
     def test_its_own_diagnostics_agree_with_arviz(self):
         import arviz_stats

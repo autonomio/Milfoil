@@ -149,16 +149,19 @@ def pymc(pm, model):
     # The odds rest on the result alone. Quantities that only trade off against each other need not settle.
     rhat, ess = _settled(results.reshape(4, -1))
     details = dict(before=start, after=chance, average=average, range=[low, high], r_hat=rhat, effective_draws=round(ess) if math.isfinite(ess) else 0)
+    believed = _given(model, f"before your results, your ranges put the chance that {m.claimed} at {_odds(start)}. ")
     if not (rhat < 1.02 and ess > 200):
-        return "inconclusive", "The odds did not settle, so they are left out.", [_EVEN], details
+        return "inconclusive", believed + _UNSETTLED, [_EVEN], details
     more, odds = steer(after, chance)
     alone = _alone(m, prior, held)
-    says = (_given(model, f"before your results, your ranges put the chance that {m.claimed} at {_odds(start)}. ")
-            + _moved(m, alone, start, chance) + f" {sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, "
+    says = (believed + _moved(m, alone, start, chance) + f" {sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, "
             f"with a 95% chance that it is between {between(low, high)}{m.suffix}.{_leans(m)}{more}")
     shows = _crowd(m, after, results, chance, steps, ess, before=dict(odds=start, **_beads(before, held)), seen=[_said(row) for row in m.data])
     return (_verdict(chance), says, ["Every value inside a range counts as equally likely before the results."],
             details | odds | dict(each_result_alone=[None if one is None else one[0] for one in alone], shows=shows))
+
+
+_UNSETTLED = "Learning from your results did not settle, so what to believe after them is left out."
 
 
 def _worth(model, m, prior, held, start):
@@ -483,16 +486,17 @@ def _read(model, m, job, got):
     odd = {name: facts for name, facts in odd.items() if facts}
     details = dict(before=start, after=held, average=average, range=[low, high], learned=got["learned"], r_hat=got["r_hat"],
                    effective_draws=round(effective), unlike_the_results=odd)
+    guessed = float(before[known].mean())
+    believed = _given(model, f"before your results, the starting guesses in the code put {label(m.result)} at {show(guessed, 3)}{m.suffix}. " if chance
+                      else f"before your results, the starting guesses in the code put the chance that {m.claimed} at {_odds(start)}. ")
     if not (got["r_hat"] < 1.02 and effective > 200):
-        return "inconclusive", "Learning from your results did not settle, so its odds are left out.", details, None, chance
+        return "inconclusive", believed + _UNSETTLED, details, None, chance
     if chance:
-        guessed = float(before[known].mean())
-        says = (_given(model, f"before your results, the starting guesses in the code put {label(m.result)} at {show(guessed, 3)}{m.suffix}. ")
-                + moved + f"{'left it at' if abs(average - guessed) < 0.02 * max(1.0, abs(guessed)) else 'moved it to'} {show(average, 3)}{m.suffix}.")
+        says = (believed + moved + f"{'left it at' if abs(average - guessed) < 0.02 * max(1.0, abs(guessed)) else 'moved it to'} "
+                f"{show(average, 3)}{m.suffix}.")
         status = _settled_chance(m, after, [], effective)
     else:
-        says = (_given(model, f"before your results, the starting guesses in the code put the chance that {m.claimed} at {_odds(start)}. ")
-                + moved + f"{_went(start, held)}. " + (
+        says = (believed + moved + f"{_went(start, held)}. " + (
                     f"{sentence(label(m.result))} averages {coarse(average, high - low)}{m.suffix}, with a 95% chance that it is between "
                     f"{between(low, high)}{m.suffix}." if low < high else f"{sentence(label(m.result))} is {show(average)}{m.suffix}."))
         status = _verdict(held)
@@ -513,7 +517,7 @@ def _read(model, m, job, got):
 
 CARD = Card(
     name="pymc", kind="uncertainty", order=4, library="PyMC", asks="What do my results really show?",
-    always="Always says what you believed before your results, what moved it and what to believe now, for this case.",
+    always="Always says what you believed before your results and, once its draws settle, what moved it and what to believe now, for this case.",
     cannot="Can't learn without results.",
     model=pymc, run=_binding,
     guide="PyMC asks what you believed, what you have seen and what to believe now, for this one case. First find out three things: "

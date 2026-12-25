@@ -309,7 +309,9 @@ class SolverTests(unittest.TestCase):
         model = json.loads(EXAMPLE.read_text())["claims"][0]["parameters"]["model"]
         with patch("arviz_stats.rhat", return_value=1.3):
             row = found(model, "pymc")["pymc"]
-        self.assertEqual((row["status"], row["details"]["says"]), ("inconclusive", "The odds did not settle, so they are left out."))
+        self.assertEqual((row["status"], row["details"]["says"]), ("inconclusive", "Before your results, your ranges put the chance that lead is "
+                                                                   "above 0 at 50%. Learning from your results did not settle, so what to believe "
+                                                                   "after them is left out."))
         with patch("formalgen.solver_minimums.import_module", side_effect=ImportError("No module named simpy")):
             self.assertEqual(found(TANK, "simpy")["simpy"]["status"], "unavailable")
 
