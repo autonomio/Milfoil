@@ -165,6 +165,20 @@ def ranged_sign(a, b, prior=None):
             "diagnose": {"cause": "fault", "seen": {"sign": "yes"}, "checks": {"light": 5}, "claim": ["a", ">", 0.5]}}
 
 
+def ranged_signs(a, b, light=0.3):
+    """Made up: as ranged_sign, with the light seen yes as well and a buzz to check instead, and the light's chance under fault
+    b as a number, [low, high] or [low, high, best]."""
+    binding = ranged_sign(a, b)
+    best = light if not isinstance(light, list) else light[2] if len(light) > 2 else sum(light) / 2
+    binding["chances"][-1]["chances"] = {"no": round(1 - best, 10),
+                                         "yes": light if not isinstance(light, list) else dict(zip(("low", "high", "best"), light))}
+    binding["things"]["buzz"] = ["no", "yes"]
+    binding["arrows"].append("fault -> buzz")
+    binding["chances"] += [{"of": "buzz", "given": {"fault": fault}, "chances": {"no": 0.5, "yes": 0.5}} for fault in ("a", "b")]
+    binding["diagnose"].update(seen={"sign": "yes", "light": "yes"}, checks={"buzz": 5})
+    return binding
+
+
 def big_diagnosis(ranges):
     """make_diag.py: a cause with 12 states, 8 checks, 8 fixes, about 200,000 records, and the first `ranges` of 6 ranges.
     Within every size limit the card checks."""
@@ -712,6 +726,65 @@ class Says(unittest.TestCase):
         found = ask(ranged_sign(0.0, 0.0, prior={"a": 0.55, "b": {"low": 0.1, "high": 0.8}}))  # At none.
         self.assertEqual(found.details["reason"], "By the chances given, at every low, middle and high of the ranges, sign is never "
                                                   "yes, so it cannot be seen. Drop sign from seen, or give it a chance above 0")
+
+    def test_a_sign_that_can_never_be_seen_is_named_first_whatever_the_ranges(self):
+        # Issue 217: with any range, even one only on a check's cost or a fix's time, two signs seen of which one can never be
+        # seen were refused as "cable_slow yes and router_hot yes never happen together", with "Drop some of them from seen":
+        # which one to drop went unsaid. It is named first, as without ranges.
+        def never_hot():
+            binding = wifi()  # The review's: no fault ever makes the router hot, yet it was seen hot, and the cable slow.
+            binding["chances"] = [row if row["of"] != "router_hot" else {**row, "chances": {"no": 1.0, "yes": 0.0}}
+                                  for row in binding["chances"]]
+            binding["diagnose"]["seen"] = {"router_hot": "yes", "cable_slow": "yes"}
+            for name in binding["diagnose"]["seen"]:
+                binding["diagnose"]["checks"].pop(name)
+            return binding
+
+        named = ("By the chances given, router_hot is never yes, so it cannot be seen. Drop router_hot from seen, or give it a "
+                 "chance above 0")
+        self.assertEqual(ask(never_hot()).details["reason"], named)
+        binding = never_hot()
+        binding["diagnose"]["checks"]["fine_alone"] = {"low": 10, "high": 20}  # A range only on a check's cost.
+        self.assertEqual(ask(binding).details["reason"], named)
+        binding = never_hot()
+        binding["diagnose"]["fixes"]["buy a new router"]["takes"] = {"low": 90, "high": 150}  # Only on a fix's time.
+        self.assertEqual(ask(binding).details["reason"], named)
+        binding = never_hot()  # A range of a chance, at no low, middle or high of which is the router ever hot.
+        next(row for row in binding["chances"] if row["of"] == "cable_slow")["chances"]["yes"] = {"low": 0.01, "high": 0.09}
+        self.assertEqual(ask(binding).details["reason"], "By the chances given, at every low, middle and high of the ranges, "
+                                                         "router_hot is never yes, so it cannot be seen. Drop router_hot from "
+                                                         "seen, or give it a chance above 0")
+
+    def test_with_ranges_of_chances_a_sign_never_seen_is_named_before_signs_never_seen_together(self):
+        def reason(*given):
+            return ask(ranged_signs(*given)).details["reason"]
+
+        # Issue 217 at the bests and at every combination: the sign and the light were seen, and the sign cannot be. Both were
+        # said only never to happen together, with "drop some of them".
+        self.assertEqual(reason([0.0, 0.2, 0.0], [0.0, 0.4, 0.0]),  # The sign at no best, but at the highs.
+                         "At the best of each range, sign yes cannot be seen, though at some of their lows or highs it can. "
+                         "Move a best to where it can be seen, or drop sign from seen")
+        self.assertEqual(reason(0.0, 0.0, [0.1, 0.5]),  # At no low, middle or high of the light's range.
+                         "By the chances given, at every low, middle and high of the ranges, sign is never yes, so it cannot be "
+                         "seen. Drop sign from seen, or give it a chance above 0")
+        # Where each can be seen but never with the other, that is still what is said, now with which to drop, as without
+        # ranges.
+        self.assertEqual(reason([0.0, 0.2, 0.0], 0.4, 0.0),  # Together at a high, not at the bests.
+                         "At the best of each range, light yes and sign yes cannot be seen together, though at some of their "
+                         "lows or highs they can. Move a best to where they can be seen, or drop light or sign from seen")
+        self.assertEqual(reason(0.0, [0.1, 0.5], 0.0),  # Together nowhere.
+                         "By the chances given, at every low, middle and high of the ranges, light yes and sign yes never happen "
+                         "together, so they cannot all be seen. Drop light or sign from seen, or check the chances")
+        # A combination left out names the sign that could not be seen there, where it is the same at each one left out.
+        found = ask(ranged_signs([0.0, 0.2], [0.0, 0.4]))
+        self.assertEqual(found.status, "inconclusive", found.details)
+        self.assertIn("At 1 of the 9 combinations of the ranges' lows, middles and highs, sign yes could not be seen, so that one "
+                      "was left out.", found.details["says"])
+        self.assertIn("At 1 of those 9 combinations, sign yes could not be seen, and it was left out.", found.limitations[-1])
+        found = ask(ranged_signs([0.0, 0.2], 0.4, 0.0))
+        self.assertEqual(found.status, "supported", found.details)
+        self.assertIn("At 1 of the 3 combinations of the ranges' lows, middles and highs, light yes and sign yes could not be seen "
+                      "together, so that one was left out.", found.details["says"])
 
     def test_a_combination_of_the_ranges_where_a_group_an_effect_needs_is_empty_is_said(self):
         # Nobody has x yes at the low of its range. That combination was left out without a word; now it is counted.

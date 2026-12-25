@@ -919,49 +919,80 @@ def _seeable(drawing, tables, seen):
     return not signs or _chance(drawing, tables)(signs) > 0
 
 
+class LeftOut(Exception):
+    """At a combination of the ranges what is seen could not happen, so there is no answer there. It holds the signs that
+    could not be seen even on their own."""
+
+
+def _each(chance, signs):
+    """By one set of chances: which signs can be seen on their own, and which leave the rest seeable when dropped."""
+    return ({name: chance({name: signs[name]}) > 0 for name in signs},
+            {name: chance({other: signs[other] for other in signs if other != name}) > 0 for name in signs})
+
+
 def _possible(drawing, tables, seen, job):
-    """Stop, in plain words, where what is seen cannot happen together by these chances, naming what to drop. pyAgrum
-    would stop too, in its own words. With ranges these are the chances at the best of each, and the words say whether
-    some low or high of the ranges would let it be seen: a combination where it could not is only left out."""
+    """Stop, in plain words, where what is seen cannot happen together by these chances. A sign that can never be seen at
+    all is named first, as it is the one to drop; only where each can be seen on its own are they said never to happen
+    together, with those whose dropping would let the rest be seen. pyAgrum would stop too, in its own words.
+
+    With ranges of chances these are the chances at the best of each. Where some low or high would let all of it be seen,
+    the words say so, and a combination where it could not is only left out. Where none would, they speak of every low,
+    middle and high, and a sign is named as never seen where no combination lets it be. A range only of costs or times
+    changes no chance, so the words are as without one."""
     signs = {name: state for name, state in seen.items() if isinstance(state, str)}
     chance = _chance(drawing, tables)
     if not signs or chance(signs) > 0:
         return
-    if job["ranges"]:
-        one, together = len(signs) == 1, _listed([f"{name} {state}" for name, state in signs.items()])
-        if any(_seeable(Drawing(changed), _tables(Drawing(changed), _joint(Drawing(changed), changed["counts"]))[0], seen)
-               for changed in _corners(job)):
-            raise Problem(f"At the best of each range, {together} cannot be seen{'' if one else ' together'}, though at some of "
-                          f"their lows or highs {'it' if one else 'they'} can. Move a best to where {'it' if one else 'they'} "
-                          f"can be seen, or drop {_listed(signs) if one else 'some of them'} from seen")
-        if one:
-            name = next(iter(signs))
-            raise Problem(f"By the chances given, at every low, middle and high of the ranges, {name} is never {signs[name]}, so it "
-                          f"cannot be seen. Drop {name} from seen, or give it a chance above 0")
-        raise Problem(f"By the chances given, at every low, middle and high of the ranges, {together} never happen together, so "
-                      "they cannot all be seen. Drop some of them from seen, or check the chances")
-    # Named as the binding names them, so what to drop from seen is plain.
-    if never := [name for name in signs if chance({name: signs[name]}) == 0]:
-        one = len(never) == 1
-        raise Problem(f"By the chances given, {_listed([f'{name} is never {signs[name]}' for name in never])}, so "
-                      f"{'it' if one else 'they'} cannot be seen. Drop {_listed(never)} from seen, or give "
-                      f"{'it' if one else 'them'} a chance above 0")
-    drop = [name for name in signs if chance({other: signs[other] for other in signs if other != name}) > 0]
+    alone, rest = _each(chance, signs)
+    ranged, given = dict(job, ranges=[spec for spec in job["ranges"] if spec["where"][0] == "stated"]), "By the chances given,"
+    if ranged["ranges"]:
+        ever, freed = dict.fromkeys(signs, False), dict.fromkeys(signs, False)
+        for changed in _corners(ranged):  # One at a time: each holds a joint of every combination of every thing.
+            at = Drawing(changed)
+            at = _chance(at, _tables(at, _joint(at, changed["counts"]))[0])
+            if at(signs) > 0:
+                _at_best(signs, alone, rest)
+            seeable, frees = _each(at, signs)
+            for name in signs:
+                ever[name], freed[name] = ever[name] or seeable[name], freed[name] or frees[name]
+        alone, rest, given = ever, freed, "By the chances given, at every low, middle and high of the ranges,"
     together = _listed([f"{name} {state}" for name, state in signs.items()])
-    if drop:
-        raise Problem(f"By the chances given, {together} never happen together, so they cannot all be seen. Drop "
-                      f"{_listed(drop, 'or')} from seen, or check the chances")
-    raise Problem(f"By the chances given, {together} never happen together, and dropping any one of them is not enough. "
-                  "Drop more of them from seen, or check the chances")
+    # Named as the binding names them, so what to drop from seen is plain.
+    if never := [name for name in signs if not alone[name]]:
+        one = len(never) == 1
+        raise Problem(f"{given} {_listed([f'{name} is never {signs[name]}' for name in never])}, so {'it' if one else 'they'} "
+                      f"cannot be seen. Drop {_listed(never)} from seen, or give {'it' if one else 'them'} a chance above 0")
+    if drop := [name for name in signs if rest[name]]:
+        raise Problem(f"{given} {together} never happen together, so they cannot all be seen. Drop {_listed(drop, 'or')} from "
+                      "seen, or check the chances")
+    raise Problem(f"{given} {together} never happen together, and dropping any one of them is not enough. Drop more of them "
+                  "from seen, or check the chances")
+
+
+def _at_best(signs, alone, rest):
+    """Stop where what is seen cannot happen at the best of each range, though at some low or high it can: naming first a
+    sign that cannot be seen there at all."""
+    if never := [name for name in signs if not alone[name]]:
+        one = len(never) == 1
+        raise Problem(f"At the best of each range, {_listed([f'{name} {signs[name]}' for name in never])} cannot be seen, though "
+                      f"at some of their lows or highs {'it' if one else 'they'} can. Move a best to where {'it' if one else 'they'} "
+                      f"can be seen, or drop {_listed(never)} from seen")
+    drop = [name for name in signs if rest[name]]
+    raise Problem(f"At the best of each range, {_listed([f'{name} {state}' for name, state in signs.items()])} cannot be seen "
+                  "together, though at some of their lows or highs they can. Move a best to where they can be seen, or drop "
+                  f"{_listed(drop, 'or') if drop else 'some of them'} from seen")
 
 
 def diagnose(job, main=False):
     drawing, ask = Drawing(job), job["question"]
     tables = _tables(drawing, _joint(drawing, job["counts"]))[0]
+    signs = {name: state for name, state in ask["seen"].items() if isinstance(state, str)}
     if not main:
         _possible(drawing, tables, ask["seen"], job)
-    elif not _seeable(drawing, tables, ask["seen"]):
-        return None  # At this combination of the ranges what is seen could not happen. It is left out, and counted.
+    elif signs and not (chance := _chance(drawing, tables))(signs) > 0:
+        # At this combination of the ranges what is seen could not happen. It is left out, and counted, with the signs that
+        # could not be seen even on their own, so that those are named first.
+        raise LeftOut([name for name in signs if not chance({name: signs[name]}) > 0])
     bn = _network(drawing, tables)
     now, checks, first = _checks(bn, drawing, ask, ask["seen"])
     found = dict(belief=_belief(bn, drawing, ask["cause"], ask["seen"]), now=now, first=first)
@@ -1177,12 +1208,14 @@ def _corners(job):
 
 
 def _grid(job, solve, main):
-    """The number the claim is about at every combination of low, middle and high of the ranges. None at one where what is
-    seen could not happen: there is no answer there, so it is left out, and counted."""
+    """The number the claim is about at every combination of low, middle and high of the ranges. Where what is seen could not
+    happen there is no answer: that one is left out, and counted, with the signs that could not be seen even on their own."""
     found = []
     for changed in _corners(job):
-        at = solve(changed, main=True)
-        found.append(None if at is None else main(at, changed["question"]))
+        try:
+            found.append(main(solve(changed, main=True), changed["question"]))
+        except LeftOut as left:
+            found.append(dict(left_out=left.args[0]))
     return found
 
 
