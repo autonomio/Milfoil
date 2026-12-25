@@ -1257,26 +1257,93 @@ class FifthReviewTests(unittest.TestCase):
                               "rules.", details["says"])
                 self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 1, 0], [1, 1, -1]], []))
 
-    def test_a_loop_that_a_condition_depends_on_rules_out_what_it_leaves_no_case_for(self):
-        # The loop makes what the second unknown's condition reads, so it holds while the combinations that can arise
-        # are found. Where it leaves no case even with each unknown taken as so whatever its condition, the rules rule
-        # the combination out; where only a condition cannot hold, the combination cannot arise.
+    def test_a_loop_a_condition_depends_on_is_a_choice_while_what_can_arise_is_found(self):
+        # The loop makes what the second unknown's condition reads. While the combinations that can arise are found, it
+        # is a choice of what it makes, with the same body, so it makes nothing the rule could not and leaves a case:
+        # tired(anna) :- sick(anna), not tired(anna) then never makes tired(anna), as the rule itself never can, so
+        # home(anna), which needs it, cannot arise, as with :- sick(anna) in the loop's place. The second look took each
+        # unknown as so whatever its condition, and called home(anna) with sick(anna) ruled out.
         unknowns = ["{ sick(anna) } :- person(anna).", "{ home(anna) } :- tired(anna)."]
         for rule in ("tired(anna) :- sick(anna), not tired(anna).", "tired(anna) :- sick(anna), #count { 1 : tired(anna) } = 0.",
                      "tired(anna) :- sick(anna), absent(anna) : tired(anna)."):
             with self.subTest(rule=rule):
                 details = run(binding(["person(anna).", "absent(bob)."], [rule], unknowns)).details
-                self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 1, 0], [1, 1, -1], [3, 3, -1]], []))
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
                 self.assertIn("It turns on whether unknown 1: if so, no case fits the rules.", details["says"])
-        # tired(anna) can be so only where the loop leaves no case, so home(anna), which needs it, cannot arise.
-        details = run(binding(["person(anna)."], ["{ tired(anna) }.", "ok :- tired(anna), not ok."],
-                              ["{ sick(anna) }.", "{ home(anna) } :- tired(anna), not ok."])).details
-        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0]])
-        # An unknown whose condition is never grounded never arises, though it can then be taken as so.
+                # An unknown is never a fact nobody stated. absent(anna) is one, and with it tired(anna) would follow.
+                self.assertNotIn("sick(anna)", [row["atom"] for row in details["silent"]])
+        # Sixth review, N3. A loop that forbids what a condition needs rules that combination out, as a rule without a
+        # head does. With not ok in the condition, which holds wherever the loop leaves a case, it read "None of the 2
+        # unknowns changes it", and so it did beside an unknown that can never be so, though without them it read "if
+        # so, no case fits the rules".
+        for rules, condition, more in (([":- tired(anna)."], "tired(anna)", []),
+                                       (["ok :- tired(anna), not ok."], "tired(anna)", []),
+                                       (["ok :- tired(anna), not ok."], "tired(anna), not ok", []),
+                                       (["upset(anna) :- tired(anna), not upset(anna)."], "tired(anna)", ["{ late(anna) } :- upset(anna)."])):
+            with self.subTest(rules=rules, condition=condition, more=more):
+                details = run(binding(["person(anna)."], ["{ tired(anna) }.", *rules],
+                                      ["{ sick(anna) }.", f"{{ home(anna) }} :- {condition}.", *more])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0], [2, 3, -1], [3, 3, -1]])
+                self.assertIn("It turns most on whether unknown 2, which changes the answer in 2 of the 2 ways the other unknowns "
+                              "can fall: if so, no case fits the rules.", details["says"])
+        # So too where tired(anna) comes from an even loop, which leaves it free, rather than from a choice.
+        even = ["tired(anna) :- not rested(anna).", "rested(anna) :- not tired(anna)."]
+        for rule, condition in (("ok :- tired(anna), not ok.", "tired(anna), not ok"), ("ok :- tired(anna), not ok.", "tired(anna)"),
+                                (":- tired(anna).", "tired(anna)")):
+            with self.subTest(even=rule, condition=condition):
+                details = run(binding(["person(anna)."], [*even, rule], ["{ sick(anna) }.", f"{{ home(anna) }} :- {condition}."])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0], [2, 3, -1], [3, 3, -1]])
+                self.assertIn("It turns most on whether unknown 2, which changes the answer in 2 of the 2 ways the other unknowns "
+                              "can fall: if so, no case fits the rules.", details["says"])
+        # A loop that makes what a condition reads under not reads as the same rule written as a choice with bounds: while
+        # what can arise is found, neither makes works(anna) where it may stay unmade.
+        unknowns, excused = ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."], "excused(P) :- works(P), sick(P)."
+        looped, bounded = (run(binding(["person(anna)."], [rule, excused], unknowns)).details["shows"]["combos"]
+                           for rule in ("works(P) :- person(P), not excused(P).", "1 { works(P) } 1 :- person(P), not excused(P)."))
+        self.assertEqual(looped, bounded)
+        self.assertEqual(looped, [[0, 1, 0], [1, 3, -1], [2, 3, -1], [3, 3, -1]])
+        # An unknown whose condition is never grounded never arises.
         details = run(binding(["person(anna)."], ["tired(anna) :- sick(anna), not tired(anna).", "never :- person(bob)."],
                               ["{ sick(anna) }.", "{ home(anna) } :- tired(anna).", "{ late(anna) } :- never."])).details
         self.assertEqual([row["arises"] for row in details["shows"]["unknowns"]], [True, True, False])
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+
+    def test_a_loop_only_an_unknown_without_its_condition_sets_off_rules_nothing_out(self):
+        # Sixth review, N1. home(anna) can be so only where anna is sick, and there the loop never fires. The second look
+        # took each unknown as so whatever its condition, set the loop off, and called home(anna) without sick(anna),
+        # which cannot arise, ruled out: "in 3 of the 4 combinations", and with a third unknown, "in 3 of the 5".
+        rule, three = "upset(anna) :- home(anna), not sick(anna), not upset(anna).", ["{ late(anna) } :- upset(anna)."]
+        for unknowns, ask in ((["{ sick(anna) }.", "{ home(anna) } :- sick(anna), not upset(anna)."], []),
+                              (["{ sick(anna) }.", "{ home(anna) } :- sick(anna).", *three], []),
+                              (["{ sick(anna) }.", "{ home(anna) } :- sick(anna).", *three], ["out/1"])):
+            with self.subTest(unknowns=unknowns, ask=ask):
+                rules = [rule, *(["out(anna) :- home(anna)."] if ask else [])]
+                details = run(binding(["person(anna)."], rules, unknowns, ask=ask)).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 3, 0], [3, 3, int(bool(ask))]])
+                self.assertNotIn("no case fits", details["says"])
+                self.assertNotIn("rule out", details["says"])
+
+    def test_a_disjunction_whose_part_has_a_condition_its_rules_make_rules_out_what_it_leaves_no_case_for(self):
+        # Sixth review, N2. A part of a disjunction drops out where its condition fails, so a ; g : a with g :- a leaves
+        # no case where anna is sick, as a :- not g with g :- a does. Each read "Whether anna is sick does not change it",
+        # the last though it has a condition on every part, for one of them always holds.
+        for facts, rules in ((["person(anna)."], ["a ; g : a :- sick(anna).", "g :- a."]),
+                             (["person(anna)."], ["e ; c : c :- sick(anna).", "c :- e."]),
+                             (["person(anna).", "person(bob)."], ["stays(P) ; leaves(P) : stays(P) :- person(P), sick(P).",
+                                                                  "leaves(P) :- stays(P)."]),
+                             (["person(anna)."], ["a : person(anna) ; g : a :- sick(anna).", "g :- a."])):
+            with self.subTest(rules=rules):
+                details = run(binding(facts, rules, ["{ sick(anna) }."])).details
+                self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+                self.assertIn("It turns on whether unknown 1: if so, no case fits the rules.", details["says"])
+        # Beneath a condition, it is a choice while what can arise is found. An even loop through a part's condition
+        # keeps its cases.
+        details = run(binding(["person(anna)."], ["a ; g : a :- sick(anna).", "g :- a."],
+                              ["{ sick(anna) }.", "{ home(anna) } :- a."])).details
         self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1], [3, 3, -1]])
+        details = run(binding(["person(anna)."], ["a ; b : c :- sick(anna).", "c :- not a."], ["{ sick(anna) }."],
+                              ask=["a/0", "b/0"])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 1]])
 
     def test_an_unknown_the_search_finds_never_so_is_no_fact_nobody_stated(self):
         # home(anna) needs tired(anna), which home(anna) itself undoes, so no case has it so. Once the search showed that,

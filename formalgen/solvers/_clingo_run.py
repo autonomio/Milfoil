@@ -1318,16 +1318,22 @@ def _not(name):
     return A.Literal(_place(), A.Sign.Negation, A.SymbolicAtom(A.Function(_place(), name, [], 0)))
 
 
-def _strict(number, statement, item, alone=False):
+def _strict(number, statement, item, looped=False, beneath=False):
     """A rule as the search reads it. A rule that can rule a case out by itself holds that part of it only while
     __strict does, as a rule without a head does, so the combinations of the unknowns that can arise are found without
     it: the bounds of a choice, as in { works(P) : person(P) } = 1, and a disjunction whose every part has a condition,
     which holds nothing where no condition holds. A clash between an atom and its classical negation is guarded where
-    the program is grounded (_positive). A rule on a loop through not, as ok :- not ok, can leave no case at all: alone,
-    where no unknown's condition depends on it, it holds only while __strict does, whole (_looped)."""
-    if item["constraint"] or alone:
+    the program is grounded (_positive). A rule on a loop through not, as ok :- not ok, can leave no case at all
+    (_looped). Where no unknown's condition depends on it (_beneath), it holds only while __strict does, whole. Where
+    one does, it is otherwise a choice of what it makes, with the same body, as in { ok } :- not ok: that makes nothing
+    the rule could not make, and always leaves a case, as a choice without its bounds does."""
+    if item["constraint"] or looped and not beneath:
         return [_guarded(statement, ("__strict",))]
     head = statement.head
+    if looped and head.ast_type.name in ("Literal", "Disjunction"):
+        elements = list(head.elements) if head.ast_type.name == "Disjunction" else [A.ConditionalLiteral(_place(), head, [])]
+        choice = statement.update(head=A.Aggregate(_place(), None, elements, None), body=[*statement.body, _not("__strict")])
+        return [_guarded(statement, ("__strict",)), _moved(choice)]
     if head.ast_type.name == "Aggregate" and (head.left_guard is not None or head.right_guard is not None):
         loose = statement.update(head=head.update(left_guard=None, right_guard=None))
         return [_guarded(statement, ("__strict",)), _moved(loose.update(body=[*loose.body, _not("__strict")]))]
@@ -1616,9 +1622,9 @@ def work(job):
         counts = Counts(number)
         for statement in item["statements"]:
             if item["section"] == "rules":
-                # A rule no unknown's condition depends on cannot change whether a condition holds, only leave fewer
-                # cases, so one on a loop through not holds only while __strict does.
-                rules += _strict(number, counts.rule(statement), item, number in looped - below)
+                # A rule on a loop through not holds only while __strict does. One no unknown's condition depends on can
+                # only leave fewer cases, so it is otherwise left out; one a condition depends on is otherwise a choice.
+                rules += _strict(number, counts.rule(statement), item, number in looped, number in below)
             found = _number_probes(number, statement)
             if statement.body:
                 found += _silent_probes(number, statement, stated)
@@ -1626,16 +1632,9 @@ def work(job):
             probes += [counts.rule(probe) for probe in found]
         probes += counts.rules
     probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
-    # Where the rules a condition depends on could themselves leave no case, as a loop through not can, each unknown with
-    # a condition may also be taken as so without it, while __given holds: so a combination they leave no case for at
-    # all is told from one whose conditions cannot hold.
-    given = [_moved(item["statements"][0].update(body=[_atom("__given")])) for item in program.unknowns
-             if item["statements"][0].body] if looped & below else []
-    main = Solver(program, [*facts, *choices, *given, *rules, *probes],
-                  "#external __strict. " + ("#external __given. " if given else "") +
-                  "#show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
-    # An unknown arises where its condition can be grounded: read from __open, not from its atom, which a copy without
-    # its condition puts in place whatever the condition.
+    main = Solver(program, [*facts, *choices, *rules, *probes],
+                  "#external __strict. #show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
+    # An unknown arises where its condition can be grounded: read from __open, which holds where the condition does.
     arises = [main.literal(C.Function("__open", [C.Number(k)])) is not None for k in range(len(unknown))]
 
     def fixed(mask):
@@ -1660,8 +1659,7 @@ def work(job):
         return found
 
     # Which combinations of the unknowns could arise at all: with every rule that only forbids something left out, and
-    # where a loop through not that a condition depends on leaves no case, with each unknown so or not whatever its
-    # condition, to tell the rules ruling the combination out from a condition that cannot hold.
+    # each loop through not that a condition depends on read as a choice of what it makes.
     main.ctl.assign_external(C.Function("__strict"), False)
     combos = {}
     for mask in range(1 << len(unknown)):
@@ -1670,14 +1668,6 @@ def work(job):
         seen, found = main.solve(fixed(mask), collect=opened, limit=1)
         if found:
             combos[mask] = seen[0]
-        elif given:
-            # With each unknown so or not as the combination has it, whatever its condition: if the rules leave no case
-            # even so, it is they that rule the combination out, not a condition that cannot hold.
-            main.ctl.assign_external(C.Function("__given"), True)
-            _, found = main.solve([(atom, bool(mask >> k & 1)) for k, atom in enumerate(unknown)], limit=1)
-            main.ctl.assign_external(C.Function("__given"), False)
-            if not found:
-                combos[mask] = mask | sum(1 << k for k, item in enumerate(program.unknowns) if not item["statements"][0].body)
     # Which of them the rules allow, and what follows in each.
     main.ctl.assign_external(C.Function("__strict"), True)
     answers, index, cases, atoms = [], {}, {}, {}
@@ -1744,10 +1734,12 @@ def _beneath(program):
 def _looped(program):
     """The rules on a loop through not: each that reads, under not, in an aggregate or in a conditional literal, something
     that depends on what it makes, as ok :- not ok, ok :- #count { 1 : ok } = 0, or works(P) :- person(P),
-    not excused(P) with excused(P) :- works(P), sick(P) do. Only such a loop can leave no case by itself, once a
-    choice's bounds, a clash and a disjunction with no part that holds are left out: rules without one always leave one.
-    Read by kinds of atom, so a loop between two atoms of one kind counts, whichever atoms they are. Each rule stands
-    between what it reads and what it makes, so the graph grows as the rules' text does, and is gone through once."""
+    not excused(P) with excused(P) :- works(P), sick(P) do. A part of a disjunction drops out where its condition fails,
+    so each condition there is read as under not too: a ; g : a with g :- a leaves no case, as a :- not g with g :- a
+    does. Only such a loop can leave no case by itself, once a choice's bounds, a clash and a disjunction with no part
+    that holds are left out: rules without one always leave one. Read by kinds of atom, so a loop between two atoms of one
+    kind counts, whichever atoms they are. Each rule stands between what it reads and what it makes, so the graph grows as
+    the rules' text does, and is gone through once."""
     edges, turns = {}, []
     for number, item in enumerate(program.entries):
         if item["section"] != "rules":
@@ -1763,7 +1755,8 @@ def _looped(program):
             if rule.head.ast_type.name in ("Aggregate", "Disjunction"):
                 for element in rule.head.elements:
                     for condition in element.condition:
-                        (plain if condition.sign == A.Sign.NoSign else turned).update(_atoms(condition))
+                        plainly = condition.sign == A.Sign.NoSign and rule.head.ast_type.name == "Aggregate"
+                        (plain if plainly else turned).update(_atoms(condition))
         edges[number] = set(item["made"])  # a rule is a number, a kind of atom a tuple
         for read in plain | turned:
             edges.setdefault(read, set()).add(number)
