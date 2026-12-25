@@ -761,6 +761,23 @@ class OwnStart(unittest.TestCase):
         self.assertIn("rule", found["details"]["shows"])
         self.assertEqual(found["limitations"][0], "The law follows from what the code writes down. It cannot show that the world works that way.")
 
+    def test_what_it_takes_as_given_is_read_where_the_codes_numbers_stand_apart(self):
+        # A desk turn: SymPy writes 12 + 4*(inflow - outflow) as 4*(inflow + 3 - outflow), and the 12 L the code starts
+        # with goes into the 3. The shared formula, the same law, still shows both of the code's numbers.
+        tank = {"quantities": {"inflow": {"low": 3, "high": 4, "unit": "L/s"}, "outflow": {"low": 1.8, "high": 2.2, "unit": "L/s"}},
+                "result": "volume", "unit": "L", "formula": "12 + (inflow - outflow)*4", "claim": ["<=", 19]}
+        code = ('V = Function("V")\nt = symbols("t", positive=True)\n'
+                'filled = dsolve(Eq(V(t).diff(t), inflow - outflow), V(t), ics={V(0): 12})\nvolume = filled.rhs.subs(t, 4)')
+        found = _evidence(tank, code)
+        says, leans = found["details"]["says"], found["details"]["shows"]["leans"]
+        self.assertIn("From the code, SymPy works out the law volume = 4*(inflow + 3 - outflow).", says)
+        self.assertIn("It takes 12 and 4 as given. The formula is the same law, written another way.", says)
+        self.assertEqual(says.count(" as given."), 1)
+        self.assertEqual(leans["held"], {"held_1": 12, "held_2": 4})
+        m = Model(tank)
+        for point in _points(m, 20):
+            self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
+
     def test_a_formula_that_is_not_the_law_counts_as_undecided(self):
         wrong = dict(MODELS["till"], formula="2*(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)")
         found = _evidence(wrong, QUEUE)
