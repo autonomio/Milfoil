@@ -690,8 +690,8 @@ def _read(answer):
 
 # What every answer from AEON's process holds, and of what kind; and what some hold.
 _ANSWERED = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, sure=int,
-                 starts=int, steps=int, work=int, changes=list, forms=list, variants=list, split=dict, marks=(dict, type(None)),
-                 checked=bool, variants_stopped=bool)
+                 starts=int, steps=int, work=int, pair_work=int, changes=list, forms=list, variants=list, split=dict,
+                 marks=(dict, type(None)), checked=bool, variants_stopped=bool)
 _MAY_ANSWER = dict(pairs=list, pairs_stopped=bool)
 # Signals that mean AEON itself broke, rather than being stopped from outside.
 _CRASHES = {signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE}
@@ -1114,7 +1114,7 @@ def run(claim: Claim) -> Evidence:
         leans_on_arrow=leans, arrows_left_out=variants if variants else None,
         arrows_left_out_complete=None if not texts else not got["variants_stopped"], checked_by_control=got["checked"],
         open=[dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
-        binding=_bound(drawing), engine=f"{ENGINE} {_installed()}", steps=got["steps"], work=got["work"],
+        binding=_bound(drawing), engine=f"{ENGINE} {_installed()}", steps=got["steps"], work=got["work"], pair_work=got["pair_work"],
         shows=_shows(drawing, got, rows, main, complete, _layout(drawing, rows, main), variants, words))
     if len(json.dumps(details["shows"])) > 256_000:
         details["shows"] = None

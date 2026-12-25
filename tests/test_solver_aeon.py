@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -27,6 +28,22 @@ WORKED = json.loads((HERE / "fixtures" / "aeon_worked.json").read_text())
 DENSE = json.loads((HERE / "fixtures" / "aeon_dense.json").read_text())["dense"]
 COUNTS = ("ways", "keeps", "lasts", "comes_back", "calm_lasts", "calm_anywhere", "both")
 HAVE_AEON = aeon.util.find_spec(aeon.ENGINE) is not None
+
+
+def climbed(arrows, rules):
+    """A drawing from the review's climbs, written "9>0 8|1 6>?9": t9 -> t0, t8 -| t1, t6 ->? t9. Each arrow and rule is
+    told by x, and the trouble is t0 and t1 on, calm both off."""
+    rows = [re.fullmatch(r"(\d+)([>|])(\??)(\d+)", text).groups() for text in arrows.split()]
+    return dict(arrows=[dict(arrow=f"t{a} {'->' if sign == '>' else '-|'}{doubt} t{b}", basis="told", source="x")
+                        for a, sign, doubt, b in rows],
+                trouble=dict(called="the trouble", when={"t0": True, "t1": True}), calm=dict(called="calm", when={"t0": False, "t1": False}),
+                rules={f"t{i}": dict(rule=rule, basis="told", source="x") for i, rule in rules.items()}, outside={})
+
+
+# The second review's drawing of 12 things and 826,686 ways, where its climb on AEON's control stopped: its single changes
+# take 73.8M nodes of work, under the control's 80M gate, and two held together 47.4M more.
+PAST_ONE_BUDGET = climbed("9>0 0>0 6>0 0>1 8|1 7>1 9>2 5>2 6>2 7|3 3>3 11|3 5|4 3>4 11>4 3>5 6|5 11>5 2|6 6>6 9|6 3|7 5|7 6>7 4>8 "
+                          "7|8 11>8 6>?9 3|9 0>?9 2|10 6>10 7>10 1|11 2>11 7>11", {0: "all", 1: "any", 10: "all", 11: "any", 2: "all", 3: "all"})
 
 
 def claim(binding, name="c"):
@@ -610,13 +627,37 @@ class GuardTests(unittest.TestCase):
             whole = _aeon_run.run(job)
         self.assertEqual(sizes, [1])
         self.assertEqual(whole["pairs"], school["expect"]["pairs"])
-        # One node of work fewer: every single change still fits, the pairs do not.
-        part = _aeon_run.run(job | dict(work=whole["work"] - 1))
-        self.assertEqual((part.get("pairs"), part.get("pairs_stopped"), part["changes"]), (None, True, whole["changes"]))
-        with self.changed_job(work=whole["work"] - 1):
+        # One node of work fewer for the pairs: every single change still fits, the pairs do not.
+        part = _aeon_run.run(job | dict(pair_work=whole["pair_work"] - 1))
+        self.assertEqual((part.get("pairs"), part.get("pairs_stopped"), part["changes"], part["work"]),
+                         (None, True, whole["changes"], whole["work"]))
+        with self.changed_job(pair_work=whole["pair_work"] - 1):
             details = aeon.run(claim(school["binding"])).details
         self.assertEqual((details["ways"], details["pairs"]), (18, None))
         self.assertIn("two held together were not tried, as the drawing is too big for that", details["says"])
+        # And the single changes, however much of their own budget they take, leave the pairs theirs.
+        self.assertEqual(_aeon_run.run(job | dict(work=whole["work"]))["pairs"], whole["pairs"])
+        with self.assertRaisesRegex(_aeon_run.Stopped, "worked through"):
+            _aeon_run.run(job | dict(work=whole["work"] - 1))
+
+    def test_two_held_together_have_a_budget_of_their_own(self):
+        # The second review's two drawings, where its climb on AEON's control stopped four times. The single changes take
+        # 73.8M and 71.1M nodes of work, under the control's 80M gate, and two held together 47.4M and 77.3M more. Sharing
+        # the job's 120M, they ran out and the answer said the pairs were not tried, though holding t9 off and t1 off
+        # together ends it in every way. Now the pairs count in a budget of their own.
+        other = copy.deepcopy(PAST_ONE_BUDGET)
+        other["arrows"][11]["arrow"] = "t1 -| t3"
+        for binding, best in [(PAST_ONE_BUDGET, "t1 off for good ends it from anywhere in 285,768"),
+                              (other, "t6 off for good ends it from anywhere in 290,934")]:
+            with self.subTest(arrow=binding["arrows"][11]["arrow"]):
+                found = aeon.run(claim(binding)).details
+                self.assertEqual(found["pairs"], [dict(things=[thing, "t1"], on=[False, False], ends=826_686) for thing in ("t9", "t6")])
+                self.assertIn(f"Holding {best} of 826,686, but no one change does in all 826,686; holding t9 off and t1 off "
+                              "together does, as does one other pair.", found["says"])
+                self.assertEqual((found["ways"], found["checked_by_control"]), (826_686, True))
+                self.assertLessEqual(found["work"], _aeon_run.CONTROL)
+                self.assertGreater(found["work"] + found["pair_work"], _aeon_run.WORK)
+                self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
         job = self.job()
@@ -691,11 +732,12 @@ class DeskTests(unittest.TestCase):
 
     def test_an_answer_that_is_not_what_aeon_gives_is_refused_and_says_why(self):
         shaped = dict(ways=1, lasts=0, keeps=0, comes_back=0, calm_lasts=0, calm_anywhere=0, both=0, sure=0, starts=2, steps=0,
-                      work=0, changes=[], forms=[], variants=[], split={}, marks=None, checked=True, variants_stopped=False)
+                      work=0, pair_work=0, changes=[], forms=[], variants=[], split={}, marks=None, checked=True,
+                      variants_stopped=False)
         unread = "^AEON's answer could not be read"
         for answer, words in [("[]", ": it is a list, not an object$"), ('"done"', ": it is text, not an object$"),
                               ("{\"error\": 5}", ": its error is not text$"),
-                              ("{}", ": ways, lasts, keeps and 15 more are missing or of the wrong kind$"),
+                              ("{}", ": ways, lasts, keeps and 16 more are missing or of the wrong kind$"),
                               ('{"ways": NaN}', r" \(NaN is not a number\)$"), ("not an answer", r" \(Expecting value"),
                               (json.dumps(shaped | dict(ways="many")), ": ways is missing or of the wrong kind$"),
                               (json.dumps(shaped | dict(checked=1)), ": checked is missing or of the wrong kind$"),
