@@ -76,6 +76,11 @@ export function ruleOf(checks, domain) {
   return null;
 }
 
+// Whether two pulls are the same: the same names with the same values, in whatever order the names come. The desk sends
+// a pull back with its names in an order of its own, so a thread drawn from the canvas view holds them in that order.
+const pullKey = pull => JSON.stringify(pull && Object.keys(pull).sort().map(name => [name, pull[name]]));
+const samePull = (a, b) => pullKey(a ?? null) === pullKey(b ?? null);
+
 // Whether the canvas view changed only to the claim's pull that this page settled itself, asked: what it settled into.
 // The thread shows that world already, and has told the claim's forms, so the page need not be drawn again: its forms
 // keep what the reader did in them, and the focus stays where it was. A view that came from elsewhere, or one a figure
@@ -363,7 +368,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
         if (!figure.isConnected) return;
         if (pressed || parts.some(hooks => hooks.busy?.())) return scene.later(150);
         const now = fixedNow();
-        if (JSON.stringify(now) !== JSON.stringify(saved ?? null)) { saved = now; settle?.(now); }
+        if (!samePull(now, saved)) { saved = now; settle?.(now); }
       }, delay);
     },
     commit() { scene.later(0); },
@@ -785,7 +790,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     flush() {
       if (!figure.isConnected) return;
       const now = fixedNow();
-      if (JSON.stringify(now) === JSON.stringify(saved ?? null)) return;
+      if (samePull(now, saved)) return;
       clearTimeout(scene.timer);
       saved = now;
       settle?.(now);
@@ -796,7 +801,7 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     // newer than that pull: it keeps its world, and settles it into the view once let go.
     reset() {
       if (!figure.isConnected) return;
-      const idle = !pressed && !parts.some(hooks => hooks.busy?.()) && JSON.stringify(fixedNow()) === JSON.stringify(saved ?? null);
+      const idle = !pressed && !parts.some(hooks => hooks.busy?.()) && samePull(fixedNow(), saved);
       saved = null;
       if (idle && moved(world)) handle.reset();
     },
