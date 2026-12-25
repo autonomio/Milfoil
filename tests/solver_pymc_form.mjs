@@ -157,6 +157,19 @@ for (const file of process.argv.slice(2)) {
   settle();
   expect(line.textContent.includes(`In ${filled} of 100 worlds`), `${name}: the move ends on the odds now: ${line.textContent}`);
   expect(places(root) === drawn[0] && lines(root) === drawn[1], `${name}: and every bead and world where it is drawn`);
+  // The page draws a claim again when a pull is let go, and its thread tells the new form that world before the form's
+  // sentence is read. The move the page then asks for leaves that world on show, so that the form and the thread agree.
+  // Back on the claim's own world, the move plays as before.
+  const away = shows.columns.find(column => !column.own);
+  form.pull({[away.name]: away.low + 0.2 * (away.high - away.low)});
+  const there = [line.textContent, places(root), lines(root)].join("|");
+  form.move();
+  settle();
+  expect([line.textContent, places(root), lines(root)].join("|") === there, `${name}: the page's move undid a pull the thread still shows: ${line.textContent}`);
+  form.pull(null);
+  form.move();
+  settle();
+  expect(line.textContent.includes(`In ${filled} of 100 worlds`) && places(root) === drawn[0], `${name}: back on its own world, the move does not play: ${line.textContent}`);
   const sentence = new Element("p");
   sentence.append(check.details.says);
   const mark = glyph(sentence, check);

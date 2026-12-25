@@ -468,5 +468,7 @@ export function show(place, check, context = {}) {
   place.addEventListener?.("pymc-move", move);
   globalThis.ResizeObserver && new ResizeObserver(() => draw()).observe?.(place);
   draw();
-  return {move, pull, mark};
+  // The page asks for the one move when the sentence is read. A form drawn again under a pulled thread has been told that
+  // world by then, and the move would put back the claim's own, so it leaves the pull on show. A press on the beads plays it.
+  return {move: () => { if (!pulled.length && !elsewhere) move(); }, pull, mark};
 }
