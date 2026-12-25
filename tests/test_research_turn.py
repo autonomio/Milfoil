@@ -665,8 +665,8 @@ class SolversAlwaysWork(unittest.TestCase):
         self.assertEqual(book["phase"], "ready", book["error"])
 
     def test_a_request_its_solver_could_not_read_is_no_attempt(self):
-        # The review's probe sent a fluid CoolProp does not know. A binding without its state fails the same way, and the
-        # engine refuses a claim that names CoolProp twice in one stage. CoolProp reads none of them, so none is an attempt.
+        # A binding that names a fluid CoolProp does not know fails, and so does one without its state, and the engine
+        # refuses a claim that names CoolProp twice in one stage. CoolProp reads none of them, so none is an attempt.
         coolprop = BLOOD["parameters"]["coolprop"]
         for broken, says in (
                 (BLOOD | dict(parameters=dict(coolprop=dict(coolprop, fluid="Nope"))), "Correct coolprop for blood"),
