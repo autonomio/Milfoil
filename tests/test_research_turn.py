@@ -75,6 +75,8 @@ BLOOD = dict(id="blood",
              statement="Water, which carries blood's cells, is as thick as blood at body temperature: 3 to 4 mPa s.",
              parameters=dict(coolprop=dict(fluid="Water", output="V", state=dict(T=310, P=101325), target=[0.003, 0.004])),
              stages=[dict(solvers=["coolprop"])])
+# What CoolProp computes of water's thickness at body temperature, against the target BLOOD sets.
+WATERY = "computed 0.00069333 Pa-s for Water at P 101325 and T 310, outside the claim's target of 0.003 to 0.004"
 TRIED = dict(solver="coolprop",
              tried="The thickness of blood at body temperature, with water standing in for the plasma that carries its "
                    "cells.",
@@ -605,7 +607,7 @@ class SolversAlwaysWork(unittest.TestCase):
         entry, = book["turns"][0]["pauses"]
         self.assertEqual({key: entry[key] for key in TRIED}, TRIED)
         self.assertEqual(entry["check"], 2)
-        self.assertTrue(entry["seen"].startswith("CoolProp could not decide: Water, which carries blood's cells"))
+        self.assertEqual(entry["seen"], f"CoolProp {WATERY}: {BLOOD['statement']}")
         with self.assertRaisesRegex(ValueError, "waits for the researcher"):
             send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
         # Taking the alternative swaps it in for the paused solver, and the turn goes on to run it.
@@ -627,6 +629,23 @@ class SolversAlwaysWork(unittest.TestCase):
         turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
         with self.assertRaisesRegex(ValueError, "Invalid pause at turn 1"):
             unpack(forged)
+
+    def test_a_pause_shows_what_its_solver_computed(self):
+        # A claim that sets water at body temperature 0 to 1 kg/m3 dense. CoolProp computes 993 kg/m3, and the pause shows
+        # the person that reading against the claim's target: a finding against the claim, not indecision. Its attempt
+        # stays inconclusive, as the engine marks the run: one point of an equation of state cannot tell a false claim
+        # from a target tighter than the model, or from a fluid that stands in for another.
+        desk = self.desk(dict(lenses=["balance"], solvers=["sympy", "coolprop"], rubric=RISE))
+        light = dict(id="light", statement="Water at body temperature is 0 to 1 kg/m3 dense.",
+                     parameters=dict(coolprop=BLOOD["parameters"]["coolprop"] | dict(output="D", target=[0, 1])),
+                     stages=[dict(solvers=["coolprop"])])
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(light)))
+        entry, = send(desk, "respond", reply=pause())["thread"]["turns"][0]["pauses"]
+        self.assertEqual((entry["check"], entry["attempt"]), (2, "inconclusive"))
+        self.assertEqual(entry["seen"], "CoolProp computed 993.38 kg/m^3 for Water at P 101325 and T 310, outside the "
+                                        "claim's target of 0 to 1: Water at body temperature is 0 to 1 kg/m3 dense.")
+        row, = (row for row in evidence_rows(desk.book["turns"][0]["checks"][2]["response"]["result"]))
+        self.assertEqual((row["status"], row["details"]["within_target"]), ("inconclusive", False))
 
     def test_a_request_its_solver_could_not_read_is_no_attempt(self):
         # The review's probe sent a fluid CoolProp does not know. A binding without its state fails the same way, and the
@@ -830,7 +849,7 @@ class SolversAlwaysWork(unittest.TestCase):
         self.assertEqual(book["phase"], "waiting", book["error"])
         entry, = book["turns"][1]["pauses"]
         self.assertEqual((entry["solver"], entry["alternative"], entry["check"]), ("coolprop", "z3", 2))
-        self.assertTrue(entry["seen"].startswith("CoolProp could not decide: Water, which carries blood's cells"))
+        self.assertEqual(entry["seen"], f"CoolProp {WATERY}: {BLOOD['statement']}")
         self.assertIn("pause", codex_calls(home)[-1]["schema"]["required"])
         send(desk, "resume")
         book = settled(desk)

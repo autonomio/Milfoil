@@ -1370,6 +1370,27 @@ def _said(name, text):
     return _cut(f"{CARDS[name].library if name in CARDS else name} {text}")
 
 
+def _reading(details):
+    """What a solver computed, where its row carries the value, against the claim's target where the value missed it.
+
+    A property read at one state outside the claim's target is marked inconclusive, not a counterexample: one point of
+    an equation of state cannot tell a false claim from a target tighter than the model, or from a fluid standing in
+    for another. The value is still a finding against the claim, so a pause says what was computed rather than that
+    the solver could not decide."""
+    # The value it computed, to five figures, and the numbers the claim gave it as they were sent.
+    value, given = details.get("value"), lambda number: format(number, ".15g")
+    if type(value) not in (int, float):
+        return None
+    text = f"computed {value:.5g}" + (f" {details['unit']}" if isinstance(details.get("unit"), str) else "")
+    state = details.get("state")
+    if isinstance(details.get("fluid"), str) and isinstance(state, dict) and state:
+        text += f" for {details['fluid']} at " + " and ".join(f"{key} {given(number)}" for key, number in state.items())
+    target = details.get("target")
+    if details.get("within_target") is False and isinstance(target, list) and len(target) == 2:
+        text += f", outside the claim's target of {given(target[0])} to {given(target[1])}"
+    return text
+
+
 def _input(claim, solver):
     """What a solver reads of a claim: the one model with what goes beside it, or its own binding."""
     parameters = claim.get("parameters") or {}
@@ -2249,13 +2270,15 @@ class Inquiry:
                 row = next((row for row in evidence_rows(result) if row["solver"] == pause.solver
                             and row["status"] in _UNFIT), None)
                 if row and index not in cited:
-                    # Its own words where it gives them, else what kept it from running or the claim it was sent.
+                    # Its own words where it gives them, else what kept it from running or the claim it was sent, after
+                    # any value it computed.
                     says = row["details"].get("says") or (row["details"].get("reason") if row["status"] == "unavailable"
                                                           else None) or next(
                         (claim.get("statement") for claim in _claims(turn["checks"][index]["request"])
                          if claim.get("id") == row["claim_id"]), None)
                     check, attempt = index, row["status"]
-                    seen = _said(pause.solver, _OUTCOMES[attempt] + (f": {says}" if says else ""))
+                    seen = _said(pause.solver, (_reading(row["details"]) or _OUTCOMES[attempt])
+                                 + (f": {says}" if says else ""))
                     break
             # Milfoil itself failed on two different claims it read, where it never held one: what Milfoil saw, in its
             # own words.
