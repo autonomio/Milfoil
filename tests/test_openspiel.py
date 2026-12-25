@@ -565,7 +565,7 @@ class Binding(unittest.TestCase):
         self.assertEqual(evidence.status, "error", evidence.details)
         self.assertRegex(evidence.details["error"], words)
 
-    def game(self, *lines, sides=("me", "you"), **more):
+    def game(self, *lines, sides=("me", "rival"), **more):
         return dict(me="me", game=efg(list(sides), list(lines)), **more)
 
     def test_mistakes_openspiel_itself_lets_through_are_refused(self):
@@ -587,32 +587,52 @@ class Binding(unittest.TestCase):
         self.refused(self.game('p "" 1 1 "a" { "x" "y" } 0', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }', 't "" 3 "" { 0 1 }'), "already complete")
         self.refused(self.game('p "" 1 1 "a" { "x" "y" } 0', 't "" 1 "" { 1 }', 't "" 2 "" { 0 1 }'), "give 2 numbers")
         self.refused(self.game('p "" 1 1 "a" { "x" "y" } 5', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }'), "write 0 after the moves")
-        self.refused(self.game('p "" 1 1 "a" { "x" "y" } 0', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }'), "you never has a choice")
-        self.refused(dict(me="me", game='EFG 3 R "x" { "me" "you" } ""\n'), "Start the game with EFG 2 R")
+        self.refused(self.game('p "" 1 1 "a" { "x" "y" } 0', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }'), "rival never has a choice")
+        self.refused(dict(me="me", game='EFG 3 R "x" { "me" "rival" } ""\n'), "Start the game with EFG 2 R")
         self.refused(self.game('p "" 1 1 "a" { "x" "y" } 0', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }', sides=("me",)), "2 to 6 different sides")
 
     def test_formulas_are_read_never_run(self):
-        table = dict(moves=dict(me=[1, 2], you=[1, 2]), pays=dict(me="me", you="you"))
+        table = dict(moves=dict(me=[1, 2], rival=[1, 2]), pays=dict(me="me", rival="rival"))
         for formula, words in (("open('x').read()", "not available"), ("__import__('os')", "not available"), ("me.real", "not available"),
                                ("(lambda: 1)()", "not available"), ("[1][0]", "not available"), ("2 ** me", "whole number from 0 to 12"),
                                ("me +", "cannot be read"), ("secret", "uses secret")):
             with self.subTest(formula=formula):
-                self.refused(dict(me="me", table=table | dict(pays=dict(me=formula, you="you"))), words)
+                self.refused(dict(me="me", table=table | dict(pays=dict(me=formula, rival="rival"))), words)
         self.refused(self.game('p "" 1 1 "a" { "x" "y" } 0', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 1 "" { (open("x")) 0 }', 't "" 2 "" { 0 1 }',
                                'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }'), "not available|cannot be read|quotes")
 
     def test_mistakes_in_a_table_are_explained(self):
-        moves = dict(me=["a", "b"], you=["a", "b"])
+        moves = dict(me=["a", "b"], rival=["a", "b"])
         self.refused(dict(me="me", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1))[:3])), "leaves out 1 of the 4 combinations")
         self.refused(dict(me="me", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1)) * 2)), "repeats the combination")
-        self.refused(dict(me="me", table=dict(moves=moves, pays=dict(me="1", you="1"))), "Map each name to a number")
-        self.refused(dict(me="me", table=dict(moves=dict(me=["a"] * 2, you=["a", "b"]), pays=[])), "names a move twice")
+        self.refused(dict(me="me", table=dict(moves=moves, pays=dict(me="1", rival="1"))), "Map each name to a number")
+        self.refused(dict(me="me", table=dict(moves=dict(me=["a"] * 2, rival=["a", "b"]), pays=[])), "names a move twice")
         self.refused(dict(me="me", table=dict(moves={f"s{k}": list(range(12)) for k in range(4)}, pays=[])), "more than 4,096")
         self.refused(dict(me="them", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1)))), "me must name the side")
 
+    def test_no_side_but_the_askers_is_named_you(self):
+        # The sentence calls the side whose question it is you, so another side named you, in any case, would read as the asker:
+        # "(1) you: always m0; you: always y2". It is refused, and told why.
+        lines = ('p "" 1 1 "a" { "x" "y" } 0', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }',
+                 'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }')
+        # A side's name is held without the spaces around it, and named so. A table's own rows name its sides as written.
+        for name in ("you", "You", "YOU", " you "):
+            with self.subTest(name=name):
+                words = f'^Name the side "{name.strip()}" something other than "you": the sentence calls the asker you'
+                self.refused(self.game(*lines, sides=("me", name)), words)
+                self.refused(self.game(*lines, sides=(name, "me")), words)
+                if name.strip() == name:
+                    moves = {"me": ["a", "b"], name: ["c", "d"]}
+                    self.refused(dict(me="me", table=dict(moves=moves, pays=rows(moves, lambda x, y: (1, 1)))), words)
+        # The asker may be named you, and a name that only starts like it is another side's own.
+        for sides in (("you", "rival"), ("You", "rival"), ("me", "your"), ("me", "youth")):
+            with self.subTest(sides=sides):
+                spec = openspiel.binding(dict(me=sides[0], game=efg(list(sides), list(lines))))
+                self.assertEqual((spec["game"]["sides"], spec["me"]), (list(sides), 0))
+
     def test_mistakes_in_numbers_claims_and_extras_are_explained(self):
-        moves = dict(me=[1, 2], you=[1, 2])
-        table = dict(moves=moves, pays=dict(me="me * k", you="you"))
+        moves = dict(me=[1, 2], rival=[1, 2])
+        table = dict(moves=moves, pays=dict(me="me * k", rival="rival"))
         self.refused(dict(me="me", table=table, numbers=dict(k=dict(value=1))), "needs value and from")
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "guess"})), "person, source or usual")
         # A blind writer once put its remark in from; it is told where a remark goes, and a remark there is kept.
@@ -627,7 +647,7 @@ class Binding(unittest.TestCase):
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person"}), claim=["about", 1]), "Write the claim")
         self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person"}), assume=dict(me={"1": 1, "2": 0})),
                      "how the others play")
-        self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person"}), assume=dict(you={"1": 0.5, "2": 0.6})),
+        self.refused(dict(me="me", table=table, numbers=dict(k={"value": 1, "from": "person"}), assume=dict(rival={"1": 0.5, "2": 0.6})),
                      "add up to exactly 1")
         self.refused(BLUFF | dict(now=dict(agent="claims", me="raise")), "where every side moves once")
         self.refused(dict(game="x", table={}), "either as Gambit's text")
@@ -804,16 +824,16 @@ class TheGuardReview(unittest.TestCase):
                 self.assertEqual(openspiel._exact(text, "x"), value)
         self.assertEqual((openspiel._exact(2.4, "x"), openspiel._exact(10**11, "x"), openspiel._numeric("2.80")), (F(12, 5), 10**11, F(14, 5)))
         # The same pattern wherever the agent writes a number: in numbers, the claim, a move's name and the game text.
-        moves, pays = dict(me=[1, 2], you=[1, 2]), dict(me="me", you="you")
+        moves, pays = dict(me=[1, 2], rival=[1, 2]), dict(me="me", rival="rival")
         self.refused(dict(me="me", table=dict(moves=moves, pays=pays), numbers=dict(k={"value": "1e-100", "from": "person"})),
                      "numbers.k.value must be a number written with the digits 0 to 9")
         self.refused(dict(me="me", table=dict(moves=moves, pays=pays), claim=[">", "1e-100"]), "claimed number must be a number written")
-        self.refused(dict(me="me", table=dict(moves=dict(me=["1e-100", "2"], you=[1, 2]), pays=pays)), "me's moves are names")
+        self.refused(dict(me="me", table=dict(moves=dict(me=["1e-100", "2"], rival=[1, 2]), pays=pays)), "me's moves are names")
         game = ['p "" 1 1 "a" { "x" "y" } 0', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 1 "" { 1e-100 0 }', 't "" 2 "" { 0 1 }',
                 'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }']
-        self.refused(dict(me="me", game=efg(["me", "you"], game)), "Line 4: what the ending is worth must be a number")
+        self.refused(dict(me="me", game=efg(["me", "rival"], game)), "Line 4: what the ending is worth must be a number")
         # A count in the game text, past Python's own limit of 4,300 digits, is a plain mistake too.
-        self.refused(dict(me="me", game=efg(["me", "you"], [*game[:2], f't "" {"9" * 5000} "" {{ 1 0 }}', *game[3:]])),
+        self.refused(dict(me="me", game=efg(["me", "rival"], [*game[:2], f't "" {"9" * 5000} "" {{ 1 0 }}', *game[3:]])),
                      "Line 4: number each ending 1, 2, 3 and so on")
 
     def test_working_out_every_ending_is_counted_before_any_of_it_is_done(self):
@@ -1053,7 +1073,7 @@ class TheGuardReview(unittest.TestCase):
         self.assertEqual(evidence.status, "supported", evidence.details.get("error"))
         self.assertIn('t "" 1 "" { 250000000.1 1 }', evidence.details["game"])
         self.assertEqual(F(evidence.details["settles"][0]["gets_exact"][0]), F("250000000.1"))
-        rare = efg(["me", "you"], ['c "" 1 "luck" { "rare" 0.0000000001 "usual" 0.9999999999 } 0', 'p "" 1 1 "a" { "x" "y" } 0',
+        rare = efg(["me", "rival"], ['c "" 1 "luck" { "rare" 0.0000000001 "usual" 0.9999999999 } 0', 'p "" 1 1 "a" { "x" "y" } 0',
                                    't "" 1 "" { 1 0 }', 't "" 2 "" { 0 1 }', 'p "" 2 1 "b" { "l" "r" } 0', 't "" 3 "" { 1 0 }', 't "" 4 "" { 0 1 }'])
         self.assertEqual(run(dict(me="me", game=rare)).status, "supported")
         # Whatever else its reader might refuse comes back in plain words, never as OpenSpiel's own error.

@@ -750,6 +750,9 @@ def binding(parameters):
     if parameters.get("me") not in sides:
         _fail(f"me must name the side whose question it is: one of {', '.join(sides)}")
     me = sides.index(parameters["me"])
+    # The sentence calls the asker you, and every other side by its name, so another side named you would read as the asker.
+    if you := [side for k, side in enumerate(sides) if k != me and side.casefold() == "you"]:
+        _fail(f'Name the side "{you[0]}" something other than "you": the sentence calls the asker you')
     if me in game["fixed"] or any(game["sets"][key]["side"] == me for key in game["assumed"]):
         _fail("assume is for how the others play. Your own moves are what the question is about")
     unit = _label(parameters.get("unit", ""), "unit", empty=True)

@@ -422,7 +422,7 @@ for (const [name, check] of Object.entries(evidence)) {
 }
 // A check without what the form needs draws no form, so the sentence stands alone.
 expect(show(new Element("div"), {details: {says: "x"}}, {}) === null, "a check without shows drew a form");
-expect(show(new Element("div"), {details: {shows: {sides: ["me", "you"], me: 0, risk: "r", large: true}}}, {}) === null,
+expect(show(new Element("div"), {details: {shows: {sides: ["me", "rival"], me: 0, risk: "r", large: true}}}, {}) === null,
        "a check whose shows were too large drew a form");
 if (failures.length) {
   console.log(failures.join("\n"));
