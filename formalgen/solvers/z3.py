@@ -3,8 +3,8 @@
 On the shared small model it looks for the nearest case where the answer fails, or proves that there is none in the
 ranges. It then works out how far a proof reaches from other starting points, with a failing case a person could write
 down just outside each, and says what a proof rests on. Code beside the model states the rules really in force. Z3 then
-brings back one actual case to look at, or the shortest list of statements that cannot all stand and the smallest change
-that frees it.
+brings back one actual case to look at, or the shortest list it finds of statements that cannot all stand and the
+smallest change that frees it.
 
 Limits count Z3's own resource units, never seconds, so a busy computer gives the same answer.
 """
@@ -414,7 +414,9 @@ def _spread(m, search, best_row, known, budget):
 
 def _closest(m, search, start=None):
     """Where a proved claim comes closest to failing. A case whose result lies as near the limit as twelve halvings find,
-    and the level Z3 proved the result never reaches. start: a case and its result to begin from, if not the best guess."""
+    and the level Z3 proved the result never reaches. Where the result reaches the limit itself, as an at most claim
+    allows, the case is there and no such level is named. start: a case and its result to begin from, if not the best
+    guess."""
     op = "<" if m.op in ("<", "<=") else ">"
     case, reached = start or ({name: m.best()[name] for name in m.free}, float(m.at(m.best())))
     never = m.limit
@@ -427,6 +429,12 @@ def _closest(m, search, start=None):
             never = middle
         else:
             break
+    if never == m.limit and m.op in ("<=", ">="):  # It never passes the limit. Does it reach it?
+        answer, point = search(1.0, None, op, m.limit)
+        if answer == "case":
+            case = point
+        if answer != "none":
+            never = None
     rounded = {name: min(max(m.snap(name, value, 1), m.quantities[name]["low"]), m.quantities[name]["high"]) for name, value in case.items()}
     value = float(m.at({**m.best(), **rounded}))
     if not math.isfinite(value):  # Rounding left where the formula applies.
@@ -644,8 +652,8 @@ def _read(model, m, job, got):
 
 CARD = Card(
     name="z3", kind="constraint", order=2, library="Z3", asks="Can all of this be true at once?",
-    always="Always brings back one actual case to look at, or the shortest list of statements that cannot all stand and the "
-           "smallest change that frees it.",
+    always="Always brings back one actual case to look at, or the shortest list it finds of statements that cannot all stand, "
+           "and the smallest change that frees it.",
     cannot="Can't say whether a statement is true.", model=z3, run=_binding,
     binding='Besides the model, for rules over whole numbers. variables maps names to "real" or "int". assumptions is an array of comparisons. '
             'target is a comparison. Each comparison has coefficients (variable to integer or rational string), op (<, <=, ==, !=, >=, >) and rhs.',

@@ -1,4 +1,4 @@
-"""Z3: one actual case to look at, or the shortest list of statements that cannot all stand and the smallest change that
+"""Z3: one actual case to look at, or the shortest list it finds of statements that cannot all stand and the smallest change that
 frees it. It hands over what it proved from other starting points, and its limits count Z3's own units, never seconds."""
 
 from itertools import permutations, product
@@ -70,7 +70,7 @@ class CardTests(unittest.TestCase):
     def test_it_is_picked_by_its_question_and_says_what_it_brings_back(self):
         z3 = card("z3")
         self.assertEqual(z3.asks, "Can all of this be true at once?")
-        self.assertIn("one actual case to look at, or the shortest list of statements that cannot all stand", z3.always)
+        self.assertIn("one actual case to look at, or the shortest list it finds of statements that cannot all stand", z3.always)
         self.assertIn("smallest change that frees it", z3.always)
         self.assertEqual(z3.cannot, "Can't say whether a statement is true.")
         self.assertIn("One sum anybody can see", z3.guide)  # How to use it well, wherever it runs.
@@ -131,6 +131,19 @@ class SmallModelTests(unittest.TestCase):
         inside = {name: np.random.default_rng(1).uniform(low, high, 4000) for name, (low, high) in box.items()}
         self.assertTrue(np.all(m.holds(m.at({**m.best(), **inside}))))
         self.assertTrue(any(not low <= beyond[name] <= high for name, (low, high) in box.items()))
+
+    def test_where_an_at_most_claim_reaches_its_limit_no_level_is_named_that_it_never_reaches(self):
+        """From the review: x times y is at most 1, and reaches 1 at x 1, y 1."""
+        found = ask({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r", "formula": "x * y",
+                     "claim": ["<=", 1]})
+        self.assertEqual(found["status"], "supported")
+        self.assertEqual(found["details"]["shows"]["closest"], {"at": {"x": 1, "y": 1}, "value": 1, "never": None})
+        with patch.object(solving, "FULLER", ("z3",)):  # The same beside code.
+            found = ask({"quantities": {"x": {"low": 0, "high": 10}}, "result": "r", "formula": "x * 1", "claim": ["<=", 3]},
+                        'said("x is at most 3", x <= 3)\nr = x * 1')
+        self.assertEqual(found["status"], "supported", found["details"]["says"])
+        closest = found["details"]["shows"]["closest"]
+        self.assertEqual((closest["at"], closest["value"], closest["never"]), ({"x": 3}, 3, None))
 
     def test_the_same_input_gives_the_same_evidence_in_a_fresh_process_and_on_a_busy_computer(self):
         here = json.dumps(ask(TILL), sort_keys=True)
@@ -361,6 +374,20 @@ class CodeTests(unittest.TestCase):
                                 'said("the price was neither 15 nor 18", And(price != 15, price != 18))\n'
                                 'said("the price was 15", price == 15)', bill),
                          "giving up “the price was neither 15 nor 18” or giving up “the price was 15”")
+
+    def test_a_clash_is_called_the_shortest_only_where_z3_settled_every_shorter_list(self):
+        """From the review. Whether x squared is twice y squared, for whole numbers up to a million, is past Z3's units on
+        its own. That one statement may clash by itself, so the clash of two that Z3 names may not be the shortest."""
+        model = {"quantities": {"a": {"low": 0, "high": 10}}, "result": "r", "formula": "a * 2", "claim": ["<", 100]}
+        found = ask(model, 'x = whole("x", 1, 1000000)\ny = whole("y", 1, 1000000)\n'
+                           'said("x squared is twice y squared", x * x == 2 * y * y)\nsaid("x is at least 5", x >= 5)\n'
+                           'said("x is at most 3", x <= 3)\nr = x + y + 0 * a')
+        says = found["details"]["says"]
+        self.assertIn("“x is at least 5” and “x is at most 3” cannot stand together. Z3 could not rule out a shorter list.", says)
+        self.assertFalse(found["details"]["shows"]["shortest"])
+        found = worked("doses")  # Where Z3 settles every shorter list, it says nothing of the kind.
+        self.assertTrue(found["details"]["shows"]["shortest"])
+        self.assertNotIn("shorter list", found["details"]["says"])
 
     def test_python_asking_whether_an_unknown_equals_a_number_is_turned_away_at_its_line(self):
         """From the review. Python asks z3 whether price == 15 is true, and z3 answers by comparing shapes: no. The

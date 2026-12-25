@@ -388,16 +388,20 @@ class _Code:
         return found
 
     def shortest(self, soft, hard, found):
-        """A clash with as few statements as there can be, trying the smaller sets in turn while TRIES allows."""
-        tried = 0
+        """A clash with as few statements as there can be, trying the smaller sets in turn while TRIES allows. Whether it
+        is the shortest: only where Z3 settled every smaller set."""
+        tried, unsettled = 0, False
         for count in range(1, len(found)):
+            smaller = unsettled  # A smaller set Z3 could not settle.
             for chosen in combinations(soft, count):
                 tried += 1
                 if tried > TRIES:
                     return found, False
-                if self.check([*hard, *(condition for _, condition in chosen)])[0] == "unsat":
-                    return list(chosen), True
-        return found, True
+                answer = self.check([*hard, *(condition for _, condition in chosen)])[0]
+                if answer == "unsat":
+                    return list(chosen), not smaller
+                unsettled = unsettled or answer == "open"
+        return found, not unsettled
 
     def frees(self, soft, hard, found):
         """The fewest statements to give up so that the rest stand together: any one of these, or else two together."""
@@ -544,6 +548,8 @@ class _Code:
         change, moves = self.change(self.frees(soft, hard, found), soft, hard)
         says = f"What was said cannot all be true at once: {_joined(self.quoted([key for key, _ in found]))} cannot stand together"
         says += f", given that {_joined(self.quoted([key for key, _ in needs]))}." if needs else "."
+        if not shortest:
+            says += " Z3 could not rule out a shorter list."
         if change:
             says += f" The smallest change that frees it is {change}."
         shows |= dict(clash=[self._key(key) for key, _ in found], shortest=shortest, needs=[key for key, _ in needs], frees=moves)
@@ -561,6 +567,8 @@ class _Code:
         if found:
             says += f": it clashes with {_joined(self.quoted([key for key, _ in found]))}"
             says += f", given that {_joined(self.quoted([key for key, _ in needs]))}." if needs else "."
+            if not shortest:
+                says += " Z3 could not rule out a shorter list."
         else:
             says += "."
         if change:
@@ -610,7 +618,8 @@ class _Code:
 
     def closest(self, soft, hard):
         """Where a proved claim comes closest to failing: a case whose result lies as near the limit as twelve halvings
-        find, the level Z3 proved the result never reaches, and the code's own unknowns in that case."""
+        find, the level Z3 proved the result never reaches, and the code's own unknowns in that case. Where the result
+        reaches the limit itself, as an at most claim allows, the case is there and no such level is named."""
         w, fm = self.w, self.fm
         op = "<" if fm.op in ("<", "<=") else ">"
         everything = [*hard, *(condition for _, condition in soft)]
@@ -629,6 +638,13 @@ class _Code:
                 never = middle
             else:
                 break
+        if never == fm.limit and fm.op in ("<=", ">="):  # It never passes the limit. Does it reach it?
+            answer, solver = self.check([*everything, engine.Not(COMPARE[op](self.result, self.value(fm.limit)))])
+            if answer == "sat":
+                found = solver.model()
+                reached = _number(found.eval(self.result, model_completion=True))
+            if answer != "unsat":
+                never = None
         point = {name: _number(found.eval(self.terms[name], model_completion=True)) for name in w.free}
         rounded = {name: min(max(w.snap(name, value, 1), w.quantities[name]["low"]), w.quantities[name]["high"]) for name, value in point.items()}
         for name, side in _touched(w, rounded):
