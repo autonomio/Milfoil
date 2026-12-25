@@ -778,6 +778,31 @@ class OwnStart(unittest.TestCase):
         for point in _points(m, 20):
             self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
 
+    def test_a_unit_that_sympy_writes_as_added_on_is_not_taken_as_given(self):
+        # The worked loan: SymPy writes 1 + rate/12 as (rate + 12)/12 and folds the 200,000 borrowed into 50000/3. Read in
+        # its law, the 12 months of a year would look like an amount and the 200,000 would be lost.
+        loan = {"quantities": {"rate": {"low": 0.02, "high": 0.06}, "years": {"low": 10, "high": 30}}, "result": "monthly",
+                "unit": "euros", "formula": "200000*(rate/12)/(1 - (1 + rate/12)**(-12*years))", "claim": ["<", 1200]}
+        code = ('k = symbols("k", integer=True, nonnegative=True)\np = symbols("p", positive=True)\nmonth = rate/12\n'
+                'paid = summation(p*(1 + month)**k, (k, 0, 12*years - 1))\n'
+                'monthly = solve(Eq(200000*(1 + month)**(12*years), paid), p)[0]')
+        found = _evidence(loan, code)
+        says, leans = found["details"]["says"], found["details"]["shows"]["leans"]
+        self.assertIn("From the code, SymPy works out the law monthly = 50000*rate*(rate + 12)**(12*years)/", says)
+        self.assertIn("It takes 200,000 as given. The formula is the same law, written another way.", says)
+        self.assertEqual(says.count(" as given."), 1)
+        self.assertEqual(leans["held"], {"held_1": 200000})
+        m = Model(loan)
+        for point in _points(m, 20):
+            self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
+        # Where the formula holds nothing fixed, a number SymPy writes as added on is not named either.
+        growth = {"quantities": {"rate": {"low": 0.02, "high": 0.06}, "years": {"low": 5, "high": 15}}, "result": "grown",
+                  "formula": "(1 + rate/12)**(12*years)", "claim": [">", 1.5]}
+        found = _evidence(growth, "grown = (rate + 12)**(12*years)/12**(12*years)")
+        self.assertIn("The formula is the same law, written another way.", found["details"]["says"])
+        self.assertNotIn(" as given.", found["details"]["says"])
+        self.assertNotIn("leans", found["details"]["shows"])
+
     def test_a_formula_that_is_not_the_law_counts_as_undecided(self):
         wrong = dict(MODELS["till"], formula="2*(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)")
         found = _evidence(wrong, QUEUE)

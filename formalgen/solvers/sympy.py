@@ -575,21 +575,21 @@ def _read(model, m, job, got):
     formula_at, law_at = float(model.at(model.best())), float(law.at(law.best()))
     disagree = not same and (not low - slack <= typical <= high + slack or bool(model.holds(formula_at)) != bool(law.holds(law_at)))
     if same:
-        # SymPy may fold the code's numbers into others, as 12 + 4*x into 4*(x + 3), so what it takes as given is also read
-        # where they stand apart, and kept where it names all the law names and more.
-        narrow, held = model.narrowed(), set(details["shows"].get("leans", {}).get("held", {}).values())
+        # SymPy may fold the code's numbers into others, as 12 + 4*x into 4*(x + 3), or write 1 + rate/12 as (rate + 12)/12,
+        # where 12 looks added on. So what it takes as given is read where the numbers stand as written: in the formula,
+        # which is the same law.
+        narrow = model.narrowed()
         try:
             leans = _leans(sp, narrow, _exact(sp, narrow)[2])
         except (TypeError, ValueError, ZeroDivisionError):
-            leans = None
-        if leans and held < set(leans["held"].values()):
+            leans = details["shows"].get("leans")
+        if leans:
             details["shows"]["leans"] = leans
-            said = f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given."
-            old = [i for i, one in enumerate(says) if one.startswith("It takes ") and one.endswith(" as given.")]
-            if old:
-                says[old[0]] = said
-            else:
-                says.append(said)
+        else:
+            details["shows"].pop("leans", None)
+        said = [f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given."] if leans else []
+        old = next((i for i, one in enumerate(says) if one.startswith("It takes ") and one.endswith(" as given.")), len(says))
+        says[old:old + 1] = said
     if same:
         says.append("The formula is the same law, written another way.")
     else:
