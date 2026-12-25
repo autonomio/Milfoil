@@ -19,7 +19,8 @@
 // the claim's small model as it was asked, if it had one.
 // world is {name: value}: what the reader moved, each a number, a word, true or false. The names are the claim's
 // quantities, or the things its solver's own binding names. null goes back to what the solver returned. A form answers
-// from details.shows alone, and says so where it has nothing for that world. Its own controls stay inside it.
+// from details.shows alone, and says so where it has nothing for that world. Its own controls stay inside it, and one
+// named in data-figure-control gets the focus back when the page draws its claim again.
 
 export const SHOWS=256*1024;
 
@@ -29,6 +30,29 @@ export function fits(check) {
   if (shows===undefined) return true;
   if (!shows || typeof shows!=="object" || Array.isArray(shows)) return false;
   try { return JSON.stringify(shows).length<=SHOWS; } catch { return false; }
+}
+
+// The page draws a claim again when its thread is pulled, and the claim's forms with it. A control that had the focus in
+// a form gets it back in the same form drawn again. The form is found by its solver and its place among that solver's
+// forms on the page, and the control by its name in data-figure-control. Where that control cannot take the focus now,
+// the form's first named control that can gets it. Call this before the page is drawn again, and what it returns after.
+// The forms come in a moment after the page, so the focus goes back in the next frame, and only if it fell off the page.
+export function keepFocus(page) {
+  const active=document.activeElement, control=active?.dataset?.figureControl;
+  let form=control ? active : null;
+  while (form && !(form.classList?.contains("solver-form") && form.dataset?.solver)) form=form.parentNode;
+  if (!form || !page?.contains(form)) return ()=>{};
+  const solver=form.dataset.solver, forms=()=>[...page.querySelectorAll(".solver-form")].filter(place=>place.dataset.solver===solver);
+  const at=forms().indexOf(form);
+  return ()=>requestAnimationFrame(()=>{
+    const now=document.activeElement;
+    if (now && now!==document.body && now.isConnected) return;
+    const named=[...(forms()[at]?.querySelectorAll("[data-figure-control]") ?? [])];
+    for (const node of [...named.filter(node=>node.dataset.figureControl===control), ...named]) {
+      node.focus?.({preventScroll:true});
+      if (document.activeElement===node) return;
+    }
+  });
 }
 
 // cards: the catalog's cards, {name: {asks, library, order, form, style}}. load: how a form arrives, for tests.

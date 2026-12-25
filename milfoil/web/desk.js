@@ -12,7 +12,7 @@ import {futures} from "./futures.js";
 import {stage} from "./explore.js";
 import {board} from "./board.js";
 import {watch, seen, stale, returned, arrived} from "./renew.js";
-import {solverForms} from "./solver-forms.js";
+import {solverForms, keepFocus} from "./solver-forms.js";
 import {drawThread} from "./thread.js";
 
 const $ = id => document.getElementById(id);
@@ -1399,6 +1399,8 @@ function render(next) {
     surface.classList.toggle("boarding",onBoard);
     const control=document.activeElement.dataset.figureControl;
     const selected=document.activeElement.closest("[data-element]")?.dataset.element;
+    // A control in a solver's form under a claim gets the focus back in the same form drawn again.
+    const formFocus=keepFocus(page);
     // A figure on the full canvas stays there through the redraw.
     const whole=leaveFull();
     disposeFigures();
@@ -1431,6 +1433,7 @@ function render(next) {
       restore();
       requestAnimationFrame(()=>{if(document.activeElement===document.body) restore();});
     }
+    formFocus();
   }
   shownForming=forming;
   if (!old || $("notice").textContent.endsWith("Retrying")) notice("");

@@ -41,7 +41,9 @@ returned.
 
 A form answers from `details.shows` alone: it looks up, counts, weighs or replays what its solver worked out for that
 world. Where it has nothing for that world, it says so, and never leaves another world's answer showing as if it were
-this one's. A form's own controls, such as holding a thing equal or cutting an arrow, stay inside the form. The thread
+this one's. A form's own controls, such as holding a thing equal or cutting an arrow, stay inside the form. The page
+draws the claim again on every pull, and its forms with it: a control named in `data-figure-control`, a name of its own
+within the form, gets the focus back in the form drawn again (`keepFocus` in `solver-forms.js`). The thread
 carries only worlds, and a world holds settings only. A reading such as 85 ± 5 is not a setting: "Add what you know"
 stays with the figures that have several cases. A form given a name it does not know says it has nothing for that world.
 

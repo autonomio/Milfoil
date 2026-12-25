@@ -22,7 +22,7 @@ Element.prototype.after ??= function (...nodes) {
     parent.childNodes.splice(at++, 0, node);
   }
 };
-const {SHOWS, fits, solverForms} = await import("../milfoil/web/solver-forms.js");
+const {SHOWS, fits, solverForms, keepFocus} = await import("../milfoil/web/solver-forms.js");
 const form = await import("./solver_form.mjs");
 
 const failures = [];
@@ -163,6 +163,62 @@ Date.now = realNow;
   expect(marking.marks({id: "answer"}).length === 0, "another claim object finds this claim's marks");
   room.connected = false;
   expect(marking.marks(claim).length === 0, "a form that left the page still marks the thread");
+}
+
+// The page draws a claim again when its thread is pulled, and its forms with it. A form's control that had the focus
+// gets it back in the same form drawn again, found among two forms of the same solver; where that control cannot take
+// it, the form's first named control does. Nothing is taken from where the reader put the focus, and a control with no
+// name is left as the page leaves it.
+{
+  const frames = [], raf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = fn => frames.push(fn);
+  const run = () => frames.splice(0).forEach(fn => fn());
+  const room = page(), elsewhere = add(room, "button", "", "Elsewhere");
+  const draw = (names, can = () => true) => {
+    room.replaceChildren(elsewhere);
+    for (const solver of ["sympy", "z3", "sympy"]) {
+      const place = add(room, "div", "solver-form");
+      place.dataset.solver = solver;
+      for (const name of names) {
+        const node = add(place, "button", "", name);
+        if (name) node.dataset.figureControl = name;
+        if (!can(name)) node.focus = () => {};
+      }
+    }
+  };
+  const control = (form, name) => room.querySelectorAll(".solver-form")[form].children.find(node => node.textContent === name);
+  // The same control, in the second of the two SymPy forms.
+  draw(["ring", "now"]);
+  control(2, "now").focus();
+  let back = keepFocus(room);
+  draw(["ring", "now"]);
+  back();
+  run();
+  expect(document.activeElement === control(2, "now"), "a form's control did not get the focus back when its form was drawn again");
+  // That control cannot take the focus now: the form's first named control gets it.
+  back = keepFocus(room);
+  draw(["ring", "now"], name => name !== "now");
+  back();
+  run();
+  expect(document.activeElement === control(2, "ring"), "where its control cannot take the focus, the form's first named control did not get it");
+  // The reader put the focus somewhere else before the next frame: it stays there.
+  control(2, "ring").focus();
+  back = keepFocus(room);
+  draw(["ring", "now"]);
+  elsewhere.focus();
+  back();
+  run();
+  expect(document.activeElement === elsewhere, "the focus was taken from where the reader put it");
+  // A control with no name is not looked for, and the focus does not go to another control in its place.
+  draw(["", "ring"]);
+  control(0, "").focus();
+  const lost = document.activeElement;
+  back = keepFocus(room);
+  draw(["", "ring"]);
+  back();
+  run();
+  expect(document.activeElement === lost, "a control with no name was looked for in the form drawn again");
+  globalThis.requestAnimationFrame = raf;
 }
 
 console.log(failures.length + " problems");
