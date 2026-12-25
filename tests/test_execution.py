@@ -211,15 +211,22 @@ class ExecutionTests(unittest.TestCase):
         with without_lenses():
             send(self.desk, "respond", reply=answer())
         send(self.desk, "turn", text="Compare", design=dict(lenses=["heat"], solvers=[], rubric="Test"))
-        send(self.desk, "respond", reply=prepare(self.desk.book["design"]))
+        send(self.desk, "respond", reply=prepare(self.desk.book["design"] | dict(solvers=["sympy"])))
         prepared = self.desk.events.read()[-1]
-        self.assertEqual(prepared["solvers"], [])
+        self.assertEqual(prepared["solvers"], ["sympy"])
         self.assertEqual(prepared["origins"]["solvers"], "agent")
-        send(self.desk, "respond", reply=batch(experiments()["Heat transfer"]))
-        check, = self.desk.book["turns"][-1]["checks"]
+        # The chosen solver reads one small model beside the experiment: whether the body starts above the bath.
+        warmer = dict(quantities=dict(initial=dict(low=318, high=322, unit="K"), bath=dict(low=299, high=301, unit="K")),
+                      result="difference", unit="K", formula="initial - bath", claim=[">", 0])
+        reply = batch(experiments()["Heat transfer"])
+        reply["checks"].append(dict(purpose="Does it start warmer?", request_json=canonical(dict(
+            version="milfoil/v1", operation="evaluate",
+            claims=[dict(id="answer", parameters=dict(model=warmer), stages=[dict(solvers=["sympy"])])]))))
+        send(self.desk, "respond", reply=reply)
+        check = self.desk.book["turns"][-1]["checks"][0]
         design = check["response"]["result"]["result"]["design"]
-        event, = [e for e in self.desk.events.read() if e["status"] == "executed"]
+        event = next(e for e in self.desk.events.read() if e["status"] == "executed")
         self.assertEqual(event["measurement"]["next_test_id"], digest(design["next_test"]))
         self.assertNotIn(design["next_test"], canonical(event))
-        summary, = inquiry_view(self.desk.state())["execution"][-1]["checks"]
+        summary = inquiry_view(self.desk.state())["execution"][-1]["checks"][0]
         self.assertLessEqual(summary.items(), event.items())

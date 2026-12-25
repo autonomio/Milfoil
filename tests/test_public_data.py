@@ -79,8 +79,8 @@ class PublicDataTests(unittest.TestCase):
         check, = batch["checks"]
         request = json.loads(check["request_json"])
         request["document"]["fixed"]["initial"] = 11  # The value the agent reads from the source.
-        request["document"]["claims"] = []
-        batch["limits"] = [dict(item="interval", reason="The original bound uses different inputs.")]
+        # The chosen solver's bound is written again for that value, never excused.
+        request["document"]["claims"][0]["parameters"]["interval"]["expression"][1] = 11
         check["request_json"] = json.dumps(request)
         home = fake_codex(self, dict(reply=READ), dict(exit=1), dict(reply=batch),
                           dict(reply=automatic(discussion=False)))

@@ -23,12 +23,18 @@ from test_research_turn import batch, prepare
 
 
 def tank(rate):
+    """A run of the tank at one inflow, with the bound its chosen solver checks at that inflow."""
+    bound = dict(id="tank-limit", statement=f"The final volume is at most 19 L at an inflow of {rate} L/s.",
+                 units=dict(inflow="L/s", volume="L"), parameters=dict(interval=dict(
+                     box=dict(inflow=[str(rate)] * 2), expression=["+", 12, ["*", 4, ["-", "inflow", 2]]], target=[0, 19])),
+                 stages=[dict(solvers=["interval"])])
     return batch(dict(version="milfoil/experiment/v1", model="balance", kind="simulation",
                       question="Final volume?", fixed=dict(initial=12, outflow=2, duration=4, capacity=30),
-                      controls=dict(inflow=[rate]), displays=["volume"], targets=dict(volume=dict(max=19))))
+                      controls=dict(inflow=[rate]), displays=["volume"], targets=dict(volume=dict(max=19)),
+                      claims=[bound]))
 
 
-DESIGN = dict(lenses=["balance"], solvers=[], rubric="At most 19 L")
+DESIGN = dict(lenses=["balance"], solvers=["interval"], rubric="At most 19 L")
 
 
 def finish(desk, *supersedes):
@@ -147,11 +153,16 @@ class ThreadWorldTests(unittest.TestCase):
     def test_findings_select_the_winner_and_endpoint_instead_of_the_first_display(self):
         self.assertIn("findings", _Completion.model_json_schema()["$defs"]["_Canvas"]["required"])
         desk = self.desk
-        send(desk, "turn", text="Who wins?", design=dict(lenses=["voting"], solvers=[], rubric="Borda"))
+        send(desk, "turn", text="Who wins?", design=dict(lenses=["voting"], solvers=["interval"], rubric="Borda"))
+        # B scores one point on each ABC ballot and two on each BCA ballot, beside two CBA ballots.
+        score = dict(id="borda-b", statement="B scores 11 to 12 Borda points with three or four ABC ballots.",
+                     units=dict(abc="ballots", borda_b="points"), parameters=dict(interval=dict(
+                         box=dict(abc=[3, 4]), expression=["+", "abc", 8], target=[11, 12])),
+                     stages=[dict(solvers=["interval"])])
         send(desk, "respond", reply=batch(dict(version="milfoil/experiment/v1", model="voting",
              kind="simulation", question="Borda winner after the correction?",
              fixed=dict(acb=0, bac=0, bca=3, cab=0, cba=2), controls=dict(abc=[3, 4]),
-             displays=["borda_a", "borda_b", "borda_c"])))
+             displays=["borda_a", "borda_b", "borda_c"], claims=[score])))
         reply = answer(discussion=False)
         reading = dict(row=1, case="baseline", display="borda_b")
         finding = dict(check=0, statement="With four ABC ballots, B wins the Borda vote.", reading=reading)

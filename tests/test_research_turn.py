@@ -3,25 +3,38 @@
 from contextlib import closing
 from copy import deepcopy
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from formalgen.phenomena import FAMILIES
 from formalgen.milfoil import CARDS
 from milfoil import agent, run_experiment
-from milfoil.inquiry import Inquiry, Reply, context_for
+from milfoil.inquiry import INSTRUCTIONS, Inquiry, Reply, _Completion, codex_turn, context_for
 from milfoil.manifest import canonical, digest, template
 from milfoil.portable import pack, replay, unpack
-from milfoil.workbench import experiments
+from milfoil.workbench import experiments, inquiry_view
 
 from test_causal_inquiry import QUESTION, conclusion, proposal, report
-from test_inquiry import DESIGN, JOINED, PLOT, answer, automatic, checks, prepare, send, wait_for_answer, without_lenses
+from test_inquiry import (DESIGN, JOINED, PLOT, answer, automatic, checks, codex_calls, fake_codex, prepare, send,
+                          wait_for_answer, without_lenses)
 
 
 def batch(*docs, limits=()):
     return dict(checks=[dict(purpose=doc["question"], request_json=canonical(
         dict(version="milfoil/v1", operation="experiment", action="run", document=doc))) for doc in docs],
         limits=list(limits), answer=None)
+
+
+def entropy(reply):
+    """A batch with a claim for the information solver of its own."""
+    reply["checks"].append(dict(purpose="Knowing the inflow never adds uncertainty", request_json=canonical(dict(
+        version="milfoil/v1", operation="evaluate", claims=[dict(
+            id="entropy", statement="Knowing Y never adds uncertainty about X.",
+            parameters=dict(information=dict(variables="XY", unit="bits", assumptions=[], target=dict(
+                coefficients={"I(X;Y)": 1}, op=">=", rhs=0))), stages=[dict(solvers=["information"])])]))))
+    return reply
 
 
 def shared(doc, *stages, limits=()):
@@ -34,6 +47,44 @@ def shared(doc, *stages, limits=()):
             id=f"answer-{i}", parameters=dict(model=model),
             stages=rows if isinstance(rows[0], dict) else [dict(solvers=rows)])]))) for i, rows in enumerate(stages)]
     return reply
+
+
+# A question from the literature. Studies give the models their ranges, and the solvers answer it.
+COFFEE = "Does coffee raise blood pressure?"
+RISE = "A rise in systolic pressure above 0 mmHg"
+CAFFEINE = dict(version="milfoil/experiment/v1", model="balance", kind="simulation",
+                question="How much caffeine is in the body over four hours?",
+                fixed=dict(initial=0, outflow=15, duration=4, capacity=400), controls=dict(inflow=[40, 60, 80]),
+                displays=["volume"])
+# The rise a cup brings, as trials report it, less what a daily habit takes off it.
+CUP = dict(quantities=dict(rise=dict(low=2, high=8, unit="mmHg"), tolerance=dict(low=0, high=0.8)),
+           result="systolic_change", unit="mmHg", formula="rise * (1 - tolerance)", claim=[">", 0])
+# All a fluid's state can say here: how dense water is at body temperature.
+WATER = dict(id="water", statement="Water at body temperature is 990 to 1000 kg/m3 dense.",
+             parameters=dict(coolprop=dict(fluid="Water", output="D", state=dict(T=310, P=101325), target=[990, 1000])),
+             stages=[dict(solvers=["coolprop"])])
+TRIED = dict(solver="coolprop", tried="The density of water at body temperature, the only fluid state in the question.",
+             why="It reads a property of a fluid in a given state, and a rise in blood pressure is not one.",
+             alternative="z3")
+
+
+def run(*requests):
+    """One batch of an experiment document or evaluations, each its own check."""
+    return dict(checks=[dict(purpose=doc.get("question", "Does it hold?"), request_json=canonical(
+        doc if doc.get("operation") else dict(version="milfoil/v1", operation="experiment", action="run", document=doc)))
+        for doc in requests], answer=None)
+
+
+def evaluate(*claims):
+    return dict(version="milfoil/v1", operation="evaluate", claims=list(claims))
+
+
+def model(*solvers):
+    return dict(id="answer", parameters=dict(model=CUP), stages=[dict(solvers=list(solvers))])
+
+
+def pause(**change):
+    return dict(checks=[], answer=None, pause=TRIED | change)
 
 
 class ResearchTests(unittest.TestCase):
@@ -79,9 +130,9 @@ class ResearchTests(unittest.TestCase):
             with self.subTest(lens=name):
                 desk = self.desk()
                 doc = template(name)
-                setup = dict(lenses=[name], solvers=[], rubric=doc["question"])
+                setup = dict(lenses=[name], solvers=["sympy"], rubric=doc["question"])
                 send(desk, "respond", reply=prepare(setup))
-                send(desk, "respond", reply=batch(doc))
+                send(desk, "respond", reply=shared(doc, ["sympy"]))
                 turn = desk.book["turns"][0]
                 self.assertTrue(turn["replayed"])
                 result = turn["checks"][0]["response"]["result"]
@@ -103,21 +154,24 @@ class ResearchTests(unittest.TestCase):
                     (batch(tank, limits=[*limits, dict(item="heat", reason="Nothing is warm here.")]), "Run heat on its own"),
                     (batch(tank, JOINED, limits=limits), "Run heat on its own"),
                     (batch(tank, heat, limits=limits), "joins balance and heat"),
-                    (batch(tank, heat, JOINED), "information"),
-                    (batch(tank, heat, JOINED, limits=[*limits, dict(item="heat", reason="X")]), "specific limitation"),
-                    (batch(tank, heat, JOINED, limits=[dict(item="information", reason=" ")]), "specific limitation")]:
+                    (batch(tank, heat, JOINED), "Send information a claim of its own"),
+                    # A chosen solver runs, so no limit excuses it, and a lens runs or is broken.
+                    (batch(tank, heat, JOINED, limits=limits), "never excuse a chosen solver. Run information"),
+                    (entropy(batch(tank, heat, JOINED, limits=[dict(item="heat", reason="Nothing is warm here.")])),
+                     "Limits excuse nothing on a new turn")]:
                 with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
                     send(desk, "respond", reply=proposal)
             engine.assert_not_called()
-        send(desk, "respond", reply=batch(tank, heat, JOINED, limits=limits))
+        send(desk, "respond", reply=entropy(batch(tank, heat, JOINED)))
         send(desk, "respond", reply=answer(PLOT, discussion=False))
         doc = pack(desk.book, desk.layout)
-        self.assertEqual(unpack(doc)[0]["turns"][0]["limits"], limits)
+        self.assertEqual(unpack(doc)[0]["turns"][0]["limits"], [])
+        # A saved turn keeps the limits it was saved with, and they still have to account for what did not run.
         forged = deepcopy(doc["thread"])
         turn = forged["turns"][0]
-        turn["limits"] = []
+        turn["limits"] = limits
         turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
-        with self.assertRaisesRegex(ValueError, "information"):
+        with self.assertRaisesRegex(ValueError, "specific limitation"):
             unpack(forged)
 
     def test_a_selected_general_solver_runs_whenever_a_turn_calculates(self):
@@ -135,9 +189,11 @@ class ResearchTests(unittest.TestCase):
         excuse = [dict(item=name, reason="It does not fit.") for name in ("z3", "simpy")]
         late = [dict(solvers=["z3"]), dict(solvers=["simpy"], requires_support=["z3"])]
         with patch("milfoil.agent.run") as engine:
-            for proposal in (batch(tank), batch(tank, limits=excuse), shared(tank, ["simpy"]), shared(tank, ["simpy"], limits=excuse[:1]),
-                             shared(tank, ["z3"], ["simpy"]), shared(tank, late)):
+            for proposal in (batch(tank), shared(tank, ["simpy"]), shared(tank, ["z3"], ["simpy"]), shared(tank, late)):
                 with self.assertRaisesRegex(ValueError, "one evaluate claim with parameters.model"):
+                    send(desk, "respond", reply=proposal)
+            for proposal in (batch(tank, limits=excuse), shared(tank, ["simpy"], limits=excuse[:1])):
+                with self.assertRaisesRegex(ValueError, "never excuse a chosen solver"):
                     send(desk, "respond", reply=proposal)
             with self.assertRaisesRegex(ValueError, "requested solvers"):
                 send(desk, "respond", reply=shared(tank, ["z3", "simpy", "pymc"]))
@@ -174,11 +230,15 @@ class ResearchTests(unittest.TestCase):
         self.assertTrue(all(row["matched"] for row in replay(saved)))
 
     def test_a_turn_saved_before_that_rule_still_opens(self):
+        from milfoil import inquiry
+
         desk = self.desk(dict(lenses=["balance"], solvers=["z3"], rubric="At most 19 L"))
         limits = [dict(item="z3", reason="No linear claim.")]
-        with patch("milfoil.inquiry.GENERAL", ()):
+        # A desk from before the rule took limits for any selected solver, as saved turns are still checked.
+        earlier = inquiry._coverage
+        with patch("milfoil.inquiry._coverage", lambda *args, **flags: earlier(*args, **flags | dict(new=False))):
             send(desk, "respond", reply=batch(experiments()["Tank capacity"] | dict(claims=[]), limits=limits))
-        send(desk, "respond", reply=answer(PLOT, discussion=False))
+            send(desk, "respond", reply=answer(PLOT, discussion=False))
         self.assertEqual(unpack(pack(desk.book, desk.layout))[0]["turns"][0]["limits"], limits)
 
     def test_disconnected_lens_and_solver_errors_cannot_pass_as_checks(self):
@@ -268,3 +328,198 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(screen["identical_by_display"], {"outflow_W":[], "temperature_K":[["large","small"]]})
         self.assertEqual(screen["common_hits"], 2)
         self.assertEqual(screen["common_example"]["controls"], {"time_s":10})
+
+
+class SolversAlwaysWork(unittest.TestCase):
+    """A chosen solver is used. One that cannot take the question pauses the turn with an alternative."""
+
+    def desk(self, design=None, path=":memory:"):
+        desk = Inquiry(path)
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text=COFFEE, design=design)
+        return desk
+
+    def test_a_research_turn_chooses_its_solvers_before_it_calculates(self):
+        self.assertNotIn("Use [] if the experiment alone answers it", INSTRUCTIONS)
+        desk = self.desk()
+        with self.assertRaisesRegex(ValueError, "Choose at least one solver"):
+            send(desk, "respond", reply=prepare(dict(lenses=["balance"], solvers=[], rubric=RISE)))
+        desk = self.desk(dict(lenses=["balance"], solvers=[], rubric=RISE))
+        with patch("milfoil.agent.run") as engine:
+            with self.assertRaisesRegex(ValueError, "Choose solvers before calculating"):
+                send(desk, "respond", reply=run(CAFFEINE))
+            engine.assert_not_called()
+        send(desk, "respond", reply=prepare(dict(lenses=["balance"], solvers=["sympy"], rubric=RISE)))
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+        self.assertEqual(send(desk, "respond", reply=answer(PLOT, discussion=False))["thread"]["phase"], "ready")
+
+    def test_every_chosen_solver_runs_and_limits_never_excuse_one(self):
+        desk = self.desk(dict(lenses=["balance"], solvers=["coolprop"], rubric=RISE))
+        excuse = run(CAFFEINE) | dict(limits=[dict(item="coolprop", reason="Nothing here is a fluid.")])
+        with patch("milfoil.agent.run") as engine:
+            with self.assertRaisesRegex(ValueError, "never excuse a chosen solver"):
+                send(desk, "respond", reply=excuse)
+            with self.assertRaisesRegex(ValueError, "Send coolprop a claim of its own"):
+                send(desk, "respond", reply=run(CAFFEINE))
+            engine.assert_not_called()
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(WATER)))
+        send(desk, "respond", reply=answer(PLOT, discussion=False))
+        self.assertTrue(all(row["matched"] for row in replay(unpack(pack(desk.book, desk.layout))[0])))
+        # A solver this desk cannot run is never required here, nor offered in place of another.
+        local = self.desk(dict(lenses=["balance"], solvers=["sympy", "clingo"], rubric=RISE))
+        send(local, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+        self.assertEqual(len(local.book["turns"][0]["checks"]), 2)
+
+    def test_a_research_turn_never_answers_from_studies_alone(self):
+        # Studies give the models their ranges. The instructions offer no answer from them, and no_run is always null.
+        self.assertIn("never the answer by themselves", INSTRUCTIONS)
+        self.assertIs(_Completion.model_fields["no_run"].annotation, type(None))
+        desk = self.desk()
+        studies = answer() | dict(no_run=dict(kind="discussion", reason="Trials report a small rise after a cup."))
+        with self.assertRaisesRegex(ValueError, "Choose one to six lenses with prepare"):
+            send(desk, "respond", reply=studies)
+        # Nor from the studies and an experiment alone: its solvers are chosen and work on the question first.
+        desk = self.desk(dict(lenses=["balance"], solvers=[], rubric=RISE))
+        with self.assertRaisesRegex(ValueError, "Look at the topic through balance before answering"):
+            send(desk, "respond", reply=studies)
+        with self.assertRaisesRegex(ValueError, "Choose solvers before calculating"):
+            send(desk, "respond", reply=run(CAFFEINE))
+        send(desk, "respond", reply=prepare(dict(lenses=["balance"], solvers=["sympy"], rubric=RISE)))
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+        self.assertEqual(send(desk, "respond", reply=answer(PLOT, discussion=False))["thread"]["phase"], "ready")
+        self.assertNotIn("no_run", desk.book["turns"][0])
+
+    def test_a_chosen_solver_pauses_only_after_an_attempt_and_with_an_alternative(self):
+        desk = self.desk(dict(lenses=["balance"], solvers=["sympy", "coolprop"], rubric=RISE))
+        for change, says in ((dict(), "Before pausing coolprop"), (dict(solver="z3"), "Pause only a chosen solver"),
+                             (dict(alternative="sympy"), "Offer as alternative"),
+                             (dict(alternative="clingo"), "Offer as alternative"), (dict(why=" "), "in plain words")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, says):
+                send(desk, "respond", reply=pause(**change))
+        with self.assertRaisesRegex(ValueError, "Send pause alone"):
+            send(desk, "respond", reply=run(CAFFEINE) | dict(pause=TRIED))
+        # A run that fails is an attempt, though its batch is not saved.
+        unknown = WATER | dict(parameters=dict(coolprop=WATER["parameters"]["coolprop"] | dict(fluid="Coffee")))
+        with self.assertRaisesRegex(ValueError, "Correct coolprop"):
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(unknown)))
+        book = send(desk, "respond", reply=pause())["thread"]
+        self.assertEqual(book["phase"], "waiting")
+        entry, = book["turns"][0]["pauses"]
+        self.assertEqual({key: entry[key] for key in TRIED}, TRIED)
+        self.assertTrue(entry["seen"].startswith("CoolProp failed: Unknown CoolProp fluid"))
+        self.assertIsNone(entry["check"])
+        with self.assertRaisesRegex(ValueError, "waits for the researcher"):
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+        # Taking the alternative swaps it in for the paused solver, and the turn goes on to run it.
+        book = send(desk, "resume")["thread"]
+        self.assertEqual((book["phase"], book["design"]["solvers"]), ("waiting", ["sympy", "z3"]))
+        self.assertTrue(book["turns"][0]["pauses"][0]["accepted"])
+        self.assertEqual(context_for(book)["design"]["solvers"], ["sympy", "coolprop", "z3"])
+        with self.assertRaisesRegex(ValueError, "one stage of sympy, z3"):
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy", "z3"))))
+        send(desk, "respond", reply=answer(PLOT, discussion=False))
+        doc = pack(desk.book, desk.layout)
+        self.assertTrue(all(row["matched"] for row in replay(unpack(doc)[0])))
+        self.assertEqual([e["status"] for e in desk.events.read()].count("paused"), 1)
+        forged = deepcopy(doc["thread"])
+        turn = forged["turns"][0]
+        turn["pauses"][0]["accepted"] = False
+        turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "Invalid pause at turn 1"):
+            unpack(forged)
+
+    def test_a_researcher_can_answer_a_pause_in_words(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
+        desk = self.desk(dict(lenses=["balance"], solvers=["sympy", "coolprop"], rubric=RISE), path)
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(WATER)))
+        entry, = send(desk, "respond", reply=pause())["thread"]["turns"][0]["pauses"]
+        self.assertEqual(entry["check"], 2)
+        self.assertTrue(entry["seen"].startswith("CoolProp held the claim"))
+        # A pause waits for the researcher on any desk that reopens it.
+        reopened = Inquiry(path, responder=Mock())
+        self.assertEqual(reopened.book["phase"], "waiting")
+        reopened.db.close()
+        for action, data in (("resume", dict(text="Keep it")), ("turn", dict(text=""))):
+            with self.assertRaisesRegex(ValueError, "Take the solver the pause offers, or answer the pause in words"):
+                send(desk, action, **data)
+        words = "Keep CoolProp: ask it how thick blood is at 37 °C."
+        book = send(desk, "turn", text=words)["thread"]
+        entry, = book["turns"][0]["pauses"]
+        self.assertEqual((entry["reply"], entry["accepted"], book["phase"]), (words, False, "waiting"))
+        self.assertEqual(book["design"]["solvers"], ["sympy", "coolprop"])
+        self.assertEqual(context_for(book)["pauses"], book["turns"][0]["pauses"])
+        # The check the first pause cited is not a new attempt.
+        with self.assertRaisesRegex(ValueError, "Before pausing coolprop"):
+            send(desk, "respond", reply=pause())
+        thick = WATER | dict(id="viscosity", statement="Water at body temperature is thinner than 1 mPa s.",
+                             parameters=dict(coolprop=WATER["parameters"]["coolprop"] | dict(output="V", target=[0, 0.001])))
+        send(desk, "respond", reply=run(evaluate(thick)))
+        send(desk, "respond", reply=answer(PLOT, discussion=False))
+        self.assertTrue(all(row["matched"] for row in replay(unpack(pack(desk.book, desk.layout))[0])))
+
+    def test_an_answer_may_suggest_solvers_for_the_next_turn(self):
+        desk = self.desk(dict(lenses=["balance"], solvers=["sympy"], rubric=RISE))
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+        adds = "It would find the largest and smallest rise the ranges allow."
+        reply = answer(PLOT, discussion=False)
+        for offered, says in (([dict(solver="sympy", adds=adds)], "not selected"),
+                              ([dict(solver="clingo", adds=adds)], "not selected"),
+                              ([dict(solver="scipy", adds=" ")], "one plain sentence"),
+                              ([dict(solver="scipy", adds=adds)] * 2, "once")):
+            reply["answer"]["suggestions"] = offered
+            with self.subTest(offered=offered), self.assertRaisesRegex(ValueError, says):
+                send(desk, "respond", reply=reply)
+        reply["answer"]["suggestions"] = [dict(solver="scipy", adds=adds)]
+        state = send(desk, "respond", reply=reply)
+        self.assertEqual(state["thread"]["turns"][0]["answer"]["suggestions"], [dict(solver="scipy", adds=adds)])
+        self.assertIn("setup", [section["kind"] for section in inquiry_view(state)["sections"]])
+        # A suggestion is offered, never selected: the next turn adds it only when the researcher does.
+        self.assertEqual(state["thread"]["design"]["solvers"], ["sympy"])
+        send(desk, "configure", design=dict(lenses=["balance"], solvers=["sympy", "scipy"], rubric=RISE))
+        send(desk, "turn", text="And for someone who drinks it every day?")
+        with self.assertRaisesRegex(ValueError, "one stage of sympy, scipy"):
+            send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
+
+    def test_a_question_from_the_literature_is_answered_by_working_its_solvers(self):
+        studies = automatic()
+        studies["no_run"] = dict(kind="discussion", reason="Trials report a small rise after a cup.")
+        concluded = automatic(PLOT, discussion=False)
+        suggested = deepcopy(concluded)
+        suggested["answer"]["suggestions"] = [dict(solver="scipy", adds="It would find the largest and smallest rise.")]
+        home = fake_codex(self, *[dict(reply=reply) for reply in (
+            studies, prepare(dict(lenses=["balance"], solvers=[], rubric=RISE)),
+            prepare(dict(lenses=["balance"], solvers=["sympy"], rubric=RISE)), run(CAFFEINE),
+            run(CAFFEINE, evaluate(model("sympy"))), suggested,
+            run(CAFFEINE, evaluate(model("sympy", "scipy")), evaluate(WATER)), pause(),
+            concluded, run(evaluate(model("sympy", "scipy", "z3"))), concluded)])
+        desk = Inquiry(responder=codex_turn)
+        self.enterContext(closing(desk.db))
+        send(desk, "turn", text=COFFEE)
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        corrections = [json.loads(call["prompt"].splitlines()[-1]).get("correction", "") for call in codex_calls(home)]
+        # Neither studies alone nor a setup without a solver answered it. The answer came once the solver ran.
+        self.assertIn("Choose one to six lenses with prepare", corrections[1])
+        self.assertIn("Choose at least one solver", corrections[2])
+        self.assertIn("one stage of sympy", corrections[4])
+        first = book["turns"][0]
+        self.assertEqual([c["request"]["operation"] for c in first["checks"]], ["experiment", "evaluate"])
+        self.assertEqual(first["answer"]["suggestions"], suggested["answer"]["suggestions"])
+        # The researcher adds the suggestion and picks a solver of their own, which cannot take the question.
+        send(desk, "configure", design=dict(lenses=["balance"], solvers=["sympy", "scipy", "coolprop"], rubric=RISE))
+        send(desk, "turn", text="And for someone who drinks it every day?")
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "waiting", book["error"])
+        entry, = book["turns"][1]["pauses"]
+        self.assertEqual((entry["solver"], entry["alternative"], entry["check"]), ("coolprop", "z3", 2))
+        self.assertIn("pause", codex_calls(home)[-1]["schema"]["required"])
+        send(desk, "resume")
+        book = wait_for_answer(desk)
+        self.assertEqual(book["phase"], "ready", book["error"])
+        calls = codex_calls(home)
+        self.assertTrue(json.loads(calls[8]["prompt"].splitlines()[-1])["pauses"][0]["accepted"])
+        self.assertIn("one stage of sympy, scipy, z3", json.loads(calls[9]["prompt"].splitlines()[-1])["correction"])
+        self.assertEqual(book["design"]["solvers"], ["sympy", "scipy", "z3"])
+        self.assertEqual(len(calls), 11)
+        self.assertTrue(all(row["matched"] for row in replay(unpack(pack(book, desk.layout))[0])))

@@ -11,8 +11,8 @@ from .follow_up import FollowUp
 from .execution import Justification, match_work, resolve, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
-from .inquiry import (Answer, Design, Formulation, KeptPull, KeptRerun, Layout, Limit, NoRun,
-                      _coverage, _design, _played, _reference, _request, check_kept, validate_answer)
+from .inquiry import (Answer, Design, Formulation, KeptPull, KeptRerun, Layout, Limit, NoRun, Paused,
+                      _coverage, _design, _excused, _played, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .project_world import Pin
 from .public_data import MAX_SOURCES, Source
@@ -52,6 +52,8 @@ class _Turn(Record):
     partial: bool = False
     replayed: bool | None = None
     no_run: NoRun | None = None
+    # Omitted until a chosen solver is paused, so turns from before keep their bytes.
+    pauses: list[Paused] = Field(default_factory=list, min_length=1)
     at: float
     previous: str | None
     checks: list[_Check] = Field(max_length=12)
@@ -242,6 +244,11 @@ def _check_thread(thread):
         design = _design(raw)
         if turn.partial and (turn.answer or turn.limits or not 0 < len(turn.checks) < 12):
             raise ValueError("Only unfinished turns can have partial checks")
+        # Only the last pause can wait, and only while its turn does: the researcher answered every other one.
+        for i, pause in enumerate(turn.pauses):
+            if (pause.solver not in design["solvers"] or pause.check is not None and pause.check >= len(turn.checks)
+                    or pause.open and (i < len(turn.pauses) - 1 or turn.answer or book.phase != "waiting")):
+                raise ValueError(f"Invalid pause at turn {n}")
         for i, check in enumerate(raw["checks"]):
             _check_receipt(check, design, raw["checks"][:i])
         if turn.follow_up:
@@ -249,7 +256,7 @@ def _check_thread(thread):
         if ("limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks)
                 or any(c.template or c.request["operation"] in ("investigate", "phenomenon", "behavior") for c in turn.checks)):
             _coverage(design, [c.request for c in turn.checks], turn.limits, partial=turn.partial,
-                      broken={item.lens for item in turn.broken})
+                      broken={item.lens for item in turn.broken}, excused=_excused(raw))
             if any(not c.response.ok for c in turn.checks):
                 raise ValueError("A failed request cannot establish a completed run")
         if turn.no_run and (turn.checks or not turn.answer or not turn.no_run.reason.strip()):
