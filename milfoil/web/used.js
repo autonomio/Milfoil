@@ -5,8 +5,11 @@ export const claimed=({result})=>Object.values(result?.result?.evidence?.profile
 const models=({model,steps}={})=>[model,...(steps||[]).map(step=>step.model)].filter(Boolean);
 
 export function used(turn) {
-  const {checks=[],design,formulation,limits,broken,no_run,answer}=turn||{};
+  const {checks=[],design,formulation,limits,broken,no_run,answer,pauses=[]}=turn||{};
   const spec=formulation||design||{};
+  // A solver the researcher took in a paused one's place joins the turn's choice. The paused one says why it gave way.
+  const taken=pauses.filter(pause=>pause.accepted);
+  const solvers=[...new Set([...(spec.solvers||[]),...taken.map(pause=>pause.alternative)])];
   const ran=new Map(), tried=new Set();
   const note=(key,index)=>ran.set(key,[...new Set([...(ran.get(key)||[]),index])]);
   checks.forEach(({request,response},index)=>{
@@ -25,11 +28,11 @@ export function used(turn) {
       does:at.map(i=>({check:i+1, purpose:checks[i].purpose,
         found:(answer?.findings||[]).filter(finding=>finding.check===i).map(finding=>finding.statement)})),
       why:at.length ? "" : broken?.some(item=>item.lens===id) ? "It is broken: it fails on its own worked example." :
-        limits?.find(limit=>limit.item===id)?.reason ||
+        limits?.find(limit=>limit.item===id)?.reason || taken.find(pause=>pause.solver===id)?.why ||
         (tried.has(key) ? "It was tried and did not finish." : "")};
   });
   // One reason may stand for every selection, as when nothing was calculated.
-  return {lenses:rows("lens",spec.lenses), solvers:rows("solver",spec.solvers), reason:no_run?.reason||"",
+  return {lenses:rows("lens",spec.lenses), solvers:rows("solver",solvers), reason:no_run?.reason||"",
     yours:kind=>!!design?.[kind]?.length};
 }
 

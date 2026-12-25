@@ -29,7 +29,7 @@ export function pauses(body, turn, open, {add, button, icon, solverName, onAccep
 }
 
 // The solvers a turn worked with: its choice, with each one the researcher took in a paused one's place.
-function used(turn) {
+function worked(turn) {
   const taken = (turn.pauses || []).filter(p => p.accepted);
   const chosen = [...(turn.formulation || turn.design).solvers, ...taken.map(p => p.alternative)];
   return [...new Set(chosen)].filter(id => !taken.some(p => p.solver === id));
@@ -42,7 +42,7 @@ export function suggestions(section, turn, thread, {add, button, icon, label, so
   const row = add(section, "div");
   label(row, "Suggested");
   for (const {solver, adds} of offered) add(row, "p", "", `${solverName(solver)}: ${adds}`);
-  const base = thread.design.solvers.length ? thread.design.solvers : used(turn);
+  const base = thread.design.solvers.length ? thread.design.solvers : worked(turn);
   const solvers = [...new Set([...base, ...offered.map(s => s.solver)])];
   if (!ready || offered.every(s => thread.design.solvers.includes(s.solver))) return;
   const names = offered.map(s => solverName(s.solver));

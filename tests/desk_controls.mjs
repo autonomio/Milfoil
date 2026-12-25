@@ -76,6 +76,10 @@ for (const [replayed, says, never] of [[true, "reproduced exactly", null], [fals
   account(page, turn, {add, icon, nameOf});
   expect(page.textContent.includes("PHASE did not run"), "the account hides a lens that did not run");
   expect(account(page, {design: {lenses: [], solvers: []}, checks: []}, {add, icon, nameOf}) === null, "a turn without a setup has an account");
+  // A solver taken in a paused one's place counts with the turn's choice, and the paused one says why it gave way.
+  const swapped = used({...turn, pauses: [{solver: "scipy", alternative: "pymc", accepted: true, why: "It fits curves, not doses."},
+                                          {solver: "z3", alternative: "sympy", accepted: false, reply: "Keep it."}]});
+  expect(says(swapped.solvers) === "z3 ran, scipy It fits curves, not doses., pymc ", "solvers after a pause: " + says(swapped.solvers));
 }
 
 // The answer opens with what each lens shows. A broken one stands in its place with the link to its ticket.
