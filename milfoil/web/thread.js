@@ -90,13 +90,15 @@ export function settledHere(was, now, asked) {
 // The views of what is inspected that a page settles into its canvas view itself: a claim's pull or its reset, a figure's
 // case or rerun. The page sends one write at a time. A view asked for while one is in flight waits for it, the newest
 // only, and goes next, so none is dropped and the view ends as the reader left it. Each view asked for is a token of its
-// own, with the page it was asked on: a page drawn again since shows none of it.
+// own, with the page it was asked on: a page drawn again since shows none of it. A view also belongs to what the page
+// showed when it was asked, its inquiry, page and turn. The desk clears what is inspected wherever one of those changes,
+// so a view still waiting when the page moves on never goes: it would land on whatever the page shows then.
 export function settles() {
-  let drawn = 0, flying = null, waiting = null, answering = null;
+  let drawn = 0, flying = null, waiting = null, answering = null, at = null;
   return {
     // A view asked for now. It goes at once, or waits where a write is in flight. thread is the claim's, for a claim's view.
     ask(inspect, thread = null, busy = false) {
-      const asked = {inspect, thread, page:drawn};
+      const asked = {inspect, thread, page:drawn, at};
       if (busy) waiting = asked;
       else flying = asked;
       return asked;
@@ -132,8 +134,12 @@ export function settles() {
     },
     // The page is drawn again: what it showed is gone.
     redrawn() { drawn++; },
-    // The page shows another inquiry, which a view waiting does not belong to.
-    drop() { waiting = null; },
+    // What the page shows now, as one key of its inquiry, page and turn. A view waiting that was asked while the page
+    // showed something else does not belong to it, and never goes.
+    shows(where) {
+      if (waiting && waiting.at !== where) waiting = null;
+      at = where;
+    },
   };
 }
 
