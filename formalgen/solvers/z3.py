@@ -824,17 +824,28 @@ def _closest(m, search, start=None):
             never = None
     digits = next((n for n in range(4, 13) if m.holds(float(f"{reached:.{n}g}")) == m.holds(reached)), 12)  # As the sentence shows it.
     level = float(f"{reached:.{digits}g}")
+
+    def inside(name, value, more):  # Snapped, and inside the range: its ends rounded inward to the same digits, so that
+        # an end such as 1/7 does not leave a case the sentence cannot print.
+        row = m.quantities[name]
+        step = Decimal(1).scaleb(math.floor(math.log10(row["high"] - row["low"])) - 2 - more)
+        low, high = (float(Decimal(repr(float(row[side]))).quantize(step, rounding=way)) + 0.0
+                     for side, way in (("low", ROUND_CEILING), ("high", ROUND_FLOOR)))
+        return min(max(m.snap(name, value, more), low), high)
+
     rounded, value, extra = case, held, None
     for more in range(1, 12):  # Rounded as a person would write it down, where the result stays as near the limit.
-        trial = {name: min(max(m.snap(name, value, more), m.quantities[name]["low"]), m.quantities[name]["high"]) for name, value in case.items()}
+        trial = {name: inside(name, value, more) for name, value in case.items()}
         result = float(m.at({**m.best(), **trial}))
         if math.isfinite(result) and (float(f"{result:.{digits}g}") >= level if op == "<" else float(f"{result:.{digits}g}") <= level):
             rounded, value, extra = trial, result, more
             break
-    for name, side in _touched(m, rounded):  # A case a hair from the end of a range goes on it, if that comes no further from the limit.
+    for name, side in _touched(m, rounded):  # A case a hair from the end of a range goes on it, if that comes no further
+        # from the limit and the sentence can still print it.
         moved = rounded | {name: m.quantities[name][side]}
         result = float(m.at({**m.best(), **moved}))
-        if math.isfinite(result) and m.holds(result) and abs(result - m.limit) <= abs(value - m.limit):
+        if math.isfinite(result) and m.holds(result) and abs(result - m.limit) <= abs(value - m.limit) and \
+                (extra is None or any(_printed(m, moved, more) for more in range(extra, 12))):
             rounded, value = moved, result
     if extra is not None:  # The digits that print the very values of the case.
         extra = next((more for more in range(extra, 12) if _printed(m, rounded, more)), None)

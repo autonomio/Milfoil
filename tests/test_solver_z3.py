@@ -175,6 +175,22 @@ class SmallModelTests(unittest.TestCase):
         case, value, *_ = _closest(m, lambda share, center, op, limit: answers.pop(0) if answers else ("none", None))
         self.assertEqual((case, value), ({"x": 0.9}, 1.8))
 
+    def test_a_closest_case_beside_an_end_such_as_a_seventh_keeps_few_digits(self):
+        """Found in the third round's check of 509 claims. A range that ends at 1/7 or 2/3 has an end no short decimal
+        prints. Rounding a case past that end, or moving it onto the end, left a case the sentence could print only with
+        every digit it had, "y 0.14286646141139414, x -0.499969482421875", on 48 proofs. A case now stays inside its
+        range at the end rounded inward, and goes onto an end only where the sentence prints it."""
+        seventh = {"quantities": {"x": {"low": -0.5, "high": 1 / 7, "best": -0.4357142857142857}, "y": {"low": 1 / 7, "high": 0.5, "best": 0.3214285714285714}},
+                   "result": "r", "formula": "0.3333333333333333*y**2 + -2*y/(x**2 + 1) + -2*x*y", "claim": ["<", -0.03945578231292517]}
+        thirds = {"quantities": {"x": {"low": 2 / 3, "high": 3, "best": 0.9}, "y": {"low": 0, "high": 2 / 3, "best": 0.2222222222222222},
+                                 "z": {"low": 0, "high": 1 / 3, "best": 0.09999999999999999}},
+                  "result": "r", "formula": "0.3333333333333333*floor(y) + 2*y + 0.3333333333333333*y*x + 0.1*z", "claim": ["<", 2.035366666666666]}
+        for model, words in ((seventh, "y 0.1429, x -0.5, where r is -0.07893"), (thirds, "y 0.6666, x 3, z 0.3333, where r is 2.033")):
+            found = ask(model)
+            self.assertIn(f" It comes closest at {words}. ", found["details"]["says"])
+            closest, m = found["details"]["shows"]["closest"], Model(model)
+            self.assertEqual(tidy(float(m.at({**m.best(), **closest["at"]}))), closest["value"])  # The case it names, as the page keeps it.
+
     def test_where_an_at_most_claim_reaches_its_limit_no_level_is_named_that_it_never_reaches(self):
         """From the review: x times y is at most 1, and reaches 1 at x 1, y 1."""
         found = ask({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r", "formula": "x * y",
