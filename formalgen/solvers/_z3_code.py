@@ -19,8 +19,8 @@ import z3 as engine
 
 from ..fuller_run import _PYTHON, STEPS, Stopped, _compiled, _counter
 from ..small_model import COMPARE, Model, label, show
-from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _listed, _named, _points, _readable, _reach,
-                 _said, _spread, _start_shown, _steady, _touched, _value, _around)
+from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _listed, _named, _points, _printed,
+                 _readable, _reach, _said, _spread, _start_shown, _steady, _touched, _value, _around)
 
 
 BUDGET = 6_000_000  # Z3's own units for every question about the code together.
@@ -622,7 +622,7 @@ class _Code:
         w, fm = self.w, self.fm
         tracked = soft + [(("rule", words, 0), condition) for words, condition in self.rules]
         rests = self.core(tracked, [*self.defs, self.failing()]) or []
-        closest, reached, never, own, settled = self.closest(soft, hard)
+        closest, reached, never, own, settled, extra = self.closest(soft, hard)
         # Name the ends of the ranges the closest case lies on. An end it keeps away from is not what holds the claim up.
         touched = set(_touched(w, closest))
         said = [key for key, _ in rests if isinstance(key, str) or len(key) == 2 and key in touched]
@@ -630,7 +630,7 @@ class _Code:
         hard_failing = [*hard, self.failing()]
         kept = [item for item in rests if item[0] in said]
         change, moves = self.change(self.frees(soft, hard_failing, kept), soft, hard_failing) if kept else (None, [])
-        words, own = self.case_words(closest, 1, own)
+        words, own = self.case_words(closest, extra, own)
         says = "No case that fits what was said fails."
         if said:
             says += f" It rests on {_joined(self.quoted(said))}"
@@ -659,14 +659,15 @@ class _Code:
     def closest(self, soft, hard):
         """Where a proved claim comes closest to failing: a case whose result lies as near the limit as twelve halvings
         find, the level Z3 proved the result never reaches, and the code's own unknowns in that case. Where the result
-        reaches the limit itself, as an at most claim allows, the case is there and no such level is named. Last, whether
-        Z3 settled every halving: where it could not, the case is only the closest it found."""
+        reaches the limit itself, as an at most claim allows, the case is there and no such level is named. Then whether
+        Z3 settled every halving: where it could not, the case is only the closest it found. Last, the extra digits that
+        print the case, or None for every digit: Z3's own case stands where its rounding comes less near."""
         w, fm = self.w, self.fm
         op = "<" if fm.op in ("<", "<=") else ">"
         everything = [*hard, *(condition for _, condition in soft)]
         answer, solver = self.check(everything)
         if answer != "sat":
-            return {}, None, fm.limit, {}, True
+            return {}, None, fm.limit, {}, True, None
         found, never, settled = solver.model(), fm.limit, True
         reached = _number(found.eval(self.result, model_completion=True))
         for _ in range(12):
@@ -696,7 +697,8 @@ class _Code:
             if answer == "sat":
                 found, point = solver.model(), rounded
                 reached = _number(found.eval(self.result, model_completion=True))
-        return point, reached, never, self.own_values(found), settled
+        extra = next((more for more in range(1, 12) if _printed(w, point, more)), None) if point == rounded else None
+        return point, reached, never, self.own_values(found), settled, extra
 
     def nearest(self):
         """The nearest case from the best guess where the claim fails: the point the sentence names, the value there and

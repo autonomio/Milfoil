@@ -792,8 +792,10 @@ def _spread(m, search, best_row, known, budget):
 def _closest(m, search, start=None):
     """Where a proved claim comes closest to failing. A case whose result lies as near the limit as twelve halvings find,
     and the level Z3 proved the result never reaches. Where the result reaches the limit itself, as an at most claim
-    allows, the case is there and no such level is named. Last, whether every halving was settled: where one was not,
-    the case is only the closest found. start: a case and its result to begin from, if not the best guess."""
+    allows, the case is there and no such level is named. Then whether every halving was settled: where one was not,
+    the case is only the closest found. Last, the extra digits the sentence names the case with: as few as keep its
+    result as near the limit as the halvings found, to the digits the sentence shows, or None for every digit it has.
+    start: a case and its result to begin from, if not the best guess."""
     op = "<" if m.op in ("<", "<=") else ">"
     case, reached = start or ({name: m.best()[name] for name in m.free}, float(m.at(m.best())))
     never, settled = m.limit, True
@@ -813,16 +815,25 @@ def _closest(m, search, start=None):
             case = point
         if answer != "none":
             never = None
-    rounded = {name: min(max(m.snap(name, value, 1), m.quantities[name]["low"]), m.quantities[name]["high"]) for name, value in case.items()}
-    value = float(m.at({**m.best(), **rounded}))
-    if not math.isfinite(value):  # Rounding left where the formula applies.
-        rounded, value = case, float(m.at({**m.best(), **case}))
+    digits = next((n for n in range(4, 13) if m.holds(float(f"{reached:.{n}g}")) == m.holds(reached)), 12)  # As the sentence shows it.
+    level = float(f"{reached:.{digits}g}")
+    rounded, value, extra = case, float(m.at({**m.best(), **case})), None
+    for more in range(1, 12):  # Rounded as a person would write it down, where the result stays as near the limit.
+        trial = {name: min(max(m.snap(name, value, more), m.quantities[name]["low"]), m.quantities[name]["high"]) for name, value in case.items()}
+        result = float(m.at({**m.best(), **trial}))
+        if math.isfinite(result) and (float(f"{result:.{digits}g}") >= level if op == "<" else float(f"{result:.{digits}g}") <= level):
+            rounded, value, extra = trial, result, more
+            break
     for name, side in _touched(m, rounded):  # A case a hair from the end of a range goes on it, if that comes no further from the limit.
         moved = rounded | {name: m.quantities[name][side]}
         result = float(m.at({**m.best(), **moved}))
         if math.isfinite(result) and m.holds(result) and abs(result - m.limit) <= abs(value - m.limit):
             rounded, value = moved, result
-    return rounded, value, never, settled
+    if extra is not None:  # The digits that print the very values of the case.
+        extra = next((more for more in range(extra, 12) if _printed(m, rounded, more)), None)
+        rounded = rounded if extra is not None else case
+        value = value if extra is not None else float(m.at({**m.best(), **case}))
+    return rounded, value, never, settled, extra
 
 
 def _level(m, never):
@@ -996,11 +1007,11 @@ def _answer(engine, m):
             if m.free:
                 says += " Proving it took Z3 so much work that it did not look for where it comes closest or which ends it rests on."
         else:
-            closest, reached, never, settled = _closest(m, past)
+            closest, reached, never, settled, extra = _closest(m, past)
             core = exact.walls(budget) if exact and "enclosure" not in used and budget() > 0 else None
             walls = _walls(m, core, closest)
             if m.free:
-                says += f" {'It comes closest at' if settled else 'The closest case Z3 found is'} {m.say(closest, 1)}, where "
+                says += f" {'It comes closest at' if settled else 'The closest case Z3 found is'} {_named(m, closest, extra)}, where "
                 says += f"{label(m.result)} is {m.reading(reached)}."
             if walls:
                 says += " " + _wall_words(m, walls)

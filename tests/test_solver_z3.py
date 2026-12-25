@@ -14,7 +14,7 @@ from unittest.mock import patch
 import numpy as np
 
 from formalgen import milfoil as solving
-from formalgen.small_model import Model
+from formalgen.small_model import Model, tidy
 from formalgen.solvers import card
 from milfoil import agent
 
@@ -143,6 +143,23 @@ class SmallModelTests(unittest.TestCase):
             found = ask({"quantities": quantities, "result": "r", "formula": " + ".join(quantities), "claim": ["<=", count]})
             self.assertTrue(found["details"]["says"].endswith(f"It rests on these ends of your ranges: {words}"), found["details"]["says"])
             self.assertEqual(found["details"]["shows"]["rests"], [{"name": name, "side": "high"} for name in quantities])
+
+    def test_a_proof_comes_closest_where_its_result_comes_nearest(self):
+        """From the third review. The closest case was rounded to one digit more than its range needs, and nothing looked
+        at the result there: "It comes closest at x 3.14, where r is 283,400", though r is 1,000,000 at x 3.14159. The case
+        now keeps the digits its result needs to stay as near the limit as the halvings found, or every digit it has."""
+        peak = {"quantities": {"x": {"low": 0, "high": 10}}, "result": "r", "formula": "1 / ((x - 3.14159)**2 + 0.000001)", "claim": ["<", 1100000]}
+        wave = {"quantities": {"t": {"low": 0, "high": 100, "unit": "s"}}, "result": "v", "unit": "V", "formula": "325 * sin(1000 * t)",
+                "claim": ["<", 330]}
+        for model, words in ((peak, "x 3.1416, where r is 999,900."), (wave, "t 31.4489 s, where v is 325 V.")):
+            found = ask(model)
+            self.assertEqual(found["details"]["says"], f"No exception exists inside your ranges. It comes closest at {words}")
+            closest, m = found["details"]["shows"]["closest"], Model(model)
+            self.assertEqual(tidy(float(m.at({**m.best(), **closest["at"]}))), closest["value"])  # In the six digits the page keeps.
+            self.assertLess(closest["never"] - closest["value"], 0.002 * closest["never"])  # Near what it never reaches.
+        with patch.object(solving, "FULLER", ("z3",)):  # Beside code, Z3's own case stands where its rounding comes less near.
+            says = ask(peak, 'said("x is past 3", x >= 3)\nr = 1 / ((x - 3.14159)**2 + 0.000001)')["details"]["says"]
+        self.assertIn("It comes closest at x 3.1415863037109375, where r is 1,000,000.", says)
 
     def test_where_an_at_most_claim_reaches_its_limit_no_level_is_named_that_it_never_reaches(self):
         """From the review: x times y is at most 1, and reaches 1 at x 1, y 1."""
