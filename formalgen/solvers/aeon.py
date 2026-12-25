@@ -601,20 +601,20 @@ def _watch(process, given):
         watch.register(pipe.fileno(), selectors.EVENT_WRITE if end == "job" else selectors.EVENT_READ, end)
 
     def read(key):
-        """One read from AEON; False at the end of its stream, or where nothing more is waiting."""
+        """One read from AEON: how many bytes it took, 0 at the end of its stream or where nothing more is waiting."""
         try:
             chunk = os.read(key.fd, 1 << 16)
         except BlockingIOError:
-            return False
+            return 0
         if not chunk:
             watch.unregister(key.fd)
-            return False
+            return 0
         if key.data == "answer":
             answer.extend(chunk)
         else:
             said.extend(chunk)
             del said[:-4096]  # Only the end of it is ever shown.
-        return True
+        return len(chunk)
     computed, moved, looked = 0.0, time.monotonic(), 0.0
     try:
         while True:
@@ -638,10 +638,13 @@ def _watch(process, given):
             pid, status, usage = os.wait4(process.pid, os.WNOHANG)
             if pid:
                 process.returncode = os.waitstatus_to_exitcode(status)
-                # It has ended, so all it wrote is waiting. Nothing that outlives it is waited for.
+                # It has ended, so all it wrote is waiting, and no more than a pipe holds. Nothing that outlives it is
+                # waited for, nor read for long: something it left behind, still writing, would always have more waiting,
+                # so each stream is read for at most ANSWER bytes more.
                 for key in [key for key in watch.get_map().values() if key.data != "job"]:
-                    while len(answer) <= ANSWER and read(key):
-                        pass
+                    took = 0
+                    while took <= ANSWER and len(answer) <= ANSWER and (chunk := read(key)):
+                        took += chunk
                 return answer, said, "long" if len(answer) > ANSWER else None, usage.ru_utime + usage.ru_stime
             now = time.monotonic()
             if now - looked >= 0.5:
@@ -690,6 +693,12 @@ def _read(answer, job=None):
     fault = _misfits(got, job)
     if fault:
         raise ValueError(f"AEON's answer could not be read: {fault}")
+    # The pairs and the marks are passed on whole, so each is rebuilt from the keys read: nothing else an answer holds,
+    # however deep or large, reaches the evidence.
+    if got.get("pairs") is not None:
+        got["pairs"] = [{key: pair[key] for key in _PAIR} for pair in got["pairs"]]
+    if got["marks"] is not None:
+        got["marks"] = {key: got["marks"][key] for key in _MARKED}
     return got
 
 
@@ -766,7 +775,7 @@ def _misfits(got, job):
     if not all(split(got["split"].get(key), got[key]) for key in ("lasts", "keeps", "calm_lasts")):
         return "its split does not count each form of every open rule"
     if got["marks"] is not None and not all(isinstance(got["marks"].get(key), str) and marks(got["marks"][key])
-                                            for key in ("lasts", "keeps", "calm_lasts", "calm_anywhere")):
+                                            for key in _MARKED):
         return "its marks are not one 0 or 1 for each way"
     for i, row in enumerate(got["changes"]):
         fault = counted(row, _CHANGED, n, f"changes[{i}].") or counted(row, ("sure",), row["starts"], f"changes[{i}].", "starts")
@@ -812,6 +821,7 @@ _HELD = dict(thing=str, on=bool, ends=int, lasts=int, keeps=int, calm_lasts=int)
 _HELD_HERE = _HELD | dict(sure=int, starts=int, split=dict, marks=(str, type(None)), lasting=(str, type(None)))
 _FORM = dict(thing=str, inputs=list, tables=list)
 _PAIR = dict(things=list, on=list, ends=int)
+_MARKED = ("lasts", "keeps", "calm_lasts", "calm_anywhere")  # What the marks give, one 0 or 1 for each way.
 _LEFT_OUT = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, changes=list)
 # Signals that mean AEON itself broke, rather than being stopped from outside.
 _CRASHES = {signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE}

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import random
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -15,9 +16,11 @@ import tempfile
 import textwrap
 import time
 import tracemalloc
+import types
 import unittest
 from unittest.mock import patch
 
+from formalgen import milfoil
 from formalgen.solver_evidence import Claim
 from formalgen.solvers import _aeon_run, aeon, cards
 
@@ -41,9 +44,23 @@ def climbed(arrows, rules):
 
 
 # The second review's drawing of 12 things and 826,686 ways, where its climb on AEON's control stopped: its single changes
-# take 73.8M nodes of work, under the control's 80M gate, and two held together 47.4M more.
+# take 73.8M nodes of work, under the control's 80M gate, and two held together 47.4M more, or 24.5M without the pairs
+# that hold t10, which leads nowhere near calm.
 PAST_ONE_BUDGET = climbed("9>0 0>0 6>0 0>1 8|1 7>1 9>2 5>2 6>2 7|3 3>3 11|3 5|4 3>4 11>4 3>5 6|5 11>5 2|6 6>6 9|6 3|7 5|7 6>7 4>8 "
                           "7|8 11>8 6>?9 3|9 0>?9 2|10 6>10 7>10 1|11 2>11 7>11", {0: "all", 1: "any", 10: "all", 11: "any", 2: "all", 3: "all"})
+# The same with one arrow changed: point 30 of that climb. Its single changes take 71.1M.
+POINT_30 = copy.deepcopy(PAST_ONE_BUDGET)
+POINT_30["arrows"][11]["arrow"] = "t1 -| t3"
+
+
+def with_leaves(binding, *arrows):
+    """binding with a thing added for each arrow, pushed by it alone, given the rule "all" and read by nothing: the third
+    review's leaves. Each adds no way, as its rule has one form."""
+    grown = copy.deepcopy(binding)
+    for text in arrows:
+        grown["arrows"].append(dict(arrow=text, basis="told", source="x"))
+        grown["rules"][text.split()[-1]] = dict(rule="all", basis="told", source="x")
+    return grown
 
 
 def claim(binding, name="c"):
@@ -513,6 +530,21 @@ class RunTests(unittest.TestCase):
         self.assertGreaterEqual(named, 5)
         self.assertGreaterEqual(none_better, 20)
 
+    def test_pairs_holding_what_leads_nowhere_near_calm_agree_with_every_pair_by_hand(self):
+        # The pairs that hold a thing with no path of arrows to calm's things are not worked out, as they can never be
+        # named. Quarrel with two such things, silence on a doubted arrow, so that its forms count among the ways, and
+        # resentment: by hand, where every pair is worked out, the same pairs come back.
+        import biodivine_aeon as ba
+        binding = copy.deepcopy(QUARREL)
+        binding["arrows"] += [arrow("shut_down ->? silence"), arrow("criticised -> resentment")]
+        job = aeon._job(aeon.binding(binding))[0]
+        moving = _aeon_run._leading_to(ba.BooleanNetwork.from_aeon(job["aeon"]), job["calm"])
+        self.assertEqual(sorted(set(job["order"]) - moving), ["resentment", "silence"])
+        found, hand = aeon.run(claim(binding)).details, aeon_by_hand.from_binding(binding, pairs=True)
+        self.assertEqual((found["ways"], found["pairs"]), (hand["ways"], hand["pairs"]))
+        self.assertGreater(found["ways"], aeon.run(claim(QUARREL)).details["ways"])
+        self.assertTrue(found["pairs"])
+
     def test_a_long_list_of_loops_keeps_the_main_one_and_those_through_the_trouble(self):
         # Five things that each push every other make 84 loops; x and a push each other, one loop more and the only one
         # through x. The search finds it 65th, so a list cut at the first 40 found would leave it out.
@@ -660,24 +692,32 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(_aeon_run.Stopped, "worked through"):
             _aeon_run.run(job | dict(work=whole["work"] - 1))
 
+    # Holding t9 off and t1 off together ends it in every way in each drawing below, as does t6 off with t1 off.
+    BOTH_PAIRS = [dict(things=[thing, "t1"], on=[False, False], ends=826_686) for thing in ("t9", "t6")]
+    SAID = ("Holding t6 off for good ends it from anywhere in 290,934 of 826,686, but no one change does in all 826,686; holding "
+            "t9 off and t1 off together does, as does one other pair.")
+
     def test_two_held_together_have_a_budget_of_their_own(self):
-        # The second review's two drawings, where its climb on AEON's control stopped four times. The single changes take
-        # 73.8M and 71.1M nodes of work, under the control's 80M gate, and two held together 47.4M and 77.3M more. Sharing
-        # the job's 120M, they ran out and the answer said the pairs were not tried, though holding t9 off and t1 off
-        # together ends it in every way. Now the pairs count in a budget of their own.
-        other = copy.deepcopy(PAST_ONE_BUDGET)
-        other["arrows"][11]["arrow"] = "t1 -| t3"
-        for binding, best in [(PAST_ONE_BUDGET, "t1 off for good ends it from anywhere in 285,768"),
-                              (other, "t6 off for good ends it from anywhere in 290,934")]:
-            with self.subTest(arrow=binding["arrows"][11]["arrow"]):
-                found = aeon.run(claim(binding)).details
-                self.assertEqual(found["pairs"], [dict(things=[thing, "t1"], on=[False, False], ends=826_686) for thing in ("t9", "t6")])
-                self.assertIn(f"Holding {best} of 826,686, but no one change does in all 826,686; holding t9 off and t1 off "
-                              "together does, as does one other pair.", found["says"])
-                self.assertEqual((found["ways"], found["checked_by_control"]), (826_686, True))
-                self.assertLessEqual(found["work"], _aeon_run.CONTROL)
-                self.assertGreater(found["work"] + found["pair_work"], _aeon_run.WORK)
-                self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
+        # The second review's drawings ran out when the single changes and the pairs shared the job's 120M, and the answer
+        # said the pairs were not tried. Since the pairs holding a thing that leads nowhere near calm are known without being
+        # worked out, those fit even a shared budget; point 30 with the third review's leaf, which t1 pushes, still does
+        # not. Its single changes take 94.3M nodes of work, and its pairs 35.7M more: 130M in all.
+        found = aeon.run(claim(with_leaves(POINT_30, "t1 -> s0"))).details
+        self.assertEqual(found["pairs"], self.BOTH_PAIRS)
+        self.assertIn(self.SAID, found["says"])
+        self.assertEqual(found["ways"], 826_686)
+        self.assertGreater(found["work"] + found["pair_work"], _aeon_run.WORK)
+        self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
+
+    def test_pairs_holding_what_leads_nowhere_near_calm_are_known_without_being_worked_out(self):
+        # The third review's: point 30 with two things that nothing reads, pushed by t1 and t9. Working out every pair took
+        # 255M nodes, past the pairs' 120M, so the answer said they were not tried. A thing with no path of arrows to calm's
+        # things cannot change whether every start comes to rest in calm, so each of the pairs holding one ends it just as
+        # its other thing held alone does, and is never named. The rest take 36.1M.
+        found = aeon.run(claim(with_leaves(POINT_30, "t1 -> s0", "t9 -> s1"))).details
+        self.assertEqual(found["pairs"], self.BOTH_PAIRS)
+        self.assertIn(self.SAID, found["says"])
+        self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
         job = self.job()
@@ -734,6 +774,16 @@ class DeskTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, words) as caught:
             aeon._isolated(aeon._job(aeon.binding(QUARREL))[0])
         return str(caught.exception), time.monotonic() - started
+
+    def gone(self, pid):
+        """Fails unless the process pid, a helper the stand-in left, is gone within five seconds."""
+        for _ in range(50):
+            try:
+                os.kill(int(pid), 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        self.fail(f"the helper {pid} is still there")
 
     def test_what_the_process_writes_is_read_only_so_far(self):
         # The review's stand-ins drove the desk to a 1,554 MB peak with a 300 MB error, which then came back whole, and to
@@ -819,6 +869,26 @@ class DeskTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, unread + words):
                     aeon._read(changed(change), job)
 
+    def test_only_what_is_read_of_each_pair_and_of_the_marks_reaches_the_evidence(self):
+        # The third review's: quarrel's real answer with one key more in its marks or in a pair, holding a value nested
+        # 2,000 deep or the number 1e400, which reads as infinite. Both parts were passed on whole, and Milfoil's catch-all
+        # gave the bare error of writing the evidence out: "maximum recursion depth exceeded", or "Out of range float
+        # values are not JSON compliant: inf". Each is now rebuilt from the keys read, and the evidence is as without it.
+        real = _aeon_run.run(aeon._job(aeon.binding(QUARREL))[0])
+        asked = Claim(id="c", statement="it keeps going", parameters={"aeon": QUARREL})
+        with self.stand_in(f"sys.stdout.write({json.dumps(real)!r})"):
+            plain = milfoil._evaluate_backend("aeon", asked)
+        self.assertEqual(plain.status, "inconclusive")
+        for where, value in itertools.product(("marks", "pairs"), ("[" * 2_000 + "]" * 2_000, "1e400")):
+            answer = copy.deepcopy(real)
+            (answer["marks"] if where == "marks" else answer["pairs"][0])["zz"] = "zz-in-place"
+            text = json.dumps(answer)
+            self.assertEqual(text.count('"zz-in-place"'), 1)
+            text = text.replace('"zz-in-place"', value)
+            with self.subTest(where=where, value=value[:5]), self.stand_in(f"sys.stdout.write({text!r})"):
+                found = milfoil._evaluate_backend("aeon", asked)
+                self.assertEqual((found.status, found.details), (plain.status, plain.details))
+
     def test_a_stop_says_whether_it_was_the_limit_on_computing_or_something_else(self):
         # Before, any kill read as the limit: "AEON was stopped after 120 seconds of computing".
         for code, words in [("os.kill(os.getpid(), signal.SIGKILL)", r"^AEON was stopped by a signal from outside Milfoil "
@@ -886,14 +956,31 @@ class DeskTests(unittest.TestCase):
             print(json.dumps({"error": str(helper)}))
             """, r"^\d+$")
         self.assertLess(waited, 10)
-        for _ in range(50):
-            try:
-                os.kill(int(message), 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
-            self.fail(f"the helper {message} is still there")
+        self.gone(message)
+
+    def test_a_helper_left_writing_is_read_no_further_once_the_process_has_ended(self):
+        # Issue 201: once the process had ended, its streams were read while more was waiting, but only the answer was
+        # capped. A helper left writing to the error stream kept the desk reading for as long as it wrote, and what was
+        # left of the process group was stopped only after that. Here each read waits until something is there, as a busy
+        # desk finds it, and the helper writes for 20 seconds. Each stream is now read for at most ANSWER bytes more.
+        read = os.read
+
+        def waiting(fd, size):
+            select.select([fd], [], [], 1)
+            return read(fd, size)
+        with patch.object(aeon, "os", types.SimpleNamespace(**vars(os) | dict(read=waiting))):
+            message, waited = self.stopped("""
+                helper = os.fork()
+                if helper == 0:
+                    ends = time.monotonic() + 20
+                    while time.monotonic() < ends:
+                        os.write(2, b"z" * 65536)
+                    os._exit(0)
+                time.sleep(0.5)
+                print(json.dumps({"error": str(helper)}))
+                """, r"^\d+$")
+        self.assertLess(waited, 10)
+        self.gone(message)
 
 
 if __name__ == "__main__":
