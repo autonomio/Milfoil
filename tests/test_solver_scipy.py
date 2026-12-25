@@ -1208,6 +1208,45 @@ class CodePlanTests(unittest.TestCase):
         self.assertEqual(row["status"], "error")
         self.assertIn("gens is made before the plan, and the first plan to read it would use it up for every plan after", row["details"]["error"])
 
+    def test_a_view_of_a_dict_made_before_the_plan_is_frozen_with_the_dict(self):
+        """A dict's values or items, made before the plan, read the dict they came from: frozen with it, so a plan that
+        changes a list through them stops with words, and a plan that copies first gets one world."""
+        model, decide = dict(PROFIT, formula="0 * u + 2", claim=["<=", 100]), dict(x=dict(low=0, high=10))
+        grow = "    seen = 0\n    for v in vals:\n        v.append(1)\n        seen = seen + len(v)\n"
+        for name, code in (("vals", "table = {'a': [0]}\nvals = table.values()\ndef plan(x):\n" + grow + "    return x + seen + 0 * u\n"),
+                           ("pairs", "table = {'a': [0]}\npairs = table.items()\ndef plan(x):\n" + grow.replace("v in vals", "k, v in pairs")
+                            + "    return x + seen + 0 * u\n"),
+                           ("a default of grow", "table = {'a': [0]}\ndef grow(vals=table.values()):\n" + grow + "    return seen\n"
+                                                 "def plan(x):\n    return x + grow() + 0 * u\n"),
+                           ("what grow keeps", "def make():\n    table = {'a': [0]}\n    vals = table.values()\n    def grow():\n"
+                                               + "".join("    " + line + "\n" for line in grow.splitlines()) + "        return seen\n    return grow\n"
+                                               "grow = make()\ndef plan(x):\n    return x + grow() + 0 * u\n")):
+            with self.subTest(name):
+                row = evidence(model, scipy=dict(code=code + "profit = plan(x=0)", decide=decide))
+                self.assertEqual(row["status"], "error")
+                self.assertIn(f"plan changes {name}, which lies outside it. Make a copy inside", row["details"]["error"])
+        # By hand, every plan copies [0] and adds 1, so each gives x + 2: what they would do anyway, x 0, gives 2 EUR.
+        code = ("table = {'a': [0]}\nvals = table.values()\ndef plan(x):\n" + grow.replace("v in vals", "v in [list(w) for w in vals]")
+                + "    return x + seen + 0 * u\nprofit = plan(x=0)")
+        row = evidence(model, scipy=dict(code=code, decide=decide))
+        self.assertEqual(row["status"], "supported")
+        self.assertIn("what you would do anyway, x 0, is already the best plan, for profit 2 EUR", row["details"]["says"])
+
+    def test_a_list_or_dict_that_holds_itself_is_frozen_and_too_deep_a_nest_is_said_plainly(self):
+        decide = dict(x=dict(low=0, high=10))
+        # By hand: the list holds 0 and itself, two items; the dict holds only itself.
+        for code, items in (("store = [0]\nstore.append(store)\ndef plan(x):\n    return x + len(store) + 0 * u\n", 2),
+                            ("table = {}\ntable['me'] = table\ndef plan(x):\n    return x + len(table) + 0 * u\n", 1)):
+            with self.subTest(items=items):
+                row = evidence(dict(PROFIT, formula=f"0 * u + {items}", claim=["<=", 100]), scipy=dict(code=code + "profit = plan(x=0)", decide=decide))
+                self.assertEqual(row["status"], "supported")
+                self.assertIn(f"what you would do anyway, x 0, is already the best plan, for profit {items} EUR", row["details"]["says"])
+        code = "store = [0]\nfor i in range(5000):\n    store = [store]\ndef plan(x):\n    return x + len(store) + 0 * u\nprofit = plan(x=0)"
+        error = evidence(dict(PROFIT, claim=["<=", 100]), scipy=dict(code=code, decide=decide))["details"]["error"]
+        self.assertIn("store is made before the plan with lists, dicts or sets inside each other too deeply for SciPy to keep it the same "
+                      "for every plan. Make it flatter", error)
+        self.assertNotIn("RecursionError", error)
+
 
 if __name__ == "__main__":
     unittest.main()

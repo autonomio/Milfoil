@@ -116,40 +116,50 @@ class _Set(set):
     intersection_update = difference_update = symmetric_difference_update = _refuse
 
 
-def _frozen(value, name, seen=None):
+_VIEWS = {type({}.keys()): dict.keys, type({}.values()): dict.values, type({}.items()): dict.items}
+
+
+def _frozen(value, name, made=None):
     """What the code made outside the plan, with every list, dict and set in it one that the plan cannot change. However
-    the plan reaches it, through a name of its own or another function, a change is refused. A function keeps its own:
-    its defaults, and what a function written inside another keeps of it."""
-    if isinstance(value, list):
-        frozen = _List(_frozen(item, name, seen) for item in value)
-    elif isinstance(value, dict):
-        frozen = _Dict({_frozen(key, name, seen): _frozen(item, name, seen) for key, item in value.items()})
-    elif isinstance(value, set):
-        frozen = _Set(_frozen(item, name, seen) for item in value)  # A generator or a zip can sit in a set, or key a dict.
-    elif isinstance(value, (tuple, frozenset)):
-        return type(value)(_frozen(item, name, seen) for item in value)
-    elif hasattr(value, "__next__"):
+    the plan reaches it, through a name of its own, a view of a dict or another function, a change is refused. A function
+    keeps its own: its defaults, and what a function written inside another keeps of it. made holds what is frozen
+    already, so that a list or dict that holds itself, or one reached twice, is frozen once."""
+    made = {} if made is None else made
+    if id(value) in made:
+        return made[id(value)][1]
+    if isinstance(value, (list, dict, set)):
+        frozen = (_List if isinstance(value, list) else _Dict if isinstance(value, dict) else _Set)()
+        frozen.name, made[id(value)] = name, (value, frozen)
+        if isinstance(value, list):
+            list.extend(frozen, [_frozen(item, name, made) for item in value])
+        elif isinstance(value, dict):
+            dict.update(frozen, {_frozen(key, name, made): _frozen(item, name, made) for key, item in value.items()})
+        else:  # A generator or a zip can sit in a set, or key a dict.
+            set.update(frozen, [_frozen(item, name, made) for item in value])
+        return frozen
+    if type(value) in _VIEWS:  # A view of a dict reads the dict it was made from: it reads a frozen one instead.
+        whole = _frozen(dict(value.mapping), name, made)
+        made[id(value)] = value, _VIEWS[type(value)](whole)
+        return made[id(value)][1]
+    if isinstance(value, (tuple, frozenset)):
+        made[id(value)] = value, type(value)(_frozen(item, name, made) for item in value)
+        return made[id(value)][1]
+    if hasattr(value, "__next__"):
         raise _Spent(name)
-    elif isinstance(value, FunctionType):
-        seen = set() if seen is None else seen
-        if id(value) not in seen:  # A function that calls itself keeps itself.
-            seen.add(id(value))
-            own = f"a default of {value.__name__}"
-            if value.__defaults__:
-                value.__defaults__ = tuple(_frozen(item, own, seen) for item in value.__defaults__)
-            if value.__kwdefaults__:
-                value.__kwdefaults__ = {key: _frozen(item, own, seen) for key, item in value.__kwdefaults__.items()}
-            for cell in value.__closure__ or ():
-                try:
-                    kept = cell.cell_contents
-                except ValueError:  # Not given yet.
-                    continue
-                cell.cell_contents = _frozen(kept, f"what {value.__name__} keeps", seen)
-        return value
-    else:
-        return value
-    frozen.name = name
-    return frozen
+    if isinstance(value, FunctionType):
+        made[id(value)] = value, value  # A function that calls itself keeps itself.
+        own = f"a default of {value.__name__}"
+        if value.__defaults__:
+            value.__defaults__ = tuple(_frozen(item, own, made) for item in value.__defaults__)
+        if value.__kwdefaults__:
+            value.__kwdefaults__ = {key: _frozen(item, own, made) for key, item in value.__kwdefaults__.items()}
+        for cell in value.__closure__ or ():
+            try:
+                kept = cell.cell_contents
+            except ValueError:  # Not given yet.
+                continue
+            cell.cell_contents = _frozen(kept, f"what {value.__name__} keeps", made)
+    return value
 
 
 def _mean(values):
@@ -248,13 +258,16 @@ class _Code:
             self._spend()
         # Every list, dict and set the code made before the plan, and all its functions keep, is the same for every plan:
         # none may carry what one plan did into the next.
-        try:
-            for name in self.made:
+        for name in self.made:
+            try:
                 if name in space:
                     space[name] = _frozen(space[name], name)
-        except _Spent as spent:
-            raise ValueError(f"{spent} is made before the plan, and the first plan to read it would use it up for every plan after. "
-                             "Make it inside the plan, or make a list of it") from None
+            except _Spent as spent:
+                raise ValueError(f"{spent} is made before the plan, and the first plan to read it would use it up for every plan after. "
+                                 "Make it inside the plan, or make a list of it") from None
+            except RecursionError:
+                raise ValueError(f"{name} is made before the plan with lists, dicts or sets inside each other too deeply for SciPy "
+                                 "to keep it the same for every plan. Make it flatter") from None
         self.space, self.values = space, dict(values)
 
     def run(self, plan, values):
