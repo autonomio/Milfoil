@@ -255,6 +255,33 @@ class SmallModelTests(unittest.TestCase):
         self.assertNotIn("closest", found["details"]["shows"])
         self.assertNotIn("beyond", found["details"]["shows"])
 
+    def test_past_a_quick_proof_each_question_spends_what_the_proof_took(self):
+        """From the third review. Past a proof each question to Z3 could spend LIMIT, 100,000 units, though this proof took
+        24,079. Near LIMIT a question Z3 finds hard costs seconds, where at 24,000 it costs a tenth of one: the claim took
+        29 CPU seconds against main's 0.05. Each question past a proof now spends what the proof took, and LEAST at least."""
+        import formalgen.solvers.z3 as solver
+        asked, check, closest = [], solver._Exact._check, solver._closest
+
+        def counted(exact, z3_solver, *assumptions):
+            before = exact.spent
+            answer = check(exact, z3_solver, *assumptions)
+            asked.append(exact.spent - before)
+            return answer
+
+        def marked(*args, **kwargs):  # Where the questions past the proof begin.
+            asked.append(None)
+            return closest(*args, **kwargs)
+
+        model = {"quantities": {"x": {"low": -0.5, "high": 0.5, "best": 0.3}, "y": {"low": 0.2, "high": 1, "best": 0.4}}, "result": "r",
+                 "formula": "2*y**3 + -2*x/(x**2 + 1) + -2*y*x + 2*abs(x - y)", "claim": [">=", -1.2]}
+        with patch.object(solver._Exact, "_check", counted), patch.object(solver, "_closest", marked):
+            found = ask(model)
+        self.assertEqual(found["details"]["says"], "No exception exists inside your ranges. It comes closest at y 0.5, x 0.5, where r is -1.05. "
+                                                   "It rests on this end of your ranges: x at most 0.5.")
+        proof, beyond = sum(asked[:asked.index(None)]), asked[asked.index(None) + 1:]
+        self.assertLess(max(beyond), max(solver.LEAST, proof) + 1_000)  # Z3 looks at its count now and then. Without the cap, five take 100,000.
+        self.assertGreater(len(beyond), 20)
+
     def test_the_sentence_names_only_a_case_z3_checked(self):
         """From the second review. Where no six-digit case fails, the sentence rounded the case Z3 checked, x 0.9999999 at
         the end of its range, once more, and named x 1: past the range, where the claim holds. It now names a case inside

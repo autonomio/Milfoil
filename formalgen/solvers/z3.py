@@ -30,6 +30,7 @@ from . import Card, Code
 
 
 LIMIT = 100_000  # Z3's own resource units for one question.
+LEAST = 10_000  # The same for one question past a proof, at least: each may spend what the proof took, up to LIMIT.
 BUDGET = 500_000  # The same for every question about the other starting points together. An answer that itself took
 # as much leaves them out.
 WORK = 20_000_000  # Intervals: parts of the formula times boxes, for the whole ranges.
@@ -58,11 +59,11 @@ def _counted(solver):
 
 
 class _Exact:
-    """Z3's exact reading of the formula. Each question may spend LIMIT of Z3's own units."""
+    """Z3's exact reading of the formula. Each question may spend limit of Z3's own units, LIMIT unless set."""
 
     def __init__(self, engine, m, context=None, known=None):
         """known: unknowns already made in the same context, by name, which the formula then shares."""
-        self.engine, self.m, self.spent = engine, m, 0
+        self.engine, self.m, self.spent, self.limit = engine, m, 0, LIMIT
         context, sides, gaps = context or engine.Context(), [], []
         self.context, self.sides = context, sides
 
@@ -108,7 +109,7 @@ class _Exact:
         self.defined = [engine.Not(gap) for gap, _ in self.gaps]
 
     def _check(self, solver, *assumptions):
-        solver.set("rlimit", LIMIT)
+        solver.set("rlimit", self.limit)
         answer = solver.check(*assumptions)
         self.spent = max(self.spent, _counted(solver))
         return answer
@@ -1007,6 +1008,9 @@ def _answer(engine, m):
             if m.free:
                 says += " Proving it took Z3 so much work that it did not look for where it comes closest or which ends it rests on."
         else:
+            if exact:  # Near LIMIT one question can cost seconds, so past a proof each spends what the proof took, which
+                # is little where the proof was quick.
+                exact.limit = min(LIMIT, max(LEAST, base))
             closest, reached, never, settled, extra = _closest(m, past)
             core = exact.walls(budget) if exact and "enclosure" not in used and budget() > 0 else None
             walls = _walls(m, core, closest)
