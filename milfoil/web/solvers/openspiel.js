@@ -255,12 +255,13 @@ export function show(place, check, context) {
         reach && reach[set.s]<.999 ? "comes to this "+percent(reach[set.s])+(read.times?" of "+read.times:" of the time") : "";
     }
   }
-  // What each side gets, and how much it could still gain by changing alone, where the solver worked that out.
-  function tell(row, gains) {
+  // What each side gets, and how much it could still gain by changing alone, where the solver worked that out. you is what
+  // you get as the sentence says it, where the solver wrote it out: over ways alike but for rare moves, from least to most.
+  function tell(row, gains, you) {
     gets.replaceChildren();
     left.replaceChildren();
     if (!row.length) return;
-    gets.append(make("span","os-lead","You get "),make("span","os-mine",read.amount(row[me])));
+    gets.append(make("span","os-lead","You get "),make("span","os-mine",you!=null ? you+(read.unit?" "+read.unit:"") : read.amount(row[me])));
     const others=row.map((x,side)=>side===me?"":read.who(side)+" "+number(x)).filter(Boolean);
     if (others.length) gets.append("; "+others.join("; "));
     gets.append(".");
@@ -316,7 +317,7 @@ export function show(place, check, context) {
       } else {
         const {place:at,also}=way;
         draw(at.play,{reach:at.reach,threats:at.threats||[]});
-        tell(at.gets,at.gains);
+        tell(at.gets,at.gains,at.you);
         say.textContent=(settled.length>1 ? "It can settle in "+settled.length+" ways, and these numbers alone do not say which. Way "+
           (view.way+1)+": " : "Where it settles: ")+"nobody gains by changing alone"+(at.exact?", counted exactly":", as learning found it")+
           "."+(also?" "+also+" more like it "+(also>1?"differ":"differs")+" only in moves "+
@@ -349,16 +350,24 @@ export function show(place, check, context) {
         tell(reply.gets);
         const others=sides.map((_,k)=>k).filter(k=>k!==me);
         const many=row.places.length;
-        // As the sentence says it: where no place of theirs is reached often enough to name, either play never gives them a
-        // choice, or it does rarely, or often enough at places that are each rare, which are then named after all.
-        const named=others.some(k=>read.plays(reply.play,k,reply.reach)), chooses=reply.chooses??null;
-        const floor=!named && chooses!==null && chooses>=-4 ? 0 : 1e-4;
-        const answer=k=>read.plays(reply.play,k,reply.reach,floor)||"nothing";
-        const none=!others.some(k=>read.plays(reply.play,k,reply.reach,floor));
-        const unnamed=chooses===null ? (others.length>1?"nothing, as they never get to move":"nothing, as it never gets to move") : "only rarely";
+        // As the sentence says it, answer by answer: a side is named where play comes to a place of its often enough, and left
+        // out where it does not. Where none is named, either play never gives them a choice, or it does rarely, or often
+        // enough at places that are each rare, which are then named after all.
+        const words=place=>{
+          const named=others.some(k=>read.plays(place.play,k,place.reach)), chooses=place.chooses??null;
+          const floor=!named && chooses!==null && chooses>=-4 ? 0 : 1e-4;
+          const said=others.map(k=>[k,read.plays(place.play,k,place.reach,floor)]).filter(([,text])=>text);
+          if (!said.length) return chooses!==null ? "only rarely" :
+            others.length>1 ? "nothing, as they never get to move" : "nothing, as it never gets to move";
+          return others.length>1 ? said.map(([k,text])=>read.who(k)+" "+text).join(" and ") : said[0][1];
+        };
+        // Answers that read the same are one; what you get is said over them all, from the least to the most.
+        const told=[...new Set(row.places.map(words))];
+        const joined=told.length===1 ? told[0] : told.length===2 ? told[0]+", or equally "+told[1] : "in any of "+told.length+" ways";
+        const got=row.places.map(place=>place.gets[me]), low=Math.min(...got), high=Math.max(...got);
+        const span=high-low<=1e-9*(1+Math.abs(high)) ? read.amount(low) : number(low)+" to "+read.amount(high);
         say.textContent="If "+listed(others.map(read.who))+(others.length>1?" see":" sees")+" your move before answering: to "+
-          read.plan(me,view.plan)+(others.length>1?" they answer "+(none?unnamed:listed(others.map(k=>read.who(k)+" "+answer(k)))):
-          " it answers "+(none?unnamed:answer(others[0])))+", and you get "+read.amount(reply.gets[me])+"."+(many<2?"":others.length===1?" "+many+
+          read.plan(me,view.plan)+(others.length>1?" they answer ":" it answers ")+joined+", and you get "+span+"."+(many<2?"":others.length===1?" "+many+
           " answers pay "+read.who(others[0])+" the same.":" After it they can settle in "+many+" ways.")+(row.every?"":" There may be more.");
         strip(t);
       }

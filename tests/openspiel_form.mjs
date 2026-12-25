@@ -142,6 +142,13 @@ for (const [name, check] of Object.entries(evidence)) {
   expect(JSON.stringify(bars(root)) === JSON.stringify(lanesOf(shows, drawn(first))),
          name + ": the bars are not where it settles");
   nevers(root, shows, first, name);
+  // What you get where it settles is what the sentence says: over ways alike but for rare moves, from the least to the most.
+  const unit = shows.unit ? " " + shows.unit : "", boxed = root.querySelector(".os-gets").textContent;
+  const plain = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  expect(boxed.startsWith("You get " + first.you + unit + ";") || boxed === "You get " + first.you + unit + ".",
+         name + ": where it settles the form says " + boxed + ", not that you get " + first.you + unit);
+  expect(new RegExp("[Yy]ou get " + plain(first.you + unit) + "[.;,]").test(check.details.says),
+         name + ": the sentence does not say you get " + first.you + unit + " where it settles");
   // Ways alike but for moves nobody gets to make, only where play never comes to where they differ.
   const opening = root.querySelector(".os-say").textContent;
   if (/more like it/.test(opening)) expect(/only in moves (nobody gets to make|made rarely)\./.test(opening) &&
@@ -164,11 +171,18 @@ for (const [name, check] of Object.entries(evidence)) {
     // Where play comes to no place of theirs often enough to name it, the others never move, or move rarely, as the solver
     // counted it.
     const told = root.querySelector(".os-say").textContent;
-    const unnamed = ordered(shows).every(set => set.side === shows.me || reply.play[set.s] == null || reply.reach[set.s] < 1e-4);
-    expect(/never gets? to move/.test(told) === (unnamed && reply.chooses === null),
+    const unnamed = place => ordered(shows).every(set => set.side === shows.me || place.play[set.s] == null || place.reach[set.s] < 1e-4);
+    expect(/never gets? to move/.test(told) === row.places.some(place => unnamed(place) && place.chooses === null),
            name + ": plan " + row.plan + " says the others never move where they do, or not where they never do: " + told);
-    expect(/only rarely/.test(told) === (unnamed && reply.chooses !== null && reply.chooses < -4),
+    expect(/only rarely/.test(told) === row.places.some(place => unnamed(place) && place.chooses !== null && place.chooses < -4),
            name + ": plan " + row.plan + " says the others move rarely where they do not, or not where they do: " + told);
+    // A side play comes to rarely is left out where another is named, as the sentence leaves it out: never "c nothing".
+    for (const k of shows.sides.keys()) if (k !== shows.me)
+      expect(!told.includes(" " + shows.sides[k] + " nothing"), name + ": plan " + row.plan + " says " + shows.sides[k] + " does nothing: " + told);
+    // What you get is said over every answer, from the least to the most, as the sentence says it.
+    const got = row.places.map(place => place.gets[shows.me]), low = Math.min(...got), high = Math.max(...got);
+    const span = (high - low <= 1e-9 * (1 + Math.abs(high)) ? written(low) : written(low) + " to " + written(high)) + unit;
+    expect(told.includes(", and you get " + span + "."), name + ": plan " + row.plan + " does not say you get " + span + ": " + told);
     looked();
   });
   // Keys move through your plans.

@@ -2,7 +2,7 @@
 
 from fractions import Fraction as F
 import importlib.util
-from itertools import product
+from itertools import combinations, product
 import json
 import math
 import os
@@ -490,11 +490,12 @@ class LivingForm(unittest.TestCase):
         checks = {name: dict(solver=e.solver, claim_id=e.claim_id, kind=e.kind, status=e.status, details=e.details)
                   for name, e in (("cafes", once(CAFES)), ("bluff", once(BLUFF)), ("entry", once(ENTRY)), ("flu", once(FLU)),
                                   ("kicks", once(KICKS)), ("auction", once(AUCTION)), ("rare", once(RARE)),
-                                  ("stopping", once(STOPPING)), ("storm", once(STORM)), ("left", once(LEFT)))}
+                                  ("stopping", once(STOPPING)), ("storm", once(STORM)), ("left", once(LEFT)),
+                                  ("dispute", once(dispute())), ("segment", once(segment())), ("often and rare", once(OFTEN_AND_RARE)))}
         done = subprocess.run([shutil.which("node"), str(ROOT / "tests/openspiel_form.mjs")], input=json.dumps(checks),
                               capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(done.stdout.strip(), "ok 10")
+        self.assertEqual(done.stdout.strip(), "ok 13")
 
 
 class Binding(unittest.TestCase):
@@ -1009,7 +1010,10 @@ class TheGuardReview(unittest.TestCase):
     def test_always_is_said_only_of_a_move_made_every_time(self):
         evidence = run(dict(me="me", table=table(dict(me=["T", "B"], col=["L", "R"]),
                                                  {("T", "L"): ("25000000.1", 1), ("T", "R"): (0, 0), ("B", "L"): (0, 0), ("B", "R"): (1, 1)})))
-        self.assertIn("(3) you: T 50% of the time, otherwise B; col: almost always R, and you get 1", evidence.details["says"])
+        # You get 250,000,001/250,000,011 there and 1 in (2): two amounts that four digits would both write as 1, so they are
+        # written with as many places as tell them apart.
+        self.assertIn("(2) you: always B; col: always R, and you get 1; (3) you: T 50% of the time, otherwise B; col: almost always R, "
+                      "and you get 0.99999996", evidence.details["says"])
         # Checked here: col plays L one time in 25,000,001.1, which is what keeps you between T and B; were it always R, B alone would pay.
         mixed = next(row for row in evidence.details["settles"] if row["exact"] and F(row["fractions"][0][0]) == F(1, 2))
         self.assertEqual(F(mixed["fractions"][1][0]), 1 / F("25000001.1"))
@@ -1130,6 +1134,144 @@ STORM = dict(me="me", game=efg(["me", "rival"], [
 # Left ends the game, so after it the rival never moves; its x and y, which pay it the same, are never made either.
 LEFT = dict(me="me", game=efg(["me", "rival"], ['p "" 1 1 "" { "left" "right" } 0', 't "" 1 "" { 2 2 }',
                                                 'p "" 2 1 "after right" { "x" "y" } 0', 't "" 2 "" { 0 0 }', 't "" 3 "" { 0 0 }']))
+
+
+def dispute(first="x", q=10_000_000):
+    """Once in q times a dispute comes up, in which you and the rival each pick x or y at once and both want to match: on x you get
+    100, on y 700, the rival 1 either way. Otherwise you get 350 and the rival 0. The dispute settles in three ways, so the game
+    does, alike but for moves made once in q: you get 349.999975, 350.000035 and 349.99997375."""
+    x, y = (first, "y" if first == "x" else "x")
+    pay = {("x", "x"): "100 1", ("y", "y"): "700 1", ("x", "y"): "0 0", ("y", "x"): "0 0"}
+    lines = [f'c "" 1 "" {{ "usual" {q - 1}/{q} "dispute" 1/{q} }} 0', 't "" 1 "" { 350 0 }', f'p "" 1 1 "dispute" {{ "{x}" "{y}" }} 0']
+    for k, mine in enumerate((x, y)):
+        lines.append(f'p "" 2 1 "dispute" {{ "{x}" "{y}" }} 0')
+        lines += [f't "" {2 + 2 * k + j} "" {{ {pay[mine, theirs]} }}' for j, theirs in enumerate((x, y))]
+    return dict(me="me", claim=[">", 350], game=efg(["me", "rival"], lines))
+
+
+def segment(first="T"):
+    """Row plays T or B, you answer c1, c2 or c3 unseen. It settles wherever you play c1 and row plays T with a share from 1/2 to
+    1000001/2000001: two ways whose shares differ only in the seventh digit, at the place play always comes to first. In one
+    you get 1,000,000, in the other 1,000,000.49999975."""
+    rows = [("T", {"c1": (1, 2000000), "c2": (2, 1000000), "c3": (0, 4000000)}),
+            ("B", {"c1": (1, 0), "c2": (0, 1000000), "c3": (2, -2000002)})]
+    rows = rows if first == "T" else rows[::-1]
+    lines = [f'p "" 1 1 "" {{ "{rows[0][0]}" "{rows[1][0]}" }} 0']
+    for k, (_, pays) in enumerate(rows):
+        lines.append('p "" 2 1 "" { "c1" "c2" "c3" } 0')
+        lines += [f't "" {1 + 3 * k + j} "" {{ {pays[move][0]} {pays[move][1]} }}' for j, move in enumerate(("c1", "c2", "c3"))]
+    return dict(me="me", claim=[">", 1000000], game=efg(["row", "me"], lines))
+
+
+# You choose; b always answers; then once in 1,000,003, c answers too.
+OFTEN_AND_RARE = dict(me="me", game=efg(["me", "b", "c"], ['p "" 1 1 "" { "a" "b" } 0'] + [
+    line for mine in range(2) for line in [f'p "" 2 {mine + 1} "after {"ab"[mine]}" {{ "x" "y" }} 0'] + [
+        part for theirs in range(2) for part in [
+            f'c "" {mine * 2 + theirs + 1} "" {{ "calm" 1000002/1000003 "storm" 1/1000003 }} 0',
+            f't "" {1 + 3 * (2 * mine + theirs)} "" {{ {mine + theirs} {1 - theirs} 0 }}',
+            f'p "" 3 {mine * 2 + theirs + 1} "storm" {{ "u" "v" }} 0'] + [
+            f't "" {2 + 3 * (2 * mine + theirs) + last} "" {{ {mine} {theirs} {last} }}' for last in range(2)]]]))
+# A tree of rare chances the review drew at random (seed 2, game 112): two ways to settle whose shares at r17, which play comes to
+# 6 times in 7, are 82998631/83998572 and 82998589/83998530, the same in six digits.
+DRAWN = dict(me="me", game=efg(["me", "rival"], [
+    'p "" 1 1 "" { "a" "b" } 0',
+    'p "" 2 1 "r11" { "x" "y" } 0',
+    'c "" 1 "" { "on" 1/7 "off" 6/7 } 0',
+    'p "" 2 2 "r12" { "x" "y" } 0',
+    't "" 1 "" { 2 2 }',
+    't "" 2 "" { 1 2 }',
+    'c "" 2 "" { "on" 1/999983 "off" 999982/999983 } 0',
+    't "" 3 "" { 3 3 }',
+    't "" 4 "" { 2 0 }',
+    'p "" 2 3 "r13" { "x" "y" } 0',
+    'p "" 2 4 "r14" { "x" "y" } 0',
+    't "" 5 "" { 2 1 }',
+    't "" 6 "" { 3 3 }',
+    'p "" 2 5 "r15" { "x" "y" } 0',
+    't "" 7 "" { 3 0 }',
+    't "" 8 "" { 0 3 }',
+    'c "" 3 "" { "on" 1/7 "off" 6/7 } 0',
+    'c "" 4 "" { "on" 1/7 "off" 6/7 } 0',
+    'c "" 5 "" { "on" 1/1000003 "off" 1000002/1000003 } 0',
+    't "" 9 "" { 3 3 }',
+    't "" 10 "" { 3 0 }',
+    'p "" 2 6 "r16" { "x" "y" } 0',
+    't "" 11 "" { 2 3 }',
+    't "" 12 "" { 2 3 }',
+    'p "" 2 7 "r17" { "x" "y" } 0',
+    'p "" 2 8 "r18" { "x" "y" } 0',
+    't "" 13 "" { 1 0 }',
+    't "" 14 "" { 2 2 }',
+    'c "" 6 "" { "on" 0 "off" 1 } 0',
+    't "" 15 "" { 3 1 }',
+    't "" 16 "" { 0 2 }'
+]))
+
+
+def blind(leaves=6, sets=5, seed=5, ranged=0, luck=1):
+    """Luck picks one of leaves places at even odds; at each you choose a or b, not seeing which, and then the rival chooses x or
+    y, seeing nothing, at places shared out over sets information sets; with luck above 1, luck then splits that many ways to
+    the endings. So you have 2**leaves plans and the rival 2**sets. That many of your payoffs have a range."""
+    rng = random.Random(seed)
+    lines = ['c "" 1 "" { ' + " ".join(f'"l{i}" 1/{leaves}' for i in range(leaves)) + ' } 0']
+    end, named = 0, 0
+    for i in range(leaves):
+        lines.append(f'p "" 1 {i + 1} "m{i}" {{ "a" "b" }} 0')
+        for mine in range(2):
+            s = 1 + (2 * i + mine) % sets
+            lines.append(f'p "" 2 {s} "r{s}" {{ "x" "y" }} 0')
+            for _ in range(2):
+                if luck > 1:
+                    lines.append('c "" 2 "" { ' + " ".join(f'"k{j}" 1/{luck}' for j in range(luck)) + ' } 0')
+                for _ in range(luck):
+                    end += 1
+                    a, b = rng.randint(0, 9), rng.randint(0, 9)
+                    if named < ranged and end % 3 == 0:
+                        a, named = f"n{named}", named + 1
+                    lines.append(f't "" {end} "" {{ {a} {b} }}')
+    numbers = {f"n{j}": {"value": 5, "low": 4, "high": 6, "from": "person"} for j in range(ranged)}
+    return dict(me="me", game=efg(["me", "rival"], lines), **({"numbers": numbers} if numbers else {}))
+
+
+def fan(sides=6, moves=3, ends=4, ranged=0, seed=4):
+    """Luck picks which side moves; it picks one of moves moves, seeing nothing, and luck then splits ends ways: so most of what
+    counting visits are endings, at each of which what every side gets is added up. With ranged, the chances under the first
+    ranged moves are set by a number with a range."""
+    rng = random.Random(seed)
+    names = ["me", "b", "c", "d", "e", "f"][:sides]
+    lines = ['c "" 1 "" { ' + " ".join(f'"k{i}" 1/{sides}' for i in range(sides)) + ' } 0']
+    end, luck = 0, 1
+    for side in range(sides):
+        lines.append(f'p "" {side + 1} 1 "s" {{ ' + " ".join(f'"m{a}"' for a in range(moves)) + ' } 0')
+        for a in range(moves):
+            luck += 1
+            chances = ["(n/4)", "((2-n)/4)"] + [f"1/{2 * (ends - 2)}"] * (ends - 2) if luck - 2 < ranged else [f"1/{ends}"] * ends
+            lines.append(f'c "" {luck} "" {{ ' + " ".join(f'"e{j}" {c}' for j, c in enumerate(chances)) + ' } 0')
+            for _ in range(ends):
+                end += 1
+                lines.append(f't "" {end} "" {{ {" ".join(str(rng.randint(0, 9)) for _ in names)} }}')
+    numbers = {"n": {"value": 1, "low": 0.5, "high": 1.5, "from": "person"}} if ranged else {}
+    return dict(me="me", game=efg(names, lines), **({"numbers": numbers} if numbers else {}))
+
+
+def bent(k):
+    """Rock, paper, scissors, both choosing unseen, with luck k times in a row below each of the 9 cells, each time 1 in a prime
+    of 30 digits of its own: what each cell is worth is a fraction of about 30 k digits, and the one way to settle is a mix of
+    all three moves on both sides."""
+    from sympy import nextprime
+    rng, primes, base = random.Random(3), [nextprime(10**29)], [[0, -1, 1], [1, 0, -1], [-1, 1, 0]]
+    while len(primes) < 9 * k:
+        primes.append(nextprime(primes[-1]))
+    lines, end, luck = ['p "" 1 1 "" { "R" "P" "S" } 0'], 0, 0
+    for i in range(3):
+        lines.append('p "" 2 1 "" { "r" "p" "s" } 0')
+        for j in range(3):
+            for _ in range(k):
+                q, end, luck = primes[luck], end + 1, luck + 1
+                lines += [f'c "" {luck} "" {{ "odd" 1/{q} "usual" {q - 1}/{q} }} 0', f't "" {end} "" {{ {rng.randint(-3, 3)} {rng.randint(-3, 3)} }}']
+            end += 1
+            lines.append(f't "" {end} "" {{ {base[i][j]} {-base[i][j]} }}')
+    return dict(me="me", game=efg(["me", "rival"], lines))
 
 
 class TheSecondPass(unittest.TestCase):
@@ -1264,9 +1406,11 @@ class TheSecondPass(unittest.TestCase):
         self.assertEqual(evidence.status, "supported", evidence.details.get("says"))
         self.assertIn("So you end up above 350, if only just: what you get differs from it only past the 30th place after the point.",
                       evidence.details["says"])
-        self.assertEqual([openspiel._fine(F(*pair), 350) for pair in ((3500004, 10000), (34999999, 100000), (350, 1))],
+        self.assertEqual([(openspiel._told([F(*pair)], 350) or [None])[0] for pair in ((3500004, 10000), (34999999, 100000), (350, 1))],
                          ["350.0004", "349.99999", None])
-        self.assertEqual(openspiel._fine(F(1234567891, 1000000), F(1234567, 1000)), "1,234.568")
+        self.assertEqual(openspiel._told([F(1234567891, 1000000)], F(1234567, 1000)), ("1,234.568", "1,234.567"))
+        # Two ends, each told from the limit and from each other.
+        self.assertEqual(openspiel._told([F(34999997, 100000), F(35000004, 100000)], 350), ("349.99997 to 350.00004", "350"))
 
     @unittest.skipUnless(HAS, "OpenSpiel is not installed")
     def test_a_learned_way_with_nothing_left_to_gain_never_says_more_than_0(self):
@@ -1414,6 +1558,283 @@ class RareMoves(unittest.TestCase):
         self.assertEqual(once_in(-14.99), "about once in 980 trillion")
         self.assertEqual(once_in(-15), "about once in 10^15")
         self.assertEqual(once_in(-348.2, "kicks"), "about once in 10^348 kicks")
+
+
+
+class TheThirdPass(unittest.TestCase):
+    """What the review's third pass found, each held by a test that fails without its fix, on the review's own input."""
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_every_way_alike_but_for_rare_moves_is_judged_and_what_you_get_is_said_from_least_to_most(self):
+        # The dispute's three ways are one group, as they differ only once in ten million times; but in them you get 349.999975,
+        # 350.000035 and 349.99997375, so whether you get more than 350 hangs on where it settles. Which way counting lists first
+        # decided it: x first said counterexample, y first supported.
+        for first in ("x", "y"):
+            evidence = once(dispute(first))
+            says = evidence.details["says"]
+            with self.subTest(first=first):
+                self.assertEqual(evidence.status, "inconclusive")
+                self.assertIn("You get 349.99997 to 350.00004. It settles there in 3 ways that differ only in moves made rarely, "
+                              "about once in 10 million.", says)
+                self.assertIn("So you may or may not end up above 350, depending on where it settles.", says)
+                self.assertEqual(sorted(F(row["gets_exact"][0]) for row in evidence.details["settles"]),
+                                 [F("349.99997375"), F("349.999975"), F("350.000035")])
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_ways_that_differ_where_play_comes_often_are_never_one(self):
+        # Row plays T half the time in one way and 1000001/2000001 of the time in the other, at the place play always comes to
+        # first: six digits made them one way, "that differ only in moves nobody gets to make", and the claim a counterexample.
+        for first in ("T", "B"):
+            evidence = once(segment(first))
+            says = evidence.details["says"]
+            with self.subTest(first=first):
+                self.assertEqual(evidence.status, "inconclusive")
+                self.assertIn("It can settle in 2 ways", says)
+                self.assertRegex(says, r"\(1\) .*, and you get 1,000,000; \(2\) .*, and you get 1,000,000\.5\.")
+                self.assertNotIn("nobody gets to make", says)
+                self.assertIn("So you may or may not end up above 1,000,000, depending on where it settles.", says)
+        # In the tree the review drew, with no payoff tuned, two ways differ at r17, which play comes to 6 times in 7. Ways of
+        # one group now have the same exact shares wherever play comes more than once in a million, and "nobody gets to make"
+        # is said only where it never comes to where they differ.
+        places = once(DRAWN).details["shows"]["places"]
+        for a, b in combinations(range(len(places)), 2):
+            if places[a]["group"] != places[b]["group"]:
+                continue
+            differ = [s for s, (x, y) in enumerate(zip(places[a]["fractions"], places[b]["fractions"])) if x != y]
+            with self.subTest(ways=(a, b)):
+                self.assertTrue(all(places[a]["reach"][s] <= 1e-6 for s in differ), differ)
+                if places[a]["apart"] is None:
+                    self.assertTrue(all(places[a]["reach"][s] == 0 for s in differ), differ)
+        self.assertEqual(len({place["group"] for place in places}), 30)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_the_one_way_where_every_side_has_a_best_move_is_checked_or_not_claimed(self):
+        from formalgen.solvers import _openspiel_run as child
+        # A line of chances of 1 in a 30-digit prime, so counting's numbers are long and every step is paid for; below it you
+        # choose a or b and the rival x or y, neither seeing the other, and a and x are best whatever happens. The search for
+        # best moves paid from the ledger and kept nothing back, so where it took the last of it, the one way it found could
+        # not be checked: no way to show, and still "each has a move that is best". On every allowance, the one way is checked
+        # wherever it is claimed.
+        q = 100000000000000000000000000331
+        lines = [line for step in range(4) for line in (f'c "" {step + 1} "" {{ "s" 1/{q} "g" {q - 1}/{q} }} 0', 't "" 1 "" { 0 0 }')]
+        lines += ['p "" 1 1 "" { "a" "b" } 0', 'p "" 2 1 "" { "x" "y" } 0', 't "" 2 "" { 1 1 }', 't "" 3 "" { 1 0 }',
+                  'p "" 2 1 "" { "x" "y" } 0', 't "" 4 "" { 0 1 }', 't "" 5 "" { 0 0 }']
+        work = openspiel.job(openspiel.binding(dict(me="me", game=efg(["me", "rival"], lines))))
+        self.assertGreater(work["variants"][0]["digits"], 100)
+        claimed = 0
+        for allowance in range(0, 1200, 3):
+            with patch.object(child, "LEDGER", (allowance, allowance, allowance)):
+                found = child.solve(work, work["variants"][0], full=False)
+            if found["looked"].get("unique"):
+                claimed += 1
+                with self.subTest(allowance=allowance):
+                    self.assertIn([[1, 0], [1, 0]], [place["play"] for place in found["places"]])
+        self.assertGreater(claimed, 0)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_the_search_where_nobody_mixes_compares_each_combination_once_for_each_side(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The review's cost_pure: at each combination of plans the search for ways nobody mixes went through every plan of every
+        # side, cells times all plans, and nothing counted it; with six ranged numbers that was 162 s of the process. What each
+        # side can get at most against each choice of the others is now worked out in one pass, and each combination compared
+        # with it once: two steps for each side at each combination, and each is counted.
+        work = openspiel.job(openspiel.binding(blind()))
+        tree = child.Tree(work, work["variants"][0])
+        counted = child.Counted(tree)
+        cells = len(counted.grid)
+        self.assertEqual((cells, [len(p) for p in counted.plans]), (2048, [64, 32]))
+        grid = dict(counted.grid)
+        looked = [0]
+
+        class Grid(dict):
+            def __getitem__(self, key):
+                looked[0] += 1
+                return dict.__getitem__(self, key)
+        counted.grid = Grid(grid)
+        tree.ledger = child.Ledger(0, 0, 10**9)
+        found, _, _, how = counted.search(child.Budget(0, 0))
+        # Two passes over the combinations, and one to set out the table of mixes for the two sides, which has two numbers at
+        # each: before, one look at each combination and one for each plan of each side, 99 in all.
+        self.assertLessEqual(looked[0], 4 * cells)
+        self.assertEqual(10**9 - tree.ledger.work, 5 * cells)
+        self.assertEqual(how["pure"], cells)
+        # The same ways as going through every plan of every side at each combination.
+        pure = [[{p: 1}, {q: 1}] for p, q in grid
+                if all(grid[p, q][0] >= grid[r, q][0] for r in range(64)) and all(grid[p, q][1] >= grid[p, r][1] for r in range(32))]
+        self.assertGreater(len(pure), 0)
+        self.assertEqual(found, pure)
+        # And where the steps run out, it stops and says so: here with room for one pass and half of the other, less what it
+        # keeps back to check the ways it finds.
+        tree.ledger = child.Ledger(0, 0, 3 * cells)
+        counted.grid = grid
+        _, _, _, how = counted.search(child.Budget(0, 0))
+        self.assertTrue(0 < how["pure"] < cells // 2)
+        self.assertEqual((how["cut"], how["every"]), (True, False))
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_variant_works_out_from_the_game_only_what_its_numbers_change_and_the_variants_share_their_steps(self):
+        from formalgen.solvers import _openspiel_run as child
+        # Six ranged numbers make 13 solves. Each variant worked out every combination of plans again, searched with a budget of
+        # its own and learned for as many rounds as one alone: 162 s on the review's game. Now a variant adds to the game's count
+        # only what its numbers change, the variants share the steps and the rounds, and what each finds is what it found alone.
+        work = openspiel.job(openspiel.binding(blind(ranged=6, luck=4)))
+        self.assertEqual(len(work["variants"]), 13)
+        walked, real = [0], child.Tree.outcome
+
+        def outcome(tree, chosen, visits=None):
+            walked[0] += 1
+            return real(tree, chosen, visits)
+        with patch.object(child.Tree, "outcome", outcome):
+            found = child.solve_all(work)
+        self.assertEqual(walked[0], 2048)  # The game's own combinations, and none again.
+        # Learning in all variants together visits no more places than in one that learned alone.
+        size = len(work["shape"])
+        self.assertEqual(size, 139)
+        self.assertLessEqual(sum(row["rounds"] for row in found["variants"]) * size, child.WORK)
+        for variant, row in zip(work["variants"][1:], found["variants"]):
+            with self.subTest(variant=(row["name"], row["end"])):
+                tree = child.Tree(work, variant)
+                tree.ledger = child.Ledger(0, 0)
+                self.assertEqual(child.Counted(tree, child.Counted(child.Tree(work, work["variants"][0]))).grid, child.Counted(tree).grid)
+                alone = child.solve(work, variant, full=False)
+                self.assertEqual({k: v for k, v in row.items() if k not in ("name", "end")}, alone)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_variant_never_counts_again_what_the_game_had_too_many_places_or_operations_to_count(self):
+        from formalgen.solvers import _openspiel_run as child
+        work = openspiel.job(openspiel.binding(blind(ranged=6)))
+        walked, real = [0], child.Tree.outcome
+
+        def outcome(tree, chosen, visits=None):
+            walked[0] += 1
+            return real(tree, chosen, visits)
+        # Too many places to visit, or too many operations for the game's share, which is larger than a variant's: either way
+        # the variants, which have the same plans and the same places, never try again. Only numbers too long for the game can
+        # be shorter in a variant, which then counts on its own.
+        for limit in (patch.object(child, "COUNT", 2_000), patch.object(child, "EXACT", (20_000, 16_000_000, 6_000_000), create=True)):
+            walked[0] = 0
+            with self.subTest(limit=limit.attribute), limit, patch.object(child.Tree, "outcome", outcome):
+                game = child.Game()
+                found = child.solve(work, work["variants"][0], game=game)
+                alone = walked[0]
+                variants = [child.solve(work, v, full=False, game=game) for v in work["variants"][1:]]
+                self.assertFalse(found["looked"]["counted"])
+                self.assertGreater(alone, 0)
+                self.assertEqual(walked[0], alone)
+                self.assertEqual({row["looked"]["counted"] for row in variants}, {False})
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_setting_out_the_mixes_of_each_size_is_paid_for_and_the_variants_share_their_pairs(self):
+        from formalgen.solvers import _openspiel_run as child
+        # Many small tables cost more to set out than their few pairs cost to try: six sides, five of two moves and one of 256,
+        # meet 20,480 tables of two by two. Each size of mix set out for a table now costs BATCH pairs more.
+        pennies = [[F(1), F(0)], [F(0), F(1)]], [[F(0), F(1)], [F(1), F(0)]]
+        budget = child.Budget(100, 10)
+        budget.ledger = child.Ledger()
+        found, tried, *_ = child._mixes(*pennies, 2, budget)
+        self.assertEqual((len(found), tried, budget.pairs), (1, 1, 100 - 1 - child.BATCH))
+        # And the variants share what they may try: four plans each, so 36 pairs of two moves, 16 of three and 1 of four. With
+        # room for 45 a variant, each tries those of two and stops; before, each had 30,000 to itself.
+        work = openspiel.job(openspiel.binding(blind(leaves=2, sets=2, ranged=6, luck=3)))
+        with patch.object(child, "PAIRS", (300_000, 100_000, 30_000, 12 * 45)):
+            found = child.solve_all(work)
+        self.assertEqual(found["looked"]["pairs"], 53)
+        self.assertEqual([row["looked"]["pairs"] for row in found["variants"]], [36] * 12)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_how_likely_play_comes_somewhere_is_worked_out_in_exact_and_decimal_numbers(self):
+        from formalgen.solvers import _openspiel_run as child
+        # chooses, apart and "once in N" came from the platform's log10 and powers, which no standard rounds the same on every
+        # computer: a digit could move where a power lies within a hair of a rounding. Now the chance is added up exactly and
+        # turned into a power of 10 in decimal arithmetic, which is the same everywhere.
+        def refuse(*_):
+            raise AssertionError("the platform's logarithm")
+        q = 10**30 - 11
+        game = efg(["me", "rival"], ['c "" 1 "" { "a" 1/3 "b" 2/3 } 0', 'p "" 2 1 "" { "x" "y" } 0', 't "" 1 "" { 0 0 }', 't "" 2 "" { 0 1 }',
+                                     f'c "" 2 "" {{ "rare" 1/{q} "usual" {q - 1}/{q} }} 0', 'p "" 1 1 "" { "u" "v" } 0', 't "" 3 "" { 1 0 }',
+                                     't "" 4 "" { 0 0 }', 't "" 5 "" { 2 2 }'])
+        work = openspiel.job(openspiel.binding(dict(me="me", game=game)))
+        tree = child.Tree(work, work["variants"][0])
+        play = [[F(1, 2), F(1, 2)] for _ in tree.sets]
+        mine, theirs = ({s for s, spec in enumerate(tree.sets) if spec["side"] == k} for k in range(2))
+        with patch("math.log10", refuse):
+            # The rival chooses a third of the time; you once in 1.5 times 10**30.
+            self.assertEqual(tree.arrive(play, theirs), -0.477121)
+            self.assertEqual(tree.arrive(play, mine), -30.1761)
+            self.assertEqual(tree.arrive(play, mine | theirs), -0.477121)
+            self.assertEqual((child._power(1, 10**4), child._power(1, 3 * 10**5000)), (-4.0, -5000.48))
+            self.assertEqual(openspiel._once(-7.22185, "nights"), "about once in 17 million nights")
+            self.assertEqual(openspiel._once(-30.1761), "about once in 10^30")
+        # The ledger's weight for long numbers is a square root, never the platform's power function.
+        self.assertEqual(child.Ledger(150).weight, 1.5 * math.sqrt(1.5))
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_a_mix_of_three_moves_at_the_desks_limit_of_digits_stays_within_the_processs_own(self):
+        from formalgen.solvers import _openspiel_run as child
+        # At 2,872 digits along paths, just under the desk's 3,000, the one way to settle mixes all three moves on both sides.
+        # Its shares and what each side gets come to at most 2,814 digits, within the 3,600 (LONGEST bits) the process writes
+        # out: counted exactly, and every mix gone through.
+        work = openspiel.job(openspiel.binding(bent(11)))
+        self.assertEqual(work["variants"][0]["digits"], 2_872)
+        found = child.solve(work, work["variants"][0])
+        self.assertTrue(found["looked"]["every"])
+        self.assertEqual(len(found["places"]), 1)
+        way = found["places"][0]
+        self.assertEqual([sum(x != "0" for x in shares) for shares in way["fractions"]], [3, 3])
+        parts = [int(part) for number in [x for shares in way["fractions"] for x in shares] + way["gets_exact"] for part in number.split("/")]
+        self.assertLess(max(abs(part).bit_length() for part in parts), child.LONGEST)
+        self.assertGreater(max(len(str(abs(part))) for part in parts), 2_700)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_what_counting_pays_is_its_operations_so_six_sides_cost_six_times_two(self):
+        from formalgen.solvers import _openspiel_run as child
+        # A place visited was one step, whatever the sides: at an ending of six sides, six products are added up, and a step
+        # took 4.9 microseconds here against 2.2 for two sides. The review's six ranged numbers on six sides of six moves
+        # with luck under each, 475 places, took 19 s to count once, and 13 times that: more than the 240 s stop. Each ending
+        # now costs a step and one operation for each side; adding to a combination from the game's count one for it and one
+        # for each side; and so each operation takes about as long whatever the number of sides.
+        work = openspiel.job(openspiel.binding(fan()))
+        tree = child.Tree(work, work["variants"][0])
+        tree.ledger = child.Ledger(0, 0, 10**9)
+        counted = child.Counted(tree)
+        cells, ends = 3**6, 6 * 4  # Every combination comes to each side's four endings under the move it makes.
+        self.assertEqual((len(counted.grid), counted.visits), (cells, cells * (1 + 6 * (2 + 4))))
+        self.assertEqual(10**9 - tree.ledger.work, counted.visits + 6 * cells * ends)
+        # So the same count with room for twice its places, which was enough, is now refused, and says the game is large.
+        tree.ledger = child.Ledger(0, 0, 2 * counted.visits)
+        self.assertFalse(child.Counted(tree).ok)
+        # A variant whose number sets the chances under two of the moves adds two endings at each combination that comes to
+        # them: a third of the combinations, as each side has three moves.
+        work = openspiel.job(openspiel.binding(fan(ranged=2)))
+        base = child.Tree(work, work["variants"][0])
+        base.ledger = child.Ledger(0, 0, 10**9)
+        game = child.Counted(base)
+        tree = child.Tree(work, work["variants"][1])
+        tree.ledger = child.Ledger(0, 0, 10**9)
+        again = child.Counted(tree, game)
+        self.assertTrue(again.ok)
+        self.assertEqual(10**9 - tree.ledger.work, (len(tree.kind) + 2 * 2 * cells // 3) * (1 + 6) + cells)
+
+    @unittest.skipUnless(HAS, "OpenSpiel is not installed")
+    def test_the_answers_to_your_plans_are_paid_for_plan_by_plan(self):
+        from formalgen.solvers import _openspiel_run as child
+        # The answers to your moves had no account of their own for operations: whatever the others' plans, every one was gone
+        # through. Each of your plans now has a share, so where the shares run out the answers say they were cut, and what
+        # is found for one plan never hangs on how much the plans before it took.
+        work = openspiel.job(openspiel.binding(fan(sides=3, moves=4)))
+        full = child.solve(work, work["variants"][0])
+        self.assertEqual(len(full["answers"]), 4)
+        self.assertEqual({reply["cut"] for reply in full["answers"]}, {False})
+        starts, search = [], child.Counted.search
+
+        def counted(self, budget, fixed=None):
+            if fixed and 0 in fixed:
+                starts.append(self.tree.ledger.work)
+            return search(self, budget, fixed)
+        with patch.object(child, "EXACT", (20_000_000, 16_000_000, 4 * 5_000), create=True), patch.object(child.Counted, "search", counted):
+            short = child.solve(work, work["variants"][0])
+        self.assertEqual([reply["cut"] for reply in short["answers"]], [True] * 4)
+        self.assertEqual(starts, [5_000] * 4)
 
 
 if __name__ == "__main__":

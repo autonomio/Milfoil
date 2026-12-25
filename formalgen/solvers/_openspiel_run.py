@@ -22,8 +22,10 @@ ROUNDS = 1_000, 10_000  # Fewest and most rounds of learning.
 CELLS = 50_000          # Combinations of plans that counting may go through.
 COUNT = 5_000_000       # Places visited while working out what every combination of plans gives.
 PLANS = 256             # Plans of one side that counting may go through.
-PAIRS = 300_000, 100_000, 30_000  # Pairs of mixes that counting may try: for the game, for all answers, for each variant.
-TIES = 2_000, 500, 200  # Of these, pairs with tied moves that are worked out with a linear program.
+PAIRS = 300_000, 100_000, 30_000, 240_000  # Pairs of mixes that counting may try: for the game, for all answers, for each variant,
+                                           # and for all variants together.
+TIES = 2_000, 500, 200, 1_200  # Of these, pairs with tied moves that are worked out with a linear program.
+BATCH = 4               # Pairs that setting up the mixes of one size for one table costs, as much as trying that many does.
 ANSWERS = 24            # Plans of yours that the others answer one by one.
 PLACES = 48             # Ways to settle that counting keeps before it stops looking.
 TURNS = 30              # Rounds in which the moves answer each other.
@@ -34,6 +36,8 @@ SHORT = 30              # Digits up to which counting's numbers are short: nothi
 BASE = 100              # Digits at which a step of exact arithmetic costs about twice what one on short numbers does.
 LEDGER = 5_000_000, 1_000_000, 3_000_000  # Steps counting may spend on long numbers beyond what short ones cost: for the game, for the
                                           # answers to your moves, and for all variants together.
+EXACT = 20_000_000, 16_000_000, 12_000_000  # Operations on exact numbers counting may take, whatever their length: for the game,
+                                             # for all variants together, and for the answers to your moves.
 LOOSE = 1e-6            # How far a floating point mix may miss before counting no longer checks it exactly.
 LONG = ("Counting this game exactly needs numbers of more than 3,600 digits. Round its chances and payoffs, say to 4 decimal places, "
         "and ask again")
@@ -44,25 +48,34 @@ class Plain(Exception):
 
 
 class Ledger:
-    """What counting may still spend on long numbers. A step of exact arithmetic on numbers of d digits costs about (d / BASE)**1.5
-    steps on short ones more than a step on short ones does, and that extra is paid for. So a game whose numbers are short is
-    counted as far as ever, and one whose numbers are long is counted less far, never for longer. Steps are counted, never
-    seconds."""
+    """What counting may still spend. Every operation on exact numbers is paid for from work, whatever their length: a step
+    that adds up what each of six sides gets is six of them. A step on numbers of d digits also costs about (d / BASE)**1.5
+    steps on short ones more than a step on short ones does, and that extra is paid for from left. So a game whose numbers are
+    long is counted less far, never for longer. Steps are counted, never seconds. long says, once a payment is refused, whether
+    it was the length of the numbers that refused it."""
 
-    def __init__(self, digits=0, steps=0):
-        self.weight, self.left = (digits / BASE) ** 1.5 if digits > SHORT else 0.0, steps
+    def __init__(self, digits=0, steps=0, work=math.inf):
+        # (digits / BASE) ** 1.5, from a square root, which every computer rounds the same, never from its own power function.
+        size = digits / BASE
+        self.weight, self.left, self.work, self.long = size * math.sqrt(size) if digits > SHORT else 0.0, steps, work, False
 
-    def spend(self, steps, keep=0):
-        """Pay for this many steps, if keep more could still be paid for after them. False, and nothing paid, where they cannot:
-        counting stops where it is, and says so."""
-        if self.weight:
-            if self.left < (steps + keep) * self.weight:
-                return False
-            self.left -= steps * self.weight
+    def spend(self, steps, keep=0, work=None):
+        """Pay for this many steps, if keep more could still be paid for after them. work is how many operations on exact
+        numbers the steps take, where that is more than one a step. False, and nothing paid, where they cannot: counting stops
+        where it is, and says so."""
+        work = steps if work is None else work
+        if self.work < work + keep:
+            return False
+        if self.weight and self.left < (steps + keep) * self.weight:
+            self.long = True
+            return False
+        self.work -= work
+        self.left -= steps * self.weight
         return True
 
     def refund(self, steps):
         """Give back steps paid for in advance and not taken."""
+        self.work += steps
         self.left += steps * self.weight
 
 
@@ -71,12 +84,15 @@ def tidy(value):
     return float(f"{float(value):.6g}") + 0.0
 
 
-def _power(value):
-    """A chance or a share above 0 as a power of 10, however small: an exact one too small for a float is taken apart."""
-    near = float(value)
-    if near > 1e-300 or not isinstance(value, F):
-        return math.log10(near)
-    return math.log10(value.numerator) - math.log10(value.denominator)
+def _power(top, bottom=1):
+    """The exact number top / bottom, above 0, as a power of 10, however small, to six digits as tidy gives them. It is worked
+    out in decimal arithmetic, which is the same on every computer, never with the platform's own logarithm."""
+    from decimal import Decimal, localcontext
+
+    with localcontext() as context:
+        context.prec = 40
+        power = Decimal(top).log10() - Decimal(bottom).log10()
+    return float(f"{power:.6g}") + 0.0
 
 
 def text(value):
@@ -111,8 +127,11 @@ class Tree:
         self.perfect = all(len(places) == 1 for places in self.places)
         self.opposed = self.n == 2 and len({sum(row) for row in rows}) == 1
         self.ledger, self.twin = Ledger(), None
-        # The exact chances as powers of 10, worked out as arrive comes to them. The floating point twin shares both.
-        self.exact, self.powers = self.chance, {}
+        # What checking one way to settle costs: what each side gets and could get by changing, how likely each place is and
+        # how likely anyone is to choose, each a pass through the tree, of about two operations at each place.
+        self.check = 2 * len(self.kind) * (self.n + 3)
+        # The exact chances, which the floating point twin keeps for arrive.
+        self.exact = self.chance
 
     def floating(self):
         """The same tree in floating point, for passes over a way to play that learning found: its numbers are floats anyway, and
@@ -194,32 +213,39 @@ class Tree:
         return sets
 
     def arrive(self, play, sets):
-        """How likely play is to come, at least once, to one of these information sets: the chance as a power of 10, worked
-        out in powers so that none is too small to say, and None only where play never comes to one, as a chance or a share
-        on the way is 0. Past the first such place on a way down nothing more is counted, so a way that passes two counts once.
-        It goes only as far down as play comes, in floating point, so it costs less than the pass that finds each set's reach."""
-        stack, found, shares = [(0, 0.0)], [], {}
+        """How likely play is to come, at least once, to one of these information sets: the chance as a power of 10, and None
+        only where play never comes to one, as a chance or a share on the way is 0. Past the first such place on a way down
+        nothing more is counted, so a way that passes two counts once. It is worked out in exact fractions, from the exact
+        chances and the shares as given, so a long line of small chances is never taken for none, and no computer's floating
+        point moves a digit of it. It goes only as far down as play comes, so it costs less than the pass that finds each set's
+        reach."""
+        stack, top, bottom, shares = [(0, F(1))], 0, 1, {}
         while stack:
             index, here = stack.pop()
             kind, s = self.kind[index], self.set[index]
             if kind == "t":
                 continue
             if kind == "p" and s in sets:
-                found.append(here)
+                # Added over one bottom, which ways under the same luck share: so a long line of luck above them costs no
+                # common divisor of two long numbers.
+                n, d = here.numerator, here.denominator
+                if bottom % d == 0:
+                    top += n * (bottom // d)
+                elif d % bottom == 0:
+                    top, bottom = top * (d // bottom) + n, d
+                else:
+                    common = math.gcd(bottom, d)
+                    top, bottom = top * (d // common) + n * (bottom // common), bottom // common * d
                 continue
             if kind == "c":
-                if index not in self.powers:
-                    self.powers[index] = [_power(x) if x else None for x in self.exact[index]]
-                powers = self.powers[index]
+                weights = self.exact[index]
             else:
                 if s not in shares:
-                    shares[s] = [_power(x) if x else None for x in play[s] or ()]
-                powers = shares[s]
-            stack.extend((child, here + power) for child, power in zip(self.children[index], powers) if power is not None)
-        if not found:
-            return None
-        top = max(found)
-        return tidy(top + math.log10(sum(10 ** (power - top) for power in found)))
+                    shares[s] = [F(x) for x in play[s] or ()]
+                weights = shares[s]
+            stack.extend((child, here * w) for child, w in zip(self.children[index], weights) if w)
+        # A probability is at most 1; learning's shares, in floats, may add up to a hair more.
+        return min(0.0, _power(top, bottom)) if top else None
 
     def reached(self, play):
         """Which information sets play comes to at all: those on a way down along which no chance and no share is 0. The
@@ -344,13 +370,16 @@ class Tree:
         return every(roots)
 
     def outcome(self, chosen, visits=None):
-        """What each side gets when every side follows one plan. visits, a list of one count, counts the places visited."""
+        """What each side gets when every side follows one plan. visits, a list of two counts, counts the places visited and,
+        of them, the endings, where what each side gets is added up."""
         total, todo = [F(0)] * self.n, [(0, F(1))]
         while todo:
             index, weight = todo.pop()
             if visits is not None:
                 visits[0] += 1
             if self.kind[index] == "t":
+                if visits is not None:
+                    visits[1] += 1
                 for k in range(self.n):
                     total[k] += weight * self.pays[index][k]
             elif self.kind[index] == "c":
@@ -511,10 +540,10 @@ def _mixes(A, B, smallest, budget, most=PLACES):
     BT = [list(col) for col in zip(*B)]
     for k in range(smallest, min(m, n) + 1):
         rows, cols = list(combinations(range(m), k)), list(combinations(range(n), k))
-        if len(rows) * len(cols) > budget.pairs or len(found) >= most:
+        if len(rows) * len(cols) + BATCH > budget.pairs or len(found) >= most:
             return found, tried, empty, open_, k - 1
         tried += len(rows) * len(cols)
-        budget.pairs -= len(rows) * len(cols)
+        budget.pairs -= len(rows) * len(cols) + BATCH
         I = np.array([r for r in rows for _ in cols])
         J = np.array([c for _ in rows for c in cols])
         count = len(I)
@@ -572,37 +601,105 @@ def _mixes(A, B, smallest, budget, most=PLACES):
 
 
 class Counted:
-    """The game as plans, and what every combination of plans gives, where it is small enough to count."""
+    """The game as plans, and what every combination of plans gives, where it is small enough to count. A variant of the game,
+    with a number at another end of its range, is counted from the game's own: only what the number changes is worked out
+    again."""
 
-    def __init__(self, tree):
-        self.tree = tree
-        self.plans = [tree.plans(k) for k in range(tree.n)]
-        cells = math.prod(map(len, self.plans)) if all(p is not None for p in self.plans) else None
-        self.ok, self.grid, visits = cells is not None and cells <= CELLS, {}, [0]
+    def __init__(self, tree, base=None):
+        self.tree, self.ends = tree, None
         self.long = False  # Whether counting stopped because its numbers are long, not because the game is large.
+        self.large = False  # Whether it stopped because working out every combination takes more than COUNT visits.
+        if base is not None and not base.long:
+            # The variant has the game's plans. Where the game had too many places to visit, or too many operations to count, so
+            # has the variant, whose share is smaller: only numbers too long for the game can be shorter in a variant.
+            self.plans, self.visits, self.work = base.plans, base.visits, base.work
+            self.grid = base.again(tree) if base.ok else {}
+            if self.grid is not None:
+                self.ok, self.large = bool(self.grid), base.large
+                self.long, self.grid = (tree.ledger.long, None) if not self.ok and not self.large else (False, self.grid or None)
+                return
+        else:
+            self.plans = [tree.plans(k) for k in range(tree.n)]
+        cells = math.prod(map(len, self.plans)) if all(p is not None for p in self.plans) else None
+        self.ok, self.grid, visits = cells is not None and cells <= CELLS, {}, [0, 0]
         for cell in product(*(range(len(p)) for p in self.plans)) if self.ok else ():
-            before = visits[0]
+            places, ends = visits
             self.grid[cell] = tree.outcome([self.plans[k][c] for k, c in enumerate(cell)], visits)
-            if visits[0] > COUNT or not tree.ledger.spend(visits[0] - before):
-                self.ok, self.long = False, visits[0] <= COUNT
+            # A place visited is a step; at an ending, what each side gets is added up, one operation for each side.
+            places, ends = visits[0] - places, visits[1] - ends
+            if visits[0] > COUNT or not tree.ledger.spend(places, work=places + tree.n * ends):
+                self.ok, self.large = False, visits[0] > COUNT
+                self.long = not self.large and tree.ledger.long
                 break
+        self.visits, self.work = visits[0], visits[0] + tree.n * visits[1]
         if not self.ok:
             self.grid = None
 
-    def get(self, mix, side=None, plan=None):
-        """What each side gets when each side mixes its plans as given; with side and plan, that side plays that plan."""
+    def _ends(self, tree, masks=False):
+        """Each ending, with what it adds to what each side gets where play comes to it: its payoffs times the chances on the way
+        down. With masks, also which plans of each side come to it, as bits: those that make every move of that side on the way."""
+        every = tuple((1 << len(plans)) - 1 for plans in self.plans)
+        found, stack = {}, [(0, F(1), every)]
+        while stack:
+            index, weight, bits = stack.pop()
+            kind = tree.kind[index]
+            if kind == "t":
+                adds = [weight * x for x in tree.pays[index]]
+                found[index] = (adds, bits) if masks else adds
+            elif kind == "c":
+                stack.extend((child, weight * p, bits) for child, p in zip(tree.children[index], tree.chance[index]))
+            else:
+                side, s = tree.side[index], tree.set[index]
+                stack.extend((child, weight, bits[:side] + (bits[side] & self.choose[side][s].get(a, 0),) + bits[side + 1:] if masks else bits)
+                             for a, child in enumerate(tree.children[index]))
+        return found
+
+    def again(self, tree):
+        """What every combination of plans gives in a variant of this game, worked out from this game's own: a number with a range
+        changes some endings, through their payoffs or the chances on the way down to them, and only those are added again, at the
+        combinations of plans that come to them. None where that is no less work than counting the variant through; an empty
+        grid where the ledger cannot pay for it. The sums are the same fractions either way."""
+        if self.ends is None:
+            self.choose = [{} for _ in self.plans]
+            for k, plans in enumerate(self.plans):
+                for i, plan in enumerate(plans):
+                    for s, a in plan.items():
+                        self.choose[k].setdefault(s, {})
+                        self.choose[k][s][a] = self.choose[k][s].get(a, 0) | 1 << i
+            self.ends = self._ends(self.tree, masks=True)
+        mine = self._ends(tree)
+        changed = [(index, adds, bits) for index, (adds, bits) in self.ends.items() if mine[index] != adds]
+        # Going through the tree and adding to each combination that comes to a changed ending are a step each, and an
+        # operation for each side; copying the game's count, one a combination.
+        steps = len(tree.kind) + sum(math.prod(b.bit_count() for b in bits) for _, _, bits in changed)
+        work = steps * (1 + tree.n) + len(self.grid)
+        if work >= self.work:
+            return None
+        if not tree.ledger.spend(steps + len(self.grid), work=work):
+            return {}
+        grid = dict(self.grid)
+        for index, adds, bits in changed:
+            delta = [a - b for a, b in zip(mine[index], adds)]
+            for cell in product(*([i for i in range(b.bit_length()) if b >> i & 1] for b in bits)):
+                grid[cell] = tuple(x + d for x, d in zip(grid[cell], delta))
+        return grid
+
+    def get(self, mix, side=None, plan=None, only=None):
+        """What each side gets when each side mixes its plans as given; with side and plan, that side plays that plan. With only,
+        what that one side gets, the others' left at 0."""
         parts = [mix[k] if k != side else {plan: F(1)} for k in range(self.tree.n)]
-        total = [F(0)] * self.tree.n
+        total, sides = [F(0)] * self.tree.n, range(self.tree.n) if only is None else (only,)
         for cell in product(*(list(part.items()) for part in parts)):
             weight = math.prod(w for _, w in cell)
             row = self.grid[tuple(p for p, _ in cell)]
-            for k in range(self.tree.n):
+            for k in sides:
                 total[k] += weight * row[k]
         return total
 
     def settled(self, mix, sides):
+        """Whether none of these sides gains by changing alone; only what each gets itself is worked out."""
         here = self.get(mix)
-        return all(self.get(mix, k, q)[k] <= here[k] for k in sides for q in range(len(self.plans[k])))
+        return all(self.get(mix, k, q, only=k)[k] <= here[k] for k in sides for q in range(len(self.plans[k])))
 
     def search(self, budget, fixed=None):
         """Every place to settle that counting finds. Every one in which no side mixes. For two choosing sides, every mix;
@@ -610,7 +707,7 @@ class Counted:
         n, sizes, ledger = self.tree.n, [len(p) for p in self.plans], self.tree.ledger
         # What checking a way to settle will cost, through the whole tree: the search keeps that much for every way it has
         # found and one more, so that what it finds can always be checked.
-        budget.ledger, budget.place = ledger, len(self.tree.kind) * (n + 3)
+        budget.ledger, budget.place = ledger, self.tree.check
         # A side with one plan, such as one whose play is taken as given, has nothing to choose.
         fixed = dict(fixed or {}) | {k: 0 for k in range(n) if sizes[k] == 1 and k not in (fixed or {})}
         free = [k for k in range(n) if k not in fixed]
@@ -622,13 +719,27 @@ class Counted:
                 found.append(mix)
                 tied.append(tie)
         pure, cut = 0, False
-        for cell in product(*(range(sizes[k]) if k in free else [fixed[k]] for k in range(n))):
-            if len(found) >= PLACES or not ledger.spend(sum(sizes[k] for k in free), (len(found) + 1) * budget.place):
+        cells = [range(sizes[k]) if k in free else [fixed[k]] for k in range(n)]
+        # What each side gets at most against each choice of the others is worked out in one pass, one step for each side at
+        # each combination; each combination is then compared with it, one more step for each side. So no side's plans are
+        # gone through again at every combination.
+        top = [{} for _ in range(n)]
+        if ledger.spend(math.prod(map(len, cells)) * len(free), budget.place):
+            for cell in product(*cells):
+                here = self.grid[cell]
+                for k in free:
+                    key = cell[:k] + cell[k + 1:]
+                    if key not in top[k] or here[k] > top[k][key]:
+                        top[k][key] = here[k]
+        else:
+            cut = True
+        for cell in product(*cells) if not cut else ():
+            if len(found) >= PLACES or not ledger.spend(len(free), (len(found) + 1) * budget.place):
                 cut = True
                 break
             pure += 1
             here = self.grid[cell]
-            if all(max(self.grid[cell[:k] + (q,) + cell[k + 1:]][k] for q in range(sizes[k])) <= here[k] for k in free):
+            if all(here[k] >= top[k][cell[:k] + cell[k + 1:]] for k in free):
                 add([{c: F(1)} for c in cell], False)
         tried, empty, open_ties = 0, 0, 0
         for i, j in combinations(free, 2):
@@ -649,7 +760,10 @@ class Counted:
                 cut = cut or top < min(sizes[i], sizes[j])
                 for x, y, tie in pairs:
                     mix = [x if k == i else y if k == j else {base[k]: F(1)} for k in range(n)]
-                    if rest and not ledger.spend(len(x) * len(y) * (1 + sum(sizes[k] for k in rest)) * n, (len(found) + 1) * budget.place):
+                    # What each side gets, then what each side left to choose would get with each of its plans instead: at each
+                    # combination of the two mixes, a product of n shares and a sum for each side, or for that one side.
+                    if rest and not ledger.spend(len(x) * len(y) * (1 + sum(sizes[k] for k in rest)) * n, (len(found) + 1) * budget.place,
+                                                 len(x) * len(y) * (3 * n + (n + 1) * sum(sizes[k] for k in rest))):
                         cut = True
                         break
                     if not rest or self.settled(mix, rest):
@@ -662,8 +776,11 @@ class Counted:
         return found, tied, ranges, how
 
     def dominant(self):
-        """For each side, the plan that pays it more than any other whatever the others do, or None."""
+        """For each side, the plan that pays it more than any other whatever the others do, or None. Where every side has one,
+        that is the one way to settle, which is then checked without being looked for: so each charge keeps back what checking
+        one way costs."""
         sizes, found = [len(p) for p in self.plans], []
+        place = self.tree.check
         for k in range(self.tree.n):
             if math.prod(sizes) * sizes[k] > 2_000_000:
                 found.append(None)
@@ -673,7 +790,7 @@ class Counted:
             for q in range(sizes[k]):
                 # Each plan is paid for before it is compared with every other in every cell, and what it did not take, once
                 # another plan beats it somewhere, is given back.
-                if not self.tree.ledger.spend(most):
+                if not self.tree.ledger.spend(most, place):
                     break
                 compared = 0
                 for cell in product(*rest):
@@ -795,11 +912,14 @@ def _place(tree, counted, play, mix, exact, how):
     chooses, seen = tree.arrive(play, tree.choices(range(tree.n))), None if exact else tree.reached(play)
     tree = tree if exact else tree.floating()
     gains, gets = tree.gains(play)
-    row = dict(play=[[tidy(x) for x in r] if r is not None else None for r in play], reach=_reach(tree.reach(play), seen),
+    reach = tree.reach(play)
+    row = dict(play=[[tidy(x) for x in r] if r is not None else None for r in play], reach=_reach(reach, seen),
                gets=[tidy(x) for x in gets], gains=[tidy(max(0, g)) for g in gains], exact=exact, how=how, chooses=chooses)
     if exact:
         row["fractions"] = [[text(x) for x in r] if r is not None else None for r in play]
         row["gets_exact"] = [text(x) for x in gets]
+        # The exact shares and reach, for telling ways apart; _groups takes them out again before anything is written.
+        row["_exact"] = play, reach
     if mix is not None:
         row["mix"] = [{str(k): text(v) for k, v in part.items()} for part in mix]
     if tree.perfect:
@@ -809,26 +929,34 @@ def _place(tree, counted, play, mix, exact, how):
 
 def _groups(tree, places):
     """Ways to settle that differ only where play comes at most once in a million end the same way. Each place gets the
-    number of its group; in a group of more than one, apart says how likely play is, at most, to come where they differ."""
-    keys = []
+    number of its group; in a group of more than one, apart says how likely play is, at most, to come where they differ.
+    Counted ways are told apart by their exact shares, where their exact reach is above one in a million: two that differ in the
+    seventh digit where play comes often are two ways. Learning's own way, in floats, keeps its six digits."""
+    rare, keys = F(1, 1_000_000), []
     for row in places:
-        key = tuple((s, tuple(shares)) for s, (shares, reach) in enumerate(zip(row["play"], row["reach"])) if shares is not None and reach > 1e-6)
+        if row["exact"]:
+            play, reach = row.pop("_exact")
+            key = ("exact",) + tuple((s, tuple(shares)) for s, (shares, r) in enumerate(zip(play, reach)) if shares is not None and r > rare)
+        else:
+            play = row["play"]
+            key = ("learned",) + tuple((s, tuple(shares)) for s, (shares, r) in enumerate(zip(play, row["reach"])) if shares is not None and r > 1e-6)
         if key not in keys:
             keys.append(key)
-        row["group"] = keys.index(key)
+        row["group"], row["_play"] = keys.index(key), play
     for group in range(len(keys)):
         members = [row for row in places if row["group"] == group]
         if len(members) < 2:
             continue
         # Exactly where the way was counted, so a share too small for a float still counts as one.
-        plays = [[[F(x) for x in r] if r is not None else None for r in row["fractions"]] if row["exact"] else row["play"] for row in members]
-        powers = []
-        for row, play in zip(members[1:], plays[1:]):
-            differ = {s for s, (shares, first) in enumerate(zip(row["play"], members[0]["play"])) if shares != first}
+        plays, powers = [row["_play"] for row in members], []
+        for play in plays[1:]:
+            differ = {s for s, (shares, first) in enumerate(zip(play, plays[0])) if shares != first}
             powers += [tree.arrive(play, differ), tree.arrive(plays[0], differ)]
         apart = max((power for power in powers if power is not None), default=None)
         for row in members:
             row["apart"] = apart
+    for row in places:
+        del row["_play"]
 
 
 def _moves_once(tree, cell):
@@ -839,19 +967,26 @@ def _moves_once(tree, cell):
     return chosen
 
 
-def solve(job, variant, full=True):
-    """Where one game settles. full adds the answers to your plans, the rounds of answering and the rounds of learning."""
+def solve(job, variant, full=True, game=None):
+    """Where one game settles. full adds the answers to your plans, the rounds of answering and the rounds of learning. game
+    keeps the game's own count, so that a variant, with a number at another end of its range, works out from it only what the
+    number changes."""
     tree = Tree(job, variant)
-    # The variants share theirs, so ranges given to more numbers never add up to more steps.
-    tree.ledger = Ledger(variant.get("digits", 0), LEDGER[0] if full else LEDGER[2] // max(1, len(job["variants"]) - 1))
+    # The variants share theirs, so ranges given to more numbers never add up to more steps: of exact arithmetic, of it on long
+    # numbers, and of learning.
+    variants = max(1, len(job["variants"]) - 1)
+    tree.ledger = Ledger(variant.get("digits", 0), *((LEDGER[0], EXACT[0]) if full else (LEDGER[2] // variants, EXACT[1] // variants)))
     size = len(tree.kind)
-    rounds = max(ROUNDS[0], min(ROUNDS[1], WORK // size)) if full else max(ROUNDS[0] // 2, min(ROUNDS[1] // 4, WORK // (4 * size)))
+    rounds = (max(ROUNDS[0], min(ROUNDS[1], WORK // size)) if full else
+              max(ROUNDS[0] // 20, min(ROUNDS[1] // 4, WORK // (max(4, variants) * size))))
     learned, theirs = learn(variant["efg"], tree, rounds)
     ours, got = tree.floating().gains(learned)
     if any(abs(a - b) > 1e-6 * (1 + float(span)) for a, b, span in zip(ours, theirs, tree.span)):
         raise ValueError(f"Two measures of what is left to gain disagree: OpenSpiel {theirs}, counting {ours}")
     calm = all(g <= NOTHING * float(span) for g, span in zip(ours, tree.span))
-    counted = Counted(tree)
+    counted = Counted(tree, None if full or game is None else game.counted)
+    if full and game is not None:
+        game.counted = counted
     places, looked = [], dict(counted=counted.ok, plans=[len(p) if p is not None else None for p in counted.plans], rounds=rounds,
                               long=counted.long)
     ranges, dominant, firm = [], None, {}
@@ -864,7 +999,8 @@ def solve(job, variant, full=True):
         choosing = [k for k in range(tree.n) if len(counted.plans[k]) > 1]
         sure = {k: dominant[k] for k in choosing if dominant[k] is not None}
         firm = sure if len(choosing) > 2 and 0 < len(choosing) - len(sure) <= 2 else {}
-        mixes, tied, ranges, how = counted.search(Budget(*(PAIRS[0], TIES[0]) if full else (PAIRS[2], TIES[2])), fixed=firm)
+        budget = Budget(PAIRS[0], TIES[0]) if full else Budget(min(PAIRS[2], PAIRS[3] // variants), min(TIES[2], TIES[3] // variants))
+        mixes, tied, ranges, how = counted.search(budget, fixed=firm)
         looked |= how | dict(fixed=sorted(firm))
         looked["unique"] = len(sure) == len(choosing)
         if looked["unique"]:
@@ -875,8 +1011,9 @@ def solve(job, variant, full=True):
                 mixes, tied = mixes + [one], tied + [False]
         for mix, tie in zip(mixes, tied):
             # Checking a way to settle goes through the whole tree in exact numbers, so it is paid for too.
-            if not tree.ledger.spend(size * (tree.n + 3)):
-                looked |= dict(cut=True, every=False, at_most_two=False)
+            if not tree.ledger.spend(tree.check):
+                # A way left unchecked is no way found: where it was the one way, that is no longer known either.
+                looked |= dict(cut=True, every=False, at_most_two=False, unique=False)
                 ranges = [pair for pair in ranges if max(pair) < len(places)]
                 break
             places.append(_place(tree, counted, counted.behaviour(mix), mix, True, "tie" if tie else "counted"))
@@ -925,6 +1062,8 @@ def solve(job, variant, full=True):
             replies, starts, count = [], [], len(counted.plans[me])
             theirs = tree.choices([k for k in range(tree.n) if k != me])
             for plan in range(count):
+                # Each plan has operations of its own, so what is found for one never hangs on the plans listed before it.
+                tree.ledger.work = EXACT[2] // count
                 if tree.n == 2:
                     other = 1 - me
                     column = [counted.grid[tuple(plan if k == me else q for k in range(2))] for q in range(len(counted.plans[other]))]
@@ -941,8 +1080,8 @@ def solve(job, variant, full=True):
                     every, cut, loose = how["every"] or how["at_most_two"], how["cut"], how["open_ties"]
                 found, seen = [], set()
                 for mix in mixes:
-                    # Each answer goes through the whole tree in exact numbers, so it is paid for.
-                    if not tree.ledger.spend(size):
+                    # Each answer goes through the whole tree in exact numbers, twice, so it is paid for.
+                    if not tree.ledger.spend(size, work=2 * size):
                         every, cut = False, True
                         break
                     behaviour = counted.behaviour(mix)
@@ -968,6 +1107,20 @@ def solve(job, variant, full=True):
     return answer
 
 
+class Game:
+    """What the game's own solve leaves for its variants: its count."""
+    counted = None
+
+
+def solve_all(job):
+    """The game, then each variant of it, which works out from the game's count only what its numbers change."""
+    game = Game()
+    answer = solve(job, job["variants"][0], game=game)
+    answer["variants"] = [dict(name=v["name"], end=v["end"], **solve(job, v, full=False, game=game)) for v in job["variants"][1:]]
+    answer["efg"] = job["variants"][0]["efg"]
+    return answer
+
+
 def main():
     import resource
 
@@ -979,9 +1132,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CPU, (job["seconds"], job["seconds"] + 5))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:
-        answer = solve(job, job["variants"][0])
-        answer["variants"] = [dict(name=v["name"], end=v["end"], **solve(job, v, full=False)) for v in job["variants"][1:]]
-        answer["efg"] = job["variants"][0]["efg"]
+        answer = solve_all(job)
     except Plain as error:
         answer = dict(error=str(error))
     except Exception as error:

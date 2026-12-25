@@ -48,6 +48,7 @@ NUMBERS, RANGED, SHOWS = 40, 6, 256_000
 STEPS = 2_000_000  # Steps of arithmetic this process may take to work out every ending, for every set of numbers.
 DIGITS = 3_000  # Digits after the point that counting's exact sums may need: chances multiplied along each path, and payoffs.
 RARE = 1e-4  # Places play comes to less often than this go unnamed; a side that gets a choice less often than this moves rarely.
+SELDOM = -4  # RARE as a power of 10, as the process says how likely a choice is.
 ANSWER, TAIL = 64 << 20, 4096  # Bytes of the process's answer read at most, and of what it says on its error stream kept.
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
 _LABEL = re.compile(r"[\w ,.;:'()\[\]/&+=*#@!?%€£$-]*")
@@ -968,10 +969,15 @@ def _show(value, digits=4):
 
 
 def _once(power, times=None):
-    """How rarely, from its chance as a power of 10, as a reader says it: about once in 17 million nights."""
+    """How rarely, from its chance as a power of 10, as a reader says it: about once in 17 million nights. The power is turned
+    back in decimal arithmetic, which is the same on every computer, never with the platform's own power function."""
+    from decimal import Decimal, localcontext
+
     tail = f" {times}" if times else ""
     if power > -15:
-        every = float(f"{10 ** -power:.2g}")
+        with localcontext() as context:
+            context.prec = 30
+            every = float(f"{Decimal(10) ** Decimal(repr(-power)):.2g}")
         for word, size in (("trillion", 1e12), ("billion", 1e9), ("million", 1e6)):
             if every >= size:
                 return f"about once in {_show(every / size, 2)} {word}{tail}"
@@ -996,19 +1002,69 @@ def _places(value, places):
     return f"-{text}" if rounded < 0 else text
 
 
-def _fine(value, against):
-    """A number written with just enough digits to tell it from another, where four are not enough, worked out exactly. None
-    where the two differ only past the 30th place after the point."""
-    value, against = (Fraction(repr(x)) if isinstance(x, float) else Fraction(x) for x in (value, against))
-    for places in range(31):
-        if _places(value, places) != _places(against, places):
-            return _places(value, places)
-    return None
+def _told(values, against=None):
+    """Exact amounts from the least to the most, written with just enough places after the point to tell each end from against
+    and the two ends from each other, where four digits are not enough: one amount where the ends are the same, or differ only
+    past the 30th place after the point. With against, against is given back too, written to as many places. None where an
+    end differs from against only past the 30th place."""
+    def exact(x):
+        return Fraction(repr(x)) if isinstance(x, float) else Fraction(x)
+    low, high, against = exact(min(values)), exact(max(values)), None if against is None else exact(against)
+    # Rounded to more places, two numbers told apart can come together again, so each count of places is tried on its own.
+    told = [(places, _places(low, places), _places(high, places)) for places in range(31)]
+    told = [row for row in told if against is None or _places(against, row[0]) not in row[1:]]
+    if not told:
+        return None
+    places, lo, hi = next((row for row in told if row[1] != row[2]), told[0]) if low != high else told[0]
+    text = lo if lo == hi else f"{lo} to {hi}"
+    return text if against is None else (text, _places(against, places))
 
 
 def _span(values, unit):
     low, high = min(values), max(values)
     return _amount(low, unit) if high - low <= 1e-9 * (1 + abs(high)) else f"{_show(low)} to {_amount(high, unit)}"
+
+
+def _spread(values, unit):
+    """What a side gets over the ways of one group, which differ only where play comes at most once in a million: one amount
+    where they all give the same, else from the least to the most, with as many digits as it takes to tell the two apart."""
+    low, high = min(values), max(values)
+    if low == high:
+        return _amount(low, unit)
+    if _show(low) != _show(high):
+        return f"{_show(low)} to {_amount(high, unit)}"
+    return _told(values) + (f" {unit}" if unit else "")
+
+
+def _ways(places, me):
+    """The ways to settle, one per group of places alike but for moves made at most once in a million, what you get first."""
+    groups = {}
+    for i, row in enumerate(places):
+        groups.setdefault(row["group"], []).append(i)
+    return sorted(groups.values(), key=lambda members: -places[members[0]]["gets"][me])
+
+
+def _yours(places, ways, me):
+    """What you get in each way to settle, as it is said, without the unit: one amount, or from the least to the most over the
+    ways of a group, worked out exactly. Where ways that give different amounts would read the same, they are written with as
+    many places after the point as it takes to tell them apart."""
+    def exact(x):
+        return Fraction(repr(x)) if isinstance(x, float) else Fraction(x)
+    values = [sorted({exact(_gets(places[i], me)) for i in members}) for members in ways]
+    texts = [_show(places[members[0]]["gets"][me]) if len(v) == 1 else _spread(v, "") for members, v in zip(ways, values)]
+    for text in set(texts):
+        alike = [k for k, said in enumerate(texts) if said == text]
+        if len({tuple(values[k]) for k in alike}) < 2:
+            continue
+        for digits in range(31):
+            ends = {k: (_places(values[k][0], digits), _places(values[k][-1], digits)) for k in alike}
+            told = {k: lo if lo == hi else f"{lo} to {hi}" for k, (lo, hi) in ends.items()}
+            if (len(set(told.values())) == len({tuple(values[k]) for k in alike})
+                    and all(lo != hi for k, (lo, hi) in ends.items() if len(values[k]) > 1)):
+                for k in alike:
+                    texts[k] = told[k]
+                break
+    return texts
 
 
 def _listed(parts, word="and"):
@@ -1067,7 +1123,7 @@ class _Reader:
         said = "; ".join(filter(None, (self.way(play, side, reach) for side in sides)))
         if said or chooses is None:
             return said or "nobody has a choice to make"
-        if chooses < math.log10(RARE):
+        if chooses < SELDOM:
             return f"choices come up only rarely, {_once(chooses, self.times)}"
         return "; ".join(filter(None, (self.way(play, side, reach, floor=0) for side in sides)))
 
@@ -1172,7 +1228,7 @@ def _answers_said(reader, replies):
         for row in reply["places"]:
             reach, chooses = row.get("reach"), row.get("chooses")
             said = [(k, reader.moves(row["play"], k, always=False, reach=reach)) for k in others]
-            if not any(text for _, text in said) and chooses is not None and chooses >= math.log10(RARE):
+            if not any(text for _, text in said) and chooses is not None and chooses >= SELDOM:
                 # Play gives them a choice often enough, only never often at any one place: those places are named after all.
                 said = [(k, reader.moves(row["play"], k, always=False, reach=reach, floor=0)) for k in others]
             way = " and ".join(f"{reader.sides[k]} {text}" for k, text in said if text) if len(others) > 1 else said[0][1]
@@ -1233,10 +1289,8 @@ def _story(spec, work, found):
                      f"could still gain {_amount(max(learned['gains']), unit)}. There is no answer to show.")
         words.append(RISK)
         return "inconclusive", " ".join(words)
-    groups = {}
-    for i, row in enumerate(places):
-        groups.setdefault(row["group"], []).append(i)
-    ways = sorted(groups.values(), key=lambda members: -places[members[0]]["gets"][me])
+    ways = _ways(places, me)
+    yours = [text + (f" {unit}" if unit else "") for text in _yours(places, ways, me)]
     pure = [row for row in places if all(r is None or max(r) == 1 for r in row["play"])]
     lead = ("No set of moves is one that every side would keep, so it settles only if they mix. "
             if not pure and found["looked"].get("counted") and not found["looked"].get("cut") else "")
@@ -1245,25 +1299,24 @@ def _story(spec, work, found):
         row = places[members[0]]
         return reader.place(row["play"], reach=row["reach"], chooses=row.get("chooses"))
     if len(ways) == 1:
-        row = places[ways[0][0]]
         if choosing != [me]:
             words.append(f"{lead}Where it settles: {said(ways[0])}.")
         elif dominant[me] is None:
             words.append(f"Best for you: {said(ways[0])}.")
-        words.append(f"You get {_amount(row['gets'][me], unit)}" + (f", against {_amount(now[me], unit)} now." if now is not None else "."))
+        words.append(f"You get {yours[0]}" + (f", against {_amount(now[me], unit)} now." if now is not None else "."))
         if len(ways[0]) > 1:
-            apart = row.get("apart")
+            apart = places[ways[0][0]].get("apart")
             words.append(f"It settles there in {len(ways[0])} ways that differ only in moves "
                          + ("nobody gets to make." if apart is None else f"made rarely, {_once(apart, reader.times)}."))
     else:
         shown = ways[:4]
-        listed = "; ".join(f"({k}) {said(members)}, and you get {_amount(places[members[0]]['gets'][me], unit)}" for k, members in enumerate(shown, 1))
+        listed = "; ".join(f"({k}) {said(members)}, and you get {yours[k - 1]}" for k, members in enumerate(shown, 1))
         more = f", and {len(ways) - 4} more {'way' if len(ways) == 5 else 'ways'}" if len(ways) > 4 else ""
         words.append(f"{len(ways)} ways to play pay you the same: {listed}{more}." if choosing == [me] else
                      f"{lead}It can settle in {len(ways)} ways, and these numbers alone do not say which: {listed}{more}.")
         if any(places[a]["group"] != places[b]["group"] for a, b in found["ranges"]):
             words.append("Between two ways that differ in one side's mix alone, every mix settles too.")
-    exact = all(places[members[0]]["exact"] for members in ways)
+    exact = all(row["exact"] for row in places)
     if exact and choosing == [me]:
         words.append("Nothing else pays you more; counting checked it exactly.")
     elif exact:
@@ -1271,8 +1324,8 @@ def _story(spec, work, found):
                      "Nobody can gain by changing alone; counting checked it exactly")
         words[-1] += " and learning agrees." if learned["calm"] and learned["place"] is not None and places[learned["place"]]["exact"] else "."
     else:
-        loose = [members for members in ways if not places[members[0]]["exact"]]
-        worst = max(max(places[members[0]]["gains"]) for members in loose)
+        loose = [members for members in ways if not all(places[i]["exact"] for i in members)]
+        worst = max(max(places[i]["gains"]) for members in loose for i in members)
         rounds, other = f"{found['rounds']:,} rounds", "the other one" if len(loose) == 1 else f"the other {len(loose)}"
         counted = f"In {len(ways) - len(loose)} of them nobody can gain by changing alone, counted exactly; in {other}, "
         if _show(worst) != "0":
@@ -1322,7 +1375,8 @@ def _verdict(claim, spec, found, ways, words):
 
     def now(row):
         return Fraction(row["now_exact"][me]) if row.get("now_exact") else None
-    held = [_meets(claim, places[members[0]], me, now(found)) for members in ways]
+    # Every way is judged, each way of a group too: what you get can differ between them where play comes rarely.
+    held = [_meets(claim, places[i], me, now(found)) for members in ways for i in members]
     complete = _complete(found["looked"])
     ends = [([_meets(claim, place, me, now(row)) for place in row["places"]] or [None], _complete(row["looked"]))
             for row in found.get("variants", [])]
@@ -1333,9 +1387,9 @@ def _verdict(claim, spec, found, ways, words):
     lead = "So you" if complete else "In every way found, you"
     # Where four digits show what you get as the limit itself, say it with as many as it takes to see which side it is on.
     bound = now(found) if claim[1] == "now" else claim[1]
-    close = [got for got in (_gets(places[members[0]], me) for members in ways)
-             if bound is not None and got != bound and _show(got) == _show(bound)]
-    mine, theirs = (_fine(close[0], bound), _fine(bound, close[0])) if close and len(ways) == 1 else (None, None)
+    got = [_gets(places[i], me) for members in ways for i in members]
+    close = [x for x in got if bound is not None and x != bound and _show(x) == _show(bound)]
+    mine, theirs = (_told(got, bound) if close and len(ways) == 1 else None) or (None, None)
     if mine is not None and theirs is not None:
         just = f", if only just: you get {mine}" + (f" against {theirs} now" if claim[1] == "now" else "")
     elif close and len(ways) == 1:
@@ -1438,6 +1492,11 @@ def _shows(spec, work, found):
                  move=spec["move"], start=spec["now"], risk=RISK, **{key: found[key] for key in keep if key in found})
     if not found["places"]:
         shows["learned"] = found["learned"]
+    else:
+        # What you get in each way, as the sentence says it: over the ways of a group, from the least to the most.
+        ways = _ways(found["places"], spec["me"])
+        said = {found["places"][members[0]]["group"]: text for members, text in zip(ways, _yours(found["places"], ways, spec["me"]))}
+        shows["places"] = [row | dict(you=said[row["group"]]) for row in found["places"]]
     shows["numbers"] = [dict(name=name, value=float(row["value"]), low=float(row["low"]), high=float(row["high"]))
                         for name, row in spec["numbers"].items()]
     shows["room"] = [dict(name=row["name"], end=row["end"], value=float(spec["numbers"][row["name"]][row["end"]]),
