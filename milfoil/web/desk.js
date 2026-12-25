@@ -212,10 +212,14 @@ function waitHere(at) {
     };
   };
 }
-// The words are written once, so they are read out once, however many writes wait.
+// The words are written once, so they are read out once, however many writes wait. They are in the layer the reader
+// works in: a modal one, as the full canvas, keeps the page behind it from sight and from reading.
 function placeWaits() {
   clearTimeout(waitsTimer);
   if (!waitingAt.length) return void (waits.textContent="");
+  const layer=waitingAt.findLast(n=>n.isConnected)?.closest('[aria-modal="true"]')??document.body;
+  if (waits.parentNode!==layer) layer.append(waits);
+  waits.inert=false;
   waitsTimer=setTimeout(()=>{
     const at=waitingAt.findLast(n=>n.isConnected);
     if (!at) return void (waits.textContent="");
