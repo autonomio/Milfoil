@@ -744,14 +744,18 @@ def _says(drawing, got, rows, main, best, hang, complete=True):
     pairs = got.get("pairs") or []
     pair = pairs[0] if pairs else None
     both_held = pair and f"holding {_held(pair['things'][0], pair['on'][0])} and {_held(pair['things'][1], pair['on'][1])} together"
-    # Pairs that tie are all counted, so that the one named is never taken for the only one.
+    # Pairs that tie are all counted, so that the one named is never taken for the only one. A pair comes back only where
+    # it ends it in more ways than the best fair single change and than holding nothing.
     also = f", as {'does' if len(pairs) == 2 else 'do'} {_count(len(pairs) - 1, 'other pair')}" if len(pairs) > 1 else ""
     if pair and pair["ends"] == n:
         tail = f"; {both_held} does{also}"
-    elif pair:
+    elif pair and top:
         tail = f", and no two together do; {both_held} comes closest, in {_of(pair['ends'], n)}{also}"
+    elif pair:
+        tail = f"; {both_held} does in {_of(pair['ends'], n)}{also}"
     elif "pairs" in got:
-        tail = ", and no two together do either" if n == 1 else ", and no two together end it in any of them"
+        tail = ", and no two together do better" if top else ", and no two together do either" if n == 1 else \
+            ", and no two together end it in any of them"
     elif got.get("pairs_stopped"):
         tail = "; two held together were not tried, as the drawing is too big for that"
     else:
@@ -874,8 +878,9 @@ def _job(drawing):
     texts = [(i, text) for i, text in texts if text is not None]
     rest = {thing: _rest(into) for thing in drawing.things if thing not in drawing.rules
             for into in [[a for a in drawing.arrows if a.target == thing]] if any(a.decides for a in into)}
+    given = {thing: value for thing, (value, _, _) in drawing.outside.items() if value is not None}
     return dict(aeon=aeon_text(drawing), order=list(drawing.things), trouble=drawing.trouble, calm=drawing.calm, rest=rest,
-                variants=[text for _, text in texts]), texts
+                given=given, variants=[text for _, text in texts]), texts
 
 
 def run(claim: Claim) -> Evidence:

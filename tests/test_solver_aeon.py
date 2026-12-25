@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import unittest
@@ -322,6 +323,62 @@ class RunTests(unittest.TestCase):
         self.assertIn("Holding a, b or c off for good ends it from anywhere in 106 of 160, but no one change does in all 160, and "
                       "no two together do; holding a off and b off together comes closest, in 132 of 160, as do two other pairs.",
                       found["says"])
+
+    def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
+        # The review's two drawings: a pair that only added a hold that changes nothing to the best single change, and a
+        # pair that held a fact the story gives. A pair is named only where it ends it in more ways than the best fair
+        # single change and than holding nothing, and never holds an outside fact as it is given.
+        def fact(value, why):
+            return {"is": value, "basis": "told", "source": why}
+        any_one = {"t1": dict(rule="any", basis="told", source="as told")}
+        no_better = small("t1 ->? t2", "t0 -| t1", rules=any_one, outside={"t0": fact(True, "as told")},
+                          trouble={"t0": True, "t2": True}, calm={"t0": False, "t2": True})
+        damp = small("rain -> damp", "heating -| damp", "damp -> damp", outside={"rain": fact(False, "a dry month"), "heating": "open"},
+                     trouble={"damp": True}, calm={"damp": False})
+        for binding, change in [(no_better, "Holding t0 off for good ends it from anywhere in 2 of 3, but no one change does in all 3"),
+                                (damp, "Holding heating on for good ends it from anywhere in 14 of 18, but no one change does in all 18")]:
+            with self.subTest(change=change):
+                found = aeon.run(claim(binding)).details
+                self.assertEqual((found["pairs"], aeon_by_hand.from_binding(binding, pairs=True)["pairs"]), ([], []))
+                self.assertIn(f"{change}, and no two together do better.", found["says"])
+                self.assertNotIn("comes closest", found["says"])
+        # Where no one thing held ends it in any way, a pair that ends it in some is counted in words of its own.
+        either = small("a -> a", "b -> b", "a -> x", "b -> x", "c -> x", outside={"c": "open"},
+                       rules={"x": dict(rule="any", basis="told", source="any one is enough")})
+        found = aeon.run(claim(either)).details
+        self.assertEqual(found["pairs"], aeon_by_hand.from_binding(either, pairs=True)["pairs"])
+        self.assertIn("No one thing held on or off for good ends it from anywhere, in any of the 2 ways; holding a off and b off "
+                      "together does in 1 of 2.", found["says"])
+
+    def test_two_held_together_agree_with_the_hand_on_random_drawings(self):
+        # The second way for the pairs: every pair held by hand in every way, for drawings made at random, with some
+        # outside facts given, so that a pair holding one as given would show.
+        rng, checked, named, none_better = random.Random(5), 0, 0, 0
+        while checked < 40:
+            names = [f"t{i}" for i in range(rng.randint(2, 5))]
+            rows = {(rng.choice(names), rng.choice(names)) for _ in range(rng.randint(2, 7))} | (
+                {("t0", "t0")} if rng.random() < 0.5 else set())
+            arrows = [arrow(f"{s} {rng.choice(['->', '->', '-|'])}{'?' if rng.random() < 0.3 else ''} {t}") for s, t in sorted(rows)]
+            drawn = list(dict.fromkeys(name for row in arrows for name in (row["arrow"].split()[0], row["arrow"].split()[2])))
+            into = {row["arrow"].split()[2] for row in arrows}
+            outside = {t: rng.choice(["open", {"is": True, "basis": "told", "source": "x"}, {"is": False, "basis": "told", "source": "x"}])
+                       for t in drawn if t not in into}
+            trouble = {drawn[0]: True}
+            calm = {drawn[0]: False} | ({drawn[-1]: rng.random() < 0.5} if rng.random() < 0.4 and len(drawn) > 1 else {})
+            binding = small(*arrows, outside=outside or None, trouble=trouble, calm=calm)
+            try:
+                if aeon.ways(aeon.binding(binding)) > 200:
+                    continue
+            except ValueError:
+                continue
+            checked += 1
+            found, hand = aeon.run(claim(binding)).details, aeon_by_hand.from_binding(binding, pairs=True)
+            with self.subTest(binding=binding):
+                self.assertEqual(found["pairs"], hand["pairs"])
+                named, none_better = named + bool(found["pairs"]), none_better + (found["pairs"] == [])
+        # Both kinds are there: pairs that do better, and pairs tried where none does.
+        self.assertGreaterEqual(named, 5)
+        self.assertGreaterEqual(none_better, 20)
 
     def test_a_long_list_of_loops_keeps_the_main_one_and_those_through_the_trouble(self):
         # Five things that each push every other make 84 loops; x and a push each other, one loop more and the only one

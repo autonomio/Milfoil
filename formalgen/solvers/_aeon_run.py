@@ -175,7 +175,7 @@ def _split(forms, colors):
     return {form["thing"]: [colors.intersect(part).cardinality() for part in form["colors"]] for form in forms}
 
 
-def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, control_limit=CONTROL):
+def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=None, control_limit=CONTROL):
     net = ba.BooleanNetwork.from_aeon(text)
     named = net.name_implicit_parameters()
     graph = ba.AsynchronousGraph(named)
@@ -225,9 +225,16 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, control
         split=dict(lasts=_split(forms, base["lasts"]), keeps=_split(forms, base["keeps"]), calm_lasts=_split(forms, base["calm_lasts"])),
         marks=None if ways is None else dict(lasts=_marks(ways, base["lasts"]), keeps=_marks(ways, base["keeps"]),
                                              calm_lasts=_marks(ways, base["calm_lasts"]), calm_anywhere=_marks(ways, base["ends"])))
-    # Holding on or off exactly what calm means ends it by definition, so it is never offered as a change.
-    fair = [row for row in result["changes"] if {row["thing"]: row["on"]} != calm]
-    if not any(row["ends"] == total for row in fair) and len(order) > 1:
+    # Holding on or off exactly what calm means ends it by definition, and holding an outside fact as the story gives it
+    # changes nothing, so neither is ever a change, alone or in a pair.
+    given = given or {}
+
+    def fair(hold):
+        return calm not in [{name: on} for name, on in hold.items()] + [hold] and all(given.get(name) is not on
+                                                                                     for name, on in hold.items())
+    # A pair is named only where it ends it in more ways than the best fair single change, and than holding nothing.
+    beat = max([result["calm_anywhere"]] + [row["ends"] for row in result["changes"] if fair({row["thing"]: row["on"]})])
+    if beat < total and len(order) > 1:
         # Two held together, worked out like everything above and in the same budget, so that no answer ever rests on
         # work nobody counted. Where the budget runs out, no pair is named rather than some.
         try:
@@ -238,11 +245,11 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, control
                     movers = [v for v in every if v not in pinned]
                     for a in (False, True):
                         for b in (False, True):
-                            if calm in ({first: a}, {second: b}, {first: a, second: b}):
+                            if not fair({first: a, second: b}):
                                 continue
                             held = universe.intersect_vertices(graph.mk_subspace_vertices({first: a, second: b}))
                             ends = _ends(graph, held, movers, calm_v, budget).cardinality()
-                            if ends:
+                            if ends > beat:
                                 counted.append(dict(things=[first, second], on=[a, b], ends=ends))
         except Stopped:
             result["pairs_stopped"] = True
@@ -260,7 +267,7 @@ def run(job):
 
     first = budget()
     answer = _drawing(ba, job["aeon"], job["order"], job["trouble"], job["calm"], first, deep=True, rest=job.get("rest"),
-                      control_limit=job.get("control", CONTROL))
+                      given=job.get("given"), control_limit=job.get("control", CONTROL))
     answer.update(steps=first.used, work=first.work, variants=[], variants_stopped=False)
     # Each arrow left out in turn shares one budget of its own. Where it runs out, the arrows after it are not tried.
     spare = budget()

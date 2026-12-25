@@ -177,7 +177,7 @@ refused. The answer then bounds the ratio of the two chances and states both num
 
 ## Ask why it keeps happening
 
-`aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so, names the best two held together and says how many other pairs do as well. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
+`aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so. It names the best two held together where they end it in more ways than any one change, and says how many other pairs do as well; a pair never holds an outside fact as the story gives it. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
 
 ```json
 "parameters": {
