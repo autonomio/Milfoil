@@ -144,8 +144,9 @@ def matches(plan, m):
         raise ValueError((f"The steps give a time in {unit}, which is not a unit of time they know" if unit else
                           "The steps give their times in no unit") + f". Write it as {_KNOWN}")
     said = unit.removesuffix(".")
-    if take.startswith("count") and given in ("%", "percent"):
-        raise ValueError(f"The steps count people, but the result is in {given}. Let the result be the count itself")
+    # A count of people is no share, and no time either: a limit in minutes would be held against a number of people.
+    if take.startswith("count") and (given in ("%", "percent") or _time(given)):
+        raise ValueError(f"The steps count people, but the result is in {given.removesuffix('.')}. Let the result be the count itself")
     if share and not plain:
         raise ValueError(f"The steps give a share, but the result is in {given.removesuffix('.')}. Let the result be the share, in % or "
                          "with no unit")
@@ -577,8 +578,8 @@ def taken(plan, values, whole=1.0):
     """The run's one number from what each person or gap gave. Sums go in order, as the page adds them."""
     measure = plan["measure"]
     take, n = measure["take"], len(values)
-    if not n:
-        return math.nan
+    if not n:  # Where nobody came, or nobody reached the step, a count is 0, and nothing else has a value.
+        return 0 if take.startswith("count") else math.nan
     if take == "average":
         total = 0.0
         for value in values:

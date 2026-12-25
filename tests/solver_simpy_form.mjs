@@ -45,6 +45,10 @@ for (const file of process.argv.slice(2)) {
   const values = luck.map(day => taken(shows.measure, each(shows.measure, world, replay(shows.rule, world, day, shows.luck.grain)), shows.whole));
   const off = values.filter((value, d) => !near(value, shows.days[d] ?? NaN)).length;
   expect(off === 0, `${name}: the replay differs from SimPy on ${off} ${shows.plural}`);
+  // On the days it replays itself, the page holds the claim as often as SimPy's sentence says it does.
+  const python = / it holds on ([\d,]+) of ([\d,]+) /.exec(check.details.says);
+  const holding = values.filter(value => Number.isFinite(value) && holds(shows.claim, value)).length;
+  expect(Number(python?.[1].replaceAll(",", "")) === holding, `${name}: the page holds the claim on ${holding} ${shows.plural}, SimPy's sentence on ${python?.[1]}`);
   // A run gives no number where nobody came, or nobody reached the step whose wait is measured. It leaves no stroke, and
   // the tally counts it apart.
   const numbered = shows.days.filter(Number.isFinite), fine = numbered.filter(value => holds(shows.claim, value)).length;

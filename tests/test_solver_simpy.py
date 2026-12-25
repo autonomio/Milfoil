@@ -72,6 +72,14 @@ LIGHT = (dict(quantities=dict(minutes_between=dict(low=0.45, high=1.0, best=1.0,
           "measure": {"of": "gap", "take": "longest"}})
 
 
+# Issue 213's count: fewer than 1 waits over 10 min, on a stretch so short that on many days nobody comes. Such a day
+# counts 0, and a count of people in minutes would be held against a limit in minutes.
+QUIET = (dict(quantities=dict(minutes_between=dict(low=15, high=25, unit="min"), minutes_at_desk=dict(low=4, high=6, unit="min")),
+              result="people_waiting_over_10", formula="minutes_at_desk / minutes_between", claim=["<", 1]),
+         {"unit": "min", "come": {"every": "minutes_between", "until": 30}, "steps": [{"name": "desk", "takes": "minutes_at_desk"}],
+          "measure": {"of": "wait", "take": "count over", "than": 10}})
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -106,6 +114,11 @@ def xray():
 @cache
 def inside():
     return ask(INSIDE[0], steps=INSIDE[1])
+
+
+@cache
+def quiet():
+    return ask(QUIET[0], steps=QUIET[1])
 
 
 @cache
@@ -358,6 +371,16 @@ class ShapeTests(unittest.TestCase):
             response = agent.run(request(appeals["model"], steps=appeals["steps"] | {"unit": unit}))
             self.assertEqual((response["ok"], response.get("message")), (False, f"{words}. Write it as {known}"))
 
+    def test_a_count_is_a_number_of_people_never_a_time_or_a_share(self):
+        # Issue 213: a count of people in min was held against a limit in minutes, and reported in minutes.
+        model, spec = QUIET
+        for unit in ("min", "minutes", "h.", "%", "percent"):
+            with self.subTest(unit):
+                response = agent.run(request(model | {"unit": unit}, steps=spec))
+                self.assertEqual((response["ok"], response.get("message")),
+                                 (False, f"The steps count people, but the result is in {unit.removesuffix('.')}. Let the result be the count itself"))
+        self.assertTrue(agent.run(request(model, steps=spec))["ok"])
+
     def test_a_result_whose_name_says_its_unit_is_still_in_it(self):
         # Its words leave the unit out. The review's average_wait_minutes in minutes was told to give the result a unit of time.
         till = WORKED["till"]["model"]
@@ -594,6 +617,24 @@ class WordsTests(unittest.TestCase):
         # How that day began speaks of the x-ray, whose wait is measured.
         self.assertRegex(says, " On that day it began [\\d.]+ min in, when .* at the x-ray")
 
+    def test_a_count_of_nobody_is_0(self):
+        # Issue 213: fewer than 1 waits over 10 min. A run in which nobody came gave no number, so it was left out of the
+        # share, and where such runs were more than half, as when the door shuts after 10 min, the claim was refused.
+        model, spec = QUIET
+        short = ask(model, steps=spec | {"come": spec["come"] | {"until": 10}})
+        self.assertRegex(short["details"].get("says", short["details"].get("error")), "^Played out one by one, people waiting over 10 is below 1 in [\\d,]+ of 1,000 runs[.] ")
+        row = quiet()
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        self.assertRegex(says, "^Played out one by one, people waiting over 10 is below 1 in [\\d,]+ of 1,000 runs[.] At your best guess it holds on [\\d,]+ of 100 days[.] ")
+        self.assertNotIn("nobody came", says)
+        # The days on which nobody came count 0, as the page replays them.
+        plan = steps.parse(spec, list(model["quantities"]))
+        world = steps.numbers(plan, {name: float(text) for name, text in shows["world"].items()})
+        luck = steps.unpacked(shows["luck"]["data"], shows["luck"]["people"], len(shows["luck"]["columns"]))
+        empty = [d for d, day in enumerate(luck) if not steps.replay(plan, world, day)["came"]]
+        self.assertGreater(len(empty), 10)
+        self.assertEqual({shows["days"][d] for d in empty}, {0})
+
     def test_what_is_usual_counts_the_busier_stretches_and_only_the_share_of_that_step(self):
         import simpy
 
@@ -755,7 +796,9 @@ class FormTests(unittest.TestCase):
             # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
             # and the page says so.
             also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
-            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), ("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside())]:
+            # Days on which nobody came, which count 0.
+            more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet())]
+            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
                 if name in also:
                     self.assertEqual([pull["expect"] == "nothing" for pull in pulls[-1 - len(also[name]):-1]], [name == "till"] * len(also[name]))

@@ -227,7 +227,8 @@ export function each(measure, world, record) {
 
 export function taken(measure, values, whole = 1) {
   const n = values.length;
-  if (!n) return NaN;
+  // Where nobody came, or nobody reached the step, a count is 0, and nothing else has a value.
+  if (!n) return measure.take.startsWith("count") ? 0 : NaN;
   if (measure.take === "average") { let total = 0; for (const value of values) total = total + value; return total / n; }
   if (measure.take === "longest") return Math.max(...values);
   if (measure.take === "shortest") return Math.min(...values);
@@ -520,7 +521,7 @@ function steps(place, check, shows, context) {
       : "at" in measure ? `${n === 1 ? "the only one" : `the ${n.toLocaleString("en-GB")}`} who reached the ${rule.steps[measure.at].name}`
       : n === 1 ? "the only one who came" : `${n.toLocaleString("en-GB")} ${who}`;
     let said = !over ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${number(until)} ${unit} in, ${come.toLocaleString("en-GB")} of the ${who} have come.`
-      : Number.isFinite(today.value) ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${words.day} ${words.said(today.value)}, from ${from}.`
+      : Number.isFinite(today.value) ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${words.day} ${words.said(today.value)}, ${n ? `from ${from}` : `as ${nobody}`}.`
       : `${Run} ${day + 1} of ${total}: ${nobody}, so it gives no number.`;
     if (over && day === worst && shows.began && "until" in shows.began && !pulled) said += ` The bar under the strip marks where it began.`;
     if (held !== null && held < xs.length) {
