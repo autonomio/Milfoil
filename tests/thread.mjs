@@ -307,6 +307,39 @@ for (const name of Object.keys(cases)) {
   handle.dispose();
 }
 
+// ---------------------------------------------------------------- What the keyboard reaches under the figure
+
+// Where the figure stays at the top of the page, a control the keyboard reaches under it is scrolled out below it.
+{
+  const {handle, holder} = draw("till");
+  const page = new Element("div"), figure = holder.querySelector("figure"), scrolled = [];
+  page.append(holder);
+  page.scrollHeight = 3000;
+  page.clientHeight = 900;
+  page.scrollBy = ({top}) => scrolled.push(top);
+  globalThis.getComputedStyle = node => ({overflowY:node === page ? "auto" : "visible"});
+  figure.getBoundingClientRect = () => ({top:0, bottom:410, left:0, right:640});
+  const control = (top, inside = false) => {
+    const node = new Element("button");
+    (inside ? figure : holder).append(node);
+    node.getBoundingClientRect = () => ({top, bottom:top + 30, left:20, right:120});
+    return node;
+  };
+  const reach = node => {
+    node.focus();
+    for (const fn of holder.listeners.focusin ?? []) fn({type:"focusin", target:node});
+    runFrames();
+  };
+  reach(control(200));
+  expect(JSON.stringify(scrolled) === "[-222]", `a control under the figure was scrolled by ${JSON.stringify(scrolled)}`);
+  const once = scrolled.length;
+  reach(control(500));
+  reach(control(100, true));
+  expect(scrolled.length === once, `a control in sight, or in the figure, was scrolled: ${JSON.stringify(scrolled.slice(once))}`);
+  delete globalThis.getComputedStyle;
+  handle.dispose();
+}
+
 // ---------------------------------------------------------------- Dragging an end, a kept pull and a saved one
 
 {

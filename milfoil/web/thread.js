@@ -622,6 +622,26 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   const scope = holder;
   for (const type of ["pointerover", "focusin"]) scope.addEventListener(type, hover);
   scope.addEventListener("pointerleave", hover);
+  // Where the figure stays at the top while its claim is read, it covers what scrolls under it. A control the keyboard
+  // reaches there is scrolled out below the figure, so the reader sees where the focus is. That waits a frame, for the
+  // browser to bring the control into view first.
+  function scroller() {
+    for (let node = figure.parentNode; node && node.nodeType === 1; node = node.parentNode) {
+      const overflow = globalThis.getComputedStyle?.(node)?.overflowY ?? "";
+      if (/auto|scroll/.test(overflow) && node.scrollHeight > node.clientHeight) return node;
+    }
+    return document.scrollingElement ?? null;
+  }
+  scope.addEventListener("focusin", e => {
+    const target = e.target;
+    if (!target || figure.contains(target) || typeof target.getBoundingClientRect !== "function") return;
+    requestAnimationFrame(() => {
+      if (!figure.isConnected || document.activeElement !== target) return;
+      const t = target.getBoundingClientRect(), f = figure.getBoundingClientRect();
+      if (t.top >= f.bottom || t.bottom <= f.top || t.left >= f.right || t.right <= f.left) return;
+      scroller()?.scrollBy?.({top:t.top - f.bottom - 12});
+    });
+  });
   const resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
     if (figure.isConnected && Math.abs(frame.clientWidth - size) > 1) scene.paint();
   }) : null;
