@@ -207,6 +207,47 @@ class RuleTests(unittest.TestCase):
         rule = self.cases["four"]["checks"][0]["details"]["shows"]["rule"]
         self.assertEqual(rule["reach"], [0.0, 3.25])
 
+    def test_reach_finds_an_end_at_a_kink_between_the_grid_points(self):
+        import sympy as sp
+
+        # The lowest result, 0, is where every quantity is 0.123, between the points of every grid.
+        for count in (2, 3, 4, 6):
+            with self.subTest(count):
+                qs = "abcdef"[:count]
+                spec = {"quantities": {q: {"low": 0, "high": 1} for q in qs}, "result": "r",
+                        "formula": " + ".join(f"abs({q} - 0.123)" for q in qs), "claim": ["<", 0.01]}
+                found = R.rule(sp, Model(spec))
+                self.assertEqual(found["reach"][0], 0.0)
+        # Five quantities: from -1 + cos(3) - 1 to 1 + 1 - cos(3), each reached within the rounding.
+        wave = {"quantities": {q: {"low": 0, "high": 3} for q in "abcde"}, "result": "r",
+                "formula": "sin(a)*cos(b) + sin(c) - cos(d)*e/3", "claim": ["<", 1]}
+        low, high = R.rule(sp, Model(wave))["reach"]
+        self.assertTrue(low <= math.cos(3) - 1 < low + 1e-4 and high - 1e-4 < 2 - math.cos(3) <= high, (low, high))
+
+    def test_a_way_back_that_holds_only_near_a_corner_is_kept(self):
+        import sympy as sp
+
+        # x comes back as 0.993 plus or minus the rest. The plus way holds only for x above 0.993, which no draw reaches.
+        spec = {"quantities": {"y": {"low": 0, "high": 1, "best": 0.5}, "x": {"low": 0, "high": 1, "best": 0.5}}, "result": "r",
+                "formula": "y + abs(x - 0.993)", "claim": ["<", 1.2]}
+        ways = R.rule(sp, Model(spec))["gives"]["x"]
+        self.assertEqual(len(ways), 2)
+        self.assertIn(0.997, [round(R.work(way, {"y": 0.5, "r": 0.504}), 9) for way in ways])
+
+    def test_every_quantity_gets_the_way_that_holds_at_the_best_guess_before_any_second_way(self):
+        import sympy as sp
+
+        # Twelve quantities, two ways each, and room for 23 trees: each keeps first the way that holds at the best guess.
+        names = [f"q{i:02}" for i in range(12)]
+        formula = " + ".join([f"0.3*({q} - 0.4)**2" for q in names] + [f"0.2*{a}*{b}" for a, b in zip(names, names[1:] + names[:1])])
+        m = Model({"quantities": {q: {"low": 0, "high": 1} for q in names}, "result": "r", "formula": formula, "claim": ["<", 5]})
+        found = R.rule(sp, m)
+        best = {q: m.quantities[q]["best"] for q in names}
+        best[m.result] = float(m.at(best))
+        self.assertEqual([len(found["gives"][q]) for q in names], [2] * 11 + [1])
+        for q in names:
+            self.assertTrue(_close(R.work(found["gives"][q][0], best), best[q], 1.0), q)
+
     def test_a_middle_scale_never_comes_back_on_itself(self):
         for name, m, rule, _ in self.rules():
             if len(rule.get("order", [])) != 3:
@@ -245,8 +286,8 @@ class RuleTests(unittest.TestCase):
 
 
 class Bounds(unittest.TestCase):
-    """SymPy's work on a rule stops at counts, never at the clock: past a bound, no rule, or a quantity without a way back.
-    So a valid claim never hangs the check, and the same claim always gives the same bytes."""
+    """SymPy's work on a rule stops at counts, never at the clock: past a bound, the rule forward only, or a quantity
+    without a way back. So a valid claim never hangs the check, and the same claim always gives the same bytes."""
 
     @classmethod
     def setUpClass(cls):
@@ -283,7 +324,7 @@ class Bounds(unittest.TestCase):
             return fail
         return [patch.object(sp, name, taken(name)) for name in ("expand", "cancel", "together", "simplify", "solve", "factor", "Poly")]
 
-    def test_a_formula_past_a_bound_gets_no_rule_before_any_symbolic_step(self):
+    def test_a_formula_past_a_bound_gets_its_rule_forward_only_before_any_symbolic_step(self):
         import sympy as sp
 
         for name, spec in self.PAST.items():
@@ -293,10 +334,33 @@ class Bounds(unittest.TestCase):
                 for step in steps:
                     step.start()
                 try:
-                    self.assertIsNone(R.rule(sp, m))
+                    found = R.rule(sp, m)
                 finally:
                     for step in steps:
                         step.stop()
+                self.assertLessEqual(set(found), {"result", "names", "gives", "reach", "fixed", "while", "occasions"})
+                for point in _points(m, 50):
+                    self.assertTrue(_close(R.work(found["gives"][m.result][0], point), point[m.result], abs(m.scale) or 1.0))
+                # Past the parts or the layers, no quantity is turned. A power is undone where a quantity occurs once.
+                self.assertTrue(set(found["gives"]) == {m.result} or name.startswith("a power"), found["gives"].keys())
+
+    def test_a_loan_or_savings_still_draws_its_thread_with_the_limit(self):
+        import sympy as sp
+
+        loan = Model(self.PAST["a loan paid monthly"])
+        savings = Model({"quantities": {"rate": {"low": 0.01, "high": 0.08}, "start": {"low": 1000, "high": 5000}}, "result": "value",
+                         "formula": "start*(1 + rate)**30", "claim": ["<", 20000]})
+        for m in (loan, savings):
+            with self.subTest(m.result):
+                found = R.rule(sp, m)
+                self.assertTrue(found["reach"][0] <= m.limit <= found["reach"][1], found["reach"])
+                self.assertNotIn("scales", found)
+        # Each of the savings' quantities occurs once, so it is undone step by step, and comes back from the result.
+        found = R.rule(sp, savings)
+        self.assertEqual(sorted(found["gives"]), ["rate", "start", "value"])
+        point = {"rate": 0.05, "start": 2000, "value": 2000 * 1.05**30}
+        self.assertAlmostEqual(R.work(found["gives"]["rate"][0], point), 0.05, places=12)
+        self.assertAlmostEqual(R.work(found["gives"]["start"][0], point), 2000, places=6)
 
     def test_the_check_still_says_what_sympy_found(self):
         from formalgen.milfoil import Claim, Stage, evaluate
@@ -307,7 +371,7 @@ class Bounds(unittest.TestCase):
                 (evidence,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
                 self.assertEqual(evidence["status"], "supported")
                 self.assertIn("At your best guess, r is", evidence["details"]["says"])
-                self.assertNotIn("shows", evidence["details"])
+                self.assertNotIn("scales", evidence["details"]["shows"]["rule"])
 
     def test_turning_reads_the_degree_from_the_tree_before_multiplying_out(self):
         import sympy as sp
@@ -326,6 +390,23 @@ class Bounds(unittest.TestCase):
         found = sorted(float(way.subs({b: sp.Rational(3, 2), w: sp.Integer(4)})) for way in ways)
         for got, want in zip(found, [(-1.5 - math.sqrt(1.5**2 + 16)) / 2, (-1.5 + math.sqrt(1.5**2 + 16)) / 2]):
             self.assertAlmostEqual(got, want, places=12)
+
+    def test_sympy_never_multiplies_out_more_terms_than_one_tree_can_write(self):
+        import sympy as sp
+
+        spec = {"quantities": {q: {"low": 0, "high": 1} for q in "abcdefghijkl"}, "result": "r", "claim": ["<", 5000],
+                "formula": "(a+b+c+d)**2*(e+f+g+h)**2*(i+j+k)**2 + a*b*c*d*e*f*g*h*i*j*k + l"}
+        steps = [patch.object(sp, name, side_effect=AssertionError(f"sp.{name} was called")) for name in ("expand", "together", "Poly")]
+        for step in steps:
+            step.start()
+        try:
+            found = R.rule(sp, Model(spec))
+        finally:
+            for step in steps:
+                step.stop()
+        # Only l, which occurs once, comes back. Any other quantity's root would be past NODES once written.
+        self.assertEqual(sorted(found["gives"]), ["l", "r"])
+        self.assertEqual(R.TERMS, R.NODES // 2)
 
     def test_a_quantity_has_at_most_four_ways_back(self):
         import sympy as sp

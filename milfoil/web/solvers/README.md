@@ -74,11 +74,14 @@ names no solver to find it.
 
 - `result`: the result's name. `names`: the quantities that can move, each a name in the claim's `domain`.
 - `gives`: for the result, `[tree]`, the result from the quantities. For a quantity, a list of trees, each one way to
-  get it back from the result and the other quantities. A quantity that cannot be turned is left out.
+  get it back from the result and the other quantities, the one that holds at the best guess first. A quantity that
+  cannot be turned is left out. A rule may give the result alone, as where the formula is too long to turn: the thread
+  then still works the result out as the quantities move, and its result's knob stays still.
 - `reach`: `[low, high]`, the lowest and highest result anywhere in the ranges. The result's scale spans it, so the
   claim's limit is drawn wherever a world inside the ranges can meet it. Find it with a fixed number of steps, never by
   the clock: SymPy works out a fine grid for up to three quantities and, for more, moves the most extreme draws along one
-  quantity's range at a time, three times over.
+  quantity's range at a time, three times over. Then it looks for each end again in ever finer windows around where it
+  was found, four times over, so that an end at a kink between the grid's points is reached.
 - `fixed`: `{name: value}` for quantities held at one value, if any. `occasions`: the number of occasions, if more than one.
 - `while`: `[[tree, op, tree], ...]`, where the formula applies, with `op` one of `<`, `<=`, `>`, `>=`. Outside, the
   result has no value, and the thread says the formula does not apply there.
