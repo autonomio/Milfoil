@@ -6,14 +6,16 @@ down just outside each, and says what a proof rests on. Code beside the model st
 brings back one actual case to look at, or the shortest list it finds of statements that cannot all stand and the
 smallest change that frees it.
 
-Limits count Z3's own resource units, never seconds, so a busy computer gives the same answer.
+Limits count Z3's own resource units, never seconds, so a busy computer gives the same answer. The arithmetic beside Z3
+is made of + - * / and square roots alone, so every computer finds the same cases and the same digits. Only another
+build of Z3 could count a question near a limit differently.
 """
 
 import ast
 from copy import copy
-from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
-from functools import reduce
+from functools import lru_cache, partial, reduce
 import math
 import operator
 
@@ -187,6 +189,162 @@ def _exact(engine, m, context=None, known=None):
         return None
 
 
+# Floating point that gives the same digits on every computer. IEEE 754 rounds + - * / and sqrt exactly, but leaves
+# exp, log, sin, cos and pow to each library, which may differ in the last digit. These are made of the five alone:
+# the range cut down exactly, then a fixed series. Whole powers multiply by repeated squaring.
+_LN2_HI, _LN2_LO = 6.93147180369123816490e-01, 1.90821492927058770002e-10  # log 2 in two parts, the first exact times any whole exponent
+_PIO2 = (1.57079632673412561417e+00, 6.07710050630396597660e-11, 2.02226624871116645580e-21, 8.47842766036889956997e-32)  # pi/2 in parts
+_EXP = [1 / math.factorial(n) for n in range(14)]
+_SIN = [(-1) ** n / math.factorial(2 * n + 1) for n in range(9)]
+_COS = [(-1) ** n / math.factorial(2 * n) for n in range(10)]
+_FAR = 823_549.0  # Past about 2**19 quarter turns, the parts of pi/2 above no longer cut the range down exactly.
+
+
+def _series(coefficients, x):
+    total = np.full_like(x, coefficients[-1])
+    for coefficient in coefficients[-2::-1]:
+        total = total * x + coefficient
+    return total
+
+
+def _exp(x):
+    """e to the x, within two units in the last place."""
+    x = np.asarray(x, dtype=float)
+    with np.errstate(all="ignore"):
+        kept = np.where(np.isnan(x), 0.0, np.clip(x, -746.0, 710.0))
+        k = np.rint(kept * 1.4426950408889634)
+        r = (kept - k * _LN2_HI) - k * _LN2_LO
+        result = np.ldexp(_series(_EXP, r), k.astype(np.int64))
+    return np.where(np.isnan(x), np.nan, result)
+
+
+def _log(x):
+    """The natural logarithm, within two units in the last place. -inf at 0 and nan below it."""
+    x = np.asarray(x, dtype=float)
+    with np.errstate(all="ignore"):
+        good = np.isfinite(x) & (x > 0)
+        fraction, exponent = np.frexp(np.where(good, x, 1.0))
+        low = fraction < 0.7071067811865476
+        fraction, exponent = np.where(low, fraction * 2, fraction), np.where(low, exponent - 1, exponent).astype(float)
+        s = (fraction - 1) / (fraction + 1)
+        result = exponent * _LN2_HI + (exponent * _LN2_LO + 2 * s * _series([1 / (2 * n + 1) for n in range(11)], s * s))
+    return np.where(good, result, np.where(x == 0, -np.inf, np.where(x == np.inf, np.inf, np.nan)))
+
+
+@lru_cache(maxsize=1)
+def _half_pi():
+    """pi/2 to 420 digits, from Machin's formula."""
+    with localcontext() as context:
+        context.prec = 430
+
+        def turned(n):  # atan(1/n)
+            total, term, k, small = Decimal(0), Decimal(1) / n, 1, Decimal(10) ** -440
+            while term > small:
+                total += term / k if k % 4 == 1 else -term / k
+                term, k = term / (n * n), k + 2
+            return total
+
+        return (16 * turned(5) - 4 * turned(239)) / 2
+
+
+def _quarter_turns(x):
+    """x less the nearest whole number of quarter turns, and that number modulo 4."""
+    x = np.asarray(x, dtype=float)
+    with np.errstate(all="ignore"):
+        kept = np.where(np.abs(x) <= _FAR, x, 0.0)
+        k = np.rint(kept * 0.6366197723675814)
+        r = kept
+        for part in _PIO2:
+            r = r - k * part
+        turns = np.mod(k, 4).astype(np.int64)
+    far = np.flatnonzero(np.isfinite(x) & (np.abs(x) > _FAR))
+    if far.size:  # Exactly, in decimals, for the few values this far out.
+        r, turns = r.copy(), turns.copy()
+        with localcontext() as context:
+            context.prec = 420
+            for i in far:
+                value = Decimal(float(x.flat[i]))
+                k = (value / _half_pi()).to_integral_value(rounding=ROUND_HALF_EVEN)
+                r.flat[i], turns.flat[i] = float(value - k * _half_pi()), int(k % 4)
+    return r, turns
+
+
+def _sin(x, shift=0):
+    """The sine, or with shift 1 the cosine, within two units in the last place. nan at an infinite angle."""
+    x = np.asarray(x, dtype=float)
+    r, turns = _quarter_turns(x)
+    turns = (turns + shift) % 4
+    z = r * r
+    sine, cosine = r + r * z * _series(_SIN[1:], z), _series(_COS, z)
+    result = np.where(turns % 2 == 0, sine, cosine) * np.where(turns >= 2, -1.0, 1.0)
+    return np.where(np.isfinite(x), result, np.nan)
+
+
+def _whole_power(x, count):
+    """x to a whole power of at least 0, by repeated squaring. Each squaring at most doubles the error, so count of them
+    stay within count units in the last place."""
+    x = np.asarray(x, dtype=float)
+    result, square = np.ones_like(x), x
+    with np.errstate(all="ignore"):
+        while count:
+            if count & 1:
+                result = result * square
+            count >>= 1
+            if count:
+                square = square * square
+    return result
+
+
+def _defined(function):
+    """nan wherever the function has no value, as the small model gives it."""
+    def apply(*values):
+        result = function(*values)
+        return np.where(np.isfinite(result), result, np.nan)
+    return apply
+
+
+def _real_power(x, y):
+    """x to the power y as numpy's power gives it, from the exp and log above."""
+    x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+    with np.errstate(all="ignore"):
+        whole = y == np.floor(y)
+        size = _exp(y * _log(np.abs(x)))
+        signed = np.where(whole & (np.mod(y, 2) == 1), -size, size)
+        return np.where(y == 0, 1.0, np.where(x < 0, np.where(whole, signed, np.nan), size))
+
+
+def _power(base, exponent, node):
+    if node[0] == "num" and type(node[1]) is int:
+        result = _whole_power(base, abs(node[1]))
+        with np.errstate(all="ignore"):
+            return result if node[1] >= 0 else 1 / result
+    return _real_power(base, exponent)
+
+
+_OPS = {
+    "num": float, "pi": lambda: math.pi, "+": np.add, "-": np.subtract, "*": np.multiply, "neg": np.negative,
+    "/": _defined(np.divide), "**": _defined(_power), "log": _defined(_log), "sqrt": _defined(np.sqrt), "exp": _exp,
+    "abs": np.abs, "sin": _sin, "cos": lambda a: _sin(a, 1), "floor": np.floor, "min": np.minimum, "max": np.maximum,
+}
+
+
+def _at(m, values):
+    """The result at these values, as the small model gives it, with the arithmetic above."""
+    with np.errstate(all="ignore"):
+        result = evaluate(m.formula, values, _OPS)
+        inside = np.True_
+        for left, op, right in m.conditions:
+            inside = inside & COMPARE[op](evaluate(left, values, _OPS), evaluate(right, values, _OPS))
+        return np.where(inside & np.isfinite(result), result, np.nan)
+
+
+def _steady(m):
+    """The model with the arithmetic above, so that every computer finds the same cases and the same digits."""
+    m.at = partial(_at, m)
+    m.scale = float(np.median(np.abs(m.at(m.draws))))
+    return m
+
+
 def _enclosure(gaps):
     """Arithmetic on whole boxes at once, rounded outward. Marks the boxes where a part may have no value."""
     inf = np.inf
@@ -194,9 +352,9 @@ def _enclosure(gaps):
     def out(low, high):
         return np.nextafter(low, -inf), np.nextafter(high, inf)
 
-    def wide(low, high):
-        # Library functions can miss the last digits.
-        return low - 1e-14 * abs(low) - 1e-300, high + 1e-14 * abs(high) + 1e-300
+    def wide(low, high, margin=1e-14):
+        # The functions above can miss the last digits.
+        return low - margin * abs(low) - 1e-300, high + margin * abs(high) + 1e-300
 
     def times(a, b):
         ends = [np.where((x == 0) | (y == 0), 0.0, x * y) for x in a for y in b]
@@ -213,12 +371,12 @@ def _enclosure(gaps):
         return np.where((a[0] <= 0) & (a[1] >= 0), 0.0, np.minimum(*ends)), np.maximum(*ends)
 
     def exponential(a):
-        low, high = wide(np.exp(a[0]), np.exp(a[1]))
+        low, high = wide(_exp(a[0]), _exp(a[1]))
         return np.maximum(low, 0.0), high
 
     def logarithm(a):
         gaps.append(a[0] <= 0)
-        low, high = wide(np.log(np.maximum(a[0], 0)), np.log(np.maximum(a[1], 0)))
+        low, high = wide(_log(np.maximum(a[0], 0)), _log(np.maximum(a[1], 0)))
         return low, high
 
     def root(a):
@@ -229,19 +387,19 @@ def _enclosure(gaps):
         if node[0] == "num" and type(node[1]) is int:
             count = abs(node[1])
             low, high = absolute(base) if count % 2 == 0 else base
-            result = wide(np.power(low, count), np.power(high, count))
+            result = wide(_whole_power(low, count), _whole_power(high, count), max(1e-14, (count + 1) * 2.0 ** -52))
             result = (np.maximum(result[0], 0.0), result[1]) if count % 2 == 0 else result
             return result if node[1] >= 0 else over((1.0, 1.0), result)
         gaps.append((base[0] < 0) | (base[0] == 0) & (exponent[0] <= 0))
-        low, high = wide(np.log(np.maximum(base[0], 0)), np.log(np.maximum(base[1], 0)))
+        low, high = wide(_log(np.maximum(base[0], 0)), _log(np.maximum(base[1], 0)))
         return exponential(times(exponent, (low, high)))
 
     def sine(a, shift=0.0):
         def meets(phase):
             return np.ceil((a[0] + shift - phase) / (2 * math.pi) - 1e-9) <= np.floor((a[1] + shift - phase) / (2 * math.pi) + 1e-9)
 
-        ends = np.sin(a[0] + shift), np.sin(a[1] + shift)
         far = np.maximum(abs(a[0]), abs(a[1])) > 1e4
+        ends = _sin(np.where(far, 0.0, a[0] + shift)), _sin(np.where(far, 0.0, a[1] + shift))
         low = np.where(far | meets(-math.pi / 2), -1.0, np.minimum(*ends) - 1e-11)
         return np.maximum(low, -1.0), np.minimum(np.where(far | meets(math.pi / 2), 1.0, np.maximum(*ends) + 1e-11), 1.0)
 
@@ -615,7 +773,7 @@ def _beyond(m, search, clear=None):
 @_solver("constraint")
 def z3(engine, model):
     """Find the nearest case where the answer fails, or prove that there is none in the ranges."""
-    m = model.narrowed()
+    m = _steady(model.narrowed())
     best, exact, used = m.best(), _exact(engine, m), set()
     m.exactly = exact.fails_at if exact else None  # How the cases it hands over are judged where floats leave them close.
 

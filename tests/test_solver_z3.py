@@ -3,6 +3,7 @@ frees it. It hands over what it proved from other starting points, and its limit
 
 from itertools import permutations, product
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -155,6 +156,28 @@ class SmallModelTests(unittest.TestCase):
         self.assertEqual(found["status"], "supported", found["details"]["says"])
         closest = found["details"]["shows"]["closest"]
         self.assertEqual((closest["at"], closest["value"], closest["never"]), ({"x": 3}, 3, None))
+
+    def test_exp_log_sine_and_powers_give_the_same_bits_on_every_computer(self):
+        """Z3's arithmetic on the interval path and at a point is made of + - * / and sqrt, which IEEE 754 rounds exactly,
+        so every computer gives these bits. Each lies within two units in the last place of the true value."""
+        from formalgen.solvers.z3 import _exp, _log, _sin, _whole_power
+        cases = {
+            "exp": (_exp, math.exp, [0.5, -3.25, 700.0, 1e-05],
+                    ["0x1.a61298e1e069cp+0", "0x1.3da368521902dp-5", "0x1.d945df4f8ec8ep+1009", "0x1.0000a7c5e340ep+0"]),
+            "log": (_log, math.log, [0.1, 3.0, 1e-300, 7.5e7],
+                    ["-0x1.26bb1bbb55515p+1", "0x1.193ea7aad030bp+0", "-0x1.5963447f87fb5p+9", "0x1.2220c337081a7p+4"]),
+            "sin": (_sin, math.sin, [1.0, -2.5, 1e4, 3e6],
+                    ["0x1.aed548f090ceep-1", "-0x1.326af0dcfcab0p-1", "-0x1.38f2fa75d9289p-2", "-0x1.c1c972eb2f877p-1"]),
+            "cos": (lambda x: _sin(x, 1), math.cos, [1.0, -2.5, 1e4, 3e6],
+                    ["0x1.14a280fb5068cp-1", "-0x1.9a2f7ef858b7dp-1", "-0x1.e780e88ec4409p-1", "0x1.e93a1503a252dp-2"]),
+            "power 12": (lambda x: _whole_power(x, 12), lambda x: x ** 12, [1.0001, -1.5, 0.999],
+                         ["0x1.004eafbc60f3cp+0", "0x1.037e200000000p+7", "0x1.f9e3c20b09e74p-1"]),
+        }
+        for name, (steady, library, inputs, bits) in cases.items():
+            found = [float(value) for value in steady(np.array(inputs))]
+            self.assertEqual([value.hex() for value in found], bits, name)
+            for x, value in zip(inputs, found):
+                self.assertLessEqual(abs(value - library(x)), 2 * math.ulp(library(x)), f"{name} at {x}")
 
     def test_twelve_long_names_stay_within_what_the_page_reads(self):
         """From the review: twelve quantities with long names, every starting point worked out. Each start lists its box

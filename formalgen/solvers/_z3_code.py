@@ -20,7 +20,7 @@ import z3 as engine
 from ..fuller_run import _PYTHON, STEPS, Stopped, _compiled, _counter
 from ..small_model import COMPARE, Model, label, show
 from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _listed, _named, _points, _readable, _reach,
-                 _said, _spread, _start_shown, _touched, _value, _around)
+                 _said, _spread, _start_shown, _steady, _touched, _value, _around)
 
 
 BUDGET = 6_000_000  # Z3's own units for every question about the code together.
@@ -81,7 +81,7 @@ class _Code:
 
     def __init__(self, job):
         self.ctx, self.spent = engine.Context(), 0
-        self.fm = Model(job["model"]).narrowed()  # The formula: the common check, shown beside the code's answer.
+        self.fm = _steady(Model(job["model"]).narrowed())  # The formula: the common check, shown beside the code's answer.
         rows = {name: dict(row) for name, row in job["rows"].items()}
         self.terms = {name: engine.Real(name, self.ctx) for name in rows}
         self.own, self.parts, self.kinds, self.defs, self.known = {}, {}, {}, [], set(job["known"])
