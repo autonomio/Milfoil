@@ -66,9 +66,12 @@ function points({claim, checks}, count = 40) {
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
-const flush = () => new Promise(resolve => setTimeout(resolve, 5));
+// A wait ends a turn of the timers after its own. Node runs every expired timer of one length before those of the next,
+// so on a busy machine a bare 950 ms wait that came due after a 900 ms settle could still run first.
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms)).then(() => new Promise(resolve => setTimeout(resolve, 0)));
+const flush = () => wait(5);
 // Long enough for a key press to settle into the canvas view.
-const pause = () => new Promise(resolve => setTimeout(resolve, 950));
+const pause = () => wait(950);
 const near = (a, b, width = 1) => Number.isFinite(a) && Math.abs(a - b) <= 1e-9 * (Math.abs(width) + Math.abs(b));
 function add(parent, tag, cls = "", text = "") {
   const node = document.createElement(tag);
@@ -669,6 +672,22 @@ await Promise.all([
   },
 ].map(sequence => sequence()));
 
+// A pull settles before the pause that waits for it ends, even where the timers run late: an earlier pause comes due
+// first, and the page is busy past them all.
+{
+  const page = desk(["till", "bill"]), [a] = page.threads, earlier = pause();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  press(knobOf(a), "ArrowUp");
+  const settled = pause();
+  for (const end = Date.now() + 1100; Date.now() < end;);
+  await settled;
+  await page.answer();
+  agrees(page, "a pull while the timers ran late");
+  expect(page.server.view.claim === cases.till.claim.id, `a pull while the timers ran late left the view ${JSON.stringify(page.server.view)}`);
+  await earlier;
+  page.dispose();
+}
+
 // A view asked for before the page was drawn again is not on show, and one waiting when the page shows another inquiry,
 // page or turn never goes. One waiting while the page stays where it was asked goes next.
 {
@@ -952,7 +971,7 @@ for (const swap of [{seconds_to_serve:"toString", minutes_between_customers:"val
   await flush();
   expect(told.settled.length === 1 && told.settled[0][result] === world[result], `letting go settled ${JSON.stringify(told.settled)}`);
   press(given(holder, result), "ArrowUp");
-  await new Promise(resolve => setTimeout(resolve, 950));
+  await pause();
   expect(told.settled.length === 2 && told.settled[1][result] > world[result], "a key press never settled into the canvas view");
   handle.dispose();
 
