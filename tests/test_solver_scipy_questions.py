@@ -81,7 +81,7 @@ class WorkedQuestionTests(unittest.TestCase):
         self.assertLessEqual(edge, by_hand["latest"] + 1e-9)
         self.assertIn(f"the worst caffeine at bedtime a search found is {by_hand['leaning_worst']:.2f} mg, with half life 7 hours", says)
         # Said to the tenth of an hour the range is shown at, rounded towards the side that holds.
-        self.assertIn(f"Coffee hour at most {math.floor(edge * 10 + 1e-6) / 10:.1f} h keeps even the worst found at the settings searched below 50 mg.", says)
+        self.assertIn(f"At every coffee hour SciPy tried up to {math.floor(edge * 10 + 1e-6) / 10:.1f} h, even the worst caffeine at bedtime it found was below 50 mg.", says)
 
     def test_money_or_business_the_workshop_goes_through_milp(self):
         row, plan, worst, says = self.plan("workshop")

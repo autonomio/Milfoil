@@ -19,6 +19,7 @@ from . import Card, Code
 REACH = 15
 CHECKS = 200  # Held searches between and round the settings: midpoints first, then halving, nearest the best guess first.
 FINE = 1e-3  # Halving stops at a thousandth of the range: finer than the words ever say an edge.
+SPREAD = 500  # Draws of one held search that fail the claim, kept as points no stretch may hold, spread evenly.
 # Work is counted in points tried, each weighed by what the formula and its conditions cost, an addition as 1. A dear
 # formula tries fewer points, so that the largest claim the binding allows still costs a few seconds.
 WORK = 5_000_000  # One held search, both ends: the even draws and the clouds round the most extreme.
@@ -131,6 +132,10 @@ class _Reach:
             base = np.concatenate([base, np.array([[seed[name] for name in names] for seed in self.seeds], float)])
         points = np.where(fixed[:, None, :], values[:, None, :], base[None])
         tried, out = result(points), [{} for _ in items]
+        # Each draw found failing is a point no stretch may hold, of whichever quantity it bears on, as the ends are.
+        failing = np.argwhere(np.isfinite(tried) & ~np.asarray(m.holds(tried), bool))
+        failing = failing[np.linspace(0, len(failing) - 1, min(len(failing), SPREAD)).astype(int)] if len(failing) else failing
+        self.found += [("worst", float(tried[i, j]), dict(zip(names, map(float, points[i, j])))) for i, j in failing]
         for end in ends:
             sign = -self.sign if end == "best" else self.sign  # +1 looks for the largest result, -1 for the smallest.
 
@@ -317,6 +322,31 @@ def _stretch(m, name, low, high):
     return f"between {up:,.12g} and {down:,.12g}{unit}" if up < down else f"at {up:,.12g}{unit}"
 
 
+def _scope(m, name, low, high, again=False):
+    """The settings of one quantity a stretch rests on, said first, as a record: at every price SciPy tried from 5 to 7 EUR.
+    With again, for a second stretch of the same quantity, only where. None where it is the whole range."""
+    row = m.quantities[name]
+    unit = f" {row['unit']}" if 0 < len(row["unit"]) <= 24 else ""
+    first, last = low <= row["low"], high >= row["high"]
+    if first and last:
+        return None
+    up, down = _ends(row, low, high)
+    if not (first or last or up < down):
+        return f"at {label(name)} {up:,.12g}{unit}, the only {label(name)} SciPy tried there that holds"
+    where = f"up to {down:,.12g}{unit}" if first else f"from {up:,.12g}{unit} on" if last else f"from {up:,.12g} to {down:,.12g}{unit}"
+    return where if again else f"at every {label(name)} SciPy tried {where}"
+
+
+def _scopes(m, stretches):
+    """Several stretches, said first: a second of the same quantity gives only where, and one of another quantity, held
+    alone, is another way."""
+    said = ""
+    for i, (name, low, high) in enumerate(stretches):
+        again = i > 0 and name == stretches[i - 1][0]
+        said += (", and " if again else ", or " if i else "") + _scope(m, name, low, high, again)
+    return "A" + said[1:]  # Every scope starts with at.
+
+
 def _places_said(m, at, names=None):
     names = [name for name in (m.free if names is None else names) if name in at]
     if not names:
@@ -403,12 +433,12 @@ def _choice_said(m, reach, rows, holds, worst, status):
         words = _stretch(m, name, low, high)
         if words:
             inside = low <= m.best()[name] <= high
-            said += (f" {sentence(label(name))} {words} keeps even the worst found at the settings searched {claim}"
-                     f"{', as what you lean to does' if inside else ''}.")
+            said += (f" {_scopes(m, [(name, low, high)])}, even the worst {subject} it found was {claim}"
+                     f"{', as with what you lean to' if inside else ''}.")
     else:
         safest = max(tried, key=lambda item: -reach.sign * item[1][0] if math.isfinite(item[1][0]) else -math.inf)
         if math.isfinite(safest[1][0]):
-            said += (f" No {label(name)} SciPy tried keeps even the worst found {claim}: the closest is "
+            said += (f" At no {label(name)} SciPy tried was even the worst {subject} it found {claim}: the closest is "
                      f"{m.say_one(name, safest[0])}, at {m.reading(safest[1][0])}.")
     # Where the worst found at every setting searched, checks included, never gets worse towards one end of the range.
     worst = [found for _, (found, _) in tried]
@@ -416,8 +446,8 @@ def _choice_said(m, reach, rows, holds, worst, status):
         steps = -reach.sign * np.diff(worst)
         end = "high" if (steps >= -1e-12 * (1 + max(map(abs, worst)))).all() else "low" if (steps <= 1e-12 * (1 + max(map(abs, worst)))).all() else None
         if end:
-            said += (f" At every setting of {label(name)} SciPy searched, the worst found never gets worse as it goes "
-                     f"{'up' if end == 'high' else 'down'}: it does best at the end of your range, "
+            said += (f" Across the settings of {label(name)} SciPy tried, the worst {subject} it found never got worse as {label(name)} went "
+                     f"{'up' if end == 'high' else 'down'}: it was best at the end of your range, "
                      f"{m.say_one(name, m.quantities[name][end])}.")
     return said, [name] if words else []
 
@@ -487,15 +517,14 @@ def scipy(_, model):
             for low, high in holds[name]:
                 row, guess = m.quantities[name], m.best()[name]
                 far = 0.0 if low <= guess <= high else min(abs(guess - low), abs(guess - high)) / (row["high"] - row["low"])
-                if words := _stretch(m, name, low, high):
-                    found.append((far, name, words))
+                if _stretch(m, name, low, high):
+                    found.append((far, name, low, high))
         found.sort(key=lambda item: item[0])
         if found:
-            said = [f"{label(name)} {'is ' if not i else ''}{words}" for i, (_, name, words) in enumerate(found[:2])]
-            says += f" Even the worst found at the settings searched stays {claim} once {', or '.join(said)}."
-            named = [name for _, name, _ in found[:2]]
+            says += f" {_scopes(m, [(name, low, high) for _, name, low, high in found[:2]])}, even the worst {subject} it found was {claim}."
+            named = [name for _, name, _, _ in found[:2]]
         else:
-            says += f" No one quantity, held at any setting SciPy searched, keeps even the worst found {claim}."
+            says += f" At no setting SciPy tried, holding one quantity at a time, was even the worst {subject} it found {claim}."
     if short := [name for name in m.free if name in rough and name in named]:
         says += (f" SciPy ran out of its {reach.checks} searches between the settings, so some points between the settings "
                  f"of {_listed(short)} went unsearched.")
@@ -1267,7 +1296,7 @@ def _read(model, m, job, got):
         says.append(forgiven)
     if job["unknown"] and not broken:
         says.append(_worst_said(m, job, got, same, claim, named))
-        if held := _held_said(job, got, best, claim, named):
+        if held := _held_said(job, got, best, claim, named, subject):
             says.append(held)
             kept = [name for i, (name, row) in enumerate(job["decide"].items()) if "options" not in row and got["holds"].get(name)]
             if short := [name for name in kept if name in got["rough"]]:
@@ -1376,9 +1405,9 @@ def _forgiven(job, got, best, claim, named):
     return f"If things go as you expect{' and the rest stays as in ' + named if len(job['decide']) > 1 else ''}, {min(narrow)[1]}."
 
 
-def _held_said(job, got, best, claim, named):
+def _held_said(job, got, best, claim, named, subject):
     """Where even the best plan misses the claim at the worst found: how far one choice must go, the rest as in the best
-    plan, for even the worst a search found to meet it."""
+    plan, for even the worst a search found to meet it. The settings it rests on come first."""
     if got["meets"]["plan"]:
         return ""
     found = []
@@ -1391,19 +1420,19 @@ def _held_said(job, got, best, claim, named):
         shown, one = _named_stretch(job, name, low, high)
         tol = 1e-9 * (1 + abs(row["high"] - row["low"]))
         if shown[0] == shown[1]:
-            found.append(f"{label(name)} {shown[0]}")
+            found.append(f"at {label(name)} {shown[0]}, the only {label(name)} SciPy tried there that holds")
         elif one:
-            found.append(f"{label(name)} from {shown[0]} to {shown[1]}")
+            found.append(f"at every {label(name)} SciPy tried from {shown[0]} to {shown[1]}")
         elif low <= row["low"] + tol:
-            found.append(f"{label(name)} at most {shown[1]}")
+            found.append(f"at every {label(name)} SciPy tried up to {shown[1]}")
         elif high >= row["high"] - tol:
-            found.append(f"{label(name)} at least {shown[0]}")
+            found.append(f"at every {label(name)} SciPy tried from {shown[0]} on")
         else:
-            found.append(f"{label(name)} from {shown[0]} to {shown[1]}")
+            found.append(f"at every {label(name)} SciPy tried from {shown[0]} to {shown[1]}")
     if not found:
         return ""
-    rest = f"With the rest as in {named}, even" if len(job["decide"]) > 1 else "Even"
-    return f"{rest} the worst found at the settings searched is {claim} with {', or with '.join(found)}."
+    rest = f", with the rest as in {named}" if len(job["decide"]) > 1 else ""
+    return f"A{', or '.join(found)[1:]}{rest}, even the worst {subject} it found was {claim}."  # Every scope starts with at.
 
 
 def _worst_said(m, job, got, same, claim, named):

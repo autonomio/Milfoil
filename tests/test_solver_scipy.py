@@ -85,7 +85,8 @@ class SharedModelTests(unittest.TestCase):
         shows, says = row["details"]["shows"], row["details"]["says"]
         self.assertEqual(row["status"], "counterexample")
         self.assertIn("The worst average wait a search of your ranges found is 20.17 minutes", says)
-        self.assertIn("once seconds to serve is at most 82.3, or minutes between customers at least 2.96", says)
+        self.assertIn("At every seconds to serve SciPy tried up to 82.3, or at every minutes between customers SciPy tried from 2.96 on, "
+                      "even the worst average wait it found was below 3 minutes.", says)
         # By hand: the wait s^2 / (m - s) is worst at the shortest gap, m = 2, and stays under 3 while s^2 + 3s - 6 < 0.
         serve = 60 * (-3 + math.sqrt(33)) / 2
         # Halved to a thousandth of the range, and kept on the side that holds.
@@ -121,6 +122,10 @@ TIDE = dict(quantities=dict(hour=dict(low=0, high=24, unit="h"), amplitude=dict(
             formula="1 + amplitude * cos(2 * pi * (hour - 2.6) / 12.42)", claim=["<", 2.1])
 HIDDEN = dict(quantities=dict(a=dict(low=0, high=1, best=0.3), b=dict(low=0, high=1, best=0.3)), result="load",
               formula="b + 100 * max(0, 1 - 1000000 * abs(a - 0.5))", claim=["<", 50])
+# The reviewer's brute force, seed 2: a needle 0.00075 wide at a 0.2516, which only draws of the held searches land on.
+NEEDLE = dict(quantities=dict(a=dict(low=0, high=1, best=0.804), b=dict(low=0, high=1, best=0.5)), result="r", claim=["<", 2.5],
+              formula="0.3 * sin(3 * a) + b + 43.9308 * max(0, 1 - abs(a - 0.251583) / 0.000374103) "
+                      "+ 110.232 * max(0, 1 - abs(a - 0.681246) / 0.0500312)")
 FUND = dict(quantities=dict(fund=dict(low=0, high=10000, best=5000, unit="EUR", choice=True), fund_return=dict(low=-0.05, high=0.15, best=0.06)),
             result="money_after_a_year", unit="EUR", formula="(10000 - fund) * 1.03 + fund * (1 + fund_return)", claim=[">=", 9800])
 
@@ -157,7 +162,7 @@ def dearest():
 
 
 class HeldTests(unittest.TestCase):
-    """What holds with one quantity held rests on the settings searched, and never on a point the run found failing."""
+    """What holds with one quantity held rests on the settings SciPy tried, said first, and never on a point the run found failing."""
 
     def test_no_stretch_holds_a_point_the_run_found_failing(self):
         # By hand: the spike fails for a within 0.0051 of 0.53, b at 1, and the slope for a from 0.945; the trough for a
@@ -174,8 +179,16 @@ class HeldTests(unittest.TestCase):
                 for low, high in stretches:
                     for start, end in failing:
                         self.assertFalse(low < end and start < high, f"{low}..{high} holds {start}..{end}")
-                self.assertIn("at the settings searched", row["details"]["says"])
+                self.assertRegex(row["details"]["says"], rf"(^|\. )At every {name} SciPy tried .*?, even the worst {model['result']} it found was ")
         self.assertNotIn("at most 0.94", evidence(SPIKE)["details"]["says"])
+
+    def test_every_draw_a_held_search_found_failing_counts_against_a_stretch(self):
+        # By hand: at the worst b, 1, the needle fails the claim for a from 0.25122 to 0.25195, between every setting held and
+        # every end a search refined to.
+        stretches = evidence(NEEDLE)["details"]["shows"]["holds"]["a"]
+        self.assertTrue(stretches)
+        for low, high in stretches:
+            self.assertFalse(low < 0.25194 and 0.25123 < high, (low, high))
 
     def test_the_status_takes_the_worst_found_in_any_search(self):
         """A spike at a held setting, away from the best guesses, that the search over every range misses."""
@@ -294,18 +307,18 @@ class CodeTests(unittest.TestCase):
         decide = dict(fund=dict(low=0, high=10000, unit="EUR"))
         says = evidence(model, scipy=dict(code=code, decide=decide))["details"]["says"]
         self.assertIn("For the best plan, the worst a search of your ranges found is 9,500 EUR, with fund return -0.05.", says)
-        self.assertIn("Even the worst found at the settings searched is at least 9,800 EUR with fund at most 6,250 EUR.", says)
+        self.assertIn("At every fund SciPy tried up to 6,250 EUR, even the worst money after a year it found was at least 9,800 EUR.", says)
         # The bad year written as a need: the best plan sits on it, and the words stop where it holds.
         floor = code.replace("):\n", '):\n    need((10000 - fund) * 1.03 + fund * 0.95 >= 9800, "the floor in a bad year")\n', 1)
         says = evidence(model, scipy=dict(code=floor, decide=decide))["details"]["says"]
         self.assertIn("the best plan is fund 6,250 EUR, for money after a year 10,490 EUR", says)
         self.assertIn("every setting of fund SciPy tried from 0 EUR to 6,250 EUR gives at least 9,800 EUR: above 6,250 EUR it breaks the floor in a bad year", says)
         with patch.object(solving, "FULLER", ()):
-            self.assertIn("Fund at most 6,250 EUR keeps even the worst found at the settings searched at least 9,800 EUR",
+            self.assertIn("At every fund SciPy tried up to 6,250 EUR, even the worst money after a year it found was at least 9,800 EUR",
                           evidence(model)["details"]["says"])
         # An edge between the steps the range is shown at is rounded to the side that holds: 6,087.5 is said as 6,000.
         says = evidence(dict(model, claim=[">=", 9813]), scipy=dict(code=code, decide=decide))["details"]["says"]
-        self.assertIn("Even the worst found at the settings searched is at least 9,813 EUR with fund at most 6,000 EUR.", says)
+        self.assertIn("At every fund SciPy tried up to 6,000 EUR, even the worst money after a year it found was at least 9,813 EUR.", says)
 
     def test_straight_lines_go_through_milp_limited_by_branches_never_seconds(self):
         model, fuller = question("workshop")
@@ -510,7 +523,7 @@ class CodeSearchTests(unittest.TestCase):
             with self.subTest(checks=checks), patch.object(_scipy_run, "CHECKS", checks):
                 got = _scipy_run.work(job)
                 status, says, *_ = card("scipy").code.read(Model(FUND), Model(FUND).decided(), job, got)
-                self.assertIn("Even the worst found at the settings searched is at least 9,800 EUR with fund at most", says)
+                self.assertRegex(says, r"At every fund SciPy tried up to [\d,]+ EUR, even the worst money after a year it found was at least 9,800 EUR\.")
                 self.assertEqual("SciPy ran out of its 4 searches between the settings, so some points between the settings of fund went "
                                  "unsearched." in says, said)
                 for low, high in got["holds"]["fund"]:  # By hand, at most 6,250 EUR holds even in the worst year.
@@ -626,17 +639,17 @@ class SettingsSearchedTests(unittest.TestCase):
         row = evidence(WINDOW)
         says = row["details"]["says"]
         self.assertNotIn("anywhere in its range", says)
-        self.assertIn("Even the worst found at the settings searched stays at least 10 once a is between 0.529 and 0.531.", says)
+        self.assertIn("At every a SciPy tried from 0.528 to 0.531, even the worst score it found was at least 10.", says)
         for low, high in row["details"]["shows"]["holds"]["a"]:
             self.assertTrue(0.5275 - 1e-9 <= low <= high <= 0.5325 + 1e-9, (low, high))
         choice = dict(WINDOW, quantities=dict(WINDOW["quantities"], a=dict(low=0, high=1, best=0.2, choice=True)))
         says = evidence(choice)["details"]["says"]
         self.assertNotIn("in your range keeps", says)
-        self.assertIn("a between 0.529 and 0.531 keeps even the worst found at the settings searched at least 10.", says)
-        # Where no setting it searched keeps the claim, it says so of the settings searched.
+        self.assertIn("At every a SciPy tried from 0.529 to 0.531, even the worst score it found was at least 10.", says)
+        # Where no setting it searched keeps the claim, it says so of the settings SciPy tried, first.
         says = evidence(dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="load", formula="a + b",
                              claim=["<", 0.9]))["details"]["says"]
-        self.assertIn("No one quantity, held at any setting SciPy searched, keeps even the worst found below 0.9.", says)
+        self.assertIn("At no setting SciPy tried, holding one quantity at a time, was even the worst load it found below 0.9.", says)
 
     def test_nothing_is_said_to_weigh_one_way_where_the_run_found_otherwise(self):
         model = dict(quantities=dict(a=dict(low=0, high=1, best=0.8, choice=True), b=dict(low=0, high=1, best=0.5)), result="load",

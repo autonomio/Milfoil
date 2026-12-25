@@ -151,9 +151,9 @@ function brokenWords(form, bar) {
   return more > 0 ? `${names.join(", ")} and ${more} more` : names.join(" and ");
 }
 
-// A whole range that holds, and one that nowhere does, rest on the settings searched as a stretch does.
-const everywhere = form => `At every setting searched, even the worst found is ${claimWords(form)}`;
-const nowhere = form => `At none of the settings searched is even the worst found ${claimWords(form)}`;
+// A whole range that holds, and one that nowhere does, rest on the settings SciPy tried as a stretch does: they come first.
+const everywhere = form => `At every setting SciPy tried, even the worst it found was ${claimWords(form)}`;
+const nowhere = form => `At no setting SciPy tried was even the worst it found ${claimWords(form)}`;
 
 function claimWords(form) {
   return `${OPS[form.op]} ${num(form.limit)}${form.result.unit ? " " + form.result.unit : ""}`;
@@ -171,10 +171,10 @@ function setting(row, value, toward = 0, extra = 0) {
 function stretchWords(form, row) {
   if (row.options) {
     if (!row.holds.length) return null;
-    return row.holds.length === row.options.length ? null : `${cap(label(row.name))} ${row.holds.join(" or ")} keeps even the worst found ${claimWords(form)}`;
+    return row.holds.length === row.options.length ? null : `With ${label(row.name)} ${row.holds.join(" or ")}, even the worst SciPy found was ${claimWords(form)}`;
   }
   const parts = stretchParts(row);
-  return parts?.length ? `With ${label(row.name)} at ${parts.join(", or ")}, even the worst found at the settings searched is ${claimWords(form)}` : null;
+  return parts?.length ? `At every ${label(row.name)} SciPy tried ${parts.join(", and ")}, even the worst it found was ${claimWords(form)}` : null;
 }
 
 // Each stretch of a range where even the worst found will do, in words. null: the whole range.
@@ -183,8 +183,8 @@ function stretchParts(row) {
   for (const [low, high] of row.holds) {
     const first = low <= row.low + 1e-12 * Math.max(1, Math.abs(row.low)), last = high >= row.high - 1e-12 * Math.max(1, Math.abs(row.high));
     if (first && last) return null;
-    parts.push(first ? `${setting(row, high, -1)} or less` : last ? `${setting(row, low, 1)} or more`
-      : `${setting(row, low, 1)} to ${setting(row, high, -1)}`);
+    parts.push(first ? `up to ${setting(row, high, -1)}` : last ? `from ${setting(row, low, 1)} on`
+      : `from ${setting(row, low, 1)} to ${setting(row, high, -1)}`);
   }
   return parts;
 }
@@ -585,7 +585,7 @@ export function show(place, check, context = {}) {
     item(swatch("inside"), "inside your limit");
     item(swatch("beyond"), "beyond it");
     if (r.holds.length) item(svg => draw("rect", {x: 0, y: 4, width: 16, height: 4, class: "holds"}, svg),
-                             `where even the worst found at the settings searched is ${claimWords(form)}`);
+                             `where, at every setting SciPy tried, even the worst it found was ${claimWords(form)}`);
     item(svg => draw("path", {d: "M3 11 L8 3 L13 11 Z", class: "you"}, svg), ownWords(form, r));
     if (form.code && r.best !== null && r.best !== undefined && String(r.best) !== String(r.own)) {
       item(svg => draw("circle", {cx: 8, cy: 6, r: 4, class: "plan"}, svg), `${form.best}, as you expect`);
@@ -769,7 +769,7 @@ export function show(place, check, context = {}) {
       const parts = stretchParts(r), here = `${cap(label(name))} ${setting(r, value)}`;
       if (!r.holds.length) lead = `${nowhere(form)}.`;
       else if (parts === null) lead = `${everywhere(form)}.`;
-      else lead = `${here} lies ${inside(r, value) ? "in" : "outside"} the stretch where even the worst found at the settings searched is ${claimWords(form)}: ${parts.join(", or ")}.`;
+      else lead = `${stretchWords(form, r)}. ${here} lies ${inside(r, value) ? "inside" : "outside"} ${parts.length > 1 ? "those stretches" : "that stretch"}.`;
       lead += ` No bar stands at ${setting(r, value)}.`;
     }
     state.nothing = null;

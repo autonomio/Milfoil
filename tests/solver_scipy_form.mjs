@@ -107,11 +107,11 @@ for (const file of process.argv.slice(2)) {
         if (from > low + 1e-9) expect(verdict.textContent.includes(snap(from, width, 1)), `${name}: the verdict names where ${row}'s stretch starts: ${verdict.textContent}`);
         if (to < high - 1e-9) expect(verdict.textContent.includes(snap(to, width, -1)), `${name}: the verdict names where ${row}'s stretch ends: ${verdict.textContent}`);
       }
-      if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("At none of the settings searched"), `${name}: with no stretch for ${row}, it says so`);
-      // What holds rests on the settings searched, and a stretch cut by a point that fails never reads as the whole range.
+      if (!(shows.holds[row] || []).length) expect(verdict.textContent.includes("At no setting SciPy tried"), `${name}: with no stretch for ${row}, it says so`);
+      // What holds rests on the settings SciPy tried, said first, and a stretch cut by a point that fails never reads as the whole range.
       const whole = (shows.holds[row] || []).some(([from, to]) => from <= low + 1e-9 && to >= high - 1e-9);
-      if ((shows.holds[row] || []).length && !whole) expect(verdict.textContent.includes("at the settings searched"), `${name}: ${row}'s stretch rests on the settings searched: ${verdict.textContent}`);
-      expect(!verdict.textContent.includes("Anywhere") && verdict.textContent.includes("At every setting searched") === whole,
+      if ((shows.holds[row] || []).length && !whole) expect(verdict.textContent.includes(`At every ${label(row)} SciPy tried `) && verdict.textContent.includes(", even the worst it found was "), `${name}: ${row}'s stretch rests on the settings SciPy tried, and says so first: ${verdict.textContent}`);
+      expect(!verdict.textContent.includes("Anywhere") && verdict.textContent.includes("At every setting SciPy tried") === whole,
              `${name}: ${row} reads as holding at every setting only where its stretch is the whole range: ${verdict.textContent}`);
       const caption = host.querySelector("p.scipy-caption")?.textContent ?? words(host);
       expect(caption.includes("It ran out of searches") === (shows.rough || []).includes(row), `${name}: the caption says whether the searches between ${row}'s bars ran out`);
@@ -133,7 +133,7 @@ for (const file of process.argv.slice(2)) {
     // The key names only marks that are drawn.
     const key = words(host.querySelector("ul.scipy-key"));
     expect(key.includes("your limit") && key.includes("inside your limit"), `${name}: the key names the limit and the colours`);
-    expect(key.includes("where even the worst found at the settings searched is") === (shows.holds[row] || []).length > 0,
+    expect(key.includes("where, at every setting SciPy tried, even the worst it found was") === (shows.holds[row] || []).length > 0,
            `${name}: the key names the strip, and what it rests on, only where there is one`);
     // A plan is the best only where every plan was tried or milp proved it; else it is the best a search found. One that
     // breaks a need is the closest, as the words call it.
@@ -165,7 +165,7 @@ for (const file of process.argv.slice(2)) {
   const good = meets.map((ok, i) => ok ? i : -1).filter(i => i >= 0);
   const to = good.length ? good.reduce((a, b) => Math.abs(b - at) < Math.abs(a - at) ? b : a) : at;
   expect(marked(host)[0] === to, `${name}: the move ends at bar ${to}, the nearest that holds, not ${marked(host)[0]}`);
-  if (!good.length) expect(reading.textContent.startsWith("At none of the settings searched"), `${name}: with no bar that holds, the move says so`);
+  if (!good.length) expect(reading.textContent.startsWith("At no setting SciPy tried"), `${name}: with no bar that holds, the move says so`);
   else if (to !== at) expect(/^The nearest setting to (what you would do anyway|what you lean to|the best guess) where even the worst found is/.test(reading.textContent), `${name}: the move says why it stops there`);
 
   // The thread: one quantity moved walks to its bar; between two bars both are marked; anything else has nothing.
