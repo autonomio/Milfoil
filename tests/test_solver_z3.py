@@ -904,7 +904,13 @@ class CodeTests(unittest.TestCase):
             self.failed("^The z3 code failed. The code divides by zero in every case it allows. Correct it", model, code)
         self.failed("The code takes the square root of a number below zero in every case it allows", model,
                     head + "bill = price * n + sqrt(-1 - price ** 2)")
-        self.failed("The ends of diners leave no number between them", model, said + 'n = whole("diners", 4, 1)\nbill = price * n')
+        # From the confirming pass: the example came after "in every case it allows", and missed this one's cause, and
+        # ends of 2.2 and 2.8 have numbers between them, if no whole one.
+        self.failed("The code has a power with no number in every case it allows, such as 0 to a power below zero or a number below "
+                    "zero to a fraction. Correct it", model, head + "bill = price * n + (n - 5) ** 0.5")
+        for ends in ("4, 1", "2.2, 2.8"):
+            self.failed("The ends of diners leave no whole number between them", model, said + f'n = whole("diners", {ends})\nbill = price * n')
+        self.failed("The ends of share leave no number between them", model, said + 'share = number("share", 4, 1)\nbill = price * people + share')
 
     def test_a_hosted_desk_refuses_the_code(self):
         with patch.object(solving, "FULLER", ()):

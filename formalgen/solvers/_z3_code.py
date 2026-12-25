@@ -407,11 +407,16 @@ class _Code:
         that is zero in every case, say."""
         needs = [(self.needs.get(need.get_id(), "zero"), need) for need in self.defs]
         kinds = {kind for kind, _ in self.core(needs, []) or needs}
-        for kind, words in (("zero", "divides by zero"), ("root", "takes the square root of a number below zero"),
-                            ("power", "has no number for a power, such as 0 to a power below zero")):
+        for kind, words, example in (("zero", "divides by zero", ""), ("root", "takes the square root of a number below zero", ""),
+                                     ("power", "has a power with no number",
+                                      ", such as 0 to a power below zero or a number below zero to a fraction")):
             if kind in kinds:
-                return f"The code {words} in every case it allows"
-        return f"The ends of {_joined(sorted(kind[1] for kind in kinds if isinstance(kind, tuple)))} leave no number between them"
+                return f"The code {words} in every case it allows{example}"
+        names = sorted(kind[1] for kind in kinds if isinstance(kind, tuple))
+        whole = [name for name in names if engine.is_int(self.own[name])]  # Ends such as 2.2 and 2.8 hold no whole number.
+        words = " and ".join(f"the ends of {_joined(group)} leave no {kind} between them"
+                             for group, kind in (([name for name in names if name not in whole], "number"), (whole, "whole number")) if group)
+        return words[0].upper() + words[1:]
 
     # Questions to Z3, each within LIMIT and all within BUDGET.
     def check(self, conditions, marks=()):
