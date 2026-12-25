@@ -811,6 +811,24 @@ class SecondReviewTests(unittest.TestCase):
         self.assertTrue(says.endswith("It counts anything nobody stated as not so. Rules read 2 such facts, and the search ran out "
                                       "before any could be tried as so."), says)
 
+    def test_an_atom_is_written_out_once_and_counted_by_its_length(self):
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, N, S = clingo.Function, clingo.Number, clingo.String
+        deep = F("z")
+        for _ in range(6):
+            deep = F("g", [deep, deep])
+        with patch.object(child, "C", clingo), patch.object(child, "_SIZES", {}):
+            for symbol in (N(-17), S('a"b\\c\nd'), S("ünï"), clingo.Infimum, clingo.Supremum, F("a", [], False), F(""),
+                           F("", [N(1)]), F("", [N(1), N(2)]), F("f", [N(1), F("", [S("x")])], False), F("t", [deep, N(6)])):
+                self.assertEqual(child._written(symbol), len(str(symbol)), str(symbol))
+        # Atoms long written out, read in each of 1,024 combinations: the answer runs far past what Milfoil reads, and it is
+        # stopped for that, before each atom is written out again for each combination, in more memory than it may hold.
+        many = binding(["t(z,0)."], ["t(g(X,X),N+1) :- t(X,N), N < 15.", *[f"w({k}) :- u{k}." for k in range(10)]],
+                       [f"{{ u{k} }}." for k in range(10)], ask=["t/2", "w/1"])
+        with patch.object(engine, "MEMORY", 300 << 20):
+            self.stopped(many, "The answer ran past 16 MB, more than Milfoil reads")
+
     # D. A range is counted as often as clingo goes through it, and the reason says whose each count is.
 
     def test_a_range_is_counted_as_often_as_clingo_goes_through_it(self):

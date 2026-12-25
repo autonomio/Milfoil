@@ -45,6 +45,11 @@ class Grew(Stopped):
     """The rules grew past the statements, or the values, that are counted before the search begins."""
 
 
+class TooLong(Stopped):
+    """The atoms read, written out, would run past the answer the parent reads. No part of the job can go on without
+    them, so this ends the job, wherever it is reached."""
+
+
 _NOT_HERE = {
     "Script": "scripts are not available. Write the rule in clingo itself",
     "Definition": "#const is not available. Write the value into the rule, or state it as a fact",
@@ -916,9 +921,10 @@ _TOO_MANY_MODELS = ("The search went through as many models as it may, before it
 
 
 class Solver:
-    """One grounded program, and the conflicts and models the whole job may still spend."""
+    """One grounded program, and the conflicts, models, atoms read and bytes of atoms written the whole job may still
+    spend."""
 
-    budget, models, named = CONFLICTS, MODELS, NAMED
+    budget, models, named, text = CONFLICTS, MODELS, NAMED, ANSWER
 
     def __init__(self, program, statements, own=""):
         said = []
@@ -1093,6 +1099,58 @@ _TOO_MANY_TERMS = ("Milfoil read more than {named:,} atoms and the terms in them
                    "the answers, before it had read every case. Narrow the ranges, such as 1..1000, or split the question")
 
 
+_TEXTS, _SIZES = {}, {}  # each atom read, written out once, and how long each term is written out
+
+
+def _text(symbol):
+    """An atom written out, once. The first time, its length counts against the answer's bytes before it is written,
+    so an atom whose terms double at each step ends the job at the size the parent reads, not past it. Every atom
+    read is in the answer at least once, so the answer would have run past that size anyway."""
+    text = _TEXTS.get(symbol)
+    if text is None:
+        _spend(_written(symbol))
+        text = _TEXTS[symbol] = str(symbol)
+    return text
+
+
+def _kept(answer):
+    """A new answer, its atoms counted against the answer's bytes once more, for the answer lists each of them again."""
+    _spend(sum(map(len, answer[0])) + sum(map(len, answer[1])))
+    return answer
+
+
+def _spend(size):
+    """Count bytes the answer will hold. Each count is less than they take in it, so a job stopped here would have
+    given an answer past the size the parent reads: it ends sooner, never otherwise."""
+    Solver.text -= size
+    if Solver.text < 0:
+        raise TooLong(f"The answer ran past {_in_bytes(ANSWER)}, more than Milfoil reads. Ask about fewer predicates, or split "
+                      "the question")
+
+
+def _written(symbol):
+    """How many characters a term takes written out, as str gives it, worked out once for each distinct term."""
+    todo = [symbol]
+    while todo:
+        top = todo[-1]
+        if top in _SIZES:
+            todo.pop()
+            continue
+        if top.type == C.SymbolType.Function and top.arguments:
+            missing = [argument for argument in top.arguments if argument not in _SIZES]
+            if missing:
+                todo.extend(missing)
+                continue
+            count = len(top.arguments)
+            # name(a,b), -name(a,b), (a,b), and (a,) for a tuple of one
+            _SIZES[top] = (len(top.name) + (not top.positive) + 2 + sum(_SIZES[argument] for argument in top.arguments) + count - 1
+                           + (not top.name and count == 1))
+        else:
+            _SIZES[top] = len(str(top))
+        todo.pop()
+    return _SIZES[symbol]
+
+
 def _numbers(symbols):
     """The largest number in these atoms. Each distinct atom and term is read once, however many atoms share it, and
     each counts against the atoms the whole job may read, so a term made deep, or doubled at each step, as in
@@ -1136,7 +1194,9 @@ def _limits(job):
         int(limits.get(key, value)) for key, value in
         (("ground", GROUND), ("conflicts", CONFLICTS), ("models", MODELS), ("named", NAMED), ("seconds", SECONDS),
          ("answer", ANSWER)))
-    Solver.budget, Solver.models, Solver.named = CONFLICTS, MODELS, NAMED
+    Solver.budget, Solver.models, Solver.named, Solver.text = CONFLICTS, MODELS, NAMED, ANSWER
+    _TEXTS.clear()
+    _SIZES.clear()
 
 
 def work(job):
@@ -1200,11 +1260,11 @@ def work(job):
             continue
         must, _ = main.solve(fixed(mask), mode="cautious", models=0, collect=shown)
         for symbol in may[-1]:
-            atoms.setdefault(str(symbol), symbol)
-        answer = (tuple(map(str, must[-1])), tuple(map(str, may[-1])))
+            atoms.setdefault(_text(symbol), symbol)
+        answer = (tuple(map(_text, must[-1])), tuple(map(_text, may[-1])))
         if answer not in index:
             index[answer] = len(answers)
-            answers.append(answer)
+            answers.append(_kept(answer))
         cases[mask] = index[answer]
     _wrapped(program, sorted(noted["__wrap"]))
     ruled = sorted(set(combos) - set(cases))
@@ -1303,6 +1363,8 @@ def _doubts(program, statements, unknown, arises, silent, reference, combos, out
     except Grew:
         out["silent_left"] = "grew"  # with them, the rules would grow past what is counted
         return
+    except TooLong:
+        raise
     except Stopped:
         out["silent_left"] = "stopped"  # what the whole job may read ran out on reading what the rules then make
         return
@@ -1326,18 +1388,20 @@ def _doubts(program, statements, unknown, arises, silent, reference, combos, out
                 wraps = any(symbol.name == "__wrap" for symbol in may[-1])
                 if wraps:
                     break
-                answer = (tuple(map(str, must[-1])), tuple(map(str, may[-1])))
+                answer = (tuple(map(_text, must[-1])), tuple(map(_text, may[-1])))
                 for symbol in may[-1]:
-                    atoms.setdefault(str(symbol), symbol)
+                    atoms.setdefault(_text(symbol), symbol)
                 if answer not in index:
                     index[answer] = len(answers)
-                    answers.append(answer)
+                    answers.append(_kept(answer))
                 tried.append([mask, index[answer]])
             if wraps:
                 out["silent_wrapped"] += 1
                 continue
-            atoms.setdefault(str(atom), atom)
-            out["silent"].append(dict(atom=str(atom), by=program.items[silent[atom]]["id"], at=tried))
+            atoms.setdefault(_text(atom), atom)
+            out["silent"].append(dict(atom=_text(atom), by=program.items[silent[atom]]["id"], at=tried))
+    except TooLong:
+        raise
     except Stopped:
         out["silent_left"] = "stopped"  # the search ran out before every fact was tried; those tried in full stand
     out["silent_answers"] = [dict(must=list(must), may=list(may)) for must, may in answers]
