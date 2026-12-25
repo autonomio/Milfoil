@@ -231,9 +231,18 @@ for (const file of process.argv.slice(2)) {
     Number.isFinite(shows.days[shows.worst]), `${name}: the button for ${shows.plural}[${shows.worst}] reads ${worstButton?.textContent}`);
   // Every run in turn: nothing is drawn from a number that is not there, and a run with no number says why.
   const svg = root.querySelector("svg"), press = key => svg.listeners.keydown.forEach(listen => listen({key, preventDefault() {}}));
+  // The readout's room holds the longest words it says, so the buttons under it keep their place: on every run, with the
+  // first and the last one picked, while the clock runs, and in a pulled world (figures never jump while used).
+  const roomOf = there => (there.querySelector("div.simpy-unseen")?.querySelectorAll("p") ?? []).map(line => line.textContent);
+  const fits = (there, what) => {
+    const said = there.querySelector("p.simpy-readout").textContent, widest = Math.max(0, ...roomOf(there).map(line => line.length));
+    expect(said.length <= widest, `${name}: the readout's room, ${widest} long, is shorter than what it says ${what}: "${said}"`);
+  };
   for (let d = 0; d < total; d++) {
     press("ArrowUp");
     const at = (shows.ordinary + d + 1) % total, said = text("simpy-readout");
+    fits(root, `on ${shows.run} ${at + 1}`);
+    for (const key of ["End", "Home"]) { press(key); fits(root, `on ${shows.run} ${at + 1}, with ${key === "End" ? "the last" : "the first"} one picked`); }
     // Also from a run in which nobody came, the arrow key goes on to the next (issue 214).
     expect(said.startsWith(`${Run} ${at + 1} of ${total}`), `${name}: the arrow key did not go on to ${shows.run} ${at + 1}: ${said}`);
     const broken = root.querySelectorAll("path").filter(path => /NaN|undefined|Infinity/.test(path.getAttribute("d") ?? "")).length;
@@ -241,6 +250,25 @@ for (const file of process.argv.slice(2)) {
     expect(Number.isFinite(shows.days[at]) || said === `${Run} ${at + 1} of ${total}: ${nobody}, so it gives no number.`,
       `${name}: ${shows.run} ${at + 1}, with no number, says ${said}`);
   }
+  // Back to the run the loop ended on, with nobody picked.
+  press("ArrowDown");
+  press("ArrowUp");
+  {
+    const frames = [], raf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    const play = root.querySelector('[data-figure-control="simpy-play"]'), begun = performance.now();
+    for (const control of ["simpy-ordinary", "simpy-worst"]) {
+      root.querySelector(`[data-figure-control="${control}"]`)?.listeners.click.forEach(listen => listen({}));
+      play.listeners.click.forEach(listen => listen({}));
+      for (const share of [.01, .3, .6, .9, 1.1]) { frames.splice(0).forEach(fn => fn(begun + share * 2600)); fits(root, `while the clock runs, at ${share}`); }
+      press("End");
+      fits(root, "when the clock has run, with the last one picked");
+    }
+    globalThis.requestAnimationFrame = raf;
+    press("ArrowDown");
+    press("ArrowUp");
+  }
+  const givenRoom = roomOf(root).join(" | ");
 
   // The mark on the claim's thread: one stroke for each kept run, on the inner side of the result's scale, muted where it
   // misses, with an arrow where runs go past the scale's end. A thread places values on an upright scale here.
@@ -280,11 +308,13 @@ for (const file of process.argv.slice(2)) {
       // The early sign was read at the best guess, so a pulled world draws none and its legend names none.
       expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
       marks(marked(), pull.expect, `${where}, its mark`, pull.known ?? total);
+      for (let d = 0; d < total; d++) { press("ArrowUp"); fits(root, `${where}, on ${shows.run} ${d + 1} along`); press("End"); fits(root, `${where}, with the last one picked`); }
     }
   }
   // The last pull named a quantity the steps do not use. A pull of null, as on Reset, takes back what it said.
   form.pull(null);
   expect(root.dataset.state === "given" && text("simpy-tally").endsWith(tallied(fine)), `${name}: a pull of null goes back`);
+  expect(roomOf(root).join(" | ") === givenRoom, `${name}: letting the pulls go did not give back the readout's room`);
   expect(text("simpy-note") === "", `${name}: a pull of null takes back the note: ${text("simpy-note")}`);
   const signed = Boolean(shows.sign && "level" in shows.sign);
   expect(paths(root, "simpy-sign").length === Number(signed) && text("simpy-legend").includes("early sign") === signed,

@@ -7,7 +7,12 @@
 .solver-form[data-solver="simpy"] .simpy-tally { font-size:19px; line-height:1.3; letter-spacing:-.01em; text-wrap:pretty }
 .solver-form[data-solver="simpy"] .simpy-form[data-state=pulled] .simpy-tally { color:var(--pink) }
 .solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-tally { color:var(--muted) }
-.solver-form[data-solver="simpy"] .simpy-readout { color:var(--muted); line-height:1.4; min-height:2.8em }
+/* The readout's room: the longest words it can say lie unseen in its place, in the readout's own type, so that the
+   buttons under it never move. */
+.solver-form[data-solver="simpy"] .simpy-readout, .solver-form[data-solver="simpy"] .simpy-unseen p { color:var(--muted); line-height:1.4; min-height:2.8em }
+.solver-form[data-solver="simpy"] .simpy-room, .solver-form[data-solver="simpy"] .simpy-unseen { display:grid; min-width:0 }
+.solver-form[data-solver="simpy"] .simpy-room > *, .solver-form[data-solver="simpy"] .simpy-unseen > * { grid-area:1/1; min-width:0 }
+.solver-form[data-solver="simpy"] .simpy-unseen { visibility:hidden }
 .solver-form[data-solver="simpy"] .simpy-legend, .solver-form[data-solver="simpy"] .simpy-note { color:var(--muted); font-size:13px; line-height:1.4 }
 .solver-form[data-solver="simpy"] .simpy-note:empty { display:none }
 /* Where nothing was played, there is nothing to draw, turn or describe. */
@@ -39,6 +44,9 @@
 .solver-form[data-solver="simpy"] .simpy-button { min-height:34px; min-width:34px; padding:0 12px; border:1px solid var(--line); border-radius:8px;
   color:var(--ink); background:transparent; font:inherit; cursor:pointer }
 .solver-form[data-solver="simpy"] .simpy-button:hover { background:var(--line) }
+.solver-form[data-solver="simpy"] .simpy-two { display:inline-grid; place-items:center }
+.solver-form[data-solver="simpy"] .simpy-two > span { grid-area:1/1 }
+.solver-form[data-solver="simpy"] .simpy-two > span:not(.simpy-on) { visibility:hidden }
 .solver-form[data-solver="simpy"] .simpy-button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
 
 /* Its mark on the claim's thread: one stroke for each kept run, at what it gave on the result's scale, as in the form's

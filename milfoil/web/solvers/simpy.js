@@ -374,6 +374,11 @@ function steps(place, check, shows, context) {
     root.addEventListener("focusin", () => readout.setAttribute("aria-live", "polite"));
     root.addEventListener("focusout", event => { if (!root.contains(event.relatedTarget ?? null)) readout.setAttribute("aria-live", "off"); });
   }
+  // The readout's room: the longest words it can say, laid under it unseen, so that the buttons below keep their place from
+  // one day, one moment of the clock and one person picked to the next, at any width.
+  const room = make("div", "simpy-room"), unseen = make("div", "simpy-unseen");
+  unseen.setAttribute("aria-hidden", "true");
+  room.append(readout, unseen);
   const tally = make("p", "simpy-tally");
   const figure = make("div", "simpy-figure");
   const svg = draw("svg", {class: "simpy-svg", role: "img"});
@@ -393,14 +398,24 @@ function steps(place, check, shows, context) {
     return one;
   };
   button("before", "‹", () => { stop(); turn(-1); }, `The ${run} before`);
-  const play = button("play", `Play the ${run}`, () => { chosen = true; playing ? stop() : start(true); });
+  const play = button("play", "", () => { chosen = true; playing ? stop() : start(true); });
+  // The play button holds both its words in one place and shows one, so that it keeps the width of the longer and the row
+  // of buttons wraps the same way while the day plays.
+  const playWords = [`Play the ${run}`, "Stop"].map(text => make("span", "", text));
+  play.classList.add("simpy-two");
+  play.append(...playWords);
+  const says = stopping => playWords.forEach((words, k) => {
+    words.classList.toggle("simpy-on", k === Number(stopping));
+    if (k === Number(stopping)) words.removeAttribute("aria-hidden"); else words.setAttribute("aria-hidden", "true");
+  });
+  says(false);
   button("after", "›", () => { stop(); turn(1); }, `The ${run} after`);
   button("ordinary", `An ordinary ${run}`, () => { stop(); chosen = true; day = ordinary; person = null; paint(); });
   // As the page replays it, to the last digit: shows.days come in six.
   const missed = worst !== null && !holds(shows.claim, given[worst]);
   if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); chosen = true; day = worst; person = null; paint(); });
   const note = make("p", "simpy-note");
-  root.append(title, tally, figure, readout, tools, legend, note);
+  root.append(title, tally, figure, room, tools, legend, note);
   place.append(root);
 
   const allThere = "together" in best;
@@ -414,21 +429,50 @@ function steps(place, check, shows, context) {
     (days.some(one => one.end > 0 && one.end < clockSpan * (1 - 1e-9)) ? ` The strip keeps one length for all the ${runs}. A faint line marks where a shorter one ended.` : "") +
     ` The same ${total} ${runs} are replayed from the luck SimPy kept for each of the ${who}: ${kept}, as multiples of the average.`;
   const givenNote = off ? `The replay here differs from SimPy's on ${count(off, run, runs)}.` : "";
+
+  // The readout's words, piece by piece: for paint(), and for its room, from the widest each number can come to.
+  const reached = "at" in measure ? rule.steps[measure.at].name : "";
+  const opening = (no, kind) => `${Run} ${no} of ${total}${kind}: `;
+  const from = n => (words.what === "gap" ? `${n.toLocaleString("en-GB")} ${n === 1 ? "gap" : "gaps"}`
+    : reached ? `${n === 1 ? "the only one" : `the ${n.toLocaleString("en-GB")}`} who reached the ${reached}`
+    : n === 1 ? "the only one who came" : `${n.toLocaleString("en-GB")} ${who}`);
+  const someone = (ordinal, at, rest) => ` The ${ordinal} ${allThere ? "started" : "came"} ${at} ${unit} in; ${rest}`;
+  const bar = " The bar under the strip marks where it began.";
+  const longer = (a, b) => (b.length > a.length ? b : a);
+  // Every digit as wide as it can come. Below 1,000, a time reads in four characters at most, as 99.9 or 9.99 does.
+  const wide = most => (most >= 1000 ? number(most) : "88.8").replace(/\d/g, "8");
+  const lines = list => {
+    const people = list.reduce((most, one) => Math.max(most, one.xs.length), 1), end = list.reduce((most, one) => Math.max(most, one.end), 0);
+    const waited = list.reduce((most, one) => one.mine.reduce((top, value) => (value !== null && value > top ? value : top), most), 0);
+    const no = String(total).replace(/\d/g, "8"), kind = [`, an ordinary ${run}`, ", the biggest miss", ", the closest call"].reduce(longer);
+    const said = list.map(one => one.value).filter(Number.isFinite).map(value => words.said(value)).reduce(longer, "");
+    const tail = someone(`${String(people).replace(/\d/g, "8")}th`, wide(end),
+      [`${words.what} ${wide(waited)} ${unit}.`, ...(reached ? [`they did not reach the ${reached}.`] : [])].reduce(longer));
+    return [opening(no, kind) + `${words.day} ${said}, ${[`from ${from(people)}`, `from ${from(1)}`, `as ${nobody}`].reduce(longer)}.` +
+              (shows.began && "until" in shows.began ? bar : "") + tail,
+            opening(no, kind) + `${wide(end)} ${unit} in, ${people.toLocaleString("en-GB").replace(/\d/g, "8")} of the ${who} have come.` + tail,
+            opening(no, "") + `${nobody}, so it gives no number.` + (reached ? tail : "")];
+  };
+  // The room holds the days at the best guess, and under a pull the pulled world's as well, so that letting go gives it back.
+  const atBest = days;
+  // Each line on its own, so that the page's spacing between one paragraph and the next never comes between them.
+  const fitRoom = list => unseen.replaceChildren(...lines(list).map(text => { const one = make("div", ""); one.append(make("p", "", text)); return one; }));
+  fitRoom(atBest);
   legend.textContent = describe(given.filter(value => !Number.isFinite(value)).length);
   note.textContent = givenNote;
 
   function turn(step) { chosen = true; day = (day + step + total) % total; person = null; clockAt = 1; paint(); }
-  function stop() { if (playing) cancelAnimationFrame(playing); playing = null; play.textContent = `Play the ${run}`; clockAt = 1; paint(); }
+  function stop() { if (playing) cancelAnimationFrame(playing); playing = null; says(false); clockAt = 1; paint(); }
   function start(asked) {
     if (!asked && !motionOK()) { paint(); return; }
     const begun = performance.now(), length = 2600;
-    play.textContent = "Stop";
+    says(true);
     const tick = time => {
       // The clock keeps one pace on every day, the whole strip in 2600 ms, and stops when the day is over.
       clockAt = Math.min(1, (time - begun) / Math.max(1, length * days[day].end / clockSpan));
       paint();
       playing = clockAt < 1 ? requestAnimationFrame(tick) : null;
-      if (!playing) play.textContent = `Play the ${run}`;
+      if (!playing) says(false);
     };
     playing = requestAnimationFrame(tick);
   }
@@ -478,7 +522,6 @@ function steps(place, check, shows, context) {
     const marks = days.map(one => one.value), numbered = marks.flatMap((value, d) => (Number.isFinite(value) ? [{value, d}] : []));
     legend.textContent = describe(total - numbered.length);
     const today = days[day], values = today.values, mine = today.mine, xs = today.xs;
-    const together = "together" in world;
     const span = clockSpan;
     const scaleTop = (() => {
       const all = days.flatMap(one => one.values).sort((a, b) => a - b);
@@ -576,17 +619,12 @@ function steps(place, check, shows, context) {
     const kind = day === shows.ordinary ? `, an ordinary ${run}` : day === worst ? (missed ? ", the biggest miss" : ", the closest call") : "";
     const come = xs.filter(at => at <= until + 1e-9).length, n = values.length;
     // Whom the day's number is drawn from, in words that read right for one as for many.
-    const from = words.what === "gap" ? `${n.toLocaleString("en-GB")} ${n === 1 ? "gap" : "gaps"}`
-      : "at" in measure ? `${n === 1 ? "the only one" : `the ${n.toLocaleString("en-GB")}`} who reached the ${rule.steps[measure.at].name}`
-      : n === 1 ? "the only one who came" : `${n.toLocaleString("en-GB")} ${who}`;
-    let said = !over ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${number(until)} ${unit} in, ${come.toLocaleString("en-GB")} of the ${who} have come.`
-      : Number.isFinite(today.value) ? `${Run} ${day + 1} of ${total}${pulled ? "" : kind}: ${words.day} ${words.said(today.value)}, ${n ? `from ${from}` : `as ${nobody}`}.`
-      : `${Run} ${day + 1} of ${total}: ${nobody}, so it gives no number.`;
-    if (over && day === worst && shows.began && "until" in shows.began && !pulled) said += ` The bar under the strip marks where it began.`;
+    let said = !over ? opening(day + 1, pulled ? "" : kind) + `${number(until)} ${unit} in, ${come.toLocaleString("en-GB")} of the ${who} have come.`
+      : Number.isFinite(today.value) ? opening(day + 1, pulled ? "" : kind) + `${words.day} ${words.said(today.value)}, ${n ? `from ${from(n)}` : `as ${nobody}`}.`
+      : opening(day + 1, "") + `${nobody}, so it gives no number.`;
+    if (over && day === worst && shows.began && "until" in shows.began && !pulled) said += bar;
     if (held !== null && held < xs.length) {
-      const at = xs[held];
-      said += ` The ${nth(held + 1)} ${together ? "started" : "came"} ${number(at)} ${unit} in; ` + (mine[held] === null
-        ? `they did not reach the ${rule.steps[measure.at].name}.` : `${words.what} ${number(mine[held])} ${unit}.`);
+      said += someone(nth(held + 1), number(xs[held]), mine[held] === null ? `they did not reach the ${reached}.` : `${words.what} ${number(mine[held])} ${unit}.`);
     }
     speak(said);
     svg.setAttribute("aria-label", `${said} ${tally.textContent}`);
@@ -604,7 +642,7 @@ function steps(place, check, shows, context) {
     pull(next) {
       stop();
       if (next === null || next === undefined) {
-        world = best; pulled = null; nothing = null; days = live(best); fit();
+        world = best; pulled = null; nothing = null; days = live(best); fit(); fitRoom(atBest);
         note.textContent = givenNote;
         paint();
         return;
@@ -613,7 +651,7 @@ function steps(place, check, shows, context) {
       const moved = Object.fromEntries(asked.filter(name => names.includes(name)).map(name => [name, next[name]]));
       const unused = asked.filter(name => !names.includes(name));
       if (!Object.keys(moved).length) {
-        world = best; days = live(best); fit(); pulled = null;
+        world = best; days = live(best); fit(); fitRoom(atBest); pulled = null;
         nothing = null;
         note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}, so the days stay as they were.` : givenNote;
         paint();
@@ -626,6 +664,7 @@ function steps(place, check, shows, context) {
         if (uneven.some((value, k) => value !== was[k])) throw new Nothing("The luck was kept for the unevenness at your best guess, so another unevenness needs a new run.");
         days = live(here);
         fit();
+        fitRoom([...atBest, ...days]);
         world = here;
         pulled = moved;
         nothing = null;
