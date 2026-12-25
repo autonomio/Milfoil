@@ -18,10 +18,12 @@ STEPS = 400_000  # One step is one predecessor computation for one thing.
 NODES = 250_000  # The largest symbolic set allowed, in BDD nodes.
 WORK = 120_000_000  # The sizes of the sets the steps started from, added up, in BDD nodes.
 # Two held together count the same way, in a budget of their own, so the single changes never leave them too little. Only
-# the pairs of things that lead to calm are worked out. In 83 dense drawings of 10 to 14 things and the third review's
-# drawings they needed at most 49.2 million, in a drawing that needed 113.4 million while every pair was worked out; 60
-# steps of a climb on their work from it reached 106.0 million, once all its things led to calm. A node of theirs took at
-# most 0.155 microseconds of computing, so the whole of this budget is about 19 seconds.
+# the pairs of things that lead to calm are worked out. No budget fits every drawing within the size limits: where this
+# one runs out, the answer says plainly that two held together were not tried, and names none. A thing that leads to
+# calm but changes little when held costs a pair about what a single change costs, so the fourth review's two drawings
+# of 14 things whose costly things all lead to calm need 147.3 million and 204.5 million. Twice WORK would cover both,
+# but would put the heaviest legal input near 85 to 90 seconds of computing, against the 120 that stop it. A node of
+# theirs takes at most 0.155 microseconds, so this budget is about 19 seconds.
 PAIRS = 120_000_000
 CONTROL = 80_000_000  # AEON's own control, the cross-check of each single change, runs only when the work stayed under this.
 PER_WAY = 64  # Up to this many ways, each way is reported on its own.

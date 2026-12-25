@@ -962,25 +962,31 @@ class DeskTests(unittest.TestCase):
         # Issue 201: once the process had ended, its streams were read while more was waiting, but only the answer was
         # capped. A helper left writing to the error stream kept the desk reading for as long as it wrote, and what was
         # left of the process group was stopped only after that. Here each read waits until something is there, as a busy
-        # desk finds it, and the helper writes for 20 seconds. Each stream is now read for at most ANSWER bytes more.
+        # desk finds it, and the helper writes to the error stream for 20 seconds: 64 KB at a time, one byte at a time,
+        # or one byte every 50 ms. Read for 16 MB more, one byte at a time held the desk until 16 MB had come, 12 to
+        # 20 s (the fourth review's), and one byte every 50 ms for all 20; read for 1 MB more, one byte every 50 ms
+        # still held it for all 20. Each stream is now read 16 times more at most, which takes whole all a pipe holds.
         read = os.read
 
         def waiting(fd, size):
             select.select([fd], [], [], 1)
             return read(fd, size)
-        with patch.object(aeon, "os", types.SimpleNamespace(**vars(os) | dict(read=waiting))):
-            message, waited = self.stopped("""
-                helper = os.fork()
-                if helper == 0:
-                    ends = time.monotonic() + 20
-                    while time.monotonic() < ends:
-                        os.write(2, b"z" * 65536)
-                    os._exit(0)
-                time.sleep(0.5)
-                print(json.dumps({"error": str(helper)}))
-                """, r"^\d+$")
-        self.assertLess(waited, 10)
-        self.gone(message)
+        for write in ['os.write(2, b"z" * 65536)', 'os.write(2, b"z")', 'os.write(2, b"z"); time.sleep(0.05)']:
+            with self.subTest(write=write), \
+                    patch.object(aeon, "os", types.SimpleNamespace(**vars(os) | dict(read=waiting))):
+                message, waited = self.stopped(f"""
+                    helper = os.fork()
+                    if helper == 0:
+                        os.close(1)
+                        ends = time.monotonic() + 20
+                        while time.monotonic() < ends:
+                            {write}
+                        os._exit(0)
+                    time.sleep(0.5)
+                    print(json.dumps({{"error": str(helper)}}))
+                    """, r"^\d+$")
+                self.assertLess(waited, 5)
+                self.gone(message)
 
 
 if __name__ == "__main__":
