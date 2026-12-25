@@ -286,8 +286,8 @@ class RuleTests(unittest.TestCase):
 
 
 class Bounds(unittest.TestCase):
-    """SymPy's work on a rule stops at counts, never at the clock: past a bound, no rule, or a quantity without a way back.
-    So a valid claim never hangs the check, and the same claim always gives the same bytes."""
+    """SymPy's work on a rule stops at counts, never at the clock: past a bound, the rule forward only, or a quantity
+    without a way back. So a valid claim never hangs the check, and the same claim always gives the same bytes."""
 
     @classmethod
     def setUpClass(cls):
@@ -324,7 +324,7 @@ class Bounds(unittest.TestCase):
             return fail
         return [patch.object(sp, name, taken(name)) for name in ("expand", "cancel", "together", "simplify", "solve", "factor", "Poly")]
 
-    def test_a_formula_past_a_bound_gets_no_rule_before_any_symbolic_step(self):
+    def test_a_formula_past_a_bound_gets_its_rule_forward_only_before_any_symbolic_step(self):
         import sympy as sp
 
         for name, spec in self.PAST.items():
@@ -334,10 +334,33 @@ class Bounds(unittest.TestCase):
                 for step in steps:
                     step.start()
                 try:
-                    self.assertIsNone(R.rule(sp, m))
+                    found = R.rule(sp, m)
                 finally:
                     for step in steps:
                         step.stop()
+                self.assertLessEqual(set(found), {"result", "names", "gives", "reach", "fixed", "while", "occasions"})
+                for point in _points(m, 50):
+                    self.assertTrue(_close(R.work(found["gives"][m.result][0], point), point[m.result], abs(m.scale) or 1.0))
+                # Past the parts or the layers, no quantity is turned. A power is undone where a quantity occurs once.
+                self.assertTrue(set(found["gives"]) == {m.result} or name.startswith("a power"), found["gives"].keys())
+
+    def test_a_loan_or_savings_still_draws_its_thread_with_the_limit(self):
+        import sympy as sp
+
+        loan = Model(self.PAST["a loan paid monthly"])
+        savings = Model({"quantities": {"rate": {"low": 0.01, "high": 0.08}, "start": {"low": 1000, "high": 5000}}, "result": "value",
+                         "formula": "start*(1 + rate)**30", "claim": ["<", 20000]})
+        for m in (loan, savings):
+            with self.subTest(m.result):
+                found = R.rule(sp, m)
+                self.assertTrue(found["reach"][0] <= m.limit <= found["reach"][1], found["reach"])
+                self.assertNotIn("scales", found)
+        # Each of the savings' quantities occurs once, so it is undone step by step, and comes back from the result.
+        found = R.rule(sp, savings)
+        self.assertEqual(sorted(found["gives"]), ["rate", "start", "value"])
+        point = {"rate": 0.05, "start": 2000, "value": 2000 * 1.05**30}
+        self.assertAlmostEqual(R.work(found["gives"]["rate"][0], point), 0.05, places=12)
+        self.assertAlmostEqual(R.work(found["gives"]["start"][0], point), 2000, places=6)
 
     def test_the_check_still_says_what_sympy_found(self):
         from formalgen.milfoil import Claim, Stage, evaluate
@@ -348,7 +371,7 @@ class Bounds(unittest.TestCase):
                 (evidence,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
                 self.assertEqual(evidence["status"], "supported")
                 self.assertIn("At your best guess, r is", evidence["details"]["says"])
-                self.assertNotIn("shows", evidence["details"])
+                self.assertNotIn("scales", evidence["details"]["shows"]["rule"])
 
     def test_turning_reads_the_degree_from_the_tree_before_multiplying_out(self):
         import sympy as sp

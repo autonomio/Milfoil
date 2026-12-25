@@ -21,7 +21,8 @@ from ..small_model import evaluate, size as _parts, tidy
 SAFE = 2**53 - 1  # The largest whole number the page reads exactly.
 NODES = 600  # The most parts one tree may have.
 # SymPy's work on a rule is bounded by counts alone, so the same claim always gives the same rule, byte for byte, however
-# fast the computer. A claim past a bound gets no rule, or a quantity no way back, and the thread bends.
+# fast the computer. A claim past a bound gets its rule forward only, without ways back or a chart, or a quantity gets no
+# way back, and the thread bends.
 PARTS = 300  # The most parts a formula may have.
 POWER = 12  # The highest power of a sum: turning a higher one would mean multiplying it out.
 LAYERS = 3  # The most abs, sin, cos and even powers around one quantity. Each can double its ways back.
@@ -232,12 +233,15 @@ def _terms(e):
     return 1, 1
 
 
-def solved(sp, formula, q, w):
+def solved(sp, formula, q, w, multiply=True):
     """Every way SymPy writes q from the result and the other quantities, at most ROOTS of them. Exact steps only, never a
-    search, and nothing multiplied out past the bounds."""
+    search, and nothing multiplied out past the bounds. Without multiply, only where q occurs once and the formula can be
+    undone step by step."""
     if _count(formula, q) == 1:
         found = _peel(sp, formula, q, w)
         return found if len(found) <= ROOTS else []
+    if not multiply:
+        return []
     # Read from the tree first: up to squares the roots are plain. Beyond, a real root can pass through complex numbers the
     # page cannot follow.
     degree = _degree(formula - w, q)
@@ -263,11 +267,11 @@ def _close(a, b, width):
     return math.isfinite(a) and abs(a - b) <= 1e-9 * (width + abs(b))
 
 
-def turned(sp, formula, name, q, w, width, points):
+def turned(sp, formula, name, q, w, width, points, multiply=True):
     """The rule written to give one quantity, each way that holds at one of the points at least. The way that holds at the
     first point, the best guess, comes first."""
     kept = []
-    for root in solved(sp, formula, q, w):
+    for root in solved(sp, formula, q, w, multiply):
         try:
             written = tree(sp, root)
         except Unwritable:
@@ -604,18 +608,19 @@ def _high_power(sp, formula):
 
 
 def rule(sp, m):
-    """The claim's rule turned every way, where it applies, the reach of the result and the chart's scales. None if
-    SymPy cannot write it, or if the formula is past a bound."""
+    """The claim's rule turned every way, where it applies, the reach of the result and the chart's scales. Past a bound,
+    the rule forward only, as the formula has it: SymPy takes no step that multiplies out, and turns no quantity, unless
+    the formula only raises a sum to a high power and the quantity occurs once. None if SymPy cannot write it."""
     names = list(m.free)
-    if not names or not _bounded(m):
+    if not names:
         return None
+    bounded = _bounded(m)
     ranges = {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in names}
     syms = {name: symbol(sp, name, *ranges[name]) for name in names}
     values = {name: syms.get(name, sp.Rational(repr(row["low"]))) for name, row in m.quantities.items()}
     try:
         formula = exact(sp, m.formula, values)
-        if _high_power(sp, formula):
-            return None
+        within = bounded and not _high_power(sp, formula)
         forward = tree(sp, formula)
         held = [[tree(sp, exact(sp, left, values)), op, tree(sp, exact(sp, right, values))] for left, op, right in m.conditions]
     except (Unwritable, ValueError, TypeError, ZeroDivisionError):
@@ -628,8 +633,10 @@ def rule(sp, m):
         return None
     w = symbol(sp, m.result, *span)
     gives = {m.result: [forward]}
-    ways = {name: turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points[:CHECKS]) for name in names}
-    gives |= _spent(ways, TREES - 1, RULE_PARTS - size(forward))
+    if bounded:  # Past the parts or the layers, not even a step that undoes the formula: each can double its ways back.
+        ways = {name: turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points[:CHECKS], within)
+                for name in names}
+        gives |= _spent(ways, TREES - 1, RULE_PARTS - size(forward))
     found = dict(result=m.result, names=names, gives=gives, reach=span)
     if fixed := {name: row["low"] for name, row in m.quantities.items() if name not in names}:
         found["fixed"] = fixed
@@ -637,7 +644,7 @@ def rule(sp, m):
         found["while"] = held
     if m.occasions > 1:
         found["occasions"] = m.occasions
-    chart = placed(sp, names, syms, ranges, m.result, w, formula, span, gives)
+    chart = placed(sp, names, syms, ranges, m.result, w, formula, span, gives) if within else None
     if chart:
         try:
             found["scales"] = {name: [tree(sp, chart["scales"][name][0]), tree(sp, chart["scales"][name][1])] for name in chart["order"]}
