@@ -152,6 +152,31 @@ LEAVE = GIVEUP.replace("""    with desks.request() as turn:
         desks.queue.remove(turn)
 """)
 
+# A desk with two places, granted at once, then one nurse, slower than people come. Patient k asks for the nurse at k + 0.5
+# and waits k times as long as the nurse's time goes past a minute, so the nurse's line forms at 1.5, behind the first.
+NURSE = """desk = Resource(env, capacity=2)
+nurse = Resource(env, capacity=1)
+waits = []
+def patient():
+    with desk.request() as turn:
+        yield turn
+        yield env.timeout(0.5)
+    asked = env.now
+    with nurse.request() as turn:
+        yield turn
+        waits.append(env.now - asked)
+        yield env.timeout(3.5 if minutes_with_nurse > 3 else 2.5)
+def door():
+    for k in range(31):
+        env.process(patient())
+        yield env.timeout(1)
+env.process(door())
+env.run(until=200)
+average_nurse_wait = mean(waits)
+"""
+NURSING = dict(quantities=dict(minutes_with_nurse=dict(low=2.5, high=3.5, unit="min")), result="average_nurse_wait", unit="min",
+               formula="10 * minutes_with_nurse", claim=["<", 30])
+
 
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
@@ -919,11 +944,12 @@ class RecordTests(unittest.TestCase):
         with patch.object(solving, "FULLER", ("simpy", "pymc")):
             row = ask(GIVING, code=GIVEUP)
         says, shows = row["details"]["says"], row["details"]["shows"]
-        self.assertTrue(any(granted is None and left is not None for _, granted, left in shows["lines"][str(shows["worst"])]))
+        rows, = shows["lines"][str(shows["worst"])]
+        self.assertTrue(any(granted is None and left is not None for _, granted, left in rows))
         longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
         self.assertLessEqual(longest, 5)
         # Waiting at each mark: one who gave up at 6 min, one granted a place at 7, and one still waiting when the run ends.
-        got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]], [480.0])
+        got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]]], [480.0])
         self.assertEqual(got["signs"], [[1] * 7])
 
     def test_someone_who_leaves_the_line_by_the_queue_waits_only_until_they_leave(self):
@@ -935,9 +961,17 @@ class RecordTests(unittest.TestCase):
         longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
         self.assertLessEqual(longest, 5)
         # Only those still within their 5 min when the run ends are still waiting then.
-        rows = shows["lines"][str(shows["worst"])]
+        rows, = shows["lines"][str(shows["worst"])]
         self.assertTrue(any(granted is None and left is not None for _, granted, left in rows))
         self.assertEqual([asked for asked, granted, left in rows if granted is None and left is None and asked < 480 - 5], [])
+
+    def test_the_line_behind_the_longest_wait_is_walked_back_within_its_own_place(self):
+        # Finding 2 of the fourth review: the line was walked back over every place's requests at once. Each patient's turn
+        # at the desk, granted at once, stopped it where the one who waited longest asked for the nurse, at 30.5.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(NURSING, code=NURSE)
+        self.assertIn(" Its longest wait, 75, came at the end of a line that formed at 1.5 on its clock: 30 asked for a place in that "
+                      "stretch, where 4.5 is usual.", row["details"]["says"])
 
     def test_what_a_run_noted_is_kept_as_it_was_when_the_run_ended(self):
         import gc
@@ -956,7 +990,7 @@ class RecordTests(unittest.TestCase):
         finally:
             gc.set_threshold(*before)
         self.assertEqual(found[0], found[1])
-        self.assertTrue(any(granted is None and left is None for rows in found[0]["lines"].values() for _, granted, left in rows))
+        self.assertTrue(any(granted is None and left is None for places in found[0]["lines"].values() for rows in places for _, granted, left in rows))
 
     def test_a_request_that_leaves_the_queue_by_any_means_leaves_the_line_then(self):
         import simpy
@@ -964,8 +998,9 @@ class RecordTests(unittest.TestCase):
 
         # One holds the only place from 0 to 10, and nine wait for it. The code takes them out of the queue each way a list
         # allows. One taken out and put back at once, as when the line is put in another order, is still in it.
-        env, rows = simpy.Environment(), []
-        desk = solver._logged(simpy.Resource, rows, env)(env, 1)
+        env, places = simpy.Environment(), []
+        desk = solver._logged(simpy.Resource, places, env)(env, 1)
+        rows, = places
         holding, asked, queue = desk.request(), [desk.request() for _ in range(9)], desk.queue
 
         def leaving():

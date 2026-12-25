@@ -120,9 +120,9 @@ def _luck(r):
         binomial=lambda n, p: int(r.binomial(n, p)), chance=lambda p: bool(r.random() < p), choice=lambda items: items[int(r.integers(len(items)))])
 
 
-def _logged(kind, rows, env):
-    """A place in SimPy that notes when each request came, was granted and let go, or left the line without a place. Nothing
-    it notes changes the run."""
+def _logged(kind, places, env):
+    """A place in SimPy that notes when each request came, was granted and let go, or left the line without a place. Each
+    place it makes notes its own rows, and adds them to places. Nothing it notes changes the run."""
     def gone(request):  # It left the line without a place: by the end of its with block, or taken out of the queue.
         row = getattr(request, "noted", None)
         if row is not None and row[2] is None and not request.triggered:
@@ -192,10 +192,15 @@ def _logged(kind, rows, env):
     class Logged(kind):
         PutQueue = Line
 
+        def __init__(self, *args, **kwargs):
+            self.noted = []
+            places.append(self.noted)
+            super().__init__(*args, **kwargs)
+
         def request(self, *args, **kwargs):
             event = super().request(*args, **kwargs)
             event.noted = row = [env.now, None, None]
-            rows.append(row)
+            self.noted.append(row)
             event.callbacks.append(lambda _: row.__setitem__(1, env.now))
             return event
 
@@ -237,9 +242,9 @@ def _play(job):
     code, results, logs, ends = _compiled(job), [], [], []
     ready = {name: getattr(module, name) for module, names in ((builtins, _PYTHON), (math, _MATHS - {"mean"}), (simpy, _RESOURCES)) for name in names}
     for run, seed in enumerate(np.random.SeedSequence(SEED).spawn(job["runs"])):
-        step, env, rows = _counter(), World(), []
-        places = {name: _logged(getattr(simpy, name), rows, env) for name in ("Resource", "PriorityResource", "PreemptiveResource")}
-        space = {"__builtins__": {}, "_step": step, "_compare": compare, "mean": _mean, "env": env} | ready | places | _luck(np.random.default_rng(seed))
+        step, env, places = _counter(), World(), []
+        kinds = {name: _logged(getattr(simpy, name), places, env) for name in ("Resource", "PriorityResource", "PreemptiveResource")}
+        space = {"__builtins__": {}, "_step": step, "_compare": compare, "mean": _mean, "env": env} | ready | kinds | _luck(np.random.default_rng(seed))
         space |= job["fixed"] | {name: values[run] for name, values in job["drawn"].items()}
         try:
             exec(code, space)
@@ -249,32 +254,41 @@ def _play(job):
         if type(value) not in (int, float, bool):
             return dict(error=f"{job['result']} must end as one number, set outside any function")
         results.append(float(value) if math.isfinite(value) else None)
-        # As they stand when the run ends. Python closes the with block of one still waiting later, at no set time, and
-        # that takes their request out of the line.
-        logs.append([list(row) for row in rows])
+        # As they stand when the run ends, place by place. Python closes the with block of one still waiting later, at no
+        # set time, and that takes their request out of the line.
+        logs.append([[list(row) for row in rows] for rows in places])
         ends.append(env.now)
     return dict(results=results) | _record(job, results, logs, ends)
 
 
 def _record(job, results, logs, ends):
     """What the code's runs hand over beside their results: an ordinary run, the biggest miss and how its line formed, and how
-    many waited for a place at each eighth of a run, for the early sign. Only code that asks SimPy for places has these."""
-    if "claim" not in job or not any(logs):
+    many waited for a place at each eighth of a run, for the early sign. Only code that asks SimPy for places has these. Each
+    run's log holds the rows of each place it made."""
+    if "claim" not in job or not any(rows for places in logs for rows in places):
         return {}
     known = [run for run, value in enumerate(results) if value is not None]
     if not known:
         return {}
     length = float(np.median([ends[run] for run in known])) or 1.0
     marks = [length * j / 8 for j in range(1, 8)]
-    # Who is waiting at each mark: those who asked by then and were neither granted a place nor gone.
-    signs = [[sum(1 for row in rows if row[0] <= mark < _waited(row, math.inf)) for mark in marks] for rows in logs]
+    # Who is waiting at each mark, at any place: those who asked by then and were neither granted a place nor gone.
+    signs = [[sum(1 for rows in places for row in rows if row[0] <= mark < _waited(row, math.inf)) for mark in marks] for places in logs]
     order = sorted(known, key=lambda run: results[run])
     ordinary = order[(len(order) - 1) // 2]
     failing = [run for run in known if not _holds(job, results[run])]
     worse = (lambda run: results[run]) if job["claim"][0] in ("<", "<=") else (lambda run: -results[run])
     worst = max(failing or known, key=worse)
     return dict(signs=signs, marks=marks, ordinary=ordinary, worst=worst,
-                lines={str(run): [[a, g, r] for a, g, r in logs[run]][:4000] for run in (ordinary, worst)}, ends=[ends[ordinary], ends[worst]])
+                lines={str(run): _kept(logs[run]) for run in (ordinary, worst)}, ends=[ends[ordinary], ends[worst]])
+
+
+def _kept(places, most=4000):
+    """A run's rows, place by place, the first most of them in all."""
+    kept = []
+    for rows in places:
+        kept.append([[a, g, r] for a, g, r in rows[:most - sum(map(len, kept))]])
+    return kept
 
 
 def _read(model, m, job, got):
@@ -329,12 +343,12 @@ def _told(m, got, results, known, chance):
     said = (f" An ordinary run gives {m.reading(value(ordinary))}; the biggest miss gives {m.reading(value(worst))}." if not m.holds(value(worst)) else
             f" An ordinary run gives {m.reading(value(ordinary))}, and even the closest call {m.reading(value(worst))}.")
     # A wait ends when a place is granted, or when they give up and leave, and only for those still waiting at the end of
-    # the run when it ends. The line goes back as far as everyone before had to wait.
-    rows = sorted(got["lines"][str(worst)], key=lambda row: row[0])
-    waits = [(_waited(row, got["ends"][1]) - row[0], k) for k, row in enumerate(rows)]
-    longest, k = max(waits, default=(0.0, None))
+    # the run when it ends. The line goes back as far as everyone before at the same place had to wait.
+    places = [sorted(rows, key=lambda row: row[0]) for rows in got["lines"][str(worst)]]
+    waits = [(_waited(row, got["ends"][1]) - row[0], p, k) for p, rows in enumerate(places) for k, row in enumerate(rows)]
+    longest, p, k = max(waits, default=(0.0, None, None))
     if k is not None and longest > 0:
-        first = k
+        rows, first = places[p], k
         while first > 0 and _waited(rows[first - 1], got["ends"][1]) > rows[first - 1][0]:
             first -= 1
         start, end, asked = rows[first][0], rows[k][0], k - first + 1
