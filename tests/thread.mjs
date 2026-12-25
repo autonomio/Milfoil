@@ -399,17 +399,20 @@ for (const name of Object.keys(cases)) {
 // the desk draws it. A figure's rerun settles into the same view.
 function desk(names, view = {}, {auto = false} = {}) {
   const settling = settles(), queued = [], flying = [];
-  const server = {view};
-  let writing = false, shown = view, threads = [], redraws = 0, figure = null;
+  const server = {view, at:"the answer to turn 1"};
+  let writing = false, shown = view, at = server.at, threads = [], redraws = 0, figure = null;
   const mine = name => k => k.check === 0 && k.claim === cases[name].claim.id;
   // The canvas answers a write when the test lets it, or at once, as at normal speed, where auto. inspect is the view a
-  // view write asks for, or undefined for another write, as the setup panel's, which leaves the view as it is.
-  function send(inspect, asked) {
+  // view write asks for, or undefined for another write, as the setup panel's, which leaves the view as it is. where is
+  // the page or turn a write moves the page to: there the desk clears what is inspected, as it does on another page,
+  // another turn or another inquiry.
+  function send(inspect, asked, where) {
     writing = true;
     flying.push(() => {
+      if (where !== undefined && where !== server.at) { server.at = where; server.view = {}; }
       if (inspect !== undefined) server.view = inspect;
       settling.answer(asked);
-      render(server.view);
+      render(server.view, server.at);
       settling.done(asked);
       writing = false;
       queued.shift()?.();
@@ -437,13 +440,16 @@ function desk(names, view = {}, {auto = false} = {}) {
     });
     figure = shown.element === 0 ? shown.fixed : null;
   }
-  function render(now) {
-    const old = shown;
+  function render(now, where) {
+    const old = shown, moved = where !== at;
     shown = now;
+    at = where;
+    settling.shows(where);
     const own = settling.own(old, now);
-    if (JSON.stringify(old) !== JSON.stringify(now) && !own) { redraws++; return drawPage(); }
+    if ((moved || JSON.stringify(old) !== JSON.stringify(now)) && !own) { redraws++; return drawPage(); }
     if (own) settling.others(threads, now);
   }
+  settling.shows(at);
   drawPage();
   return {
     server, get threads() { return threads; }, get redraws() { return redraws; }, get figure() { return figure; },
@@ -453,6 +459,8 @@ function desk(names, view = {}, {auto = false} = {}) {
     explore(fixed) { figure = fixed; settleView({element:0, fixed}); },
     // Another write, as the setup panel's, goes while nothing else is in flight.
     write() { if (!writing) send(undefined, null); },
+    // The reader moves the page to another page or turn, while nothing else is in flight.
+    move(where) { if (!writing) send(undefined, null, where); },
     dispose() { for (const {drawn} of threads) { drawn.holder.connected = false; drawn.handle.dispose(); } },
   };
 }
@@ -511,6 +519,19 @@ await Promise.all([
     agrees(page, "a pull reset before it was answered");
     expect(showing(page, 0) === null, "a pull reset before it was answered came back");
     expect(page.redraws === 0, "a pull reset before it was answered drew the page again");
+    page.dispose();
+  },
+  // A pull asked for while the page moves to another turn belongs to the turn it was asked on. The desk clears what is
+  // inspected on the turn the page moves to, and the pull never goes out there.
+  async () => {
+    const page = desk(["till", "bill"]), [a] = page.threads;
+    page.move("the answer to turn 2");
+    press(knobOf(a), "ArrowUp");
+    await pause();
+    await page.answer();
+    await page.answer();
+    expect(same_(page.server.view, {}),
+      `a pull asked for while the page moved to another turn went out there: ${JSON.stringify(page.server.view)}`);
     page.dispose();
   },
   // Reset of a saved pull, then a new pull before Reset is answered: the canvas view ends at the new pull.
@@ -648,8 +669,8 @@ await Promise.all([
   },
 ].map(sequence => sequence()));
 
-// A view asked for before the page was drawn again is not on show, and one waiting when the page shows another inquiry
-// never goes.
+// A view asked for before the page was drawn again is not on show, and one waiting when the page shows another inquiry,
+// page or turn never goes. One waiting while the page stays where it was asked goes next.
 {
   const views = settles(), pull = {check:0, claim:"till", fixed:{x:1}};
   const asked = views.ask(pull, null, false);
@@ -657,12 +678,26 @@ await Promise.all([
   views.answer(asked);
   expect(!views.own({}, pull), "a pull asked for before the page was drawn again is taken as on show");
   views.done(asked);
+  views.shows("turn 1");
   const first = views.ask(pull, null, false);
   views.ask({}, null, true);
-  views.drop();
+  views.shows("turn 2");
   views.done(first);
-  expect(views.next() === null, "a view asked for on another inquiry goes once the write in flight is done");
-  expect(views.will(pull) === pull, "a view dropped with its inquiry is taken as what the canvas view will hold");
+  expect(views.next() === null, "a view asked for on another turn goes once the write in flight is done");
+  expect(views.will(pull) === pull, "a view dropped with its turn is taken as what the canvas view will hold");
+  const kept = views.ask(pull, null, true);
+  views.shows("turn 2");
+  expect(views.next() === kept, "a view asked for on the turn the page still shows was dropped");
+  // A write that waits for the one in flight, as a Keep, carries the view of the page it was asked on. Once the page shows
+  // another turn it goes without that view, which would land on that turn or be refused there, and still keeps its rerun.
+  const rerun = {turn:0, check:0, claim:"till", fixed:{x:1}};
+  const moved = views.later({kept:rerun, layout:{inspect:pull}});
+  views.shows("turn 3");
+  expect(same_(moved(), {kept:rerun}), `a Keep that waited while the page moved to another turn sent ${JSON.stringify(moved())}`);
+  const stayed = views.later({kept:rerun, layout:{inspect:pull}});
+  views.shows("turn 3");
+  expect(same_(stayed(), {kept:rerun, layout:{inspect:pull}}),
+    `a Keep that waited while the page stayed on its turn sent ${JSON.stringify(stayed())}`);
 }
 
 // ---------------------------------------------------------------- What the page reads out
