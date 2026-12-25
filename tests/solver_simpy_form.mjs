@@ -274,8 +274,8 @@ for (const file of process.argv.slice(2)) {
   // the longest day among the runs played, and as far as the early sign where it is read past every day's end, and a
   // faint line marks where a shorter day ended. Days that all end alike draw no line, whatever the marks of the early
   // sign come to in the six digits details keep (issue 227). The hours under the strip and the early sign's line keep their
-  // place on every day and while the clock runs, narrow and wide, still and in motion. A pull lengthens the strip once,
-  // only where the new world's days do not fit it, and letting the pull go shortens nothing.
+  // place on every day and while the clock runs, narrow and wide, still and in motion. A pull lengthens the strip only
+  // where the new world's days do not fit it, and letting the pull go gives back the strip at the best guess.
   {
     const ended = (here, record) => here.until ?? Math.max(0, ...record.came,
       ...record.steps.flatMap(step => step.flatMap(row => (row && Number.isFinite(row[2]) ? [row[2]] : []))));
@@ -337,18 +337,36 @@ for (const file of process.argv.slice(2)) {
       expect(lines.every(([, x], i) => !i || x >= lines[i - 1][1]), `${where}: the lines where the ${shows.plural} ended are not in the order of their ends`);
       if (!calm || wide !== 720) continue;
       const best = hours();
-      for (const pull of pulls.filter(one => typeof one.expect === "number")) {
+      // Every run in turn as the strip shows it: the hours under it, the line where it ended, and the legend.
+      const seenAll = one => {
+        const all = [];
+        for (let k = 0; k < total; k++) { one.press(); all.push(`${one.hours()} | ${paths(one.strip, "simpy-end").map(path => path.getAttribute("d")).join()}`); }
+        return [...all, one.there.querySelector("p.simpy-legend").textContent].join("\n");
+      };
+      const given = seenAll(drawn()), numbered = pulls.filter(one => typeof one.expect === "number");
+      const lengths = numbered.map(pull => {
         const moved = Object.fromEntries(Object.entries(pull.world).filter(([key]) => key in shows.world && key !== model?.result));
         const here = numbersAt(shows.rule, {...shows.world, ...moved});
-        const fits = luck.every(day => ended(here, replay(shows.rule, here, day, shows.luck.grain)) <= longest * (1 + 1e-9));
+        return Math.max(...luck.map(day => ended(here, replay(shows.rule, here, day, shows.luck.grain))));
+      });
+      numbered.forEach((pull, p) => {
         const pulled = drawn(pull.world), seen = new Set();
         for (let k = 0; k < total; k++) { pulled.press(); seen.add(pulled.hours()); }
         const pulledWhere = `${where}, under ${JSON.stringify(pull.world)}`;
         expect(seen.size === 1, `${pulledWhere}: the hours moved from one ${shows.run} to the next, to ${seen.size} places`);
-        expect(!fits || pulled.hours() === best, `${pulledWhere}: the new world's ${shows.plural} fit the strip, yet its hours changed`);
-        const kept = pulled.hours();
+        expect(!(lengths[p] <= longest * (1 + 1e-9)) || pulled.hours() === best, `${pulledWhere}: the new world's ${shows.plural} fit the strip, yet its hours changed`);
+        // Letting the pull go, which is the reader's own act, gives back the figure they began from (issue 227).
         pulled.form.pull(null);
-        expect(pulled.hours() === kept, `${pulledWhere}: letting the pull go changed the hours`);
+        expect(seenAll(pulled) === given, `${pulledWhere}: letting the pull go did not give back the figure at the best guess`);
+      });
+      // A pulled world looks the same whatever pull came before it: here, the one with the longest days.
+      const far = lengths.indexOf(Math.max(...lengths));
+      for (const [p, pull] of numbered.entries()) {
+        if (p === far) continue;
+        const after = drawn(numbered[far].world);
+        after.form.pull(pull.world);
+        expect(seenAll(after) === seenAll(drawn(pull.world)), `${where}: under ${JSON.stringify(pull.world)} after ${JSON.stringify(numbered[far].world)}, the strip is not as it is under that pull alone`);
+        break;
       }
     }
     globalThis.requestAnimationFrame = raf;

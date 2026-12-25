@@ -329,11 +329,13 @@ function steps(place, check, shows, context) {
   const signed = Boolean(shows.sign && "level" in shows.sign);
   // One clock under every day, as long as the longest day among the runs played, and as far as the early sign where it is
   // read past every day's end, so that the strip, the hours under it and the early sign keep their place as the day
-  // changes and the clock runs. Only the days and the sign say how long it is: the marks come in six digits. A pull
-  // lengthens it once, where the new world's days do not fit it. Nothing shortens it.
-  let clockSpan = 0;
-  const fit = () => { clockSpan = days.reduce((most, one) => Math.max(most, one.end), Math.max(clockSpan, signed ? shows.sign.at : 0, 1e-9)); };
-  fit();
+  // changes and the clock runs. Only the days and the sign say how long it is: the marks come in six digits. A pulled
+  // world keeps that clock, so days it shortens are seen ending early, and lengthens it only where its days do not fit.
+  // So a pull looks the same whatever pull came before it, and letting it go gives back the figure it began from.
+  const longest = (list, from) => list.reduce((most, one) => Math.max(most, one.end), from);
+  const givenSpan = longest(days, Math.max(signed ? shows.sign.at : 0, 1e-9));
+  let clockSpan = givenSpan;
+  const fit = () => { clockSpan = longest(days, givenSpan); };
   const given = days.map(day => day.value);
   const off = given.filter((value, d) => Math.abs(value - shows.days[d]) > 1e-5 * Math.max(1, Math.abs(shows.days[d]))).length;
   // The ordinary run and the biggest miss are among the runs that gave a number. Where none did, there is neither.
