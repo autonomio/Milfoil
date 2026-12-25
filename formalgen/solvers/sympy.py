@@ -436,12 +436,18 @@ def _analysis(sp, m, coded=None):
         says.append(f"{'Moving one quantity at a time, the' if len(m.free) > 1 else 'The'} answer flips at {', at '.join(turns)}{more}.")
     elif m.free:
         says.append("No single quantity flips the answer within its range.")
-    if order and order[0] in cost and cost[order[0]]["adds"]:
-        top = order[0]
-        step, adds = cost[top]["step"], cost[top]["adds"]
-        lead = f"{sentence(label(top))} moves it most, by {show(swings[top], 3)}{m.suffix} across its range: " if len(order) > 1 else ""
+    # Which quantity moves it most is said wherever there are two, as before. One step's change is added where there is
+    # one: a step can leave what reported results allow, and a step function does not move with one step.
+    top = order[0] if order else None
+    adds = cost[top]["adds"] if top in cost else 0
+    lead = f"{sentence(label(top))} moves it most, by {show(swings[top], 3)}{m.suffix} across its range" if len(order) > 1 else ""
+    if adds:
+        step = cost[top]["step"]
         said = f"{_more(m, top, step)}{'' if lead or _more(m, top, step).startswith('a step') else ' of ' + label(top)}"
-        says.append(f"{lead}{said} {'adds' if adds > 0 else 'takes off'} {show(abs(adds), 3)}{m.suffix}.")
+        says.append(f"{lead + ': ' if lead else ''}{said} {'adds' if adds > 0 else 'takes off'} {show(abs(adds), 3)}{m.suffix}.")
+    elif lead:
+        says.append(f"{lead}.")
+    if adds or lead:
         says[-1] = says[-1][0].upper() + says[-1][1:]
     if leans:
         says.append(f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given.")

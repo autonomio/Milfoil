@@ -672,6 +672,19 @@ class Analysis(unittest.TestCase):
         self.assertIn("Seconds to serve moves it most, by 3.79 minutes across its range: one second more adds 0.0988 minutes.",
                       self.found["till"]["details"]["says"])
 
+    def test_it_says_what_moves_it_most_even_where_one_step_has_no_change_to_give(self):
+        # Two harvested models main described this way. One step of a or b leaves what the reported results allow, and a
+        # step function does not move with one step at the best guess. Which quantity moves it most is still said.
+        sums = {"claim": [">", 0], "data": [{"of": "y", "sd": 0.05, "values": [0.1]}], "formula": "a - b",
+                "quantities": {"a": {"high": 1, "low": 0}, "b": {"high": 1, "low": 0}}, "result": "y"}
+        floor = {"claim": ["<=", 2.5], "formula": "floor(3*a) - b", "quantities": {"a": {"high": 1, "low": 0}, "b": {"high": 1, "low": 0}},
+                 "result": "y"}
+        for spec, said in ((sums, "B moves it most, by 0.191 across its range."), (floor, "A moves it most, by 3 across its range.")):
+            with self.subTest(said):
+                details = _evidence(spec)["details"]
+                self.assertIn(said, details["says"])
+                self.assertEqual(details["shows"]["moves"][0], said[0].lower())
+
     def test_it_names_the_numbers_it_takes_as_given_so_a_doubt_can_be_put_in(self):
         details, m = self.found["caffeine"]["details"], Model(MODELS["caffeine"])
         self.assertIn("It takes 120 and 8 as given.", details["says"])
