@@ -13,7 +13,8 @@ from ..solver_minimums import _Unreadable, _listed, _solver, _start, _tidied
 from . import Card, Code
 from . import _sympy_rule as R
 from ._sympy_rule import rule as _rule
-from ._sympy_code import FORMAT, KEYS, PARTS, WORDS, checked, heavy, numbers as _written_numbers, said, work as _work
+from ._sympy_code import ATOMS, FORMAT, KEYS, PARTS, WORDS, checked, heavy, numbers as _written_numbers, opaque, said, simplified
+from ._sympy_code import work as _work
 
 RULE_BYTES = 64 << 10  # The most the thread's rule may add to details.shows, well inside its 256 KB.
 SHOWS = 64 << 10  # The most details.shows may hold in all, rule and form together, as json.dumps measures it.
@@ -153,7 +154,7 @@ def _law(sp, formula, written):
         elif formula.is_rational_function(*formula.free_symbols):
             forms.append(said(sp, sp.factor(sp.cancel(formula))))
         elif sp.count_ops(formula) <= 60:
-            forms.append(said(sp, sp.simplify(formula)))
+            forms.append(said(sp, simplified(sp, formula)))
         numeric = formula.xreplace({part: part.evalf(6) for part in formula.atoms(sp.Pow) if part.is_number and not part.is_Rational})
         if numeric != formula:
             forms.append(said(sp, numeric))
@@ -163,15 +164,19 @@ def _law(sp, formula, written):
 
 
 def _cancelled(sp, formula):
-    """The formula with what cancels taken out, so that a length on the top and the bottom is seen to drop out."""
+    """The formula with what cancels taken out, so that a length on the top and the bottom is seen to drop out. Each
+    function and root is one unknown of its own, and there are at most ATOMS of them."""
     try:
-        return formula if heavy(sp, formula, 300) else sp.cancel(formula)
+        plain, back = opaque(sp, formula)
+        return formula if heavy(sp, formula, 300) or len(back) > ATOMS else sp.cancel(plain).xreplace(back)
     except (sp.PolynomialError, TypeError, ValueError, NotImplementedError):
         return formula
 
 
 def _sign(sp, part, m, syms):
-    """1 or -1 where a part keeps one sign over the whole ranges, proved with interval arithmetic. 0 where it may not."""
+    """1 or -1 where a part keeps one sign over the whole ranges, proved with interval arithmetic. 0 where it may not. Every
+    range goes in at once: one at a time, SymPy would have to compare bounds that still hold the other quantities, and
+    that can take minutes."""
     if not part.free_symbols:
         return int(sp.sign(part)) if part.is_real and part != 0 else 0
     if sp.count_ops(part) > 80:
@@ -179,8 +184,8 @@ def _sign(sp, part, m, syms):
     if part.is_positive or part.is_negative:  # Each symbol knows the sign of its range.
         return 1 if part.is_positive else -1
     try:
-        bounds = part.subs({syms[name]: sp.AccumBounds(*(sp.Rational(repr(m.quantities[name][end])) for end in ("low", "high")))
-                            for name in m.free if syms[name] in part.free_symbols})
+        bounds = part.xreplace({syms[name]: sp.AccumBounds(*(sp.Rational(repr(m.quantities[name][end])) for end in ("low", "high")))
+                                for name in m.free if syms[name] in part.free_symbols})
         low, high = (bounds.min, bounds.max) if isinstance(bounds, sp.AccumBounds) else (bounds, bounds)
         return 1 if low.is_positive else -1 if high.is_negative else 0
     except (TypeError, ValueError, AttributeError, NotImplementedError, ZeroDivisionError):
@@ -189,8 +194,9 @@ def _sign(sp, part, m, syms):
 
 def _plain(sp, side):
     """One side as short as SymPy writes it, with long fractions as decimals."""
-    if side.free_symbols and not heavy(sp, side):
-        factored = sp.factor(side)
+    plain, back = opaque(sp, side)
+    if side.free_symbols and not heavy(sp, side) and len(back) <= ATOMS:
+        factored = sp.factor(plain).xreplace(back)
         side = factored if len(said(sp, factored)) < len(said(sp, side)) else side
     decimals = {part: sp.Float(part, 4) for part in side.atoms(sp.Rational) if part.q > 1000 or abs(part.p) > 10**6}
     return said(sp, side.xreplace(decimals))
@@ -214,15 +220,39 @@ def _sides(sp, core, op, first):
 def _core(sp, m, formula, syms, first):
     """What the claim comes down to: the limit moved over, and every factor that keeps one sign over the whole ranges taken
     out. Those factors change how big the result is, never whether the claim holds, so what is only in them drops out.
-    A root is squared away first where both sides are positive, since that keeps their order."""
+    A root is also squared away where both sides are positive, since that keeps their order, and the shorter of the two is
+    kept: sqrt(2)*sqrt(drop_height) < 2*sqrt(gravity) comes down to drop_height < 2*gravity."""
     if len(m.free) < 2 or m.occasions > 1 or heavy(sp, formula, 300):
         return None
     limit = sp.Rational(repr(m.limit))
     found = _cored(sp, m, formula, limit, syms, first)
     rooted = any(power.exp.is_Rational and not power.exp.is_Integer for power in formula.atoms(sp.Pow))
-    if found is None and limit > 0 and rooted and not heavy(sp, formula**2, 300) and _sign(sp, formula, m, syms) == 1:
-        found = _cored(sp, m, sp.expand(formula**2), limit**2, syms, first, squared=True)
+    if limit > 0 and rooted and not heavy(sp, formula**2, 300) and _sign(sp, formula, m, syms) == 1:
+        squared = _cored(sp, m, sp.expand(formula**2), limit**2, syms, first, squared=True)
+        if squared is not None and (found is None or len(squared["text"]) < len(found["text"])):
+            found = squared
     return found
+
+
+def _factors(sp, part):
+    """A part's coefficient and its factors with their powers. SymPy factors with each function and root as one unknown
+    of its own, where there are at most ATOMS of them. Past that, a part keeps the factors it is written with, and only
+    those that are polynomials in the quantities are factored further."""
+    plain, back = opaque(sp, part)
+    if len(back) <= ATOMS:
+        coeff, factors = sp.factor_list(plain)
+        return coeff, [(factor.xreplace(back), power) for factor, power in factors]
+    coeff, rest = part.as_coeff_Mul()
+    found = []
+    for factor in sp.Mul.make_args(rest):
+        base, power = (factor.base, int(factor.exp)) if factor.is_Pow and factor.exp.is_Integer and factor.exp > 0 else (factor, 1)
+        if base.is_polynomial(*base.free_symbols):
+            inner, pieces = sp.factor_list(base)
+            coeff *= inner**power
+            found += [(piece, times * power) for piece, times in pieces]
+        else:
+            found.append((base, power))
+    return coeff, found
 
 
 def _cored(sp, m, formula, limit, syms, first, squared=False):
@@ -230,7 +260,7 @@ def _cored(sp, m, formula, limit, syms, first, squared=False):
         top, bottom = sp.fraction(sp.together(formula - limit))
         sign, kept, gone, taken = 1, [], set(), 0
         for part, below in ((top, False), (bottom, True)):
-            coeff, factors = sp.factor_list(part)
+            coeff, factors = _factors(sp, part)
             sign *= 1 if coeff > 0 else -1
             for factor, power in factors:
                 signed = _sign(sp, factor, m, syms)

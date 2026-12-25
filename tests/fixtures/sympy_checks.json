@@ -992,6 +992,10 @@
    "claim_id": "loan",
    "details": {
     "at_best": 1211.96,
+    "comes_down_to": {
+     "drops": [],
+     "text": "125*rate*(rate/12 + 1)**(12*years) + 9 < 9*(rate/12 + 1)**(12*years)"
+    },
     "flips": {
      "rate": [
       0.0388619
@@ -1002,7 +1006,7 @@
     },
     "formula": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
     "law": "50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years)))",
-    "says": "monthly = 50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years))). At your best guess, monthly is 1,212 euros. Moving one quantity at a time, the answer flips at years 20.3, at rate 0.0389. Years moves it most, by 1,070 euros across its range: a step of 1 in years takes off 37.6 euros. It takes 200,000 as given.",
+    "says": "monthly = 50000*rate/(3*(1 - 1/(rate/12 + 1)**(12*years))). It comes down to 125*rate*(rate/12 + 1)**(12*years) + 9 < 9*(rate/12 + 1)**(12*years). At your best guess, monthly is 1,212 euros. Moving one quantity at a time, the answer flips at years 20.3, at rate 0.0389. Years moves it most, by 1,070 euros across its range: a step of 1 in years takes off 37.6 euros. It takes 200,000 as given.",
     "shows": {
      "at": {
       "rate": [
@@ -1020,6 +1024,10 @@
       "<",
       1200.0
      ],
+     "comes_down_to": {
+      "drops": [],
+      "text": "125*rate*(rate/12 + 1)**(12*years) + 9 < 9*(rate/12 + 1)**(12*years)"
+     },
      "cost": {
       "rate": {
        "adds": 107.951,

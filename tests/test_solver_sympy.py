@@ -633,6 +633,18 @@ class Analysis(unittest.TestCase):
         self.assertNotIn("comes_down_to", self.found["bill"]["details"], "A sum would only say the claim again")
         self.assertIn("It comes down to half life below 5.05 hours.", self.found["caffeine"]["details"]["says"])
 
+    def test_a_root_is_squared_away_where_that_says_it_more_plainly(self):
+        # The blind test's stone: SymPy could keep the roots, but with both sides positive the squares keep their order.
+        stone = {"quantities": {"drop_height": {"low": 18, "high": 22, "unit": "m"}, "gravity": {"low": 9.78, "high": 9.83, "unit": "m/s^2"}},
+                 "result": "time_to_water", "unit": "s", "formula": "sqrt(2*drop_height/gravity)", "claim": ["<", 2]}
+        details, m = _evidence(stone)["details"], Model(stone)
+        self.assertEqual(details["comes_down_to"]["text"], "drop_height < 2*gravity")
+        self.assertIn("It comes down to drop_height < 2*gravity.", details["says"])
+        holds = _side(details["comes_down_to"]["text"], m)
+        for point in _points(m, 400, seed=11):
+            if abs(point[m.result] - m.limit) > 1e-6 * m.scale:
+                self.assertEqual(bool(holds(m.best() | point)), bool(m.holds(point[m.result])), point)
+
     def test_what_drops_out_changes_how_big_never_whether(self):
         details, m = self.found["heat"]["details"], Model(MODELS["heat"])
         self.assertEqual(details["comes_down_to"]["drops"], ["heat_needed"])
@@ -859,6 +871,73 @@ class LawBounds(unittest.TestCase):
                 step.stop()
         self.assertNotIn("comes_down_to", details)
         self.assertTrue(any(line.startswith("Moving one quantity at a time, the answer flips at") for line in says), says)
+
+    def test_a_claim_with_an_exponential_of_a_sum_is_checked_without_factoring_it(self):
+        import sympy as sp
+
+        # SymPy would take the exponential of a sum as one more unknown for every term in it: factoring this took minutes.
+        # So did proving a sign with the ranges put in one at a time, which then could not even find this one.
+        names = list("abcdefghijkl")
+        ring = " + ".join(f"{a}*{b}" for a, b in zip(names, names[1:] + names[:1]))
+        two = " + ".join(f"{a}*{b}" for a, b in zip(names, names[2:] + names[:2]))
+        spec = {"quantities": {q: {"low": 0.5, "high": 2} for q in names}, "result": "r", "claim": ["<", 20],
+                "formula": f"exp(-({ring})/100)*({' + '.join(names)})*({two})"}
+        m = Model(spec).narrowed()
+        _, syms, _ = S._exact(sp, m)
+        q = [syms[name] for name in names]
+        part = sp.Add(*q[:8]) * sp.exp(-sp.Add(*[q[i] * q[i + 1] for i in range(8)]) / 100) - 20 * sp.Add(*[q[i] * q[i + 2] for i in range(8)])
+        self.assertEqual(S._sign(sp, part, m, syms), -1)  # At most 16*exp(-2/100) less at least 40.
+        real = {name: getattr(sp, name) for name in ("factor_list", "factor", "cancel")}
+
+        def only_ratios(name):
+            def step(e, *args, **kwargs):
+                if not sp.sympify(e).is_rational_function(*sp.sympify(e).free_symbols):
+                    raise AssertionError(f"sp.{name} on {str(e)[:60]}")
+                return real[name](e, *args, **kwargs)
+            return step
+        savings = {"quantities": {"p": {"low": 1000, "high": 9000}, "rate": {"low": 0.03, "high": 0.05}, "t": {"low": 1, "high": 30}},
+                   "result": "gain", "claim": [">", 500], "formula": "p*exp(rate*t) - p"}
+        with patch.multiple(sp, **{name: only_ratios(name) for name in real}):
+            status, says, _, details = S._analysis(sp, m)
+            core = S._analysis(sp, Model(savings).narrowed())[3]["comes_down_to"]["text"]
+        self.assertEqual(status, "counterexample")
+        self.assertNotIn("comes_down_to", details)
+        self.assertEqual(core, "p*exp(rate*t) > p + 500")
+        # A product with an exponential still keeps its factors as written: the exponential keeps one sign, so it drops out.
+        x, y = sp.symbols("x y", positive=True)
+        coeff, factors = S._factors(sp, 3 * x**2 * sp.exp(x + y))
+        self.assertEqual((coeff, dict(factors)), (3, {x: 2, sp.exp(x + y): 1}))
+        spec = {"quantities": {"x": {"low": -1, "high": 1}, "y": {"low": 0, "high": 2}}, "result": "r", "claim": [">", 0],
+                "formula": "x*exp(y)"}
+        self.assertEqual(S._analysis(sp, Model(spec).narrowed())[3]["comes_down_to"]["text"], "x > 0")
+        # And a polynomial beside it is factored still: x + z keeps one sign, so the claim is that x is more than z.
+        spec = {"quantities": {"x": {"low": 1, "high": 2}, "z": {"low": 1, "high": 2}, "y": {"low": 0, "high": 1}}, "result": "r",
+                "claim": [">", 0], "formula": "exp(y)*(x**2 - z**2)"}
+        self.assertEqual(S._analysis(sp, Model(spec).narrowed())[3]["comes_down_to"]["text"], "x > z")
+
+    def test_sympy_simplifies_a_law_with_each_sine_as_one_unknown(self):
+        import sympy as sp
+        from formalgen.solvers import _sympy_code as C
+
+        # SymPy tries its identities on every product of sines, and four squared sines of sums took minutes.
+        spec = {"quantities": {q: {"low": 0, "high": 1} for q in "abcdefgh"}, "result": "r", "claim": ["<", 1.5],
+                "formula": "sin((a + e)/3)**2*sin((b + f)/3)**2*sin((c + g)/3)**2*sin((d + h)/3)**2 + 1"}
+        real = sp.simplify
+
+        def plain(e, *args, **kwargs):
+            if e.has(sp.sin, sp.cos):
+                raise AssertionError(f"sp.simplify on {str(e)[:60]}")
+            return real(e, *args, **kwargs)
+        x, y, z = sp.symbols("x y z", positive=True)
+        with patch.object(sp, "simplify", plain):
+            status, _, _, details = S._analysis(sp, Model(spec).narrowed())
+            from_code = C._simplest(sp, sp.sin(x)**2 * sp.sin(y + z)**2 * sp.cos(x + y)**2 + (x**2 - z**2) / (x - z) * sp.sin(y))
+            law = S._law(sp, sp.sin(x) * y + sp.sin(x) * z, "sin(x)*y + sin(x)*z")
+        self.assertEqual(status, "supported")
+        self.assertEqual(details["shows"]["law"], "sin(a/3 + e/3)**2*sin(b/3 + f/3)**2*sin(c/3 + g/3)**2*sin(d/3 + h/3)**2 + 1")
+        # What is not about the sines is still simplified: the ratio cancels.
+        self.assertEqual(sp.sstr(from_code), "x*sin(y) + z*sin(y) + sin(x)**2*sin(y + z)**2*cos(x + y)**2")
+        self.assertEqual(law, "(y + z)*sin(x)")
 
     def test_what_it_shows_stays_within_its_budget_without_changing_what_it_says(self):
         import sympy as sp

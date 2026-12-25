@@ -25,6 +25,7 @@ LONG = 2000  # The longest formula of the small model.
 POWER = 12  # The highest power of anything with a quantity in it.
 TERMS = 1000  # The most terms the law may have once multiplied out.
 OPERATIONS = 120  # The most operations SymPy simplifies at once.
+ATOMS = 8  # The most functions and roots SymPy takes as unknowns of their own when it cancels or factors.
 _MANY = 2**53
 
 FORMAT = (
@@ -85,6 +86,32 @@ def checked(nodes):
 
 
 _PRINTER = []
+
+
+def opaque(sp, e, kinds=None):
+    """e with each outermost part of the given kinds that holds a quantity written as one new symbol, and the dict that puts
+    them back. By default the kinds are every function, root and power by a quantity. SymPy's own steps would take an
+    exponential of a sum as one unknown for every term in it, and factoring in that many can take minutes: with one
+    symbol each, the steps work on what the formula shows. A quantity's name starts with a letter, so no new one meets it."""
+    kinds = kinds or (lambda part: part.is_Function or part.is_Pow and not part.exp.is_Integer)
+    found, stack = set(), [e]
+    while stack:
+        part = stack.pop()
+        if part.free_symbols and kinds(part):
+            found.add(part)
+        else:
+            stack.extend(part.args)
+    names = {part: sp.Symbol(f"_{i}") for i, part in enumerate(sorted(found, key=sp.default_sort_key))}
+    return e.xreplace(names), {name: part for part, name in names.items()}
+
+
+def simplified(sp, e):
+    """e as SymPy simplifies it, with each sine, cosine and their kin as one symbol of its own. SymPy tries its identities
+    on every product of them, and four squared sines of sums already take minutes."""
+    elementary = sp.functions.elementary
+    angles = (elementary.trigonometric.TrigonometricFunction, elementary.hyperbolic.HyperbolicFunction)
+    plain, back = opaque(sp, e, lambda part: isinstance(part, angles))
+    return sp.simplify(plain).xreplace(back)
 
 
 def said(sp, e):
@@ -306,7 +333,7 @@ def _simplest(sp, law):
     if heavy(sp, law):
         return law
     try:
-        simpler = sp.factor(sp.cancel(law)) if law.is_rational_function(*law.free_symbols) else sp.simplify(law)
+        simpler = sp.factor(sp.cancel(law)) if law.is_rational_function(*law.free_symbols) else simplified(sp, law)
     except (TypeError, ValueError, NotImplementedError, sp.PolynomialError):
         return law
     return simpler if len(sp.sstr(simpler)) < len(sp.sstr(law)) else law
