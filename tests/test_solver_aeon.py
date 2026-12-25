@@ -698,10 +698,11 @@ class DeskTests(unittest.TestCase):
             print(json.dumps({"error": "nobody stopped it"}))
             """, "^AEON was stopped after one second of computing. Draw fewer things", SECONDS=1, GRACE=1)
 
-    def test_only_a_process_that_does_no_computing_at_all_is_stopped_by_the_clock(self):
+    def test_only_a_process_that_is_blocked_is_stopped_by_the_clock(self):
         # The review's stand-in slept 25 s and held the desk 25 s: one that blocked for good would hold it for good.
-        message, waited = self.stopped('time.sleep(20); print(json.dumps({"error": "woke"}))', "^AEON did no computing for two "
-                                       "seconds, so it was taken to be stuck and stopped. Run the check again$", IDLE=2)
+        message, waited = self.stopped('time.sleep(20); print(json.dumps({"error": "woke"}))', "^AEON was blocked for two seconds, "
+                                       "neither computing nor waiting to, so it was taken to be stuck and stopped. Run the check "
+                                       "again$", IDLE=2)
         self.assertLess(waited, 10)
         # One that computes is never cut short by the clock, however long it takes.
         self.stopped("""
@@ -710,6 +711,29 @@ class DeskTests(unittest.TestCase):
                 pass
             print(json.dumps({"error": "computed for five seconds"}))
             """, "^computed for five seconds$", IDLE=2)
+        # Nor is one that waits its turn to compute without getting it, as on a busy machine at background priority, where
+        # starting Python alone took two minutes. Here the process sleeps, but the desk is told it is waiting to run.
+        sleeping = "time.sleep(4); print(json.dumps({'error': 'had its turn'}))"
+        with patch.object(aeon, "_usage", lambda pid: (1 << 20, 0.0, True)):
+            self.stopped(sleeping, "^had its turn$", IDLE=1)
+        with patch.object(aeon, "_usage", lambda pid: (1 << 20, 0.0, False)):
+            self.stopped(sleeping, "^AEON was blocked for one second", IDLE=1)
+
+    def test_the_desk_sees_whether_a_process_computes_or_is_blocked(self):
+        for code, runnable in [("while True: pass", True), ("import time; time.sleep(30)", False)]:
+            with self.subTest(runnable=runnable):
+                process = subprocess.Popen([sys.executable, "-c", code])
+                try:
+                    time.sleep(1.5)
+                    seen = [aeon._usage(process.pid) for _ in range(3)]
+                finally:
+                    process.kill()
+                    process.wait()
+                self.assertEqual([state for _, _, state in seen], [runnable] * 3)
+                self.assertTrue(all(memory > 1 << 20 for memory, _, _ in seen))
+                if runnable:
+                    self.assertGreater(seen[-1][1], 0)
+        self.assertIsNone(aeon._usage(process.pid))
 
     def test_a_helper_left_holding_the_streams_is_not_waited_for(self):
         # The review's stand-in left a helper holding its streams, and the desk waited 20 s for it. Now the desk stops

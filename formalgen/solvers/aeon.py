@@ -47,8 +47,9 @@ SECONDS, MEMORY = 120, 2 << 30
 # hard limit, and from here where it does not, as on macOS.
 GRACE = 5
 # For faults only, so that neither ever changes an answer either. What AEON writes is read up to ANSWER bytes: its
-# answers within the size limits stay under 0.2 MB. A process that does no computing at all for IDLE seconds is taken to
-# be stuck. One that computes, however slowly, is never cut short by the clock; only SECONDS of computing stop it.
+# answers within the size limits stay under 0.2 MB. A process that for IDLE seconds neither computes nor waits for its
+# turn to is blocked, and taken to be stuck. One that computes or waits to, however slowly on a busy machine, is never
+# cut short by the clock; only SECONDS of computing stop it.
 ANSWER, IDLE = 16 << 20, 120
 LOOPS = 40  # Loops listed. Every loop is still counted, up to the search limit below.
 SEARCH = 200_000
@@ -565,20 +566,21 @@ def _layout(drawing, rows, main):
 
 
 def _usage(pid):
-    """What a process holds now, in bytes, and the seconds it has computed so far; None once it is gone."""
+    """What a process holds now, in bytes, the seconds it has computed so far, and whether it is computing or waiting for
+    its turn to; None once it is gone."""
     try:
         memory = int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
         fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
-        return memory, (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+        return memory, (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), fields[0] == "R"
     except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
-        if len(shown) != 2:
+        shown = subprocess.run(["ps", "-o", "rss=,time=,state=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        if len(shown) != 3:
             return None
         days, _, clock = shown[1].rpartition("-")
         seconds = 0.0
         for part in clock.split(":"):
             seconds = seconds * 60 + float(part)
-        return int(shown[0]) * 1024, seconds + 86_400 * int(days or 0)
+        return int(shown[0]) * 1024, seconds + 86_400 * int(days or 0), shown[2].startswith("R")
 
 
 def _child():
@@ -646,8 +648,8 @@ def _watch(process, given):
                     return answer, said, "memory", seen[1]
                 if seen and seen[1] >= SECONDS + GRACE:
                     return answer, said, "computing", seen[1]
-                if seen and seen[1] > computed:
-                    computed, moved = seen[1], now
+                if seen and (seen[1] > computed or seen[2]):
+                    computed, moved = max(computed, seen[1]), now
                 elif now - moved > IDLE:
                     return answer, said, "idle", computed
     finally:
@@ -658,6 +660,7 @@ def _read(answer):
     """AEON's answer as Milfoil reads it: one object with every key it needs, or an error that says what was wrong."""
     def number(word):
         raise ValueError(f"{word} is not a number")
+
     try:
         got = json.loads(bytes(answer), parse_constant=number)
     except ValueError as error:
@@ -671,6 +674,7 @@ def _read(answer):
         raise ValueError(got["error"][:400] + (". The drawing is too big to work through: draw fewer things, give the rules of "
                                                "the things with the most arrows in, or mark arrows alone or needed where the "
                                                "story says so" if got.get("limit") is True else ""))
+
     def fits(key, kind):
         return isinstance(got[key], kind) and isinstance(got[key], bool) == (kind is bool)  # A count is never true or false.
     wrong = [key for key, kind in _ANSWERED.items() if key not in got or not fits(key, kind)] + [
@@ -714,8 +718,8 @@ def _isolated(job):
         raise ValueError(f"AEON needed more than {size} of memory. Draw fewer things, or give the rules of the things with the "
                          "most arrows in")
     if stopped == "idle":
-        raise ValueError(f"AEON did no computing for {_count(IDLE, 'second')}, so it was taken to be stuck and stopped. Run the "
-                         "check again")
+        raise ValueError(f"AEON was blocked for {_count(IDLE, 'second')}, neither computing nor waiting to, so it was taken to be "
+                         "stuck and stopped. Run the check again")
     if stopped == "long":
         raise ValueError(f"AEON wrote more than {ANSWER >> 20} MB, far more than any answer it gives, so it was stopped and none "
                          "of it was read")
