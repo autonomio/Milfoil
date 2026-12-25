@@ -23,6 +23,13 @@ TROUGH = dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), res
 WAVY = dict(quantities={f"q{i}": dict(low=0, high=1) for i in range(6)}, result="total",
             formula=" + ".join(f"cos(43.982297 * q{i})" for i in range(6)), claim=["<", 5])
 THREADS = json.loads((HERE / "fixtures" / "thread_rules.json").read_text())
+# Only units within 2 of 7,321.5 keep the contract. The plan found, 7,323.4995, would read 7,324 once tidied for the page
+# and rounded again, and 7,324 breaks it: the page writes the plan as the words do.
+NARROW = dict(model=dict(quantities=dict(price=dict(low=0.9, high=1.1, best=1, unit="EUR")), result="profit", unit="EUR",
+                         formula="price * 3000 - 0.8 * 3000", claim=[">=", 500]),
+              fuller=dict(scipy=dict(decide=dict(units=dict(low=0, high=10000, unit="units")),
+                                     code="def plan(units):\n    need(abs(units - 7321.5) <= 2.0, \"the contract\")\n"
+                                          "    return price * units - 0.8 * units\nprofit = plan(units=3000)")))
 
 
 class LivingFormTests(unittest.TestCase):
@@ -32,7 +39,7 @@ class LivingFormTests(unittest.TestCase):
             self.skipTest("node is not installed")
         cases = {name: QUESTIONS[name] for name in ("caffeine", "bakery", "commute", "film_night", "workshop")}
         cases |= dict(till=dict(model=TILL), till_holds=dict(model=dict(TILL, claim=["<", 25])), till_nowhere=dict(model=dict(TILL, claim=["<", 0.2])),
-                      trough=dict(model=TROUGH), wavy=dict(model=WAVY))
+                      trough=dict(model=TROUGH), wavy=dict(model=WAVY), narrow=NARROW)
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", solving.CODE):
             files = []
             for name, case in cases.items():

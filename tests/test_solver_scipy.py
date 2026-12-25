@@ -292,7 +292,7 @@ class CodeTests(unittest.TestCase):
         code = "def plan(fund):\n    return (10000 - fund) * 1.03 + fund * (1 + fund_return)\nmoney_after_a_year = plan(fund=5000)"
         decide = dict(fund=dict(low=0, high=10000, unit="EUR"))
         says = evidence(model, scipy=dict(code=code, decide=decide))["details"]["says"]
-        self.assertIn("The worst a search of your ranges found for the best plan is 9,500 EUR, with fund return -0.05.", says)
+        self.assertIn("For the best plan, the worst a search of your ranges found is 9,500 EUR, with fund return -0.05.", says)
         self.assertIn("Even the worst found at the settings searched is at least 9,800 EUR with fund at most 6,250 EUR.", says)
         # The bad year written as a need: the best plan sits on it, and the words stop where it holds.
         floor = code.replace("):\n", '):\n    need((10000 - fund) * 1.03 + fund * 0.95 >= 9800, "the floor in a bad year")\n', 1)
@@ -318,7 +318,9 @@ class CodeTests(unittest.TestCase):
         with patch.object(scipy.optimize, "milp", watched):
             self.assertEqual(_scipy_run.work(job)["how"], "proved")
         self.assertTrue(seen)
-        self.assertEqual({json.dumps(options, sort_keys=True) for options in seen}, {json.dumps(dict(node_limit=_scipy_run.NODES))})
+        # No gap left: by default HiGHS stops a ten-thousandth short of the best, at a plan its own search path picks.
+        self.assertEqual({json.dumps(options, sort_keys=True) for options in seen},
+                         {json.dumps(dict(mip_rel_gap=0, node_limit=_scipy_run.NODES), sort_keys=True)})
 
         def stopped(*args, **kwargs):
             found = real(*args, **kwargs)
@@ -453,8 +455,8 @@ class CodeSearchTests(unittest.TestCase):
         # Where what they would do anyway dips, the best plan is said to do better only the way the claim wants: more,
         # under at least.
         row = evidence(DIP, scipy=dict(code=dip(0.72, 0.01, anyway=0), decide=decide))
-        ours, theirs = (float(number) for number in re.search(r"the best plan does better at the worst a search found, (-?[\d.]+) against "
-                                                              r"(-?[\d.]+)\.", row["details"]["says"]).groups())
+        ours, theirs = (float(number) for number in re.search(r"the best plan(?: a search found)? does better at the worst a search found, "
+                                                              r"(-?[\d.]+) against (-?[\d.]+)\.", row["details"]["says"]).groups())
         self.assertGreater(ours, theirs)
         self.assertAlmostEqual(theirs, -3.89, delta=0.01)
 
@@ -527,8 +529,8 @@ class CodeSearchTests(unittest.TestCase):
         with patch.object(_scipy_run, "FLIPS", 45):
             got = _scipy_run.work(job)
         status, says, *_ = card("scipy").code.read(Model(model), Model(model).decided(), job, got)
-        self.assertIn("The best plan stays the same across the range of u2, u0 and u1; SciPy checked 3 of the 7 unknowns, those that move "
-                      "the result most.", says)
+        self.assertIn("At every setting SciPy tried across the range of u2, u0 and u1, the best plan stays the same; SciPy checked 3 of "
+                      "the 7 unknowns, those that move the result most.", says)
 
     def test_with_more_than_five_unknowns_every_search_tries_the_corners_and_the_small_model_s_worst(self):
         model, spec = seven(limit=10.02)
@@ -659,6 +661,204 @@ class SettingsSearchedTests(unittest.TestCase):
         row = evidence(BETWEEN)
         for low, high in row["details"]["shows"]["holds"]["a"]:
             self.assertFalse(low < 0.6172 + 0.00696 and 0.6172 - 0.00696 < high, (low, high))
+
+
+def big(needs, unit="", name=3):
+    """The reviewer's largest plan: six choices from 0 to 4, twelve unknowns of the model and twelve more beside it, and
+    needs that hold as expected and break at the worst."""
+    m, e, c = ([(f"{k}{i:02d}" + "x" * 40)[:max(name, 3)] for i in range(count)] for k, count in (("m", 12), ("e", 12), ("c", 6)))
+    lines = [f"    need({(m + e)[k % 24]} <= {0.6 + 0.001 * k:.4g}, \"n{k}\")" for k in range(needs)]
+    code = (f"def plan({', '.join(c)}):\n" + "".join(line + "\n" for line in lines)
+            + f"    return {' + '.join(f'{x} * {u}' for x, u in zip(c, m))} + {' + '.join(m[6:] + e)}\nload = plan({', '.join(f'{x}=1' for x in c)})")
+    model = dict(quantities={n: dict(low=0, high=1, unit=unit) for n in m}, result="load", formula=" + ".join(m), claim=["<=", 30])
+    return model, dict(code=code, decide={x: dict(low=0, high=4) for x in c}, quantities={n: dict(low=0, high=1, unit=unit) for n in e})
+
+
+TRIAL_188 = dict(value=[951365, 788453, 702241, 414179, 378917], high=[1981, 362, 638, 1448, 1017], caps=[810042, 1839151, 1265995],
+                 rows=[[923, 740, 485, 85, 410], [841, 633, 820, 617, 541], [374, 907, 52, 508, 840]])
+
+
+def trial_188():
+    """Trial 188 of the reviewer's gap scan: by default HiGHS stops at a plan 87,345 short of the best."""
+    names = [f"x{i}" for i in range(5)]
+    line = lambda row: " + ".join(f"{v} * {x}" for v, x in zip(row, names))
+    code = (f"def plan({', '.join(names)}):\n" + "".join(f"    need({line(row)} <= {cap}, \"limit {k + 1}\")\n"
+                                                         for k, (row, cap) in enumerate(zip(TRIAL_188["rows"], TRIAL_188["caps"])))
+            + f"    return {line(TRIAL_188['value'])} + 0 * u\nprofit = plan({', '.join(f'{x}=0' for x in names)})")
+    model = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="profit", unit="EUR", formula="0 * u + 1", claim=[">=", 1])
+    return model, dict(code=code, decide={x: dict(low=0, high=h, whole=True) for x, h in zip(names, TRIAL_188["high"])})
+
+
+def spiked(seed=1):
+    """Seed 1 of the reviewer's code-path brute force: one spike in x, 0.064 wide, that the first midpoints miss."""
+    code = "def plan(x):\n    return 0.3 * sin(x) + (u - 0.5) + 3.13617 * max(0, 1 - abs(x - 5.69204) / 0.0320416)\nload = plan(x=1.18)"
+    model = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="load", formula=f"{0.3 * math.sin(1.18):.12g} + (u - 0.5)",
+                 claim=["<", 1.5])
+    return model, dict(code=code, decide=dict(x=dict(low=0, high=10)))
+
+
+def contract(centre, half):
+    """A contract that only units near the centre keep: the reviewer's narrow need."""
+    return f"def plan(units):\n    need(abs(units - {centre}) <= {half}, \"the contract\")\n    return price * units - 0.8 * units\nprofit = plan(units=3000)"
+
+
+FROZEN = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="score", formula="5 + 0 * u", claim=["<=", 6])
+
+
+class CodePlanTests(unittest.TestCase):
+    """What the code path says of a plan rests on what it ran, and the page it hands over is bounded before it runs."""
+
+    def setUp(self):
+        self.enterContext(patch.object(solving, "FULLER", solving.CODE))
+
+    def refused(self, words, model, spec):
+        response = agent.run(request(model, scipy=spec))
+        self.assertEqual((response["ok"], response.get("error")), (False, "invalid_request"))
+        self.assertRegex(response["message"], words)
+
+    def test_a_bar_names_at_most_two_needs_and_counts_them_and_the_page_is_bounded_before_any_run(self):
+        from formalgen.solvers import scipy as code_path
+        model, spec = big(12)
+        row = evidence(model, scipy=spec)
+        shows = row["details"]["shows"]
+        counts = [cell[4] for cells in [*shows["reach"].values(), *shows["anyway_reach"].values()] for cell in cells]
+        self.assertTrue(any(count > 2 for count in counts))
+        for cells in [*shows["reach"].values(), *shows["anyway_reach"].values()]:
+            for setting, best, worst, listed, count in cells:
+                self.assertEqual(len(listed), min(count, 2))
+        # The bound, worked out from the caps before anything runs, holds what the run handed over, key for key.
+        job = fuller_model._job("scipy", spec, Model(model).decided())
+        bound, stand_in = code_path._bound(Model(model).decided(), job)
+        self.assertLessEqual(len(json.dumps(shows)), bound)
+        self.assertLessEqual(bound, code_path.PAGE)
+        longest = code_path._shows(Model(model).decided(), job, stand_in, 1.0, 1.0)
+        self.assertEqual((set(longest), set(longest["plan"])), (set(shows), set(shows["plan"])))
+        # More needs than a page bounds, or more than 64 KB at the longest, are refused before any run.
+        self.refused("The code has 40 needs. Keep the 12", *big(40))
+        self.refused(r"could take \d+ KB, more than the 64 KB it may", *big(0, unit="\U0001F600" * 100))
+
+    def test_milp_is_said_to_prove_a_plan_only_once_it_has_closed_the_gap(self):
+        model, spec = trial_188()
+        job = fuller_model._job("scipy", spec, Model(model).decided())
+        got = _scipy_run.work(job)
+        self.assertEqual((got["how"], got["plan"]), ("proved", [122, 358, 638, 1448, 0]))
+        real = scipy.optimize.milp
+
+        def short(*args, **kwargs):
+            found = real(*args, **kwargs)
+            found.mip_gap = 1e-4  # As HiGHS reports a plan inside its default gap.
+            return found
+
+        with patch.object(scipy.optimize, "milp", short):
+            self.assertEqual(_scipy_run.work(job)["how"], "branches")
+        says = evidence(model, scipy=spec)["details"]["says"]
+        self.assertIn("the best plan is x0 122, x1 358, x2 638, x3 1,448 and x4 0", says)
+
+    def test_milp_opens_no_more_branches_in_all_than_it_may(self):
+        model, spec = trial_188()
+        job = fuller_model._job("scipy", spec, Model(model).decided())
+        opened, real = [], scipy.optimize.milp
+
+        def dearest(*args, **kwargs):
+            limit = kwargs["options"]["node_limit"]  # Read first: milp takes its options apart.
+            found = real(*args, **kwargs)
+            found.mip_node_count = limit  # As if every call opened every branch it may.
+            opened.append(limit)
+            return found
+
+        with patch.object(scipy.optimize, "milp", dearest):
+            got = _scipy_run.work(job)
+        self.assertEqual(sum(opened), _scipy_run.BRANCHES)  # Then a search takes over.
+        self.assertEqual(len(opened), _scipy_run.BRANCHES // _scipy_run.NODES)
+        # The plan named had its ties left unsettled, so another HiGHS could name another: never proved.
+        self.assertEqual(got["how"], "branches")
+
+    def test_every_check_and_run_left_is_spent_between_the_settings(self):
+        model, spec = spiked()
+        row = evidence(model, scipy=spec)
+        xs = np.linspace(0, 10, 200001)
+        load = lambda x, u: 0.3 * np.sin(x) + (u - 0.5) + 3.13617 * np.maximum(0, 1 - np.abs(x - 5.69204) / 0.0320416)
+        worst, expected = np.maximum(load(xs, 0.0), load(xs, 1.0)), load(xs, 0.5)
+        # By hand, even the worst found fails for x within about 0.018 of 5.692, and as expected within 0.016.
+        for low, high in row["details"]["shows"]["holds"]["x"]:
+            self.assertFalse(((xs >= low) & (xs <= high) & (worst >= 1.5)).any(), (low, high))
+        says = row["details"]["says"]
+        self.assertNotIn("Every setting of x SciPy tried across its range gives below 1.5", says)
+        for low, high in re.findall(r"every setting of x SciPy tried from ([\d.,]+) to ([\d.,]+) gives below 1.5", says):
+            low, high = float(low.replace(",", "")), float(high.replace(",", ""))
+            self.assertFalse(((xs >= low) & (xs <= high) & (expected >= 1.5)).any(), (low, high))
+
+    def test_only_trying_every_plan_or_a_proof_makes_no_plan_reach_or_keep(self):
+        decide = dict(units=dict(low=0, high=10000, unit="units", whole=True))
+        # By hand, 300 units give 2,560 EUR as expected, against the claim of 2,550.
+        says = evidence(dict(GRANT, claim=[">=", 2550]), scipy=dict(code=grant(300, 2500), decide=decide))["details"]["says"]
+        self.assertIn("No plan a search found reaches at least 2,550 EUR, even then.", says)
+        self.assertNotIn("No plan reaches", says)
+        # By hand, units from 7,321.3 to 7,321.7 keep the contract.
+        says = evidence(GRANT, scipy=dict(code=contract(7321.5, 0.2), decide=dict(units=dict(low=0, high=10000, unit="units"))))["details"]["says"]
+        self.assertIn("No plan a search found keeps the contract, even if things go as you expect.", says)
+
+    def test_every_plan_named_keeps_as_written_what_it_is_said_to_keep(self):
+        cases = [(contract(7321, 3), dict(units=dict(low=0, high=10000, unit="units"))),
+                 (contract(7321, 3), dict(units=dict(low=0, high=10000, unit="units", whole=True))),
+                 (contract(7321.5, 2.0), dict(units=dict(low=0, high=10000, unit="units"))),
+                 (grant(300, 2500), dict(units=dict(low=0, high=10000, unit="units")))]
+        for code, decide in cases:
+            with self.subTest(code=code.splitlines()[1], whole=decide["units"].get("whole", False)):
+                row = evidence(GRANT, scipy=dict(code=code, decide=decide))
+                says = row["details"]["says"]
+                named = re.search(r"the best plan (?:a search found )?is units ([\d.,]+), for profit ([\d.,]+) EUR", says)
+                units, profit = named.groups()
+                self.assertEqual(row["details"]["shows"]["plan"]["said"]["plan"]["units"], units)  # The page writes it as the words do.
+                units = float(units.replace(",", ""))
+                kept = re.search(r"abs\(units - ([\d.]+)\) <= ([\d.]+)", code)
+                centre, half = (float(part) for part in kept.groups()) if kept else (units, 0)
+                self.assertLessEqual(abs(units - centre), half)  # The plan as written keeps the contract.
+                given = 0.2 * units + (2500 if not kept and units <= 300 else 0)  # By hand, with the price as expected.
+                self.assertEqual(small_model.show(given, 4), profit)  # And gives what it is said to give, as expected.
+                # Every setting named as one of those it tried keeps the contract too.
+                for low, high in re.findall(r"tried from ([\d.,]+) to ([\d.,]+) gives", says) if kept else ():
+                    for end in (low, high):
+                        self.assertLessEqual(abs(float(end.replace(",", "")) - centre), half)
+
+    def test_a_tiny_difference_is_shown_or_said_to_be_the_same(self):
+        decide = dict(x=dict(low=0, high=10, unit="kg"))
+        says = evidence(DIP, scipy=dict(code="def plan(x):\n    return 5 + 1e-6 * x\nscore = plan(x=3)", decide=decide))["details"]["says"]
+        self.assertIn("the best plan is x 10 kg, for score 5.00001, against 5 for what you would do anyway, x 3 kg.", says)
+
+    def test_a_plan_a_search_found_is_never_called_the_best_plan_alone(self):
+        decide = dict(x=dict(low=0, high=10, unit="kg"))
+        code = "def plan(x):\n    return 5 + (x - 3) ** 2 * 2 * max(0, u - 0.5)\nscore = plan(x=3)"
+        says = evidence(DIP, scipy=dict(code=code, decide=decide))["details"]["says"]
+        self.assertIn("the best plan a search found", says)
+        self.assertNotRegex(says, r"[Tt]he best plan(?! a search found)")
+
+    def test_where_the_best_plan_flips_nowhere_it_tried_it_says_so_of_the_settings_it_tried(self):
+        # By hand, rail is the best plan only for u from 0.522 to 0.538, between the settings tried.
+        model = dict(quantities=dict(u=dict(low=0, high=1, best=0.3)), result="score", formula="10 + 0 * u", claim=[">=", 9])
+        code = ("def plan(way):\n    if way == \"road\":\n        return 10 + 0 * u\n    return 9 + 5 * max(0, 1 - 100 * abs(u - 0.53))\n"
+                "score = plan(way=\"road\")")
+        says = evidence(model, scipy=dict(code=code, decide=dict(way=dict(options=["road", "rail"]))))["details"]["says"]
+        self.assertIn("At every setting SciPy tried across the range of every unknown, the best plan stays the same.", says)
+
+    def test_the_freeze_cannot_be_got_round_with_a_method_or_a_type_kept_as_a_value(self):
+        decide = dict(x=dict(low=0, high=10, unit="kg"))
+        for code, words in (("kept = []\npush = kept.append\nlook = kept.copy\ndef plan(x):\n    push(1)\n    return 5 + 0 * x + sum(look()) + 0 * u\n"
+                             "score = plan(x=3)", r"Line 2: call kept\.append\(\.\.\.\) where you name it"),
+                            ("kept = list(range(1000))\ntake = kept.pop\ndef plan(x):\n    return 5 + 0 * x + 0 * u + take() * 0 + 1000 - len(kept)\n"
+                             "score = plan(x=3)", r"Line 2: call kept\.pop\(\.\.\.\) where you name it"),
+                            ("kept = [0]\ndef plan(x):\n    L = list\n    L.append(kept, 1)\n    return 5 + 0 * x + sum(kept) + 0 * u\nscore = plan(x=3)",
+                             r"Line 3: call list\(\.\.\.\) where you name it")):
+            with self.subTest(words):
+                self.refused(words, FROZEN, dict(code=code, decide=decide))
+        # Something the first plan would use up, made before the plan, fails with what to do instead.
+        row = evidence(FROZEN, scipy=dict(code="g = (i for i in range(1000))\ndef plan(x):\n    return 5 + 0 * x + 0 * u + sum(g)\nscore = plan(x=3)",
+                                          decide=decide))
+        self.assertEqual(row["status"], "error")
+        self.assertIn("g is made before the plan, and the first plan to read it would use it up for every plan after", row["details"]["error"])
+        # A method called where it is named stays legal.
+        code = "kept = [1, 2]\ndef plan(x):\n    k = kept.copy()\n    k.append(x)\n    return 5 + 0 * sum(k) + 0 * u\nscore = plan(x=3)"
+        self.assertEqual(evidence(FROZEN, scipy=dict(code=code, decide=decide))["status"], "supported")
 
 
 if __name__ == "__main__":

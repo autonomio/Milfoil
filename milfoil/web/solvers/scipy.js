@@ -67,9 +67,11 @@ export function num(value) {
 
 // A setting rounded as the sentence rounds a quantity: to between a hundredth and a thousandth of its range. Towards
 // the side where the claim still holds, where that side is known.
-export function snap(value, width, toward = 0) {
+export function snap(value, width, toward = 0, extra = 0) {
   if (typeof value !== "number") return String(value);
-  const digits = width > 0 ? 2 - Math.floor(Math.log10(width)) : 3, scale = 10 ** digits;
+  // A plan the words name with every digit is shown with every digit too.
+  if (extra === null) return (+value.toPrecision(12) + 0).toLocaleString("en-US", {maximumSignificantDigits: 12});
+  const digits = (width > 0 ? 2 - Math.floor(Math.log10(width)) : 3) + extra, scale = 10 ** digits;
   const scaled = value * scale;
   const shown = (toward > 0 ? Math.ceil(scaled - 1e-6) : toward < 0 ? Math.floor(scaled + 1e-6) : Math.round(scaled)) / scale;
   if (shown !== 0 && Math.abs(shown) < 1e-3) return tiny(shown);  // Rounded already, towards the side that holds.
@@ -90,9 +92,10 @@ function read(check) {
     const decide = shows.decide?.[name], known = shows.quantities?.[name];
     if (!decide && !known) continue;
     const options = decide?.options || null;
-    const bars = reach.map((row, i) => code
-      ? {at: row[0], best: row[1], bestBroken: row[2] || [], worst: row[3], worstBroken: row[4] || [], meets: !!shows.meets?.[name]?.[i]}
-      : {at: row[0], best: row[1], bestBroken: [], worst: row[2], worstBroken: [], meets: !!shows.meets?.[name]?.[i]});
+    // A bar of the code names at most two of the needs its worst breaks, beside how many it breaks.
+    const cell = (row, i, meets) => ({at: row[0], best: row[1], worst: row[2], worstBroken: code ? row[3] || [] : [],
+                                      brokenCount: code ? row[4] ?? (row[3] || []).length : 0, meets: !!meets?.[i]});
+    const bars = reach.map((row, i) => cell(row, i, shows.meets?.[name]));
     const low = options ? 0 : (decide || known).low, high = options ? options.length - 1 : (decide || known).high;
     rows.push({
       name, options, bars, low, high, width: options ? 0 : high - low,
@@ -100,18 +103,22 @@ function read(check) {
       own: decide ? decide.anyway : known.best, best: decide ? decide.best : null,
       holds: shows.holds?.[name] || [],
       anyway: !decide && Array.isArray(shows.anyway_reach?.[name])
-        ? shows.anyway_reach[name].map((row, i) => ({at: row[0], best: row[1], bestBroken: row[2] || [], worst: row[3], worstBroken: row[4] || [],
-                                                   meets: !!shows.anyway_meets?.[name]?.[i]})) : null,
+        ? shows.anyway_reach[name].map((row, i) => cell(row, i, shows.anyway_meets?.[name])) : null,
     });
   }
   if (!rows.length) return null;
   const values = rows.flatMap(row => row.bars.flatMap(bar => [bar.best, bar.worst])).filter(finite);
   // Each choice by name, in the plan's own order: a desk that stores the check may have sorted the keys of decide.
   const order = (shows.order || Object.keys(shows.decide || {})).filter(name => shows.decide && name in shows.decide), plan = shows.plan || {};
+  // Each plan with the digits its words take: as many as it needs to give what is said of it.
+  const digits = plan.digits || {}, extra = key => key in digits ? digits[key] : 0;
   const anyway = code ? {
     best: shows.best?.anyway?.[0], worst: shows.worst?.anyway?.[0], value: plan.mine,
     plan: Object.fromEntries(order.map(name => [name, shows.decide[name].anyway])),
     bestPlan: Object.fromEntries(order.map(name => [name, shows.decide[name].best])),
+    extra: {plan: extra("anyway"), bestPlan: extra("plan")},
+    // Each choice as the words write it: the number above is tidied, and rounded again it could break a need.
+    said: {plan: plan.said?.anyway || {}, bestPlan: plan.said?.plan || {}},
   } : null;
   // Only trying every plan, or milp's proof, makes a plan the best: one a search found is said to be found.
   const best = code && !["every", "proved"].includes(plan.how) ? "best plan found" : "best plan";
@@ -128,7 +135,19 @@ function ownWords(form, row) {
 // The rest of a plan, in words: every choice but one, as the plan has it.
 function planWords(form, which, but) {
   return Object.entries(form.anyway?.[which] || {}).filter(([name]) => name !== but)
-    .map(([name, value]) => `${label(name)} ${setting(form.rows.find(row => row.name === name) || {options: true}, value)}`).join(" and ");
+    .map(([name, value]) => `${label(name)} ${planSetting(form, form.rows.find(row => row.name === name) || {name, options: true}, which, value)}`).join(" and ");
+}
+
+// One choice of a plan, as the words write it where they do.
+function planSetting(form, row, which, value) {
+  const said = form.anyway?.said?.[which]?.[row.name];
+  return said !== undefined ? said + (row.unit ? " " + row.unit : "") : setting(row, value, 0, form.anyway?.extra?.[which] ?? 0);
+}
+
+// The needs a bar's worst breaks: the first two by name, and how many more.
+function brokenWords(form, bar) {
+  const names = bar.worstBroken.map(n => form.needs[n] || "a need"), more = bar.brokenCount - names.length;
+  return more > 0 ? `${names.join(", ")} and ${more} more` : names.join(" and ");
 }
 
 // A whole range that holds, and one that nowhere does, rest on the settings searched as a stretch does.
@@ -139,11 +158,11 @@ function claimWords(form) {
   return `${OPS[form.op]} ${num(form.limit)}${form.result.unit ? " " + form.result.unit : ""}`;
 }
 
-function setting(row, value, toward = 0) {
+function setting(row, value, toward = 0, extra = 0) {
   if (row.options) return String(value);
   // A whole choice is said whole: 136 chairs stay 136, whatever the width of their range.
   const shown = row.whole ? (toward > 0 ? Math.ceil(value - 1e-9) : toward < 0 ? Math.floor(value + 1e-9) : Math.round(value)).toLocaleString("en-US")
-    : snap(value, row.width, toward);
+    : snap(value, row.width, toward, extra);
   return shown + (row.unit ? " " + row.unit : "");
 }
 
@@ -184,7 +203,7 @@ function inside(row, value) {
 // The words for one bar: what the search found with the quantity held there.
 function barWords(form, row, i, nearestBar = false) {
   const bar = row.bars[i];
-  const broken = bar.worstBroken.length ? `, where it breaks ${bar.worstBroken.map(n => form.needs[n] || "a need").join(" and ")}` : "";
+  const broken = bar.worstBroken.length ? `, where it breaks ${brokenWords(form, bar)}` : "";
   const range = finite(bar.best) && finite(bar.worst) && Math.abs(bar.best - bar.worst) > 1e-9 * Math.max(1, Math.abs(bar.worst))
     ? `the best a search found is ${num(bar.best)} and the worst ${num(bar.worst)}` : `a search found ${num(bar.worst)}`;
   const verdict = verdictWords(form, bar);
@@ -328,10 +347,11 @@ export function show(place, check, context = {}) {
     const ownBar = own >= 0 ? r.bars[own] : null;
     const parts = [];
     if (form.code && r.best !== null && r.best !== undefined) {
-      parts.push(`${cap(form.best)}: ${label(r.name)} ${setting(r, r.best)}. What you would do anyway: ${setting(r, r.own)}.`);
+      parts.push(`${cap(form.best)}: ${label(r.name)} ${planSetting(form, r, "bestPlan", r.best)}. ` +
+        `What you would do anyway: ${planSetting(form, r, "plan", r.own)}.`);
       const at = r.bars.find(bar => r.options ? String(bar.at) === String(r.best) : Math.abs(bar.at - r.best) <= 1e-9 * Math.max(1, Math.abs(r.best)));
       if (at?.worstBroken.length) {
-        const needs = at.worstBroken.map(n => form.needs[n] || "a need").join(" and ");
+        const needs = brokenWords(form, at);
         parts.push((form.shows.plan?.broken || []).length ? `The worst found there breaks ${needs}.`
           : `As you expect, the ${form.best} keeps every need, but the worst found there breaks ${needs}.`);
       }
@@ -355,6 +375,7 @@ export function show(place, check, context = {}) {
     head.textContent = headline();
     const flat = r.bars.every(bar => !finite(bar.best) || !finite(bar.worst) || Math.abs(bar.best - bar.worst) <= 1e-9 * Math.max(1, Math.abs(bar.worst)));
     const broken = [...new Set(r.bars.flatMap(bar => bar.worstBroken))].map(n => form.needs[n] || "a need");
+    if (r.bars.some(bar => bar.brokenCount > bar.worstBroken.length)) broken.push("another need");
     const kept = form.code ? planWords(form, "bestPlan", r.decision ? r.name : null) : "";
     const held = kept ? `, with ${r.decision ? "the rest of the " + form.best : "the " + form.best} (${kept})` : "";
     caption.textContent = `${r.bars.length} ${r.options ? "options" : "settings"} of ${label(r.name)}, a bar each${held}: from the best to the worst a ` +
@@ -524,13 +545,14 @@ export function show(place, check, context = {}) {
     const ownX = r.options ? x(own) : x(r.own);
     draw("path", {d: `M${ownX - 5} ${base + 34} L${ownX} ${base + 27} L${ownX + 5} ${base + 34} Z`, class: "you"}, svg);
     const unit = form.result.unit ? " " + form.result.unit : "";
-    const youText = `${ownWords(form, r)}: ${setting(r, r.own)}` + (r.decision && finite(plan.mine) ? `, ${num(plan.mine)}${unit}` : "");
+    const youText = `${ownWords(form, r)}: ${r.decision ? planSetting(form, r, "plan", r.own) : setting(r, r.own)}` +
+      (r.decision && finite(plan.mine) ? `, ${num(plan.mine)}${unit}` : "");
     const youX = Math.min(Math.max(ownX, SIZE.left + youText.length * 3.3), width - SIZE.right - youText.length * 3.3);
     draw("text", {x: youX, y: base + 46, class: "you-label", "text-anchor": "middle"}, svg, youText);
     if (form.code && r.best !== null && r.best !== undefined && String(r.best) !== String(r.own)) {
       const bestX = r.options ? x(r.options.findIndex(o => String(o) === String(r.best))) : x(r.best);
       draw("circle", {cx: bestX, cy: base + 30, r: 4, class: "plan"}, svg);
-      const planText = `${form.best}: ${setting(r, r.best)}` + (finite(plan.value) ? `, ${num(plan.value)}${unit}` : "");
+      const planText = `${form.best}: ${planSetting(form, r, "bestPlan", r.best)}` + (finite(plan.value) ? `, ${num(plan.value)}${unit}` : "");
       const planX = Math.min(Math.max(bestX, SIZE.left + planText.length * 3.3), width - SIZE.right - planText.length * 3.3);
       const room = Math.abs(planX - youX) > (planText.length + youText.length) * 3.3 + 10;
       draw("text", {x: planX, y: room ? base + 46 : base + 60, class: "plan-label", "text-anchor": "middle"}, svg, planText);

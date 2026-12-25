@@ -58,7 +58,7 @@ class WorkedQuestionTests(unittest.TestCase):
         self.assertEqual((plan["value"], plan["mine"]), (by_hand["value"], by_hand["anyway"]))
         self.assertEqual((worst["plan"][0], worst["anyway"][0]), (by_hand["worst"], by_hand["anyway_worst"]))
         self.assertIn(f"every setting of leave early SciPy tried from {by_hand['leave_early_from']:g} minutes to 15 minutes", says)
-        self.assertIn("The two tie if things go as you expect; the best plan does better at the worst a search found, 0 against 20.", says)
+        self.assertIn("The two tie if things go as you expect; the best plan a search found does better at the worst a search found, 0 against 20.", says)
         self.assertEqual(row["status"], "counterexample")
 
     def test_rules_or_law_the_months_of_parental_allowance(self):

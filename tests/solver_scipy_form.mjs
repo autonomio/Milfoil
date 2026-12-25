@@ -94,6 +94,13 @@ for (const file of process.argv.slice(2)) {
     bars(host).forEach((g, i) => expect(g.classes().includes(meets[i] ? "meets" : "misses"), `${name}: bar ${i} of ${row} says whether its worst will do`));
     // The verdict names each stretch's edge as the solver found it.
     const decide = shows.decide?.[row], known = shows.quantities?.[row];
+    // Each plan's setting as the words write it, never a tidied number rounded again: that could break a need they keep.
+    if (decide && shows.plan?.said?.plan) {
+      const unit = decide.unit ? " " + decide.unit : "", said = shows.plan.said;
+      expect(verdict.textContent.includes(`${label(row)} ${said.plan[row]}${unit}. What you would do anyway: ${said.anyway[row]}${unit}.`),
+             `${name}: the verdict writes ${row} of each plan as the words do, ${said.plan[row]} and ${said.anyway[row]}: ${verdict.textContent.slice(0, 300)}`);
+      expect(check.details.says.includes(`${label(row)} ${said.plan[row]}`), `${name}: the words write ${row} of the plan as ${said.plan[row]}`);
+    }
     if (!decide?.options) {
       const low = (decide || known).low, high = (decide || known).high, width = high - low;
       for (const [from, to] of shows.holds[row] || []) {
@@ -112,7 +119,7 @@ for (const file of process.argv.slice(2)) {
     // Every bar reads its own numbers, and the table agrees.
     press(chart, "Home");
     reach.forEach((cells, i) => {
-      const best = cells[1], worst = code ? cells[3] : cells[2];
+      const best = cells[1], worst = cells[2];
       expect(marked(host).length === 1 && marked(host)[0] === i, `${name}: the keys reach bar ${i} of ${row}`);
       if (worst !== null) expect(reading.textContent.includes(num(worst)), `${name}: bar ${i} of ${row} reads its worst ${num(worst)}: ${reading.textContent}`);
       if (best !== null && worst !== null && Math.abs(best - worst) > 1e-9 * Math.max(1, Math.abs(worst)))
@@ -191,13 +198,13 @@ for (const file of process.argv.slice(2)) {
   glyph(sentence, check);
   const mark = sentence.querySelector("button");
   expect(mark && mark.classes().includes("scipy-glyph"), `${name}: the glyph sits with the sentence`);
-  const finite = reach.filter(cells => cells[1] !== null && (shows.decide ? cells[3] : cells[2]) !== null).length;
+  const finite = reach.filter(cells => cells[1] !== null && cells[2] !== null).length;
   expect(mark.querySelectorAll("rect").length === finite, `${name}: the glyph draws a mark for each bar`);
   // Each mark coloured as its bar is: grey where the worst found breaks a need, else blue where it will do and pink where not.
-  const drawn = reach.filter(cells => cells[1] !== null && (shows.decide ? cells[3] : cells[2]) !== null);
+  const drawn = reach.filter(cells => cells[1] !== null && cells[2] !== null);
   const colours = mark.querySelectorAll("rect").map(r => r.getAttribute("class"));
   const wanted = reach.map((cells, i) => [cells, i]).filter(([cells]) => drawn.includes(cells))
-    .map(([cells, i]) => shows.decide && (cells[4] || []).length ? "broken" : shows.meets[first][i] ? "inside" : "beyond");
+    .map(([cells, i]) => shows.decide && cells[4] ? "broken" : shows.meets[first][i] ? "inside" : "beyond");
   expect(JSON.stringify(colours) === JSON.stringify(wanted), `${name}: the glyph colours each mark as the form does: ${colours} against ${wanted}`);
   made.pull({[first]: reach[0][0]});
   click(mark);
