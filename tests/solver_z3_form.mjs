@@ -134,6 +134,21 @@ for (const file of process.argv.slice(2)) {
     expect(says() === first, `${name}: null goes back`);
   }
 
+  // Its own move, where the thread was pulled before the sentence is read, ends on that world's answer. A world it has
+  // nothing for does not move.
+  if (proof) {
+    form.pull(Object.fromEntries(rows.map(([key, [low, , high]]) => [key, low + (high - low) * 0.3])));
+    const pulled = says();
+    form.move();
+    drain();
+    expect(says() === pulled, `${name}: its move after a pull ends on ${says()} instead of ${pulled}`);
+    form.pull({tip: 7});
+    const nothing = says();
+    form.move();
+    expect(queue.length === 0 && says() === nothing, `${name}: a world it has nothing for moves`);
+    form.pull(null);
+  }
+
   // One move by itself, and none when less motion is asked for.
   reduced = true;
   form.move();

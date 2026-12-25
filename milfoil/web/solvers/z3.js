@@ -197,7 +197,7 @@ export function show(place, check, context = {}) {
   const reachBest = cases.map(found => reach(rows, found.at, best)).filter(far => far <= FAR);
   const most = Math.min(FAR, Math.max(1, ...reachBest.map(far => far * 1.06)));
   const first = 1;  // The jaws first stand on your ranges, as the question asked.
-  let state = null, walking = null;
+  let state = null, walking = null, held = null;  // held: what a pull of the thread set, or null for the answer given.
 
   const root = el("div", "z3-form", undefined, place);
   root.dataset.kind = proof ? "proof" : "statements";
@@ -297,7 +297,7 @@ export function show(place, check, context = {}) {
     : statements.length ? (clash.length || all ? "Press a statement to read what giving it up does." : "Press a statement to read what it does.") : "";
   const back = el("button", "z3-back", "Back to the answer given", root);
   back.type = "button";
-  back.addEventListener("click", () => { stop(); state = start(); paint(); });
+  back.addEventListener("click", () => { stop(); held = null; state = start(); paint(); });
 
   function start() { return {center: {...best}, asked: first, pressed: null, away: []}; }
   const outside = center => rows.some(({name, low, high}) => center[name] < low - EPS || center[name] > high + EPS);
@@ -449,22 +449,26 @@ export function show(place, check, context = {}) {
   }
 
   // Its own move, once: the jaws open through what is proved, on to the nearest exception Z3 found past it, and settle
-  // back on your ranges. For statements: each one the answer turns on, pressed in turn.
+  // back on your ranges. For statements: each one the answer turns on, pressed in turn. Where the thread was pulled
+  // before the sentence is read, the move plays around that world and settles back on its answer, and a world Z3 has
+  // nothing for does not move at all.
   function move() {
     stop();
     if (!motionOK()) return;  // Asked for less motion: the finished drawing is already there.
+    const base = held ?? start();
+    if (base.away.length || outside(base.center)) return;
     const path = [];
     if (proof) {
-      const proved = proven(best), hit = nearest(best, most);
-      const end = hit && hit.far > proved ? Math.min(most, hit.far) : Math.max(first, proved);
-      for (let k = 1; k <= 12; k++) path.push({...start(), asked: proved * k / 12});
-      for (let k = 1; k <= 8; k++) path.push({...start(), asked: proved + (end - proved) * k / 8});
+      const proved = proven(base.center), hit = held ? null : nearest(best, most);
+      const end = held ? Math.max(base.asked, proved) : hit && hit.far > proved ? Math.min(most, hit.far) : Math.max(first, proved);
+      for (let k = 1; k <= 12; k++) path.push({...base, asked: proved * k / 12});
+      for (let k = 1; k <= 8; k++) path.push({...base, asked: proved + (end - proved) * k / 8});
       for (let k = 0; k < 14; k++) path.push(path.at(-1));
     } else {
-      for (const [item] of buttons) if (inClash.has(item.words) || rests.has(item.words)) for (let k = 0; k < 13; k++) path.push({...start(), pressed: item});
+      for (const [item] of buttons) if (inClash.has(item.words) || rests.has(item.words)) for (let k = 0; k < 13; k++) path.push({...base, pressed: item});
     }
     if (!path.length) return;
-    path.push(start());
+    path.push(base);
     root.classList.add("z3-walking");
     let k = 0;
     const next = () => {
@@ -495,9 +499,10 @@ export function show(place, check, context = {}) {
       // The claim's own world, pulled there, reads as the answer given.
       if (proof && !away.length && !outside(center) && !same(rows, center, best)) {
         const proved = proven(center), hit = nearest(center, FAR);
-        state.asked = hit && hit.far > proved + EPS ? hit.far : same(rows, center, best) ? first : Math.max(proved, hit?.far ?? 0);
+        state.asked = hit && hit.far > proved + EPS ? hit.far : Math.max(proved, hit?.far ?? 0);
       }
     }
+    held = state.away.length || !same(rows, state.center, best) ? state : null;
     paint();
     return {asked: state.asked};
   }
