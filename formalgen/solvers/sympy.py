@@ -13,7 +13,7 @@ from ..solver_minimums import _Unreadable, _listed, _solver, _start, _tidied
 from . import Card, Code
 from . import _sympy_rule as R
 from ._sympy_rule import rule as _rule
-from ._sympy_code import ATOMS, FORMAT, KEYS, PARTS, WORDS, checked, heavy, numbers as _written_numbers, opaque, said, simplified
+from ._sympy_code import ATOMS, FORMAT, KEYS, PARTS, WORDS, checked, heavy, numbers as _written_numbers, opaque, said, simplified, termwise
 from ._sympy_code import work as _work
 
 RULE_BYTES = 64 << 10  # The most the thread's rule may add to details.shows, well inside its 256 KB.
@@ -153,8 +153,10 @@ def _law(sp, formula, written):
             pass
         elif formula.is_rational_function(*formula.free_symbols):
             forms.append(said(sp, sp.factor(sp.cancel(formula))))
-        elif sp.count_ops(formula) <= 60:
-            forms.append(said(sp, simplified(sp, formula)))
+        else:
+            forms.append(said(sp, termwise(sp, formula)))
+            if sp.count_ops(formula) <= 60:
+                forms.append(said(sp, simplified(sp, formula)))
         numeric = formula.xreplace({part: part.evalf(6) for part in formula.atoms(sp.Pow) if part.is_number and not part.is_Rational})
         if numeric != formula:
             forms.append(said(sp, numeric))

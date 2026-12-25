@@ -1013,9 +1013,23 @@ class LawBounds(unittest.TestCase):
             law = S._law(sp, sp.sin(x) * y + sp.sin(x) * z, "sin(x)*y + sin(x)*z")
         self.assertEqual(status, "supported")
         self.assertEqual(details["shows"]["law"], "sin(a/3 + e/3)**2*sin(b/3 + f/3)**2*sin(c/3 + g/3)**2*sin(d/3 + h/3)**2 + 1")
-        # What is not about the sines is still simplified: the ratio cancels.
-        self.assertEqual(sp.sstr(from_code), "x*sin(y) + z*sin(y) + sin(x)**2*sin(y + z)**2*cos(x + y)**2")
+        # What is not about the sines is still simplified: the ratio cancels, on its own.
+        self.assertEqual(sp.sstr(from_code), "(x + z)*sin(y) + sin(x)**2*sin(y + z)**2*cos(x + y)**2")
         self.assertEqual(law, "(y + z)*sin(x)")
+
+    def test_a_law_is_also_cancelled_term_by_term_with_each_function_as_one_unknown(self):
+        import sympy as sp
+
+        # The worked ladder: with no sine identities, the law came out longer than the formula, which is past the 120
+        # characters a law may take in the sentence, so it said no law at all. Each term cancelled on its own drops length.
+        ladder = json.loads((Path(__file__).parent / "fixtures" / "sympy_worked.json").read_text())["ladder"]["model"]
+        m = Model(ladder)
+        law = "grip - (ladder_kg + 2*me_kg)*cos(pi*angle/180)/(2*(ladder_kg + me_kg)*sin(pi*angle/180))"
+        self.assertEqual(S._law(sp, S._named(sp, m), S._written(sp, m)), law)
+        self.assertTrue(_evidence(ladder)["details"]["says"].startswith(f"spare_grip = {law}. Length drops out altogether"))
+        worked = sp.lambdify(sorted(m.free), sp.sympify(law), "math")
+        for point in _points(m, 20):
+            self.assertAlmostEqual(worked(*[point[name] for name in sorted(m.free)]), point[m.result], delta=1e-9 * m.scale)
 
     def test_what_it_shows_stays_within_its_budget_without_changing_what_it_says(self):
         import sympy as sp

@@ -114,6 +114,15 @@ def simplified(sp, e):
     return sp.simplify(plain).xreplace(back)
 
 
+def termwise(sp, e):
+    """e with each of its terms cancelled on its own, each function and root as one unknown, so that a - b*c/(b*d) reads
+    a - c/d. With more than ATOMS such parts, e as it came."""
+    plain, back = opaque(sp, e)
+    if len(back) > ATOMS:
+        return e
+    return sp.Add(*[sp.factor(sp.cancel(term)) for term in sp.Add.make_args(plain)]).xreplace(back)
+
+
 def said(sp, e):
     """An expression as a reader writes it: what adds before what takes away, and a minus sign moved inside a bracket where
     that leaves none in front, as in 5*speed*(2 - reaction_time)/18."""
@@ -333,7 +342,10 @@ def _simplest(sp, law):
     if heavy(sp, law):
         return law
     try:
-        simpler = sp.factor(sp.cancel(law)) if law.is_rational_function(*law.free_symbols) else simplified(sp, law)
+        if law.is_rational_function(*law.free_symbols):
+            simpler = sp.factor(sp.cancel(law))
+        else:
+            simpler = min((simplified(sp, law), termwise(sp, law)), key=lambda form: len(sp.sstr(form)))
     except (TypeError, ValueError, NotImplementedError, sp.PolynomialError):
         return law
     return simpler if len(sp.sstr(simpler)) < len(sp.sstr(law)) else law
