@@ -6,6 +6,7 @@
 const SVG = "http://www.w3.org/2000/svg";
 const STEPS = 65535;
 const DRAWN = 4; // Unknowns drawn as scales. The rest can still be ringed.
+let notes = 0; // Each form's note has its own id, for the buttons that point to it.
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -176,6 +177,7 @@ export function show(place, check, context = {}) {
   line.setAttribute("aria-live", "polite");
   const art = shape("svg", {class: "pymc-art", role: "img"});
   const note = make("p", "pymc-note");
+  note.id = `pymc-note-${++notes}`;
   const controls = make("div", "pymc-controls");
   root.append(head, art, line, controls, note);
   place.append(root);
@@ -205,7 +207,8 @@ export function show(place, check, context = {}) {
     button.type = "button";
     button.setAttribute("role", "radio");
     // From before your results to now, the beads travel there as in the move. Each side has its own scale for the result.
-    // While the thread is pulled they wait: PyMC kept no worlds from before your results for another world.
+    // While the thread is pulled they wait: PyMC kept no worlds from before your results for another world. They stay
+    // in reach, so that the keyboard keeps its place, and the note says why.
     button.addEventListener("click", () => {
       if (told) return;
       if (side === "now" && when === "before") return move();
@@ -217,6 +220,10 @@ export function show(place, check, context = {}) {
   details.append(make("span", "pymc-at", "at"), where, make("span", "pymc-pm", "give or take"), spread, clear);
   ring.append(which, details);
   controls.append(ring, sides);
+  // The page draws the claim again on every pull. Each control has a name it is found by then, to get the focus back.
+  for (const [node, name] of [[which, "ring"], [where, "at"], [spread, "give"], [clear, "clear"], [before, "before"], [now, "now"]]) {
+    node.dataset.figureControl = `pymc-${name}`;
+  }
 
   function own() {
     const c = which.value === "" ? null : Number(which.value);
@@ -225,12 +232,15 @@ export function show(place, check, context = {}) {
   // What the thread holds while it is pulled. A ring on one of these would name two values for it and answer for neither,
   // so the form offers no ring on them, and a pull takes away a ring that is on one.
   const held = () => new Set(Object.keys(told ?? {}).map(name => columns.findIndex(column => column.name === name)).filter(c => c >= 0));
-  // While the thread is pulled, what it holds, said in the form itself. Reset is on the thread's own bar while it is pulled.
+  // While the thread is pulled, what waits in the form and why, said in the form itself: a title reaches neither touch
+  // nor the keyboard. Reset is on the thread's own bar while it is pulled.
   function waiting(holds) {
     if (!told) return "";
     const names = [...holds].map(c => label(columns[c].name)), words = [];
     if (names.length) words.push(`The thread holds ${names.join(" and ")} while it is pulled, so ${names.length > 1 ? "they" : "it"} cannot be ringed here.`);
-    if (words.length) words.push(`Reset on the thread brings ${names.length > 1 ? "them" : "it"} back.`);
+    if (shows.before) words.push(`Before your results and Now wait ${names.length ? "too" : "while the thread is pulled"}: ` +
+      "PyMC kept no worlds from before your results for this world.");
+    if (words.length) words.push(`Reset on the thread brings ${names.length > 1 || shows.before ? "them" : "it"} back.`);
     return words.join(" ");
   }
   function choose(c, value) {
@@ -357,8 +367,9 @@ export function show(place, check, context = {}) {
     before.setAttribute("aria-checked", String(when === "before"));
     now.setAttribute("aria-checked", String(when === "now"));
     for (const button of [before, now]) {
-      button.disabled = !!told;
-      button.title = told ? "PyMC kept no worlds from before your results for the world the thread is pulled to." : "";
+      button.setAttribute("aria-disabled", String(!!told));
+      if (told) button.setAttribute("aria-describedby", note.id);
+      else button.removeAttribute("aria-describedby");
     }
     details.hidden = which.value === "";
   }

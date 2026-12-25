@@ -123,8 +123,14 @@ for (const file of process.argv.slice(2)) {
   const clear = root.querySelector("button.pymc-clear"), toggles = root.querySelectorAll("button.pymc-side");
   const note = root.querySelector("p.pymc-note"), noteWas = note.textContent, where = root.querySelector("input.pymc-where");
   const option = c => which.querySelectorAll("option").find(node => node.value === String(c));
+  // The page draws the claim again on every pull. Each control has a name of its own there, to get the focus back by.
+  const named = [which, where, spread, clear, ...toggles].map(node => node.getAttribute("data-figure-control"));
+  expect(named.every(Boolean) && new Set(named).size === named.length, `${name}: the form's controls have no names of their own to get the focus back by: ${named}`);
+  // With Now in focus, a pull leaves it there. A browser takes the focus off a button that is disabled.
+  toggles.at(-1)?.focus();
   form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
   const onPull = state(), saidOnPull = line.textContent;
+  if (toggles.length) expect(document.activeElement === toggles.at(-1) && !toggles.at(-1).disabled, `${name}: a pull took the keyboard off Now`);
   // While the move plays under a pull, the words stay on the pulled world: the line is read out each time it changes.
   const writes = [], text = Object.getOwnPropertyDescriptor(Element.prototype, "textContent");
   Object.defineProperty(line, "textContent", {configurable: true, get() { return text.get.call(this); },
@@ -157,7 +163,10 @@ for (const file of process.argv.slice(2)) {
   expect(!note.hidden && note.textContent.includes(`The thread holds ${first.name.replaceAll("_", " ")}`) && note.textContent.includes("Reset on the thread"),
          `${name}: the note does not say what the thread holds: ${note.textContent}`);
   if (toggles.length) {
-    expect(toggles.every(button => button.disabled), `${name}: Before and Now are open under a pull`);
+    // Before and Now stay in the keyboard's reach and point to the note, which says why they wait.
+    expect(toggles.every(button => !button.disabled && button.getAttribute("aria-disabled") === "true" && button.getAttribute("aria-describedby") === note.id),
+           `${name}: under a pull Before and Now are out of the keyboard's reach, or nothing says why they wait`);
+    expect(note.textContent.includes("Before your results and Now wait"), `${name}: the note does not say why Before and Now wait: ${note.textContent}`);
     fire(toggles[0], "click");
     settle();
     expect(state() === onPull, `${name}: Before your results left the pulled world: ${line.textContent}`);
@@ -185,7 +194,7 @@ for (const file of process.argv.slice(2)) {
   // Back on the claim's own world, the form is as it was, and every control is open again.
   form.pull(null);
   expect(line.textContent.includes(`In ${filled} of 100 worlds`) && places(root) === drawn[0] && note.textContent === noteWas && !option(0).disabled &&
-         toggles.every(button => !button.disabled),
+         toggles.every(button => button.getAttribute("aria-disabled") === "false" && !button.hasAttribute("aria-describedby")),
          `${name}: back from the pull the form is not as it was: ${line.textContent} | ${note.textContent}`);
 
   // Before the results, where there were results.
