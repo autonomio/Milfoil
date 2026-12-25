@@ -126,6 +126,10 @@ export function show(place, check, context = {}) {
   const named = new Map(), facts = new Map();
   unknowns.forEach((row, k) => { named.set(row.atom, k); named.set(plain(row.atom), k); });
   for (const row of rows) { facts.set(row.atom, row); facts.set(plain(row.atom), row); }
+  // The answer a fact nobody stated gave, taken as so, in one combination: an index into answers, -1 where no case would
+  // fit, or undefined where it was not tried. A result from before each was tried in every combination has one answer.
+  const triedAt = (row, m) => row.at ? row.at[String(m)] : (m === shows.doubted_at ? row.answer : undefined);
+  const triedIn = row => row.at ? Object.keys(row.at).length : 1;
   let mask = look.saved, doubt = null, missing = null, walking = null;
 
   const root = make("div", "clingo-form");
@@ -177,7 +181,7 @@ export function show(place, check, context = {}) {
   const cells = new Map(look.order.map(m => {
     const cell = make("span", "clingo-case");
     cell.dataset.mask = String(m);
-    cell.addEventListener("click", () => { stop(); go(m); });
+    cell.addEventListener("click", () => { stop(); go(m, true); });
     grid.append(cell);
     return [m, cell];
   }));
@@ -190,7 +194,7 @@ export function show(place, check, context = {}) {
     if (step === undefined) return;
     event.preventDefault();
     stop();
-    go(look.order[Math.min(total - 1, Math.max(0, k + step))]);
+    go(look.order[Math.min(total - 1, Math.max(0, k + step))], true);
   });
 
   const legend = make("p", "clingo-legend");
@@ -232,7 +236,10 @@ export function show(place, check, context = {}) {
       list.append(button);
     });
     silent.append(list);
-    if (shows.silent_more) silent.append(make("p", "clingo-legend", `and ${plural(shows.silent_more, "more such fact")}, not tried`));
+    if (shows.silent_more) silent.append(make("p", "clingo-legend", `and ${plural(shows.silent_more, "more such fact")}, left out here`));
+    const within = Math.min(...rows.map(triedIn));
+    if (total > 1) silent.append(make("p", "clingo-legend", within >= total ? "Each was tried as so, one at a time, in every combination." :
+      `Each was tried as so, one at a time, in the ${within.toLocaleString("en-GB")} of the ${total.toLocaleString("en-GB")} combinations nearest the one shown first.`));
   } else {
     silent.append(make("p", "clingo-silent-title", "Anything nobody stated counts as not so."));
   }
@@ -256,7 +263,7 @@ export function show(place, check, context = {}) {
     value: (atom, value) => `${atom} is either so or not, true or false, and was given ${JSON.stringify(value)}.`,
     never: k => `Under these rules it can never be so that ${unknowns[k].means}.`,
     apart: () => "No case under these rules has the unknowns set like this together.",
-    elsewhere: () => "Each fact nobody stated was tried as so with the unknowns set one way only, and not this one.",
+    elsewhere: () => "That fact nobody stated was tried as so with the unknowns set in other ways, and not this one.",
     together: () => "The facts nobody stated were tried as so one at a time, never together.",
   };
 
@@ -300,22 +307,26 @@ export function show(place, check, context = {}) {
     const want = !(mask >> k & 1);
     const target = look.order.filter(m => !!(m >> k & 1) === want)
       .sort((a, b) => bits(a ^ (mask ^ (1 << k))) - bits(b ^ (mask ^ (1 << k))) || a - b)[0];
-    if (target !== undefined) go(target);
+    if (target !== undefined) go(target, true);
   }
 
-  function go(next) {
+  // Another combination. A fact taken as so stays so where it was tried, if the reader only moved.
+  function go(next, keep = false) {
     if (!look.at.has(next)) return;
-    doubt = null;
+    if (!keep || !doubt || triedAt(doubt, next) === undefined) doubt = null;
     missing = null;
     mask = next;
     draw();
   }
 
-  // A fact nobody stated taken as so, in the one combination it was tried in.
+  // A fact nobody stated taken as so: here, where it was tried here, else in the nearest combination it was tried in.
   function suppose(row) {
     doubt = row;
     missing = null;
-    if (look.at.has(shows.doubted_at)) mask = shows.doubted_at;
+    if (triedAt(row, mask) === undefined) {
+      const near = look.order.filter(m => triedAt(row, m) !== undefined).sort((a, b) => bits(a ^ mask) - bits(b ^ mask) || a - b)[0];
+      if (near !== undefined) mask = near;
+    }
     draw();
   }
 
@@ -337,11 +348,13 @@ export function show(place, check, context = {}) {
       detail.textContent = missing;
       count.textContent = "";
     } else if (doubt) {
-      const found = doubt.answer >= 0 ? shows.answers[doubt.answer] : null;
+      const index = triedAt(doubt, mask), found = index >= 0 ? shows.answers[index] : null, within = triedIn(doubt);
       headline.textContent = `If it were so that ${doubt.says}: ` + (found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules") + ".";
       detail.textContent = found && shows.claim && found.besides ? upper(found.besides) + "." : "";
-      count.textContent = (doubt.changes ? "That changes the answer here. " : "That leaves the answer here as it is. ") +
-        "It was worked out for this one combination of the unknowns only.";
+      count.textContent = ((found ? found.same : -1) !== look.group(mask) ? "That changes the answer here." : "That leaves the answer here as it is.") +
+        (total === 1 ? "" : within >= total ? " It was worked out for each combination of the unknowns." : within === 1 ?
+          " It was worked out for this one combination of the unknowns only." :
+          ` It was worked out for ${plural(within, "combination")} of the unknowns, this one among them.`);
     } else if (answer) {
       headline.textContent = upper(shows.claim ? answer.claimed : answer.told) + ".";
       detail.textContent = shows.claim && answer.besides ? upper(answer.besides) + "." : "";
@@ -421,13 +434,14 @@ export function show(place, check, context = {}) {
     }
     if (unnamed.length) why = reasons.unnamed(unnamed);
     else if (!why && !look.at.has(want)) why = moved.filter(k => !unknowns[k].arises).map(reasons.never)[0] ?? reasons.apart();
-    else if (!why && fact && want !== shows.doubted_at) why = reasons.elsewhere();
+    else if (!why && fact && triedAt(fact, want) === undefined) why = reasons.elsewhere();
     if (why) {
       doubt = null;
       missing = why;
       mask = want;
       draw();
     } else if (fact) {
+      mask = want;
       suppose(fact);
     } else {
       go(want);
