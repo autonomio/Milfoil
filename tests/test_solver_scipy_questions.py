@@ -3,6 +3,7 @@ tests/scipy_by_hand.py. Two of them, whose family to visit and which film to wat
 what each person wants goes in."""
 
 import json
+import math
 from pathlib import Path
 import sys
 import unittest
@@ -67,10 +68,13 @@ class WorkedQuestionTests(unittest.TestCase):
         row = answer("caffeine")
         by_hand = hand.caffeine()
         shows, says = row["details"]["shows"], row["details"]["says"]
-        self.assertAlmostEqual(shows["holds"]["coffee_hour"][0][1], by_hand["latest"], delta=0.005)
-        self.assertLessEqual(shows["holds"]["coffee_hour"][0][1], by_hand["latest"] + 1e-9)  # The edge stays on the side that holds.
+        edge = shows["holds"]["coffee_hour"][0][1]
+        # Halved to a thousandth of the range, 7 to 20 h, and kept on the side that holds.
+        self.assertLessEqual(by_hand["latest"] - 13 / 1000, edge)
+        self.assertLessEqual(edge, by_hand["latest"] + 1e-9)
         self.assertIn(f"the worst caffeine at bedtime a search found is {by_hand['leaning_worst']:.2f} mg, with half life 7 hours", says)
-        self.assertIn(f"Coffee hour at most {by_hand['latest']:.1f} h keeps even the worst found below 50 mg.", says)
+        # Said to the tenth of an hour the range is shown at, rounded towards the side that holds.
+        self.assertIn(f"Coffee hour at most {math.floor(edge * 10 + 1e-6) / 10:.1f} h keeps even the worst found at the settings searched below 50 mg.", says)
 
     def test_money_or_business_the_workshop_goes_through_milp(self):
         row, plan, worst, says = self.plan("workshop")

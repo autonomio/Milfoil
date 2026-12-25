@@ -9,9 +9,10 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import scipy.optimize
 
-from formalgen import fuller_model, milfoil as solving
+from formalgen import fuller_model, milfoil as solving, small_model
 from formalgen.small_model import Model
 from formalgen.solver_evidence import Claim
 from formalgen.solvers import _scipy_run, card
@@ -82,7 +83,9 @@ class SharedModelTests(unittest.TestCase):
         self.assertIn("once seconds to serve is at most 82.3, or minutes between customers at least 2.96", says)
         # By hand: the wait s^2 / (m - s) is worst at the shortest gap, m = 2, and stays under 3 while s^2 + 3s - 6 < 0.
         serve = 60 * (-3 + math.sqrt(33)) / 2
-        self.assertAlmostEqual(shows["holds"]["seconds_to_serve"][0][1], serve, delta=0.01)
+        # Halved to a thousandth of the range, and kept on the side that holds.
+        self.assertLessEqual(serve - 35 / 1000, shows["holds"]["seconds_to_serve"][0][1])
+        self.assertLessEqual(shows["holds"]["seconds_to_serve"][0][1], serve)
         slowest = 110 / 60
         self.assertAlmostEqual(shows["holds"]["minutes_between_customers"][0][0], slowest + slowest ** 2 / 3, delta=1e-3)
         for name, rows in shows["reach"].items():
@@ -102,6 +105,136 @@ class SharedModelTests(unittest.TestCase):
         # By hand: the slowest serving at the shortest gap, and the quickest at the longest.
         self.assertAlmostEqual(row["details"]["worst"]["value"], (110 / 60) ** 2 / (2 - 110 / 60), places=3)
         self.assertAlmostEqual(row["details"]["best"]["value"], 1.25 ** 2 / (3 - 1.25), places=3)
+
+
+# Claims where a search between the settings is weak, each with where it truly fails.
+SPIKE = dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="load",
+             formula="b + 200 * max(0, a - 0.7) + 100 * max(0, 1 - 100 * abs(a - 0.53))", claim=["<", 50])
+TROUGH = dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="score",
+              formula="20 + b - 100 * max(0, 1 - 100 * abs(a - 0.53))", claim=[">=", 10])
+TIDE = dict(quantities=dict(hour=dict(low=0, high=24, unit="h"), amplitude=dict(low=1.0, high=1.2, unit="m")), result="depth", unit="m",
+            formula="1 + amplitude * cos(2 * pi * (hour - 2.6) / 12.42)", claim=["<", 2.1])
+HIDDEN = dict(quantities=dict(a=dict(low=0, high=1, best=0.3), b=dict(low=0, high=1, best=0.3)), result="load",
+              formula="b + 100 * max(0, 1 - 1000000 * abs(a - 0.5))", claim=["<", 50])
+FUND = dict(quantities=dict(fund=dict(low=0, high=10000, best=5000, unit="EUR", choice=True), fund_return=dict(low=-0.05, high=0.15, best=0.06)),
+            result="money_after_a_year", unit="EUR", formula="(10000 - fund) * 1.03 + fund * (1 + fund_return)", claim=[">=", 9800])
+
+
+def wavy(count=12):
+    """The largest claim the binding allows of one shape: cos(14 pi q) is 1 at every other setting and -1 between,
+    padded with terms worth nothing to 400 parts."""
+    names = [f"q{i:02d}" for i in range(count)]
+    formula = " + ".join(f"cos(43.982297 * {name})" for name in names)
+    for i in range(400):
+        longer = formula + f" + 0 * ({names[i % count]} * {names[i % count]} - {names[i % count]})"
+        try:
+            Model(dict(quantities={name: dict(low=0, high=1) for name in names}, result="total", formula=longer, claim=["<", 1]))
+        except ValueError:
+            break
+        formula = longer
+    return dict(quantities={name: dict(low=0, high=1) for name in names}, result="total", formula=formula, claim=["<", count - 1])
+
+
+def dearest():
+    """The dearest claim the binding allows: 12 quantities, 400 parts of fractional powers, and 6 conditions as long."""
+    names = [f"q{i:02d}" for i in range(12)]
+    quantities = {name: dict(low=0.5, high=1.5) for name in names}
+
+    text = " + ".join(f"{name} ** 1.37" for name in names)
+    for i in range(400):
+        longer = f"{text} + {names[i % 12]} ** 1.37"
+        try:
+            small_model.read(longer, quantities), small_model.read_condition(f"{longer} >= 0", quantities)
+        except ValueError:
+            break
+        text = longer
+    return dict(quantities=quantities, result="total", formula=text, claim=["<", 1000], **{"while": [f"{text} >= 0"] * 6})
+
+
+class HeldTests(unittest.TestCase):
+    """What holds with one quantity held rests on the settings searched, and never on a point the run found failing."""
+
+    def test_no_stretch_holds_a_point_the_run_found_failing(self):
+        # By hand: the spike fails for a within 0.0051 of 0.53, b at 1, and the slope for a from 0.945; the trough for a
+        # within 0.0051 of 0.53; the tide is 2.1 m or more for 0.81 h either side of each high water, at 2.6 h and 15.02 h.
+        tide = math.acos(1.1 / 1.2) * 12.42 / (2 * math.pi)
+        cases = ((SPIKE, "a", [(0.5249, 0.5351), (0.945, 1)]), (TROUGH, "a", [(0.5249, 0.5351)]),
+                 (TIDE, "hour", [(2.6 - tide, 2.6 + tide), (15.02 - tide, 15.02 + tide)]))
+        for model, name, failing in cases:
+            row = evidence(model)
+            with self.subTest(model["result"]):
+                self.assertEqual(row["status"], "counterexample")
+                stretches = row["details"]["shows"]["holds"][name]
+                self.assertTrue(stretches)
+                for low, high in stretches:
+                    for start, end in failing:
+                        self.assertFalse(low < end and start < high, f"{low}..{high} holds {start}..{end}")
+                self.assertIn("at the settings searched", row["details"]["says"])
+        self.assertNotIn("at most 0.94", evidence(SPIKE)["details"]["says"])
+
+    def test_the_status_takes_the_worst_found_in_any_search(self):
+        """A spike at a held setting, away from the best guesses, that the search over every range misses."""
+        row = evidence(HIDDEN)
+        self.assertEqual(row["status"], "counterexample")
+        self.assertEqual(row["details"]["worst"]["value"], 101)
+        self.assertEqual(row["details"]["worst"]["at"]["a"], 0.5)
+        self.assertIn("The worst load a search of your ranges found is 101", row["details"]["says"])
+
+    def test_a_choice_that_holds_beside_a_claim_that_fails_says_where_it_fails(self):
+        # By hand: the worst year is a return of -0.05, worst for the whole fund, 10,000 EUR: 9,500 EUR.
+        says = evidence(FUND)["details"]["says"]
+        self.assertIn("With what you lean to, fund 5,000 EUR, the worst money after a year a search found is 9,900 EUR", says)
+        self.assertIn("Across your whole range of fund, the worst money after a year a search found is 9,500 EUR, "
+                      "with fund 10,000 EUR and fund return -0.05.", says)
+
+    def test_its_work_is_counted_and_it_says_when_the_searches_between_settings_run_out(self):
+        """Counted, never timed: the points worked out, each weighed by what the formula costs, stay within what about
+        three seconds of this computer works out, for the largest claims the binding allows."""
+        from formalgen.solvers import scipy as hosted
+        says = {}
+        for name, model in (("wavy", wavy()), ("dearest", dearest())):
+            seen, real = [0], Model.at
+
+            def at(self, values, real=real):
+                found = real(self, values)
+                seen[0] += int(np.size(found))
+                return found
+
+            with self.subTest(name), patch.object(Model, "at", at):
+                says[name] = evidence(model)["details"]["says"]
+                self.assertLess(seen[0] * hosted._cost(Model(model)), 8e9)
+        self.assertIn("SciPy ran out of its", says["wavy"])
+        self.assertIn("so some points between the settings of q00 and q01 went unsearched.", says["wavy"])
+
+    def test_it_hands_over_only_what_the_page_reads_and_it_stays_small(self):
+        names = [(f"q{i:02d}_" + "x" * 40)[:40] for i in range(12)]
+        model = dict(quantities={name: dict(low=-0.000123456789, high=-0.0000234567891, unit="u" * 100) for name in names},
+                     result="r" * 40, unit="v" * 100, formula=" + ".join(f"{name} * {name}" for name in names), claim=["<", 1e-8])
+        for case in (model, wavy()):
+            shows = evidence(case)["details"]["shows"]
+            with self.subTest(case["result"]):
+                self.assertEqual(set(shows), {"result", "quantities", "reach", "meets", "holds", "worst", "best", "token", "order", "rough"})
+                self.assertLessEqual(len(json.dumps(shows)), 64 * 1024)
+
+    def test_last_bits_of_another_computer_s_maths_never_reach_the_evidence(self):
+        """exp, log, sin, cos and fractional powers one unit in the last place higher for about half of all inputs, as
+        another computer's maths library may give: the evidence is the same."""
+        def bumped(result, *inputs):
+            result = np.asarray(result, float)
+            key = np.zeros(result.shape, np.uint64)
+            for value in inputs:
+                key = key ^ np.asarray(np.broadcast_to(np.asarray(value, float), result.shape)).view(np.uint64)
+            flip = ((key * np.uint64(0x9E3779B97F4A7C15)) >> np.uint64(63)).astype(bool)
+            return np.where(flip, np.nextafter(result, np.inf), result)
+
+        ops = dict(small_model._NUMERIC)
+        other = {name: (lambda real: lambda value: bumped(real(value), value))(ops[name]) for name in ("exp", "log", "sin", "cos")}
+        other["**"] = lambda base, power, node: (bumped(ops["**"](base, power, node), base, power)
+                                                  if not (node[0] == "num" and float(node[1]) == int(node[1])) else ops["**"](base, power, node))
+        here = evidence(TIDE)
+        with patch.dict(small_model._NUMERIC, other):
+            there = evidence(TIDE)
+        self.assertEqual(json.dumps(here, sort_keys=True), json.dumps(there, sort_keys=True))
 
 
 class SameEvidenceTests(unittest.TestCase):
@@ -163,7 +296,8 @@ class CodeTests(unittest.TestCase):
         self.assertIn("the best plan is fund 6,250 EUR, for money after a year 10,490 EUR", says)
         self.assertIn("fund can go anywhere from 0 EUR to 6,250 EUR and still give at least 9,800 EUR: above 6,250 EUR it breaks the floor in a bad year", says)
         with patch.object(solving, "FULLER", ()):
-            self.assertIn("Fund at most 6,250 EUR keeps even the worst found at least 9,800 EUR", evidence(model)["details"]["says"])
+            self.assertIn("Fund at most 6,250 EUR keeps even the worst found at the settings searched at least 9,800 EUR",
+                          evidence(model)["details"]["says"])
         # An edge between the steps the range is shown at is rounded to the side that holds: 6,087.5 is said as 6,000.
         says = evidence(dict(model, claim=[">=", 9813]), scipy=dict(code=code, decide=decide))["details"]["says"]
         self.assertIn("Even the worst found is at least 9,813 EUR with fund at most 6,000 EUR.", says)

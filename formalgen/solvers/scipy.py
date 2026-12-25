@@ -10,12 +10,21 @@ import numpy as np
 
 from ..fuller_run import _LISTS, _MATHS, _PYTHON
 from ..small_model import DRAWS, SEED, _after, _name, _number, _object, _unit, between, label, sentence, show, snap
-from ..solver_minimums import RUNS, _box, _places, _solver
+from ..solver_minimums import RUNS, _box, _listed, _places, _solver
 from ..solver_numeric import scipy as _binding
 from . import Card, Code
 
 
 REACH = 15
+CHECKS = 200  # Held searches between and round the settings: midpoints first, then halving, nearest the best guess first.
+FINE = 1e-3  # Halving stops at a thousandth of the range: finer than the words ever say an edge.
+# Work is counted in points tried, each weighed by what the formula and its conditions cost, an addition as 1. A dear
+# formula tries fewer points, so that the largest claim the binding allows still costs a few seconds.
+WORK = 5_000_000  # One held search, both ends: the even draws and the clouds round the most extreme.
+SPEND = 600_000_000  # Every search between and round the settings together, as well as at most CHECKS of them.
+OVERALL = 400_000_000  # The search over every range, at each end.
+DEAR = 600  # What one point may cost before the clouds thin out.
+_COST = {"**": 32, "log": 24, "sin": 16, "cos": 16, "exp": 8, "/": 4, "sqrt": 4}  # Against an addition, as measured on numpy.
 _FAILS = {"<": "reaches", "<=": "goes above", ">": "goes no higher than", ">=": "falls below"}  # Settings of each quantity held, as a bar each on the page.
 _WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
 
@@ -25,100 +34,215 @@ def _worst_sign(m):
     return 1 if m.op in ("<", "<=") else -1
 
 
-def _refine(cost, points, scores, low, high):
-    """Clouds that shrink round the eight best points so far. They come from one fixed seed, so a repeat finds the same."""
-    order = np.argpartition(scores, 7)[:8] if len(scores) > 8 else np.arange(len(scores))
-    order = order[np.lexsort((order, scores[order]))]
-    centres, best = points[order].copy(), scores[order].copy()
-    rng = np.random.default_rng(SEED)
+def _cost(m):
+    """What working out one point costs, counted from the formula and its conditions, with an addition as 1."""
+    def walk(node):
+        kind, *rest = node
+        return (0 if kind in ("num", "name", "pi") else _COST.get(kind, 1)) + sum(walk(part) for part in rest if isinstance(part, tuple))
+    return 2 + walk(m.formula) + sum(walk(left) + walk(right) + 1 for left, _, right in m.conditions)
+
+
+def _refine(cost, points, scores, moving, low, high, per=16):
+    """Clouds that shrink round the eight best points so far, for many held settings at once. points (I, N, k) and
+    scores (I, N) are each setting's own; moving (I, k) marks the columns a setting searches. Each setting gets the same
+    clouds from one fixed seed as it would alone, so a repeat, or a setting searched with others, finds the same."""
+    count, _, k = points.shape
+    order = np.argpartition(scores, 7, axis=1)[:, :8] if scores.shape[1] > 8 else np.tile(np.arange(scores.shape[1]), (count, 1))
+    order = np.take_along_axis(order, np.lexsort((order, np.take_along_axis(scores, order, axis=1)), axis=1), axis=1)
+    centres = np.take_along_axis(points, order[..., None], axis=1)
+    best = np.take_along_axis(scores, order, axis=1)
+    columns = [np.flatnonzero(row) for row in moving]
+    rng, span = np.random.default_rng(SEED), high - low
     for step in range(25):
-        cloud = centres[:, None, :] + rng.standard_normal((len(centres), 16, len(low))) * (0.25 * 0.7**step) * (high - low)
-        cloud = np.clip(cloud, low, high)
-        tried = cost(cloud.reshape(-1, len(low))).reshape(len(centres), 16)
-        pick = tried.argmin(axis=1)
-        better = tried[np.arange(len(centres)), pick] < best
-        centres[better] = cloud[better, pick[better]]
-        best[better] = tried[better, pick[better]]
-    point = centres[np.argmin(best)]
+        drawn = rng.standard_normal((centres.shape[1], per, len(columns[0])))
+        noise = np.zeros((count, centres.shape[1], per, k))
+        for i, own in enumerate(columns):
+            noise[i][..., own] = drawn
+        cloud = np.clip(centres[:, :, None, :] + noise * (0.25 * 0.7**step) * span, low, high)
+        tried = cost(cloud)
+        pick = tried.argmin(axis=2)
+        found = np.take_along_axis(tried, pick[..., None], axis=2)[..., 0]
+        better = found < best
+        centres = np.where(better[..., None], np.take_along_axis(cloud, pick[..., None, None], axis=2)[:, :, 0, :], centres)
+        best = np.where(better, found, best)
+    point = centres[np.arange(count), best.argmin(axis=1)]
     # A value within a hundred-thousandth of an end is that end, so a corner reads as the corner.
-    snapped = np.where(abs(point - low) < 1e-5 * (high - low), low, np.where(abs(point - high) < 1e-5 * (high - low), high, point))
-    return snapped if cost(snapped[None])[0] <= best.min() else point
+    snapped = np.where(moving & (abs(point - low) < 1e-5 * span), low, np.where(moving & (abs(point - high) < 1e-5 * span), high, point))
+    return np.where((cost(snapped[:, None, :])[:, 0] <= best.min(axis=1))[:, None], snapped, point)
 
 
 class _Reach:
     """How far the result can still go with one quantity held: the best and the worst a search finds there. Every other
-    choice stays at what the person leans to, and every unknown is searched across its range: every corner and 20,000
-    even draws first, then clouds that shrink round the most extreme."""
+    choice stays at what the person leans to, and every unknown is searched across its range: every corner and up to
+    20,000 even draws first, then clouds that shrink round the most extreme. Every held search is counted."""
 
     def __init__(self, m, extremes):
         self.m, self.sign = m, _worst_sign(m)
         self.unknown = [name for name in m.free if name not in m.choices]
-        self.draws = _places(m)
+        cost, places = _cost(m), _places(m)
+        self.per = 16 if cost <= DEAR else max(1, 16 * DEAR // cost)
+        self.draws = places[:min(len(places), max(64, WORK // cost - 2 * 25 * 8 * self.per))]
+        self.checks = int(min(CHECKS, SPEND // (cost * (len(self.draws) + 25 * 8 * self.per))))
         self.seeds = [row["at"] for row in extremes.values()]
+        self.low = np.array([m.quantities[name]["low"] for name in m.free], float)
+        self.high = np.array([m.quantities[name]["high"] for name in m.free], float)
+        self.searched, self.found = 0, []  # Every held search, and each end it found with the point where.
+
+    def meets(self, value):
+        return bool(math.isfinite(value) and self.m.holds(value))
 
     def at(self, name, value, ends=("best", "worst")):
-        m = self.m
-        base = m.best() | {name: float(value)}
-        free = [other for other in self.unknown if other != name]
-        if not free:
-            found = float(m.at(base))
-            found = found if math.isfinite(found) else math.nan
-            return {end: (found, {}) for end in ends}
-        low, high = np.array([(m.quantities[other]["low"], m.quantities[other]["high"]) for other in free]).T
-        points = self.draws[:, [m.free.index(other) for other in free]]
-        seeds = [[seed[other] for other in free] for seed in self.seeds if all(other in seed for other in free)]
-        if seeds:
-            points = np.concatenate([points, np.array(seeds, float)])
+        return self.search([(name, value)], ends)[0]
+
+    def search(self, items, ends=("best", "worst")):
+        """For each (quantity, setting): the best and the worst found with it held there, each with the point where."""
+        out = {}
+        # Settings that search as many unknowns go together, as many at a time as two million values of points allow.
+        # Each is worked out on its own, so how many go together changes nothing found.
+        together = max(16, 2_000_000 // ((len(self.draws) + len(self.seeds)) * len(self.m.free)))
+        for size in sorted({len(self.unknown) - (name in self.unknown) for name, _ in items}):
+            same = [i for i, (name, _) in enumerate(items) if len(self.unknown) - (name in self.unknown) == size]
+            for start in range(0, len(same), together):
+                part = same[start:start + together]
+                out |= dict(zip(part, self._held([items[i] for i in part], ends)))
+        return [out[i] for i in range(len(items))]
+
+    def _held(self, items, ends):
+        m, names = self.m, self.m.free
+        self.searched += len(items)
+        lean = m.best()
+        fixed = np.array([[other not in self.unknown or other == name for other in names] for name, _ in items])
+        values = np.array([[float(value) if other == name else lean[other] for other in names] for name, value in items])
 
         def result(points):
-            return np.broadcast_to(m.at({**base, **dict(zip(free, points.T))}), len(points))
+            flat = points.reshape(-1, len(names))
+            return np.broadcast_to(m.at(lean | dict(zip(names, flat.T))), len(flat)).reshape(points.shape[:-1])
 
-        values, found = result(points), {}
+        def said(point, value):
+            return (float(value) if math.isfinite(value) else math.nan), dict(zip(names, map(float, point)))
+
+        if fixed.all():
+            found = result(values)
+            return [{end: said(point, value) for end in ends} for point, value in zip(values, found)]
+        base = self.draws
+        if self.seeds:
+            base = np.concatenate([base, np.array([[seed[name] for name in names] for seed in self.seeds], float)])
+        points = np.where(fixed[:, None, :], values[:, None, :], base[None])
+        tried, out = result(points), [{} for _ in items]
         for end in ends:
             sign = -self.sign if end == "best" else self.sign  # +1 looks for the largest result, -1 for the smallest.
 
             def cost(points, sign=sign):
                 return np.where(np.isfinite(y := -sign * result(points)), y, np.inf)
 
-            scores = np.where(np.isfinite(values), -sign * values, np.inf)
-            if not np.isfinite(scores).any():
-                found[end] = (math.nan, {})
-                continue
-            point = _refine(cost, points, scores, low, high)
-            found[end] = (float(m.at({**base, **dict(zip(free, point))})), dict(zip(free, map(float, point))))
-        return found
+            scores = np.where(np.isfinite(tried), -sign * tried, np.inf)
+            point = _refine(cost, points, scores, ~fixed, self.low, self.high, self.per)
+            for i, (here, value) in enumerate(zip(point, result(point))):
+                out[i][end] = said(here, value) if np.isfinite(scores[i]).any() else (math.nan, {})
+                if math.isfinite(out[i][end][0]):
+                    self.found.append((end, *out[i][end]))
+        return out
 
-    def row(self, name):
-        settings = np.linspace(self.m.quantities[name]["low"], self.m.quantities[name]["high"], REACH)
-        return [(float(value), self.at(name, value)) for value in settings]
+    def rows(self):
+        """Each quantity held at 15 settings across its range."""
+        settings = [(name, float(value)) for name in self.m.free
+                    for value in np.linspace(self.m.quantities[name]["low"], self.m.quantities[name]["high"], REACH)]
+        rows = {name: [] for name in self.m.free}
+        for (name, value), found in zip(settings, self.search(settings)):
+            rows[name].append((value, found))
+        return rows
 
-    def holds(self, name, row):
-        """The stretches of one range where even the worst found meets the claim. Each end is found to a ten-thousandth
-        of the range, and kept on the side where it holds."""
+    def bears(self, point, name):
+        """Whether a point counts for one quantity held at its value: every other choice there is at what is leant to."""
+        lean = self.m.best()
+        return name in point and all(point.get(other) == lean[other] for other in self.m.choices if other != name)
+
+    def stretches(self, rows, failing):
+        """Where even the worst found meets the claim, as stretches of each range. Every point the run found failing
+        counts as a setting that fails, so no stretch holds one. Between each two neighbouring settings that meet the
+        midpoint is searched too, and each edge is halved to a thousandth of the range, nearest the best guess first,
+        while CHECKS held searches last. Returns the stretches, and the quantities with an edge left coarser than that."""
         m = self.m
-        meets = [bool(math.isfinite(found["worst"][0]) and m.holds(found["worst"][0])) for _, found in row]
-        width = m.quantities[name]["high"] - m.quantities[name]["low"]
-        stretches, start = [], None
-        for i, ok in enumerate(meets + [False]):
-            if ok and start is None:
-                start = i
-            if not ok and start is not None:
-                stretches.append((start, i - 1))
-                start = None
+        known = {name: {} for name in m.free}  # Each value held, with the worst found there and the point where.
 
-        def edge(inside, outside):
-            while abs(inside - outside) > 1e-4 * width:
-                middle = (inside + outside) / 2
-                worst = self.at(name, middle, ("worst",))["worst"][0]
-                inside, outside = (middle, outside) if math.isfinite(worst) and m.holds(worst) else (inside, middle)
-            return inside
+        def note(name, value, worst, point):
+            here = known[name].get(value)
+            if here is None or not math.isfinite(here[0]) or math.isfinite(worst) and self.sign * (worst - here[0]) > 0:
+                known[name][value] = (worst, point)
 
-        found = []
-        for first, last in stretches:
-            low = row[first][0] if first == 0 else edge(row[first][0], row[first - 1][0])
-            high = row[last][0] if last == len(row) - 1 else edge(row[last][0], row[last + 1][0])
-            found.append([low, high])
-        return found
+        def spread(worst, point):
+            for name in m.free:
+                if self.bears(point, name):
+                    note(name, point[name], worst, point)
+
+        for name, row in rows.items():
+            for value, found in row:
+                note(name, value, *found["worst"])
+        for worst, point in failing:
+            spread(worst, point)
+
+        def check(items):
+            for (name, value), found in zip(items, self.search(items, ("worst",))):
+                note(name, value, *found["worst"])
+                if not self.meets(found["worst"][0]) and found["worst"][1]:
+                    spread(*found["worst"])
+
+        def pairs(name):
+            seen = sorted((value, self.meets(worst)) for value, (worst, _) in known[name].items())
+            return list(zip(seen, seen[1:]))
+
+        guess, width = m.best(), {name: m.quantities[name]["high"] - m.quantities[name]["low"] for name in m.free}
+
+        def nearest(between):
+            """Midpoints of the neighbouring pairs between says, nearest the best guess first."""
+            return sorted((abs((a + b) / 2 - guess[name]) / width[name], i, (a + b) / 2, name) for i, name in enumerate(m.free)
+                          for (a, ok), (b, also) in pairs(name) if between(ok, also) and b - a > FINE * width[name])
+
+        middles = nearest(lambda ok, also: ok and also)
+        check([(name, middle) for _, _, middle, name in middles[:self.checks]])
+        left, unchecked = self.checks - min(len(middles), self.checks), {name for *_, name in middles[self.checks:]}
+        while True:
+            edges = nearest(lambda ok, also: ok != also)
+            if not edges or not left:
+                break
+            take = edges[:min(left, 16)]
+            check([(name, middle) for _, _, middle, name in take])
+            left -= len(take)
+        holds = {}
+        for name in m.free:
+            runs, start = [], None
+            for value, ok in sorted((value, self.meets(worst)) for value, (worst, _) in known[name].items()):
+                if ok:
+                    start, last = value if start is None else start, value
+                elif start is not None:
+                    runs.append([start, last])
+                    start = None
+            holds[name] = runs + ([[start, last]] if start is not None else [])
+        # Each setting's bar keeps the worst found there: its own search's, or a worse point another search found.
+        for name, row in rows.items():
+            for i, (value, found) in enumerate(row):
+                worst, own = known[name][value][0], found["worst"][0]
+                if math.isfinite(worst) and (not math.isfinite(own) or self.sign * (worst - own) > 0):
+                    row[i] = (value, found | {"worst": known[name][value]})
+        return holds, sorted(unchecked | {name for *_, name in edges}, key=m.free.index)
+
+    def ends(self, extremes):
+        """The best and the worst found across the run: the search over every range and every held search."""
+        out = {key: dict(row) for key, row in extremes.items()}
+        for end, value, point in self.found:
+            sign = self.sign if end == "worst" else -self.sign
+            if math.isfinite(value) and (not math.isfinite(out[end]["value"]) or sign * (value - out[end]["value"]) > 0):
+                out[end] = dict(value=value, at=point)
+        return out
+
+    def leaning(self):
+        """The worst found with every choice at what is leant to, from every held search that kept them there."""
+        lean, worst = self.m.best(), None
+        for end, value, point in self.found:
+            if end == "worst" and all(point.get(name) == lean[name] for name in self.m.choices):
+                if worst is None or self.sign * (value - worst[0]) > 0:
+                    worst = (value, point)
+        return worst or (math.nan, {})
 
 
 def _careful(m, name, value, up):
@@ -189,18 +313,6 @@ def _order(m, holds):
     return sorted(m.free, key=lambda name: (name not in m.choices, far(name), m.free.index(name)))
 
 
-def _room(m):
-    """The lowest and highest result at the best guess with one quantity at a time low, middling or high: the room the
-    answer leaves itself, for a push to land in or outside."""
-    best, values = m.best(), [float(m.at(m.best()))]
-    for name in m.free:
-        row = m.quantities[name]
-        for share in (1 / 6, 1 / 2, 5 / 6):
-            values.append(float(m.at({**best, name: row["low"] + share * (row["high"] - row["low"])})))
-    values = [value for value in values if math.isfinite(value)]
-    return [min(values), max(values)] if values else None
-
-
 def _overall(m, search):
     """The best and the worst result over every range, choices included: what SciPy has always found."""
     best, extremes = m.best(), {}
@@ -214,29 +326,34 @@ def _overall(m, search):
         cost = sign * result(points.T)
         return points[np.argmin(np.where(np.isfinite(cost), cost, np.inf))]
 
-    worst = -_worst_sign(m)  # The sign of the cost the search makes smallest.
+    worst, scores, dear = -_worst_sign(m), result(places.T), _cost(m)  # The sign of the cost the search makes smallest.
     for key, sign in (("best", -worst), ("worst", worst)):
-        cost = sign * result(places.T)
+        cost = sign * scores
         first = places[np.argsort(np.where(np.isfinite(cost), cost, np.inf), kind="stable")[:10]]
         population = np.concatenate([first, places[np.isfinite(cost)][:20 * len(ends) + 30]])
+        rounds = int(min(300, max(30, OVERALL // (dear * len(population)))))  # Counted: a dear formula searches fewer rounds.
         found = search(lambda x: np.where(np.isfinite(y := sign * result(x)), y, 1e300), ends, init=population, seed=SEED,
-                       maxiter=300, tol=1e-10, vectorized=True, updating="deferred", polish=False).x
+                       maxiter=rounds, tol=1e-10, vectorized=True, updating="deferred", polish=False).x
         near = np.where(abs(found - low) < 1e-5 * (high - low), low, np.where(abs(found - high) < 1e-5 * (high - low), high, found))
         point = pick(np.array([found, near, *first]), sign)
         extremes[key] = dict(value=float(m.at({**best, **dict(zip(m.free, point))})), at=dict(zip(m.free, map(float, point))))
     return extremes
 
 
-def _choice_said(m, reach, rows, holds):
+def _choice_said(m, reach, rows, holds, worst, status):
     """The best choice next to what the person leans to: from where even the worst found will do, or how close any
-    setting comes, and whether only the end of the range stops it."""
+    setting comes, and whether only the end of the range stops it. Where what is leant to holds but the claim fails
+    elsewhere in the ranges of the choices, the worst found there and where, which is why it fails."""
     claim = f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}"
-    anyway = reach.at(m.choices[0], m.best()[m.choices[0]], ("worst",))["worst"]
+    anyway = reach.leaning()
     leaning = ", ".join(m.say_one(name, m.best()[name]) for name in m.choices)
-    subject = label(m.result)
+    subject, places = label(m.result), _places_said(m, anyway[1], reach.unknown)
     said = (f"With what you lean to, {leaning}, the worst {subject} a search found is {m.reading(anyway[0])}"
-            f"{', ' + _places_said(m, anyway[1], reach.unknown) if anyway[1] else ''}." if math.isfinite(anyway[0]) else
+            f"{', ' + places if places else ''}." if math.isfinite(anyway[0]) else
             f"With what you lean to, {leaning}, a search found no case where the formula applies.")
+    if status == "counterexample" and reach.meets(anyway[0]):
+        said += (f" Across your whole range{'s' if len(m.choices) > 1 else ''} of {_listed(m.choices)}, the worst {subject} a search "
+                 f"found is {m.reading(worst['value'])}, {_places_said(m, worst['at'])}.")
 
     def effect(name):
         worst = [found["worst"][0] for _, found in rows[name] if math.isfinite(found["worst"][0])]
@@ -250,12 +367,14 @@ def _choice_said(m, reach, rows, holds):
 
     able = [name for name in m.choices if holds[name]]
     name = min(able, key=distance) if able else max(m.choices, key=effect)
+    words = None
     if holds[name]:
         low, high = min(holds[name], key=lambda pair: abs(pair[0] + pair[1] - 2 * m.best()[name]))
         words = _stretch(m, name, low, high)
         if words:
             inside = low <= m.best()[name] <= high
-            said += f" {sentence(label(name))} {words} keeps even the worst found {claim}{', as what you lean to does' if inside else ''}."
+            said += (f" {sentence(label(name))} {words} keeps even the worst found at the settings searched {claim}"
+                     f"{', as what you lean to does' if inside else ''}.")
     else:
         safest = max(rows[name], key=lambda item: -reach.sign * item[1]["worst"][0] if math.isfinite(item[1]["worst"][0]) else -math.inf)
         if math.isfinite(safest[1]["worst"][0]):
@@ -269,7 +388,23 @@ def _choice_said(m, reach, rows, holds):
         if end:
             said += (f" Nothing in the formula weighs against {'raising' if end == 'high' else 'lowering'} {label(name)}, "
                      f"so only the end of your range, {m.say_one(name, m.quantities[name][end])}, stops it.")
-    return said
+    return said, [name] if words else []
+
+
+def _zero(value, scale):
+    """A value within a millionth of a millionth of its scale is 0: a last bit that another computer may round apart."""
+    return 0.0 if abs(value) <= 1e-12 * scale else value
+
+
+def _digits(value):
+    """Every number to 12 significant digits, so that no last bit reaches the evidence."""
+    if isinstance(value, dict):
+        return {key: _digits(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_digits(item) for item in value]
+    if isinstance(value, float) and math.isfinite(value):
+        return float(f"{value:.12g}") + 0.0
+    return value
 
 
 @_solver("simulation")
@@ -283,15 +418,23 @@ def scipy(_, model):
                 [], dict(best=value, worst=value))
     extremes = _overall(m, search)
     reach = _Reach(m, extremes)
-    rows = {name: reach.row(name) for name in m.free}
-    holds = {name: reach.holds(name, rows[name]) for name in m.free}
+    rows = reach.rows()
+    if m.choices:
+        reach.at(m.choices[0], m.best()[m.choices[0]], ("worst",))  # What they lean to, every choice there.
+    # Every point the run found failing, so that no stretch can hold one.
+    failing = [(value, point) for end, value, point in reach.found if end == "worst" and not reach.meets(value)]
+    if math.isfinite(extremes["worst"]["value"]) and not reach.meets(extremes["worst"]["value"]):
+        failing.append((extremes["worst"]["value"], extremes["worst"]["at"]))
+    holds, rough = reach.stretches(rows, failing)
+    extremes = reach.ends(extremes)  # The worst and the best found across the whole run, not the search over every range alone.
     status = "supported" if m.holds(extremes["worst"]["value"]) else "counterexample"
     subject, claim = label(m.result), f"{_WORDS[m.op]} {m.limit:,.12g}{m.suffix}"
     worst, best = extremes["worst"], extremes["best"]
     token = m.reading(worst["value"])
+    named = []  # The quantities whose stretches the sentence speaks of.
     if m.choices:
-        says = _choice_said(m, reach, rows, holds)
-        anyway = reach.at(m.choices[0], m.best()[m.choices[0]], ("worst",))["worst"][0]
+        says, named = _choice_said(m, reach, rows, holds, worst, status)
+        anyway = reach.leaning()[0]
         token = m.reading(anyway) if math.isfinite(anyway) else None
     elif status == "supported":
         says = (f"The worst {subject} a search of your ranges found is {m.reading(worst['value'])}, {_places_said(m, worst['at'])}, "
@@ -309,26 +452,36 @@ def scipy(_, model):
                 row, guess = m.quantities[name], m.best()[name]
                 far = 0.0 if low <= guess <= high else min(abs(guess - low), abs(guess - high)) / (row["high"] - row["low"])
                 if words := _stretch(m, name, low, high):
-                    found.append((far, label(name), words))
+                    found.append((far, name, words))
         found.sort(key=lambda item: item[0])
         if found:
-            said = [f"{name} {'is ' if not i else ''}{words}" for i, (_, name, words) in enumerate(found[:2])]
-            says += f" Even the worst found stays {claim} once {', or '.join(said)}."
+            said = [f"{label(name)} {'is ' if not i else ''}{words}" for i, (_, name, words) in enumerate(found[:2])]
+            says += f" Even the worst found at the settings searched stays {claim} once {', or '.join(said)}."
+            named = [name for _, name, _ in found[:2]]
         else:
             says += f" No one quantity, held anywhere in its range, keeps even the worst found {claim}."
-    shows = dict(
+    if short := [name for name in m.free if name in rough and name in named]:
+        says += (f" SciPy ran out of its {reach.checks} searches between the settings, so some points between the settings "
+                 f"of {_listed(short)} went unsearched.")
+    size = max([abs(value) for _, value, _ in reach.found] + [abs(worst["value"]), abs(best["value"]), abs(m.limit)])
+    width = {name: m.quantities[name]["high"] - m.quantities[name]["low"] for name in m.free}
+
+    def place(at):
+        return {name: _zero(value, width[name]) for name, value in at.items()}
+
+    extremes = {key: dict(value=_zero(row["value"], size), at=place(row["at"])) for key, row in extremes.items()}
+    shows = _digits(dict(
         result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
         quantities={name: dict(low=row["low"], high=row["high"], best=row["best"], unit=row["unit"], choice=row["choice"])
                     for name, row in m.quantities.items() if name in m.free},
-        reach={name: [[value, found["best"][0], found["worst"][0]] for value, found in row] for name, row in rows.items()},
-        # Where each was found, in the order of quantities, with the held one at its setting.
-        where={name: [[[found[end][1].get(other, value if other == name else m.best()[other]) for other in m.free]
-                       for end in ("best", "worst")] for value, found in row] for name, row in rows.items()},
-        meets={name: [bool(math.isfinite(found["worst"][0]) and m.holds(found["worst"][0])) for _, found in row] for name, row in rows.items()},
-        holds=holds, worst=worst, best=best, room=_room(m), token=token, order=_order(m, holds))
+        reach={name: [[_zero(value, width[name]), _zero(found["best"][0], size), _zero(found["worst"][0], size)] for value, found in row]
+               for name, row in rows.items()},
+        meets={name: [reach.meets(found["worst"][0]) for _, found in row] for name, row in rows.items()},
+        holds={name: [[_zero(low, width[name]), _zero(high, width[name])] for low, high in pairs] for name, pairs in holds.items()},
+        worst=extremes["worst"], best=extremes["best"], token=token, order=_order(m, holds), rough=rough))
     limits = ["The worst is the worst a search found. It cannot prove that nothing worse lies inside the ranges.",
               "Every value inside a range can happen together with every other, and nothing outside a range was searched."]
-    return status, says, limits, extremes | dict(shows=shows)
+    return status, says, limits, _digits(extremes) | dict(shows=shows)
 
 
 # Code beside the model: what the person can really change, what binds them and what they want.
