@@ -9,7 +9,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from formalgen import milfoil as solving
+from formalgen import fuller_model, milfoil as solving
+from formalgen.small_model import Model
+from formalgen.solvers import _scipy_run
 from milfoil import agent
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +34,11 @@ def answer(name):
     return next(row for row in found["evidence"] if row["solver"] == "scipy")
 
 
+def best(shows):
+    """The best plan, choice by choice in the plan's own order, as the page reads it from decide."""
+    return [shows["decide"][name]["best"] for name in shows["order"] if name in shows["decide"]]
+
+
 class WorkedQuestionTests(unittest.TestCase):
     maxDiff = None
 
@@ -39,7 +46,7 @@ class WorkedQuestionTests(unittest.TestCase):
         row = answer(name)
         self.assertNotEqual(row["status"], "error", row["details"])
         shows = row["details"]["shows"]
-        return row, shows["plan"], shows["worst"], row["details"]["says"]
+        return row, dict(shows["plan"], best=best(shows)), shows["worst"], row["details"]["says"]
 
     def same(self, found, expected, share=1e-6):
         self.assertAlmostEqual(found, expected, delta=share * max(1.0, abs(expected)))
@@ -50,7 +57,7 @@ class WorkedQuestionTests(unittest.TestCase):
         self.assertEqual(tuple(plan["best"]), by_hand["best"])
         self.assertEqual((plan["value"], plan["mine"]), (by_hand["value"], by_hand["anyway"]))
         self.assertEqual((worst["plan"][0], worst["anyway"][0]), (by_hand["worst"], by_hand["anyway_worst"]))
-        self.assertIn(f"leave early can go anywhere from {by_hand['leave_early_from']:g} minutes to 15 minutes", says)
+        self.assertIn(f"every setting of leave early SciPy tried from {by_hand['leave_early_from']:g} minutes to 15 minutes", says)
         self.assertIn("The two tie if things go as you expect; the best plan does better at the worst a search found, 0 against 20.", says)
         self.assertEqual(row["status"], "counterexample")
 
@@ -94,7 +101,7 @@ class WorkedQuestionTests(unittest.TestCase):
         self.same(plan["value"], by_hand["value"], 1e-5)
         self.same(worst["plan"][0], by_hand["worst"], 1e-4)
         self.same(worst["anyway"][0], by_hand["anyway_worst"], 1e-6)
-        self.assertIn(f"thickness can go anywhere from {by_hand['from_']:.1f} cm to {by_hand['to']:.1f} cm and still give at most 600 EUR", says)
+        self.assertIn(f"every setting of thickness SciPy tried from {by_hand['from_']:.1f} cm to {by_hand['to']:.1f} cm gives at most 600 EUR", says)
 
     def test_relationships_whose_family_at_christmas_from_ranks_alone(self):
         row, plan, worst, says = self.plan("holidays")
@@ -134,7 +141,7 @@ class PushTests(unittest.TestCase):
     a best guess. A stranger said what is usual for it. Both are kept in tests/fixtures/scipy_push.json. The stranger's
     value becomes the guess, kept inside the person's own range. From SciPy's first answer alone this works out the room it
     left itself: the best plan's value as expected with one unknown at a time a sixth, half and five sixths into its range,
-    read from the flips. SciPy runs again, and the answer holds if the value lands inside that room and the best plan
+    read from the flips SciPy's own work found, which the page never draws and the evidence leaves out. SciPy runs again, and the answer holds if the value lands inside that room and the best plan
     stays or becomes the one the flips named. Five of the eight held."""
 
     def test_the_push_reruns_from_what_scipy_returned(self):
@@ -143,16 +150,18 @@ class PushTests(unittest.TestCase):
             thing, row = push["quantity"], q["model"]["quantities"][push["quantity"]]
             with self.subTest(name):
                 shows = answer(name)["details"]["shows"]
+                flips = _scipy_run.work(fuller_model._job("scipy", q["fuller"]["scipy"], Model(q["model"]).decided()))["flips"]
                 known = shows["quantities"]
                 room = [shows["plan"]["value"], *(nearest(flip["rows"], known[other]["low"] + share * (known[other]["high"] - known[other]["low"]))[2][0]
-                                                  for other, flip in shows["flips"].items() for share in (1 / 6, 1 / 2, 5 / 6))]
+                                                  for other, flip in flips.items() for share in (1 / 6, 1 / 2, 5 / 6))]
                 guess = min(max(push["stranger"]["usual"], row["low"]), row["high"])  # The person's own range stands.
-                foreseen = nearest(shows["flips"][thing]["rows"], guess)
+                foreseen = nearest(flips[thing]["rows"], guess)
                 pushed = json.loads(json.dumps(q))
                 pushed["model"]["quantities"][thing]["best"] = guess
                 QUESTIONS[name + " pushed"] = pushed
                 try:
-                    again = answer(name + " pushed")["details"]["shows"]["plan"]
+                    shown = answer(name + " pushed")["details"]["shows"]
+                    again = dict(shown["plan"], best=best(shown))
                 finally:
                     del QUESTIONS[name + " pushed"]
                 plan_ok = all(a == b if isinstance(a, str) else abs(a - b) <= 0.05 * (1 + abs(b)) for a, b in zip(foreseen[1], again["best"]))

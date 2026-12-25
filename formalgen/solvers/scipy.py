@@ -568,6 +568,139 @@ def _need_words(node):
     return label(ast.unparse(condition))
 
 
+# What keeps a straight line straight: adding, subtracting, and multiplying or dividing by what no choice touches.
+_SAME = {"float", "sum", "mean"}
+
+
+def _straight(root, function, decide):
+    """Whether the plan's result and every need are straight lines in its numeric choices, read from the code alone. A
+    branch, loop or comparison on a choice bends it, and so do min, max, abs, rounding, powers and every other function of
+    one, and a product of two. Options are fixed for each combination, so they bend nothing. Functions the plan calls are
+    read with what it hands them."""
+    functions = {node.name: node for node in root.body if isinstance(node, ast.FunctionDef)}
+    bent = []
+
+    def read(body, levels, depth):
+        """Each name's level after the statements: 0 untouched by a choice, 1 a straight line in the choices, 2 bent.
+        Returns the levels of what the statements return."""
+        returns = []
+
+        def level(node):
+            if isinstance(node, ast.Constant):
+                return 0
+            if isinstance(node, ast.Name):
+                return levels.get(node.id, 0)
+            if isinstance(node, ast.BinOp):
+                a, b = level(node.left), level(node.right)
+                if isinstance(node.op, (ast.Add, ast.Sub)):
+                    return max(a, b)
+                if isinstance(node.op, ast.Mult):
+                    return 2 if a and b else max(a, b)
+                if isinstance(node.op, ast.Div):
+                    return 2 if b else a
+                return 2 if a or b else 0
+            if isinstance(node, ast.UnaryOp):
+                found = level(node.operand)
+                return 2 if found and isinstance(node.op, ast.Not) else found
+            if isinstance(node, ast.IfExp):
+                return 2 if level(node.test) else max(level(node.body), level(node.orelse))
+            if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+                return max((level(item) for item in node.elts), default=0)
+            if isinstance(node, ast.Dict):
+                return 2 if any(level(key) for key in node.keys if key is not None) else max((level(item) for item in node.values), default=0)
+            if isinstance(node, ast.Subscript):
+                return 2 if level(node.slice) else level(node.value)
+            if isinstance(node, ast.Call):
+                arguments = [*node.args, *(key.value for key in node.keywords)]
+                if isinstance(node.func, ast.Name) and node.func.id == "need":
+                    condition = node.args[0] if node.args else None
+                    if isinstance(condition, ast.Compare) and all(type(op).__name__ in ("Lt", "LtE", "Gt", "GtE", "Eq") for op in condition.ops):
+                        sides = [level(condition.left), *map(level, condition.comparators)]
+                        if max(sides) > 1:
+                            bent.append(node)
+                        return 2 if max(sides) else 0
+                    if condition is not None and level(condition):
+                        bent.append(node)
+                    return 0
+                if isinstance(node.func, ast.Name) and node.func.id in functions and depth < 8:
+                    callee = functions[node.func.id]
+                    given = dict(zip((argument.arg for argument in callee.args.args), map(level, node.args)))
+                    given |= {key.arg: level(key.value) for key in node.keywords if key.arg}
+                    found = read(callee.body, given, depth + 1)
+                    return max(found, default=0)
+                taken = max((level(item) for item in arguments), default=0)
+                if isinstance(node.func, ast.Name) and node.func.id in _SAME:
+                    return taken
+                if isinstance(node.func, ast.Attribute) and node.func.attr in ("append", "extend", "insert") and isinstance(node.func.value, ast.Name):
+                    levels[node.func.value.id] = max(levels.get(node.func.value.id, 0), taken)
+                    return 0
+                return 2 if taken or isinstance(node.func, ast.Attribute) and level(node.func.value) else 0
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                for part in node.generators:
+                    if level(part.iter) or any(level(test) for test in part.ifs):
+                        return 2
+                    for name in (target.id for target in ast.walk(part.target) if isinstance(target, ast.Name)):
+                        levels[name] = 0
+                parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+                return max(map(level, parts))
+            # Comparisons, and/or, if-else and everything else: straight only where no choice touches them.
+            return 2 if any(level(part) for part in ast.iter_child_nodes(node) if isinstance(part, ast.expr)) else 0
+
+        def assign(target, value):
+            if isinstance(target, ast.Name):
+                levels[target.id] = value
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for part in target.elts:
+                    assign(part, value)
+            elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                if level(target.slice):
+                    bent.append(target)
+                levels[target.value.id] = max(levels.get(target.value.id, 0), value)
+            else:
+                bent.append(target)
+
+        def steps(statements):
+            for statement in statements:
+                if isinstance(statement, ast.Assign):
+                    value = level(statement.value)
+                    for target in statement.targets:
+                        assign(target, value)
+                elif isinstance(statement, ast.AugAssign):
+                    assign(statement.target, level(ast.BinOp(ast.Name(statement.target.id, ast.Load()) if isinstance(statement.target, ast.Name)
+                                                             else statement.target, statement.op, statement.value)))
+                elif isinstance(statement, ast.Return):
+                    returns.append(level(statement.value) if statement.value else 0)
+                elif isinstance(statement, ast.Expr):
+                    level(statement.value)
+                elif isinstance(statement, (ast.If, ast.While, ast.For)):
+                    if level(statement.iter if isinstance(statement, ast.For) else statement.test):
+                        bent.append(statement)
+                    if isinstance(statement, ast.For):
+                        assign(statement.target, 0)
+                    # Each way through is read on its own, and a name keeps the highest level any way gives it. A loop is
+                    # read until what it carries round stops changing.
+                    before = dict(levels)
+                    for _ in range(1 if isinstance(statement, ast.If) else 3):
+                        steps(statement.body)
+                    through = dict(levels)
+                    levels.clear()
+                    levels.update({name: max(before.get(name, 0), through.get(name, 0)) for name in before | through}
+                                  if not isinstance(statement, ast.If) else before)
+                    steps(statement.orelse)
+                    merged = {name: max(levels.get(name, 0), through.get(name, 0)) for name in levels | through}
+                    levels.clear()
+                    levels.update(merged)
+                elif not isinstance(statement, (ast.FunctionDef, ast.Pass, ast.Break, ast.Continue)):
+                    bent.append(statement)
+
+        steps(body)
+        return returns
+
+    numeric = {argument.arg: int("options" not in decide[argument.arg]) for argument in function.args.args}
+    found = read(function.body, numeric, 0)
+    return not bent and max(found, default=0) <= 1
+
+
 def _prepare(spec, m, job, nodes, drawn):
     """Check the plan and write down what SciPy's process needs. Nothing runs yet."""
     from ._scipy_run import sites
@@ -628,9 +761,13 @@ def _prepare(spec, m, job, nodes, drawn):
     chosen = rng.choice(DRAWS, RUNS, replace=False)  # The small model's own draws, for the common check.
     draws = {name: (np.asarray(m.draws[name])[chosen] if name in m.free else rng.uniform(row["low"], row["high"], RUNS)).tolist()
              for name, row in unknown.items()}
+    # The small model's own worst case, which every search of the unknowns tries too: what it gives under the code is never
+    # better than a search of the code finds.
+    worst = _overall(narrowed, import_module("scipy.optimize").differential_evolution)["worst"]["at"] if narrowed.free else {}
     return job | dict(decide=decide, plan=function.name, anyway=anyway, needs=[_need_words(node) for node in sites(root)], fast=fast,
                       unknown={name: [row["low"], row["high"], row["best"]] for name, row in unknown.items()},
-                      units={name: row["unit"] for name, row in unknown.items()}, claim=[m.op, m.limit], scale=m.scale, draws=draws)
+                      units={name: row["unit"] for name, row in unknown.items()}, claim=[m.op, m.limit], scale=m.scale, draws=draws,
+                      linear=_straight(root, function, decide), small_worst={name: worst[name] for name in unknown if name in worst})
 
 
 def _work(job):
@@ -686,7 +823,8 @@ def _read(model, m, job, got):
                     f"{', which breaks ' + _and(needs[i] for i in mine_broken) if mine_broken else ''}.")
         if mine is not None and not mine_broken and abs(value - mine) <= 1e-9 * (1 + abs(value)):
             ours, theirs = got["worst"]["plan"][0], got["worst"]["anyway"][0]
-            if ours is not None and theirs is not None and abs(ours - theirs) > 1e-9 * (1 + abs(value)):
+            # Better the way the claim wants the result to go: more for at least or above, less for at most or below.
+            if ours is not None and theirs is not None and _worst_sign(m) * (theirs - ours) > 1e-9 * (1 + abs(value)):
                 says.append(f"The two tie if things go as you expect; the best plan does better at the worst a search found, "
                             f"{m.reading(ours)} against {m.reading(theirs)}.")
     if job["unknown"] and not broken:
@@ -700,6 +838,10 @@ def _read(model, m, job, got):
         says.append(_worst_said(m, job, got, same, claim))
         if held := _held_said(job, got, best, claim):
             says.append(held)
+            named = [name for i, (name, row) in enumerate(job["decide"].items()) if "options" not in row and got["holds"].get(name)]
+            if short := [name for name in named if name in got["rough"]]:
+                says.append(f"SciPy ran out of its {got['checks']} searches between the settings, so some points between the settings of "
+                            f"{_and(label(name) for name in short)} went unsearched.")
     turns = sorted(((abs(turn["at"] - job["unknown"][name][2]) / (job["unknown"][name][1] - job["unknown"][name][0]), name, turn)
                     for name, flip in got["flips"].items() for turn in flip["turns"]), key=lambda item: item[:2])
     if turns and not broken:
@@ -714,7 +856,12 @@ def _read(model, m, job, got):
             says.append(f"With {label(name)} {side} about {_unknown(job, name, turn['at']).split(' ', len(label(name).split()))[-1]}, "
                         f"{'even the best plan ' + _FAILS[m.op] if fails else 'the best plan is ' + _WORDS[m.op]} {m.limit:,.12g}{m.suffix}.")
     elif job["unknown"] and not broken:
-        says.append("The best plan stays the same across the range of every unknown.")
+        # The unknowns checked, those that move the result most first, while SciPy had best plans left to work out.
+        checked, every = list(got["flips"]), len(job["unknown"])
+        says.append("The best plan stays the same across the range of every unknown." if len(checked) == every else
+                    f"The best plan stays the same across the range of {_listed(checked)}; SciPy checked "
+                    f"{len(checked)} of the {every} unknowns, those that move the result most." if checked else
+                    "SciPy had no searches left to find where the best plan flips.")
     costs = sorted(((need["cost"], need["text"]) for need in got["needs"] if need["cost"] and need["cost"] > 1e-9 * (1 + abs(value))), reverse=True)
     if costs and not broken:
         says.append(f"Keeping {costs[0][1]} costs {show(costs[0][0], 3)}{m.suffix} of {subject}.")
@@ -735,16 +882,29 @@ def _read(model, m, job, got):
             status = "inconclusive"
         else:
             says.append(f"For what you would do anyway, the formula alone gives {alone}, and the code's typical result, {typical}, lies inside it.")
-    shows = dict(
+    # A value within a millionth of a millionth of its scale is 0, and every number keeps 12 digits: no last bit that
+    # another computer may round apart reaches the evidence.
+    size = max([abs(job["scale"]), abs(m.limit), *(abs(cell) for rows in (got["reach"], got["anyway_reach"]) for row in rows.values()
+                                                   for cells in row for cell in (cells[1], cells[3]) if cell is not None)])
+    width = {name: high - low for name, (low, high, _) in job["unknown"].items()} | {
+        name: row["high"] - row["low"] for name, row in job["decide"].items() if "options" not in row}
+
+    def cells(rows):
+        return {name: [[_zero(cell[0], width[name]) if name in width else cell[0], *(_zero(part, size) if isinstance(part, float) else part
+                                                                                  for part in cell[1:])] for cell in row]
+                for name, row in rows.items()}
+
+    shows = _digits(dict(
         result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
         decide={name: dict(row, best=best[i], anyway=anyway[i]) for i, (name, row) in enumerate(job["decide"].items())},
         quantities={name: dict(low=low, high=high, best=guess, unit=job["units"][name]) for name, (low, high, guess) in job["unknown"].items()},
-        plan=dict(best=best, anyway=anyway, value=value, mine=mine, how=got["how"], broken=broken, edges=got["edges"]),
-        reach=got["reach"], holds=got["holds"], where=got["where"], forgiving=got["forgiving"], flips=got["flips"],
-        anyway_reach=got["anyway_reach"], anyway_meets=got["anyway_meets"],
-        needs=[dict(text=text, gap=found["gap"], cost=found["cost"]) for text, found in zip(needs, got["needs"])],
-        worst=got["worst"], best=got["best"], room=got["room"], meets=got["meets_rows"], token=m.reading(value),
-        order=[*order, *job["unknown"]])
+        plan=dict(value=value, mine=mine, how=got["how"], broken=broken),
+        reach=cells(got["reach"]), holds={name: [pair if not isinstance(pair, list) else [_zero(end, width[name]) for end in pair] for pair in pairs]
+                                         for name, pairs in got["holds"].items()},
+        anyway_reach=cells(got["anyway_reach"]), anyway_meets=got["anyway_meets"],
+        needs=[dict(text=text) for text in needs],
+        worst=got["worst"], best=got["best"], meets=got["meets_rows"], token=m.reading(value),
+        order=[*order, *job["unknown"]], rough=got["rough"]))
     leans = dict(expected={name: guess for name, (_, _, guess) in job["unknown"].items()}, worst=got["worst"]["plan"][2])
     details = dict(best=dict(zip(order, best)), anyway=dict(zip(order, anyway)), value=value, mine=mine, leans=leans,
                    worst=got["worst"]["anyway"][0], shows=shows) | ({"compared": compared} if compared else {})
@@ -776,16 +936,26 @@ def _forgiven(job, got, best, claim):
                            f"{_and(job['needs'][k] for k in broken)}" for end, broken, outside in got["why"].get(name, [])
                            if broken and end in (low, high)]
                 reasons = [reason.replace(" it it breaks", " it breaks") for reason in reasons]
-                said = (f"only {label(name)} {shown[0]} gives {claim}" if one else
-                        f"{label(name)} can go anywhere from {shown[0]} to {shown[1]} and still give {claim}")
-                narrow.append(((high - low) / (row["high"] - row["low"]), said + (": " + ", and ".join(reasons) if reasons else "")))
+                # What it rests on: the settings SciPy tried, the middles between them, and the edges it halved to.
+                said = (f"of all SciPy tried, only {label(name)} {shown[0]} gives {claim}" if one else
+                        f"every setting of {label(name)} SciPy tried from {shown[0]} to {shown[1]} gives {claim}")
+                said += ": " + ", and ".join(reasons) if reasons else ""
+                if name in got["short"]:
+                    said += ", though SciPy ran out of runs before it had tried every point it would between the settings"
+                narrow.append(((high - low) / (row["high"] - row["low"]), said))
         if not held:
             narrow.append((math.inf, ""))
     if narrow and all(not said for _, said in narrow):
         return ""
     narrow = [item for item in narrow if item[1]]
     if not narrow:
-        return f"Any plan in your ranges gives {claim} if things go as you expect."
+        # Every choice holds across its range, with the rest as in the best plan: at the plans SciPy tried, which is what it
+        # rests on, the settings and the middles between them.
+        (name, row), more = next(iter(job["decide"].items())), len(job["decide"]) > 1
+        said = (f"Every plan SciPy tried, one choice at a time across its range with the rest as in the best plan, gives {claim} "
+                "if things go as you expect" if more else f"Every option for {label(name)} gives {claim} if things go as you expect"
+                if "options" in row else f"Every setting of {label(name)} SciPy tried across its range gives {claim} if things go as you expect")
+        return said + (", though SciPy ran out of runs before it had tried every point it would between the settings." if got["short"] else ".")
     return f"If things go as you expect{' and the rest stays as in the best plan' if len(job['decide']) > 1 else ''}, {min(narrow)[1]}."
 
 
@@ -817,7 +987,7 @@ def _held_said(job, got, best, claim):
     if not found:
         return ""
     rest = "With the rest as in the best plan, even" if len(job["decide"]) > 1 else "Even"
-    return f"{rest} the worst found is {claim} with {', or with '.join(found)}."
+    return f"{rest} the worst found at the settings searched is {claim} with {', or with '.join(found)}."
 
 
 def _worst_said(m, job, got, same, claim):

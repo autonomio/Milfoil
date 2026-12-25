@@ -4,6 +4,7 @@ input gives the same evidence."""
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -20,6 +21,9 @@ from milfoil import agent
 from milfoil.inquiry import solver_bindings
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import scipy_by_hand as hand  # noqa: E402
+
 QUESTIONS = json.loads((ROOT / "tests/fixtures/scipy_questions.json").read_text())
 TILL = dict(quantities=dict(minutes_between_customers=dict(low=2, high=3, unit="minutes"), seconds_to_serve=dict(low=75, high=110, unit="seconds")),
             result="average_wait", unit="minutes", formula="(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
@@ -277,7 +281,7 @@ class CodeTests(unittest.TestCase):
         # By hand: without the oven the best is 30 cakes and 32 loaves, 268.6 EUR, so the oven costs 46 EUR.
         self.assertIn("Keeping the hours the oven is free costs 46 EUR of profit.", says)
         self.assertIn("Nothing in the code holds cakes back but the end of its range, cakes 30: find out what really limits it.", says)
-        self.assertIn("loaves can go anywhere from 0 to 12 and still give at least 150 EUR: above 12 it breaks the hours the oven is free", says)
+        self.assertIn("every setting of loaves SciPy tried from 0 to 12 gives at least 150 EUR: above 12 it breaks the hours the oven is free", says)
         self.assertLessEqual(len(json.dumps(row["details"]["shows"])), 256 * 1024)
 
     def test_how_far_a_choice_may_go_is_said_exactly_or_never_past_what_holds(self):
@@ -289,18 +293,18 @@ class CodeTests(unittest.TestCase):
         decide = dict(fund=dict(low=0, high=10000, unit="EUR"))
         says = evidence(model, scipy=dict(code=code, decide=decide))["details"]["says"]
         self.assertIn("The worst a search of your ranges found for the best plan is 9,500 EUR, with fund return -0.05.", says)
-        self.assertIn("Even the worst found is at least 9,800 EUR with fund at most 6,250 EUR.", says)
+        self.assertIn("Even the worst found at the settings searched is at least 9,800 EUR with fund at most 6,250 EUR.", says)
         # The bad year written as a need: the best plan sits on it, and the words stop where it holds.
         floor = code.replace("):\n", '):\n    need((10000 - fund) * 1.03 + fund * 0.95 >= 9800, "the floor in a bad year")\n', 1)
         says = evidence(model, scipy=dict(code=floor, decide=decide))["details"]["says"]
         self.assertIn("the best plan is fund 6,250 EUR, for money after a year 10,490 EUR", says)
-        self.assertIn("fund can go anywhere from 0 EUR to 6,250 EUR and still give at least 9,800 EUR: above 6,250 EUR it breaks the floor in a bad year", says)
+        self.assertIn("every setting of fund SciPy tried from 0 EUR to 6,250 EUR gives at least 9,800 EUR: above 6,250 EUR it breaks the floor in a bad year", says)
         with patch.object(solving, "FULLER", ()):
             self.assertIn("Fund at most 6,250 EUR keeps even the worst found at the settings searched at least 9,800 EUR",
                           evidence(model)["details"]["says"])
         # An edge between the steps the range is shown at is rounded to the side that holds: 6,087.5 is said as 6,000.
         says = evidence(dict(model, claim=[">=", 9813]), scipy=dict(code=code, decide=decide))["details"]["says"]
-        self.assertIn("Even the worst found is at least 9,813 EUR with fund at most 6,000 EUR.", says)
+        self.assertIn("Even the worst found at the settings searched is at least 9,813 EUR with fund at most 6,000 EUR.", says)
 
     def test_straight_lines_go_through_milp_limited_by_branches_never_seconds(self):
         model, fuller = question("workshop")
@@ -384,6 +388,169 @@ class CodeTests(unittest.TestCase):
         size = len(json.dumps(row["details"]["shows"]))
         self.assertLessEqual(size, 256 * 1024)
         self.assertEqual(len(row["details"]["shows"]["reach"]), 12)
+
+
+GRANT = dict(quantities=dict(price=dict(low=0.9, high=1.1, best=1, unit="EUR")), result="profit", unit="EUR",
+             formula="price * 3000 - 0.8 * 3000", claim=[">=", 500])
+DIP = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="score", formula="5 + 0 * u", claim=[">=", 4])
+HIGH_TIDE = dict(quantities=dict(amplitude=dict(low=1.0, high=1.2, best=1.1, unit="m")), result="depth", unit="m",
+                 formula="1 + amplitude * cos(2 * pi * (6 - 2.15) / 12.42)", claim=["<", 2.09])
+
+
+def grant(cap, amount):
+    """A grant for producers of at most cap units: the reviewer's plan that milp was once said to have proved."""
+    return f"def plan(units):\n    grant = {amount} if units <= {cap} else 0\n    return price * units - 0.8 * units + grant\nprofit = plan(units=3000)"
+
+
+def dip(centre, half, anyway=3):
+    """Every x ties if things go as expected; away from x 3 the score dips where u is near the centre."""
+    return f"def plan(x):\n    return 5 - (x - 3) ** 2 * max(0, 1 - {1 / half:g} * abs(u - {centre}))\nscore = plan(x={anyway})"
+
+
+def seven(limit=9, first=False):
+    """Seven unknowns: road gives 10 and a tenth of each of six, rail 9.5 and twice the seventh, placed last or first."""
+    names = [f"u{i}" for i in range(7)]
+    flip, rest = (names[0], names[1:]) if first else (names[-1], names[:-1])
+    formula = "10 + " + " + ".join(f"0.1 * {name}" for name in rest) + f" + 0 * {flip}"
+    code = (f"def plan(way):\n    if way == \"road\":\n        return 10 + 0.1 * ({' + '.join(rest)})\n    return 9.5 + 2 * {flip}\n"
+            "score = plan(way=\"road\")")
+    model = dict(quantities={name: dict(low=0, high=1, best=0.5) for name in names}, result="score", formula=formula, claim=[">=", limit])
+    return model, dict(code=code, decide=dict(way=dict(options=["road", "rail"])))
+
+
+class CodeSearchTests(unittest.TestCase):
+    """What the code path says rests on what it ran: the reviewer's inputs for findings 9 to 13 and 15."""
+
+    def setUp(self):
+        self.enterContext(patch.object(solving, "FULLER", solving.CODE))
+
+    def test_a_plan_that_bends_on_a_choice_is_never_called_proved(self):
+        decide = dict(units=dict(low=0, high=10000, whole=True))
+        for cap, amount in ((50, 2500), (40, 3000)):
+            with self.subTest(cap=cap):
+                row = evidence(GRANT, scipy=dict(code=grant(cap, amount), decide=decide))
+                self.assertNotEqual(row["details"]["shows"]["plan"]["how"], "proved")
+                self.assertIn("the best plan a search found is", row["details"]["says"])
+        # Read from the code: a branch, a comparison, min, max or abs on a choice bends it, and milp is never asked.
+        bends = dict(branch="    if units > 50:\n        units = units + 1\n", compare="    units = units + (units > 50)\n",
+                     least="    units = min(units, 5000)\n", most="    units = max(0, units - 50)\n", size="    units = abs(units - 5000)\n")
+        for name, line in bends.items():
+            with self.subTest(name):
+                code = f"def plan(units):\n{line}    return price * units - 0.8 * units\nprofit = plan(units=3000)"
+                job = fuller_model._job("scipy", dict(code=code, decide=decide), Model(GRANT).decided())
+                seen, real = [], scipy.optimize.milp
+                with patch.object(scipy.optimize, "milp", lambda *a, **k: seen.append(1) or real(*a, **k)):
+                    got = _scipy_run.work(job)
+                self.assertEqual((seen, got["how"] == "proved"), ([], False))
+
+    def test_plans_that_tie_put_what_they_would_do_anyway_first_and_better_goes_the_claim_s_way(self):
+        decide = dict(x=dict(low=0, high=10, unit="kg"))
+        for centre, half in ((0.72, 0.01), (0.75, 0.01), (0.85, 0.01), (0.88, 0.01), (0.8, 0.03)):
+            with self.subTest(centre=centre, half=half):
+                row = evidence(DIP, scipy=dict(code=dip(centre, half), decide=decide))
+                self.assertEqual(row["details"]["shows"]["decide"]["x"]["best"], 3)
+                self.assertNotIn("does better", row["details"]["says"])
+        # Where what they would do anyway dips, the best plan is said to do better only the way the claim wants: more,
+        # under at least.
+        row = evidence(DIP, scipy=dict(code=dip(0.72, 0.01, anyway=0), decide=decide))
+        ours, theirs = (float(number) for number in re.search(r"the best plan does better at the worst a search found, (-?[\d.]+) against "
+                                                              r"(-?[\d.]+)\.", row["details"]["says"]).groups())
+        self.assertGreater(ours, theirs)
+        self.assertAlmostEqual(theirs, -3.89, delta=0.01)
+
+    def test_tied_best_plans_go_by_a_fixed_rule_never_by_the_order_highs_meets_them(self):
+        model, fuller = question("workshop")
+        real = scipy.optimize.milp
+
+        def reversed_columns(c, integrality=None, bounds=None, constraints=None, options=None):
+            # Another computer's HiGHS may meet the three tied plans in another order: here, with the columns reversed.
+            flip = slice(None, None, -1)
+            given = constraints if isinstance(constraints, list) else [] if constraints is None else [constraints]
+            found = real(np.asarray(c)[flip], integrality=np.asarray(integrality)[flip], options=options,
+                         bounds=scipy.optimize.Bounds(np.asarray(bounds.lb)[flip], np.asarray(bounds.ub)[flip]),
+                         constraints=[scipy.optimize.LinearConstraint(np.atleast_2d(k.A)[:, flip], k.lb, k.ub) for k in given] or None)
+            if found.x is not None:
+                found.x = found.x[flip]
+            return found
+
+        plans = []
+        for solver in (real, reversed_columns):
+            with patch.object(scipy.optimize, "milp", solver):
+                job = fuller_model._job("scipy", fuller["scipy"], Model(model).decided())
+                plans.append(_scipy_run.work(job)["plan"])
+        self.assertEqual(plans[0], plans[1])
+        self.assertEqual(hand.workshop_profit(*plans[0], 10), hand.workshop()["value"])
+
+    def test_how_far_a_choice_may_go_rests_on_what_scipy_tried_and_the_middles_between(self):
+        code = "def plan(hour):\n    return 1 + amplitude * cos(2 * pi * (hour - 2.15) / 12.42)\ndepth = plan(hour=6)"
+        spec = dict(code=code, decide=dict(hour=dict(low=0, high=12, unit="h")))
+        says = evidence(HIGH_TIDE, scipy=spec)["details"]["says"]
+        self.assertNotIn("Any plan in your ranges", says)
+        self.assertIn("every setting of hour SciPy tried from 2.5 h to 12 h gives below 2.09 m", says)
+        # By hand, as expected (amplitude 1.1), hours 1.884 to 2.416 give 2.09 m or more: no stretch holds one of them.
+        job = fuller_model._job("scipy", spec, Model(HIGH_TIDE).decided())
+        got = _scipy_run.work(job)
+        depth = lambda hour, amplitude: 1 + amplitude * math.cos(2 * math.pi * (hour - 2.15) / 12.42)
+        failing = [hour / 1000 for hour in range(12001) if depth(hour / 1000, 1.1) >= 2.09]
+        for low, high in got["forgiving"]["hour"]:
+            self.assertFalse(any(low <= hour <= high for hour in failing), (low, high))
+        # Where even the worst found will do: at amplitude 1.2, hours 1.297 to 3.003 give 2.09 m or more.
+        failing = [hour / 1000 for hour in range(12001) if depth(hour / 1000, 1.2) >= 2.09]
+        self.assertTrue(got["holds"]["hour"])
+        for low, high in got["holds"]["hour"]:
+            self.assertFalse(any(low <= hour <= high for hour in failing), (low, high))
+
+    def test_it_says_when_the_searches_between_the_settings_run_out(self):
+        code = "def plan(fund):\n    return (10000 - fund) * 1.03 + fund * (1 + fund_return)\nmoney_after_a_year = plan(fund=5000)"
+        job = fuller_model._job("scipy", dict(code=code, decide=dict(fund=dict(low=0, high=10000, unit="EUR"))), Model(FUND).decided())
+        for checks, said in ((4, True), (_scipy_run.CHECKS, False)):
+            with self.subTest(checks=checks), patch.object(_scipy_run, "CHECKS", checks):
+                got = _scipy_run.work(job)
+                status, says, *_ = card("scipy").code.read(Model(FUND), Model(FUND).decided(), job, got)
+                self.assertIn("Even the worst found at the settings searched is at least 9,800 EUR with fund at most", says)
+                self.assertEqual("SciPy ran out of its 4 searches between the settings, so some points between the settings of fund went "
+                                 "unsearched." in says, said)
+                for low, high in got["holds"]["fund"]:  # By hand, at most 6,250 EUR holds even in the worst year.
+                    self.assertLessEqual(high, 6250 + 1e-6)
+
+    def test_where_the_best_plan_flips_is_worked_out_for_every_unknown_or_it_says_which(self):
+        for first in (False, True):
+            with self.subTest(first=first):
+                model, spec = seven(first=first)
+                says = evidence(model, scipy=spec)["details"]["says"]
+                self.assertIn(f"With {'u0' if first else 'u6'} below about 0.4, way road becomes the best choice.", says)
+                self.assertNotIn("every unknown", says)
+        # With fewer best plans left than it needs, it names the unknowns it checked: those that move the result most.
+        model, spec = seven(limit=9)
+        spec = dict(spec, code=spec["code"].replace("9.5 + 2 * u6", "9 + 0 * u6").replace("0.1 * (u0", "0.2 * u2 + 0.1 * (u0"))
+        job = fuller_model._job("scipy", spec, Model(model).decided())
+        with patch.object(_scipy_run, "FLIPS", 45):
+            got = _scipy_run.work(job)
+        status, says, *_ = card("scipy").code.read(Model(model), Model(model).decided(), job, got)
+        self.assertIn("The best plan stays the same across the range of u2, u0 and u1; SciPy checked 3 of the 7 unknowns, those that move "
+                      "the result most.", says)
+
+    def test_with_more_than_five_unknowns_every_search_tries_the_corners_and_the_small_model_s_worst(self):
+        model, spec = seven(limit=10.02)
+        row = evidence(model, scipy=spec)
+        self.assertEqual((row["status"], row["details"]["small"]["status"]), ("counterexample", "counterexample"))
+        self.assertIn("For what you would do anyway, the worst it found is 10, with u0 0, u1 0, u2 0, u3 0, u4 0, u5 0 and u6 0.",
+                      row["details"]["says"])
+
+    def test_a_plan_cannot_change_what_the_code_made_outside_it_by_another_name(self):
+        model, fuller = question("workshop")
+        spec, back = fuller["scipy"], "    return 150"
+        changes = {"kept": "kept = []\n" + spec["code"].replace(back, "    k = kept\n    k.append(tables)\n" + back),
+                   "kept inside": "kept = {'a': [0]}\n" + spec["code"].replace(back, "    k = kept['a']\n    k[0] = tables\n" + back),
+                   "a default of note": "def note(v, seen=[]):\n    s = seen\n    s.append(v)\n    return 0\n" + spec["code"].replace(back, "    note(tables)\n" + back)}
+        for name, code in changes.items():
+            with self.subTest(name):
+                row = evidence(model, scipy=dict(spec, code=code))
+                self.assertEqual(row["status"], "error")
+                self.assertIn(f"plan changes {name.split(' inside')[0]}, which lies outside it. Make a copy inside", row["details"]["error"])
+        # A copy made inside the plan is the plan's own.
+        code = "kept = [1, 2]\n" + spec["code"].replace(back, "    k = list(kept)\n    k.append(tables)\n    k.sort()\n" + back)
+        self.assertNotEqual(evidence(model, scipy=dict(spec, code=code))["status"], "error")
 
 
 if __name__ == "__main__":

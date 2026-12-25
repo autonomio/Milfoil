@@ -22,6 +22,10 @@ PLAN = 20_000  # Steps for one plan with one set of values.
 ALL = 60_000_000  # Steps for everything SciPy does with the code.
 NODES = 20_000  # Branches milp may open for whole numbers.
 GRID = 4_096  # Plans of whole numbers few enough to try every one.
+CHECKS = 120  # Held searches between and round the settings: midpoints first, then halving, nearest the plan and the guesses first.
+FINE = 1e-3  # Halving a stretch's edge stops at a thousandth of the range, or at the next whole number.
+TRIED = 400  # Runs of the plan, as expected, for how far one choice may go: midpoints first, then halving.
+FLIPS = 240  # Best plans worked out again for where the best plan flips, the unknowns that move the result most first.
 LAWS = ("binom", "norm", "poisson")
 USES = ("cdf", "pdf", "pmf", "ppf", "sf")
 _GAP = {"Lt": lambda a, b: b - a, "LtE": lambda a, b: b - a, "Gt": lambda a, b: a - b, "GtE": lambda a, b: a - b,
@@ -59,6 +63,45 @@ def _number(value):
     return isinstance(value, (int, float, np.integer, np.floating))
 
 
+class _Changed(Exception):
+    """A plan changed a list, dict or set that the code made outside it."""
+
+
+def _refuse(self, *arguments, **named):
+    raise _Changed(self.name)
+
+
+class _List(list):
+    """A list made outside the plan: the plan reads it, or copies it, but never changes it."""
+    append = extend = insert = pop = remove = reverse = sort = clear = __setitem__ = __delitem__ = __iadd__ = __imul__ = _refuse
+
+
+class _Dict(dict):
+    __setitem__ = __delitem__ = pop = popitem = setdefault = update = clear = __ior__ = _refuse
+
+
+class _Set(set):
+    add = discard = remove = pop = clear = update = __ior__ = __iand__ = __isub__ = __ixor__ = _refuse
+    intersection_update = difference_update = symmetric_difference_update = _refuse
+
+
+def _frozen(value, name):
+    """What the code made outside the plan, with every list, dict and set in it one that the plan cannot change. However
+    the plan reaches it, through a name of its own or another function, a change is refused."""
+    if isinstance(value, list):
+        frozen = _List(_frozen(item, name) for item in value)
+    elif isinstance(value, dict):
+        frozen = _Dict({key: _frozen(item, name) for key, item in value.items()})
+    elif isinstance(value, set):
+        frozen = _Set(value)
+    elif isinstance(value, tuple):
+        return tuple(_frozen(item, name) for item in value)
+    else:
+        return value
+    frozen.name = name
+    return frozen
+
+
 def _mean(values):
     values = list(values)
     return sum(values) / len(values) if values else math.nan
@@ -89,6 +132,10 @@ class _Code:
         setup = ast.Module(body=root.body[:-1], type_ignores=[])
         self.setup = compile(ast.fix_missing_locations(_Rewrite(True).visit(setup)), "model", "exec", dont_inherit=True)
         self.job, self.plan = job, job["plan"]
+        # What the code makes before the plan, outside every function: the names it gives, and its functions.
+        self.made = {statement.name for statement in setup.body if isinstance(statement, ast.FunctionDef)} | {
+            node.id for statement in setup.body if not isinstance(statement, ast.FunctionDef)
+            for node in ast.walk(statement) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
         self.unknown = {name: tuple(row) for name, row in job["unknown"].items()}
         self.names = list(self.unknown)
         self.guess = {name: row[2] for name, row in self.unknown.items()}
@@ -149,6 +196,13 @@ class _Code:
             self.failed = True  # The code does not apply at these values, as when it divides by zero.
         finally:
             self._spend()
+        # Every list, dict and set the code made before the plan, and every default of its functions, is the same for every
+        # plan: none may carry what one plan did into the next.
+        for name in self.made:
+            if name in space and not callable(space[name]):
+                space[name] = _frozen(space[name], name)
+            elif callable(space.get(name)) and getattr(space[name], "__defaults__", None):
+                space[name].__defaults__ = tuple(_frozen(value, f"a default of {name}") for value in space[name].__defaults__)
         self.space, self.values = space, dict(values)
 
     def run(self, plan, values):
@@ -164,6 +218,8 @@ class _Code:
             value = self.space[self.plan](**plan)
         except Stopped:
             raise ValueError(f"One plan took more than {PLAN:,} steps. Look for a loop that never ends") from None
+        except _Changed as change:
+            raise ValueError(f"{self.plan} changes {change}, which lies outside it. Make a copy inside") from None
         except (ArithmeticError, ValueError):
             value = math.nan  # The code does not apply to this plan, as when it divides by zero.
         finally:
@@ -193,7 +249,9 @@ class _Search:
         self.op, self.limit, self.scale = job["claim"][0], float(job["claim"][1]), float(job["scale"])
         self.better = 1 if self.op in (">", ">=") else -1  # The way the person wants the result to go.
         self.anyway = job["anyway"]
-        self.points = {}
+        self.straight = bool(job.get("linear"))  # Read from the code, never from where it was tried.
+        self.small = job.get("small_worst") or {}
+        self.points, self.seen = {}, []  # Every end a search of the unknowns found: the plan, the values and what it gave.
 
     # What counts as better.
     def meets(self, found, drop=()):
@@ -225,15 +283,19 @@ class _Search:
         best = None
         for x in product(*grids):
             found = self.code.run(self.plan(combo, x), values)
-            if best is None or self.energy(found, drop) < best[0]:
+            # Plans that tie go by their values, the first in order: one later wins only by more than a last bit.
+            if best is None or self.energy(found, drop) < best[0] - 1e-9 * (1 + abs(best[0])):
                 best = self.energy(found, drop), np.array(x, float)
         return best[1]
 
     def _linear(self, combo, values, drop):
-        """Where the result and every need are straight lines in the numeric choices, milp finds the best exactly. The
-        lines are probed at a few places and checked at more."""
+        """Where the code shows the result and every need to be straight lines in the numeric choices, milp finds the best
+        exactly. The code shows it when no branch, comparison, min, max, abs or rounding touches a choice, as SciPy read
+        it before the run; the lines' slopes are then probed at a few places and checked at more."""
         from scipy.optimize import Bounds, LinearConstraint, milp
 
+        if not self.straight:
+            return None
         n, span = len(self.numeric), self.high - self.low
         centre = np.where(self.whole, np.floor((self.low + self.high) / 2), (self.low + self.high) / 2)
         step = np.where(self.whole, np.maximum(1, np.floor(span / 4)), span / 4)
@@ -269,11 +331,26 @@ class _Search:
         strict = np.array([kinds[i] in ("Lt", "Gt") for i in keep], bool)
         lower = rows[keep] @ centre - s0[keep] + np.where(strict, 1e-7 * (1 + abs(s0[keep])), 0.0)
         upper = np.where(np.array([kinds[i] == "Eq" for i in keep], bool), lower, np.inf)
-        found = milp(-self.better * slope, integrality=self.whole.astype(int), bounds=Bounds(self.low, self.high),
-                     constraints=[LinearConstraint(rows[keep], lower, upper)] if keep else None, options=dict(node_limit=NODES))
+        objective, bounds = -self.better * slope, Bounds(self.low, self.high)
+        constraints = [LinearConstraint(rows[keep], lower, upper)] if keep else []
+        found = milp(objective, integrality=self.whole.astype(int), bounds=bounds, constraints=constraints or None,
+                     options=dict(node_limit=NODES))
         if found.x is None:
             return "none" if found.status == 2 else None
-        x = np.clip(np.where(self.whole, np.round(found.x), found.x), self.low, self.high)
+        # Plans that tie go by their values, the lowest of each choice in turn: never by the order the solver met them in.
+        status, x = found.status, found.x
+        constraints.append(LinearConstraint(objective, -np.inf, found.fun + 1e-9 * (1 + abs(found.fun))))
+        for i in range(n):
+            pick = np.eye(n)[i]
+            lowest = milp(pick, integrality=self.whole.astype(int), bounds=bounds, constraints=constraints, options=dict(node_limit=NODES))
+            if lowest.x is None:
+                break
+            status, x = max(status, lowest.status), lowest.x
+            value = round(x[i]) if self.whole[i] else x[i]
+            spare = 0.0 if self.whole[i] else 1e-9 * (1 + abs(value))
+            constraints.append(LinearConstraint(pick, value - spare, value + spare))
+        found.status = status
+        x = np.clip(np.where(self.whole, np.round(x), x), self.low, self.high)
         value, broken, _ = self.code.run(self.plan(combo, x), values)
         if any(place not in drop for place in broken) or abs(value - f0 - slope @ (x - centre)) > 1e-6 * (abs(f0) + abs(slope) @ span) + 1e-9:
             return None
@@ -384,15 +461,24 @@ class _Search:
             return math.inf
         return -self.better * value if math.isfinite(value) else math.nan
 
+    def _more(self, free, low, high):
+        """Places every search of these unknowns tries too: with more than five, where every corner is no longer tried,
+        each one low and each one high; and wherever they are, the small model's own worst case."""
+        more = [low.copy(), high.copy()] if 2 ** len(free) > 32 else []
+        if any(name in self.small for name in free):
+            more.append(np.array([self.small.get(name, self.code.guess[name]) for name in free], float))
+        return more
+
     def extremes(self, plan, held, ends=("best", "worst")):
         """The best and the worst result a search of the unknowns finds for one plan, with some unknowns held."""
         free = [name for name in self.code.names if name not in held]
         base = self.code.guess | held
         if not free:
             found = self.code.run(plan, base)
+            self.seen.append((dict(plan), dict(base), found))
             return {end: (found, {}) for end in ends}
         low, high, points = self._start(free)
-        tried = [(point, self.code.run(plan, base | dict(zip(free, map(float, point))))) for point in points]
+        tried = [(point, self.code.run(plan, base | dict(zip(free, map(float, point))))) for point in [*points, *self._more(free, low, high)]]
         rng, out = np.random.default_rng(SEED + 17), {}
         for end in ends:
             def score(found, end=end):
@@ -413,6 +499,7 @@ class _Search:
                             centres[c] = (other, again)
             point, found = min(centres, key=lambda item: score(item[1]))
             out[end] = (found, dict(zip(free, map(float, point))))
+            self.seen.append((dict(plan), base | out[end][1], found))
         return out
 
     # One quantity at a time.
@@ -432,34 +519,85 @@ class _Search:
             return self.extremes(plan | {name: value}, {}, ends)
         return self.extremes(plan, {name: value}, ends)
 
-    def stretches(self, name, row, plan):
-        """Where even the worst found meets the claim, as stretches of the range, each end found by halving."""
-        meets = [self.meets(found["worst"][0]) for _, found in row]
-        if name in self.decide and "options" in self.decide[name]:
-            return [value for (value, _), ok in zip(row, meets) if ok]
-        whole = name in self.decide and self.decide[name].get("whole")
+    def stretches(self, rows, plan):
+        """Where even the worst found meets the claim, as stretches of each range, and the options that meet. Every point
+        a search found failing counts as a setting that fails, so no stretch holds one: with the plan itself, for every
+        quantity; with one choice moved, for that choice. Between two neighbouring settings that meet, the middle is
+        searched too, and each edge is halved to a thousandth of the range, or to the next whole number, nearest the
+        plan and the best guesses first, while CHECKS held searches last. Returns the stretches, and the quantities left
+        with points between their settings unsearched."""
+        known = {name: {} for name in rows}  # Each value held, with the worst found there.
 
-        def edge(inside, outside):
-            for _ in range(40 if whole else 9):
-                if abs(inside - outside) <= (1 if whole else 0):
-                    break
-                middle = (inside + outside) // 2 if whole else (inside + outside) / 2
-                if middle in (inside, outside):
-                    break
-                ok = self.meets(self.held(name, middle, plan, ("worst",))["worst"][0])
-                inside, outside = (middle, outside) if ok else (inside, middle)
-            return inside
+        def note(name, value, found):
+            here = known[name].get(value)
+            if here is None or (self.meets(here) and not self.meets(found)) or self.bad(found) > self.bad(here):
+                known[name][value] = found
 
-        found, start = [], None
-        for i, ok in enumerate(meets + [False]):
-            if ok and start is None:
-                start = i
-            elif not ok and start is not None:
-                low = row[start][0] if start == 0 else edge(row[start][0], row[start - 1][0])
-                high = row[i - 1][0] if i == len(row) else edge(row[i - 1][0], row[i][0])
-                found.append([low, high])
-                start = None
-        return found
+        def spread(start):
+            for seen, values, found in self.seen[start:]:
+                if self.meets(found):
+                    continue
+                moved = [name for name in self.order if seen[name] != plan[name]]
+                if not moved:
+                    for name in rows:
+                        note(name, plan[name] if name in self.decide else values[name], found)
+                elif len(moved) == 1 and moved[0] in rows:
+                    note(moved[0], seen[moved[0]], found)
+
+        for name, row in rows.items():
+            for value, found in row:
+                note(name, value, found["worst"][0])
+        spread(0)
+        numeric = [name for name in rows if "options" not in self.decide.get(name, {})]
+        whole = {name: bool(self.decide.get(name, {}).get("whole")) for name in numeric}
+        ends = {name: (self.decide[name]["low"], self.decide[name]["high"]) if name in self.decide else self.code.unknown[name][:2] for name in numeric}
+        width = {name: ends[name][1] - ends[name][0] for name in numeric}
+        guess = {name: plan[name] if name in self.decide else self.code.guess[name] for name in numeric}
+
+        def nearest(between):
+            """Middles of neighbouring values that between picks, nearest the plan and the best guesses first."""
+            out = []
+            for i, name in enumerate(numeric):
+                seen = sorted((value, self.meets(found)) for value, found in known[name].items())
+                for (a, ok), (b, also) in zip(seen, seen[1:]):
+                    if between(ok, also) and (b - a > 1 if whole[name] else b - a > FINE * width[name]):
+                        middle = (a + b) // 2 if whole[name] else (a + b) / 2
+                        out.append((abs(middle - guess[name]) / width[name], i, middle, name))
+            return sorted(out)
+
+        def check(items):
+            start = len(self.seen)
+            for name, value in items:
+                note(name, value, self.held(name, value, plan, ("worst",))["worst"][0])
+            spread(start)
+
+        middles = nearest(lambda ok, also: ok and also)
+        check([(name, value) for _, _, value, name in middles[:CHECKS]])
+        left, unchecked = CHECKS - min(len(middles), CHECKS), {name for *_, name in middles[CHECKS:]}
+        edges = nearest(lambda ok, also: ok != also)
+        while edges and left:
+            take = edges[:min(left, 16)]
+            check([(name, value) for _, _, value, name in take])
+            left -= len(take)
+            edges = nearest(lambda ok, also: ok != also)
+        holds = {}
+        for name, row in rows.items():
+            # Each setting's bar keeps the worst found there: its own search's, or a worse point another search found.
+            for i, (value, found) in enumerate(row):
+                if known[name][value] is not found["worst"][0]:
+                    row[i] = (value, found | {"worst": (known[name][value], found["worst"][1])})
+            if name not in numeric:
+                holds[name] = [value for value, _ in row if self.meets(known[name][value])]
+                continue
+            runs, start = [], None
+            for value, found in sorted(known[name].items()):
+                if self.meets(found):
+                    start, last = value if start is None else start, value
+                elif start is not None:
+                    runs.append([start, last])
+                    start = None
+            holds[name] = runs + ([[start, last]] if start is not None else [])
+        return holds, [name for name in rows if name in unchecked or any(other == name for *_, other in edges)]
 
 
 def _said(found):
@@ -475,17 +613,27 @@ def work(job):
     plan, result, how, numbers, number = search.best(guess, careful=True)
     anyway = {name: job["anyway"][name] for name in search.order}
     mine = code.run(anyway, guess)
+    # What they would do anyway comes first among plans that tie if things go as expected, unless the best plan does better
+    # at the worst a search finds, the way the claim wants the result to go.
+    top = search.energy(result)
+    if plan != anyway and not mine[1] and search.energy(mine) <= top + 1e-9 * (1 + abs(top)):
+        ours, theirs = (search.bad(search.extremes(one, {}, ("worst",))["worst"][0]) for one in (plan, anyway))
+        if not theirs - ours > 1e-9 * (1 + abs(theirs)):  # Better by more than a last bit, or what they would do anyway stays.
+            plan, result = dict(anyway), mine
+            number = next(i for i, combo in enumerate(search.combos) if all(anyway[key] == value for key, value in combo.items()))
+            numbers = dict(numbers) | {number: np.array([anyway[name] for name in search.numeric], float)}
     feasible = not result[1]
     # How forgiving: where each choice may go, the others at the best plan, and the claim still holds if things go as expected.
-    forgiving, why = {}, {}
+    forgiving, why, short = {}, {}, []
     for name in search.order:
         # The best plan's own setting is among those tried, so the stretch around it is found from it.
         values = search.settings(name) if name not in search.numeric else sorted({*search.settings(name), plan[name]})
         row = [(value, {"worst": (code.run(plan | {name: value}, guess), {})}) for value in values]
         if name in search.numeric:
-            forgiving[name], why[name] = _forgiving(search, name, row, plan, guess)
+            forgiving[name], why[name], ran_out = _forgiving(search, name, row, plan, guess)
+            short += [name] if ran_out else []
         else:
-            forgiving[name] = search.stretches(name, row, plan)
+            forgiving[name] = [value for value, found in row if search.meets(found["worst"][0])]
     # What each need costs: the best plan without it.
     needs = []
     for place, text in enumerate(job["needs"]):
@@ -505,50 +653,53 @@ def work(job):
                 moved = code.run(plan | {name: int(inward) if search.whole[i] else float(inward)}, guess)
                 if search.energy(moved) > search.energy(result):
                     edges.append(name)
-    # Where it flips: the best plan again at 15 settings of each unknown, the others at their best guess. Where its options
-    # change, or it stops meeting the claim, halving finds the turn.
-    flips = {}
-    for name in code.names[:6]:
-        rows, turns, last = [], [], (numbers, number)
+    # Where it flips: the best plan again at 15 settings of each unknown, the others at their best guess, the unknowns that
+    # move the result most first, while FLIPS best plans last. Where its options change, or it stops meeting the claim,
+    # halving finds the turn.
+    swing = {}
+    for name in code.names:
+        low, high, _ = code.unknown[name]
+        ends = [code.run(plan, guess | {name: end})[0] for end in (low, high)]
+        swing[name] = abs(ends[1] - ends[0]) if all(map(math.isfinite, ends)) else math.inf
+    flips, left = {}, FLIPS
+    for name in sorted(code.names, key=lambda name: (-swing[name], code.names.index(name))):
+        settings = search.settings(name)
+        if left < len(settings):
+            break
+        turns = []
 
         def again(value, last):
             other, found, _, starts, chosen = search.best(guess | {name: value}, starts=last[0], effort="local", prefer=last[1])
             return [value, [other[key] for key in search.order], _said(found), search.meets(found)], (starts, chosen)
 
         # From the best guess outwards, so that each setting starts from the best plan of its neighbour.
-        settings = search.settings(name)
         middle = min(range(len(settings)), key=lambda i: abs(settings[i] - guess[name]))
         found = {}
         for side in (range(middle, len(settings)), range(middle, -1, -1)):
             last = (numbers, number)
             for i in side:
+                if i not in found:
+                    left -= 1
                 found[i], last = again(settings[i], last)
         rows = [found[i] for i in range(len(settings))]
         for one, other in zip(rows, rows[1:]):
             if _turned(search, one, other):
                 inside, outside = one, other
-                near = (numbers, number)
-                for _ in range(8):
-                    middle_row, _ = again((inside[0] + outside[0]) / 2, near)
+                for _ in range(min(8, max(0, left))):
+                    left -= 1
+                    middle_row, _ = again((inside[0] + outside[0]) / 2, (numbers, number))
                     inside, outside = (middle_row, outside) if not _turned(search, inside, middle_row) else (inside, middle_row)
                 turns.append(dict(at=outside[0], before=inside[1], after=outside[1], meets=[inside[3], outside[3]]))
         flips[name] = dict(rows=rows, turns=turns)
-    # The room the answer leaves itself: what they would do anyway, with one unknown at a time low, middling or high.
-    room = [mine[0]] if math.isfinite(mine[0]) else []
-    for name in code.names:
-        low, high, _ = code.unknown[name]
-        for share in (1 / 6, 1 / 2, 5 / 6):
-            value = code.run(anyway, guess | {name: low + share * (high - low)})[0]
-            if math.isfinite(value):
-                room.append(value)
-    # The reach: each quantity held at 15 settings, the best and the worst a search of the unknowns finds there.
-    reach, holds, where, meets = {}, {}, {}, {}
-    for name in [*search.order, *code.names]:
-        row = [(value, search.held(name, value, plan)) for value in search.settings(name)]
-        reach[name] = [[value, *_said(found["best"][0]), *_said(found["worst"][0])] for value, found in row]
-        meets[name] = [search.meets(found["worst"][0]) for _, found in row]
-        where[name] = [found["worst"][1] for _, found in row]
-        holds[name] = search.stretches(name, row, plan)
+    # The reach: each quantity held at 15 settings, the best and the worst a search of the unknowns finds there. What the
+    # best plan and what they would do anyway give across every range comes first, so that no stretch holds a point either
+    # found failing.
+    overall = search.extremes(plan, {})
+    theirs = search.extremes(anyway, {})
+    rows = {name: [(value, search.held(name, value, plan)) for value in search.settings(name)] for name in [*search.order, *code.names]}
+    holds, rough = search.stretches(rows, plan)
+    reach = {name: [[value, *_said(found["best"][0]), *_said(found["worst"][0])] for value, found in row] for name, row in rows.items()}
+    meets = {name: [search.meets(found["worst"][0]) for _, found in row] for name, row in rows.items()}
     # The plan they would follow anyway, held the same way across each unknown, where it is not the best plan.
     anyway_reach, anyway_meets = {}, {}
     if any(anyway[name] != plan[name] for name in search.order):
@@ -556,21 +707,35 @@ def work(job):
             row = [(value, search.held(name, value, anyway)) for value in search.settings(name)]
             anyway_reach[name] = [[value, *_said(found["best"][0]), *_said(found["worst"][0])] for value, found in row]
             anyway_meets[name] = [search.meets(found["worst"][0]) for _, found in row]
-    overall = search.extremes(plan, {})
-    theirs = search.extremes(anyway, {})
+    # The best and the worst found for each plan in any search: over every range, or with one quantity held. The status
+    # rests on the worst of them.
+    def ends(one, found):
+        out = dict(found)
+        for seen, values, result in search.seen:
+            bad = search.bad(result)
+            if math.isnan(bad) or any(seen.get(key) != one[key] for key in search.order):
+                continue
+            point = {name: values[name] for name in code.names}
+            if not bad <= search.bad(out["worst"][0]):
+                out["worst"] = (result, point)
+            if not bad >= search.bad(out["best"][0]):
+                out["best"] = (result, point)
+        return out
+
+    overall, theirs = ends(plan, overall), ends(anyway, theirs)
     # The plan they would follow anyway, at the small model's own draws, for the common check.
     draws = job["draws"]
     results = [_said(code.run(anyway, guess | {name: values[i] for name, values in draws.items()}))[0]
                for i in range(len(next(iter(draws.values()), [])))] if draws else [mine[0]]
     return dict(
         plan=[plan[name] for name in search.order], value=_said(result), how=how, anyway=_said(mine),
-        forgiving=forgiving, why=why, needs=needs, edges=edges, flips=flips, reach=reach, holds=holds, where=where,
+        forgiving=forgiving, why=why, short=short, needs=needs, edges=edges, flips=flips, reach=reach, holds=holds, rough=rough, checks=CHECKS,
         anyway_reach=anyway_reach, anyway_meets=anyway_meets,
         worst=dict(plan=[*_said(overall["worst"][0]), overall["worst"][1]], anyway=[*_said(theirs["worst"][0]), theirs["worst"][1]]),
         best=dict(plan=[*_said(overall["best"][0]), overall["best"][1]], anyway=[*_said(theirs["best"][0]), theirs["best"][1]]),
         meets=dict(plan=search.meets(overall["worst"][0]), anyway=search.meets(theirs["worst"][0]),
                    expected=search.meets(result), anyway_expected=search.meets(mine)),
-        results=results, room=[min(room), max(room)] if room else None, meets_rows=meets, steps=code.spent)
+        results=results, meets_rows=meets, steps=code.spent)
 
 
 def _turned(search, one, other):
@@ -581,13 +746,25 @@ def _turned(search, one, other):
 
 def _forgiving(search, name, row, plan, guess):
     """Where one numeric choice may go, the others at the best plan, and the claim still holds if things go as expected. With
-    each edge inside the range, the needs it breaks just past it."""
+    each edge inside the range, the needs it breaks just past it. Between two neighbouring settings that hold, the middle
+    is tried too, and each edge is halved, while TRIED runs last. Returns the stretches, the edges, and whether the runs
+    ran out."""
     code, whole = search.code, search.decide[name].get("whole")
-    meets = [search.meets(found["worst"][0]) for _, found in row]
-    why = []
+    known = {value: search.meets(found["worst"][0]) for value, found in row}
+    left, short, why = [TRIED], [False], []
 
     def ok(value):
+        left[0] -= 1
         return search.meets(code.run(plan | {name: int(value) if whole else float(value)}, guess))
+
+    seen = sorted(known)
+    for a, b in zip(seen, seen[1:]):
+        if known[a] and known[b] and (b - a > 1 if whole else True):
+            if left[0] <= 0:
+                short[0] = True
+                break
+            middle = (a + b) // 2 if whole else (a + b) / 2
+            known[middle] = ok(middle)
 
     def edge(inside, outside):
         # Fine enough that an edge the sentence names is the edge itself, to a billionth of the range.
@@ -595,16 +772,20 @@ def _forgiving(search, name, row, plan, guess):
             middle = (inside + outside) // 2 if whole else (inside + outside) / 2
             if middle in (inside, outside):
                 break
+            if left[0] <= 0:
+                short[0] = True
+                break
             inside, outside = (middle, outside) if ok(middle) else (inside, middle)
         why.append([inside, sorted(code.run(plan | {name: int(outside) if whole else float(outside)}, guess)[1]), outside])
         return inside
 
-    found, start = [], None
-    for i, held in enumerate(meets + [False]):
+    values, found, start = sorted(known), [], None
+    for i, value in enumerate([*values, None]):
+        held = value is not None and known[value]
         if held and start is None:
             start = i
         elif not held and start is not None:
-            found.append([row[start][0] if start == 0 else edge(row[start][0], row[start - 1][0]),
-                          row[i - 1][0] if i == len(row) else edge(row[i - 1][0], row[i][0])])
+            found.append([values[start] if start == 0 else edge(values[start], values[start - 1]),
+                          values[i - 1] if i == len(values) else edge(values[i - 1], values[i])])
             start = None
-    return found, why
+    return found, why, short[0]
