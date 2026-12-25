@@ -11,7 +11,7 @@
 // that the page works out from the returned rule instead of asking the engine. Every pull passes to the forms drawn for
 // the claim, and each form may put its own mark on the thread (milfoil/web/solvers/README.md, "The thread"). The figure
 // inks only the mark of the solver whose sentence is being read. Its size, scales and place never change.
-import {compare, isTree, work} from "./rule.js";
+import {compare, isComparison, isTree, work} from "./rule.js";
 import {compact, rerun} from "./rerun.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -63,7 +63,8 @@ export function ruleOf(checks, domain) {
     if (!gives || typeof gives !== "object" || !Array.isArray(gives[result]) || !isTree(gives[result][0])) continue;
     if (!Object.entries(gives).every(([k, ways]) => (k === result || names.includes(k)) && Array.isArray(ways) && ways.every(t => isTree(t)))) continue;
     if (!Array.isArray(reach) || reach.length !== 2 || !reach.every(finite) || !(reach[0] < reach[1])) continue;
-    if (rule.while && !(Array.isArray(rule.while) && rule.while.every(c => Array.isArray(c) && c.length === 3 && isTree(c[0]) && isTree(c[2])))) continue;
+    if (rule.while && !(Array.isArray(rule.while) &&
+      rule.while.every(c => Array.isArray(c) && c.length === 3 && isTree(c[0]) && isComparison(c[1]) && isTree(c[2])))) continue;
     const drawn = scales && Array.isArray(order) && order.length === names.length + 1 && new Set(order).size === order.length &&
       order.every(name => name === result || names.includes(name)) &&
       order.every(name => Array.isArray(scales[name]) && scales[name].length === 2 && scales[name].every(t => isTree(t)));
@@ -185,7 +186,11 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     return [name, Array.from({length:241}, (_, i) => { const v = lo + (hi - lo) * i / 240; return {v, ...unit[name](v)}; })
       .filter(p => finite(p.x) && finite(p.y))];
   }));
-  if (order.some(name => traced[name].length < 2)) return null;
+  // A scale with fewer than two places to draw draws no thread, and leaves nothing in the claim's item.
+  if (order.some(name => traced[name].length < 2)) {
+    figure.remove();
+    return null;
+  }
   let box = null, G = null;
   function frameBox() {
     const all = order.flatMap(name => traced[name]);
@@ -348,7 +353,8 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     const labels = [];
     for (const t of steps) {
       const fresh = [];
-      for (let i = Math.ceil(lo / t - 1e-9); i * t <= hi + 1e-9 * span; i++) {
+      // Counted, not only compared: on a range very narrow for its size, i passes 2 to the 53rd, and i++ moves it no more.
+      for (let i = Math.ceil(lo / t - 1e-9), n = Math.min(Math.ceil(span / t), 4096) + 2; n > 0 && i * t <= hi + 1e-9 * span; i++, n--) {
         const v = +(i * t).toPrecision(12);
         if ([...labels, ...stops].some(l => near(l.v, v, span))) continue;
         const c = {v, p:at(name, v), s:t, text:shown(v, t)};
@@ -370,8 +376,9 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     // Small ticks split each space between two labels evenly, as finely as leaves them apart.
     const minors = [];
     let split = null;
+    // Counted as the labels are, so that a step too small to move the value cannot hold the page.
     const fill = (a, b, size) => {
-      for (let v = a + size; v < b - size / 2; v += size) {
+      for (let v = a + size, n = Math.min(Math.ceil((b - a) / size), 4096) + 1; n > 0 && v < b - size / 2; v += size, n--) {
         const p = at(name, v), q = at(name, Math.min(b, v + size));
         if (p && far(p, q, 4.5) && labels.every(l => far(l.p, p, 3))) minors.push({v, p});
       }

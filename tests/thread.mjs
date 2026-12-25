@@ -74,6 +74,15 @@ for (const [tree, why] of [[["/", 1, 0], "dividing by zero"], [["^", -8, ["/", 1
   expect(Number.isNaN(work(tree, {})), `${why} has a value`);
 }
 expect(work(["^", -8, 3], {}) === -512, "a whole power of a negative number has no value");
+// A name every object has is no step and no comparison: a tree with one is refused, works out to nothing, and a condition
+// that compares by one does not hold. None of them throws.
+for (const name of ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "__defineGetter__"]) {
+  const tried = run => { try { return run(); } catch (e) { return "threw " + e.message; } };
+  expect(!isTree([name, 1]), `["${name}", 1] passes as a tree`);
+  const worked = tried(() => work([name, 1], {})), held = tried(() => compare(1, name, 2));
+  expect(Number.isNaN(worked), `["${name}", 1] works out to ${worked}`);
+  expect(held === false, `1 ${name} 2 holds: ${held}`);
+}
 for (const [tree, why] of [[["eval", "x"], "an unknown step"], [["+", 1], "a sum of one tree"], [2 ** 60, "an unsafe number"],
                            ["n".repeat(61), "a long name"], [["e", 1, 400], "a huge power of ten"], [1.5, "a fraction"],
                            [[], "an empty list"], [{x:1}, "an object"]]) {
@@ -101,6 +110,19 @@ expect(shown(2.1, 0.1) === "2.1" && shown(3, 1) === "3" && shown(-0.5, 0.5) === 
   expect(ruleOf(with_({names:["nope", ...rule.names]}), claim.domain) === null, "a rule over a quantity the claim lacks passes");
   expect(ruleOf(with_({reach:[rule.reach[1], rule.reach[0]]}), claim.domain) === null, "a reach upside down passes");
   expect(ruleOf(with_({order:undefined}), claim.domain)?.scales === null, "scales without their order are drawn");
+  for (const op of ["constructor", "__proto__", "toString", "<>", 3]) {
+    expect(ruleOf(with_({while:[[rule.names[0], op, 1]]}), claim.domain) === null, `a condition that compares by ${op} passes`);
+  }
+  const inherited = with_({gives:{...rule.gives, [rule.result]:[["__proto__", rule.names[0]]]}});
+  expect(ruleOf(inherited, claim.domain) === null, "a rule with a step every object has passes");
+  let threw = null;
+  try { drawThread({holder:new Element("div"), context:{claim, checks:inherited, model:cases.till.model}, add, button, icon})?.dispose(); }
+  catch (e) { threw = e.message; }
+  expect(threw === null, `a rule with a step every object has throws while the thread is drawn: ${threw}`);
+  // A scale a solver placed nowhere draws no thread, and leaves no figure in the claim's item.
+  const nowhere = with_({scales:{...rule.scales, [rule.order[0]]:[["/", 1, 0], ["/", 1, 0]]}}), item = new Element("div");
+  const none = drawThread({holder:item, context:{claim, checks:nowhere, model:cases.till.model}, add, button, icon});
+  expect(none === null && !item.querySelector("figure"), "a thread with a scale it cannot place left a figure in the claim's item");
   expect(ruleOf([{solver:"x", details:{says:"no rule"}}], claim.domain) === null, "a check without a rule gives one");
 }
 
@@ -402,6 +424,32 @@ for (const name of Object.keys(cases)) {
     }
   }
   delete Element.prototype.clientWidth;
+}
+
+// ---------------------------------------------------------------- A range very narrow for its size
+
+// Ten in a range near ten thousand million million: past 2 to the 53rd, a count of steps no longer moves. The ticks are
+// counted, so the page draws the thread and goes on. Drawn in a process of its own, so that a page that freezes fails.
+{
+  const {spawnSync} = await import("node:child_process");
+  const here = new URL(".", import.meta.url).href;
+  const script = `
+    const {Element} = await import(${JSON.stringify(here + "dom.mjs")});
+    globalThis.matchMedia = () => ({matches:true}); globalThis.innerHeight = 800;
+    globalThis.addEventListener = () => {}; globalThis.removeEventListener = () => {}; globalThis.requestAnimationFrame = () => 0;
+    const {drawThread} = await import(${JSON.stringify(here + "../milfoil/web/thread.js")});
+    const add = (parent, tag, cls = "", text = "") => {
+      const node = document.createElement(tag); node.className = cls; node.textContent = text; parent.append(node); return node;
+    };
+    const domain = {x:{low:1e16, high:1e16 + 10, best:1e16 + 5}, y:{low:0, high:1, best:0.5}};
+    const holder = new Element("div");
+    const drawn = drawThread({holder, context:{claim:{id:"narrow", statement:"R is small", domain, units:{}}, checks:[],
+      model:{formula:"x + y", quantities:domain, result:"r", claim:["<", 1]}}, add, button:(parent, text) => add(parent, "button", "", text),
+      icon:() => document.createElement("span"), key:"narrow"});
+    console.log(drawn ? "drawn " + holder.querySelectorAll("text").length + " labels" : "no thread");`;
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {timeout:30000, encoding:"utf8"});
+  expect(run.status === 0 && /^drawn/.test(run.stdout),
+         `a range very narrow for its size froze or broke the page: ${run.error?.code ?? ""} ${run.stdout} ${run.stderr?.slice(0, 300)}`);
 }
 
 // ---------------------------------------------------------------- Dragging an end, a kept pull and a saved one
