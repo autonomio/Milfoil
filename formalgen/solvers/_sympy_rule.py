@@ -402,10 +402,18 @@ def _charts(sp, left, right, middle, rule):
 
 def in_line(sp, scales, order, rule, result):
     """Whether the three points of every true case are in line: the determinant, written out and simplified to zero. One
-    with more operations than SymPy simplifies at once is not shown to be zero."""
+    with more operations than SymPy simplifies at once is not shown to be zero. Logs are first written out, as
+    log(b**e) = e*log(b) where b is positive, and each is taken as one unknown, so that the determinant cancels exactly.
+    One with a log left over is not simplified: simplify would write c*log(x) as log(x**c), and for the long numbers of a
+    chart's scales work out such a power as (1 + rate/12)**600000000."""
     (x0, y0), (x1, y1), (x2, y2) = (scales[name] for name in order)
     determinant = (x0 * (y1 - y2) - y0 * (x1 - x2) + x1 * y2 - x2 * y1).subs(result, rule)
-    return sp.count_ops(determinant) <= OPERATIONS and sp.simplify(sp.together(determinant)) == 0
+    if sp.count_ops(determinant) > OPERATIONS:
+        return False
+    written = sp.expand_log(determinant, deep=True)
+    if sp.cancel(sp.together(written.xreplace({log: sp.Dummy() for log in written.atoms(sp.log)}))) == 0:
+        return True
+    return not written.has(sp.log) and sp.simplify(sp.together(determinant)) == 0
 
 
 def _level(sp, name, x, low, high, result, w, back, reach):
