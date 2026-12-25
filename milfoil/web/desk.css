@@ -143,11 +143,10 @@ aside { display:flex; flex:none; flex-direction:column; width:min(355px,100%); b
 input[type=search], #rubric { background:var(--panel); padding:10px 12px; border:1px solid var(--edge); border-radius:10px }
 #rubric { margin-top:15px }
 #criterion { flex:1; overflow:auto }
-.item { display:flex; align-items:flex-start; padding:12px 4px; gap:12px; font-size:17px; cursor:pointer }
-.item p { color:var(--muted); font-size:15px; margin-top:4px; line-height:1.3 }
+.item { display:flex; align-items:flex-start; padding:5px 4px; gap:12px; font-size:17px; cursor:pointer; user-select:none }
 .item:hover, .item:has(:checked) { color:var(--blue) }
 .item input { margin-top:4px; accent-color:var(--blue); width:16px; height:16px; flex:none }
-.lenses .item { user-select:none; align-items:center; gap:9px; padding:3px 4px; min-height:25px; font-size:15px; line-height:1.2; border-radius:5px }
+.lenses .item { align-items:center; gap:9px; padding:3px 4px; min-height:25px; font-size:15px; line-height:1.2; border-radius:5px }
 .lenses .item input { width:14px; height:14px; margin:0 }
 .lenses .item:hover, .lenses .item:focus-within { background:var(--panel) }
 .lenses .item small { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap }
@@ -155,18 +154,17 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
 /* What the shown turn used, beside what the next turn will use. */
 #setup-note, #grades { margin:0; color:var(--muted); font-size:14px; line-height:1.35 }
 #grades { font-size:13px }
-/* A solver is picked by the question it answers. Its library follows in small print. */
-.item .library { margin-left:6px; color:var(--muted); font-size:13px; white-space:nowrap }
 .item .used {
   margin-left:8px; padding:1px 6px; border:1px solid var(--edge); border-radius:999px;
   color:var(--blue); font-size:12px; letter-spacing:.02em; white-space:nowrap
 }
-.lens-tip {
+/* What a lens or solver is for, once the pointer has rested on its name. */
+.item-tip {
   position:fixed; z-index:6; pointer-events:none; width:min(288px,100% - 16px); padding:10px 12px;
   background:var(--panel); border:1px solid var(--edge); border-radius:8px; box-shadow:0 6px 22px #0002;
   font-size:15px; line-height:1.35
 }
-.lens-tip p + p { margin-top:7px; color:var(--muted); font-size:14px }
+.item-tip p + p { margin-top:7px; color:var(--muted); font-size:14px }
 #apply { justify-content:space-between; border-top:1px solid var(--line); padding-top:15px }
 #save { margin:0 }
 #notice { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); background:var(--panel);

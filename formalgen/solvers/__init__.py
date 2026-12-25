@@ -63,9 +63,9 @@ class Card:
 
     name: str  # Its key in plans and saved inquiries, the same as its module's name.
     kind: str  # Evidence.kind
-    order: int  # Its place in every list shown to people.
+    order: int  # Its place in the catalog. Setup lists solvers by library name instead.
     library: str  # Its name in print, as "SymPy".
-    asks: str  # The question it answers, in a reader's words. People pick it by this.
+    asks: str  # The question it answers, in a reader's words. Setup shows it when a reader points at the library.
     always: str  # What it always does when picked.
     cannot: str  # What it can never do.
     model: Callable | None = None  # Claim -> Evidence on the shared small model.
