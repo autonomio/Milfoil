@@ -91,13 +91,13 @@ class SentenceTests(unittest.TestCase):
                                                        "first[.] .* It takes for granted that every value in your ranges is as likely as the next[.]$")
 
     def test_the_draws_give_back_its_odds_and_the_hundred_on_show(self):
-        for row, count, worth in ((self.shift, 4000, 0.871), (self.till, 20_000, 1.0)):
+        for row, count, worth in ((self.shift, 4000, 0.871), (self.till, 5000, 1.0)):
             shows = row["details"]["shows"]
-            self.assertLess(len(json.dumps(shows)), 200_000)
             self.assertEqual((shows["count"], shows["enough"], len(shows["show"])), (count, ENOUGH, SHOWN))
             self.assertAlmostEqual(shows["worth"], worth, delta=0.06)
             seen = draws.weigh(shows, 1.0)
-            self.assertEqual((seen["odds"], seen["show"]), (row["details"].get("after", row["details"]["before"]), shows["show"]))
+            self.assertLessEqual(abs(seen["odds"] - row["details"].get("after", row["details"]["before"])), 0.5 / count)
+            self.assertEqual(seen["show"], shows["show"])
             values, holds = draws.unpack(shows)
             self.assertEqual(list(values), [column["name"] for column in shows["columns"]])
             # Whether the claim holds is sent, not worked out again: a draw within one step of the limit could read the other way.
@@ -107,6 +107,16 @@ class SentenceTests(unittest.TestCase):
         before = self.shift["details"]["shows"]["before"]
         self.assertEqual((before["odds"], len(before["results"]), len(before["holds"])), (self.shift["details"]["before"], SHOWN, SHOWN))
         self.assertEqual(self.till["details"]["shows"]["columns"][0], dict(low=75, high=110, best=92.5, unit="s", name="seconds_to_serve"))
+
+    def test_the_draws_stay_near_45_kb_however_many_unknowns_there_are(self):
+        # The desk keeps each check's details.shows in the thread. A turn may ask PyMC twelve times, and the page fetches
+        # the thread again at each revision. With twelve unknowns and no results, PyMC sends 1,153 of its 20,000 draws.
+        twelve = [f"part_{i}" for i in range(12)]
+        rows = [self.shift, self.till, ask(dict(quantities={name: dict(low=0, high=10, unit="kg") for name in twelve}, result="total_weight",
+                                                unit="kg", formula=" + ".join(twelve), claim=[">", 60]))]
+        for row in rows:
+            self.assertLess(len(json.dumps(row["details"]["shows"])), 46_000, row["details"]["says"])
+        self.assertEqual([row["details"]["shows"]["count"] for row in rows], [4000, 5000, 1153])
 
     def test_fewer_draws_sent_still_give_its_odds_and_say_how_many_pymc_drew(self):
         # n unknowns from 0 to 10 and their sum, with no results: with four columns or more, fewer draws are sent.
@@ -217,7 +227,7 @@ class HandedOverTests(unittest.TestCase):
         self.assertEqual([column["name"] for column in shows["columns"]],
                          ["level_in_first_month", "monthly_rise", "monthly_swing", "sales_next_month"])
         self.assertTrue(all(column.get("own") for column in shows["columns"][:3]))
-        self.assertEqual(draws.weigh(shows, 1.0)["odds"], details["after"])
+        self.assertLessEqual(abs(draws.weigh(shows, 1.0)["odds"] - details["after"]), 0.5 / shows["count"])
         values, _ = draws.unpack(shows)
         self.assertAlmostEqual(float(np.mean(values["monthly_rise"])), details["learned"]["monthly_rise"][0], delta=0.01)
         self.assertIn("It takes for granted the rules and starting guesses in the code, and that no reported number was left out. "

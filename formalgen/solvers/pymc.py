@@ -28,7 +28,7 @@ from . import Card, Code
 SHOWN = 100  # Draws on show: one at each hundredth of the result.
 ENOUGH = 200  # Below this many draws' worth the page gives no odds, and says that PyMC has to draw again.
 ALONE = 2_000  # Draws' worth behind a result's own odds, which leaves them within about 2 points, 95% of the time.
-_ROOM = 160_000  # Characters for the draws, which keeps details.shows well inside its 256 KB.
+_ROOM = 40_000  # Characters for the draws. The desk keeps details.shows in the thread, so a claim's stays near 45 KB.
 _STEPS = 65535  # Each value goes as a whole step between the ends of its column, in two bytes.
 
 
