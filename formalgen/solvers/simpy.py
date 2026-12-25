@@ -102,7 +102,7 @@ def _prepare(spec, m, job, nodes, drawn):
         name: (np.asarray(m.draws[name])[chosen] if name in m.free else rng.uniform(row["low"], row["high"], RUNS)).tolist()
         for name, row in drawn.items()}, best={name: row["best"] for name, row in drawn.items()},
         ranges={name: [row["low"], row["high"]] for name, row in drawn.items()}, claim=[m.op, m.limit], scale=m.scale,
-        whole=100.0 if m.unit in ("%", "percent") else 1.0)
+        whole=100.0 if m.given_unit in ("%", "percent") else 1.0)
 
 
 def _mean(values):

@@ -134,27 +134,31 @@ def _time(unit):
 
 def matches(plan, m):
     """The steps work out the model's result for one run, so both must be the same kind of number, in the same unit."""
-    take, unit = plan["measure"]["take"], plan["unit"]
+    # The unit as the model gives it: its words leave it out where the result's name says it, as in wait_minutes.
+    take, unit, given = plan["measure"]["take"], plan["unit"], m.given_unit
     share = take in ("share over", "share within")
-    plain = m.unit in ("", "%", "percent")
-    if take.startswith("count") and m.unit in ("%", "percent"):
-        raise ValueError(f"The steps count people, but the result is in {m.unit}. Let the result be the count itself")
-    if share and not plain:
-        raise ValueError(f"The steps give a share, but the result is in {m.unit}. Let the result be the share, in % or with no unit")
-    if share or take.startswith("count"):
-        return
-    if plain:
-        raise ValueError(f"The steps give a time in {unit}, but the result has no unit of time. Let the result be that time itself, "
-                         f"in {unit}, never the chance of a yes: SimPy gives the chance")
-    # A unit the steps do not know could be anything, so a time in it is never taken for a time in another.
+    plain = given in ("", "%", "percent")
+    # Every measure reads its times in the steps' unit, and so do the words. A unit the steps do not know could be anything,
+    # so a time in it is never taken for a time in another.
     if not _time(unit):
         raise ValueError((f"The steps give a time in {unit}, which is not a unit of time they know" if unit else
                           "The steps give their times in no unit") + f". Write it as {_KNOWN}")
-    if not _time(m.unit):
-        raise ValueError(f"The result is in {m.unit}, which the steps do not know as a unit of time. Write the result's unit as {_KNOWN}")
-    if _time(unit) != _time(m.unit):
-        raise ValueError(f"The steps give a time in {unit}, but the result is in {m.unit.removesuffix('.')}. Write the steps and the result in "
-                         "the same unit")
+    said = unit.removesuffix(".")
+    if take.startswith("count") and given in ("%", "percent"):
+        raise ValueError(f"The steps count people, but the result is in {given}. Let the result be the count itself")
+    if share and not plain:
+        raise ValueError(f"The steps give a share, but the result is in {given.removesuffix('.')}. Let the result be the share, in % or "
+                         "with no unit")
+    if share or take.startswith("count"):
+        return
+    if plain:
+        raise ValueError(f"The steps give a time in {said}, but the result has no unit of time. Let the result be that time itself, "
+                         f"in {said}, never the chance of a yes: SimPy gives the chance")
+    if not _time(given):
+        raise ValueError(f"The result is in {given}, which the steps do not know as a unit of time. Write the result's unit as {_KNOWN}")
+    if _time(unit) != _time(given):
+        raise ValueError(f"The steps give a time in {said}, but the result is in {given.removesuffix('.')}. Write the steps and the result "
+                         "in the same unit")
 
 
 def plural(word):
@@ -272,7 +276,9 @@ def expected(world, margin=8):
         return world["together"]
     if "count" in world:
         return world["count"]
-    rate = world["until"] + sum((end - start) * (times - 1) for start, end, times in world["busier"] if times > 1)
+    # A busier stretch brings more only until the door closes.
+    until = world["until"]
+    rate = until + sum((min(end, until) - min(start, until)) * (times - 1) for start, end, times in world["busier"] if times > 1)
     mean = rate / world["every"]
     return int(min(PEOPLE + 1, math.ceil(mean + margin * math.sqrt(mean) + 2 * margin)))
 
@@ -570,8 +576,9 @@ def work(job):
     cols, called = columns(plan), plan["run"]
     best = numbers(plan, job["fixed"] | job["best"])
     need = max(expected(numbers(plan, values), 3) for values in _corners(plan, job))
-    # As many days as the luck the page keeps is likely to hold. The days that turn out not to fit are let go below.
-    days = max(1, min(DAYS, KEPT // (expected(best, 3) * len(cols)))) if cols else DAYS
+    # As many days as KEPT values hold for the people the busiest corner of the ranges is likely to bring, so that a pulled
+    # world nearly always replays. The corners count the best guess too. The days that turn out not to fit are let go below.
+    days = max(1, min(DAYS, KEPT // (need * len(cols)))) if cols else DAYS
     checked, differ, met, spent = 0, 0, 0, [0]
 
     def one(world, run, count):
@@ -667,6 +674,8 @@ def began(plan, world, record, unit):
     wait, k = max(waited, default=(0.0, None))
     if k is None or wait <= 0:
         rows = [(row[2] - row[1], k) for k, row in enumerate(step[who] for step in record["steps"]) if row]
+        if not rows:  # They needed none of the steps, so nothing began there.
+            return "", {}
         took, k = max(rows)
         usual = steps[k]["takes"]
         pick = "shortest" if plan["measure"]["take"] == "shortest" else "longest"
@@ -799,7 +808,8 @@ def read(model, m, job, got):
     from ..small_model import between, coarse, show
     from ..solver_minimums import _given, _listed, _odds, _start, _verdict
 
-    plan, unit = parse(job["steps"], job["known"]), job["steps"]["unit"]
+    plan = parse(job["steps"], job["known"])
+    unit = plan["unit"].removesuffix(".")  # A unit written min. reads 17 min in, never 17 min. in.
     results = np.array([math.nan if value is None else value for value in got["results"]])
     known = np.isfinite(results)
     runs = int(known.sum())
