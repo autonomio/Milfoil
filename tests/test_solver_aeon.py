@@ -5,8 +5,15 @@ import itertools
 import json
 import os
 from pathlib import Path
+import random
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import textwrap
+import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
 
@@ -94,6 +101,16 @@ class BindingTests(unittest.TestCase):
         self.assertIn("no arrow into a thing with a rule is marked alone, needed or ?", " ".join(aeon.GUIDE.split()))
         self.assertIn("and then no arrow into that thing is marked ?, alone or needed", aeon.BINDING)
 
+    def test_a_name_that_would_read_as_another_thing_off_is_refused(self):
+        # The review's drawing: no_rain pushes x up and rain holds it down, so both read "no rain" in every form of x.
+        both = small("no_rain ->? x", "rain -|? x", "x -> y", "y -> x", outside={"no_rain": "open", "rain": "open"})
+        self.refused(both, 'no_rain would read the same as rain off, which is written "no rain". Name no_rain for what it is when on')
+        self.refused(small("No_Rain ->? x", "rain -|? x", outside={"No_Rain": "open", "rain": "open"}), "No_Rain would read the same")
+        alone = small("no_rain ->? x", "x -> x", outside={"no_rain": "open"})  # Without rain drawn it reads as itself.
+        self.assertEqual(aeon.ways(aeon.binding(alone)), aeon_by_hand.from_binding(alone, changes=False)["ways"])
+        # The guide says so before anyone draws it.
+        self.assertIn("named for its on side (shut_down, not mood; dry_spell, not no_rain)", " ".join(aeon.GUIDE.split()))
+
     def test_every_mistake_is_refused_with_what_to_do(self):
         def change(edit):
             binding = copy.deepcopy(QUARREL)
@@ -164,6 +181,38 @@ class BindingTests(unittest.TestCase):
         given = {f"s{i}": {"is": True, "basis": "told", "source": "x"} for i in range(4)}
         self.assertEqual(aeon.ways(aeon.binding(small(*[f"s{i} -> x" for i in range(4)], outside=given))), 114)
         self.assertEqual(aeon.ways(aeon.binding(small(*[f"s{i} ->? x" for i in range(4)], outside=given))), 168)
+
+    def test_a_rule_is_worked_out_once_on_every_row_of_its_inputs(self):
+        # The review's drawing: two things with 14 arrows in, each with a rule of 400 characters. Each arrow was checked
+        # by working the rule out afresh on every row, 4.4 seconds of computing outside the watched process. Now each
+        # rule is worked out once on each of its 16,384 rows, and every arrow is read from that table.
+        names = [f"s{i}" for i in range(12)] + ["x", "y"]
+
+        def written(inputs):
+            terms = []
+            while True:
+                term = [inputs[(len(terms) + j) % len(inputs)] for j in range(3)]
+                text = " | ".join("(" + " & ".join(part) + ")" for part in terms + [term])
+                if len(text) > 400 or len(aeon._TOKEN.findall(text)) > 200:
+                    return " | ".join("(" + " & ".join(part) + ")" for part in terms)
+                terms.append(term)
+        wide = small(*[f"{name} -> x" for name in names], *[f"{name} -> y" for name in names],
+                     outside={name: "open" for name in names[:12]},
+                     rules={"x": dict(rule=written(names), basis="told", source="x"), "y": dict(rule=written(names[::-1]), basis="told", source="y")})
+        calls, depth, real = [0], [0], aeon._evaluate
+
+        def evaluate(tree, values):
+            calls[0] += depth[0] == 0
+            depth[0] += 1
+            try:
+                return real(tree, values)
+            finally:
+                depth[0] -= 1
+        with patch.object(aeon, "_evaluate", evaluate):
+            drawing = aeon.binding(wide)
+        self.assertEqual((len(drawing.arrows), aeon.ways(drawing), calls[0]), (28, 4096, 2 * 2 ** 14))
+        # The table reads each arrow's sign as before: a rule that lets an input hold it down is still refused.
+        self.refused(dict(wide, rules={"x": dict(rule="s0 & !s1", basis="told", source="x")}), "The rule for x lets s1 hold it down")
 
     def test_a_drawing_beyond_the_limits_is_refused_with_what_to_change(self):
         many = small(*[f"t{i} -> t{i + 1}" for i in range(14)], "t14 -> t0", trouble={"t0": True}, calm={"t0": False})
@@ -323,6 +372,110 @@ class RunTests(unittest.TestCase):
                       "no two together do; holding a off and b off together comes closest, in 132 of 160, as do two other pairs.",
                       found["says"])
 
+    def test_every_form_is_counted_and_no_two_read_alike(self):
+        # by_rule gives each open rule's counts in the order its forms are listed in open, so forms that read alike can no
+        # longer fold into one and drop their ways. Nor do any read alike: where names would make two forms the same words
+        # (rain_and_wind beside rain and wind, x_already_on beside x's own arrow), that rule writes its names as drawn.
+        weather = small("rain ->? x", "wind ->? x", "rain_and_wind ->? x", "x -> y", "y -> x",
+                        outside={"rain": "open", "wind": "open", "rain_and_wind": "open"})
+        itself = small("x ->? x", "x_already_on ->? x", "x -> y", "y -> x", outside={"x_already_on": "open"})
+        for binding, count, apart in [(weather, 148, ("x when rain and wind and y", "x when rain_and_wind and y")),
+                                      (itself, 14, ("x when x already on and y", "x when x_already_on and y"))]:
+            found = aeon.run(claim(binding)).details
+            forms = {row["thing"]: row["forms"] for row in found["open"]}
+            with self.subTest(count=count):
+                self.assertEqual((len(forms["x"]), len(set(forms["x"]))), (count, count))
+                self.assertLessEqual(set(apart), set(forms["x"]))
+                for row in found["changes"]:
+                    self.assertEqual([len(counts) for counts in row["by_rule"].values()], [len(words) for words in forms.values()])
+                    self.assertEqual({sum(counts) for counts in row["by_rule"].values()}, {row["ends"]})
+                grid = found["shows"]["grid"]
+                self.assertEqual(grid and {row["thing"]: row["forms"] for row in grid}, grid and forms)
+
+    def test_what_the_agent_reads_stays_small_at_the_limits(self):
+        # The review's largest drawing: 14 things named with 40 characters, two of them with 168 forms each, a chain of 7
+        # with the rule "all", 903,168 ways. With every form written out for every change, the agent read 3,065,333 bytes.
+        def name(stem, i):
+            return (stem + str(i) + "_" * 40)[:39] + "z"
+        s, x, y, r = [name("S", i) for i in range(5)], name("X", 0), name("Y", 0), [name("R", i) for i in range(7)]
+        rows = [f"{s[i]} ->? {x}" for i in range(4)] + [f"{s[i]} -|? {y}" for i in range(1, 5)] + [f"{x} -> {r[0]}"] + \
+            [f"{r[i]} -> {r[i + 1]}" for i in range(6)]
+        big = small(*rows, outside={name: "open" for name in s}, trouble={x: True, y: True}, calm={x: False},
+                    rules={name: dict(rule="all", basis="told", source="said so") for name in r})
+        found = aeon.run(claim(big))
+        self.assertEqual((found.status, found.details["ways"]), ("inconclusive", 903_168))
+        self.assertLess(len(json.dumps({key: value for key, value in found.details.items() if key != "shows"})), 200_000)
+
+    def test_what_the_change_hangs_on_is_weighed_by_share_and_agrees_with_the_room(self):
+        # The review's drawing: t0's 3 forms swing holding t1 on between 0 and 27 of 54 ways each, t2's 6 forms between 0
+        # and 18 of 27. Counted raw, t0 moved most; by share, t2 does, 0 to two thirds, and that is the room given.
+        binding = small("t0 -> t3", "t1 ->? t0", "t1 -|? t2", "t3 ->? t2", "t3 ->? t3", "t3 ->? t1",
+                        trouble={"t0": True, "t1": True, "t2": True}, calm={"t0": True, "t1": True, "t2": False})
+        found = aeon.run(claim(binding)).details
+        self.assertEqual((found["room"]["change"], found["hangs_on"]["thing"]), ("t1 on", "t2"))
+        self.assertIn("Whether holding t1 on for good works hangs most on how t2 combines its arrows", found["says"])
+        held = next(row for row in found["changes"] if (row["hold"], row["to"]) == ("t1", "on"))
+        shares = {thing: [count / (found["ways"] // len(counts)) for count in counts] for thing, counts in held["by_rule"].items()}
+        self.assertEqual(max(shares, key=lambda thing: max(shares[thing]) - min(shares[thing])), "t2")
+        self.assertEqual(found["room"]["ends"], [round(min(shares["t2"]), 6), round(max(shares["t2"]), 6)])
+
+    def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
+        self.assertIn("it says so, and names the best two together where they do better", " ".join(aeon.GUIDE.split()))
+        # The review's two drawings: a pair that only added a hold that changes nothing to the best single change, and a
+        # pair that held a fact the story gives. A pair is named only where it ends it in more ways than the best fair
+        # single change and than holding nothing, and never holds an outside fact as it is given.
+        def fact(value, why):
+            return {"is": value, "basis": "told", "source": why}
+        any_one = {"t1": dict(rule="any", basis="told", source="as told")}
+        no_better = small("t1 ->? t2", "t0 -| t1", rules=any_one, outside={"t0": fact(True, "as told")},
+                          trouble={"t0": True, "t2": True}, calm={"t0": False, "t2": True})
+        damp = small("rain -> damp", "heating -| damp", "damp -> damp", outside={"rain": fact(False, "a dry month"), "heating": "open"},
+                     trouble={"damp": True}, calm={"damp": False})
+        for binding, change in [(no_better, "Holding t0 off for good ends it from anywhere in 2 of 3, but no one change does in all 3"),
+                                (damp, "Holding heating on for good ends it from anywhere in 14 of 18, but no one change does in all 18")]:
+            with self.subTest(change=change):
+                found = aeon.run(claim(binding)).details
+                self.assertEqual((found["pairs"], aeon_by_hand.from_binding(binding, pairs=True)["pairs"]), ([], []))
+                self.assertIn(f"{change}, and no two together do better.", found["says"])
+                self.assertNotIn("comes closest", found["says"])
+        # Where no one thing held ends it in any way, a pair that ends it in some is counted in words of its own.
+        either = small("a -> a", "b -> b", "a -> x", "b -> x", "c -> x", outside={"c": "open"},
+                       rules={"x": dict(rule="any", basis="told", source="any one is enough")})
+        found = aeon.run(claim(either)).details
+        self.assertEqual(found["pairs"], aeon_by_hand.from_binding(either, pairs=True)["pairs"])
+        self.assertIn("No one thing held on or off for good ends it from anywhere, in any of the 2 ways; holding a off and b off "
+                      "together does in 1 of 2.", found["says"])
+
+    def test_two_held_together_agree_with_the_hand_on_random_drawings(self):
+        # The second way for the pairs: every pair held by hand in every way, for drawings made at random, with some
+        # outside facts given, so that a pair holding one as given would show.
+        rng, checked, named, none_better = random.Random(5), 0, 0, 0
+        while checked < 40:
+            names = [f"t{i}" for i in range(rng.randint(2, 5))]
+            rows = {(rng.choice(names), rng.choice(names)) for _ in range(rng.randint(2, 7))} | (
+                {("t0", "t0")} if rng.random() < 0.5 else set())
+            arrows = [arrow(f"{s} {rng.choice(['->', '->', '-|'])}{'?' if rng.random() < 0.3 else ''} {t}") for s, t in sorted(rows)]
+            drawn = list(dict.fromkeys(name for row in arrows for name in (row["arrow"].split()[0], row["arrow"].split()[2])))
+            into = {row["arrow"].split()[2] for row in arrows}
+            outside = {t: rng.choice(["open", {"is": True, "basis": "told", "source": "x"}, {"is": False, "basis": "told", "source": "x"}])
+                       for t in drawn if t not in into}
+            trouble = {drawn[0]: True}
+            calm = {drawn[0]: False} | ({drawn[-1]: rng.random() < 0.5} if rng.random() < 0.4 and len(drawn) > 1 else {})
+            binding = small(*arrows, outside=outside or None, trouble=trouble, calm=calm)
+            try:
+                if aeon.ways(aeon.binding(binding)) > 200:
+                    continue
+            except ValueError:
+                continue
+            checked += 1
+            found, hand = aeon.run(claim(binding)).details, aeon_by_hand.from_binding(binding, pairs=True)
+            with self.subTest(binding=binding):
+                self.assertEqual(found["pairs"], hand["pairs"])
+                named, none_better = named + bool(found["pairs"]), none_better + (found["pairs"] == [])
+        # Both kinds are there: pairs that do better, and pairs tried where none does.
+        self.assertGreaterEqual(named, 5)
+        self.assertGreaterEqual(none_better, 20)
+
     def test_a_long_list_of_loops_keeps_the_main_one_and_those_through_the_trouble(self):
         # Five things that each push every other make 84 loops; x and a push each other, one loop more and the only one
         # through x. The search finds it 65th, so a list cut at the first 40 found would leave it out.
@@ -402,12 +555,67 @@ class GuardTests(unittest.TestCase):
         self.assertIn("The search for loops stopped before it found one through the trouble.", none.details["says"])
         self.assertNotIn("No loop", none.details["says"])
 
-    def test_aeon_s_own_control_runs_only_where_the_work_stayed_small(self):
+    def test_the_hardest_search_for_loops_found_within_the_limits_runs_to_its_end(self):
+        # The search for loops stops after SEARCH steps and then says "at least". No drawing within the limits is known to
+        # take that many. The review's searches reached 78,323 steps. Annealing over drawings of 14 things and 40 arrows,
+        # with every rule given so that a thing may have more than four arrows in, reached 132,617, with this drawing: one
+        # thing outside leads in, so the search from each of the first few things goes through the rest again. So the
+        # wording is shown here on it, one step short.
+        arrows = [f"t{a} -> t{b}" for a, b in (pair.split(">") for pair in (
+            "0>1 1>2 2>3 1>3 3>4 5>6 6>7 3>7 3>8 5>9 3>10 4>11 3>12 4>13 4>12 5>8 6>8 6>10 7>4 7>10 7>12 8>6 8>7 8>10 "
+            "9>5 9>6 9>8 10>4 10>7 10>12 10>13 11>5 11>9 11>13 12>4 12>11 12>13 13>5 13>9 13>11").split())]
+        told = dict(basis="told", source="said so")
+        hardest = small(*arrows, outside={"t0": dict(told, **{"is": False})}, trouble={"t13": True}, calm={"t13": False},
+                        rules={f"t{i}": dict(told, rule="any") for i in range(1, 14)})
+        drawing = aeon.binding(hardest)
+        self.assertEqual((drawing.things, len(drawing.arrows)), (tuple(f"t{i}" for i in range(14)), aeon.ARROWS))
+        self.assertLess(132_617, aeon.SEARCH)
+        for limit, complete in [(aeon.SEARCH, True), (132_617, True), (132_616, False)]:
+            with patch.object(aeon, "SEARCH", limit):
+                self.assertEqual(aeon.loops(drawing)[1], complete)
+        whole = aeon.run(claim(hardest))
+        self.assertEqual((whole.details["loops_found"], whole.details["loops_complete"]), (1125, True))
+        self.assertIn("865 loops feed the trouble, the main one t13 → t11 → t13.", whole.details["says"])
+        with patch.object(aeon, "SEARCH", 132_616):
+            short = aeon.run(claim(hardest))
+        self.assertIn("At least 865 loops feed the trouble, the main one t13 → t11 → t13; the search for loops stopped before it "
+                      "had them all.", short.details["says"])
+        self.assertIn("The search for loops stopped after 132,616 steps, so the loops named may not be all of them.",
+                      short.limitations)
+
+    def changed_job(self, **more):
         made = aeon._job
-        with patch.object(aeon, "_job", lambda drawing: (lambda job, texts: (job | dict(control=0), texts))(*made(drawing))):
-            details = aeon.run(claim(WORKED["school_refusal"]["binding"])).details
+        return patch.object(aeon, "_job", lambda drawing: (lambda job, texts: (job | more, texts))(*made(drawing)))
+
+    def test_aeon_s_own_control_runs_only_where_the_work_stayed_small(self):
+        school = WORKED["school_refusal"]
+        with self.changed_job(control=0):
+            details = aeon.run(claim(school["binding"])).details
         self.assertFalse(details["checked_by_control"])
-        self.assertIsNone(details["pairs"])
+        # The pairs no longer come from AEON's control, so they are there all the same.
+        self.assertEqual(details["pairs"], school["expect"]["pairs"])
+
+    def test_two_held_together_take_their_steps_from_the_counted_budget(self):
+        # The review found AEON's own control working out the pairs, uncounted: 18 seconds of computing on one drawing
+        # whose counted work stayed under the gate. AEON's control now only cross-checks one thing held, and the pairs
+        # count their steps like everything else. Where the budget runs out, no pair is named and the sentence says why.
+        import biodivine_aeon as ba
+        school = WORKED["school_refusal"]
+        job, sizes, real = self.job(school["binding"]), [], ba.Control.phenotype_permanent
+
+        def control(*args, **options):
+            sizes.append(options.get("size_limit"))
+            return real(*args, **options)
+        with patch.object(ba.Control, "phenotype_permanent", control):
+            whole = _aeon_run.run(job)
+        self.assertEqual(sizes, [1])
+        self.assertEqual(whole["pairs"], school["expect"]["pairs"])
+        # One node of work fewer: every single change still fits, the pairs do not.
+        part = _aeon_run.run(job | dict(work=whole["work"] - 1))
+        self.assertEqual((part.get("pairs"), part.get("pairs_stopped"), part["changes"]), (None, True, whole["changes"]))
+        with self.changed_job(work=whole["work"] - 1):
+            details = aeon.run(claim(school["binding"])).details
+        self.assertEqual((details["ways"], details["pairs"]), (18, None))
         self.assertIn("two held together were not tried, as the drawing is too big for that", details["says"])
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
@@ -444,6 +652,136 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(seen["HOME"], seen["cwd"])
         self.assertIn("-P", seen["command"])
         self.assertEqual(seen["RAYON_NUM_THREADS"], "1")
+
+
+class DeskTests(unittest.TestCase):
+    """What the desk makes of a process that does not behave as AEON's does, shown with stand-ins put in its place. None
+    of these can be reached from what an agent draws; each is a fault, and each must end in an error that says which."""
+
+    def stand_in(self, code):
+        """The desk, running a stand-in written here in place of _aeon_run.py."""
+        box = Path(tempfile.mkdtemp(prefix="aeon-stand-in-"))
+        self.addCleanup(shutil.rmtree, box, ignore_errors=True)
+        (box / "_aeon_run.py").write_text("import json, os, resource, signal, sys, time\njob = json.load(sys.stdin)\n" +
+                                          textwrap.dedent(code))
+        return patch.object(aeon, "__file__", str(box / "aeon.py"))
+
+    def stopped(self, code, words, **limits):
+        """Runs the stand-in, and returns the error it ended in and the seconds the desk waited."""
+        started = time.monotonic()
+        with self.stand_in(code), patch.multiple(aeon, **{"SECONDS": aeon.SECONDS} | limits), \
+                self.assertRaisesRegex(ValueError, words) as caught:
+            aeon._isolated(aeon._job(aeon.binding(QUARREL))[0])
+        return str(caught.exception), time.monotonic() - started
+
+    def test_what_the_process_writes_is_read_only_so_far(self):
+        # The review's stand-ins drove the desk to a 1,554 MB peak with a 300 MB error, which then came back whole, and to
+        # 746 MB with 200 MB on the error stream. Now the answer is read up to its limit and the error stream's end kept.
+        for code, words in [('sys.stdout.write(json.dumps({"error": "y" * (40 << 20)}))', "^AEON wrote more than 1 MB, far more "
+                             "than any answer it gives, so it was stopped and none of it was read$"),
+                            ('sys.stderr.write("x" * (40 << 20)); sys.exit(1)', "^AEON could not run. x{300}$")]:
+            with self.subTest(code=code):
+                tracemalloc.start()
+                try:
+                    self.stopped(code, words, ANSWER=1 << 20)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 4 << 20)
+
+    def test_an_answer_that_is_not_what_aeon_gives_is_refused_and_says_why(self):
+        shaped = dict(ways=1, lasts=0, keeps=0, comes_back=0, calm_lasts=0, calm_anywhere=0, both=0, sure=0, starts=2, steps=0,
+                      work=0, changes=[], forms=[], variants=[], split={}, marks=None, checked=True, variants_stopped=False)
+        unread = "^AEON's answer could not be read"
+        for answer, words in [("[]", ": it is a list, not an object$"), ('"done"', ": it is text, not an object$"),
+                              ("{\"error\": 5}", ": its error is not text$"),
+                              ("{}", ": ways, lasts, keeps and 15 more are missing or of the wrong kind$"),
+                              ('{"ways": NaN}', r" \(NaN is not a number\)$"), ("not an answer", r" \(Expecting value"),
+                              (json.dumps(shaped | dict(ways="many")), ": ways is missing or of the wrong kind$"),
+                              (json.dumps(shaped | dict(checked=1)), ": checked is missing or of the wrong kind$"),
+                              (json.dumps(shaped | dict(starts=True)), ": starts is missing or of the wrong kind$"),
+                              (json.dumps(shaped | dict(pairs="none")), ": pairs is missing or of the wrong kind$")]:
+            with self.subTest(answer=answer[:40]):
+                self.stopped(f"sys.stdout.write({answer!r})", unread + words)
+        message, _ = self.stopped('print(json.dumps({"error": "x" * 5000}))', "^x+$")
+        self.assertEqual(len(message), 400)
+        self.assertEqual(aeon._read(json.dumps(shaped).encode()), shaped)
+
+    def test_a_stop_says_whether_it_was_the_limit_on_computing_or_something_else(self):
+        # Before, any kill read as the limit: "AEON was stopped after 120 seconds of computing".
+        for code, words in [("os.kill(os.getpid(), signal.SIGKILL)", r"^AEON was stopped by a signal from outside Milfoil "
+                             r"\(SIGKILL\) after \d+\.\d seconds of computing. Run the check again$"),
+                            ("os.kill(os.getpid(), signal.SIGXCPU)", r"from outside Milfoil \(SIGXCPU\)"),
+                            ("resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); os.kill(os.getpid(), signal.SIGSEGV)",
+                             r"^AEON broke \(SIGSEGV\) after \d+\.\d seconds of computing, and gave no answer$"),
+                            ("os.kill(os.getpid(), signal.SIGTERM)", r"from outside Milfoil \(SIGTERM\)")]:
+            with self.subTest(code=code):
+                self.stopped(code, words)
+        # A process that ignores the first stop is stopped all the same, GRACE seconds later; macOS itself does not.
+        message, waited = self.stopped("""
+            signal.signal(signal.SIGXCPU, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_CPU, (job["seconds"], job.get("hard", job["seconds"] + 1)))
+            while sum(resource.getrusage(resource.RUSAGE_SELF)[:2]) < 8:
+                pass
+            print(json.dumps({"error": "nobody stopped it"}))
+            """, "^AEON was stopped after one second of computing. Draw fewer things", SECONDS=1, GRACE=1)
+
+    def test_only_a_process_that_is_blocked_is_stopped_by_the_clock(self):
+        # The review's stand-in slept 25 s and held the desk 25 s: one that blocked for good would hold it for good.
+        message, waited = self.stopped('time.sleep(20); print(json.dumps({"error": "woke"}))', "^AEON was blocked for two seconds, "
+                                       "neither computing nor waiting to, so it was taken to be stuck and stopped. Run the check "
+                                       "again$", IDLE=2)
+        self.assertLess(waited, 10)
+        # One that computes is never cut short by the clock, however long it takes.
+        self.stopped("""
+            end = time.monotonic() + 5
+            while time.monotonic() < end:
+                pass
+            print(json.dumps({"error": "computed for five seconds"}))
+            """, "^computed for five seconds$", IDLE=2)
+        # Nor is one that waits its turn to compute without getting it, as on a busy machine at background priority, where
+        # starting Python alone took two minutes. Here the process sleeps, but the desk is told it is waiting to run.
+        sleeping = "time.sleep(4); print(json.dumps({'error': 'had its turn'}))"
+        with patch.object(aeon, "_usage", lambda pid: (1 << 20, 0.0, True)):
+            self.stopped(sleeping, "^had its turn$", IDLE=1)
+        with patch.object(aeon, "_usage", lambda pid: (1 << 20, 0.0, False)):
+            self.stopped(sleeping, "^AEON was blocked for one second", IDLE=1)
+
+    def test_the_desk_sees_whether_a_process_computes_or_is_blocked(self):
+        for code, runnable in [("while True: pass", True), ("import time; time.sleep(30)", False)]:
+            with self.subTest(runnable=runnable):
+                process = subprocess.Popen([sys.executable, "-c", code])
+                try:
+                    time.sleep(1.5)
+                    seen = [aeon._usage(process.pid) for _ in range(3)]
+                finally:
+                    process.kill()
+                    process.wait()
+                self.assertEqual([state for _, _, state in seen], [runnable] * 3)
+                self.assertTrue(all(memory > 1 << 20 for memory, _, _ in seen))
+                if runnable:
+                    self.assertGreater(seen[-1][1], 0)
+        self.assertIsNone(aeon._usage(process.pid))
+
+    def test_a_helper_left_holding_the_streams_is_not_waited_for(self):
+        # The review's stand-in left a helper holding its streams, and the desk waited 20 s for it. Now the desk stops
+        # reading once the process has ended, and whatever is left of its process group goes with it.
+        message, waited = self.stopped("""
+            helper = os.fork()
+            if helper == 0:
+                time.sleep(15)
+                os._exit(0)
+            print(json.dumps({"error": str(helper)}))
+            """, r"^\d+$")
+        self.assertLess(waited, 10)
+        for _ in range(50):
+            try:
+                os.kill(int(message), 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail(f"the helper {message} is still there")
 
 
 if __name__ == "__main__":

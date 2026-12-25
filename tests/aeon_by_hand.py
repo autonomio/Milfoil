@@ -166,13 +166,13 @@ def analyse(things, way, trouble, calm, held=None):
         sure=len(states) - len(reach_bad), starts=len(states))
 
 
-def tally(things, arrows, rules, given, trouble, calm, changes=True):
-    """Counts over every way, and for each single lasting change."""
+def tally(things, arrows, rules, given, trouble, calm, changes=True, pairs=False):
+    """Counts over every way, and for each single lasting change; with pairs, for two held together as well."""
     all_ways = list(ways(things, arrows, rules, given))
     base = [analyse(things, w, trouble, calm) for w in all_ways]
     out = dict(ways=len(all_ways), **{key: sum(r[key] for r in base) for key in ("lasts", "keeps", "comes_back", "calm_lasts", "calm_anywhere")})
     out["both"] = sum(r["lasts"] and r["calm_lasts"] for r in base)
-    if changes:
+    if changes or pairs:
         out["changes"] = {}
         for t in things:
             for v in (False, True):
@@ -180,10 +180,30 @@ def tally(things, arrows, rules, given, trouble, calm, changes=True):
                 out["changes"][f"{t}={'on' if v else 'off'}"] = dict(
                     ends=sum(r["calm_anywhere"] for r in rows), lasts=sum(r["lasts"] for r in rows),
                     calm_lasts=sum(r["calm_lasts"] for r in rows), sure=sum(r["sure"] for r in rows), starts=sum(r["starts"] for r in rows))
+    if pairs:
+        # Never what calm means, never an outside fact held as the story gives it, and a pair only where it ends it in more
+        # ways than the best such single change and than holding nothing.
+        facts = {t: v for t, v in given.items() if v != "open"}
+
+        def fair(hold):
+            return calm not in [{t: v} for t, v in hold.items()] + [hold] and all(facts.get(t) is not v for t, v in hold.items())
+        beat = max([out["calm_anywhere"]] + [row["ends"] for key, row in out["changes"].items()
+                                             if fair({key.split("=")[0]: key.endswith("=on")})])
+        out["pairs"] = None
+        if beat < out["ways"] and len(things) > 1:
+            found = []
+            for i, p in enumerate(things):
+                for q in things[i + 1:]:
+                    for a, b in product((False, True), repeat=2):
+                        if fair({p: a, q: b}):
+                            ends = sum(analyse(things, w, trouble, calm, {p: a, q: b})["calm_anywhere"] for w in all_ways)
+                            if ends > beat:
+                                found.append(dict(things=[p, q], on=[a, b], ends=ends))
+            out["pairs"] = [row for row in found if row["ends"] == max(r["ends"] for r in found)]
     return out
 
 
-def from_binding(binding, changes=True):
+def from_binding(binding, changes=True, pairs=False):
     """Every count for an AEON binding, worked out by hand. Rules are read with their own small reader."""
     arrows = []
     for row in binding["arrows"]:
@@ -194,7 +214,7 @@ def from_binding(binding, changes=True):
     for t, row in binding.get("rules", {}).items():
         rules[t] = row["rule"] if row["rule"] in ("all", "any") else _reader(row["rule"])
     given = {t: ("open" if v == "open" else v["is"]) for t, v in binding.get("outside", {}).items()}
-    return tally(things, arrows, rules, given, binding["trouble"]["when"], binding["calm"]["when"], changes)
+    return tally(things, arrows, rules, given, binding["trouble"]["when"], binding["calm"]["when"], changes, pairs)
 
 
 def _reader(text):

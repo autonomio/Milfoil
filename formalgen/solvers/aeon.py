@@ -8,7 +8,9 @@ for good does to that. Every number it returns counts ways the arrows could comb
 Milfoil checks the binding and writes the AEON text itself, then runs AEON in a process of its own (_aeon_run.py).
 """
 
+import contextlib
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cache
 from importlib import metadata, util
 from itertools import product
@@ -17,11 +19,13 @@ from math import comb, cos, pi, sin
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
 import site
 import subprocess
 import sys
 import tempfile
+import time
 
 from ..solver_evidence import Claim, Evidence
 from . import Card
@@ -39,7 +43,17 @@ WAYS = 1 << 20
 # Reaching either limit stops the process and returns an error, so neither ever changes an answer. Inputs within the
 # size limits stay far below both.
 SECONDS, MEMORY = 120, 2 << 30
+# A process that ignores the first stop is stopped GRACE seconds of computing later: by the system where it enforces the
+# hard limit, and from here where it does not, as on macOS.
+GRACE = 5
+# For faults only, so that neither ever changes an answer either. What AEON writes is read up to ANSWER bytes: its
+# answers within the size limits stay under 0.2 MB. A process that for IDLE seconds neither computes nor waits for its
+# turn to is blocked, and taken to be stuck. One that computes or waits to, however slowly on a busy machine, is never
+# cut short by the clock; only SECONDS of computing stop it.
+ANSWER, IDLE = 16 << 20, 120
 LOOPS = 40  # Loops listed. Every loop is still counted, up to the search limit below.
+# Steps of the search for loops, as a guard: no drawing within the limits above is known to need them all. The hardest
+# found, by a long search over drawings of 14 things and 40 arrows, takes 132,617 steps (tests/test_solver_aeon.py).
 SEARCH = 200_000
 # Each arrow is also left out once, to show which arrow the answer leans on, while the drawing stays this small.
 VARIANT_WAYS, VARIANT_THINGS = 4096, 10
@@ -71,16 +85,16 @@ GUIDE = """AEON: why does it keep happening?
 - Goes as deep as: every way the arrows could combine that fits their signs, from every start, with each thing held on and
   held off for good.
 - Always brings back: the loops that keep it going, and the one lasting change that ends it from anywhere, in how many of
-  the ways. Where no one change works in every way, it says so and names the best two together.
+  the ways. Where no one change works in every way, it says so, and names the best two together where they do better.
 - Going through the motions: drawing only the loop the person already named. Writing rules nobody stated, so that only
   one way is left.
-- How to draw: each thing is a state that is on or off, named for its on side (shut_down, not mood). Give a rule only
-  when someone said how the arrows into a thing combine; leave it out and every way is tried. When the story says one
-  push alone is enough to start or stop a thing ("with the heating on, the damp never comes back"), mark that arrow
-  alone; when a thing can only happen while another is there ("no damp without a leak"), mark that arrow needed. A
-  rule already says how its arrows combine, so no arrow into a thing with a rule is marked alone, needed or ?. The
-  rest stay open. Mark an arrow ? when it may not matter. trouble names the one to three things that make it the
-  trouble; calm says what is different when it is over.
+- How to draw: each thing is a state that is on or off, named for its on side (shut_down, not mood; dry_spell, not
+  no_rain). Give a rule only when someone said how the arrows into a thing combine; leave it out and every way is tried.
+  When the story says one push alone is enough to start or stop a thing ("with the heating on, the damp never comes
+  back"), mark that arrow alone; when a thing can only happen while another is there ("no damp without a leak"), mark
+  that arrow needed. A rule already says how its arrows combine, so no arrow into a thing with a rule is marked alone,
+  needed or ?. The rest stay open. Mark an arrow ? when it may not matter. trouble names the one to three things that
+  make it the trouble; calm says what is different when it is over.
 - When the topic resists, a rent that rises every year: no loop runs through it, so it lasts only while something
   outside holds it, and AEON says so.
 - Limit: each thing is on or off, and every way the arrows could combine counts once. "12 of 16" counts ways. It is never
@@ -292,14 +306,16 @@ def _rule(thing, row, into):
             tree = _parse_rule(words, inputs)
         except ValueError as error:
             raise ValueError(f"{what}: {error}") from None
-    rows = [dict(zip(inputs, values)) for values in product((False, True), repeat=len(inputs))]
-    for arrow in into:
-        flips = [(row, {**row, arrow.source: True}) for row in rows if not row[arrow.source]]
-        if not any(_evaluate(tree, low) != _evaluate(tree, high) for low, high in flips):
+    # The rule on every row of its inputs, worked out once. In row r, input i is on where bit k - 1 - i of r is set.
+    k = len(inputs)
+    table = [_evaluate(tree, dict(zip(inputs, values))) for values in product((False, True), repeat=k)]
+    for i, arrow in enumerate(into):
+        bit = 1 << (k - 1 - i)
+        flips = [(table[r], table[r | bit]) for r in range(1 << k) if not r & bit]
+        if not any(low != high for low, high in flips):
             raise ValueError(f"{what} never uses {arrow.source}, but the arrow {arrow.text} says it matters. Use it, "
                              "or mark the arrow ? if it may not matter")
-        wrong = any(_evaluate(tree, low) and not _evaluate(tree, high) for low, high in flips) if arrow.sign > 0 else any(
-            not _evaluate(tree, low) and _evaluate(tree, high) for low, high in flips)
+        wrong = any(low and not high for low, high in flips) if arrow.sign > 0 else any(not low and high for low, high in flips)
         if wrong:
             raise ValueError(f"{what} lets {arrow.source} {'hold it down' if arrow.sign > 0 else 'push it up'}, but the arrow "
                              f"{arrow.text} says it {'pushes it up' if arrow.sign > 0 else 'holds it down'}")
@@ -377,6 +393,12 @@ def binding(parameters):
     if len(things) > THINGS:
         raise ValueError(f"The arrows join {len(things)} things. AEON takes up to {THINGS} here. Merge things that always go "
                          "together, or leave out the ones furthest from the trouble")
+    for name in things:
+        # AEON's words write a thing that is off as "no ...", so no_rain would read the same as rain off.
+        twin = next((other for other in things if name[:3].lower() == "no_" and other.lower() == name[3:].lower()), None)
+        if twin:
+            raise ValueError(f"{name} would read the same as {twin} off, which is written \"no {label(twin)}\". Name {name} "
+                             f"for what it is when on, as dry_spell for no_rain, or draw only {twin}")
     pairs = [(arrow.source, arrow.target) for arrow in arrows]
     if len(set(pairs)) != len(pairs):
         twice = next(pair for pair in pairs if pairs.count(pair) > 1)
@@ -545,52 +567,179 @@ def _layout(drawing, rows, main):
     return places
 
 
-def _memory(pid):
-    """What a process holds now, in bytes."""
+def _usage(pid):
+    """What a process holds now, in bytes, the seconds it has computed so far, and whether it is computing or waiting for
+    its turn to; None once it is gone."""
     try:
-        return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        memory = int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+        return memory, (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), fields[0] == "R"
     except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        return int(shown or 0) * 1024
+        shown = subprocess.run(["ps", "-o", "rss=,time=,state=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        if len(shown) != 3:
+            return None
+        days, _, clock = shown[1].rpartition("-")
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = seconds * 60 + float(part)
+        return int(shown[0]) * 1024, seconds + 86_400 * int(days or 0), shown[2].startswith("R")
+
+
+def _child():
+    """AEON's own process: the file beside this one."""
+    return Path(__file__).with_name("_aeon_run.py")
+
+
+def _watch(process, given):
+    """Give AEON the job and read what it writes, watching its memory and its computing every half second. Returns its
+    answer as written, the end of what it said on its error stream, why it was stopped from here (None where it ended by
+    itself), and the seconds it computed."""
+    answer, said, sent = bytearray(), bytearray(), 0
+    watch = selectors.DefaultSelector()
+    for pipe, end in ((process.stdin, "job"), (process.stdout, "answer"), (process.stderr, "said")):
+        os.set_blocking(pipe.fileno(), False)
+        watch.register(pipe.fileno(), selectors.EVENT_WRITE if end == "job" else selectors.EVENT_READ, end)
+
+    def read(key):
+        """One read from AEON; False at the end of its stream, or where nothing more is waiting."""
+        try:
+            chunk = os.read(key.fd, 1 << 16)
+        except BlockingIOError:
+            return False
+        if not chunk:
+            watch.unregister(key.fd)
+            return False
+        if key.data == "answer":
+            answer.extend(chunk)
+        else:
+            said.extend(chunk)
+            del said[:-4096]  # Only the end of it is ever shown.
+        return True
+    computed, moved, looked = 0.0, time.monotonic(), 0.0
+    try:
+        while True:
+            # Once both its streams have ended it is about to be gone, so look for that often.
+            reading = any(key.data != "job" for key in watch.get_map().values())
+            for key, _ in watch.select(0.5 if reading else 0.02):
+                if key.data != "job":
+                    read(key)
+                    continue
+                try:
+                    sent += os.write(key.fd, given[sent:sent + (1 << 16)])
+                except BlockingIOError:
+                    continue
+                except BrokenPipeError:
+                    sent = len(given)
+                if sent >= len(given):
+                    watch.unregister(key.fd)
+                    process.stdin.close()
+            if len(answer) > ANSWER:
+                return answer, said, "long", computed
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            if pid:
+                process.returncode = os.waitstatus_to_exitcode(status)
+                # It has ended, so all it wrote is waiting. Nothing that outlives it is waited for.
+                for key in [key for key in watch.get_map().values() if key.data != "job"]:
+                    while len(answer) <= ANSWER and read(key):
+                        pass
+                return answer, said, "long" if len(answer) > ANSWER else None, usage.ru_utime + usage.ru_stime
+            now = time.monotonic()
+            if now - looked >= 0.5:
+                looked, seen = now, _usage(process.pid)
+                if seen and seen[0] > MEMORY:
+                    return answer, said, "memory", seen[1]
+                if seen and seen[1] >= SECONDS + GRACE:
+                    return answer, said, "computing", seen[1]
+                if seen and (seen[1] > computed or seen[2]):
+                    computed, moved = max(computed, seen[1]), now
+                elif now - moved > IDLE:
+                    return answer, said, "idle", computed
+    finally:
+        watch.close()
+
+
+def _read(answer):
+    """AEON's answer as Milfoil reads it: one object with every key it needs, or an error that says what was wrong."""
+    def number(word):
+        raise ValueError(f"{word} is not a number")
+
+    try:
+        got = json.loads(bytes(answer), parse_constant=number)
+    except ValueError as error:
+        raise ValueError(f"AEON's answer could not be read ({str(error)[:100]})") from None
+    if not isinstance(got, dict):
+        kind = {list: "a list", str: "text", bool: "true or false", type(None): "null"}.get(type(got), "a number")
+        raise ValueError(f"AEON's answer could not be read: it is {kind}, not an object")
+    if "error" in got:
+        if not isinstance(got["error"], str):
+            raise ValueError("AEON's answer could not be read: its error is not text")
+        raise ValueError(got["error"][:400] + (". The drawing is too big to work through: draw fewer things, give the rules of "
+                                               "the things with the most arrows in, or mark arrows alone or needed where the "
+                                               "story says so" if got.get("limit") is True else ""))
+
+    def fits(key, kind):
+        return isinstance(got[key], kind) and isinstance(got[key], bool) == (kind is bool)  # A count is never true or false.
+    wrong = [key for key, kind in _ANSWERED.items() if key not in got or not fits(key, kind)] + [
+        key for key, kind in _MAY_ANSWER.items() if key in got and not fits(key, kind)]
+    if wrong:
+        names = _listed(wrong, "and") if len(wrong) <= 3 else f"{', '.join(wrong[:3])} and {len(wrong) - 3} more"
+        raise ValueError(f"AEON's answer could not be read: {names} {'is' if len(wrong) == 1 else 'are'} missing or of the wrong "
+                         "kind")
+    return got
+
+
+# What every answer from AEON's process holds, and of what kind; and what some hold.
+_ANSWERED = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, sure=int,
+                 starts=int, steps=int, work=int, changes=list, forms=list, variants=list, split=dict, marks=(dict, type(None)),
+                 checked=bool, variants_stopped=bool)
+_MAY_ANSWER = dict(pairs=list, pairs_stopped=bool)
+# Signals that mean AEON itself broke, rather than being stopped from outside.
+_CRASHES = {signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE}
 
 
 def _isolated(job):
-    """Run AEON in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
+    """Run AEON in a process of its own, with none of this one's settings, keys or files, and watch it from here."""
     with tempfile.TemporaryDirectory(prefix="milfoil-aeon-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
                    RAYON_NUM_THREADS="1", OMP_NUM_THREADS="1")
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_aeon_run.py"))], cwd=box, env=env,
-                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=True)
-        given, heavy = json.dumps(job | dict(seconds=SECONDS)), False
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(_child())], cwd=box, env=env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            while True:
-                try:
-                    out, problem = process.communicate(given, timeout=0.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    given, heavy = None, heavy or _memory(process.pid) > MEMORY
-                    if heavy:
-                        os.killpg(process.pid, signal.SIGKILL)
+            given = json.dumps(job | dict(seconds=SECONDS, hard=SECONDS + GRACE)).encode()
+            answer, said, stopped, computed = _watch(process, given)
         finally:
-            if process.poll() is None:
+            # Whatever is left of its process group goes with it.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
+            if process.returncode is None:
                 process.wait()
-    if heavy:
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                pipe.close()
+    if stopped == "memory":
         size = f"{MEMORY >> 30} GB" if MEMORY >= 1 << 30 else f"{MEMORY >> 20} MB"
         raise ValueError(f"AEON needed more than {size} of memory. Draw fewer things, or give the rules of the things with the "
                          "most arrows in")
-    if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
+    if stopped == "idle":
+        raise ValueError(f"AEON was blocked for {_count(IDLE, 'second')}, neither computing nor waiting to, so it was taken to be "
+                         "stuck and stopped. Run the check again")
+    if stopped == "long":
+        raise ValueError(f"AEON wrote more than {ANSWER >> 20} MB, far more than any answer it gives, so it was stopped and none "
+                         "of it was read")
+    code = process.returncode
+    # The limit on its computing stops it with SIGXCPU, or with SIGKILL where that is ignored. Either only counts as the
+    # limit where it had computed that long; the same signals sent from anywhere else are said to be what they are.
+    if stopped == "computing" or code in (-signal.SIGXCPU, -signal.SIGKILL) and computed >= SECONDS - 1:
         raise ValueError(f"AEON was stopped after {_count(SECONDS, 'second')} of computing. Draw fewer things, or give the rules "
                          "of the things with the most arrows in")
-    if process.returncode:
-        raise ValueError(f"AEON could not run. {problem.strip()[-300:]}")
-    got = json.loads(out)
-    if "error" in got:
-        raise ValueError(got["error"] + (". The drawing is too big to work through: draw fewer things, give the rules of the "
-                                         "things with the most arrows in, or mark arrows alone or needed where the story says "
-                                         "so" if got.get("limit") else ""))
-    return got
+    if code < 0:
+        name = next((each.name for each in signal.Signals if each == -code), f"signal {-code}")
+        if -code in _CRASHES:
+            raise ValueError(f"AEON broke ({name}) after {computed:.1f} seconds of computing, and gave no answer")
+        raise ValueError(f"AEON was stopped by a signal from outside Milfoil ({name}) after {computed:.1f} seconds of computing. "
+                         "Run the check again")
+    if code:
+        raise ValueError(f"AEON could not run. {said.decode(errors='replace').strip()[-300:]}")
+    return _read(answer)
 
 
 _NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
@@ -635,11 +784,13 @@ def _held(thing, on):
     return f"{label(thing)} {'on' if on else 'off'}"
 
 
-def describe_form(drawing, form, table):
-    """A rule form in plain words: when the thing is on, from its smallest sets of pushes. Signs come from the arrows."""
+def describe_form(drawing, form, table, raw=False):
+    """A rule form in plain words: when the thing is on, from its smallest sets of pushes. Signs come from the arrows. raw
+    writes each name as drawn, underscores and all."""
+    write = (lambda name: name) if raw else label
     thing, inputs = form["thing"], form["inputs"]
     if not inputs:
-        return f"{label(thing)} is {'on' if table[0] else 'off'}"
+        return f"{write(thing)} is {'on' if table[0] else 'off'}"
     into = [arrow for arrow in drawing.arrows if arrow.target == thing]
     sign = {arrow.source: arrow.sign for arrow in into}
     rows = list(product((False, True), repeat=len(inputs)))
@@ -656,38 +807,50 @@ def describe_form(drawing, form, table):
             if len(active) == size and value[row_for(active)] and not any(group <= active for group in smallest):
                 smallest.append(active)
     # A thing's arrow into itself is what it already is.
-    part = {name: label(name) if sign[name] > 0 else f"no {label(name)}" for name in inputs} | (
-        {thing: f"{label(thing)} already {'on' if sign[thing] > 0 else 'off'}"} if thing in inputs else {})
+    part = {name: write(name) if sign[name] > 0 else f"no {write(name)}" for name in inputs} | (
+        {thing: f"{write(thing)} already {'on' if sign[thing] > 0 else 'off'}"} if thing in inputs else {})
     told = [arrow.source for arrow in into if arrow.source in inputs]  # The story's own order.
     if smallest == [{thing}]:
-        body = f"{label(thing)} stays as it is" if sign[thing] > 0 else f"{label(thing)} switches off when on and on when off"
+        body = f"{write(thing)} stays as it is" if sign[thing] > 0 else f"{write(thing)} switches off when on and on when off"
     elif not smallest:
-        body = f"{label(thing)} never"
+        body = f"{write(thing)} never"
     elif smallest == [set()]:
-        body = f"{label(thing)} always"
+        body = f"{write(thing)} always"
     elif len(smallest) == 1 and len(smallest[0]) == len(inputs) > 1:
-        body = f"{label(thing)} needs {'both' if len(inputs) == 2 else 'all of'} {_listed([part[n] for n in told], 'and')}"
+        body = f"{write(thing)} needs {'both' if len(inputs) == 2 else 'all of'} {_listed([part[n] for n in told], 'and')}"
     elif len(smallest) == len(inputs) > 1 and all(len(group) == 1 for group in smallest):
-        body = f"either {_listed([part[n] for n in told])} is enough for {label(thing)}"
+        body = f"either {_listed([part[n] for n in told])} is enough for {write(thing)}"
     else:
-        body = f"{label(thing)} when {', or when '.join(' and '.join(part[n] for n in told if n in group) for group in smallest)}"
+        body = f"{write(thing)} when {', or when '.join(' and '.join(part[n] for n in told if n in group) for group in smallest)}"
     deciding = [arrow for arrow in into if arrow.decides]
     if not deciding:
         return body
     if deciding[0].decides == "start":
-        names = _listed([label(arrow.source) for arrow in deciding])
-        return f"only {names} starts {label(thing)}" if not smallest else f"{names} alone starts {label(thing)}; otherwise {body}"
-    needs = _listed([label(a.source) if a.sign > 0 else f"no {label(a.source)}" for a in deciding], "and")
-    return f"{label(thing)} whenever there is {needs}" if smallest == [set()] else f"{label(thing)} needs {needs}; then {body}"
+        names = _listed([write(arrow.source) for arrow in deciding])
+        return f"only {names} starts {write(thing)}" if not smallest else f"{names} alone starts {write(thing)}; otherwise {body}"
+    needs = _listed([write(a.source) if a.sign > 0 else f"no {write(a.source)}" for a in deciding], "and")
+    return f"{write(thing)} whenever there is {needs}" if smallest == [set()] else f"{write(thing)} needs {needs}; then {body}"
 
 
-def _hang(drawing, got, change):
-    """The open rule or fact that moves this change's count most, with its strictest and loosest forms."""
+def _form_words(drawing, form):
+    """Every form of one open rule in words, no two alike. Where names make two forms read the same (rain_and_wind beside
+    rain and wind), that rule's names are written as drawn; should even those meet, each form is numbered."""
+    words = [describe_form(drawing, form, table) for table in form["tables"]]
+    if len(set(words)) < len(words):
+        words = [describe_form(drawing, form, table, raw=True) for table in form["tables"]]
+    if len(set(words)) < len(words):
+        words = [f"{text} (form {i + 1})" for i, text in enumerate(words)]
+    return words
+
+
+def _hang(drawing, got, change, words):
+    """The open rule or fact that moves this change most, with its strictest and loosest forms. Rules have different
+    numbers of forms, so each form of one covers a different number of ways: they are weighed by share, as _room does."""
     best = None
     for form in got["forms"]:
         each = got["ways"] // len(form["tables"])
         counts = change["split"][form["thing"]]
-        spread = max(counts) - min(counts)
+        spread = Fraction(max(counts) - min(counts), each)
         if spread and (best is None or spread > best[0]):
             low, high = counts.index(min(counts)), counts.index(max(counts))
             best = (spread, form, each, low, high, counts)
@@ -696,7 +859,7 @@ def _hang(drawing, got, change):
     _, form, each, low, high, counts = best
     first, second = sorted((low, high))
     return dict(thing=form["thing"], each=each, count=len(form["tables"]),
-                forms=[describe_form(drawing, form, form["tables"][j]) for j in (first, second)],
+                forms=[words[form["thing"]][j] for j in (first, second)],
                 ends=[counts[first], counts[second]])
 
 
@@ -744,15 +907,19 @@ def _says(drawing, got, rows, main, best, hang, complete=True):
     pairs = got.get("pairs") or []
     pair = pairs[0] if pairs else None
     both_held = pair and f"holding {_held(pair['things'][0], pair['on'][0])} and {_held(pair['things'][1], pair['on'][1])} together"
-    # Pairs that tie are all counted, so that the one named is never taken for the only one.
+    # Pairs that tie are all counted, so that the one named is never taken for the only one. A pair comes back only where
+    # it ends it in more ways than the best fair single change and than holding nothing.
     also = f", as {'does' if len(pairs) == 2 else 'do'} {_count(len(pairs) - 1, 'other pair')}" if len(pairs) > 1 else ""
     if pair and pair["ends"] == n:
         tail = f"; {both_held} does{also}"
-    elif pair:
+    elif pair and top:
         tail = f", and no two together do; {both_held} comes closest, in {_of(pair['ends'], n)}{also}"
+    elif pair:
+        tail = f"; {both_held} does in {_of(pair['ends'], n)}{also}"
     elif "pairs" in got:
-        tail = ", and no two together do either" if n == 1 else ", and no two together end it in any of them"
-    elif not got.get("checked", True):
+        tail = ", and no two together do better" if top else ", and no two together do either" if n == 1 else \
+            ", and no two together end it in any of them"
+    elif got.get("pairs_stopped"):
         tail = "; two held together were not tried, as the drawing is too big for that"
     else:
         tail = ""
@@ -767,7 +934,7 @@ def _says(drawing, got, rows, main, best, hang, complete=True):
                     f"; {both_held} does in {_of(pair['ends'], n)}{also}"
             elif "pairs" in got:
                 more = ", and no two held together do either"
-            elif not got.get("checked", True):
+            elif got.get("pairs_stopped"):
                 more = "; two held together were not tried, as the drawing is too big for that"
             else:
                 more = ""
@@ -832,7 +999,7 @@ def _bound(drawing):
         calm=dict(called=drawing.called["calm"], when=drawing.calm))
 
 
-def _shows(drawing, got, rows, main, complete, places, variants):
+def _shows(drawing, got, rows, main, complete, places, variants, words):
     def state(name, where):
         return where.get(name)
 
@@ -861,8 +1028,7 @@ def _shows(drawing, got, rows, main, complete, places, variants):
                     cuts=[i for i, loop in enumerate(listed) if row["thing"] in loop["things"]])
                for row in got["changes"]],
         pairs=got.get("pairs"), checked=got["checked"],
-        grid=None if got["marks"] is None else [dict(thing=form["thing"], forms=[describe_form(drawing, form, t) for t in form["tables"]])
-                                                for form in got["forms"]],
+        grid=None if got["marks"] is None else [dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
         drops=variants,
         risk=RISK)
 
@@ -874,8 +1040,9 @@ def _job(drawing):
     texts = [(i, text) for i, text in texts if text is not None]
     rest = {thing: _rest(into) for thing in drawing.things if thing not in drawing.rules
             for into in [[a for a in drawing.arrows if a.target == thing]] if any(a.decides for a in into)}
+    given = {thing: value for thing, (value, _, _) in drawing.outside.items() if value is not None}
     return dict(aeon=aeon_text(drawing), order=list(drawing.things), trouble=drawing.trouble, calm=drawing.calm, rest=rest,
-                variants=[text for _, text in texts]), texts
+                given=given, variants=[text for _, text in texts]), texts
 
 
 def run(claim: Claim) -> Evidence:
@@ -909,7 +1076,8 @@ def run(claim: Claim) -> Evidence:
     top = max((row["ends"] for row in fair), default=0)
     # A change is offered only where it ends the trouble in more ways than holding nothing does.
     best = [row for row in fair if row["ends"] == top] if top > got["calm_anywhere"] else []
-    hang = _hang(drawing, got, best[0]) if best and top < n else None
+    words = {form["thing"]: _form_words(drawing, form) for form in got["forms"]}
+    hang = _hang(drawing, got, best[0], words) if best and top < n else None
     status = "supported" if got["keeps"] == n else "counterexample" if got["keeps"] == 0 else "inconclusive"
     variants = [dict(arrow=i, ways=part["ways"], keeps=part["keeps"], lasts=part["lasts"], calm_lasts=part["calm_lasts"],
                      ends={f"{row['thing']}={'on' if row['on'] else 'off'}": row["ends"] for row in part["changes"]})
@@ -923,7 +1091,7 @@ def run(claim: Claim) -> Evidence:
             leans = dict(arrow=drawing.arrows[part["arrow"]].text, ends=part["ends"][key], ways=part["ways"], change=key)
     witness = None
     if status == "counterexample":
-        witness = dict(rules={form["thing"]: describe_form(drawing, form, form["tables"][0]) for form in got["forms"]},
+        witness = dict(rules={form["thing"]: words[form["thing"]][0] for form in got["forms"]},
                        note="One of the ways, each open rule at its strictest. In every way it dies down by itself.")
     details = dict(
         says=_says(drawing, got, rows, main, best, hang, complete),
@@ -937,9 +1105,7 @@ def run(claim: Claim) -> Evidence:
                       as_given=row["as_given"], ends=row["ends"],
                       keeps=row["keeps"], lasts=row["lasts"],
                       calm_lasts=row["calm_lasts"], sure_starts=row["sure"], starts=row["starts"],
-                      by_rule={form["thing"]: dict(zip((describe_form(drawing, form, t) for t in form["tables"]),
-                                                       row["split"][form["thing"]]))
-                               for form in got["forms"]})
+                      by_rule={form["thing"]: row["split"][form["thing"]] for form in got["forms"]})
                  for row in got["changes"]],
         best=[dict(hold=row["thing"], to="on" if row["on"] else "off", ends=row["ends"]) for row in best],
         pairs=got.get("pairs"), hangs_on=hang,
@@ -947,9 +1113,9 @@ def run(claim: Claim) -> Evidence:
                                                      if best else {})),
         leans_on_arrow=leans, arrows_left_out=variants if variants else None,
         arrows_left_out_complete=None if not texts else not got["variants_stopped"], checked_by_control=got["checked"],
-        open=[dict(thing=form["thing"], forms=[describe_form(drawing, form, t) for t in form["tables"]]) for form in got["forms"]],
+        open=[dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
         binding=_bound(drawing), engine=f"{ENGINE} {_installed()}", steps=got["steps"], work=got["work"],
-        shows=_shows(drawing, got, rows, main, complete, _layout(drawing, rows, main), variants))
+        shows=_shows(drawing, got, rows, main, complete, _layout(drawing, rows, main), variants, words))
     if len(json.dumps(details["shows"])) > 256_000:
         details["shows"] = None
     tested = () if _installed() == VERSION else (f"AEON {_installed()} is installed, but this solver was tested with {VERSION}.",)
