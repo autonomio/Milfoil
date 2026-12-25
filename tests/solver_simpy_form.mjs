@@ -13,6 +13,7 @@ Text.prototype.replaceWith ??= function (...nodes) {
 globalThis.matchMedia = () => ({matches: true});  // Reduced motion: the one move shows the day still.
 
 const {decode, each, glyph, holds, numbersAt, replay, show, taken} = await import("../milfoil/web/solvers/simpy.js");
+const {keepFocus} = await import("../milfoil/web/solver-forms.js");
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -156,6 +157,35 @@ for (const file of process.argv.slice(2)) {
     expect(there.dataset.state === "given" && said("simpy-tally").endsWith(tallied(fine)) &&
       said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
       `${where}, back on its own world the move plays as before: ${said("simpy-readout")}`);
+  }
+
+  // Every control the keyboard reaches has its own name, so the page gives it back the focus when it draws the claim
+  // again: in a form put where the page puts it, the one that had the focus has it again in the form drawn after it.
+  {
+    const frames = [], raf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    const room = new Element("div");
+    room.connected = true;
+    const drawn = () => {
+      const place = new Element("div");
+      place.className = "solver-form";
+      place.dataset.solver = "simpy";
+      room.replaceChildren(place);
+      show(place, check, {claim, checks: [check], model});
+      return [...place.descendants()].filter(node => node.tagName === "button" || node.tabIndex >= 0);
+    };
+    const reached = drawn(), named = reached.map(node => node.dataset.figureControl);
+    expect(named.every(control => control?.startsWith("simpy-")) && new Set(named).size === named.length, `${name}: the form's controls are named ${named}`);
+    for (const control of named.filter(Boolean)) {
+      room.querySelector(`[data-figure-control="${control}"]`).focus();
+      const back = keepFocus(room);
+      drawn();
+      back();
+      frames.splice(0).forEach(fn => fn());
+      const now = document.activeElement;
+      expect(now?.isConnected && now.dataset.figureControl === control, `${name}: ${control} has not got the focus back in the form drawn again`);
+    }
+    globalThis.requestAnimationFrame = raf;
   }
 }
 for (const failure of failures) console.log(failure);

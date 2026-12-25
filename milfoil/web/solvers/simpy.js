@@ -326,22 +326,25 @@ function steps(place, check, shows, context) {
   const svg = draw("svg", {class: "simpy-svg", role: "img"});
   figure.append(svg);
   svg.tabIndex = 0;
+  // Each control has its own name, so that the one that had the focus gets it back when the page draws the claim again.
+  svg.dataset.figureControl = "simpy-strip";
   const legend = make("p", "simpy-legend");
   const tools = make("div", "simpy-tools");
-  const button = (text, act, label) => {
+  const button = (name, text, act, label) => {
     const one = make("button", "simpy-button", text);
     one.type = "button";
+    one.dataset.figureControl = `simpy-${name}`;
     if (label) one.setAttribute("aria-label", label);
     one.addEventListener("click", act);
     tools.append(one);
     return one;
   };
-  button("‹", () => { stop(); turn(-1); }, `The ${run} before`);
-  const play = button(`Play the ${run}`, () => (playing ? stop() : start(true)));
-  button("›", () => { stop(); turn(1); }, `The ${run} after`);
-  button(`An ordinary ${run}`, () => { stop(); day = ordinary; person = null; paint(); });
+  button("before", "‹", () => { stop(); turn(-1); }, `The ${run} before`);
+  const play = button("play", `Play the ${run}`, () => (playing ? stop() : start(true)));
+  button("after", "›", () => { stop(); turn(1); }, `The ${run} after`);
+  button("ordinary", `An ordinary ${run}`, () => { stop(); day = ordinary; person = null; paint(); });
   const missed = worst !== null && !holds(shows.claim, shows.days[worst]);
-  if (worst !== null) button(missed ? "The biggest miss" : "The closest call", () => { stop(); day = worst; person = null; paint(); });
+  if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); day = worst; person = null; paint(); });
   const note = make("p", "simpy-note");
   root.append(title, tally, figure, readout, tools, legend, note);
   place.append(root);
