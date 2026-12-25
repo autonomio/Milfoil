@@ -537,6 +537,25 @@ class CodeSearchTests(unittest.TestCase):
         self.assertIn("For what you would do anyway, the worst it found is 10, with u0 0, u1 0, u2 0, u3 0, u4 0, u5 0 and u6 0.",
                       row["details"]["says"])
 
+    def test_last_bits_of_another_computer_s_maths_never_reach_the_code_s_evidence(self):
+        # Mathematically every plan gives 0; in floating point, a last bit either side, which another computer's cos and
+        # sin may round apart.
+        model = dict(quantities=dict(u=dict(low=0, high=1, best=0.5)), result="rest", formula="0 * u", claim=["<=", 1])
+        code = "def plan(x):\n    return x * (cos(u) ** 2 + sin(u) ** 2) - x\nrest = plan(x=5)"
+        job = fuller_model._job("scipy", dict(code=code, decide=dict(x=dict(low=0, high=10))), Model(model).decided())
+
+        def answer():
+            got = _scipy_run.work(job)
+            status, says, details, *_ = card("scipy").code.read(Model(model), Model(model).decided(), job, got)
+            return status, says, json.dumps(details, sort_keys=True)
+
+        here = answer()
+        bumped = {name: (lambda x, real=getattr(math, name): math.nextafter(real(x), math.inf) if hash(x) % 2 else real(x)) for name in ("cos", "sin")}
+        with patch.multiple(math, **bumped):
+            there = answer()
+        self.assertEqual(here, there)
+        self.assertNotRegex(here[2], r"\de-1\d")  # Nothing a millionth of a millionth from 0 is kept.
+
     def test_a_plan_cannot_change_what_the_code_made_outside_it_by_another_name(self):
         model, fuller = question("workshop")
         spec, back = fuller["scipy"], "    return 150"

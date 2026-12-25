@@ -799,10 +799,41 @@ def _same(job, one, other):
     return all(_choice(job, name, a) == _choice(job, name, b) for name, a, b in zip(job["decide"], one, other))
 
 
+def _settled(m, job, got):
+    """What the code's process found, with every result within a millionth of a millionth of the scale of the results at
+    0, every setting likewise against its range, and every number kept to 12 digits: no last bit that another computer
+    may round apart reaches the words or the page."""
+    width = {name: high - low for name, (low, high, _) in job["unknown"].items()} | {
+        name: row["high"] - row["low"] for name, row in job["decide"].items() if "options" not in row}
+    results = [got["value"][0], got["anyway"][0], *(row[0] for ends in (got["worst"], got["best"]) for row in ends.values()),
+               *(cell[k] for rows in (got["reach"], got["anyway_reach"]) for row in rows.values() for cell in row for k in (1, 3))]
+    size = max([abs(job["scale"]), abs(m.limit), *(abs(value) for value in results if isinstance(value, float))])
+
+    def result(value):
+        return _zero(value, size) if isinstance(value, float) else value
+
+    def setting(name, value):
+        return _zero(value, width[name]) if isinstance(value, float) and name in width else value
+
+    def cells(rows):
+        return {name: [[setting(name, cell[0]), result(cell[1]), cell[2], result(cell[3]), cell[4]] for cell in row] for name, row in rows.items()}
+
+    out = dict(got, value=[result(got["value"][0]), got["value"][1]], anyway=[result(got["anyway"][0]), got["anyway"][1]],
+               plan=[setting(name, value) for name, value in zip(job["decide"], got["plan"])], reach=cells(got["reach"]),
+               anyway_reach=cells(got["anyway_reach"]),
+               holds={name: [[setting(name, end) for end in pair] if isinstance(pair, list) else pair for pair in pairs]
+                      for name, pairs in got["holds"].items()})
+    for key in ("worst", "best"):
+        out[key] = {whose: [result(row[0]), row[1], {name: setting(name, value) for name, value in row[2].items()}]
+                    for whose, row in got[key].items()}
+    return _digits(out)
+
+
 def _read(model, m, job, got):
     """What the search of the plan found, in words, with the shared model as the common check."""
     from ..fuller_model import _allowed, _chance
 
+    got = _settled(m, job, got)
     order, needs = list(job["decide"]), job["needs"]
     best, anyway = got["plan"], [job["anyway"][name] for name in order]
     (value, broken), (mine, mine_broken) = got["value"], got["anyway"]
@@ -882,26 +913,12 @@ def _read(model, m, job, got):
             status = "inconclusive"
         else:
             says.append(f"For what you would do anyway, the formula alone gives {alone}, and the code's typical result, {typical}, lies inside it.")
-    # A value within a millionth of a millionth of its scale is 0, and every number keeps 12 digits: no last bit that
-    # another computer may round apart reaches the evidence.
-    size = max([abs(job["scale"]), abs(m.limit), *(abs(cell) for rows in (got["reach"], got["anyway_reach"]) for row in rows.values()
-                                                   for cells in row for cell in (cells[1], cells[3]) if cell is not None)])
-    width = {name: high - low for name, (low, high, _) in job["unknown"].items()} | {
-        name: row["high"] - row["low"] for name, row in job["decide"].items() if "options" not in row}
-
-    def cells(rows):
-        return {name: [[_zero(cell[0], width[name]) if name in width else cell[0], *(_zero(part, size) if isinstance(part, float) else part
-                                                                                  for part in cell[1:])] for cell in row]
-                for name, row in rows.items()}
-
     shows = _digits(dict(
         result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
         decide={name: dict(row, best=best[i], anyway=anyway[i]) for i, (name, row) in enumerate(job["decide"].items())},
         quantities={name: dict(low=low, high=high, best=guess, unit=job["units"][name]) for name, (low, high, guess) in job["unknown"].items()},
         plan=dict(value=value, mine=mine, how=got["how"], broken=broken),
-        reach=cells(got["reach"]), holds={name: [pair if not isinstance(pair, list) else [_zero(end, width[name]) for end in pair] for pair in pairs]
-                                         for name, pairs in got["holds"].items()},
-        anyway_reach=cells(got["anyway_reach"]), anyway_meets=got["anyway_meets"],
+        reach=got["reach"], holds=got["holds"], anyway_reach=got["anyway_reach"], anyway_meets=got["anyway_meets"],
         needs=[dict(text=text) for text in needs],
         worst=got["worst"], best=got["best"], meets=got["meets_rows"], token=m.reading(value),
         order=[*order, *job["unknown"]], rough=got["rough"]))

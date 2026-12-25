@@ -247,6 +247,9 @@ class _Search:
         self.combos = [dict(zip(names, values)) for names in [[name for name in self.order if name not in self.numeric]]
                        for values in product(*(self.decide[name]["options"] for name in names))]
         self.op, self.limit, self.scale = job["claim"][0], float(job["claim"][1]), float(job["scale"])
+        # Results closer than a millionth of a millionth of the claim's scale count the same, so that a last bit another
+        # computer may round apart never picks one plan, or one point, over another.
+        self.tol = 1e-12 * max(abs(self.scale), abs(self.limit))
         self.better = 1 if self.op in (">", ">=") else -1  # The way the person wants the result to go.
         self.anyway = job["anyway"]
         self.straight = bool(job.get("linear"))  # Read from the code, never from where it was tried.
@@ -268,7 +271,7 @@ class _Search:
         if not math.isfinite(value):
             return 4 * _HUGE
         if not any(place not in drop for place in broken):
-            return -self.better * value
+            return self._level(-self.better * value)
         if gaps is None:
             return 2 * _HUGE
         return _HUGE + sum(abs(gap) if kind == "Eq" else max(0.0, -gap) for place, gap, kind in gaps if place not in drop)
@@ -461,7 +464,12 @@ class _Search:
         value, broken, _ = found
         if any(place not in drop for place in broken):
             return math.inf
-        return -self.better * value if math.isfinite(value) else math.nan
+        return self._level(-self.better * value) if math.isfinite(value) else math.nan
+
+    def _level(self, value):
+        """A result in steps of the smallest difference that counts. Far beyond them a float's own steps are coarser."""
+        steps = value / self.tol if self.tol else math.inf
+        return round(steps) * self.tol + 0.0 if abs(steps) < 1e15 else value
 
     def _more(self, free, low, high):
         """Places every search of these unknowns tries too: with more than five, where every corner is no longer tried,
