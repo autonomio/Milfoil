@@ -9,6 +9,7 @@ through, and the atoms read from them or, with each of their terms, for their nu
 loads with this file, so it can be found without loading clingo.
 """
 
+import collections
 import itertools
 import json
 import re
@@ -322,6 +323,7 @@ class Program:
                     (signature.rsplit("/", 1) for signature in job["ask"])]
         self.claim = self._claim(job.get("claim"))
         self._check()
+        _ordered(self.entries)
 
     def _facts(self, item):
         for statement in item["statements"]:
@@ -370,7 +372,8 @@ class Program:
             raise Refused(f"{item['where']}: {error}") from None
         item["made"] = made
         item["read"] = read | set().union(*(_atoms(literal) for literal in rule.body))
-        item["constraint"] = rule.head.ast_type.name == "Literal" and rule.head.atom.ast_type.name == "BooleanConstant"
+        # A head that may not hold makes a rule forbid, as a rule without a head does: #false, or a comparison, as in X < 5.
+        item["constraint"] = rule.head.ast_type.name == "Literal" and rule.head.atom.ast_type.name in ("BooleanConstant", "Comparison")
 
     def _claim(self, text):
         if text is None:
@@ -415,6 +418,202 @@ class Program:
                 raise Refused(f"claim names {_sig(signature)}, but no fact or rule makes it true")
             shown.add(signature)
         self.shown = sorted(shown)
+
+
+# Terms the rules build on themselves. clingo orders two terms argument by argument, and where the first is not the
+# smaller it goes down both again the other way round, so ordering two terms nested D deep that differ near the bottom
+# costs it about D * D steps: 32 CPU-s for ten such terms 10,000 deep, compared each with each, while every count stays
+# far inside its limit. Nothing Milfoil counts sees that work, so a rule that orders such terms is declined before clingo
+# starts. Whether they can grow without end is read from the rules alone: each place an argument of an atom stands in, the
+# places its values come from, and how much deeper a rule nests them, with a cycle that nests them deeper each time round.
+
+_ORDERS = {"LessThan": "<", "LessEqual": "<=", "GreaterThan": ">", "GreaterEqual": ">="}
+
+
+def _held(term):
+    """Each variable in a term, with how many compound terms hold it there: in f(g(X),Y), X at 2 and Y at 1."""
+    found, todo = [], [(term, 0)]
+    while todo:
+        node, at = todo.pop()
+        kind = node.ast_type.name
+        if kind == "Variable":
+            found.append((node.name, at))
+        elif kind == "Function":
+            todo += [(argument, at + 1) for argument in node.arguments]
+        elif kind == "Pool":
+            todo += [(argument, at) for argument in node.arguments]
+        elif kind == "UnaryOperation":
+            todo.append((node.argument, at))
+        elif kind in ("BinaryOperation", "Interval"):
+            todo += [(node.left, at), (node.right, at)]
+    return found
+
+
+def _places(atom):
+    """The places of an atom's arguments, each with the term in it: (name, arity, positive, index)."""
+    found, todo = [], [(atom.symbol, True)]
+    while todo:
+        term, positive = todo.pop()
+        kind = term.ast_type.name
+        if kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+            todo.append((term.argument, not positive))
+        elif kind == "Pool":
+            todo += [(part, positive) for part in term.arguments]
+        elif kind == "Function":
+            found += [((term.name, len(term.arguments), positive, at), argument) for at, argument in enumerate(term.arguments)]
+    return found
+
+
+def _sources(literals, outer=None):
+    """Where each variable of these literals takes its values from: for each place, how many more compound terms hold
+    the value than hold the term in that place, the most it can be. X in t(f(X)) is one less deep than t's argument, and
+    Y in Y = f(X) one deeper than X."""
+    found = {name: dict(places) for name, places in (outer or {}).items()}
+
+    def add(name, place, over):
+        places = found.setdefault(name, {})
+        if over > places.get(place, -_DEEPEST):
+            places[place] = over
+            return True
+        return False
+    for literal in literals:
+        if literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom":
+            for place, term in _places(literal.atom):
+                for name, at in _held(term):
+                    add(name, place, -at)
+    equal = [literal.atom for literal in literals if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "Comparison"
+             and len(literal.atom.guards) == 1 and A.ComparisonOperator(literal.atom.guards[0].comparison).name == "Equal"]
+    for _ in range(len(equal)):  # each = passes values on one step, so as many rounds as there are reach every chain
+        for atom in equal:
+            for one, other in ((atom.term, atom.guards[0].term), (atom.guards[0].term, atom.term)):
+                for name, at in _held(one):
+                    for source, over in _held(other):
+                        for place, depth in list(found.get(source, {}).items()):
+                            add(name, place, min(_DEEPEST, depth + over - at))
+    return found
+
+
+_DEEPEST = 1 << 20  # deeper than any term written in a rule, so an offset never needs to be more
+
+
+def _contexts(rule):
+    """Each part of a rule with the literals that give its variables their values: the head's atoms, and the literals
+    of the body, of each condition and of each element of an aggregate, each with the sources of its variables."""
+    body = [literal for literal in rule.body if literal.ast_type.name == "Literal"]
+    outer = _sources(body)
+    found = [("body", None, list(rule.body), outer)]
+    head = rule.head
+    if head.ast_type.name == "Literal":
+        found.append(("head", head, [], outer))
+    elif head.ast_type.name in ("Aggregate", "Disjunction"):
+        found += [("head", element.literal, list(element.condition), _sources(element.condition, outer)) for element in head.elements]
+    elif head.ast_type.name == "HeadAggregate":
+        found += [("head", element.condition.literal, list(element.condition.condition), _sources(element.condition.condition, outer))
+                  for element in head.elements]
+    for literal in rule.body:
+        if literal.ast_type.name == "ConditionalLiteral":
+            found.append(("body", None, [literal.literal, *literal.condition], _sources(literal.condition, outer)))
+        elif literal.atom.ast_type.name == "BodyAggregate":
+            found += [("element", (literal.atom, element), list(element.condition), _sources(element.condition, outer))
+                      for element in literal.atom.elements]
+    if head.ast_type.name == "HeadAggregate":
+        found += [("element", (head, element), list(element.condition.condition), _sources(element.condition.condition, outer))
+                  for element in head.elements]
+    return found
+
+
+def _growing(entries):
+    """The places whose terms the rules can nest deeper without end, each with the place on a cycle that nests them:
+    those on a cycle of places that nests them deeper each time round, and every place that takes values from one."""
+    edges = []
+    for item in entries:
+        for statement in item["statements"]:
+            if statement.ast_type.name != "Rule":
+                continue
+            for kind, head, _, sources in _contexts(statement):
+                if kind != "head" or head is None or head.ast_type.name != "Literal" or head.atom.ast_type.name != "SymbolicAtom":
+                    continue
+                for place, term in _places(head.atom):
+                    for name, at in _held(term):
+                        edges += [(source, place, over + at) for source, over in sources.get(name, {}).items()]
+    places = {place for edge in edges for place in edge[:2]}
+    longest = dict.fromkeys(places, 0)
+    for _ in range(len(places)):  # the longest nesting along any path, which settles unless a cycle nests deeper
+        moved = False
+        for source, place, over in edges:
+            if longest[source] + over > longest[place]:
+                longest[place] = longest[source] + over
+                moved = True
+        if not moved:
+            return {}
+    reach = _reached(edges, {place for source, place, over in edges if longest[source] + over > longest[place]})
+    # A cycle that nests deeper has a rule on it that nests deeper: the place it makes is the one a reason names.
+    nesting = sorted({place for source, place, over in edges if over > 0 and source in reach and place in reach
+                      and source in _reached(edges, {place})})
+    grows = {place: place for place in nesting}
+    todo = collections.deque(nesting)
+    while todo:
+        here = todo.popleft()
+        for source, place, _ in edges:
+            if source == here and place not in grows:
+                grows[place] = grows[here]
+                todo.append(place)
+    return grows
+
+
+def _reached(edges, start):
+    """The places these edges lead to from start, start among them."""
+    found, todo = set(start), list(start)
+    while todo:
+        here = todo.pop()
+        for source, place, _ in edges:
+            if source == here and place not in found:
+                found.add(place)
+                todo.append(place)
+    return found
+
+
+def _ordered(entries):
+    """Refuse a rule that orders terms the rules can nest deeper without end: with <, <=, > or >= between two of them,
+    or with #min or #max over them, which orders each against the others."""
+    grows = _growing(entries)
+    if not grows:
+        return
+
+    def deep(term, sources):
+        return next((grows[place] for name, _ in _held(term) for place in sources.get(name, {}) if place in grows), None)
+    for item in entries:
+        for statement in item["statements"]:
+            if statement.ast_type.name != "Rule":
+                continue
+            for kind, part, literals, sources in _contexts(statement):
+                if kind == "element":
+                    aggregate, element = part
+                    function = A.AggregateFunction(aggregate.function).name
+                    terms = element.terms
+                    place = deep(terms[0], sources) if function in ("Min", "Max") and terms else None
+                    if place is not None:
+                        raise Refused(_ordering(item, f"takes the {'smallest' if function == 'Min' else 'largest'} of", place,
+                                                f"Take the #{function.lower()} of numbers instead"))
+                checked = literals + ([part] if kind == "head" and part is not None else [])
+                for literal in checked:
+                    if literal.ast_type.name != "Literal" or literal.atom.ast_type.name != "Comparison":
+                        continue
+                    left = literal.atom.term
+                    for guard in literal.atom.guards:
+                        operator = _ORDERS.get(A.ComparisonOperator(guard.comparison).name)
+                        one, other = deep(left, sources), deep(guard.term, sources)
+                        if operator and one is not None and other is not None:
+                            raise Refused(_ordering(item, f"orders with {operator}", one, "Compare numbers instead"))
+                        left = guard.term
+
+
+def _ordering(item, does, place, instead):
+    name, arity, positive, at = place
+    return (f"{item['where']} {does} terms that the rules nest deeper step after step, as they do in argument {at + 1} of "
+            f"{_sig((name, arity, positive))}. clingo's work to order two such terms grows with the square of how deep they "
+            f"are, and nothing counts that work before it starts. {instead}, such as the step each term was built at, or "
+            "test the terms with = or !=")
 
 
 # Building what is grounded. Every statement the input holds reaches clingo as the node clingo's parser made of it.
@@ -745,6 +944,14 @@ def _sum_probes(number, rule):
     return probes
 
 
+def _alone(literal):
+    """Whether a literal holds one range and no choice of values, so the values it goes through are the range's own and
+    _ranges counts them all. Two in one term, as in X = (1..1000,1..1000), go through every pair of their values, a million,
+    where _ranges adds 2,000, so such a literal is counted as clingo goes through it."""
+    kinds = [node.ast_type.name for node in _nodes(literal)]
+    return kinds.count("Interval") == 1 and "Pool" not in kinds
+
+
 def _ranged(literal):
     """Whether = gives a variable a range or a choice of values, as in X = 1..N or X = (1;2), each one more to go through."""
     return literal.atom.ast_type.name == "Comparison" and any(part.ast_type.name in ("Interval", "Pool") for part in _nodes(literal))
@@ -776,7 +983,7 @@ class Counts:
         ranged = any(_ranged(literal) for literal, _ in given if id(literal) in growing)
         if len(growing) < 2 and not ranged:
             return None
-        if len(growing) == 1 and all(_bounded(literal) for literal, _ in given if id(literal) in growing):
+        if len(growing) == 1 and all(_bounded(literal) and _alone(literal) for literal, _ in given if id(literal) in growing):
             return None  # _ranges counts it before clingo starts, and a count of its own would only go through it again
         kept, needs = [], set()
         for literal, new in reversed(given):
@@ -787,7 +994,7 @@ class Counts:
         if key not in self.seen:
             index, names = len(self.seen), itertools.count()
             body = [_moved(_unnamed(literal, names)) for literal in kept]  # each _ gets a name, so each value it stands for counts
-            variables = sorted(set().union(*(_variables(literal) for literal in body)) - {"_"})
+            variables = sorted(_outside(body) - {"_"})  # an aggregate's own variables stay inside it
             made = _atom("__try", self.number, index, *(A.Variable(_place(), name) for name in variables))
             read = _atom("__try", self.number, index, *(A.Variable(_place(), "_") for _ in variables))
             self.rules += [A.Rule(_place(), made, body), _rule(_atom("__counted", self.number, index), [read]),
@@ -935,11 +1142,14 @@ class Solver:
 
     budget, models, named, text = CONFLICTS, MODELS, NAMED, ANSWER
 
-    def __init__(self, program, statements, own=""):
-        said = []
-        statements = [*statements, *_own(own)]
+    def __init__(self, program, statements, own="", strict=True):
+        said, negated = [], set()
+        statements = [_positive(statement, negated) for statement in [*statements, *_own(own)]]
+        statements += _own(_clashes(negated, strict))
         written = sum(_ranges(statement) for statement in statements if not _mine(statement))
-        checks = sum(_ranges(statement) for statement in statements if _mine(statement))
+        # A choice's copy without its bounds goes through the choice's own ranges again, and is charged to the choice: a
+        # bounded choice holds as many values as an unbounded one, as the limit was set for the rules as written.
+        checks = sum(_ranges(statement) for statement in statements if _mine(statement) and not _loose(statement))
         if written + checks > GROUND:
             raise Grew(f"The ranges written in the rules go through {written:,} values before the search begins, more than the "
                        f"{GROUND:,} counted. Narrow the ranges, such as 1..1000, or split the question" if not checks else
@@ -1002,10 +1212,10 @@ class Solver:
         self.conf.solve_limit = str(Solver.budget)
         seen, found, enough = [], False, False
         if mode in ("brave", "cautious"):
-            result = self.ctl.solve(assumptions=list(assumptions), on_last=lambda model: seen.append(collect(model)))
+            result = self.ctl.solve(assumptions=_assumed(assumptions), on_last=lambda model: seen.append(collect(model)))
             found = bool(result.satisfiable)
         else:
-            with self.ctl.solve(assumptions=list(assumptions), yield_=True) as handle:
+            with self.ctl.solve(assumptions=_assumed(assumptions), yield_=True) as handle:
                 for model in handle:
                     found = True
                     if collect is not None and (item := collect(model)) is not None:
@@ -1031,7 +1241,7 @@ class Solver:
         self._room()
         self.conf.enum_mode, self.conf.models, self.conf.project, self.conf.opt_mode = "auto", "1", "no", "ignore"
         self.conf.solve_limit = str(Solver.budget)
-        with self.ctl.solve(assumptions=list(assumptions), yield_=True) as handle:
+        with self.ctl.solve(assumptions=_assumed(assumptions), yield_=True) as handle:
             result = handle.get()
             core = handle.core() if result.unsatisfiable else None
         self._spent()
@@ -1040,12 +1250,16 @@ class Solver:
         return core
 
     def literal(self, symbol):
-        found = self.ctl.symbolic_atoms[symbol]
+        found = self.ctl.symbolic_atoms[_as_grounded(symbol)]
         return found.literal if found is not None else None
 
     def fact(self, symbol):
-        found = self.ctl.symbolic_atoms[symbol]
+        found = self.ctl.symbolic_atoms[_as_grounded(symbol)]
         return found is not None and found.is_fact
+
+
+def _assumed(assumptions):
+    return [(_as_grounded(symbol), value) for symbol, value in assumptions]
 
 
 def _wrapped(program, numbers, could=False):
@@ -1100,8 +1314,126 @@ def _guarded(statement, *names):
     return statement.update(body=[*statement.body, *(_atom(*name) for name in names)])
 
 
+def _not(name):
+    return A.Literal(_place(), A.Sign.Negation, A.SymbolicAtom(A.Function(_place(), name, [], 0)))
+
+
+def _strict(number, statement, item):
+    """A rule as the search reads it. A rule that can rule a case out by itself holds that part of it only while
+    __strict does, as a rule without a head does, so the combinations of the unknowns that can arise are found without
+    it: the bounds of a choice, as in { works(P) : person(P) } = 1, and a disjunction whose every part has a condition,
+    which holds nothing where no condition holds. A clash between an atom and its classical negation is guarded where
+    the program is grounded (_positive)."""
+    if item["constraint"]:
+        return [_guarded(statement, ("__strict",))]
+    head = statement.head
+    if head.ast_type.name == "Aggregate" and (head.left_guard is not None or head.right_guard is not None):
+        loose = statement.update(head=head.update(left_guard=None, right_guard=None))
+        return [_guarded(statement, ("__strict",)), _moved(loose.update(body=[*loose.body, _not("__strict")]))]
+    if head.ast_type.name == "Disjunction" and head.elements and all(element.condition for element in head.elements):
+        body = list(statement.body)
+        outside = [A.Variable(_place(), name) for name in sorted(_outside(body) - {"_"})]
+        none, some = _atom("__none", number, *outside), _atom("__some", number, *outside)
+        free = A.ConditionalLiteral(_place(), _atom("__free", number, *outside), [none, _not("__strict")])
+        return [statement.update(head=head.update(elements=[*head.elements, free])),
+                _rule(none, [*body, some.update(sign=A.Sign.Negation)]),
+                *(_rule(some, [*body, *element.condition]) for element in head.elements)]
+    return [statement]
+
+
+def _loose(statement):
+    """Whether a statement is a choice's copy without its bounds, which holds only while __strict does not."""
+    return statement.ast_type.name == "Rule" and any(
+        literal.ast_type.name == "Literal" and literal.sign == A.Sign.Negation and literal.atom.ast_type.name == "SymbolicAtom"
+        and literal.atom.symbol.ast_type.name == "Function" and literal.atom.symbol.name == "__strict" for literal in statement.body)
+
+
+def _outside(literals):
+    """The variables a rule's literals share with the rest of it: in an aggregate only those of its guards, for a
+    variable that occurs only inside one of its elements belongs to that element alone."""
+    found = set()
+    for literal in literals:
+        atom = literal.atom if literal.ast_type.name == "Literal" else None
+        if atom is not None and atom.ast_type.name in ("BodyAggregate", "Aggregate"):
+            found |= set().union(*(_variables(guard.term) for guard in (atom.left_guard, atom.right_guard) if guard is not None))
+        elif literal.ast_type.name != "ConditionalLiteral":
+            found |= _variables(literal)
+    return found
+
+
+_NEGATED = "__neg"  # -a(X) as clingo is given it: __neg(a(X)), an atom of Milfoil's own
+
+
+def _positive(statement, negated):
+    """The statement with each classically negated atom written as an atom of Milfoil's own: -works(anna) as
+    __neg(works(anna)), each signature so written added to negated. clingo rules out every case where an atom and its
+    negation both hold, whether __strict is set or not. Written so, that clash is a constraint of Milfoil's own, which
+    __strict guards as it guards every other. Only atoms change: a term such as the -p(X) in __read(1,-p(X)) stays."""
+    kind = statement.ast_type.name
+    if kind == "SymbolicAtom":
+        return statement.update(symbol=_unnegated(statement.symbol, negated))
+    if kind in ("Function", "SymbolicTerm", "Variable", "UnaryOperation", "BinaryOperation", "Interval", "Pool"):
+        return statement
+    changes = {}
+    for key in statement.child_keys:
+        child = getattr(statement, key)
+        if child is not None:
+            changes[key] = _positive(child, negated) if isinstance(child, A.AST) else [_positive(part, negated) for part in child]
+    return statement.update(**changes) if changes else statement
+
+
+def _unnegated(term, negated):
+    kind = term.ast_type.name
+    if kind == "UnaryOperation" and A.UnaryOperator(term.operator_type).name == "Minus":
+        inner = term.argument
+        if inner.ast_type.name == "Pool":
+            return inner.update(arguments=[_unnegated(A.UnaryOperation(part.location, A.UnaryOperator.Minus, part), negated)
+                                           for part in inner.arguments])
+        if inner.ast_type.name == "Function":
+            negated.add((inner.name, len(inner.arguments)))
+            return A.Function(term.location, _NEGATED, [inner], 0)
+        if inner.ast_type.name == "SymbolicTerm" and inner.symbol.type == C.SymbolType.Function:
+            negated.add((inner.symbol.name, len(inner.symbol.arguments)))
+            return A.Function(term.location, _NEGATED, [inner], 0)
+        return term
+    if kind == "SymbolicTerm" and term.symbol.type == C.SymbolType.Function and term.symbol.negative:
+        negated.add((term.symbol.name, len(term.symbol.arguments)))
+        return term.update(symbol=C.Function(_NEGATED, [_flipped(term.symbol)]))
+    if kind == "Pool":
+        return term.update(arguments=[_unnegated(part, negated) for part in term.arguments])
+    return term
+
+
+def _flipped(symbol):
+    return C.Function(symbol.name, symbol.arguments, not symbol.positive)
+
+
+def _as_grounded(symbol):
+    """An atom as clingo holds it: a classically negated one as an atom of Milfoil's own (_positive)."""
+    return C.Function(_NEGATED, [_flipped(symbol)]) if symbol.type == C.SymbolType.Function and symbol.negative else symbol
+
+
+def _clashes(negated, strict):
+    """For each signature written classically negated, a constraint that an atom and its negation never both hold,
+    guarded by __strict as every constraint is, where the program has it."""
+    found = []
+    for name, arity in sorted(negated):
+        terms = f"({','.join(f'_C{k}' for k in range(arity))})" if arity else ""
+        found.append(f":- {name}{terms}, {_NEGATED}({name}{terms}){', __strict' if strict else ''}.")
+    return " ".join(found)
+
+
 def _show(signatures):
-    return " ".join(f"#show {_sig(signature)}." for signature in signatures)
+    """What to show of the atoms asked about. A classically negated atom is shown as the term it stands for, -a(X),
+    wherever Milfoil's own __neg(a(X)) holds."""
+    shown = []
+    for name, arity, positive in signatures:
+        if positive:
+            shown.append(f"#show {name}/{arity}.")
+        else:
+            terms = f"({','.join(f'_S{k}' for k in range(arity))})" if arity else ""
+            shown.append(f"#show -{name}{terms} : {_NEGATED}({name}{terms}).")
+    return " ".join(shown)
 
 
 _TOO_MANY_TERMS = ("Milfoil read more than {named:,} atoms and the terms in them, checking the numbers the rules made and reading "
@@ -1198,18 +1530,21 @@ def _parts(symbol):
 
 
 _KEYS = {}  # each atom's place among the atoms an answer lists, worked out once
+_RANKS = {}  # each term's rank at each level it sits at, in each order, so equal arguments share one rank
+LEVELS = 3  # how many levels below an atom go in clingo's order exactly, such as the 9 in late(date(2026,9,30))
 
 
 def _order(symbol):
     """An atom's place among the atoms an answer lists: clingo's own order, by its signature and then its arguments, a
-    number by its value and a constant or a string by its characters, except that two terms nested inside an argument,
-    alike in signature, go the shorter first and then by their text. So terms that grow at each step are listed smallest
-    first. clingo's own comparison of two deep atoms costs the square of their depth, counted nowhere. This one costs no
-    more than their text, which is counted before anything is built from it."""
+    number by its value and a constant or a string by its characters, as far as LEVELS levels into its arguments, so
+    p(g(-3)) comes before p(g(3)), and date(2026,9,30) before date(2026,10,1). Below that, two terms alike in signature
+    go the shorter first and then by their text, so terms that grow at each step are listed smallest first. clingo's own
+    comparison of two deep atoms costs the square of their depth, counted nowhere. This one costs no more than their
+    text, which is counted before anything is built from it, and a term many atoms share is ranked once."""
     key = _KEYS.get(symbol)
     if key is None:
         _text(symbol)
-        key = _KEYS[symbol] = _rank(symbol, lambda term: tuple(_rank(argument, _written_out) for argument in term.arguments))
+        key = _KEYS[symbol] = _ranked(symbol, 0, True)
     return key
 
 
@@ -1219,9 +1554,22 @@ def _written_out(term):
 
 
 def _shallow(symbol):
-    """The same order as far as the signature of a term nested inside an argument, and no further. Nothing is written
-    out for it, so atoms alike that far keep the order they came in."""
-    return _rank(symbol, lambda term: tuple(_rank(argument, lambda nested: ()) for argument in term.arguments))
+    """The same order as far as LEVELS levels into an atom's arguments, and no further. Nothing is written out for it,
+    so atoms alike that far keep the order they came in."""
+    return _ranked(symbol, 0, False)
+
+
+def _ranked(symbol, level, written):
+    """A term's rank as it sits level levels below an atom, worked out once for each: exact as far as LEVELS, and below
+    that by its length and text where written, or by nothing."""
+    found = _RANKS.get((symbol, level, written))
+    if found is None:
+        if level < LEVELS:
+            found = _rank(symbol, lambda term: tuple(_ranked(argument, level + 1, written) for argument in term.arguments))
+        else:
+            found = _rank(symbol, _written_out if written else lambda term: ())
+        _RANKS[(symbol, level, written)] = found
+    return found
 
 
 def _rank(symbol, inner):
@@ -1267,8 +1615,7 @@ def work(job):
         counts = Counts(number)
         for statement in item["statements"]:
             if item["section"] == "rules":
-                counted = counts.rule(statement)
-                rules.append(_guarded(counted, ("__strict",)) if item["constraint"] else counted)
+                rules += _strict(number, counts.rule(statement), item)
             found = _number_probes(number, statement)
             if statement.body:
                 found += _silent_probes(number, statement, stated)
@@ -1277,7 +1624,7 @@ def work(job):
         probes += counts.rules
     probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
     main = Solver(program, [*facts, *choices, *rules, *probes],
-                  "#external __strict. #show __wrap/1. #show __rem/1. " + _show(program.shown))
+                  "#external __strict. #show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
     arises = [main.literal(atom) is not None for atom in unknown]
 
     def fixed(mask):
@@ -1287,13 +1634,16 @@ def work(job):
     def opened(model):
         return sum(1 << k for k in range(len(unknown)) if model.contains(C.Function("__open", [C.Number(k)])))
 
-    noted = {"__wrap": set(), "__rem": set()}
+    noted, held = {"__wrap": set(), "__rem": set()}, [0]
 
     def shown(model):
-        found = []
+        """The atoms a model shows, with Milfoil's own taken out: the unknowns whose condition holds go to held."""
+        found, held[0] = [], 0
         for symbol in model.symbols(shown=True):
             if symbol.name in noted:
                 noted[symbol.name].add(symbol.arguments[0].number)
+            elif symbol.name == "__open":
+                held[0] |= 1 << symbol.arguments[0].number
             else:
                 found.append(symbol)
         return found
@@ -1315,6 +1665,9 @@ def work(job):
         if not found:
             continue
         must, _ = main.solve(fixed(mask), mode="cautious", models=0, collect=shown)
+        # Whose condition holds, as the rules have it: in every case of the combination. The pass that found it could
+        # arise holds without what only forbids, such as a choice's bounds, so its model can leave out what they make.
+        combos[mask] = held[0]
         may, must = sorted(may[-1], key=_order), sorted(must[-1], key=_order)
         for symbol in may:
             atoms.setdefault(_text(symbol), symbol)
@@ -1342,6 +1695,8 @@ def work(job):
     _doubts(program, [*facts, *choices, *rules, *probes], unknown, arises, silent, reference, combos, out, atoms)
     # Every atom once, in the order each answer lists its atoms in, so the parent can list them so too.
     out["atoms"] = {text: _parts(symbol) for text, symbol in sorted(atoms.items(), key=lambda item: _order(item[1]))}
+    if program.claim is not None:
+        out["claim"] = str(program.claim)  # as clingo writes it, as every atom of the answer is written
     out["conflicts"] = CONFLICTS - Solver.budget
     out["models"] = MODELS - Solver.models
     out["named"] = NAMED - Solver.named
@@ -1356,7 +1711,7 @@ def _give_up(program, unknown, arises, ruled, cases, out):
         statements += [_guarded(statement, ("__keep", k)) if k in givable else statement for statement in item["statements"]]
     statements += [item["statements"][0] for item in program.unknowns]
     own = " ".join(f"{{ __keep({k}) }}. :~ not __keep({k}). [1@0,{k}]" for k in givable) + " #project __keep/1. #show __keep/1."
-    solver = Solver(program, statements, own)
+    solver = Solver(program, statements, own, strict=False)  # here every rule holds in full, and so does every clash
     keep = {k: C.Function("__keep", [C.Number(k)]) for k in givable}
     literal = {k: solver.literal(atom) for k, atom in keep.items()}
 

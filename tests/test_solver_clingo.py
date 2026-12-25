@@ -8,11 +8,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -38,6 +40,15 @@ def run(parameters):
 
 def plain(evidence):
     return json.dumps(asdict(evidence), sort_keys=True, ensure_ascii=False)
+
+
+def ordered(atoms):
+    """Atoms as the process lists them, worked out in this process."""
+    from formalgen.solvers import _clingo_run as child
+    import clingo
+    with patch.object(child, "C", clingo), patch.object(child, "_TEXTS", {}), patch.object(child, "_SIZES", {}), \
+            patch.object(child, "_KEYS", {}), patch.object(child, "_RANKS", {}), patch.object(child.Solver, "text", 1 << 24):
+        return [str(atom) for atom in sorted(atoms, key=child._order)]
 
 
 # Second methods. None of them uses clingo: each works the question out from its sources in plain Python.
@@ -985,21 +996,23 @@ class ThirdReviewTests(unittest.TestCase):
             self.assertEqual(evidence.status, "supported", evidence.details)
             self.assertEqual((evidence.details["silent_read"], len(evidence.details["silent"])), (3001, 64))
 
-    def test_atoms_are_listed_as_clingo_orders_them_but_inside_a_nested_term(self):
-        from formalgen.solvers import _clingo_run as child
+    def test_atoms_are_listed_as_clingo_orders_them_three_levels_down(self):
         import clingo
         F, N, S = clingo.Function, clingo.Number, clingo.String
         T = clingo.Tuple_
         atoms = [F("p", [F("f", [N(10)])]), F("p", [N(10)]), F("q"), F("p", [S("s")]), F("p", [F("f", [N(2)])]), F("p", [N(2)]),
                  F("q", [], False), F("p", [N(1), N(1)]), F("p", [F("a")]), F("p", [N(1)], False), F("p", [T([N(1), N(10)])]),
                  F("p", [T([N(2), N(1)])]), F("p", [F("g", [F("g", [F("z")])])]), F("p", [F("g", [F("z")])])]
-        with patch.object(child, "C", clingo), patch.object(child, "_TEXTS", {}), patch.object(child, "_SIZES", {}), \
-                patch.object(child, "_KEYS", {}), patch.object(child.Solver, "text", 1 << 20):
-            listed = [str(atom) for atom in sorted(atoms, key=child._order)]
-        # Numbers by their value, as clingo orders them. Two nested terms of one signature go the shorter first, so
-        # (2,1) before (1,10), where clingo puts (1,10) first, and then by their text.
-        self.assertEqual(listed, ["q", "-q", "p(2)", "p(10)", "p(a)", 'p("s")', "p(f(2))", "p(f(10))", "p(g(z))", "p(g(g(z)))",
-                                  "p((2,1))", "p((1,10))", "p(1,1)", "-p(1)"])
+        # Numbers by their value, as clingo orders them, inside nested terms too, so (1,10) before (2,1).
+        self.assertEqual(ordered(atoms), ["q", "-q", "p(2)", "p(10)", "p(a)", 'p("s")', "p(f(2))", "p(f(10))", "p(g(z))",
+                                               "p(g(g(z)))", "p((1,10))", "p((2,1))", "p(1,1)", "-p(1)"])
+        # Three levels into its arguments an atom goes in clingo's order. Below that, two terms of one signature go the
+        # shorter first and then by their text, so 3 before -1, where clingo puts -1 first.
+        f = lambda term: F("f", [term])
+        self.assertEqual(ordered([F("p", [f(f(N(3)))]), F("p", [f(f(N(-1)))])]), ["p(f(f(-1)))", "p(f(f(3)))"])
+        self.assertEqual(ordered([F("p", [f(f(f(N(-1))))]), F("p", [f(f(f(F("g", [N(10)]))))]), F("p", [f(f(f(N(3))))]),
+                                  F("p", [f(f(f(F("g", [N(2)]))))])]),
+                         ["p(f(f(f(3))))", "p(f(f(f(-1))))", "p(f(f(f(g(2)))))", "p(f(f(f(g(10)))))"])
 
     def test_each_term_is_read_once_to_work_out_how_long_its_atom_is(self):
         # Ten terms grown together, as the review grew them, 300 deep. Each term's arguments were read six times, which
@@ -1022,22 +1035,210 @@ class ThirdReviewTests(unittest.TestCase):
         self.assertEqual(sizes, [len(str(atom)) for atom in atoms])
         self.assertEqual((len(read), len(set(read))), (10 * 302, 10 * 302))  # each deep(...), each f(...) and each root, once
 
-    # I. clingo crashing on a term nested too deep for it to write out is said plainly.
+    # I. clingo crashing on a term nested too deep for it to write out is said plainly, naming the signal and no cause it
+    # cannot know: the crash can come from anywhere clingo goes through such a term.
 
     def test_a_crash_in_clingo_itself_is_said_plainly(self):
-        crashed = "clingo itself crashed, as it does when the answer's terms are nested too deep for it to show"
+        crashed = ("clingo itself crashed (SIGSEGV). Terms nested very deep can do this, when rules build a term on itself step "
+                   "after step. Nest the terms less deeply")
         # Twenty levels a step, 600,000 deep: far past what clingo's stack holds on any platform's build.
         deep = binding(["t(a,0)."], [f"t({'f(' * 20}X{')' * 20},N+1) :- t(X,N), N < 30000.", "deep(X) :- t(X,30000)."],
                        ask=["deep/1"])
         evidence = run(deep)
         self.assertEqual(evidence.status, "error", evidence.details)
-        self.assertTrue(evidence.details["error"].startswith(crashed), evidence.details)
+        # A stack run out is SIGSEGV on most builds; a platform's build may bring SIGBUS instead.
+        self.assertRegex(evidence.details["error"], "^" + re.escape(crashed).replace("SIGSEGV", "SIG(SEGV|BUS)"))
         with tempfile.TemporaryDirectory() as box:
             child = stand_in(box, "crashes.py", "import os, signal, sys\nsys.stdin.read()\nos.kill(os.getpid(), signal.SIGSEGV)\n")
             with patch.object(engine, "CHILD", child):
                 evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
+            self.assertEqual(evidence.status, "error", evidence.details)
+            self.assertEqual(evidence.details["error"], crashed, evidence.details)
+            child = stand_in(box, "bus.py", "import os, signal, sys\nsys.stdin.read()\nos.kill(os.getpid(), signal.SIGBUS)\n")
+            with patch.object(engine, "CHILD", child):
+                evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
         self.assertEqual(evidence.status, "error", evidence.details)
-        self.assertTrue(evidence.details["error"].startswith(crashed), evidence.details)
+        self.assertEqual(evidence.details["error"], crashed.replace("SIGSEGV", "SIGBUS") + ". A fault outside the rules can end it so "
+                         "too, such as clingo's own files changing while it runs", evidence.details)
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class FourthReviewTests(unittest.TestCase):
+    """What a fourth review found, fixed, and kept fixed here, with the issues it checked: #188, #196 and #211."""
+
+    stopped = GuardReviewTests.stopped
+    refused = GuardTests.refused
+
+    # #188 (c). A rule that can rule a case out by itself is guarded as a rule without a head is, so a combination of
+    # the unknowns that it rules out is said to be ruled out, and not taken for one that cannot arise.
+
+    def test_what_rules_a_combination_out_is_said_to(self):
+        ruled = ("The rules can all hold together in 1 of the 2 combinations of the unknowns. It turns on whether unknown 1: "
+                 "if so, no case fits the rules. It counts anything nobody stated as not so.")
+        for rules in (["{ works(P) : person(P), not sick(P) } = 1."],  # bounds a choice cannot meet
+                      ["-works(anna) :- sick(anna).", "works(anna) :- person(anna)."],  # an atom and its classical negation
+                      ["X > 1 :- person(anna), sick(anna), X = 1."]):  # a comparison for a head
+            evidence = run(binding(["person(anna)."], rules, ["{ sick(anna) }."]))
+            self.assertEqual((evidence.status, evidence.details["says"]), ("supported", ruled), rules)
+            self.assertEqual(evidence.details["ruled"][0]["unknowns"], ["unknown 1"], rules)
+        # A disjunction whose every part has a condition holds nothing where no condition holds.
+        evidence = run(binding(["go."], ["a(X) : b(X) :- go.", "b(1) :- has."], ["{ has }."]))
+        self.assertTrue(evidence.details["says"].startswith("Unless unknown 1, these rules cannot all hold at once. They can in 1 "
+                                                            "of the 2 combinations of the unknowns."), evidence.details)
+        # Asked about, a classically negated atom is still shown as itself.
+        evidence = run(binding(["person(anna)."], ["-works(anna) :- sick(anna).", "works(P) :- person(P), not -works(P)."],
+                               ["{ sick(anna) }."], ask=["-works/1", "works/1"]))
+        self.assertEqual(evidence.details["says"], "Unless unknown 1, works(anna), as in 1 of the 2 cases the rules leave open. It "
+                                                   "turns on whether unknown 1: if so, -works(anna). It counts anything nobody "
+                                                   "stated as not so.")
+
+    # #188 (b). The claim is the atom clingo writes, however it is spaced.
+
+    def test_a_claim_is_read_as_clingo_writes_it(self):
+        for claim in ("gets(son, 220)", "gets(son,220)", "gets( son ,220 )"):
+            evidence = run(binding(["son(ann)."], ["gets(son,220) :- son(ann)."], ask=["gets/2"], claim=claim))
+            self.assertEqual((evidence.status, evidence.details["says"]),
+                             ("supported", "Gets(son,220) holds in the one case the rules leave open. It counts anything nobody "
+                                           "stated as not so."), claim)
+
+    # #196 (a). A variable of an aggregate's own stays inside it when the join it is in is counted.
+
+    def test_an_aggregates_own_variables_stay_inside_it(self):
+        two = ["person(ann).", "person(bo)."]
+        evidence = run(binding(two, ["seat(X) :- N = #count { P : person(P) }, X = 1..N."], ask=["seat/1"]))
+        self.assertEqual(evidence.details.get("says"), "In the one case the rules leave open, seat(1) and seat(2). It counts "
+                                                       "anything nobody stated as not so.", evidence.details)
+        evidence = run(binding(two, ["1 { seat(P,1..N) } 1 :- person(P), N = #count { Q : person(Q) }."], ask=["seat/2"]))
+        self.assertEqual(evidence.details.get("says"), "In the one case the rules leave open, any of these may hold: seat(ann,1), "
+                                                       "seat(ann,2), seat(bo,1) or seat(bo,2). It counts anything nobody stated "
+                                                       "as not so.", evidence.details)
+
+    # #211. Ranges in one term go through every combination of their values, and are counted so.
+
+    def test_ranges_in_one_term_are_counted_as_their_product(self):
+        grew = "grew past 200,000 ground statements before the search began"
+        for rule in (":- X = (1..1000,1..1000), X < (0,0).", ":- X = f(1..1000,1..1000), X < f(0,0)."):
+            self.stopped(binding(["a."], ["b :- a.", rule], ask=["b/0"]), grew)
+        # A million values each way, which clingo went through until it ran out of memory, 11 seconds on.
+        self.stopped(binding(["a."], ["b :- a.", ":- X = (1..60000,1..60000), X < (0,0)."], ask=["b/0"]), "The ranges in the rules")
+        # A range alone is counted where it is written, so one this long still answers (#196 b).
+        evidence = run(binding(["a."], ["p(X) :- X = 1..150000."]))
+        self.assertEqual((evidence.status, evidence.details["search"]["ground"]), ("supported", [150001]), evidence.details)
+
+    # K. The desk looks each atom up in a set, and puts into words only the atoms a sentence names.
+
+    def test_the_desk_takes_time_in_proportion_to_the_answer(self):
+        # The review's input: one answer of 40,000 atoms took the desk 19 seconds, and the same against an answer with
+        # none of them, 8 seconds at 20,000, with the sentence naming every one.
+        for rules, unknowns, words in ((["q(X) :- p(X)."], [], "q(7) and 39993 more"),
+                                       (["q(X) :- p(X), not u."], ["{ u }."], "nor that q(7) nor that any of 39993 more holds")):
+            job = engine.binding(binding(["p(1..40000)."], rules, unknowns, ask=["q/1"]))
+            got = engine._isolated(job)
+            start = time.process_time()
+            status, details, _ = engine.read(job, got)
+            self.assertLess(time.process_time() - start, 3)
+            self.assertEqual(status, "supported")
+            self.assertIn(words, details["says"])
+            self.assertLess(len(details["says"]), 400)
+
+    # The order. An atom goes in clingo's order three levels into its arguments, where everyday terms nest.
+
+    def test_everyday_terms_read_in_clingos_order(self):
+        # The review's sentences: ranked exactly one level into an atom, then by length, numbers of different widths,
+        # negative numbers and names of different lengths read as shuffled, -1 after 3 and 1 October before 30 September.
+        dates = binding(["due(date(2026,9,30)).", "due(date(2026,10,1)).", "due(date(2026,10,15)).", "due(date(2026,9,2))."],
+                        ["late(D) :- due(D)."], ask=["late/1"])
+        negative = binding(["v(-3..3)."], ["p(g(X)) :- v(X)."], ask=["p/1"])
+        people = binding(["p(ann;bo;christine;dave)."], ["knows(pair(X,Y)) :- p(X), p(Y), X != Y."], ask=["knows/1"])
+        for question, listed in ((dates, "late(date(2026,9,2)), late(date(2026,9,30)), late(date(2026,10,1)) and late(date(2026,10,15))"),
+                                 (negative, "p(g(-3)), p(g(-2)), p(g(-1)), p(g(0)), p(g(1)), p(g(2)) and p(g(3))"),
+                                 (people, "knows(pair(ann,bo)), knows(pair(ann,christine)), knows(pair(ann,dave)), knows(pair(bo,ann)), "
+                                          "knows(pair(bo,christine)), knows(pair(bo,dave)), knows(pair(christine,ann)) and 5 more")):
+            evidence = run(question)
+            self.assertEqual(evidence.details["says"], f"In the one case the rules leave open, {listed}. "
+                                                       "It counts anything nobody stated as not so.")
+
+    # H2. A term many atoms share is ranked once.
+
+    def test_an_argument_many_atoms_share_is_ranked_once(self):
+        # The review's shape: p(X,K) for a thousand K, all with one X 1,200 deep. Each atom's rank wrote out its own copy
+        # of X's text, and each sort compared the copies character by character.
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, N = clingo.Function, clingo.Number
+        shared = F("a")
+        for _ in range(1200):
+            shared = F("f", [shared])
+        atoms = [F("p", [shared, N((k * 7919) % 1000)]) for k in range(1000)]
+        written, original = [], child._written_out
+        with patch.object(child, "_written_out", lambda term: written.append(term) or original(term)):
+            listed = ordered(atoms)
+        self.assertEqual(len(written), 1)
+        self.assertEqual(listed, [str(atom) for atom in sorted(atoms, key=lambda atom: atom.arguments[1].number)])
+
+    # J. clingo's own work to order terms the rules nest deeper step after step is declined, since nothing counts it.
+
+    def test_ordering_terms_nested_deeper_step_after_step_is_declined(self):
+        # The review's input, ten terms grown together and compared: 32 CPU-s at 10,000 deep, and past the limit at
+        # 30,000, with every count far inside its own. Declined the same at any depth, for the rules alone say it.
+        grown = ",".join(f"X{k}" for k in range(1, 11))
+        ten = binding([f"t({','.join(f'r{k}' for k in range(1, 11))},0)."],
+                      [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < 300.",
+                       *[f"d(X{k}) :- t({grown},300)." for k in range(1, 11)], "q :- d(X), d(Y), Y < X."], ask=["q/0"])
+        self.refused(ten, "Rule 12 orders with < terms that the rules nest deeper step after step, as they do in argument")
+        lists = ["list(c(X,L),N+1) :- list(L,N), item(X), N < 3."]
+        facts = ["item(1..2).", "list(nil,0)."]
+        self.refused(binding(facts, [*lists, "top(M) :- M = #max { A : list(A,_) }."], ask=["top/1"]),
+                     "Rule 2 takes the largest of terms that the rules nest deeper step after step, as they do in argument 1 of list/2")
+        self.refused(binding(["p(a)."], ["p(Y) :- p(X), Y = f(X), not stop(X).", "stop(X) :- p(X), X = f(f(f(_))).",
+                                         "q(X,Y) :- p(X), p(Y), X < Y."], ask=["q/2"]), "Rule 3 orders with <")
+        # Terms that do not grow at each step, or that are only compared with something small, are ordered as written.
+        blocks = binding(["block(a;b).", "time(0..2).", "holds(on(a,b),0).", "holds(on(b,table),0)."],
+                         ["{ move(X,Y,T) : block(X), block(Y) } 1 :- time(T).", "holds(on(X,Y),T+1) :- move(X,Y,T).",
+                          "holds(F,T+1) :- holds(F,T), time(T+1), not moved(F,T).", "moved(on(X,Y),T) :- holds(on(X,Y),T), move(X,_,T).",
+                          "first(F,G,T) :- holds(F,T), holds(G,T), F < G."], ask=["first/3"])
+        dates = binding(["due(date(2026,9,2)).", "due(date(2026,10,1))."], ["soon(D) :- D = #min { E : due(E) }."], ask=["soon/1"])
+        counted = binding(facts, [*lists, "big(A) :- list(A,_), A > 5.", "many(N) :- N = #count { A : list(A,_) }."],
+                          ask=["big/1", "many/1"])
+        # A rule that wraps a term and one that takes it out again go round a cycle that nests nothing deeper.
+        wrapped = binding(["q(a).", "q(b)."], ["p(f(X)) :- q(X).", "q(X) :- p(f(X)).", "r(X,Y) :- q(X), q(Y), X < Y."], ask=["r/2"])
+        for question in (blocks, dates, counted, wrapped):
+            self.assertEqual(run(question).status, "supported", question["rules"])
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class FifthReviewTests(unittest.TestCase):
+    """What the review of #221 and a fifth review found, fixed, and kept fixed here, with issue #222."""
+
+    stopped = GuardReviewTests.stopped
+
+    # #222 (3). Whose condition holds in a combination is read from its cases, where every rule holds. The pass that
+    # finds which combinations can arise holds without what only forbids, such as a choice's bounds, and its model could
+    # leave out what they make: step, here, which holds in every case.
+
+    def test_whose_condition_holds_is_read_from_every_case_of_a_combination(self):
+        for rules in (["{ step } = 1."], ["{ step }.", ":- not step."]):
+            with self.subTest(rules=rules):
+                shows = run(binding([], rules, ["{ adopted } :- step."], ask=["step/0"])).details["shows"]
+                self.assertEqual(shows["combos"], [[0, 1, 0], [1, 1, 0]])
+        # Where it holds in some cases and not in others, it is not said to hold.
+        shows = run(binding([], ["{ step }."], ["{ adopted } :- step."], ask=["step/0"])).details["shows"]
+        self.assertEqual(shows["combos"], [[0, 0, 0], [1, 1, 1]])
+
+    # M. A choice's copy without its bounds goes through the choice's own ranges again, and is charged to the choice, so
+    # a bounded choice holds as many values as the rules as written may go through. One of 150,000 answered on main in
+    # 1.8 CPU-s, and stopped after #221, counted twice.
+
+    def test_a_bounded_choice_holds_as_many_values_as_one_without_bounds(self):
+        evidence = run(binding(["a."], ["{ p(1..150000) } = 1."]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        with patch.object(engine, "GROUND", 1000):
+            for rule in ("{ p(1..600) } = 1.", "{ p(X) : X = 1..600 } = 1.", "{ p(1..600) }."):
+                with self.subTest(rule=rule):
+                    self.assertEqual(run(binding(["a."], [rule])).status, "supported")
+            # A disjunction's own checks of its conditions are work of their own, and count: on main, one of 150,000
+            # values ran out of memory.
+            self.stopped(binding(["a."], ["p(X) : X = 1..600."]), "600 as written, and 600 in Milfoil's own checks of them")
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
@@ -1068,9 +1269,11 @@ class PlatformTests(unittest.TestCase):
 
 
 PIGEONS = binding(["pigeon(1..9).", "hole(1..8)."], ["1 { in(P,H) : hole(H) } 1 :- pigeon(P).", ":- in(P,H), in(Q,H), P < Q."])
-GROUNDED = dict(pigeons=dict(ground=[1081, 499], named=931), inheritance=dict(ground=[164, 225], named=1222))
-SEARCHED = {("Darwin", "arm64"): dict(pigeons=dict(conflicts=37659, models=3116), inheritance=dict(conflicts=384, models=52160),
-                                      digest="369adb89f4ca28f4")}
+# The pigeons' bounds, 1 { ... } 1, hold only where Milfoil's __strict does, beside a copy of the choice without them
+# (#188 c): 72 more ground statements, and clasp searches another way through them.
+GROUNDED = dict(pigeons=dict(ground=[1153, 499], named=931), inheritance=dict(ground=[164, 225], named=1222))
+SEARCHED = {("Darwin", "arm64"): dict(pigeons=dict(conflicts=43380, models=3116), inheritance=dict(conflicts=384, models=52160),
+                                      digest="a9a9b4c112ebbb82")}
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
@@ -1286,6 +1489,29 @@ class PushTests(unittest.TestCase):
         self.assertFalse(pushed["held"])
         self.assertEqual((pushed["earned"], pushed["label"]), (0, "leans on trained(dina)."))
         self.assertIn("The rules can all hold together", pushed["after"])
+
+    # Without a claim, each outcome is a number, and the push sets the two runs' numbers beside each other. They are
+    # one outcome only where they come from one table: numbered by each run apart, the first answer of the second run
+    # took the number of the first answer of the first, whatever it said (#221's review).
+
+    SICK = binding(["person(anna)."], ["home(anna) :- sick(anna).", "works(anna) :- person(anna), not sick(anna)."],
+                   ["{ sick(anna) }."], ask=["home/1", "works/1"])
+
+    def test_an_answer_unlike_every_one_before_lands_outside_the_room(self):
+        parameters = binding(["bird(tweety).", "penguin(pingu)."], ["flies(X) :- bird(X), not penguin(X)."], ask=["flies/1"])
+        pushed = engine.push(parameters, dict(fact="penguin(tweety).", source="the stranger"))
+        self.assertEqual((pushed["held"], pushed["outside"], pushed["earned"]), (False, 1, 0))
+
+    def test_a_new_answer_beside_an_old_one_is_counted_outside(self):
+        pushed = engine.push(self.SICK, dict(rule="works(anna) :- sick(anna).", means="anna works even when sick"))
+        self.assertIn("home(anna) and works(anna)", pushed["after"])
+        self.assertEqual((pushed["held"], pushed["outside"]), (True, 1))
+
+    def test_the_same_answers_met_in_another_order_stay_inside(self):
+        # Taken as usually so, sick(anna) is where the second run reads its answer first, so it meets them the other way
+        # round. Each run numbering them apart got this one right only by chance.
+        pushed = engine.push(self.SICK, dict(usual=["sick(anna)"]))
+        self.assertEqual((pushed["held"], pushed["outside"]), (True, 0))
 
 
 if __name__ == "__main__":
