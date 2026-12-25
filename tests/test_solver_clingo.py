@@ -1225,6 +1225,21 @@ class FifthReviewTests(unittest.TestCase):
         shows = run(binding([], ["{ step }."], ["{ adopted } :- step."], ask=["step/0"])).details["shows"]
         self.assertEqual(shows["combos"], [[0, 0, 0], [1, 1, 1]])
 
+    # M. A choice's copy without its bounds goes through the choice's own ranges again, and is charged to the choice, so
+    # a bounded choice holds as many values as the rules as written may go through. One of 150,000 answered on main in
+    # 1.8 CPU-s, and stopped after #221, counted twice.
+
+    def test_a_bounded_choice_holds_as_many_values_as_one_without_bounds(self):
+        evidence = run(binding(["a."], ["{ p(1..150000) } = 1."]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        with patch.object(engine, "GROUND", 1000):
+            for rule in ("{ p(1..600) } = 1.", "{ p(X) : X = 1..600 } = 1.", "{ p(1..600) }."):
+                with self.subTest(rule=rule):
+                    self.assertEqual(run(binding(["a."], [rule])).status, "supported")
+            # A disjunction's own checks of its conditions are work of their own, and count: on main, one of 150,000
+            # values ran out of memory.
+            self.stopped(binding(["a."], ["p(X) : X = 1..600."]), "600 as written, and 600 in Milfoil's own checks of them")
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):

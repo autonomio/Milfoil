@@ -1147,7 +1147,9 @@ class Solver:
         statements = [_positive(statement, negated) for statement in [*statements, *_own(own)]]
         statements += _own(_clashes(negated, strict))
         written = sum(_ranges(statement) for statement in statements if not _mine(statement))
-        checks = sum(_ranges(statement) for statement in statements if _mine(statement))
+        # A choice's copy without its bounds goes through the choice's own ranges again, and is charged to the choice: a
+        # bounded choice holds as many values as an unbounded one, as the limit was set for the rules as written.
+        checks = sum(_ranges(statement) for statement in statements if _mine(statement) and not _loose(statement))
         if written + checks > GROUND:
             raise Grew(f"The ranges written in the rules go through {written:,} values before the search begins, more than the "
                        f"{GROUND:,} counted. Narrow the ranges, such as 1..1000, or split the question" if not checks else
@@ -1337,6 +1339,13 @@ def _strict(number, statement, item):
                 _rule(none, [*body, some.update(sign=A.Sign.Negation)]),
                 *(_rule(some, [*body, *element.condition]) for element in head.elements)]
     return [statement]
+
+
+def _loose(statement):
+    """Whether a statement is a choice's copy without its bounds, which holds only while __strict does not."""
+    return statement.ast_type.name == "Rule" and any(
+        literal.ast_type.name == "Literal" and literal.sign == A.Sign.Negation and literal.atom.ast_type.name == "SymbolicAtom"
+        and literal.atom.symbol.ast_type.name == "Function" and literal.atom.symbol.name == "__strict" for literal in statement.body)
 
 
 def _outside(literals):
