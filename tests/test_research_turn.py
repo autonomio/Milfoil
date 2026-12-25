@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from copy import deepcopy
+from importlib import import_module
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -511,6 +512,43 @@ class SolversAlwaysWork(unittest.TestCase):
         reply = concluded(found, said(2, THROUGH_SAID), said(3, BLOOD_SAID))
         self.assertEqual(send(desk, "respond", reply=reply)["thread"]["phase"], "ready")
         self.assertTrue(all(row["matched"] for row in replay(unpack(pack(desk.book, desk.layout))[0])))
+
+    def test_a_solver_not_installed_here_pauses_when_every_one_it_runs_is_chosen(self):
+        runs = [name for name, card in CARDS.items() if card.offered and card.hosted]
+        desk = self.desk(dict(lenses=["balance"], solvers=runs, rubric=RISE))
+        everything = run(CAFFEINE, evaluate(model(*(name for name in runs if name in GENERAL))), evaluate(THROUGH),
+                         evaluate(BLOOD))
+        found = said(1, CUP_SAID + " Z3, SciPy and SimPy find it above 0 across the ranges, and PyMC could not decide on "
+                                   "them alone.")
+
+        # This desk knows CoolProp by its card, but its package is not installed.
+        def without(name, *rest):
+            if name.split(".")[0] == "CoolProp":
+                raise ModuleNotFoundError("No module named 'CoolProp'")
+            return import_module(name, *rest)
+
+        with patch("formalgen.solver_thermo.import_module", without):
+            send(desk, "respond", reply=everything)
+            self.assertEqual([row["status"] for row in evidence_rows(desk.book["turns"][0]["checks"][3]["response"]["result"])],
+                             ["unavailable"])
+            # It cannot work on the question here and nothing is left to take its place, so the turn does not answer
+            # without it, and its pause offers none.
+            with self.assertRaisesRegex(ValueError, "coolprop has not worked on this question.*alternative null"):
+                send(desk, "respond", reply=concluded(found, said(2, THROUGH_SAID)))
+            with self.assertRaisesRegex(ValueError, "none is left to take coolprop's place. Send alternative null: the "
+                                                    "person then installs it with Milfoil's solvers extra"):
+                send(desk, "respond", reply=pause())
+            missing = pause(alternative=None, why="CoolProp is not installed on this desk, so it read nothing it was sent.")
+            entry, = send(desk, "respond", reply=missing)["thread"]["turns"][0]["pauses"]
+            self.assertEqual((entry["alternative"], entry["attempt"], entry["check"], entry["seen"]),
+                             (None, "unavailable", 3, "CoolProp could not run: No module named 'CoolProp'"))
+            # The person installs it, or answers without it, which keeps it in the setup for a desk that has it.
+            self.assertEqual(send(desk, "resume")["thread"]["design"]["solvers"], runs)
+            self.assertEqual(send(desk, "respond", reply=concluded(found, said(2, THROUGH_SAID)))["thread"]["phase"],
+                             "ready")
+            # Its saved file says so too: every check repeats, and the one CoolProp could not run stays unverified.
+            self.assertEqual([(row["matched"], row["reason"]) for row in replay(unpack(pack(desk.book, desk.layout))[0])],
+                             [(True, "Exact receipt match")] * 3 + [(False, "coolprop unavailable")])
 
     def test_a_solver_in_a_stage_that_was_skipped_has_not_run(self):
         desk = self.desk(dict(lenses=["balance"], solvers=["interval", "information"], rubric=RISE))

@@ -638,6 +638,15 @@ const waiter = () => {
   for (const says of ["Solver set aside", "A was left out of this question, and stays in your setup."])
     expect(page.textContent.includes(says), `a pause answered without its solver should say "${says}"`);
   expect(!page.textContent.includes("null"), "a pause without an alternative names one");
+  // One not installed here says so and how to install it, or to answer without it, and never sends A elsewhere.
+  const missing = {...pause, alternative: null, seen: "A could not run: No module named 'a'", check: 0,
+                   attempt: "unavailable"};
+  log.update({turn: {...turn, pauses: [missing]}, phase: "waiting"});
+  for (const says of ["A could not run: No module named 'a'", "A isn’t installed on this desk, and no solver this desk " +
+                      "runs is left to take its place. Install it with Milfoil’s solvers extra, python -m pip install " +
+                      "'.[solvers]', or answer without it.", "Answer without A"])
+    expect(page.textContent.includes(says), `a pause for a solver not installed here should say "${says}"`);
+  expect(!page.textContent.includes("local desk"), "a solver not installed here is sent to a local desk");
 }
 
 // An answer's suggestions join the solvers its turn worked with, for the next turn, until the setup holds them.

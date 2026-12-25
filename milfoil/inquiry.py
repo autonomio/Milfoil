@@ -159,8 +159,8 @@ class NoRun(Record):
 
 class Pause(Record):
     """A chosen solver given up on this turn, once it read its claim for this question and could not take it, with one
-    solver that is not selected to take its place. One this desk cannot run, where every solver it runs is chosen, has
-    none: the person runs the question where it runs, or answers without it."""
+    solver that is not selected to take its place. Where every solver this desk runs is chosen, one it cannot run or one
+    not installed on it has none: the person runs the question where it runs or installs it, or answers without it."""
     solver: str
     tried: str = Field(max_length=600)
     why: str = Field(max_length=600)
@@ -169,20 +169,23 @@ class Pause(Record):
 
 class _Pause(Pause):
     solver: str = Field(description="A chosen solver that read its claim for this question this turn and found a "
-                                    "counterexample or could not decide, or one this desk cannot run")
+                                    "counterexample or could not decide, one not installed here, or one this desk "
+                                    "cannot run")
     tried: str = Field(max_length=600, description="What you sent it for this question, in plain words")
     why: str = Field(max_length=600, description="Why it cannot take this question, in plain words")
     alternative: str | None = Field(description="One solver from solvers that is not selected, whose kind of answer this "
-                                                "question needs. Null only for one this desk cannot run once every "
-                                                "solver it runs is chosen")
+                                                "question needs. Null only once every solver this desk runs is chosen, "
+                                                "for one it cannot run or one not installed here")
 
 
 class Paused(Pause):
-    """A pause as its turn keeps it: what Milfoil saw of the attempt, the saved check it ran in if it ran, and how the
-    researcher answered. accepted: the alternative runs in the solver's place, or with none the turn answers without it.
-    reply: their own words instead."""
+    """A pause as its turn keeps it: what Milfoil saw of the attempt, the saved check it ran in if it ran, what the
+    attempt came to and how the researcher answered. attempt: counterexample or inconclusive where the solver read its
+    claim, unavailable where it is not installed on the desk, and none where the desk cannot run it. accepted: the
+    alternative runs in the solver's place, or with none the turn answers without it. reply: their own words instead."""
     seen: str = Field(max_length=600)
     check: int | None = Field(default=None, ge=0)
+    attempt: Literal["counterexample", "inconclusive", "unavailable"] | None = None
     accepted: bool = False
     reply: str = Field(default="", max_length=16000)
 
@@ -805,10 +808,11 @@ pause={"solver":"ID","tried":"what you sent it, in plain words","why":"why it ca
 question","alternative":"ID"}. Write tried and why as plain sentences of six words or more. A
 chosen solver this desk cannot run takes no input here: pause it before the last batch, saying so
 in tried. The alternative is one solver from solvers that is not selected and runs here, whose kind
-of answer this question needs. Where every solver this desk runs is chosen, one it cannot run has
-none: send alternative null, and the person runs the question where that one runs, on a local desk
-or with the command line, or answers without it. A pause never drops a solver by itself: the
-researcher decides. Ask the person; never resume on your own. Either the alternative takes the
+of answer this question needs. Where every solver this desk runs is chosen, none is left for one it
+cannot run or one not installed here: send alternative null. The
+person then runs the question where that one runs, on a local desk or with the command line,
+installs it with Milfoil's solvers extra, or answers without it. A pause never drops a solver by
+itself: the researcher decides. Ask the person; never resume on your own. Either the alternative takes the
 solver's place, on this turn and, where their setup names the solver, on later ones, and your
 checks stay, or they reply in words. pauses lists this turn's pauses and how each was answered:
 accepted when the alternative now runs, or with alternative null when the turn answers without the
@@ -1344,17 +1348,26 @@ _OUTCOMES = dict(supported="held the claim", counterexample="found a counterexam
                  unavailable="could not run", skipped="was skipped", error="failed")
 
 
-def _said(name, text):
-    """What Milfoil saw of a solver's attempt, in a line the researcher can read."""
-    line = f"{CARDS[name].library if name in CARDS else name} {' '.join(str(text).split())}"
+def _cut(text):
+    """A line of at most 600 characters, as a pause keeps what Milfoil saw."""
+    line = " ".join(str(text).split())
     return line if len(line) <= 600 else line[:599] + "…"
 
 
+def _said(name, text):
+    """What Milfoil saw of a solver's attempt, in a line the researcher can read."""
+    return _cut(f"{CARDS[name].library if name in CARDS else name} {text}")
+
+
 # A saved run is an attempt a pause may cite only where the solver read the claim and could not take it, or could not
-# run on this desk at all. One that held it took the question as it was sent, and a skipped stage never put it to work.
-# A request it could not read is no attempt: the engine refuses it, or the solver's row is an error, and every parse,
-# schema or name it does not know comes back so. Such a batch is not saved, and the agent corrects it and sends it again.
+# run on this desk at all because it is not installed. One that held it took the question as it was sent, and a skipped
+# stage never put it to work. A request it could not read is no attempt: the engine refuses it, or the solver's row is
+# an error, and every parse, schema or name it does not know comes back so. Such a batch is not saved, and the agent
+# corrects it and sends it again.
 _UNFIT = ("counterexample", "inconclusive", "unavailable")
+# What the researcher can do about a chosen solver with nothing left to take its place, by what its attempt came to.
+_INSTEAD = {None: "runs this question where it runs, on a local desk or with the command line",
+            "unavailable": "installs it with Milfoil's solvers extra"}
 # Where a solver worked on the question: it held the claim, found a counterexample or could not decide.
 _WORKED = ("supported", "counterexample", "inconclusive")
 
@@ -1381,7 +1394,8 @@ def _found(turn, findings):
         if not where:
             raise ValueError(f"{name} has not worked on this question: no check holds what it found, only runs it skipped "
                              "or could not make. Send it the question again, as bindings gives it, and if it still cannot "
-                             "take it, send pause with an alternative.")
+                             "take it, send pause with " + ("an alternative." if _offered(_design(turn)["solvers"]) else
+                                                            "alternative null: every solver this desk runs is chosen."))
         raise ValueError(f"Say in answer.findings what {name} found about this question: one finding keyed to check "
                          f"{_joined([str(index) for index in where], 'or')}, where it worked, stating in plain words what "
                          "it found there, a counterexample or that it could not decide included.")
@@ -2149,9 +2163,9 @@ class Inquiry:
 
     def _paused(self, turn, pause):
         """A pause the researcher can answer: for a chosen solver still to run, once on this turn it read a claim of this
-        question and found a counterexample or could not decide, or could not run here, or for one this desk cannot run.
-        Where every solver this desk runs is chosen, that one has no alternative: the person runs the question where it
-        runs, or answers without it."""
+        question and found a counterexample or could not decide, or could not run because it is not installed here, or
+        for one this desk cannot run. Where every solver this desk runs is chosen, only one that cannot run here has no
+        alternative: the person runs the question where it runs, installs it, or answers without it."""
         design, excused = _design(turn), _excused(turn)
         waiting = [name for name in design["solvers"] if name not in excused]
         if pause.solver not in waiting:
@@ -2161,36 +2175,33 @@ class Inquiry:
             raise ValueError(f"Say in tried what you sent {pause.solver} for this question, and in why why it cannot take "
                              "it: each in plain words, a sentence of six words or more.")
         offered, away = _offered(design["solvers"]), not _here(pause.solver)
-        if pause.alternative not in (offered or ([None] if away else [])):
+        if offered and pause.alternative not in offered:
             raise ValueError(f"Offer as alternative one solver that is not selected, whose kind of answer this question "
-                             f"needs: {_joined(offered, 'or')}." if offered else
-                             f"Every solver this desk runs is chosen, so none is left to take {pause.solver}'s place. Send "
-                             "alternative null: the person then runs this question where it runs, on a local desk or with "
-                             "the command line, or answers without it." if away else
-                             f"Every solver this desk offers is chosen, so none is left to offer. Say in a finding what "
-                             f"{pause.solver} found about this question, or put the question to it another way.")
-        seen = check = None
+                             f"needs: {_joined(offered, 'or')}.")
+        seen = check = attempt = None
+        held = any(row["solver"] == pause.solver and row["status"] == "supported"
+                   for saved in turn["checks"] for row in evidence_rows(saved["response"]["result"]))
         if away:
             # Nothing can be sent to a solver this desk cannot run, so its pause waits on no attempt.
             seen = _said(pause.solver, "runs only on a local desk or the command line, not on this one.")
         else:
-            # A saved check where the solver read the claim and could not take it, that no earlier pause on this turn
-            # answered for. A request it could not read was never saved.
+            # A saved check where the solver read the claim and could not take it, or is not installed, that no earlier
+            # pause on this turn answered for. A request it could not read was never saved.
             cited = {entry["check"] for entry in turn.get("pauses", ()) if entry.get("check") is not None}
             for index in reversed(range(len(turn["checks"]))):
                 result = turn["checks"][index]["response"]["result"]
                 row = next((row for row in evidence_rows(result) if row["solver"] == pause.solver
                             and row["status"] in _UNFIT), None)
                 if row and index not in cited:
-                    # Its own words where it gives them, else the claim it was sent.
-                    says = row["details"].get("says") or next(
+                    # Its own words where it gives them, else what kept it from running or the claim it was sent.
+                    says = row["details"].get("says") or (row["details"].get("reason") if row["status"] == "unavailable"
+                                                          else None) or next(
                         (claim.get("statement") for claim in _claims(turn["checks"][index]["request"])
                          if claim.get("id") == row["claim_id"]), None)
-                    check, seen = index, _said(pause.solver, _OUTCOMES[row["status"]] + (f": {says}" if says else ""))
+                    check, attempt = index, row["status"]
+                    seen = _said(pause.solver, _OUTCOMES[attempt] + (f": {says}" if says else ""))
                     break
         if seen is None:
-            held = any(row["solver"] == pause.solver and row["status"] == "supported"
-                       for saved in turn["checks"] for row in evidence_rows(saved["response"]["result"]))
             raise ValueError(f"{pause.solver} held the claim you sent it, so it takes this question. Say in a finding what "
                              "it found about the question. Pause it only once it reads a claim of this question and "
                              "finds a counterexample or cannot decide it." if held else
@@ -2198,7 +2209,14 @@ class Inquiry:
                              "it, for it to read. A request it refused or could not read is no attempt: correct it as its "
                              "error says and send it again. Pause only once it has read the claim and found a "
                              "counterexample or could not decide, or could not run on this desk.")
-        return Paused(**pause.model_dump(), seen=seen, check=check).model_dump()
+        if not offered and (away or attempt in _INSTEAD):
+            if pause.alternative is not None:
+                raise ValueError(f"Every solver this desk runs is chosen, so none is left to take {pause.solver}'s place. "
+                                 f"Send alternative null: the person then {_INSTEAD[attempt]}, or answers without it.")
+        elif not offered:
+            raise ValueError(f"Every solver this desk offers is chosen, so none is left to offer. Say in a finding what "
+                             f"{pause.solver} found about this question, or put the question to it another way.")
+        return Paused(**pause.model_dump(), seen=seen, check=check, attempt=attempt).model_dump()
 
     def _respond(self, reply):
         activity = self._reply_activity()
