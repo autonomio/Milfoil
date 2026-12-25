@@ -85,6 +85,31 @@ for (const file of process.argv.slice(2)) {
   const Run = shows.run[0].toUpperCase() + shows.run.slice(1);
   expect(text("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
     `${name}: the one move shows the ordinary ${shows.run}: ${text("simpy-readout")}`);
+  // The page makes the one move when the sentence is read, and the reader may have picked a run, and someone on it, before
+  // that. The move leaves what they picked, still and in motion, from the keys and from the buttons, and the focus with it.
+  for (const calm of [true, false]) {
+    const frames = [], raf = globalThis.requestAnimationFrame, media = globalThis.matchMedia;
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    globalThis.matchMedia = () => ({matches: calm});
+    const played = () => frames.splice(0).forEach(fn => fn(performance.now() + 1e4));
+    for (const way of ["keys", "buttons"]) {
+      const again = new Element("div"), drawn = show(again, check, {claim, checks: [check], model});
+      const there = again.children[0], strip = there.querySelector("svg"), said = () => there.querySelector("p.simpy-readout")?.textContent ?? "";
+      const key = pressed => strip.listeners.keydown.forEach(listen => listen({key: pressed, preventDefault() {}}));
+      const click = control => there.querySelector(`[data-figure-control="${control}"]`).listeners.click.forEach(listen => listen({}));
+      strip.focus();
+      if (way === "keys") { key("ArrowUp"); key("ArrowUp"); } else click(shows.worst === null ? "simpy-after" : "simpy-worst");
+      key("ArrowRight");
+      played();
+      const picked = said(), who = paths(there, "simpy-who").length;
+      drawn.move();
+      played();
+      expect(said() === picked && paths(there, "simpy-who").length === who && document.activeElement === strip,
+        `${name}: ${calm ? "still" : "in motion"}, the page's one move undid what the reader picked with the ${way}: "${picked}" is now "${said()}"`);
+    }
+    globalThis.requestAnimationFrame = raf;
+    globalThis.matchMedia = media;
+  }
   // The biggest miss, or the closest call, is a run with a number, and is called what it is.
   const worstButton = root.querySelectorAll("button").find(one => /^The (biggest miss|closest call)$/.test(one.textContent));
   expect(worstButton?.textContent === (holds(shows.claim, shows.days[shows.worst]) ? "The closest call" : "The biggest miss") &&

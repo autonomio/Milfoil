@@ -320,7 +320,9 @@ function steps(place, check, shows, context) {
   const off = given.filter((value, d) => Math.abs(value - shows.days[d]) > 1e-5 * Math.max(1, Math.abs(shows.days[d]))).length;
   // The ordinary run and the biggest miss are among the runs that gave a number. Where none did, there is neither.
   const ordinary = shows.ordinary ?? 0, worst = shows.worst ?? null;
-  let world = best, pulled = null, day = ordinary, person = null, clockAt = 1, playing = null, nothing = null;
+  // chosen: the reader has picked a run, someone on it, or the play button. The page's one move is for a reader who has
+  // not picked yet, so it leaves what they picked as it is.
+  let world = best, pulled = null, day = ordinary, person = null, clockAt = 1, playing = null, nothing = null, chosen = false;
   const run = shows.run ?? "day", runs = shows.plural ?? `${run}s`, who = shows.who ?? "people", Run = run[0].toUpperCase() + run.slice(1);
   // A run gives no number where nobody came, or nobody reached the step whose wait is measured.
   const nobody = "at" in measure ? `nobody reached the ${rule.steps[measure.at].name}` : "nobody came";
@@ -350,11 +352,11 @@ function steps(place, check, shows, context) {
     return one;
   };
   button("before", "‹", () => { stop(); turn(-1); }, `The ${run} before`);
-  const play = button("play", `Play the ${run}`, () => (playing ? stop() : start(true)));
+  const play = button("play", `Play the ${run}`, () => { chosen = true; playing ? stop() : start(true); });
   button("after", "›", () => { stop(); turn(1); }, `The ${run} after`);
-  button("ordinary", `An ordinary ${run}`, () => { stop(); day = ordinary; person = null; paint(); });
+  button("ordinary", `An ordinary ${run}`, () => { stop(); chosen = true; day = ordinary; person = null; paint(); });
   const missed = worst !== null && !holds(shows.claim, shows.days[worst]);
-  if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); day = worst; person = null; paint(); });
+  if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); chosen = true; day = worst; person = null; paint(); });
   const note = make("p", "simpy-note");
   root.append(title, tally, figure, readout, tools, legend, note);
   place.append(root);
@@ -372,7 +374,7 @@ function steps(place, check, shows, context) {
   legend.textContent = describe(given.filter(value => !Number.isFinite(value)).length);
   note.textContent = givenNote;
 
-  function turn(step) { day = (day + step + total) % total; person = null; clockAt = 1; paint(); }
+  function turn(step) { chosen = true; day = (day + step + total) % total; person = null; clockAt = 1; paint(); }
   function stop() { if (playing) cancelAnimationFrame(playing); playing = null; play.textContent = `Play the ${run}`; clockAt = 1; paint(); }
   function start(asked) {
     if (!asked && !motionOK()) { paint(); return; }
@@ -398,13 +400,14 @@ function steps(place, check, shows, context) {
     if (step === undefined) return;
     event.preventDefault();
     stop();
+    chosen = true;
     person = Math.max(0, Math.min(n - 1, at + step));
     paint();
   });
   svg.addEventListener("pointerdown", event => {
     const box = svg.getBoundingClientRect(), x = event.clientX - box.left;
     const hit = layout.hit?.(x);
-    if (hit !== undefined && hit !== null) { stop(); person = hit; paint(); }
+    if (hit !== undefined && hit !== null) { stop(); chosen = true; person = hit; paint(); }
   });
 
   let layout = {};
@@ -550,7 +553,9 @@ function steps(place, check, shows, context) {
   paint();
 
   return {
-    move() { day = ordinary; person = null; start(false); },
+    // The one move, when the sentence is read: the ordinary run, played out. Where the reader picked something before it,
+    // the move leaves it, and the focus, where they are.
+    move() { if (chosen) return; day = ordinary; person = null; start(false); },
     pull(next) {
       stop();
       if (next === null || next === undefined) {
