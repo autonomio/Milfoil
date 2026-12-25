@@ -152,8 +152,9 @@ class _Exact:
                  for i, (gap, count) in enumerate(self.gaps)]
         return self.ask(_around(self.m, self.m.best(), share), engine.Or(*cases, engine.BoolVal(False, self.context)))
 
-    def walls(self):
-        """The ends of the ranges a proof needs, with none to spare. None where Z3 cannot say."""
+    def walls(self, budget=None):
+        """The ends of the ranges a proof needs, with none to spare. None where Z3 cannot say. budget() says what is left
+        of the units for it: once they are gone, the ends found so far stand, though one of them may be spare."""
         engine, m, values = self.engine, self.m, self.values
         marks = {}
         for name in m.free:
@@ -177,6 +178,8 @@ class _Exact:
         if core is None:
             return None
         for key in list(core):  # Drop each end the proof can do without.
+            if budget is not None and budget() <= 0:
+                break
             if len(core) > 1 and proved([other for other in core if other != key]) is not None:
                 core = [other for other in core if other != key]
         return core
@@ -673,11 +676,11 @@ def _spread(m, search, best_row, known, budget):
 def _closest(m, search, start=None):
     """Where a proved claim comes closest to failing. A case whose result lies as near the limit as twelve halvings find,
     and the level Z3 proved the result never reaches. Where the result reaches the limit itself, as an at most claim
-    allows, the case is there and no such level is named. start: a case and its result to begin from, if not the best
-    guess."""
+    allows, the case is there and no such level is named. Last, whether every halving was settled: where one was not,
+    the case is only the closest found. start: a case and its result to begin from, if not the best guess."""
     op = "<" if m.op in ("<", "<=") else ">"
     case, reached = start or ({name: m.best()[name] for name in m.free}, float(m.at(m.best())))
-    never = m.limit
+    never, settled = m.limit, True
     for _ in range(12):
         middle = (reached + never) / 2
         answer, point = search(1.0, None, op, middle)
@@ -686,6 +689,7 @@ def _closest(m, search, start=None):
         elif answer == "none":
             never = middle
         else:
+            settled = False
             break
     if never == m.limit and m.op in ("<=", ">="):  # It never passes the limit. Does it reach it?
         answer, point = search(1.0, None, op, m.limit)
@@ -702,7 +706,7 @@ def _closest(m, search, start=None):
         result = float(m.at({**m.best(), **moved}))
         if math.isfinite(result) and m.holds(result) and abs(result - m.limit) <= abs(value - m.limit):
             rounded, value = moved, result
-    return rounded, value, never
+    return rounded, value, never, settled
 
 
 def _level(m, never):
@@ -793,8 +797,8 @@ def _answer(engine, m):
     best, exact, used = m.best(), _exact(engine, m), set()
     m.exactly = exact.fails_at if exact else None  # How the cases it hands over are judged where floats leave them close.
 
-    def search(share, work, center=None, op=None, limit=None, spent=None, method=used):
-        if exact:
+    def search(share, work, center=None, op=None, limit=None, spent=None, method=used, exactly=True):
+        if exact and exactly:
             answer = exact.search(share, center, op, limit)
             if answer[0] == "none" and share == 1 and center is None and limit is None:
                 gap = exact.undefined()
@@ -838,17 +842,18 @@ def _answer(engine, m):
     if "enclosure" in used:
         limits.append("Z3 cannot settle this formula, so intervals rounded outward covered the ranges. Gaps below a billionth of a typical result do not count.")
     details = dict(method=" and ".join(sorted(used)))
-    # What the form needs, worked out here with a method of its own, so the answer above stays as it was.
+    # What the form needs, worked out here with a method of its own, so the answer above stays as it was. Every question
+    # past the answer comes out of one budget: BUDGET of Z3's units and SPREAD of the intervals' work.
     spread, spent, base = set(), [0], exact.spent if exact else 0
-
-    def further(share, center, op=None, limit=None):
-        return search(share, STEP, center, op, limit, spent, spread)
 
     def budget():
         return min(BUDGET - ((exact.spent - base) if exact else 0), SPREAD - spent[0])
 
-    def spreading(share, center, op=None, limit=None):  # From the other starting points, while the budget lasts.
-        return further(share, center, op, limit) if budget() > 0 else ("open", None)
+    def further(share, center, op=None, limit=None, exactly=True):  # From the other starting points, while the budget lasts.
+        return search(share, STEP, center, op, limit, spent, spread, exactly) if budget() > 0 else ("open", None)
+
+    def past(share, center, op=None, limit=None):  # Where a proof comes closest and past the ends. Where Z3 ran out of
+        return further(share, center, op, limit, exactly="enclosure" not in used)  # units on the answer, intervals alone.
 
     shows = dict(kind="proof", result=m.result, unit=m.unit, op=m.op, limit=m.limit,
                  ranges={name: [m.quantities[name][key] for key in ("low", "best", "high")] for name in m.free},
@@ -859,24 +864,31 @@ def _answer(engine, m):
         if base >= BUDGET:  # The answer itself took as much as the other starting points may.
             rows, left = [first], len(_starts(m))
         else:
-            rows, left = _spread(m, spreading, first, [point], budget)
+            rows, left = _spread(m, further, first, [point], budget)
         shows |= dict(proved="some", starts=rows, left=left)
         if nearest and len(m.free) > 1:
             says += " It counts every mix of values inside your ranges as possible."
         if base >= BUDGET and left:
             says += " Finding it took Z3 so much work that it did not look from other starting points."
     elif found == "none":
-        closest, reached, never = _closest(m, further)
-        walls = _walls(m, exact.walls() if exact and "enclosure" not in used else None, closest)
         says = f"No exception exists{where}."
-        if m.free:
-            says += f" It comes closest at {m.say(closest, 1)}, where {label(m.result)} is {m.reading(reached)}."
-        if walls:
-            says += " " + _wall_words(m, walls)
         whole = _box_shown(m, {name: (m.quantities[name]["low"], m.quantities[name]["high"]) for name in m.free})
-        shows |= dict(proved="all", starts=[dict(at={}, share=1.0) | (dict(box=_listed(m, whole)) if whole else {})], left=0,
-                      closest=dict(at=closest, value=reached, never=_level(m, never)), rests=[dict(name=n, side=s) for n, s in walls],
-                      beyond=_beyond(m, further, lambda share: bool(exact) and exact.undefined(share)[0] == "none"))
+        shows |= dict(proved="all", starts=[dict(at={}, share=1.0) | (dict(box=_listed(m, whole)) if whole else {})], left=0, rests=[])
+        if base >= BUDGET:  # The proof itself took as much as the questions past it may.
+            if m.free:
+                says += " Proving it took Z3 so much work that it did not look for where it comes closest or which ends it rests on."
+        else:
+            closest, reached, never, settled = _closest(m, past)
+            core = exact.walls(budget) if exact and "enclosure" not in used and budget() > 0 else None
+            walls = _walls(m, core, closest)
+            if m.free:
+                says += f" {'It comes closest at' if settled else 'The closest case Z3 found is'} {m.say(closest, 1)}, where "
+                says += f"{label(m.result)} is {m.reading(reached)}."
+            if walls:
+                says += " " + _wall_words(m, walls)
+            clear = lambda share: bool(exact) and budget() > 0 and exact.undefined(share)[0] == "none"  # noqa: E731
+            shows |= dict(closest=dict(at=closest, value=reached, never=_level(m, never)), rests=[dict(name=n, side=s) for n, s in walls],
+                          beyond=_beyond(m, past, clear))
     else:
         shows |= dict(proved="none", starts=[], left=0)
     shows["method"] = " and ".join(sorted(spread | used))

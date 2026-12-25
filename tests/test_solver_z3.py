@@ -189,6 +189,41 @@ class SmallModelTests(unittest.TestCase):
         self.assertEqual((len(shows["starts"]), shows["left"]), (1, 42))
         self.assertTrue(found["details"]["says"].endswith("Finding it took Z3 so much work that it did not look from other starting points."))
 
+    def test_past_a_proof_every_question_comes_out_of_one_budget(self):
+        """From the second review. Past a proof, the closest case and the search past the ends tried Z3's exact way first,
+        up to 100,000 units each, and nothing capped them. Where the answer's own exact try had run out of units, so did
+        theirs: 21 more questions here, and 178 CPU seconds on a claim main answers in 6. They now take intervals alone
+        there, and every question past the answer comes out of the one budget."""
+        import formalgen.solvers.z3 as solver
+        asked, check = [], solver._Exact._check
+
+        def counted(exact, z3_solver, *assumptions):
+            before = exact.spent
+            answer = check(exact, z3_solver, *assumptions)
+            asked.append(exact.spent - before)
+            return answer
+
+        def units(model, budget=solver.BUDGET):
+            asked.clear()
+            with patch.object(solver._Exact, "_check", counted), patch.object(solver, "BUDGET", budget):
+                return ask(model)
+
+        found = units({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r",
+                       "formula": "x**12*x**8*y - 3*x*y**12*y**7 + 0.5*x**9*y**7 + 0.1*x**3", "claim": ["<", 0.979084]})
+        self.assertEqual(found["status"], "supported")
+        self.assertEqual(len(asked), 1, "The answer's own question, which ran out of units. The rest take intervals alone")
+        self.assertIn("It comes closest at x 1, y 0.836, where r is 0.9789.", found["details"]["says"])
+        # Where Z3 settles the proof itself, the questions past it share the budget, and none starts once it is spent.
+        found = units(TILL | {"claim": ["<", 25]}, 10_000)
+        self.assertLess(sum(asked), 20_000)  # Without the budget, they take 46,000.
+        self.assertIn(" The closest case Z3 found is ", found["details"]["says"])
+        # A proof that took the whole budget itself looks no further, and says so.
+        found = units(TILL | {"claim": ["<", 25]}, 1_000)
+        self.assertEqual(found["details"]["says"], "No exception exists inside your ranges. Proving it took Z3 so much work that it did not look "
+                                                   "for where it comes closest or which ends it rests on.")
+        self.assertNotIn("closest", found["details"]["shows"])
+        self.assertNotIn("beyond", found["details"]["shows"])
+
     def test_exp_log_sine_and_powers_give_the_same_bits_on_every_computer(self):
         """Z3's arithmetic on the interval path and at a point is made of + - * / and sqrt, which IEEE 754 rounds exactly,
         so every computer gives these bits. Each lies within two units in the last place of the true value."""
