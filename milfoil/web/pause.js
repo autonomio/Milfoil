@@ -1,5 +1,7 @@
 // A chosen solver the agent could not use on this question waits for the researcher: the solver it offers in its
-// place, or a reply in words. Solvers an answer suggests wait in its setup, to add for the next turn.
+// place, or a reply in words. One this desk cannot run, with no solver it runs left to offer, waits for the researcher
+// to answer without it or to run the question where it runs. Solvers an answer suggests wait in its setup, to add for
+// the next turn.
 
 // The pause the latest turn waits on, as the desk keeps it: the last one, unanswered, while its turn has no answer.
 export function openPause(turn, phase) {
@@ -12,30 +14,35 @@ export function pauses(body, turn, open, {add, button, icon, solverName, onAccep
   const key = JSON.stringify([turn.pauses, !!open]);
   if (body.dataset.key === key) return;
   body.dataset.key = key;
-  body.firstElementChild.textContent = open ? "Solver paused" : turn.pauses.every(p => p.accepted) ? "Solver replaced" :
-    "Pause answered";
+  body.firstElementChild.textContent = open ? "Solver paused" : !turn.pauses.every(p => p.accepted) ? "Pause answered" :
+    turn.pauses.some(p => !p.alternative) ? "Solver set aside" : "Solver replaced";
   while (body.childElementCount > 1) body.lastElementChild.remove();
   for (const pause of turn.pauses) {
-    const name = solverName(pause.solver), other = solverName(pause.alternative);
-    // A solver the researcher's setup chose gives way there too, for the turns after this one.
+    const name = solverName(pause.solver), other = pause.alternative && solverName(pause.alternative);
+    // A solver the researcher's setup chose gives way there too, for the turns after this one. One answered without
+    // stays there, for a desk that runs it.
     const setup = turn.design.solvers.includes(pause.solver);
     if (pause !== open) {
-      add(body, "p", "nb-note", pause.accepted ? `${other} took ${name}’s place on this question${setup ? " and in your setup" : ""}.` :
-        `${name} could not take this question. You replied: ${pause.reply}`);
+      add(body, "p", "nb-note", !pause.accepted ? `${name} could not take this question. You replied: ${pause.reply}` :
+        other ? `${other} took ${name}’s place on this question${setup ? " and in your setup" : ""}.` :
+        `${name} was left out of this question${setup ? ", and stays in your setup" : ""}.`);
       continue;
     }
     add(body, "p", "nb-text", `${name} can’t take this question. ${pause.why}`);
     add(body, "p", "nb-note", pause.tried);
     add(body, "p", "nb-note", pause.seen);
+    if (!other) add(body, "p", "nb-note", "No solver this desk runs is left to take its place. Run this question where " +
+      `${name} runs, on a local desk or with the command line, or answer without it.`);
     const actions = add(body, "div", "nb-actions");
-    button(actions, `Use ${other} ${setup ? "from now on" : "instead"}`, onAccept, "primary").prepend(icon("check"));
+    button(actions, other ? `Use ${other} ${setup ? "from now on" : "instead"}` : `Answer without ${name}`, onAccept,
+      "primary").prepend(icon("check"));
   }
 }
 
 // The solvers a turn worked with: its choice, with each one the researcher took in a paused one's place.
 function worked(turn) {
   const taken = (turn.pauses || []).filter(p => p.accepted);
-  const chosen = [...(turn.formulation || turn.design).solvers, ...taken.map(p => p.alternative)];
+  const chosen = [...(turn.formulation || turn.design).solvers, ...taken.map(p => p.alternative).filter(Boolean)];
   return [...new Set(chosen)].filter(id => !taken.some(p => p.solver === id));
 }
 

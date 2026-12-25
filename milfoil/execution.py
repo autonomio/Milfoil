@@ -125,7 +125,8 @@ def setup(turn):
     origins = {k: "researcher" if turn["design"][k] else "agent" if turn.get("formulation") else "unset"
                for k in ("lenses", "solvers", "rubric")}
     # A solver the researcher took in place of a paused one runs on the turn too.
-    taken = [p["alternative"] for p in turn.get("pauses", ()) if p.get("accepted") and p["alternative"] not in design["solvers"]]
+    taken = [p["alternative"] for p in turn.get("pauses", ())
+             if p.get("accepted") and p["alternative"] and p["alternative"] not in design["solvers"]]
     return dict(setup_id=digest(design), origins=origins, lenses=design["lenses"], solvers=[*design["solvers"], *taken],
                 conditions_id=digest(design["rubric"]) if design["rubric"] else None)
 

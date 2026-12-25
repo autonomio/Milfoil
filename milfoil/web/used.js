@@ -9,7 +9,7 @@ export function used(turn) {
   const spec=formulation||design||{};
   // A solver the researcher took in a paused one's place joins the turn's choice. The paused one says why it gave way.
   const taken=pauses.filter(pause=>pause.accepted);
-  const solvers=[...new Set([...(spec.solvers||[]),...taken.map(pause=>pause.alternative)])];
+  const solvers=[...new Set([...(spec.solvers||[]),...taken.map(pause=>pause.alternative).filter(Boolean)])];
   const ran=new Map(), tried=new Set();
   const note=(key,index)=>ran.set(key,[...new Set([...(ran.get(key)||[]),index])]);
   checks.forEach(({request,response},index)=>{

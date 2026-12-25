@@ -80,6 +80,9 @@ for (const [replayed, says, never] of [[true, "reproduced exactly", null], [fals
   const swapped = used({...turn, pauses: [{solver: "scipy", alternative: "pymc", accepted: true, why: "It fits curves, not doses."},
                                           {solver: "z3", alternative: "sympy", accepted: false, reply: "Keep it."}]});
   expect(says(swapped.solvers) === "z3 ran, scipy It fits curves, not doses., pymc ", "solvers after a pause: " + says(swapped.solvers));
+  // One answered without, as no solver was left to take its place, says why and brings no other.
+  const without = used({...turn, pauses: [{solver: "scipy", alternative: null, accepted: true, why: "It runs elsewhere."}]});
+  expect(says(without.solvers) === "z3 ran, scipy It runs elsewhere.", "solvers after a pause without one: " + says(without.solvers));
 }
 
 // The answer opens with what each lens shows. A broken one stands in its place with the link to its ticket.
@@ -621,6 +624,20 @@ const waiter = () => {
   log.update({turn: {...own, pauses: [{...pause, reply: "Keep A."}]}, phase: "thinking"});
   for (const says of ["Pause answered", "A could not take this question. You replied: Keep A."])
     expect(page.textContent.includes(says), `a pause answered in words should say "${says}"`);
+  // With no solver left to take its place, the person runs the question where A runs or answers without it, and the
+  // setup keeps A.
+  const away = {...pause, alternative: null, seen: "A runs only on a local desk or the command line, not on this one.",
+                check: null};
+  log.update({turn: {...turn, pauses: [away]}, phase: "waiting"});
+  for (const says of ["Solver paused", "No solver this desk runs is left to take its place. Run this question where A runs, " +
+                      "on a local desk or with the command line, or answer without it."])
+    expect(page.textContent.includes(says), `a pause with nothing to offer should say "${says}"`);
+  find(page, "Answer without A")?.click();
+  expect(taken === 2, "Answer without A does not answer the pause");
+  log.update({turn: {...turn, pauses: [{...away, accepted: true}]}, phase: "thinking"});
+  for (const says of ["Solver set aside", "A was left out of this question, and stays in your setup."])
+    expect(page.textContent.includes(says), `a pause answered without its solver should say "${says}"`);
+  expect(!page.textContent.includes("null"), "a pause without an alternative names one");
 }
 
 // An answer's suggestions join the solvers its turn worked with, for the next turn, until the setup holds them.

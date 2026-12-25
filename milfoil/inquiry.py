@@ -159,11 +159,12 @@ class NoRun(Record):
 
 class Pause(Record):
     """A chosen solver given up on this turn, once it read its claim for this question and could not take it, with one
-    solver that is not selected to take its place."""
+    solver that is not selected to take its place. One this desk cannot run, where every solver it runs is chosen, has
+    none: the person runs the question where it runs, or answers without it."""
     solver: str
     tried: str = Field(max_length=600)
     why: str = Field(max_length=600)
-    alternative: str
+    alternative: str | None
 
 
 class _Pause(Pause):
@@ -171,13 +172,15 @@ class _Pause(Pause):
                                     "counterexample or could not decide, or one this desk cannot run")
     tried: str = Field(max_length=600, description="What you sent it for this question, in plain words")
     why: str = Field(max_length=600, description="Why it cannot take this question, in plain words")
-    alternative: str = Field(description="One solver from solvers that is not selected, whose kind of answer this "
-                                         "question needs")
+    alternative: str | None = Field(description="One solver from solvers that is not selected, whose kind of answer this "
+                                                "question needs. Null only for one this desk cannot run once every "
+                                                "solver it runs is chosen")
 
 
 class Paused(Pause):
     """A pause as its turn keeps it: what Milfoil saw of the attempt, the saved check it ran in if it ran, and how the
-    researcher answered. accepted: the alternative runs in the solver's place. reply: their own words instead."""
+    researcher answered. accepted: the alternative runs in the solver's place, or with none the turn answers without it.
+    reply: their own words instead."""
     seen: str = Field(max_length=600)
     check: int | None = Field(default=None, ge=0)
     accepted: bool = False
@@ -802,11 +805,14 @@ pause={"solver":"ID","tried":"what you sent it, in plain words","why":"why it ca
 question","alternative":"ID"}. Write tried and why as plain sentences of six words or more. A
 chosen solver this desk cannot run takes no input here: pause it before the last batch, saying so
 in tried. The alternative is one solver from solvers that is not selected and runs here, whose kind
-of answer this question needs. A pause never drops a solver by itself: the researcher decides. Ask
-the person; never resume on your own. Either the alternative takes the solver's place, on this turn
-and, where their setup names the solver, on later ones, and your checks stay, or they reply in
-words. pauses lists this turn's pauses and how each was answered: accepted when the alternative
-now runs, reply with their words. After a reply, work as it says, and pause the same solver again
+of answer this question needs. Where every solver this desk runs is chosen, one it cannot run has
+none: send alternative null, and the person runs the question where that one runs, on a local desk
+or with the command line, or answers without it. A pause never drops a solver by itself: the
+researcher decides. Ask the person; never resume on your own. Either the alternative takes the
+solver's place, on this turn and, where their setup names the solver, on later ones, and your
+checks stay, or they reply in words. pauses lists this turn's pauses and how each was answered:
+accepted when the alternative now runs, or with alternative null when the turn answers without the
+solver, reply with their words. After a reply, work as it says, and pause the same solver again
 only after trying it again.
 answer.suggestions may offer solvers from solvers that are not selected and would add to this
 question, each with one plain sentence in adds on what it would settle. The researcher can add
@@ -958,14 +964,15 @@ def _design(turn):
     design = (Formulation.model_validate(turn["formulation"]).resolve(turn["design"]) if "formulation" in turn
               else turn["design"])
     # A solver the researcher took in place of a paused one joins the turn's own choice.
-    taken = [pause["alternative"] for pause in turn.get("pauses", ()) if pause.get("accepted")]
+    taken = [pause["alternative"] for pause in turn.get("pauses", ()) if pause.get("accepted") and pause["alternative"]]
     if taken:
         design = design | dict(solvers=[*design["solvers"], *(name for name in taken if name not in design["solvers"])])
     return design
 
 
 def _excused(turn):
-    """The solvers the researcher gave up on this turn by taking the alternative their pause offered."""
+    """The solvers the researcher gave up on this turn: for the alternative their pause offered, or to answer without
+    one this desk cannot run where it offered none."""
     return {pause["solver"] for pause in turn.get("pauses", ()) if pause.get("accepted")}
 
 
@@ -979,15 +986,18 @@ def _open_pause(book):
 
 
 def _answer_pause(book, event):
-    """The researcher's answer to the open pause. resume takes the alternative, a turn replies in words. Taking it also
-    swaps it in for the paused solver in the standing setup, so the next turn starts from the same choice."""
+    """The researcher's answer to the open pause. resume takes the alternative, or with none answers without the
+    solver, and a turn replies in words. Taking an alternative also swaps it in for the paused solver in the standing
+    setup, so the next turn starts from the same choice. Answering without one leaves the setup as it is, for a desk
+    that runs it."""
     *earlier, turn = book["turns"]
     pause = turn["pauses"][-1]
     if event.choice is not None or event.design is not None or (event.action == "resume") == bool(event.text.strip()):
         raise ValueError("Take the solver the pause offers, or answer the pause in words")
     answered = pause | (dict(accepted=True) if event.action == "resume" else dict(reply=event.text.strip()))
     design = book["design"]
-    if answered.get("accepted") and pause["solver"] in design["solvers"] and pause["alternative"] not in design["solvers"]:
+    if (answered.get("accepted") and pause["alternative"] and pause["solver"] in design["solvers"]
+            and pause["alternative"] not in design["solvers"]):
         design = design | dict(solvers=[pause["alternative"] if name == pause["solver"] else name
                                         for name in design["solvers"]])
     turn = turn | dict(pauses=[*turn["pauses"][:-1], answered])
@@ -1223,9 +1233,10 @@ def _coverage(design, requests, limits, *, partial=False, new=False, broken=(), 
     """Account for each selected lens and solver exactly.
 
     A new turn runs every lens on its own and all of them together, and every chosen solver this desk runs: the general
-    ones on one model, the rest each on a claim of its own. One this desk cannot run is paused. On a new turn limits
-    excuse nothing. Only a broken lens is missing, and only a solver the researcher gave up for the alternative its pause
-    offered. Saved turns may predate these rules, so they keep the limits they were saved with."""
+    ones on one model, the rest each on a claim of its own. One this desk cannot run is paused, with an alternative or,
+    where every solver it runs is chosen, with none. On a new turn limits excuse nothing. Only a broken lens is missing,
+    and only a solver the researcher gave up on its pause. Saved turns may predate these rules, so they keep the limits
+    they were saved with."""
     lenses, solvers, ran, shared, documents = set(), set(), set(), [], []
     for request in requests:
         doc = request.get("document", request)
@@ -1254,8 +1265,8 @@ def _coverage(design, requests, limits, *, partial=False, new=False, broken=(), 
     chosen = [solver for solver in design["solvers"] if solver not in excused]
     away = []
     if new:
-        # A solver this desk cannot run takes no input here, so the turn pauses it, while one it runs is left to offer.
-        away = [solver for solver in chosen if not _here(solver)] if _offered(design["solvers"]) else []
+        # A solver this desk cannot run takes no input here, so the turn pauses it, and the researcher decides.
+        away = [solver for solver in chosen if not _here(solver)]
         chosen = [solver for solver in chosen if _here(solver)]
     general = [solver for solver in chosen if solver in GENERAL]
     joint = not general or any(used.issuperset(general) for used in shared)
@@ -1280,10 +1291,14 @@ def _coverage(design, requests, limits, *, partial=False, new=False, broken=(), 
             raise ValueError("Limits excuse nothing on a new turn, so send limits []. Every lens runs: one that fails "
                              "on its own worked example goes in broken.")
         if away:
-            raise ValueError(f"This desk cannot run {_joined(away)}, so nothing can be sent to "
-                             f"{'them' if len(away) > 1 else 'it'} here. Before the last batch send pause alone for "
-                             f"{'each' if len(away) > 1 else 'it'}, saying so in tried, with an alternative this desk runs: "
-                             f"{_joined(_offered(design['solvers']), 'or')}. The researcher decides.")
+            offered, many = _offered(design["solvers"]), len(away) > 1
+            raise ValueError(f"This desk cannot run {_joined(away)}, so nothing can be sent to {'them' if many else 'it'} "
+                             f"here. Before the last batch send pause alone for {'each' if many else 'it'}, saying so in "
+                             "tried, " + (f"with an alternative this desk runs: {_joined(offered, 'or')}." if offered else
+                                          "with alternative null: every solver this desk runs is chosen, so the person "
+                                          f"runs this question where {'they run' if many else 'it runs'}, on a local "
+                                          f"desk or with the command line, or answers without {'them' if many else 'it'}.")
+                             + " The researcher decides.")
     if new and not joint:
         raise ValueError(f"Send one evaluate claim with parameters.model and one stage of {', '.join(general)}. Every "
                          "chosen solver runs on every research turn: work out how that one model asks this question. If "
@@ -1352,7 +1367,7 @@ def _sentence(text, words=6):
 def _found(turn, findings):
     """Each chosen solver's work in front of the reader: a finding on a check where it worked on the question.
 
-    A solver this desk cannot run has none, nor one the researcher gave up for the alternative its pause offered."""
+    A solver this desk cannot run has none, nor one the researcher gave up on its pause."""
     worked = {}
     for index, check in enumerate(turn["checks"]):
         for row in evidence_rows(check["response"]["result"]):
@@ -2016,7 +2031,8 @@ class Inquiry:
                 if action == "respond":
                     raise ValueError("This turn waits for the researcher to answer the pause. Read the turn again once "
                                      "they have.")
-                # Taking the alternative swaps it in for the paused solver. A reply in words goes to the agent instead.
+                # Taking what it offers swaps the alternative in for the paused solver, or answers without one that
+                # has none. A reply in words goes to the agent instead.
                 book = _answer_pause(book, event) | dict(phase="thinking" if self.responder else "waiting")
                 layout.update(page="current", focus=None, inspect={})
                 launch = True
@@ -2133,7 +2149,9 @@ class Inquiry:
 
     def _paused(self, turn, pause):
         """A pause the researcher can answer: for a chosen solver still to run, once on this turn it read a claim of this
-        question and found a counterexample or could not decide, or could not run here, or for one this desk cannot run."""
+        question and found a counterexample or could not decide, or could not run here, or for one this desk cannot run.
+        Where every solver this desk runs is chosen, that one has no alternative: the person runs the question where it
+        runs, or answers without it."""
         design, excused = _design(turn), _excused(turn)
         waiting = [name for name in design["solvers"] if name not in excused]
         if pause.solver not in waiting:
@@ -2142,16 +2160,17 @@ class Inquiry:
         if not (_sentence(pause.tried) and _sentence(pause.why)):
             raise ValueError(f"Say in tried what you sent {pause.solver} for this question, and in why why it cannot take "
                              "it: each in plain words, a sentence of six words or more.")
-        offered = _offered(design["solvers"])
-        if pause.alternative not in offered:
+        offered, away = _offered(design["solvers"]), not _here(pause.solver)
+        if pause.alternative not in (offered or ([None] if away else [])):
             raise ValueError(f"Offer as alternative one solver that is not selected, whose kind of answer this question "
                              f"needs: {_joined(offered, 'or')}." if offered else
-                             f"Every solver this desk offers is chosen, so none is left to offer. Run {pause.solver}: "
-                             "put the question to it another way." if _here(pause.solver) else
-                             f"Every solver this desk runs is chosen, so none is left to offer for {pause.solver}. Finish "
-                             "the work and answer.")
+                             f"Every solver this desk runs is chosen, so none is left to take {pause.solver}'s place. Send "
+                             "alternative null: the person then runs this question where it runs, on a local desk or with "
+                             "the command line, or answers without it." if away else
+                             f"Every solver this desk offers is chosen, so none is left to offer. Say in a finding what "
+                             f"{pause.solver} found about this question, or put the question to it another way.")
         seen = check = None
-        if not _here(pause.solver):
+        if away:
             # Nothing can be sent to a solver this desk cannot run, so its pause waits on no attempt.
             seen = _said(pause.solver, "runs only on a local desk or the command line, not on this one.")
         else:
@@ -2312,8 +2331,8 @@ class Inquiry:
             if report and report.check is not None:
                 # Only a completed study has a finding of its own, as world._entries requires.
                 follow_up.study(turn)
-            # A full batch was checked as it ran. After a partial one, or once the researcher took an alternative a
-            # pause offered, check the turn again: the alternative runs too.
+            # A full batch was checked as it ran. After a partial one, or once the researcher took what a pause
+            # offered, check the turn again: an alternative runs too.
             if turn.pop("partial", False) or turn["checks"] and _excused(turn):
                 _coverage(_design(turn), [c["request"] for c in turn["checks"]], [], new=True, broken=broken,
                           excused=_excused(turn))

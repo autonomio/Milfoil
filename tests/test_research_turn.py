@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from formalgen.phenomena import FAMILIES
-from formalgen.milfoil import CARDS
+from formalgen.milfoil import CARDS, GENERAL
 from milfoil import agent, run_experiment
 from milfoil.findings import evidence_rows
 from milfoil.inquiry import INSTRUCTIONS, Inquiry, Reply, _Completion, codex_turn, context_for
@@ -121,6 +121,8 @@ THROUGH_SAID = ("Information proves that where caffeine carries all of coffee's 
                 "than the caffeine it brings.")
 TRIALS_SAID = ("With four trials' rises averaging 3.8 mmHg, PyMC puts a cup's rise at 2.3 mmHg, 95% likely between 0.8 "
                "and 4.2 mmHg, and SymPy agrees.")
+BLOOD_SAID = ("CoolProp puts water at body temperature at 0.69 mPa s, five times thinner than blood, so it cannot stand in "
+              "for it.")
 
 
 def concluded(*findings, native=False):
@@ -466,7 +468,7 @@ class SolversAlwaysWork(unittest.TestCase):
             send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
         local = dict(solver="clingo", tried="Nothing could be sent to it, because this desk does not run clingo.",
                      why="It runs only on a local desk or the command line.", alternative="z3")
-        for change in (dict(alternative="pyagrum"), dict(alternative="sympy")):
+        for change in (dict(alternative="pyagrum"), dict(alternative="sympy"), dict(alternative=None)):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Offer as alternative"):
                 send(desk, "respond", reply=dict(checks=[], answer=None, pause=local | change))
         entry, = send(desk, "respond", reply=dict(checks=[], answer=None, pause=local))["thread"]["turns"][0]["pauses"]
@@ -476,6 +478,39 @@ class SolversAlwaysWork(unittest.TestCase):
         send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy", "z3"))))
         found = said(1, CUP_SAID + " Z3 finds no case inside the ranges where it is not above 0.")
         self.assertEqual(send(desk, "respond", reply=concluded(found))["thread"]["phase"], "ready")
+
+    def test_a_solver_this_desk_cannot_run_pauses_when_every_one_it_runs_is_chosen(self):
+        runs = [name for name, card in CARDS.items() if card.offered and card.hosted]
+        desk = self.desk(dict(lenses=["balance"], solvers=[*runs, "clingo"], rubric=RISE))
+        everything = run(CAFFEINE, evaluate(model(*(name for name in runs if name in GENERAL))), evaluate(THROUGH),
+                         evaluate(BLOOD))
+        # No solver is left to take its place, and still the turn does not answer without it.
+        with self.assertRaisesRegex(ValueError, "This desk cannot run clingo.*alternative null"):
+            send(desk, "respond", reply=everything)
+        local = dict(solver="clingo", tried="Nothing could be sent to it, because this desk does not run clingo.",
+                     why="It runs only on a local desk or the command line.", alternative="z3")
+        with self.assertRaisesRegex(ValueError, "none is left to take clingo's place. Send alternative null"):
+            send(desk, "respond", reply=dict(checks=[], answer=None, pause=local))
+        # What it offers is to run the question where clingo runs, or to answer without it. The person decides.
+        away = dict(checks=[], answer=None, pause=local | dict(alternative=None))
+        entry, = send(desk, "respond", reply=away)["thread"]["turns"][0]["pauses"]
+        self.assertEqual((entry["alternative"], entry["seen"], entry["check"]),
+                         (None, "clingo runs only on a local desk or the command line, not on this one.", None))
+        # A reply in words keeps it chosen, so the turn asks again before it answers.
+        send(desk, "turn", text="I will run this question with the command line later.")
+        with self.assertRaisesRegex(ValueError, "This desk cannot run clingo"):
+            send(desk, "respond", reply=everything)
+        send(desk, "respond", reply=away)
+        # Answering without it leaves it in the setup, for a desk that runs it.
+        book = send(desk, "resume")["thread"]
+        self.assertEqual(book["design"]["solvers"], [*runs, "clingo"])
+        self.assertEqual([entry["accepted"] for entry in book["turns"][0]["pauses"]], [False, True])
+        send(desk, "respond", reply=everything)
+        found = said(1, CUP_SAID + " Z3, SciPy and SimPy find it above 0 across the ranges, and PyMC could not decide on "
+                                   "them alone.")
+        reply = concluded(found, said(2, THROUGH_SAID), said(3, BLOOD_SAID))
+        self.assertEqual(send(desk, "respond", reply=reply)["thread"]["phase"], "ready")
+        self.assertTrue(all(row["matched"] for row in replay(unpack(pack(desk.book, desk.layout))[0])))
 
     def test_a_solver_in_a_stage_that_was_skipped_has_not_run(self):
         desk = self.desk(dict(lenses=["balance"], solvers=["interval", "information"], rubric=RISE))
@@ -736,7 +771,7 @@ class SolversAlwaysWork(unittest.TestCase):
         self.assertEqual(code, 2)
         # The person decides, never the agent that called milfoil chat.
         self.assertIn("Ask the person which they want; never resume on your own", err)
-        self.assertIn("milfoil chat --resume", err)
+        self.assertIn("or answer without the paused one where it offers none, run milfoil chat --resume", err)
         self.assertEqual({key: json.loads(out)["paused"][key] for key in TRIED}, TRIED)
         code, out, err = ask("--resume")
         self.assertEqual((code, json.loads(out)["title"]), (0, answered["answer"]["title"]), err)
