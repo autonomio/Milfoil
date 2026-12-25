@@ -657,6 +657,13 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   // Where the figure stays at the top while its claim is read, it covers what scrolls under it. A control the keyboard
   // reaches there is scrolled out below the figure, so the reader sees where the focus is. That waits a frame, for the
   // browser to bring the control into view first.
+  // Only the keyboard's focus is scrolled. A pointer press focuses a control where the pointer is, and a scroll then
+  // would take the control from under it: a button would miss its click, and a slider's drag would move with the page.
+  // So a press, anywhere, holds the scroll back until the next key.
+  let byPointer = false;
+  const pointerNote = () => { byPointer = true; }, keyNote = () => { byPointer = false; };
+  addEventListener("pointerdown", pointerNote, {capture:true, passive:true});
+  addEventListener("keydown", keyNote, {capture:true, passive:true});
   function scroller() {
     for (let node = figure.parentNode; node && node.nodeType === 1; node = node.parentNode) {
       const overflow = globalThis.getComputedStyle?.(node)?.overflowY ?? "";
@@ -666,9 +673,9 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
   }
   scope.addEventListener("focusin", e => {
     const target = e.target;
-    if (!target || figure.contains(target) || typeof target.getBoundingClientRect !== "function") return;
+    if (byPointer || !target || figure.contains(target) || typeof target.getBoundingClientRect !== "function") return;
     requestAnimationFrame(() => {
-      if (!figure.isConnected || document.activeElement !== target) return;
+      if (byPointer || !figure.isConnected || document.activeElement !== target) return;
       const t = target.getBoundingClientRect(), f = figure.getBoundingClientRect();
       if (t.top >= f.bottom || t.bottom <= f.top || t.left >= f.right || t.right <= f.left) return;
       scroller()?.scrollBy?.({top:t.top - f.bottom - 12});
@@ -695,6 +702,8 @@ export function drawThread({holder, context, forms = null, add, button, icon, as
     dispose() {
       removeEventListener("scroll", watch, {capture:true});
       removeEventListener("resize", watch);
+      removeEventListener("pointerdown", pointerNote, {capture:true});
+      removeEventListener("keydown", keyNote, {capture:true});
       resize?.disconnect();
       clearTimeout(scene.timer);
       if (frameRequest) cancelAnimationFrame(frameRequest);

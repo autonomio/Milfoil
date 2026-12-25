@@ -349,6 +349,7 @@ for (const name of Object.keys(cases)) {
 
 // Where the figure stays at the top of the page, a control the keyboard reaches under it is scrolled out below it.
 {
+  const notes = () => (windowListeners.pointerdown ?? []).length + (windowListeners.keydown ?? []).length, before = notes();
   const {handle, holder} = draw("till");
   const page = new Element("div"), figure = holder.querySelector("figure"), scrolled = [];
   page.append(holder);
@@ -374,8 +375,27 @@ for (const name of Object.keys(cases)) {
   reach(control(500));
   reach(control(100, true));
   expect(scrolled.length === once, `a control in sight, or in the figure, was scrolled: ${JSON.stringify(scrolled.slice(once))}`);
+  // A pointer press focuses a control where the pointer is, so the page leaves it there: a scroll would take it from under
+  // the pointer. Tab to the same control scrolls it clear, as before. A press during the frame the scroll waits for holds
+  // that scroll back too.
+  const note = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target, key:"Tab"}); };
+  const pressedOn = control(200), at = scrolled.length;
+  note("pointerdown", pressedOn);
+  reach(pressedOn);
+  expect(scrolled.length === at, `a control a pointer press focused under the figure was scrolled by ${JSON.stringify(scrolled.slice(at))}`);
+  note("keydown", pressedOn);
+  reach(pressedOn);
+  expect(JSON.stringify(scrolled.slice(at)) === "[-222]", `Tab to a control under the figure scrolled it by ${JSON.stringify(scrolled.slice(at))}`);
+  const tabbed = control(200), then = scrolled.length;
+  tabbed.focus();
+  for (const fn of holder.listeners.focusin ?? []) fn({type:"focusin", target:tabbed});
+  note("pointerdown", tabbed);
+  runFrames();
+  expect(scrolled.length === then, `a press in the frame before the scroll was followed by a scroll of ${JSON.stringify(scrolled.slice(then))}`);
+  note("keydown", tabbed);
   delete globalThis.getComputedStyle;
   handle.dispose();
+  expect(notes() === before, `the thread left ${notes() - before} of its listeners for presses and keys after it was disposed`);
 }
 
 // ---------------------------------------------------------------- Names over the scales
