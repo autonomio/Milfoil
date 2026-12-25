@@ -1608,13 +1608,23 @@ class TheThirdPass(unittest.TestCase):
         self.assertEqual(len({place["group"] for place in places}), 30)
 
     @unittest.skipUnless(HAS, "OpenSpiel is not installed")
-    def test_ways_whose_moves_read_the_same_in_whole_percents_are_said_to_differ_more_finely(self):
-        # Ways are told apart by their exact shares, so two can be written alike: in the segment game row plays T half the time
+    def test_ways_whose_moves_read_the_same_are_said_to_differ_where_the_sentence_does_not_show(self):
+        # Ways are told apart by their exact shares, so two can be written alike. In the segment game row plays T half the time
         # in one and 1000001/2000001 of the time in the other, both "T 50% of the time". The sentence says why they are two.
+        note = ("In ways (1) and (2) the moves read the same: they differ only at places left out above, or by less than the whole "
+                "percents written.")
         for first in ("T", "B"):
             with self.subTest(first=first):
-                self.assertIn("In ways (1) and (2) the moves read the same: they differ only in shares finer than whole percents, "
-                              "or where play comes too rarely to name.", once(segment(first)).details["says"])
+                self.assertIn(note, once(segment(first)).details["says"])
+        # Two ways in which nobody mixes can read the same too, where the list of your places is cut short: here they differ
+        # only at m6, which play comes to one time in seven and the sentence leaves to "and at 1 more place".
+        evidence = once(blind(leaves=7, seed=29))
+        says, shows = evidence.details["says"], evidence.details["shows"]
+        self.assertIn(note, says)
+        self.assertEqual(says.count("and at 1 more place; rival"), 3)
+        ways, places = openspiel._ways(shows["places"], shows["me"]), shows["places"]
+        first, second = (places[ways[k][0]]["fractions"] for k in (0, 1))
+        self.assertEqual([shows["sets"][s]["label"] for s, (x, y) in enumerate(zip(first, second)) if x != y], ["m6"])
         # Where the ways listed read differently, nothing of the kind is said.
         says = once(dispute(q=4)).details["says"]
         self.assertIn("It can settle in 3 ways", says)
