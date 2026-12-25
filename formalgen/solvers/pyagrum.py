@@ -28,7 +28,7 @@ from . import Card
 
 
 NAME, KIND, LIBRARY = "pyagrum", "causal", "pyAgrum"
-# Faults only. The work is counted before anything runs and kept to WORK, far below what either allows, so reaching one
+# Faults only. The work is counted before anything runs and kept to WORK, well below what either allows, so reaching one
 # is an error and neither can change an answer.
 SECONDS, MEMORY = 300, 2 << 30
 LIMITS = dict(things=12, states=12, arrows=30, hidden=4, affects=6, cells=100_000, table=4_096, rows=4_096, chances=2_000,
@@ -36,16 +36,18 @@ LIMITS = dict(things=12, states=12, arrows=30, hidden=4, affects=6, cells=100_00
 SHOWN = 256_000  # Most a living form may be sent.
 READ = 32 << 20  # Most read of what the process writes, on each of its two outputs.
 USED = 950  # Redraws of the 1,000 that must keep somebody in every group, for an answer from counts to rest on its margins.
-# The most work one question may take, in steps of about 25 nanoseconds on a busy computer: about 40 seconds of computing
-# there, so that even a computer several times slower stays far inside SECONDS. What each kind of work costs, in steps,
-# weighed against that computer: one solve of pyAgrum's influence diagram before its things and tables; one causal model
-# built and its formula found; one network built before its tables; one inference before its things; one redraw before
-# its people; one step of a walk along the drawing; one solve of a plan for waiting, for each period; each thing one
-# inference goes through, and a diagram eight times over, as it is built anew; and each number of a table passed between
-# Python and pyAgrum, read from the network and written into a diagram, or half that written into a network.
-WORK = 1_600_000_000
-SOLVE, MODEL, NETWORK, INFER, REDRAW, WALK, WAITING = 10_000, 500_000, 20_000, 6_000, 10_000, 40, 40_000
-THING, NUMBER = 1_000, 650
+# The most work one question may take, in steps of about 25 nanoseconds on a busy computer: 125 seconds counted. For the
+# largest questions the count is at least 1.4 times what that computer takes, so none inside takes it more than about
+# 90 seconds, under a third of SECONDS, and a computer three times slower still answers each one. What each kind of work
+# costs, in steps, weighed against that computer: one solve of pyAgrum's influence diagram before its things and tables;
+# one causal model built and its formula found; one network built before its tables; one inference before its things;
+# one redraw before its people; one step of a walk along the drawing; one solve of a plan for waiting, for each period;
+# each thing one inference goes through, and a diagram eight times over, as it is built anew; and each number of a table
+# passed between Python and pyAgrum, read from the network and written into a diagram, or half that written into a
+# network, and again for each thing it names, since each is looked up by name.
+WORK = 5_000_000_000
+SOLVE, MODEL, NETWORK, INFER, REDRAW, WALK, WAITING = 10_000, 500_000, 30_000, 15_000, 10_000, 40, 40_000
+THING, NUMBER, NAMED = 1_000, 260, 200
 
 ASKS = "What caused it, or what is it?"
 ALWAYS = "Always says whether your numbers can say what caused it, what to hold equal, and which check to do first."
@@ -573,11 +575,16 @@ def _work(job):
                          redraws=redraws * (REDRAW + formula + people), ranges=corners * (model + formula))
         else:
             k, fixes, causes = len(ask["checks"]), len(ask["fixes"]), len(job["things"][ask["cause"]])
-            numbers = sum(len(states) * math.prod(len(job["things"][a]) for a, b in job["arrows"] if b == name)
-                          for name, states in job["things"].items())  # Every number of every table.
-            solve = SOLVE + 8 * THING * things + NUMBER * (numbers + causes * max(fixes, 1)) + cells * max(fixes, 1)
-            checks = 6 * (1 + k) * solve // 5 if fixes else k * (INFER + cells)
-            network, belief = NETWORK + NUMBER * numbers // 2 + cells * things // 2, INFER + THING * things + cells
+            parents = {name: [a for a, b in job["arrows"] if b == name] for name in job["things"]}
+            # Every number of every table, read by its own state and by the state of each thing it is given.
+            tables = sum(len(states) * math.prod(len(job["things"][a]) for a in parents[name])
+                         * (NUMBER + NAMED * (1 + len(parents[name]))) for name, states in job["things"].items())
+            belief = INFER + THING * things + cells
+            # And into each diagram, what each fix costs under each cause.
+            solve = SOLVE + 8 * THING * things + tables + causes * fixes * (NUMBER + 2 * NAMED) + cells * fixes
+            # With one fix or none no diagram is solved: each plan is a few inferences.
+            checks = 6 * (1 + k) * solve // 5 if fixes > 1 else 4 * (1 + k) * belief
+            network = NETWORK + tables // 2 + cells * things // 2
             answers = sum(len(job["things"][name]) for name in ask["checks"]) + 2 * len(job["things"][ask["cause"]])
             turns = (2 * SCALES + 2 * TURNS + 5) * checks if fixes > 1 and ask["if_it_fails"] > 0 else 0
             parts = dict(answer=network + checks + belief + turns, pulls=answers * (checks + belief),
@@ -591,6 +598,9 @@ def _too_much(job):
     work, kind, ranges = job["work"], job["kind"], len(job["ranges"])
     if work["steps"] <= WORK:
         return
+    # Each number of a check's table is worked out once more for each arrow into it.
+    heaped = kind == "diagnose" and any(sum(b == check for _, b in job["arrows"]) > 1
+                                             for check in job["question"]["checks"])
     goes = dict(redraws="redrawing the counts 1,000 times for the margins",
                 ranges=f"every combination of the low, middle and high of the {ranges} ranges, {3 ** ranges:,} in all",
                 pulls="each answer of each check, and each cause ruled out or known, worked out in advance",
@@ -600,8 +610,8 @@ def _too_much(job):
     cuts = dict(redraws="give chances worked out from the counts instead of the counts, which need no redraws" + (
                     ", or fewer checks or fixes, which each redraw works out again" if kind == "diagnose" else ""),
                 ranges="settle some ranges on one number, as each one triples the work", pulls="give fewer checks",
-                answer=dict(effect="draw fewer things, states or arrows", diagnose="give fewer checks or fixes",
-                            wait="give fewer periods")[kind])
+                answer=dict(effect="draw fewer things, states or arrows", diagnose="give fewer checks or fixes" + (
+                    ", or draw fewer arrows into each check" if heaped else ""), wait="give fewer periods")[kind])
     parts = sorted(((steps, part) for part, steps in work["parts"].items() if steps), reverse=True)
     (top, part), more = parts[0], [other for steps, other in parts[1:] if steps >= work["steps"] / 10]
     raise _Wrong(f"This question takes about {work['steps'] / WORK:.1f} times the most work one question may take. Most of it, "

@@ -786,6 +786,27 @@ def ranged_wait(periods, ranges):
     return {"wait": ask}
 
 
+def heaped(heap, others, fixes, ranges=0):
+    """A diagnosis from chances whose tables are as large as the binding allows: a cause of two states, `others` things
+    beside it, 8 checks, two states to each, and arrows into the last checks from the things just before each, as many
+    as `heap` says, last check first. With the first `ranges` fixes taking 20% more or less."""
+    causes, beside, signs = ["a", "b"], [f"a{i}" for i in range(others)], [f"k{j}" for j in range(8)]
+    names = ["f", *beside, *signs]
+    things = {"f": causes, **{name: ["n", "y"] for name in beside + signs}}
+    arrows = [f"{p} -> {signs[j]}" for j, many in zip(range(7, -1, -1), heap) for p in names[:names.index(signs[j])][-many:]]
+    parents = {name: [a.split(" -> ")[0] for a in arrows if a.endswith(f" -> {name}")] for name in names}
+    chances = [{"of": name, **({"given": dict(zip(parents[name], combo))} if parents[name] else {}),
+                "chances": dict(zip(things[name], (0.3, 0.7) if i % 2 else (0.8, 0.2)))}
+               for name in names for i, combo in enumerate(product(*(things[p] for p in parents[name])))]
+    fix = {f"x{i}": {"takes": 10 + 5 * i, "works": {f: 1 if (i + m) % 2 == 0 else 0.1 for m, f in enumerate(causes)}}
+           for i in range(fixes)}
+    for name in list(fix)[:ranges]:
+        fix[name]["takes"] = {"low": round(fix[name]["takes"] * 0.8, 4), "high": round(fix[name]["takes"] * 1.2, 4)}
+    return {"things": things, "arrows": arrows, "chances": chances,
+            "diagnose": {"cause": "f", "checks": {k: 2 + j for j, k in enumerate(signs)}, "fixes": fix, "if_it_fails": 30,
+                         "unit": "minutes", "claim": ["a", ">", 0.5]}}
+
+
 def counted(binding):
     """The work counted for a binding, in seconds at 25 nanoseconds a step, whether or not it is inside the budget."""
     with patch.object(engine, "_too_much", lambda job: None):
@@ -870,24 +891,57 @@ class HeldEqual(unittest.TestCase):
 
 class Counted(unittest.TestCase):
     """N2. The work counted stays at or above the work measured: each thing and each number of its tables in a plan for a
-    diagnosis, each word drawn to draw the people again, up to two a person just past a power of two, and each plan a wait
-    solves, acting now among them."""
+    diagnosis, once more for each thing the number names, each word drawn to draw the people again, up to two a person
+    just past a power of two, and each plan a wait solves, acting now among them. What main answered is answered again up
+    to 125 seconds counted, as more would let in questions that take more than a third of SECONDS here."""
 
     # Child CPU seconds through Milfoil's own path on a busy computer: the review's second pass, then again before the fix.
     MEASURED = {(6, 8, 8, 6, 20_000): (66.6, 61.8), (12, 8, 8, 6, None): (43.5,), (8, 6, 6, 6, None): (20.4,),
-                (8, 6, 6, 0, 50_000): (27.9,), (6, 8, 8, 6, None): (25.2,), (2, 8, 8, 6, 20_000): (40.0, 36.65)}
+                (8, 6, 6, 0, 50_000): (27.9, 31.0), (6, 8, 8, 6, None): (25.2,), (2, 8, 8, 6, 20_000): (40.0, 36.65)}
+    # The same, for diagnoses from chances with tables as large as the binding allows (heaped). Main counted each at 1.8 to
+    # 22 seconds, and counting each number once, whatever it names, counted six of them below what they took.
+    HEAPED = {((9, 8, 7, 6), 2, 8, 0): 41.62, ((9, 8, 7, 6), 2, 2, 0): 38.59, ((8, 8, 8, 6), 2, 2, 3): 38.95,
+              ((9, 8, 7, 6), 2, 2, 3): 47.2, ((8, 8, 8, 6), 2, 8, 3): 51.23, ((4,) * 7, 3, 8, 6): 57.62,
+              ((9, 8, 7, 6), 2, 8, 3): 60.0, ((5,) * 5, 2, 8, 6): 79.13, ((5,) * 6, 3, 8, 6): 96.24, ((6,) * 5, 2, 8, 6): 164.7}
 
-    def test_every_diagnosis_the_review_measured_is_counted_at_least_as_long(self):
+    def test_every_diagnosis_the_review_measured_is_counted_at_least_as_long_and_answered(self):
         for sizes, seconds in self.MEASURED.items():
             steps = counted(diagnosis(*sizes))["steps"]
             self.assertGreaterEqual(steps * 25e-9, max(seconds), sizes)  # Down to 0.47 of it before.
-        refused(self, diagnosis(6, 8, 8, 6, 20_000), "times the most work one question may take")  # Was 0.966 of it.
+            self.assertLessEqual(steps, engine.WORK, sizes)  # Main answered each. 6, 8, 8, 6 was refused before.
+
+    def test_every_diagnosis_with_tables_as_large_as_allowed_is_counted_at_least_as_long(self):
+        for sizes, seconds in self.HEAPED.items():
+            self.assertGreaterEqual(counted(heaped(*sizes))["steps"] * 25e-9, seconds, sizes)
 
     def test_one_check_of_the_largest_diagnosis_is_counted_at_least_as_long(self):
         # One _checks of 12 faults, 8 checks and 2 fixes took 49.5 ms here, against 17.9 ms counted before.
         work_ = counted(diagnosis(12, 8, 2, 0))
         answers = 8 * 2 + 2 * 12  # Each answer of each check, and each fault ruled out or known, worked out in advance.
         self.assertGreaterEqual(work_["parts"]["pulls"] / answers * 25e-9, 0.0495 + 0.0004)
+        # With tables as large as allowed, one took 700 ms, against 368 ms counted with each number counted once.
+        work_ = counted(heaped((9, 8, 7, 6), 2, 2, 0))
+        self.assertGreaterEqual(work_["parts"]["pulls"] / (8 * 2 + 2 * 2) * 25e-9, 0.700 + 0.0004)
+
+    def test_the_largest_questions_inside_take_at_most_a_third_of_seconds(self):
+        # Child CPU seconds through Milfoil's own path here, for questions of each kind near the budget, or as large as the
+        # binding allows. With records and ranges the count is 1.55 to 1.6 times what they take, and a wait 1.43.
+        for binding, seconds in ((diagnosis(6, 8, 6, 6, 1_000_000), 77.23), (diagnosis(12, 6, 6, 6, 1_000_000), 75.17),
+                                 (diagnosis(6, 8, 8, 6, 50_000), 65.57), (heaped((4,) * 7, 3, 8, 6), 57.62),
+                                 (ranged_wait(12, 6), 53.57), (heaped((9, 8, 7, 6), 2, 8, 0), 41.62)):
+            steps = counted(binding)["steps"]
+            self.assertLessEqual(steps, engine.WORK)
+            self.assertGreaterEqual(steps * 25e-9, seconds)
+            self.assertLessEqual(seconds, engine.SECONDS / 3)
+
+    def test_what_took_main_more_than_a_third_of_seconds_is_refused_with_what_to_cut(self):
+        # Main answered it in 164.7 seconds here. A computer three times slower would have been stopped.
+        refused(self, heaped((6,) * 5, 2, 8, 6), "times the most work one question may take", "goes on every combination of "
+                "the low, middle and high of the 6 ranges, 729 in all", "settle some ranges on one number")
+        # Main answered this one in 60 seconds, but it counts at 152, and a budget that let in 152 would let in others that
+        # take more than 100.
+        refused(self, heaped((9, 8, 7, 6), 2, 8, 3), "where a failed fix would make another first step best",
+                "give fewer checks or fixes, or draw fewer arrows into each check; or settle some ranges")
 
     def test_the_largest_waits_are_counted_at_least_as_long(self):
         # Child CPU seconds through Milfoil's own path here, with the budget set aside: 12 periods and 5 ranges were
@@ -895,7 +949,7 @@ class Counted(unittest.TestCase):
         for (periods, ranges), seconds in {(12, 6): 53.57, (12, 5): 19.84, (8, 5): 9.98, (4, 5): 3.28, (2, 5): 1.46,
                                            (12, 0): 1.70}.items():
             self.assertGreaterEqual(counted(ranged_wait(periods, ranges))["steps"] * 25e-9, seconds, (periods, ranges))
-        self.assertLessEqual(counted(ranged_wait(12, 5))["steps"], engine.WORK)  # The largest is still asked.
+        self.assertLessEqual(counted(ranged_wait(12, 6))["steps"], engine.WORK)  # The largest the binding allows is asked.
 
     def test_people_just_past_a_power_of_two_count_the_words_drawn_for_them(self):
         plain = {"things": {"x": ["no", "yes"], "y": ["no", "yes"]}, "arrows": ["x -> y"],
