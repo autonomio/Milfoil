@@ -137,33 +137,55 @@ for (const [name, {check, expected}] of Object.entries(results)) {
   pull(null);
   holds(reference, "going back");
 
-  // A fact nobody stated, pulled as so: the answer the engine found with it, in the one combination it was tried in.
+  // A fact nobody stated, pulled as so: the answer the engine found with it, in each combination it was tried in, and
+  // nothing in one it was not tried in.
+  const triedAt = (row, m) => row.at ? row.at[String(m)] : (m === shows.doubted_at ? row.answer : undefined);
+  const base = new Map(shows.combos.map(([m, , index]) => [m, index >= 0 ? shows.answers[index].same : -1]));
+  const saying = (row, index) => {
+    const found = index >= 0 ? shows.answers[index] : null;
+    return `If it were so that ${row.says}: ${found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules"}.`;
+  };
+  const changing = (row, m) => ((triedAt(row, m) >= 0 ? shows.answers[triedAt(row, m)].same : -1) !== base.get(m) ?
+    "That changes the answer here." : "That leaves the answer here as it is.");
   for (const row of shows.silent) {
-    pull({[row.atom]: true});
-    const found = row.answer >= 0 ? shows.answers[row.answer] : null;
-    const said = found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules";
-    expect(text(root, ".clingo-answer") === `If it were so that ${row.says}: ${said}.`, `${name}: "${text(root, ".clingo-answer")}" for ${row.atom}`);
-    expect(current(root) === shows.doubted_at, `${name}: ${row.atom} was tried at ${shows.doubted_at}, not ${current(root)}`);
+    expect(triedAt(row, shows.doubted_at) !== undefined, `${name}: ${row.atom} was not tried where the answer is read`);
+    for (const mask of masks) {
+      pull({...world(mask), [row.atom]: true});
+      const index = triedAt(row, mask);
+      if (index === undefined) {
+        nothing(`${row.atom} in ${mask}`, /^That fact nobody stated was tried as so with the unknowns set in other ways, and not this one\.$/);
+        continue;
+      }
+      expect(text(root, ".clingo-answer") === saying(row, index), `${name}: "${text(root, ".clingo-answer")}" for ${row.atom} in ${mask}`);
+      expect(text(root, ".clingo-count").startsWith(changing(row, mask)), `${name}: "${text(root, ".clingo-count")}" for ${row.atom} in ${mask}`);
+      expect(current(root) === mask, `${name}: ${row.atom} in ${mask} showed ${current(root)}`);
+    }
     pull({[row.atom]: false});
     holds(reference, `${row.atom} as the run read it`);
-    const k = atoms.findIndex((_, k) => (reference ^ (1 << k)) in expected);
-    if (k >= 0) {
-      pull({[row.atom]: true, [atoms[k]]: !(reference >> k & 1)});
-      nothing(`${row.atom} with ${atoms[k]} turned`, /^Each fact nobody stated was tried as so with the unknowns set one way only, and not this one\.$/);
-    }
   }
   if (shows.silent.length > 1) {
     pull({[shows.silent[0].atom]: true, [shows.silent[1].atom]: true});
     nothing("two facts nobody stated at once", /^The facts nobody stated were tried as so one at a time, never together\.$/);
   }
-  // The form's own controls stay inside it: a fact nobody stated, pressed, gives the answer the engine found with it.
+  // The form's own controls stay inside it: a fact nobody stated, pressed, gives the answer the engine found with it,
+  // and stays pressed while a switch moves to another combination it was tried in.
   pull(null);
   for (const row of shows.silent) {
     const button = root.querySelectorAll(".clingo-doubt").find(node => node.textContent.startsWith(row.says));
     press(button);
-    const found = row.answer >= 0 ? shows.answers[row.answer] : null;
-    const said = found ? (shows.claim ? found.claimed : found.told) : "no case would fit the rules";
-    expect(text(root, ".clingo-answer") === `If it were so that ${row.says}: ${said}.`, `${name}: "${text(root, ".clingo-answer")}" pressing ${row.atom}`);
+    expect(text(root, ".clingo-answer") === saying(row, triedAt(row, reference)), `${name}: "${text(root, ".clingo-answer")}" pressing ${row.atom}`);
+    const k = [...switches].findIndex(node => !node.disabled);
+    if (k >= 0) {
+      press(switches[k]);
+      const there = current(root);
+      if (triedAt(row, there) !== undefined) {
+        expect(text(root, ".clingo-answer") === saying(row, triedAt(row, there)), `${name}: ${row.atom} did not stay pressed in ${there}`);
+      } else {
+        expect(!text(root, ".clingo-answer").startsWith("If it were so"), `${name}: ${row.atom} stayed pressed in ${there}, where it was not tried`);
+      }
+      pull(null);
+      press(button);
+    }
     press(button);
     holds(reference, `${row.atom} pressed again`);
   }

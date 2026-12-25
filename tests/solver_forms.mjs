@@ -142,6 +142,29 @@ counting.pull("answer", {});
 expect(pulled.length === 2 && !pulled.includes(early.children[1]), "a form that left the page was kept");
 Date.now = realNow;
 
+// The thread finds each form's mark for its own claim. Two claims with the same id are told apart by the claim itself.
+{
+  const marking = solverForms({sympy: {form: true}, z3: {form: true}}, {load: async name => ({show() {
+    return name === "z3" ? {pull() {}} : {pull() {}, mark(layer, chart) { layer.push([name, chart]); }};
+  }})});
+  const claim = {id: "answer"}, twin = {id: "answer"};
+  const room = page();
+  const own = add(room, "p", "", "SymPy · Own.");
+  await marking.attach(own, check, {claim, checks: [check]});
+  await marking.attach(add(room, "p", "", "Z3 · Own."), {...check, solver: "z3"}, {claim, checks: [check]});
+  await marking.attach(add(room, "p", "", "SymPy · Twin."), check, {claim: twin, checks: [check]});
+  const found = marking.marks(claim);
+  expect(found.length === 1 && found[0].solver === "sympy" && found[0].sentence === own && found[0].place === room.children[room.children.indexOf(own) + 1],
+    "the marks of a claim are not each form's own, with its sentence and place");
+  const layer = [];
+  found[0].mark(layer, {names: []});
+  expect(layer.length === 1 && layer[0][0] === "sympy", "a mark is not drawn by its own form");
+  expect(marking.marks("answer").length === 2, "a claim's id does not find the marks of every claim with that id");
+  expect(marking.marks({id: "answer"}).length === 0, "another claim object finds this claim's marks");
+  room.connected = false;
+  expect(marking.marks(claim).length === 0, "a form that left the page still marks the thread");
+}
+
 console.log(failures.length + " problems");
 for (const failure of failures) console.log(" - " + failure);
 process.exitCode = failures.length ? 1 : 0;

@@ -1,0 +1,633 @@
+// The thread: the figure of a claim's shared small model. It draws one possible world across a scale for each quantity
+// and one for the result. Where a solver returned the claim's rule with the scales of an alignment chart, every true case
+// is one straight line, so the line is the calculation itself. With three or more quantities the thread bends from scale
+// to scale: it still shows one world, but no longer works it out. Without a rule the thread stops at the last quantity,
+// because the page cannot say what that world gives.
+//
+//   The page may turn, look up, count, weigh and replay what a solver returned.
+//   It may never search, prove, draw anything new or invent.
+//
+// It is the desk's what-if. The Assuming line, Keep, Reset and Ask are the rerun's own, so pulling the thread is a rerun
+// that the page works out from the returned rule instead of asking the engine. Every pull passes to the forms drawn for
+// the claim, and each form may put its own mark on the thread (milfoil/web/solvers/README.md, "The thread"). The figure
+// inks only the mark of the solver whose sentence is being read. Its size, scales and place never change.
+import {compare, isTree, work} from "./rule.js";
+import {compact, rerun} from "./rerun.js";
+
+const NS = "http://www.w3.org/2000/svg";
+const finite = Number.isFinite;
+const words = name => name.replaceAll("_", " ");
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const f = v => (Math.round(v * 100) / 100).toString();
+const near = (a, b, width) => Math.abs(a - b) <= 1e-9 * (Math.abs(width) + Math.abs(a) + Math.abs(b));
+
+function svg(tag, attrs = {}, parent = null) {
+  const node = document.createElementNS(NS, tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  parent?.append(node);
+  return node;
+}
+
+function nice(v) {
+  const k = 10 ** Math.floor(Math.log10(v)), m = v / k;
+  return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * k;
+}
+
+// Whether the segment from p to q passes through a box {x0, x1, y0, y1}.
+export function cuts(p, q, box) {
+  let t0 = 0, t1 = 1;
+  const dx = q.x - p.x, dy = q.y - p.y;
+  for (const [step, room] of [[-dx, p.x - box.x0], [dx, box.x1 - p.x], [-dy, p.y - box.y0], [dy, box.y1 - p.y]]) {
+    if (step === 0) { if (room < 0) return false; continue; }
+    const t = room / step;
+    if (step < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+// A number with just enough digits for steps of this size.
+export function shown(v, step) {
+  const digits = clamp(Math.ceil(-Math.log10(step) - 1e-9), 0, 8);
+  const text = Math.abs(v) >= 1e4 ? Math.round(v).toLocaleString("en") : (Math.round(v / step) * step).toFixed(digits);
+  return /[1-9]/.test(text) ? text.replace("-", "−") : text.replace("-", "");
+}
+
+// The rule a check returned in details.shows.rule, if it is one the thread can draw for this claim.
+export function ruleOf(checks, domain) {
+  for (const check of checks ?? []) {
+    const rule = check?.details?.shows?.rule;
+    if (!rule || typeof rule !== "object" || typeof rule.result !== "string" || !Array.isArray(rule.names) || !rule.names.length) continue;
+    const {result, names, gives, reach, scales, order} = rule;
+    if (!names.every(name => typeof name === "string" && domain?.[name] && domain[name].high > domain[name].low)) continue;
+    if (!gives || typeof gives !== "object" || !Array.isArray(gives[result]) || !isTree(gives[result][0])) continue;
+    if (!Object.entries(gives).every(([k, ways]) => (k === result || names.includes(k)) && Array.isArray(ways) && ways.every(t => isTree(t)))) continue;
+    if (!Array.isArray(reach) || reach.length !== 2 || !reach.every(finite) || !(reach[0] < reach[1])) continue;
+    if (rule.while && !(Array.isArray(rule.while) && rule.while.every(c => Array.isArray(c) && c.length === 3 && isTree(c[0]) && isTree(c[2])))) continue;
+    const drawn = scales && Array.isArray(order) && order.length === names.length + 1 && new Set(order).size === order.length &&
+      order.every(name => name === result || names.includes(name)) &&
+      order.every(name => Array.isArray(scales[name]) && scales[name].length === 2 && scales[name].every(t => isTree(t)));
+    return {...rule, fixed:rule.fixed ?? {}, scales:drawn ? scales : null, order:drawn ? order : null, solver:check.solver};
+  }
+  return null;
+}
+
+// The claim's world: what each quantity is, and what the rule says the result is there.
+function worlds(rule, domain, names) {
+  const saved = Object.fromEntries(names.map(name => [name, domain[name].best ?? (domain[name].low + domain[name].high) / 2]));
+  const applies = values => (rule.while ?? []).every(([left, op, right]) => compare(work(left, values), op, work(right, values)));
+  const result = values => {
+    if (!rule) return NaN;
+    const all = {...rule.fixed, ...values};
+    return applies(all) ? work(rule.gives[rule.result][0], all) : NaN;
+  };
+  // The value of one quantity that gives this result with the others held, from the rule turned, if it has one there.
+  function turn(name, target, values) {
+    const ways = rule?.gives[name];
+    if (!ways) return null;
+    const {low, high} = domain[name], width = high - low;
+    let best = null;
+    for (const way of ways) {
+      const v = work(way, {...rule.fixed, ...values, [rule.result]:target});
+      if (!finite(v) || v < low - 1e-9 * width || v > high + 1e-9 * width) continue;
+      const back = result({...values, [name]:v});
+      if (!finite(back) || Math.abs(back - target) > 1e-6 * (Math.abs(target) + rule.reach[1] - rule.reach[0])) continue;
+      if (best === null || Math.abs(v - values[name]) < Math.abs(best - values[name])) best = v;
+    }
+    return best === null ? null : clamp(best, low, high);
+  }
+  return {saved, result, turn};
+}
+
+/*
+ * drawThread({holder, context, forms, add, button, icon, ask, kept, keep, unkeep, saved, settle})
+ *   holder    where the figure goes
+ *   context   {claim, checks, model}: the claim, its checks, and the small model it was asked with
+ *   forms     the living forms, for their marks and to pass each pull on
+ *   saved     {name: value}, a pull kept in the canvas view, to draw again
+ *   settle    settle(fixed or null), keeps the pull in the canvas view once the reader lets go
+ *   kept      pulls kept on the turn, each {name: value}, with keep(fixed) and unkeep(entry) to change them
+ *   ask       ask(text), drafts a question about the pull
+ * Returns {node, refresh(), dispose()}.
+ */
+export function drawThread({holder, context, forms = null, add, button, icon, ask = null, kept = [], keep = null, unkeep = null,
+                        saved = null, settle = null, key = ""}) {
+  const {claim, checks, model} = context;
+  // Only a claim asked with the shared small model has a thread. A solver's own binding has its own form.
+  if (!claim || !model || typeof model !== "object") return null;
+  const domain = claim.domain ?? {};
+  const rule = ruleOf(checks, domain);
+  const names = rule ? rule.names : Object.keys(domain).filter(name => domain[name].high > domain[name].low);
+  if (!names.length) return null;
+  const units = claim.units ?? {};
+  const result = rule?.result ?? null;
+  const {saved: best, result: resultAt, turn} = worlds(rule, domain, names);
+  const start = {...best, ...(result ? {[result]:resultAt(best)} : {})};
+  if (result && !finite(start[result])) return null;
+  const limit = Array.isArray(model?.claim) && model.claim.length === 2 && finite(model.claim[1]) ? {op:model.claim[0], at:model.claim[1]} : null;
+  const ranges = Object.fromEntries([...names.map(name => [name, [domain[name].low, domain[name].high]]),
+    ...(result ? [[result, rule.reach]] : [])]);
+  const order = rule?.order ?? [...names, ...(result ? [result] : [])];
+  const straight = !!rule?.scales;
+  // Pulling the result holds the scale at the far end and moves the next one the rule can be turned to give, as a line
+  // turned about its far end crosses it.
+  const movers = order.filter(name => name !== result && rule?.gives[name]).reverse();
+  if (order[0] !== result && movers.length > 1) movers.push(movers.splice(movers.indexOf(order[0]), 1)[0]);
+  const label = name => words(name) + (name === result && rule.occasions > 1 ? " each time" : "");
+  const step = name => nice((ranges[name][1] - ranges[name][0]) / 100);
+  // A value as the Assuming line says it.
+  const say = (name, v) => compact(v, {scale:1, offset:0, unit:units[name] ?? ""});
+
+  const figure = document.createElement("figure");
+  figure.className = "thread";
+  figure.dataset.element = key;
+  holder.append(figure);
+  const head = document.createElement("div");
+  head.className = "thread-head";
+  figure.append(head);
+  const frame = document.createElement("div");
+  frame.className = "thread-frame";
+  figure.append(frame);
+  const chart = svg("svg", {class:"thread-chart", role:"img"}, frame);
+  const layer = name => svg("g", {class:"thread-" + name}, chart);
+  const L = {scales:layer("scales"), limit:layer("limit"), was:layer("was"), marks:layer("marks"), line:layer("line"),
+             labels:layer("labels"), knobs:layer("knobs")};
+  const note = document.createElement("p");
+  note.className = "thread-note";
+  figure.append(note);
+
+  // ---------------------------------------------------------------- Where each value lies
+
+  // On the unit square: a solver's scales where it placed them, or evenly spaced upright scales.
+  const unit = Object.fromEntries(order.map((name, i) => {
+    const [lo, hi] = ranges[name];
+    if (straight) {
+      const [x, y] = rule.scales[name];
+      return [name, v => ({x:work(x, {[name]:v}), y:work(y, {[name]:v})})];
+    }
+    const at = order.length > 1 ? i / (order.length - 1) : 0;
+    return [name, v => ({x:at, y:(v - lo) / (hi - lo)})];
+  }));
+  // Each scale traced along its range, for the frame and for finding the value under a pointer.
+  const traced = Object.fromEntries(order.map(name => {
+    const [lo, hi] = ranges[name];
+    return [name, Array.from({length:241}, (_, i) => { const v = lo + (hi - lo) * i / 240; return {v, ...unit[name](v)}; })
+      .filter(p => finite(p.x) && finite(p.y))];
+  }));
+  if (order.some(name => traced[name].length < 2)) return null;
+  let box = null, G = null;
+  function frameBox() {
+    const all = order.flatMap(name => traced[name]);
+    const xs = all.map(p => p.x), ys = all.map(p => p.y);
+    box = {x0:Math.min(...xs), x1:Math.max(...xs), y0:Math.min(...ys), y1:Math.max(...ys)};
+    if (box.x1 - box.x0 < 1e-9) box.x1 = box.x0 + 1;
+    if (box.y1 - box.y0 < 1e-9) box.y1 = box.y0 + 1;
+  }
+  frameBox();
+  const px = p => ({x:G.left + (p.x - box.x0) / (box.x1 - box.x0) * (G.right - G.left),
+                    y:G.bottom - (p.y - box.y0) / (box.y1 - box.y0) * (G.bottom - G.top)});
+  const at = (name, v) => {
+    if (!unit[name] || !finite(v)) return null;
+    const p = unit[name](v);
+    return finite(p.x) && finite(p.y) ? px(p) : null;
+  };
+  // The way along a scale at a value, on the page, as a unit step.
+  function along(name, v) {
+    const [lo, hi] = ranges[name], d = (hi - lo) / 2000;
+    const p = at(name, clamp(v - d, lo, hi)), q = at(name, clamp(v + d, lo, hi));
+    if (!p || !q) return {x:0, y:-1};
+    const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    return {x:(q.x - p.x) / len, y:(q.y - p.y) / len};
+  }
+  // The value of a scale nearest a point on the page, as a pointer finds it.
+  function under(name, x, y) {
+    let found = null, least = Infinity;
+    for (const p of traced[name]) {
+      const q = px(p), d = (q.x - x) ** 2 + (q.y - y) ** 2;
+      if (d < least) { least = d; found = p.v; }
+    }
+    return found;
+  }
+
+  // ---------------------------------------------------------------- One world in the reader's hand
+
+  const values = () => scene.values();
+  let world = {...start}, pulled = null, pulledFor = "";
+  // The world for the givens the reader moved. Pulling the result runs the rule backwards on one quantity.
+  function complete(fixed, last) {
+    const now = {...best};
+    for (const name of names) if (fixed && name in fixed) now[name] = clamp(fixed[name], ...ranges[name]);
+    if (!result) return now;
+    if (last === result && fixed && result in fixed) {
+      const target = fixed[result];
+      let moved = false;
+      for (const name of movers) {
+        const v = turn(name, target, now);
+        if (v !== null) { now[name] = v; moved = true; break; }
+      }
+      // Out of reach inside the ranges: the mover goes as far as its range lets it, toward the result asked for.
+      if (!moved && movers.length) {
+        const name = movers[0], ends = ranges[name].map(v => ({v, r:resultAt({...now, [name]:v})})).filter(e => finite(e.r));
+        if (ends.length) now[name] = ends.reduce((a, b) => Math.abs(a.r - target) <= Math.abs(b.r - target) ? a : b).v;
+      }
+    }
+    return {...now, [result]:resultAt(now)};
+  }
+  // What differs from the claim, as forms are told: null when nothing does.
+  function moved(w) {
+    const out = {};
+    for (const name of order) {
+      if (finite(w[name]) && finite(start[name]) && !near(w[name], start[name], ranges[name][1] - ranges[name][0])) out[name] = w[name];
+      else if (name === result && !finite(w[name])) out[name] = null;
+    }
+    for (const name of Object.keys(out)) if (out[name] === null) delete out[name];
+    return Object.keys(out).length ? out : null;
+  }
+
+  const givens = order.filter(name => name !== result || movers.length).map(name => ({
+    key:name, label:label(name), value:start[name], step:step(name), min:ranges[name][0], max:ranges[name][1],
+    shown:{scale:1, offset:0, unit:units[name] ?? ""}, unit:units[name] ?? ""}));
+  let last = null, before = {};
+  const parts = [];
+  const scene = {
+    values:() => ({}),
+    add(nodes, hooks) { parts.push(hooks); head.append(...nodes); },
+    paint() { draw(); for (const hooks of parts) hooks.after?.(figure); },
+    later(delay = 900) {
+      clearTimeout(scene.timer);
+      scene.timer = setTimeout(() => {
+        if (!figure.isConnected) return;
+        if (pressed || parts.some(hooks => hooks.busy?.())) return scene.later(150);
+        const now = parts.reduce((so, hooks) => ({...so, ...hooks.kept?.()}), {}).fixed ?? null;
+        if (JSON.stringify(now) !== JSON.stringify(saved ?? null)) { saved = now; settle?.(now); }
+      }, delay);
+    },
+    commit() { scene.later(0); },
+  };
+  const handle = rerun({
+    key:"thread:" + key, stage:scene, givens, drawing:{rerun:saved ? {fixed:saved} : null}, saved:{}, purpose:claim.statement, title:"",
+    add, button, icon, ask, kept, keep, unkeep, quiet:result ? [result] : [],
+    words:{label:"Pulled", was:"was", hint:result ? "Drag a value or an end of the thread, or select a value to type one" :
+      "Drag a value, or select it to type one"},
+    question:(changed, now, from) => "I pulled the thread of “" + claim.statement.replace(/[\s.]+$/, "") + "” to " +
+      changed.map(g => g.label + " " + say(g.key, now[g.key])).join(", ") + " instead of " +
+      changed.map(g => say(g.key, from[g.key])).join(", ") + ". " + said() + " What does this change?",
+    post:async asked => {
+      const fixed = asked.fixed ?? {};
+      last = Object.keys(fixed).find(k => !(k in before) || !near(fixed[k], before[k], 0)) ?? last;
+      before = {...fixed};
+      const w = complete(fixed, last);
+      pulled = w;
+      pulledFor = JSON.stringify(fixed);
+      return {ok:true, values:Object.fromEntries(givens.map(g => [g.key, w[g.key]]).filter(([, v]) => finite(v)))};
+    }});
+  scene.values = handle.values;
+
+  // The world on show: the claim's, a pull the page worked out, or a kept one drawn again.
+  function current() {
+    const fixed = parts.reduce((so, hooks) => ({...so, ...hooks.kept?.()}), {}).fixed;
+    if (!fixed) return {...start};
+    if (pulled && pulledFor === JSON.stringify(fixed)) return pulled;
+    before = {...fixed};
+    return complete(fixed, result && result in fixed && !names.some(name => name in fixed) ? result : null);
+  }
+  function said() {
+    if (!result) return "No rule was worked out for this claim.";
+    const r = world[result];
+    if (!finite(r)) return "The formula does not apply there.";
+    return "There " + words(result) + " is " + say(result, r) + (limit ? ", so the claim " + (compare(r, limit.op, limit.at) ? "holds" : "fails") : "") + ".";
+  }
+
+  // ---------------------------------------------------------------- Drawing it
+
+  let size = 0;
+  function layout() {
+    const width = frame.clientWidth || 640, small = width < 520;
+    const height = small ? 220 : 264;
+    const first = order[0], lastName = order.at(-1);
+    G = {width, height, small, top:small ? 40 : 46, bottom:height - (small ? 16 : 18),
+         left:small ? 38 : 50, right:width - (small ? 44 : 58), gap:small ? 21 : 25};
+    chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    chart.setAttribute("width", width);
+    chart.setAttribute("height", height);
+    size = width;
+    drawScales(first, lastName);
+  }
+
+  // Labels at round values, coarse steps first. Each finer step divides the one before, and goes in between two labels
+  // everywhere or nowhere, so a plain scale reads evenly and a stretched one grows finer only where it has room, as 0.9,
+  // 1, 1.5, 2, 5, 10. The claim's limit has its own label, and no other stands on it.
+  function ticks(name) {
+    const [lo, hi] = ranges[name], span = hi - lo;
+    const far = (p, q, gap) => !p || !q || Math.hypot(p.x - q.x, p.y - q.y) >= gap;
+    const apart = (a, b) => !a.p || !b.p || Math.abs(a.p.x - b.p.x) >= (a.text.length + b.text.length) * 3.5 + 5 ||
+      Math.abs(a.p.y - b.p.y) >= 15;
+    const inside = v => v >= lo - 1e-9 * span && v <= hi + 1e-9 * span;
+    const stops = [];
+    if (name === result && limit && limit.at > lo && limit.at < hi && at(name, limit.at)) {
+      stops.push({v:limit.at, p:at(name, limit.at), text:compact(limit.at, {scale:1, offset:0, unit:""})});
+    }
+    let step = 10 ** Math.floor(Math.log10(span));
+    step *= 5 * step <= span ? 5 : 2 * step <= span ? 2 : 1;
+    const steps = [step];
+    while (steps.length < 12 && steps.at(-1) > span / 400) {
+      const t = steps.at(-1), m = Math.round(t / 10 ** Math.floor(Math.log10(t) + 1e-9));
+      steps.push(m === 1 ? t / 2 : t / m);
+    }
+    const labels = [];
+    for (const t of steps) {
+      const fresh = [];
+      for (let i = Math.ceil(lo / t - 1e-9); i * t <= hi + 1e-9 * span; i++) {
+        const v = +(i * t).toPrecision(12);
+        if ([...labels, ...stops].some(l => near(l.v, v, span))) continue;
+        const c = {v, p:at(name, v), s:t, text:shown(v, t)};
+        if (c.p && stops.every(stop => apart(stop, c))) fresh.push(c);
+      }
+      if (!fresh.length) continue;
+      if (!labels.length) {
+        for (const c of fresh) if (labels.every(l => apart(l, c))) labels.push(c);
+        continue;
+      }
+      const bounds = [{v:-Infinity}, ...[...labels, ...stops].sort((a, b) => a.v - b.v), {v:Infinity}];
+      for (let j = 0; j + 1 < bounds.length; j++) {
+        const run = fresh.filter(c => c.v > bounds[j].v && c.v < bounds[j + 1].v);
+        const line = [bounds[j], ...run, bounds[j + 1]].filter(b => b.p);
+        if (run.length && line.every((b, k) => !k || apart(line[k - 1], b))) labels.push(...run);
+      }
+    }
+    labels.sort((a, b) => a.v - b.v);
+    // Small ticks split each space between two labels evenly, as finely as leaves them apart.
+    const minors = [];
+    let split = null;
+    const fill = (a, b, size) => {
+      for (let v = a + size; v < b - size / 2; v += size) {
+        const p = at(name, v), q = at(name, Math.min(b, v + size));
+        if (p && far(p, q, 4.5) && labels.every(l => far(l.p, p, 3))) minors.push({v, p});
+      }
+    };
+    for (let j = 0; j + 1 < labels.length; j++) {
+      const a = labels[j], b = labels[j + 1], width = b.v - a.v;
+      const n = [10, 5, 2].find(n => {
+        let prev = a.p;
+        for (let i = 1; i <= n; i++) {
+          const p = at(name, a.v + width * i / n);
+          if (!far(prev, p, 4.5)) return false;
+          prev = p;
+        }
+        return true;
+      });
+      if (n) { fill(a.v, b.v, width / n); split = split === null ? width / n : Math.min(split, width / n); }
+    }
+    if (split && labels.length) {
+      fill(labels[0].v - Math.floor((labels[0].v - lo) / split + 1e-9) * split - split, labels[0].v, split);
+      fill(labels.at(-1).v, hi + split / 2, split);
+    }
+    return {labels, minors:minors.filter(m => inside(m.v)), step:labels.length ? Math.min(...labels.map(l => l.s)) : nice(span / 5)};
+  }
+
+  // Every label, so those the thread crosses can step back.
+  let labelled = [];
+  function drawScales(first) {
+    labelled = [];
+    L.scales.replaceChildren();
+    L.limit.replaceChildren();
+    L.labels.replaceChildren();
+    let major = "", minor = "";
+    const titles = [];
+    for (const name of order) {
+      const line = traced[name].map(p => px(p)), side = name === first && order.length > 1 ? -1 : 1;
+      major += "M" + line.map(p => f(p.x) + " " + f(p.y)).join("L");
+      const {labels, minors} = ticks(name);
+      const tick = (p, v, len) => {
+        const t = along(name, v), n = {x:-t.y * side, y:t.x * side};
+        // The normal that points away from the other scales.
+        const out = n.x * side >= 0 ? n : {x:-n.x, y:-n.y};
+        return {d:"M" + f(p.x) + " " + f(p.y) + "l" + f(out.x * len) + " " + f(out.y * len), out};
+      };
+      for (const {v, p} of minors) minor += tick(p, v, 3.5).d;
+      for (const {v, p, s: own} of labels) {
+        const {d, out} = tick(p, v, 6.5);
+        major += d;
+        const x = p.x + out.x * 10, y = p.y + out.y * 10 + 4, anchor = out.x < -.3 ? "end" : out.x > .3 ? "start" : "middle";
+        const text = svg("text", {x:f(x), y:f(y), class:"thread-tick", "text-anchor":anchor}, L.labels);
+        text.textContent = shown(v, own);
+        const w = text.textContent.length * (G.small ? 6.2 : 6.8) + 2, x0 = anchor === "end" ? x - w : anchor === "middle" ? x - w / 2 : x;
+        labelled.push({text, box:{x0, x1:x0 + w, y0:y - 10, y1:y + 2}});
+      }
+      const ends = [line[0], line.at(-1)];
+      titles.push({name, high:ends[0].y < ends[1].y ? ends[0] : ends[1]});
+    }
+    svg("path", {d:minor, class:"thread-minor"}, L.scales);
+    svg("path", {d:major, class:"thread-scale"}, L.scales);
+    // Each scale's name over its upper end, in a second row where the first has no room, and shortened if even that has none.
+    titles.sort((a, b) => a.high.x - b.high.x);
+    const rows = [[], []], width = text => text.length * (G.small ? 6.4 : 7) + 6;
+    for (const {name, high} of titles) {
+      const named = label(name) + (units[name] ? ", " + units[name] : "");
+      const fit = text => {
+        const w = width(text), x = clamp(high.x, w / 2 + 2, G.width - w / 2 - 2), b = {x0:x - w / 2, x1:x + w / 2, x};
+        const row = rows.findIndex(row => row.every(o => b.x0 >= o.x1 || b.x1 <= o.x0));
+        return row < 0 ? null : {box:b, row};
+      };
+      let text = named, found = fit(text);
+      while (!found && text.length > 6) {
+        text = named.slice(0, text.length - 3).trimEnd() + "…";
+        found = fit(text);
+      }
+      const {box, row} = found ?? {box:{x:clamp(high.x, 2, G.width - 2), x0:0, x1:0}, row:0};
+      rows[row].push(box);
+      const title = svg("text", {x:f(box.x), y:f(Math.max(12, high.y - 14 - row * 17)), class:"thread-name" + (name === result ? " thread-answer" : ""),
+        "text-anchor":"middle"}, L.labels);
+      title.textContent = text;
+      svg("title", {}, title).textContent = named;
+    }
+    // The claim's own limit on the result's scale.
+    if (result && limit) {
+      const [lo, hi] = ranges[result];
+      if (limit.at > lo && limit.at < hi) {
+        const p = at(result, limit.at), t = along(result, limit.at), n = {x:-t.y, y:t.x};
+        svg("path", {d:"M" + f(p.x - n.x * 9) + " " + f(p.y - n.y * 9) + "L" + f(p.x + n.x * 9) + " " + f(p.y + n.y * 9), class:"thread-limit"}, L.limit);
+        const text = svg("text", {x:f(p.x + 12), y:f(p.y - 6), class:"thread-limit-text"}, L.labels);
+        text.textContent = compact(limit.at, {scale:1, offset:0, unit:""});
+      }
+    }
+  }
+
+  const path = points => points.length > 1 ? "M" + points.map(p => f(p.x) + " " + f(p.y)).join("L") : "";
+  // The thread of a whole world on the page: one straight line where every true case is one, else from scale to scale.
+  function threadOf(w) {
+    const points = order.map(name => at(name, w[name]));
+    if (points.some(p => !p)) {
+      const shown = order.map(name => at(name, w[name])).filter(Boolean);
+      return {d:path(shown), points};
+    }
+    if (straight) {
+      const sorted = [...points].sort((a, b) => a.x - b.x);
+      return {d:path([sorted[0], sorted.at(-1)]), points};
+    }
+    return {d:path(points), points};
+  }
+
+  const knobs = {};
+  for (const name of order) {
+    const g = svg("g", {class:"thread-knob" + (name === result ? " thread-answer" : ""), "data-name":name, "aria-hidden":"true"}, L.knobs);
+    svg("circle", {r:13, class:"halo"}, g);
+    svg("circle", {r:5.5, class:"ring"}, g);
+    svg("circle", {r:20, class:"hit"}, g);
+    knobs[name] = g;
+    if (name === result && !movers.length) g.classList.add("still");
+    else pull(g, name);
+  }
+  let pressed = false;
+  function pull(g, name) {
+    // A finger on a knob drags it and never scrolls the page. Everywhere else on the chart, the page scrolls as usual.
+    g.addEventListener("touchstart", e => e.preventDefault(), {passive:false});
+    g.addEventListener("pointerdown", e => {
+      if (e.button) return;
+      e.preventDefault();
+      g.setPointerCapture?.(e.pointerId);
+      pressed = true;
+      g.classList.add("held");
+    });
+    g.addEventListener("pointermove", e => {
+      if (!g.hasPointerCapture?.(e.pointerId)) return;
+      const box = chart.getBoundingClientRect(), v = under(name, e.clientX - box.left, e.clientY - box.top);
+      if (v !== null) handle.set(name, v);
+    });
+    const done = () => {
+      if (!pressed) return;
+      pressed = false;
+      g.classList.remove("held");
+      scene.later(0);
+    };
+    g.addEventListener("pointerup", done);
+    g.addEventListener("pointercancel", done);
+  }
+
+  const marked = new Map();
+  let reading = null;
+  function draw() {
+    if (!G || frame.clientWidth && Math.abs(frame.clientWidth - size) > 1) layout();
+    world = current();
+    const {d, points} = threadOf(world);
+    const on = points.filter(Boolean), across = [...on].sort((a, b) => a.x - b.x);
+    const drawn = straight && on.length > 1 ? [across[0], across.at(-1)] : on;
+    for (const {text, box} of labelled) text.classList.toggle("crossed", drawn.some((p, k) => k && cuts(drawn[k - 1], p, box)));
+    L.line.replaceChildren();
+    L.was.replaceChildren();
+    const was = moved(world) ? threadOf(start).d : "";
+    if (was) svg("path", {d:was, class:"thread-was"}, L.was);
+    svg("path", {d, class:"thread-line" + (result && !finite(world[result]) ? " broken" : "")}, L.line);
+    order.forEach((name, i) => {
+      const p = points[i];
+      knobs[name].setAttribute("visibility", p ? "visible" : "hidden");
+      if (p) knobs[name].setAttribute("transform", `translate(${f(p.x)} ${f(p.y)})`);
+      knobs[name].classList.toggle("moved", name in (moved(world) ?? {}));
+    });
+    note.textContent = !rule ? "No solver worked out a rule for this claim, so the thread ends at the last quantity. The page cannot say what this world gives." :
+      !finite(world[result]) ? "The formula does not apply in this world." :
+      straight || order.length < 3 ? "" : "No straight line holds this rule, so the thread bends from scale to scale.";
+    note.hidden = !note.textContent;
+    chart.setAttribute("aria-label", "The thread: " + order.filter(name => finite(world[name])).map(name =>
+      label(name) + " " + say(name, world[name])).join(", ") + ".");
+    tell();
+    marks();
+  }
+
+  // Every form drawn for the claim answers the same pull.
+  let told = "null";
+  function tell() {
+    const now = moved(world), text = JSON.stringify(now);
+    if (text === told) return;
+    told = text;
+    forms?.pull?.(claim, now);
+  }
+
+  // Each form's own mark, in a layer of its own. Only the mark of the solver being read is inked. The rest is gone.
+  const api = {
+    names, result, order, straight, ranges, units,
+    get world() { return {...world}; },
+    get saved() { return {...start}; },
+    get width() { return G.width; },
+    get height() { return G.height; },
+    get small() { return G.small; },
+    at, along,
+    line:values => threadOf({...world, ...values}).d,
+    work:values => resultAt({...world, ...values}),
+    turn:(name, values) => result && finite(values?.[result]) ? turn(name, values[result], {...world, ...values}) : null,
+    holds:r => limit ? compare(r, limit.op, limit.at) : null,
+    limit:limit ? {...limit} : null,
+  };
+  function marks() {
+    const found = forms?.marks?.(claim) ?? [];
+    for (const [solver, g] of marked) if (!found.some(entry => entry.solver === solver)) { g.remove(); marked.delete(solver); }
+    for (const entry of found) {
+      let g = marked.get(entry.solver);
+      if (!g) {
+        g = svg("g", {class:"thread-mark", "data-solver":entry.solver}, L.marks);
+        marked.set(entry.solver, g);
+      }
+      g.replaceChildren();
+      try { entry.mark(g, api); } catch { g.replaceChildren(); }
+    }
+    ink();
+  }
+  function ink() {
+    for (const [solver, g] of marked) g.style.display = solver === reading ? "" : "none";
+    figure.dataset.reading = reading ?? "";
+  }
+
+  // The solver being read: the one whose sentence is nearest the line the reader's eye is on, just under the figure.
+  let hovering = null, frameRequest = 0;
+  function look() {
+    frameRequest = 0;
+    if (!figure.isConnected) return;
+    const found = forms?.marks?.(claim) ?? [], view = innerHeight || 800;
+    const rect = figure.getBoundingClientRect();
+    const eye = rect.bottom > 0 && rect.bottom < view * .75 ? rect.bottom + 28 : view * .42;
+    let best = null, least = Infinity;
+    for (const entry of found) {
+      const a = entry.sentence?.getBoundingClientRect?.(), b = entry.place?.getBoundingClientRect?.();
+      if (!a) continue;
+      const top = a.top, bottom = Math.max(a.bottom, b?.bottom ?? a.bottom);
+      if (bottom < 0 || top > view) continue;
+      const d = eye < top ? top - eye : eye > bottom ? eye - bottom : 0;
+      if (d < least) { least = d; best = entry.solver; }
+    }
+    const now = hovering ?? (least < view * .45 ? best : null);
+    if (now !== reading) { reading = now; ink(); }
+  }
+  const watch = () => { if (!frameRequest) frameRequest = requestAnimationFrame(look); };
+  addEventListener("scroll", watch, {capture:true, passive:true});
+  addEventListener("resize", watch, {passive:true});
+  const hover = e => {
+    const found = forms?.marks?.(claim) ?? [];
+    const entry = found.find(entry => entry.sentence?.contains?.(e.target) || entry.place?.contains?.(e.target));
+    hovering = e.type === "pointerleave" || e.type === "focusout" ? null : entry?.solver ?? null;
+    watch();
+  };
+  const scope = holder;
+  for (const type of ["pointerover", "focusin"]) scope.addEventListener(type, hover);
+  scope.addEventListener("pointerleave", hover);
+  const resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+    if (figure.isConnected && Math.abs(frame.clientWidth - size) > 1) scene.paint();
+  }) : null;
+  resize?.observe(frame);
+
+  scene.paint();
+  watch();
+  return {
+    node:figure,
+    // A form arrived or left: draw the marks again and pass it the pull on show.
+    refresh() { told = "null"; tell(); marks(); watch(); },
+    dispose() {
+      removeEventListener("scroll", watch, {capture:true});
+      removeEventListener("resize", watch);
+      resize?.disconnect();
+      clearTimeout(scene.timer);
+      if (frameRequest) cancelAnimationFrame(frameRequest);
+    },
+    get reading() { return reading; },
+    get world() { return {...world}; },
+  };
+}

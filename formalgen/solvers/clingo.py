@@ -6,8 +6,9 @@ neither stated nor declared counts as not so, which is the main risk, so every r
 way and says whether any of them would change the answer.
 
 The program runs in a process of its own that can open no file, with its memory watched from here. clingo's own parser
-reads it there, and nothing is grounded until every statement has passed the checks in _clingo_run. Limits count ground
-statements and conflicts, never seconds, so a repeat gives the same answer, byte for byte.
+reads it there, and nothing is grounded until every statement has passed the checks in _clingo_run. Limits count steps,
+never seconds: ground statements with each combination of values a rule goes through, conflicts, models and the atoms
+read from them. So a repeat gives the same answer, byte for byte, however busy the computer is.
 """
 
 import hashlib
@@ -16,11 +17,13 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
 import site
 import subprocess
 import sys
 import tempfile
+import time
 
 from ..solver_evidence import Claim, Evidence
 from . import Card
@@ -31,9 +34,12 @@ ASKS = "What follows from the rules?"
 ALWAYS = "Always works out what follows in every case still possible, and which unknown fact turns the answer over."
 CANNOT = "Can't know a fact nobody stated."
 # Reaching the memory or the computing limit is an error, so neither ever changes an answer.
-MEMORY, SECONDS, GROUND, CONFLICTS = 1 << 30, 120, 200_000, 400_000
-WAITING = 300  # seconds on the clock for a process that computes nothing, which only a fault could cause
+MEMORY, SECONDS, GROUND, CONFLICTS, MODELS, NAMED = 1 << 30, 120, 200_000, 400_000, 300_000_000, 4_000_000
+WAITING = 300  # seconds on the clock while the process computes nothing at all, which only a fault could cause
+ANSWER, SAID = 16 << 20, 600  # bytes read from the process at most, and characters kept of what it says went wrong
 UNKNOWNS, ENTRIES, TEXT, TOTAL, SHOWS = 10, 80, 600, 30_000, 256 << 10
+LISTED = 8  # atoms named in a list of what follows, as a sentence names them
+CHILD = Path(__file__).with_name("_clingo_run.py")
 
 FORMAT = (
     '{"facts":[{"text":"...","source":"..."}],"unknowns":[{"text":"{ ... }.","means":"..."}],"rules":[{"text":"...","means":"...",'
@@ -45,7 +51,8 @@ FORMAT = (
     'said, or "usual" for what is usual in the world. Write an exception with not in the rule it overrides, as in spouse(H) :- married(H), '
     'not separated(H). An amount with an exception is two rules: pay(220) :- owed, not halved. and pay(110) :- owed, halved. '
     'Write what is forbidden as a rule without a head, as in :- works(anna,7,_). A choice such as { works(P,D) : person(P) } = 2 :- '
-    'day(D). is a rule too. Every variable in a rule needs its value from an atom in that rule that is not under not. unknowns are the '
+    'day(D). is a rule too. Every variable in a rule needs its value from an atom in that rule that is not under not, or from =, as in '
+    'Y = X*2. unknowns are the '
     'facts nobody has stated that could change the answer, one atom without variables each, written as a choice: { court_separation }. '
     'or, when it can only be so sometimes, { adopted(aunt,son) } :- step(aunt,son). Their means reads after "whether", such as "a court made a '
     'separation order". Add "usual":true to one that is usually so. Declare up to 10, so at most 1,024 combinations, and Milfoil works '
@@ -154,9 +161,13 @@ def binding(parameters):
             raise ValueError(f"words names {signature[:40]!r}. Name a predicate as name/arity, such as gets/2")
         text = _words(text, f"words[{signature!r}]", 120)
         arity = int(signature.rsplit("/", 1)[1])
-        if any(int(n) >= arity for n in _PLACE.findall(text)) or {"{", "}"} & set(_PLACE.sub("", text)):
+        places = _PLACE.findall(text)
+        if any(int(n) >= arity for n in places) or {"{", "}"} & set(_PLACE.sub("", text)):
             raise ValueError(f"words[{signature!r}] may use " + (f"{{0}} to {{{arity - 1}}}" if arity else "no braces") +
                              f" for the arguments of {signature}, and no other braces")
+        if len(places) != len(set(places)):  # each argument once, so the words of an atom stay as short as its arguments
+            repeated = next(n for n in places if places.count(n) > 1)
+            raise ValueError(f"words[{signature!r}] uses {{{repeated}}} more than once. Name each argument once")
         checked[signature] = text
     claim = parameters.get("claim")
     if claim is not None:
@@ -166,46 +177,135 @@ def binding(parameters):
 
 # The process.
 
-def _memory(pid):
-    """What a process holds now, in bytes."""
+def _clock(shown):
+    """Seconds from the time ps prints: 1:02.50, 01:02:03 or 2-01:02:03."""
+    days, _, rest = shown.rpartition("-")
+    seconds = 0.0
+    for part in rest.split(":"):
+        seconds = seconds * 60 + float(part)
+    return seconds + int(days or 0) * 86_400
+
+
+def _usage(pid):
+    """What a process holds now, in bytes, and how many seconds it has computed so far, or None where that cannot be read."""
     try:
-        return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-    except OSError:
-        shown = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        return int(shown or 0) * 1024
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[21]) * os.sysconf("SC_PAGE_SIZE"), (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, IndexError, ValueError):
+        shown = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        try:
+            return int(shown[0]) * 1024, _clock(shown[1])
+        except (IndexError, ValueError):
+            return 0, None
+
+
+class _Watched:
+    """A process of its own, with everything it starts, stopped at most once, and why."""
+
+    def __init__(self, process):
+        self.process, self.why, self.stopped = process, None, False
+
+    def stop(self, why=None):
+        if self.stopped:
+            return
+        self.stopped, self.why = True, why
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # It has ended already, and may not have been waited for yet.
 
 
 def _isolated(job):
-    """Run a job in a process of its own, with none of this one's settings, keys or files, and its memory watched from here."""
+    """Run a job in a process of its own, with none of this one's settings, keys or files, and its memory watched from here.
+
+    Nothing here counts the time a process takes: a busy computer only slows it down. The clock runs only while the
+    process computes nothing at all, which only a fault could cause, and it reads the real time. At most ANSWER bytes
+    are read of what the process answers, and the last few thousand of what it says beside it."""
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase())
-        process = subprocess.Popen([sys.executable, "-B", "-P", str(Path(__file__).with_name("_clingo_run.py"))], cwd=box, env=env,
-                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=True)
-        given, heavy, waited = json.dumps(job | dict(limits=dict(ground=GROUND, conflicts=CONFLICTS, seconds=SECONDS))), False, 0.0
+        process = subprocess.Popen([sys.executable, "-B", "-P", str(CHILD)], cwd=box, env=env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        watched = _Watched(process)
+        given = json.dumps(job | dict(limits=dict(ground=GROUND, conflicts=CONFLICTS, models=MODELS, named=NAMED, seconds=SECONDS,
+                                                  answer=ANSWER))).encode()
+        out, problem, sent = bytearray(), bytearray(), 0
+        computed, since, look = None, time.monotonic(), 0.0
         try:
-            while True:
-                try:
-                    out, problem = process.communicate(given, timeout=0.1)
-                    break
-                except subprocess.TimeoutExpired:
-                    given, heavy, waited = None, heavy or _memory(process.pid) > MEMORY, waited + 0.1
-                    if heavy or waited > WAITING:
-                        os.killpg(process.pid, signal.SIGKILL)
+            with selectors.DefaultSelector() as selector:
+                for pipe, event in ((process.stdin, selectors.EVENT_WRITE), (process.stdout, selectors.EVENT_READ),
+                                    (process.stderr, selectors.EVENT_READ)):
+                    os.set_blocking(pipe.fileno(), False)
+                    selector.register(pipe, event)
+                while selector.get_map():
+                    for key, _ in selector.select(timeout=0.1):
+                        if key.fileobj is process.stdin:
+                            try:
+                                sent += os.write(key.fd, given[sent:sent + (1 << 16)])
+                            except BlockingIOError:
+                                continue
+                            except BrokenPipeError:
+                                sent = len(given)  # It stopped reading. What it says, or its end, tells why.
+                            if sent >= len(given):
+                                selector.unregister(process.stdin)
+                                process.stdin.close()
+                            continue
+                        try:
+                            chunk = os.read(key.fd, 1 << 16)
+                        except BlockingIOError:
+                            continue
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                        elif key.fileobj is process.stdout:
+                            out += chunk
+                            if len(out) > ANSWER:
+                                selector.unregister(process.stdout)
+                                watched.stop("answer")
+                        else:
+                            problem += chunk
+                            del problem[:-4096]
+                    now = time.monotonic()
+                    if process.poll() is not None:
+                        watched.stop()  # Anything it left behind would hold the pipes open.
+                        continue
+                    if now < look:
+                        continue
+                    look = now + 0.1
+                    held, seconds = _usage(process.pid)
+                    if held > MEMORY:
+                        watched.stop("memory")
+                    if seconds is not None and seconds != computed:
+                        computed, since = seconds, now
+                    elif now - since > WAITING:
+                        watched.stop("waiting")
         finally:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-    if waited > WAITING and not heavy:
-        raise ValueError(f"clingo gave no answer within {WAITING} seconds and was stopped")
-    if heavy:
+                watched.stop("ended")
+            process.wait()
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if not pipe.closed:
+                    pipe.close()
+    if watched.why == "waiting":
+        raise ValueError(f"clingo's process computed nothing for {WAITING} second{'s' if WAITING != 1 else ''} and was stopped")
+    if watched.why == "memory":
         raise ValueError(f"clingo needed more than {MEMORY >> 20:,} MB of memory. Narrow the ranges, such as 1..1000, or split the question")
+    if watched.why == "answer":
+        raise ValueError(f"clingo's answer ran past {_in_bytes(ANSWER)}, more than Milfoil reads. Ask about fewer predicates, or split "
+                         "the question")
     if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         raise ValueError(f"clingo was stopped after {SECONDS} second{'s' if SECONDS != 1 else ''} of computing. Narrow the ranges or "
                          "declare fewer unknowns")
+    said = " ".join(problem.decode("utf-8", "replace").split())
     if process.returncode or not out.strip():
-        raise ValueError(f"clingo could not run. {' '.join(problem.split())[-300:]}")
-    return json.loads(out)
+        if not said:
+            raise ValueError("clingo's process ended without an answer" + (f", with code {process.returncode}" if process.returncode else ""))
+        raise ValueError(f"clingo could not run. {said[-300:]}")
+    try:
+        got = json.loads(out)
+    except ValueError:
+        got = None
+    if not isinstance(got, dict):
+        raise ValueError("clingo's process gave an answer Milfoil cannot read")
+    return got
 
 
 # What the run found, in the reader's words. Nothing here searches: it reads what clingo returned.
@@ -221,8 +321,8 @@ def _value(part):
 
 def _listed(items, last="and"):
     items = list(items)
-    if len(items) > 8:
-        items = [*items[:7], f"{len(items) - 7} more"]
+    if len(items) > LISTED:
+        items = [*items[:LISTED - 1], f"{len(items) - LISTED + 1} more"]
     if len(items) < 2:
         return "".join(items)
     return f"{', '.join(items[:-1])} {last} {items[-1]}"
@@ -249,6 +349,7 @@ class _Reading:
         self.cases = {mask: answer for mask, (_, answer) in self.combos.items() if answer >= 0}
         self.usual = sum(1 << k for k, row in enumerate(self.unknowns) if row.get("usual"))
         self.reference = min(self.combos, key=lambda mask: (_bits(mask ^ self.usual), mask)) if self.combos else None
+        self._outcomes = {}
 
     def answer(self, mask):
         """The answer of one combination: what must hold and what may, or None where the rules rule it out."""
@@ -325,12 +426,17 @@ class _Reading:
             return "ruled out"
         return "yes" if self.claim in answer[0] else "open" if self.claim in answer[1] else "no"
 
-    def outcome(self, mask):
-        """What counts as the answer of a combination: whether the claim holds, or else all that was asked."""
-        answer = self.answer(mask)
+    def judged(self, answer):
+        """What counts as an answer: whether the claim holds in it, or else all that was asked."""
         if self.claim:
             return self.truth(answer)
         return None if answer is None else (self.shown(answer[0]), self.shown(answer[1]))
+
+    def outcome(self, mask):
+        """What counts as the answer of a combination, worked out once for each."""
+        if mask not in self._outcomes:
+            self._outcomes[mask] = self.judged(self.answer(mask))
+        return self._outcomes[mask]
 
     def ways(self):
         """The combinations an unknown is weighed across: those the rules allow, or, when the only question is whether
@@ -419,20 +525,63 @@ def _give_up_words(reading, found):
 
 
 def _silent(reading):
-    """Each fact nobody stated that a rule read as not so, and whether it would change the answer where it was tried."""
-    at = reading.got.get("doubted_at")
-    base = reading.answer(at) if at in reading.combos else None
+    """Each fact nobody stated that a rule read as not so, tried as if it were so: its answer in each combination of the
+    unknowns it was tried in, and the combinations where that is not the answer the rules give without it."""
+    got = reading.got
+    answers = [(tuple(row["must"]), tuple(row["may"])) for row in got.get("silent_answers", [])]
     found = []
-    for row in reading.got.get("silent", []):
-        answer = (tuple(row["answer"]["must"]), tuple(row["answer"]["may"])) if row["answer"] is not None else None
-        if reading.claim:
-            changes = reading.truth(answer) != reading.truth(base)
-        else:
-            def asked(pair):
-                return None if pair is None else (reading.shown(pair[0]), reading.shown(pair[1]))
-            changes = asked(answer) != asked(base)
-        found.append(dict(atom=row["atom"], by=row["by"], changes=changes, answer=answer))
+    for row in got.get("silent", []):
+        tried = {mask: answers[index] if index >= 0 else None for mask, index in row["at"]}
+        changes_at = [mask for mask in tried if mask in reading.combos and reading.judged(tried[mask]) != reading.outcome(mask)]
+        found.append(dict(atom=row["atom"], by=row["by"], tried=tried, changes_at=changes_at, changes=bool(changes_at)))
     return found
+
+
+def _lean(reading, silent):
+    """What the answer leans on: anything nobody stated counted as not so, and exactly what the run tried of that, where."""
+    got, lean = reading.got, "It counts anything nobody stated as not so"
+    read = got.get("silent_read", len(silent))
+    if not read:
+        return lean + "."
+    facts = f"{read:,} such fact{'s' if read != 1 else ''}"
+    left = got.get("silent_left")
+    if left in ("numbers", "grew"):
+        why = ("a number could then grow past what clingo's numbers hold" if left == "numbers" else
+               f"the rules would then grow past {GROUND:,} ground statements")
+        return f"{lean}. Rules read {facts} and none could be tried as so, for {why}."
+    tried, wrapped, combos, within = len(silent), got.get("silent_wrapped", 0), len(reading.combos), got.get("silent_in", 0)
+    if not combos:
+        return f"{lean}. Rules read {facts}, and none was tried as so, for no combination of the unknowns can arise."
+    if combos <= 1:
+        where = ""
+    elif within >= combos:
+        where = f", in each of the {combos} combinations of the unknowns"
+    elif within == 1:
+        where = f", only {reading.where(got['doubted_at'])}"
+    else:
+        named = reading.where(got["doubted_at"])  # with more than two combinations there are two unknowns or more, so "if …"
+        where = (f", in the {within} of the {combos} combinations of the unknowns nearest the one where {named.removeprefix('if ')}"
+                 if named.startswith("if ") else f", in {within} of the {combos} combinations of the unknowns")
+    which = ("it was" if read == 1 else "each was") if tried == read else f"{tried:,} {'was' if tried == 1 else 'were'}"
+    sentence = f"{lean}. Rules read {facts}, and {which} tried as so{', one at a time' if tried > 1 else ''}{where}"
+    changed = [row for row in silent if row["changes"]]
+    if changed:
+        first = changed[0]
+        sentence += f": if it were so that {reading.say(first['atom'])}, the answer would change"
+        if len(first["tried"]) > 1 and len(first["changes_at"]) < len(first["tried"]):
+            mask, more = first["changes_at"][0], len(first["changes_at"]) - 1
+            sentence += f" {reading.where(mask)}" + (f" and in {more} more combination{'s' if more != 1 else ''}" if more else "")
+        sentence += f", and so it would for {len(changed) - 1} more such fact{'s' if len(changed) != 2 else ''}" if len(changed) > 1 else ""
+    elif tried:
+        sentence += ": it would not change the answer" if tried == 1 else ": none of them would change the answer"
+    sentence += "."
+    if wrapped:
+        sentence += f" {wrapped} more would drive a number past what clingo's numbers hold, so {'it was' if wrapped == 1 else 'they were'} left out."
+    if left == "stopped":
+        sentence += " The search ran out before the rest were tried."
+    elif tried + wrapped < read:
+        sentence += f" The other {read - tried - wrapped:,} were not tried."
+    return sentence
 
 
 def _says(reading, status, turns, hinge, silent):
@@ -452,18 +601,25 @@ def _says(reading, status, turns, hinge, silent):
             claimed = reading.say(reading.claim)
             if claimed == reading.claim:
                 claimed += " holds"
-            yes = sum(reading.truth(reading.answers[index]) == "yes" for index in reading.cases.values())
+            truths = [reading.truth(reading.answers[index]) for index in reading.cases.values()]
+            yes, maybe = truths.count("yes"), truths.count("open")
             rest = reading.besides(here)
             there = (f", and then {rest}" if not n else f"; {reading.where(reading.reference)}, {rest}") if rest else ""
             if status == "supported":
                 parts.append(f"{_upper(claimed)} in {'every one of ' if cases > 1 else ''}{these} the rules leave open{there}.")
-            elif yes == 0:
+            elif yes == 0 and maybe == 0:
                 parts.append(f"{_upper(claimed)} in none of {these} the rules leave open{there}.")
+            elif yes == 0 and cases == 1:  # A case where it may hold and may not, as the case goes, is not a case where it does not.
+                parts.append(f"{_upper(claimed)} or not, as the case goes, in the one case the rules leave open{there}.")
+            elif yes == 0:
+                some = "both" if maybe == cases == 2 else f"all {cases}" if maybe == cases else f"{maybe} of them"
+                parts.append(f"{_upper(claimed)} for certain in none of {these} the rules leave open, though it may be so in {some}{there}.")
             else:
                 truth = reading.truth(here)
                 at = ({"yes": ", as it is", "no": ", but not", "open": ", and either way"}[truth] + f" {reading.where(reading.reference)}"
                       if truth in ("yes", "no", "open") else "")
-                parts.append(f"{_upper(claimed)} in {yes} of {these} the rules leave open{at}{f', and then {rest}' if rest else ''}.")
+                also = f", and may be so in {maybe} more" if maybe else ""
+                parts.append(f"{_upper(claimed)} in {yes} of {these} the rules leave open{also}{at}{f', and then {rest}' if rest else ''}.")
         elif job["ask"]:
             if len({reading.outcome(mask) for mask in reading.cases}) == 1:
                 one = here if here is not None else reading.answers[next(iter(reading.cases.values()))]
@@ -514,37 +670,39 @@ def _says(reading, status, turns, hinge, silent):
             parts.append(f"None of the {n} unknowns changes it." if n > 1 else f"Whether {job['unknowns'][0]['means']} does not change it.")
         if cases < combos and (job["ask"] or reading.claim):
             parts.append(f"The rules rule out {combos - cases} of the {combos} combinations of the unknowns.")
-    lean = "It counts anything nobody stated as not so"
-    changed = [row for row in silent if row["changes"]]
-    if changed:
-        more = len(changed) - 1
-        lean += f": if it were so that {reading.say(changed[0]['atom'])}, the answer would change"
-        lean += f", and so it would for {more} more such fact{'s' if more != 1 else ''}" if more else ""
-    elif silent:
-        lean += f", and none of the {len(silent)} such fact{'s' if len(silent) != 1 else ''} it read would change the answer"
-    parts.append(lean + ".")
+    parts.append(_lean(reading, silent))
     if got.get("dropped"):
         parts.append(f"A division in {_listed(reading.entry(i)['means'] for i in got['dropped'])} drops its remainder.")
     return " ".join(parts)
 
 
 def _follows(reading):
-    """What holds in every case the rules leave open, and what only in some."""
+    """What holds in every case the rules leave open, and what only in some: the first LISTED of each, as a sentence
+    names them, and how many more there are."""
     if not reading.cases:
         return dict(every=[], some=[])
-    musts = [set(reading.shown(reading.answers[index][0])) for index in reading.cases.values()]
-    mays = set().union(*(set(reading.shown(reading.answers[index][1])) for index in reading.cases.values()))
-    every = set.intersection(*musts)
-    return dict(every=[reading.say(atom) for atom in sorted(every)], some=[reading.say(atom) for atom in sorted(mays - every)])
+    distinct = set(reading.cases.values())  # each answer once, however many cases share it
+    musts = [set(reading.shown(reading.answers[index][0])) for index in distinct]
+    mays = set().union(*(set(reading.shown(reading.answers[index][1])) for index in distinct))
+    every, some = sorted(set.intersection(*musts)), sorted(mays - set.intersection(*musts))
+    found = dict(every=[reading.say(atom) for atom in every[:LISTED]], some=[reading.say(atom) for atom in some[:LISTED]])
+    if len(every) > LISTED:
+        found["every_more"] = len(every) - LISTED
+    if len(some) > LISTED:
+        found["some_more"] = len(some) - LISTED
+    return found
 
 
 def _shows(reading, turns, hinge, silent, says):
     """Everything the living form needs, already worked out. The page only looks it up."""
     job, got = reading.job, reading.got
     answers = list(reading.answers)
+    known = {answer: index for index, answer in enumerate(answers)}
     for row in silent:
-        if row["answer"] is not None and row["answer"] not in answers:
-            answers.append(row["answer"])
+        for answer in row["tried"].values():
+            if answer is not None and answer not in known:
+                known[answer] = len(answers)
+                answers.append(answer)
     counted = {}
     for index in reading.cases.values():
         counted[index] = counted.get(index, 0) + 1
@@ -573,8 +731,9 @@ def _shows(reading, turns, hinge, silent, says):
         ruled_more=got.get("ruled_more", 0), none=got.get("none"),
         entries={ident: reading.entry(ident) for ident in sorted(used)},
         silent=[dict(says=reading.say(row["atom"]), atom=row["atom"], by=row["by"], changes=row["changes"],
-                     answer=-1 if row["answer"] is None else answers.index(row["answer"])) for row in silent],
-        silent_more=got.get("silent_more", 0), doubted_at=got.get("doubted_at"),
+                     at={str(mask): -1 if answer is None else known[answer] for mask, answer in row["tried"].items()})
+                for row in silent],
+        silent_more=max(0, got.get("silent_read", len(silent)) - len(silent)), doubted_at=got.get("doubted_at"),
         claim=reading.say(reading.claim) if reading.claim else None, asked=bool(job["ask"]),
         counts=dict(cases=len(reading.cases), combos=len(reading.combos), unknowns=len(job["unknowns"]), most=1 << UNKNOWNS),
         leans=[_LIMITATIONS[0], *([f"A division in {_listed(reading.entry(i)['means'] for i in got['dropped'])} drops its remainder."]
@@ -639,14 +798,17 @@ def read(job, got):
                     clash=[reading.entry(i)["means"] for i in row["clash"]] if row.get("clash") else None)
                for mask, row in got.get("ruled", [])[:8]],
         silent=[dict(atom=row["atom"], says=reading.say(row["atom"]), read_by=reading.entry(row["by"])["means"], changes=row["changes"],
-                     fact=row["atom"] + ".", answer=reading.told(row["answer"])) for row in silent],
+                     fact=row["atom"] + ".", tried_in=len(row["tried"]),
+                     changes_where=[reading.where(mask) for mask in row["changes_at"][:LISTED]],
+                     # Every fact tried is tried first where the answer is read, so its answer there is always known.
+                     answer=reading.told(row["tried"][got["doubted_at"]]) if got.get("doubted_at") in row["tried"] else None)
+                for row in silent],
+        silent_read=got.get("silent_read", len(silent)),
         room=dict(differ=differ, of=len(reading.combos)), digest=digest(job),
-        search=dict(conflicts=got["conflicts"], ground=got["ground"]),
+        search=dict(conflicts=got["conflicts"], ground=got["ground"], models=got.get("models", 0), named=got.get("named", 0)),
     )
     if got.get("dropped"):
         details["dropped_remainder"] = [reading.entry(i)["means"] for i in got["dropped"]]
-    if got.get("unchecked"):
-        details["unchecked"] = [reading.entry(i)["means"] for i in got["unchecked"]]
     details["shows"] = _shows(reading, turns, hinge, silent, says)
     return status, details, counterexample
 
@@ -668,14 +830,24 @@ def run(claim: Claim) -> Evidence:
     if got.get("unavailable"):
         return Evidence(NAME, claim.id, KIND, "unavailable", {"dependency": "clingo"})
     if "error" in got:
+        said = _said(got["error"])
         if got.get("stopped"):
-            return Evidence(NAME, claim.id, KIND, "inconclusive", dict(says=f"{got['error']}, so it claims nothing.", stopped=got["error"]),
+            return Evidence(NAME, claim.id, KIND, "inconclusive", dict(says=f"{said}, so it claims nothing.", stopped=said),
                             _LIMITATIONS)
-        return Evidence(NAME, claim.id, KIND, "error", {"error": got["error"]})
+        return Evidence(NAME, claim.id, KIND, "error", {"error": said})
     status, details, counterexample = read(job, got)
-    limitations = _LIMITATIONS + ((f"It could not check {_listed(details['unchecked'])} for numbers that wrap round.",)
-                                  if details.get("unchecked") else ())
-    return Evidence(NAME, claim.id, KIND, status, details, limitations, counterexample)
+    return Evidence(NAME, claim.id, KIND, status, details, _LIMITATIONS, counterexample)
+
+
+def _in_bytes(count):
+    """A number of bytes in words."""
+    return f"{count >> 20:,} MB" if count >= 1 << 20 and not count % (1 << 20) else f"{count:,} bytes"
+
+
+def _said(error):
+    """What the process said went wrong, on one line and no longer than SAID characters."""
+    text = " ".join(str(error).split())
+    return text if len(text) <= SAID else text[:SAID - 1].rstrip() + "…"
 
 
 def _answered(job):
@@ -684,7 +856,7 @@ def _answered(job):
     if got.get("unavailable"):
         raise ValueError("clingo is not installed where its process runs")
     if "error" in got:
-        raise ValueError(got["error"])
+        raise ValueError(_said(got["error"]))
     return got
 
 

@@ -1,0 +1,441 @@
+"""SymPy's rule for the claim's thread: trees the page can work out, turned every way, and scales that put every true case
+on one straight line, found within bounds that are counts. The rules it returns for a few small models are kept in
+tests/fixtures/thread_rules.json, which tests/thread.mjs draws. Write the fixture again with:
+PYTHONPATH=. python tests/test_solver_sympy.py --write"""
+
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from formalgen.small_model import Model, sentence, tidy
+from formalgen.solver_minimums import _tidied
+from formalgen.solvers import _sympy_rule as R
+from formalgen.solvers import sympy as S
+
+ROOT = Path(__file__).parents[1]
+FIXTURE = ROOT / "tests" / "fixtures" / "thread_rules.json"
+
+MODELS = {
+    # Two quantities: the result on the right, the middle scale curved.
+    "till": {"quantities": {"minutes_between_customers": {"low": 2, "high": 3, "unit": "minutes"},
+                            "seconds_to_serve": {"low": 75, "high": 110, "unit": "seconds"}},
+             "result": "average_wait", "unit": "minutes",
+             "formula": "(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
+             "while": ["seconds_to_serve/60 < minutes_between_customers"], "claim": ["<", 3]},
+    # One quantity: two scales side by side, each result level with the value that gives it.
+    "caffeine": {"quantities": {"half_life": {"low": 3, "high": 7, "unit": "hours"}}, "result": "caffeine_left_at_11pm",
+                 "unit": "mg", "formula": "120*0.5**(8/half_life)", "claim": ["<", 40]},
+    # A sum: the result in the middle.
+    "bill": {"quantities": {"food": {"low": 20, "high": 60, "unit": "euros"}, "drinks": {"low": 5, "high": 30, "unit": "euros"}},
+             "result": "total", "unit": "euros", "formula": "food + drinks", "claim": ["<=", 70]},
+    # Squares, where a quantity comes back two ways and only one holds inside the range.
+    "quarrel": {"quantities": {"cool": {"low": 0.1, "high": 0.9}, "answer": {"low": 0.1, "high": 0.9}}, "result": "margin",
+                "formula": "cool**2 - answer**2", "claim": [">", 0]},
+    # One quantity held at one value.
+    "fall": {"quantities": {"height": {"low": 1, "high": 20, "unit": "m"}, "g": {"low": 9.81, "high": 9.81, "unit": "m/s2"}},
+             "result": "speed", "unit": "m/s", "formula": "sqrt(2*g*height)", "claim": ["<", 15]},
+    # Four quantities: the thread bends.
+    "heat": {"quantities": {"heat_needed": {"low": 14, "high": 18, "unit": "MWh a year"},
+                            "heat_per_unit_of_electricity": {"low": 2.8, "high": 3.8},
+                            "electricity_price": {"low": 0.16, "high": 0.26, "unit": "euros per kWh"},
+                            "gas_price": {"low": 0.08, "high": 0.12, "unit": "euros per kWh"}},
+             "result": "extra_cost_of_heat_pump", "unit": "euros a year",
+             "formula": "1000*heat_needed*(electricity_price/heat_per_unit_of_electricity - gas_price/0.9)", "claim": ["<", 0]},
+    # Two quantities, one of which SymPy cannot turn: no chart, so the thread bends.
+    "loan": {"quantities": {"rate": {"low": 0.02, "high": 0.06}, "years": {"low": 10, "high": 30}}, "result": "monthly",
+             "unit": "euros", "formula": "200000*(rate/12)/(1 - (1 + rate/12)**(-12*years))", "claim": ["<", 1200]},
+    # One quantity that rises, then falls: no result is level with one value, so no chart.
+    "hump": {"quantities": {"share_cooked": {"low": 0, "high": 1}}, "result": "taste", "formula": "share_cooked*(1 - share_cooked)",
+             "claim": [">", 0.2]},
+    # A square on a range around zero: a middle scale for it would fold, so no chart.
+    "fold": {"quantities": {"x": {"low": -1, "high": 1}, "y": {"low": 0, "high": 2}}, "result": "r", "formula": "x**2 + y",
+             "claim": ["<", 2]},
+    # Four quantities whose highest result lies between the corners.
+    "four": {"quantities": {name: {"low": 0, "high": 1} for name in "xyzv"}, "result": "r", "formula": "x*(1 - x) + y + z + v",
+             "claim": ["<", 3.2]},
+}
+
+
+def _points(m, count=40, seed=7):
+    """Worlds inside the ranges where the formula applies, with the result the small model gives there."""
+    names = list(m.free)
+    rows = [m.quantities[name] for name in names]
+    grid = np.random.default_rng(seed).uniform([r["low"] for r in rows], [r["high"] for r in rows], (count, len(rows)))
+    grid = np.concatenate([[[r["best"] for r in rows]], grid])
+    values = {name: grid[:, i] for i, name in enumerate(names)} | {n: r["low"] for n, r in m.quantities.items() if n not in names}
+    result = np.broadcast_to(m.at(values), len(grid))
+    return [{name: float(grid[j, i]) for i, name in enumerate(names)} | {m.result: float(result[j])}
+            for j in np.flatnonzero(np.isfinite(result))]
+
+
+def case(name, spec, solver=True):
+    import sympy as sp
+
+    m = Model(spec)
+    rule = R.rule(sp, m) if solver else None
+    claim = dict(id=name, statement=sentence(m.statement), domain=m.domain, units=m.units)
+    details = dict(says="A sentence.", **(dict(shows=dict(rule=_tidied(rule))) if rule else {}))
+    return dict(claim=claim, model=spec, checks=[dict(solver="sympy" if solver else "z3", status="supported", details=details)])
+
+
+def fixture():
+    found = {name: case(name, spec) for name, spec in MODELS.items()}
+    # The same claim without a rule: the thread ends at the last quantity.
+    found["norule"] = case("norule", MODELS["till"], solver=False)
+    return found
+
+
+def written(cases):
+    """The fixture as a file: one claim to a line, so that a change shows as the claims it changes."""
+    return "{\n" + ",\n".join(f"{json.dumps(name)}: {json.dumps(one, sort_keys=True, separators=(',', ':'))}"
+                               for name, one in sorted(cases.items())) + "\n}\n"
+
+
+def _close(a, b, width):
+    return math.isfinite(a) and abs(a - b) <= 1e-9 * (abs(width) + abs(b))
+
+
+class RuleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import sympy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("SymPy is not installed")
+        cls.cases = fixture()
+
+    def test_the_fixture_is_what_sympy_returns_now(self):
+        # Exactly: what a rule holds is whole numbers, names and numbers rounded to six digits.
+        self.assertEqual(written(self.cases), FIXTURE.read_text(),
+                         "Write the fixture again: PYTHONPATH=. python tests/test_solver_sympy.py --write")
+
+    def test_the_same_model_gives_the_same_rule_byte_for_byte(self):
+        script = ("import json, sys, sympy as sp; sys.path.insert(0, 'tests'); from test_solver_sympy import MODELS; "
+                  "from formalgen.small_model import Model; from formalgen.solvers._sympy_rule import rule; "
+                  "print(json.dumps({n: rule(sp, Model(s)) for n, s in MODELS.items()}, sort_keys=True))")
+        runs = {subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, check=True,
+                               env=os.environ | {"PYTHONHASHSEED": seed}).stdout for seed in ("1", "2")}
+        here = json.dumps({n: c["checks"][0]["details"]["shows"]["rule"] for n, c in self.cases.items() if n in MODELS
+                           and "shows" in c["checks"][0]["details"]}, sort_keys=True)
+        self.assertEqual(len(runs), 1, "A fresh process with another hash seed gives another rule")
+        self.assertEqual(json.loads(runs.pop()), json.loads(here))
+
+    def rules(self):
+        for name, one in self.cases.items():
+            shows = one["checks"][0]["details"].get("shows")
+            if shows:
+                m = Model(one["model"])
+                yield name, m, shows["rule"], _points(m)
+
+    def test_every_tree_agrees_with_the_small_model(self):
+        for name, m, rule, points in self.rules():
+            with self.subTest(name):
+                self.assertEqual(rule["result"], m.result)
+                values = rule.get("fixed", {})
+                for point in points:
+                    self.assertTrue(_close(R.work(rule["gives"][m.result][0], values | point), point[m.result], m.scale),
+                                    (point, R.work(rule["gives"][m.result][0], values | point)))
+
+    def test_each_quantity_comes_back_turned_and_turned_back(self):
+        for name, m, rule, points in self.rules():
+            for q in rule["names"]:
+                if q not in rule["gives"]:
+                    continue
+                width = m.quantities[q]["high"] - m.quantities[q]["low"]
+                with self.subTest(name=name, quantity=q):
+                    worst = 0.0
+                    for point in points:
+                        back = [R.work(tree, rule.get("fixed", {}) | point) for tree in rule["gives"][q]]
+                        best = min((abs(v - point[q]) for v in back if math.isfinite(v)), default=math.inf)
+                        worst = max(worst, best / max(1.0, abs(point[q]), width))
+                    self.assertLess(worst, 1e-12)
+
+    def test_the_scales_put_every_true_case_on_one_straight_line(self):
+        import sympy as sp
+
+        found = 0
+        for name, m, rule, points in self.rules():
+            if "scales" not in rule:
+                continue
+            found += 1
+            with self.subTest(name):
+                order, scales = rule["order"], rule["scales"]
+                self.assertEqual(sorted(order), sorted([*rule["names"], m.result]))
+                # Written out exactly, from the trees the page reads, the three points of a true case are in line.
+                syms = {n: sp.Symbol(n, positive=m.quantities[n]["low"] > 0, real=True) for n in rule["names"]}
+                fixed = {n: sp.Rational(repr(v)) for n, v in rule.get("fixed", {}).items()}
+                formula = R._expression(sp, rule["gives"][m.result][0], syms | fixed)
+                rows = [[R._expression(sp, part, syms | fixed | {m.result: formula}) for part in scales[n]] for n in order]
+                if len(order) == 3:
+                    self.assertEqual(sp.simplify(sp.Matrix([[*row, 1] for row in rows]).det()), 0)
+                else:
+                    self.assertEqual(sp.simplify(rows[0][1] - rows[1][1]), 0, "one quantity: every true case is level")
+                # And in numbers, at every world.
+                for point in points:
+                    at = [(R.work(scales[n][0], point), R.work(scales[n][1], point)) for n in order]
+                    if len(at) == 3:
+                        (x0, y0), (x1, y1), (x2, y2) = at
+                        cross = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+                        self.assertLess(abs(cross), 1e-9, (point, at))
+                    else:
+                        self.assertLess(abs(at[0][1] - at[1][1]), 1e-9)
+        self.assertGreaterEqual(found, 4)
+
+    def test_the_rule_stays_in_the_form_the_page_reads(self):
+        for name, m, rule, points in self.rules():
+            with self.subTest(name):
+                trees = [t for ways in rule["gives"].values() for t in ways] + [t for pair in rule.get("scales", {}).values() for t in pair]
+                trees += [t for left, _, right in rule.get("while", []) for t in (left, right)]
+                for tree in trees:
+                    self.assertLessEqual(R.size(tree), R.NODES)
+                    self.assertTrue(all(abs(n) <= R.SAFE for n in _numbers(tree)))
+                lo, hi = rule["reach"]
+                results = [p[m.result] for p in points]
+                self.assertTrue(lo <= min(results) and max(results) <= hi, (rule["reach"], min(results), max(results)))
+                self.assertLess(len(json.dumps(rule)), S.RULE_BYTES)
+                # Every number that is not whole is rounded to six digits, so that every computer writes the same bytes.
+                self.assertTrue(all(value == tidy(value) for value in _floats(rule)), list(_floats(rule)))
+
+    def test_reach_holds_the_lowest_and_highest_result_even_between_the_corners(self):
+        rule = self.cases["four"]["checks"][0]["details"]["shows"]["rule"]
+        self.assertEqual(rule["reach"], [0.0, 3.25])
+
+    def test_a_middle_scale_never_comes_back_on_itself(self):
+        for name, m, rule, _ in self.rules():
+            if len(rule.get("order", [])) != 3:
+                continue
+            with self.subTest(name):
+                middle = rule["order"][1]
+                low, high = rule["reach"] if middle == m.result else (m.quantities[middle]["low"], m.quantities[middle]["high"])
+                along = [[R.work(part, {middle: v}) for part in rule["scales"][middle]] for v in np.linspace(low, high, 101)]
+                xs, ys = np.array(along).T
+                self.assertTrue(R._strict(xs) or R._strict(ys), f"{middle} comes back on itself")
+        self.assertNotIn("scales", self.cases["fold"]["checks"][0]["details"]["shows"]["rule"])
+
+    def test_one_quantity_is_level_with_its_result_only_where_the_rule_turned_back_covers_its_range(self):
+        hump = self.cases["hump"]["checks"][0]["details"]["shows"]["rule"]
+        self.assertNotIn("scales", hump)
+        self.assertEqual(len(hump["gives"]["share_cooked"]), 2, "each side of the top comes back its own way")
+        self.assertIn("scales", self.cases["caffeine"]["checks"][0]["details"]["shows"]["rule"])
+
+    def test_no_rule_where_sympy_cannot_write_one(self):
+        import sympy as sp
+
+        everything_held = {"quantities": {"a": {"low": 2, "high": 2}}, "result": "r", "formula": "a + 1", "claim": ["<", 5]}
+        self.assertIsNone(R.rule(sp, Model(everything_held)))
+        floor = {"quantities": {"a": {"low": 1, "high": 9}, "b": {"low": 1, "high": 9}}, "result": "r", "formula": "floor(a) + b",
+                 "claim": ["<", 5]}
+        found = R.rule(sp, Model(floor))
+        self.assertTrue(found is None or "floor" in json.dumps(found["gives"]["r"]))
+
+    def test_the_evidence_carries_the_rule_and_says_the_same(self):
+        from formalgen.milfoil import Claim, Stage, evaluate
+
+        claim = Claim(id="till", statement="Average wait is below 3 minutes.", parameters=dict(model=MODELS["till"]))
+        (evidence,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
+        self.assertEqual(evidence["details"]["shows"]["rule"], self.cases["till"]["checks"][0]["details"]["shows"]["rule"])
+        self.assertTrue(evidence["details"]["says"].startswith("average_wait = "))
+
+
+class Bounds(unittest.TestCase):
+    """SymPy's work on a rule stops at counts, never at the clock: past a bound, no rule, or a quantity without a way back.
+    So a valid claim never hangs the check, and the same claim always gives the same bytes."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import sympy  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("SymPy is not installed")
+
+    # Valid small models on which SymPy's rule work once ran for minutes, or made details.shows too big to send.
+    PAST = {
+        "a power of a sum": {"quantities": {q: {"low": 0, "high": 0.01} for q in "ab"}, "result": "r",
+                             "formula": "(a + b)**1200 + a", "claim": ["<", 5]},
+        "a power of a longer sum": {"quantities": {q: {"low": 0, "high": 0.01} for q in "abcd"}, "result": "r",
+                                    "formula": "(a + b + c + d)**1200 + a", "claim": ["<", 5]},
+        "a loan paid monthly": {"quantities": {"rate": {"low": 0.03, "high": 0.05}}, "result": "payment",
+                                "formula": "240000*rate/12/(1 - (1 + rate/12)**-360)", "claim": ["<", 1200]},
+        "four abs around each quantity": {"quantities": {f"q{i}": {"low": -1, "high": 1} for i in range(12)}, "result": "r",
+                                          "formula": " + ".join(f"abs(abs(abs(abs(q{i}) - 0.5) - 0.25) - 0.125)" for i in range(12)),
+                                          "claim": ["<", 5]},
+        "five abs and long names": {"quantities": {f"q{i}_{'x' * 26}": {"low": -1, "high": 1} for i in range(8)}, "result": "r",
+                                    "formula": " + ".join(f"abs(abs(abs(abs(abs(q{i}_{'x' * 26}) - 0.5) - 0.25) - 0.125) - 0.0625)"
+                                                          for i in range(8)), "claim": ["<", 5]},
+        "many parts": {"quantities": {q: {"low": 1, "high": 2} for q in "ab"}, "result": "r",
+                       "formula": " + ".join(f"{k}*a*b" for k in range(1, 61)), "claim": ["<", 5]},
+    }
+
+    def symbolic(self):
+        """SymPy's steps that multiply out, cancel, simplify or solve, each made to fail the test if it is taken."""
+        import sympy as sp
+
+        def taken(name):
+            def fail(*args, **kwargs):
+                raise AssertionError(f"sp.{name} was called")
+            return fail
+        return [patch.object(sp, name, taken(name)) for name in ("expand", "cancel", "together", "simplify", "solve", "factor", "Poly")]
+
+    def test_a_formula_past_a_bound_gets_no_rule_before_any_symbolic_step(self):
+        import sympy as sp
+
+        for name, spec in self.PAST.items():
+            with self.subTest(name):
+                m = Model(spec)
+                steps = self.symbolic()
+                for step in steps:
+                    step.start()
+                try:
+                    self.assertIsNone(R.rule(sp, m))
+                finally:
+                    for step in steps:
+                        step.stop()
+
+    def test_the_check_still_says_what_sympy_found(self):
+        from formalgen.milfoil import Claim, Stage, evaluate
+
+        for name in ("a power of a sum", "five abs and long names"):
+            with self.subTest(name):
+                claim = Claim(id="past", statement="r is below 5.", parameters=dict(model=self.PAST[name]))
+                (evidence,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
+                self.assertEqual(evidence["status"], "supported")
+                self.assertIn("At your best guess, r is", evidence["details"]["says"])
+                self.assertNotIn("shows", evidence["details"])
+
+    def test_turning_reads_the_degree_from_the_tree_before_multiplying_out(self):
+        import sympy as sp
+
+        a, b, c, d, e, f, g, w = sp.symbols("a b c d e f g w", positive=True)
+        expand = sp.expand
+        with patch.object(sp, "expand", side_effect=AssertionError("multiplied out")):
+            self.assertEqual(R.solved(sp, (a + b)**40 + a, a, w), [])
+            self.assertEqual(R.solved(sp, a**3 + a, a, w), [])
+            # Squared at most, but too many terms once multiplied out.
+            self.assertEqual(R.solved(sp, a**2 + a * (b + c + d + e + f + g)**12, a, w), [])
+        with patch.object(sp, "expand", side_effect=expand) as multiplied:
+            ways = R.solved(sp, a**2 + a * b, a, w)
+            self.assertEqual(multiplied.call_count, 1)
+        # a**2 + 1.5*a = 4, by the formula for a square.
+        found = sorted(float(way.subs({b: sp.Rational(3, 2), w: sp.Integer(4)})) for way in ways)
+        for got, want in zip(found, [(-1.5 - math.sqrt(1.5**2 + 16)) / 2, (-1.5 + math.sqrt(1.5**2 + 16)) / 2]):
+            self.assertAlmostEqual(got, want, places=12)
+
+    def test_a_quantity_has_at_most_four_ways_back(self):
+        import sympy as sp
+
+        q, w = sp.Symbol("q", real=True), sp.Symbol("w", real=True)
+        self.assertEqual(len(R.solved(sp, sp.Abs(sp.Abs(q) - sp.Rational(1, 2)), q, w)), 4)
+        self.assertEqual(R.solved(sp, sp.Abs(sp.Abs(sp.Abs(q) - sp.Rational(1, 2)) - sp.Rational(1, 4)), q, w), [])
+
+    def test_sympy_cancels_and_simplifies_only_up_to_a_count(self):
+        import sympy as sp
+
+        x, y = sp.symbols("x y", positive=True)
+        long = sum((x + k) / (y + k) for k in range(1, 40))
+        self.assertGreater(sp.count_ops(long), R.OPERATIONS)
+        self.assertIsNone(R._cancelled(sp, long))
+        self.assertEqual(R._cancelled(sp, (x**2 - 1) / (x - 1)), x + 1)
+        scales = {"u": (sp.Integer(0), x), "v": (long, y), "r": (sp.Integer(1), x + y)}
+        with patch.object(sp, "simplify", side_effect=AssertionError("simplified")):
+            self.assertFalse(R.in_line(sp, scales, ["u", "v", "r"], x, sp.Symbol("r")))
+
+    def test_a_rule_keeps_to_its_budget_of_trees_and_parts(self):
+        import sympy as sp
+
+        # Every quantity comes back two ways, each of which holds somewhere: 25 trees, one more than a rule may have.
+        names = [f"q{i}" for i in range(12)]
+        spec = {"quantities": {q: {"low": -1, "high": 1} for q in names}, "result": "r", "formula": " + ".join(f"{q}**2" for q in names),
+                "claim": ["<", 5]}
+        found = R.rule(sp, Model(spec))
+        trees = [tree for ways in found["gives"].values() for tree in ways]
+        self.assertEqual(len(trees), R.TREES)
+        self.assertLessEqual(sum(map(R.size, trees)), R.RULE_PARTS)
+        self.assertEqual([len(found["gives"][q]) for q in names], [2] * 11 + [1])
+
+    def test_a_rule_past_its_budget_in_bytes_loses_its_chart_and_turned_forms_then_itself(self):
+        import sympy as sp
+
+        m = Model(MODELS["till"])
+        whole = R.rule(sp, m)
+        forward = {key: value for key, value in whole.items() if key not in ("scales", "order")} | {
+            "gives": {m.result: whole["gives"][m.result]}}
+        with patch.object(S, "RULE_BYTES", len(json.dumps(whole)) - 1):
+            self.assertEqual(S._thread_rule(sp, m), forward)
+        with patch.object(S, "RULE_BYTES", len(json.dumps(forward)) - 1):
+            self.assertIsNone(S._thread_rule(sp, m))
+
+    def test_whatever_goes_wrong_in_the_rule_sympys_finding_stands(self):
+        from formalgen.milfoil import Claim, Stage, evaluate
+
+        claim = Claim(id="till", statement="Average wait is below 3 minutes.", parameters=dict(model=MODELS["till"]))
+        (plain,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
+        with patch.object(S, "_rule", side_effect=RecursionError("deep")):
+            (evidence,) = evaluate(claim, [Stage(("sympy",))])["evidence"]
+        self.assertEqual((evidence["status"], evidence["details"]["says"]), (plain["status"], plain["details"]["says"]))
+        self.assertNotIn("shows", evidence["details"])
+
+    def test_a_rule_is_the_same_where_numpy_and_the_maths_library_differ_in_their_last_bit(self):
+        # Linux and a Mac may differ in the last bit of exp or pow. Every number numpy or the maths library gives is moved one
+        # bit up, then one bit down: the rule, as it enters the evidence, stays the same, byte for byte.
+        import sympy as sp
+
+        results, values = R._results, R._values
+
+        def moved(direction):
+            return (patch.object(R, "_results", lambda *args: np.nextafter(results(*args), direction)),
+                    patch.object(R, "_values", lambda *args: None if (found := values(*args)) is None else np.nextafter(found, direction)))
+        for name in ("quarrel", "till", "caffeine", "four"):
+            m = Model(MODELS[name])
+            plain = json.dumps(_tidied(R.rule(sp, m)))
+            for direction in (np.inf, -np.inf):
+                with self.subTest(name, direction=direction):
+                    first, second = moved(direction)
+                    with first, second:
+                        self.assertEqual(json.dumps(_tidied(R.rule(sp, m))), plain)
+
+    def test_the_last_bits_of_a_result_never_change_its_rounded_reach(self):
+        # 0.81 - 0.01 is 0.8000000000000002 in floating point, and may be a bit either side of 0.8 on another computer.
+        for value in (0.8, 0.8000000000000002, 0.7999999999999999):
+            self.assertEqual(R._outward(value, 1.6, True), 0.8)
+            self.assertEqual(R._outward(-value, 1.6, False), -0.8)
+        # A result next to zero, zero on one computer and a speck on another, rounds with the width: to zero on both.
+        for value in (0.0, 5e-324, -5e-324, 1e-17, -1e-17):
+            self.assertEqual((R._outward(value, 3.25, False), R._outward(value, 3.25, True)), (0.0, 0.0))
+        # Otherwise outward, to six digits of the value or the width, whichever is larger.
+        self.assertEqual(R._outward(0.80000049, 1.6, True), 0.80001)
+        self.assertEqual(R._outward(1234.5678, 1.6, False), 1234.56)
+        self.assertEqual(R._outward(0.0012345, 3.25, False), 0.00123)
+
+
+def _numbers(tree):
+    if isinstance(tree, int):
+        yield tree
+    elif isinstance(tree, list):
+        for part in tree[1:]:
+            yield from _numbers(part)
+
+
+def _floats(value):
+    if isinstance(value, float):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _floats(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _floats(item)
+
+
+if __name__ == "__main__":
+    if "--write" in sys.argv:
+        FIXTURE.write_text(written(fixture()))
+        print("wrote", FIXTURE.relative_to(ROOT))
+    else:
+        unittest.main()

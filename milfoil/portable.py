@@ -11,7 +11,7 @@ from .follow_up import FollowUp
 from .execution import Justification, match_work, resolve, turn_record
 from .experiments import _checked
 from .findings import evidence_rows
-from .inquiry import (Answer, Design, Formulation, KeptRerun, Layout, Limit, NoRun,
+from .inquiry import (Answer, Design, Formulation, KeptPull, KeptRerun, Layout, Limit, NoRun,
                       _coverage, _design, _played, _reference, _request, check_kept, validate_answer)
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .project_world import Pin
@@ -69,7 +69,7 @@ class _Thread(Record):
     turns: list[_Turn] = Field(min_length=1)
     origin: _Origin | None = None
     # Omitted when nothing is kept, so a thread without kept reruns keeps its earlier bytes.
-    kept: list[KeptRerun] = Field(default_factory=list, min_length=1)
+    kept: list[KeptRerun | KeptPull] = Field(default_factory=list, min_length=1)
 
 
 def pack(thread, layout):
@@ -194,6 +194,12 @@ def _check_receipt(check, design, previous):
 
 def _check_reference(previous, ref):
     """An inspected point, concept or frame must exist on the preceding canvas."""
+    if "pulled" in ref:
+        selection = dict(check=ref.get("check"), claim=ref.get("claim"), fixed=ref["pulled"])
+        Layout(inspect=selection).check([previous])
+        if canonical(_reference(previous, selection)) != canonical(ref):
+            raise ValueError("Invalid reference to the previous canvas")
+        return
     selection = {k: ref[k] for k in ("element", "progress", "case", "index", "selected", "parameters") if k in ref}
     if "rerun" in ref:
         # A rerun names the givens the reader changed. The canvas check below keeps them to held inputs.

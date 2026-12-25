@@ -1,5 +1,6 @@
 """SymPy writes the formula out, finds where the answer flips and which quantity moves it most."""
 
+import json
 import operator
 
 import numpy as np
@@ -7,6 +8,9 @@ import numpy as np
 from ..small_model import evaluate, label, sentence, show
 from ..solver_minimums import _Unreadable, _solver, _start
 from . import Card
+from ._sympy_rule import rule as _rule
+
+RULE_BYTES = 64 << 10  # The most the thread's rule may add to details.shows, well inside its 256 KB.
 
 
 def _breaks(sp, m, name):
@@ -85,6 +89,20 @@ def _written(sp, m):
     return sp.sstr(formula.xreplace(decimals), full_prec=False)
 
 
+def _thread_rule(sp, m):
+    """The claim's rule for its thread, within its budget: whole, else without the chart's scales and the turned forms,
+    else none. The thread is extra: whatever happens while SymPy writes it, SymPy's own finding stands."""
+    try:
+        found = _rule(sp, m)
+    except Exception:
+        return None
+    if found is None or len(json.dumps(found)) <= RULE_BYTES:
+        return found
+    forward = {key: value for key, value in found.items() if key not in ("scales", "order")}
+    forward["gives"] = {found["result"]: found["gives"][found["result"]]}
+    return forward if len(json.dumps(forward)) <= RULE_BYTES else None
+
+
 @_solver("derivation")
 def sympy(sp, model):
     """Give the formula, where the answer flips and what moves it most."""
@@ -111,8 +129,11 @@ def sympy(sp, model):
     if any(len(places) > 20 for places in flips.values()):
         limits.append("Lists the first 20 flips along each range.")
     status = "counterexample" if not m.holds(result) else "inconclusive" if flips else "supported"
-    return status, " ".join(says), limits, dict(
-        formula=written[:1000], at_best=result, flips={name: places[:20] for name, places in flips.items()}, swings=swings)
+    details = dict(formula=written[:1000], at_best=result, flips={name: places[:20] for name, places in flips.items()}, swings=swings)
+    # The rule turned every way, for the claim's thread. The page works it out and never derives one.
+    if found_rule := _thread_rule(sp, m):
+        details["shows"] = dict(rule=found_rule)
+    return status, " ".join(says), limits, details
 
 
 CARD = Card(

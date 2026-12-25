@@ -293,6 +293,12 @@ SHARED = {
     "milfoil/web/sharing.js": (),
     "milfoil/web/notebook.js": (),
     "milfoil/web/solver-forms.js": (),
+    # The claim's thread and the rule it works out, which any solver may return.
+    "milfoil/web/thread.js": (),
+    "milfoil/web/thread.css": (),
+    "milfoil/web/rule.js": (),
+    "milfoil/web/rerun.js": (),
+    "milfoil/portable.py": (),
 }
 
 
