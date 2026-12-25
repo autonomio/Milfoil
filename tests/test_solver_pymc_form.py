@@ -19,6 +19,9 @@ SHIFT = dict(quantities=dict(early=dict(low=0, high=1), split=dict(low=0, high=1
 TILL = dict(quantities=dict(seconds_to_serve=dict(low=75, high=110, unit="s"), minutes_between_customers=dict(low=2, high=3, unit="minutes")),
             result="average_wait", unit="minutes", claim=["<", 3], formula="(seconds_to_serve/60)**2/(minutes_between_customers - seconds_to_serve/60)",
             **{"while": ["seconds_to_serve/60 < minutes_between_customers"]})
+# Twelve unknowns and no results: PyMC sends fewer of its draws than it drew.
+PARTS = dict(quantities={f"part_{i}": dict(low=0, high=10) for i in range(12)}, result="total", formula=" + ".join(f"part_{i}" for i in range(12)),
+             claim=[">", 61.3])
 STALL = dict(quantities=dict(price=dict(low=25, high=40, best=32.5, unit="EUR", choice=True), people=dict(low=8, high=14), clay=dict(low=6, high=9)),
              result="profit", unit="EUR", formula="people*(price - clay) - 180", claim=[">=", 150])
 
@@ -35,7 +38,7 @@ class PymcFormTests(unittest.TestCase):
     def test_the_form_counts_and_weighs_only_what_pymc_drew(self):
         with TemporaryDirectory() as folder:
             files = []
-            for name, model, choice in (("shift", SHIFT, None), ("till", TILL, None), ("stall", STALL, "price")):
+            for name, model, choice in (("shift", SHIFT, None), ("till", TILL, None), ("stall", STALL, "price"), ("parts", PARTS, None)):
                 check, claim = checked(model)
                 shows = check["details"]["shows"]
                 values, _ = draws.unpack(shows)

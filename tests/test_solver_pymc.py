@@ -108,6 +108,17 @@ class SentenceTests(unittest.TestCase):
         self.assertEqual((before["odds"], len(before["results"]), len(before["holds"])), (self.shift["details"]["before"], SHOWN, SHOWN))
         self.assertEqual(self.till["details"]["shows"]["columns"][0], dict(low=75, high=110, best=92.5, unit="s", name="seconds_to_serve"))
 
+    def test_fewer_draws_sent_still_give_its_odds_and_say_how_many_pymc_drew(self):
+        # n unknowns from 0 to 10 and their sum, with no results: with four columns or more, fewer draws are sent.
+        for n in (3, 4, 6, 12):
+            names = [f"part_{i}" for i in range(n)]
+            details = ask(dict(quantities={name: dict(low=0, high=10) for name in names}, result="total", formula=" + ".join(names),
+                               claim=[">", 5 * n + 1.3]))["details"]
+            shows = details["shows"]
+            self.assertEqual((shows["drawn"], shows["odds"]), (20_000, details["before"]))
+            self.assertLess(shows["count"], shows["drawn"])
+            self.assertLessEqual(abs(draws.weigh(shows, 1.0)["odds"] - details["before"]), 0.5 / shows["count"], n)
+
     def test_a_reading_weighed_on_the_page_gives_what_pymc_learns_from_it(self):
         shows = self.shift["details"]["shows"]
         values, _ = draws.unpack(shows)

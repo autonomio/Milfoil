@@ -33,11 +33,12 @@ for (const file of process.argv.slice(2)) {
   const {name, check, claim, rings, choice} = JSON.parse(readFileSync(file, "utf8"));
   const shows = check.details.shows, model = read(shows);
 
-  // What the page unpacks is what the solver sent.
-  const yes = model.holds.reduce((s, h) => s + h, 0);
-  expect(close(yes / model.count, shows.odds), `${name}: the holds sent give the odds the solver gave`);
+  // What the page unpacks is what the solver sent. Where it sent fewer draws than it drew, they give its odds to half a draw.
+  const yes = model.holds.reduce((s, h) => s + h, 0), half = 0.5 / model.count + 1e-12;
+  expect(Math.abs(yes / model.count - shows.odds) <= half, `${name}: the holds sent give the odds the solver gave`);
   const plain = weigh(model, []);
-  expect(close(plain.odds, shows.odds), `${name}: weighing nothing gives the solver's odds`);
+  expect(Math.abs(plain.odds - shows.odds) <= half, `${name}: weighing nothing gives the solver's odds`);
+  expect(model.drawn === (shows.drawn ?? shows.count) && model.drawn >= model.count, `${name}: the page knows how many worlds PyMC drew`);
   for (const ring of rings) {
     const got = weigh(model, [ring]);
     if (ring.odds === null) expect(got.odds === null, `${name}: ${JSON.stringify(ring)} has too few draws' worth, as in Python`);
@@ -85,6 +86,9 @@ for (const file of process.argv.slice(2)) {
   fire(spread, "input");
   expect(line.textContent.includes("PyMC has to draw again") && threads(root).length === 0,
          `${name}: too few draws' worth says PyMC has to draw again and shows no worlds: ${line.textContent}`);
+  const counted = `Too few of the ${shows.count.toLocaleString("en")} worlds PyMC ` +
+    (shows.drawn > shows.count ? `handed over, of the ${shows.drawn.toLocaleString("en")} it drew, fit` : "drew fit");
+  expect(line.textContent.startsWith(counted), `${name}: and says how many worlds it drew: ${line.textContent}`);
   expect(!/\d+%/.test(line.textContent), `${name}: and gives no odds`);
   fire(root.querySelector("button.pymc-clear"), "click");
   expect(line.textContent.includes(`In ${filled} of 100 worlds`), `${name}: Clear goes back`);

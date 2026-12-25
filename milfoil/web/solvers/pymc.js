@@ -56,7 +56,7 @@ export function read(shows) {
   });
   const holds = new Uint8Array(count);
   for (let i = 0; i < count; i++) holds[i] = (bits[i >> 3] >> (i & 7)) & 1;
-  return {columns, count, values, holds, result: values[columns.length - 1], worth: shows.worth, enough: shows.enough};
+  return {columns, count, drawn: shows.drawn ?? count, values, holds, result: values[columns.length - 1], worth: shows.worth, enough: shows.enough};
 }
 
 // One draw at each hundredth of the result, each draw counted by its weight, as the solver picks its 100.
@@ -317,7 +317,8 @@ export function show(place, check, context = {}) {
     });
     if (said) line.textContent = said;
     else if (when === "before") line.textContent = `Before your results: in ${filled} of 100 worlds ${claimed}, ${odds(shows.before.odds)} in all.`;
-    else if (lost) line.textContent = `Too few of the ${model.count.toLocaleString("en")} worlds PyMC drew fit ${ringed.join(" and ")}: ` +
+    else if (lost) line.textContent = `Too few of the ${model.count.toLocaleString("en")} worlds PyMC ` +
+      (model.drawn > model.count ? `handed over, of the ${model.drawn.toLocaleString("en")} it drew,` : "drew") + ` fit ${ringed.join(" and ")}: ` +
       `under ${model.enough} draws' worth. PyMC has to draw again to say what that would do.`;
     else if (weighed) line.textContent = `With ${ringed.join(" and ")}, ${filled} of 100 worlds that fit have ${claimed.replace(" is ", " ")}: ${odds(weighed.odds)}.`;
     else line.textContent = `In ${filled} of 100 worlds that fit what you know, ${claimed}: ${odds(shows.odds)}.`;

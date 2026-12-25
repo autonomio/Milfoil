@@ -268,8 +268,9 @@ def _beads(results, held):
 
 def _crowd(m, draws, results, odds, steps, effective=None, before=None, seen=(), own=(), tails=False):
     """What the page needs to weigh the draws again. Each draw's value of every unknown that has one value for this case,
-    and of the result; whether the claim holds in it; which 100 to show; how much each draw is worth and the count below
-    which to stop. own names the code's own unknowns. tails: code's draws can run far out, so the last of them are cut."""
+    and of the result; whether the claim holds in it; which 100 to show; how much each draw is worth, the count below
+    which to stop, and how many PyMC drew. own names the code's own unknowns. tails: code's draws can run far out, so the
+    last of them are cut."""
     results = np.asarray(results, float)
     keep = np.isfinite(results)
     names = [name for name in draws if name in own or name in m.free and name not in m.repeat]
@@ -283,14 +284,20 @@ def _crowd(m, draws, results, odds, steps, effective=None, before=None, seen=(),
         best = m.at(m.best())
         if np.isfinite(best):
             columns[-1]["best"] = tidy(float(best))
-    total = len(rows[-1])
-    count = min(total, _ROOM * 3 // (8 * len(columns)))
-    pick = np.round(np.linspace(0, total - 1, count)).astype(int) if count < total else np.arange(total)
+    total, held = len(rows[-1]), m.holds(rows[-1])
+    pick = np.arange(total)
+    if total > (room := _ROOM * 3 // (8 * len(columns))):
+        # Fewer draws, evenly spaced among those where the claim holds and among those where it fails, each in its share,
+        # so that the draws sent give the odds to within half a draw.
+        yes, no = np.flatnonzero(held), np.flatnonzero(~held)
+        some = min(len(yes), round(room * len(yes) / total))
+        pick = np.sort(np.concatenate([group[np.round(np.linspace(0, len(group) - 1, size)).astype(int)]
+                                       for group, size in ((yes, some), (no, min(len(no), room - some))) if size]))
+    count, held = len(pick), held[pick]
     steps_of = [np.zeros(count) if not column["high"] > column["low"] else
                 np.clip(np.round((values[pick] - column["low"]) / (column["high"] - column["low"]) * _STEPS), 0, _STEPS)
                 for column, values in zip(columns, rows)]
-    held = m.holds(rows[-1][pick])
-    shows = dict(count=count, columns=columns, draws=base64.b64encode(np.stack(steps_of, 1).astype("<u2").tobytes()).decode(),
+    shows = dict(count=count, drawn=total, columns=columns, draws=base64.b64encode(np.stack(steps_of, 1).astype("<u2").tobytes()).decode(),
                  holds=base64.b64encode(np.packbits(held, bitorder="little").tobytes()).decode(), claim=[m.op, m.limit], odds=odds,
                  worth=1.0 if effective is None else round(min(1.0, effective / count), 3), enough=ENOUGH,
                  show=[int(i) for i in _picked(steps_of[-1])])  # From the steps sent, so that the page finds the same 100.
