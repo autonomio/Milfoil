@@ -408,6 +408,22 @@ class Bounds(unittest.TestCase):
         self.assertEqual(sorted(found["gives"]), ["l", "r"])
         self.assertEqual(R.TERMS, R.NODES // 2)
 
+    def test_sympy_counts_the_terms_it_would_multiply_out_inside_a_function_too(self):
+        import sympy as sp
+
+        names = "abcdefghijk"
+        sums = [" + ".join(n for n in names if n != skip) for skip in names[:10]]
+        ten = sp.sympify(sums[0])
+        # A sum of ten to the sixth has as many terms as there are ways to pick six of ten, repeats allowed: 5,005.
+        self.assertEqual(R._terms(sp.sin(ten**6))[0], math.comb(15, 6))
+        self.assertEqual(R._terms(sp.exp(1 / ten**6))[0], math.comb(15, 6))  # The bottom inside is multiplied out too.
+        # Inside every bound, but multiplying out inside the sines took half a minute, and q got no way back anyway.
+        spec = {"quantities": {q: {"low": 0, "high": 1} for q in "q" + names}, "result": "r", "claim": ["<", 30],
+                "formula": "q**2 + q + " + " + ".join(f"sin(({s})**6)" for s in sums)}
+        with patch.object(sp, "expand", side_effect=AssertionError("multiplied out")):
+            found = R.rule(sp, Model(spec))
+        self.assertEqual(sorted(found["gives"]), ["r"])
+
     def test_a_quantity_has_at_most_four_ways_back(self):
         import sympy as sp
 

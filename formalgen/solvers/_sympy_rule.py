@@ -219,7 +219,8 @@ def _degree(e, q):
 
 
 def _terms(e):
-    """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree."""
+    """Bounds on the terms in e's top and bottom once e is one fraction and multiplied out, read from the tree. A function
+    or a root stays one term, but multiplying out works inside it too, so it counts as many as its longest part."""
     if e.is_Add or e.is_Mul:
         parts = [_terms(part) for part in e.args]
         bottom = min(math.prod(b for _, b in parts), SAFE)
@@ -230,6 +231,8 @@ def _terms(e):
         # A sum of k terms to the n has at most as many terms as there are ways to pick n of them, repeats allowed.
         t, b = (1 if k == 1 else SAFE if n > 64 else min(math.comb(k + n - 1, n), SAFE) for k in (t, b))
         return (t, b) if e.exp > 0 else (b, t)
+    if (e.is_Function or e.is_Pow) and e.args:
+        return min(max(max(_terms(part)) for part in e.args), SAFE), 1
     return 1, 1
 
 
