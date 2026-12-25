@@ -12,11 +12,15 @@ export function pauses(body, turn, open, {add, button, icon, solverName, onAccep
   const key = JSON.stringify([turn.pauses, !!open]);
   if (body.dataset.key === key) return;
   body.dataset.key = key;
+  body.firstElementChild.textContent = open ? "Solver paused" : turn.pauses.every(p => p.accepted) ? "Solver replaced" :
+    "Pause answered";
   while (body.childElementCount > 1) body.lastElementChild.remove();
   for (const pause of turn.pauses) {
     const name = solverName(pause.solver), other = solverName(pause.alternative);
+    // A solver the researcher's setup chose gives way there too, for the turns after this one.
+    const setup = turn.design.solvers.includes(pause.solver);
     if (pause !== open) {
-      add(body, "p", "nb-note", pause.accepted ? `${other} took ${name}’s place on this question.` :
+      add(body, "p", "nb-note", pause.accepted ? `${other} took ${name}’s place on this question${setup ? " and in your setup" : ""}.` :
         `${name} could not take this question. You replied: ${pause.reply}`);
       continue;
     }
@@ -24,7 +28,7 @@ export function pauses(body, turn, open, {add, button, icon, solverName, onAccep
     add(body, "p", "nb-note", pause.tried);
     add(body, "p", "nb-note", pause.seen);
     const actions = add(body, "div", "nb-actions");
-    button(actions, `Use ${other} instead`, onAccept, "primary").prepend(icon("check"));
+    button(actions, `Use ${other} ${setup ? "from now on" : "instead"}`, onAccept, "primary").prepend(icon("check"));
   }
 }
 

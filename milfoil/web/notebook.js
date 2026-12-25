@@ -4,7 +4,8 @@ import {openPause, pauses} from "./pause.js";
 // How a turn formed, as a lab notebook: the question, what was read, the framing, each
 // experiment as it runs and replays, then the answer. Live while the turn runs, and kept
 // afterwards as the turn's own record. Times come from this desk's step log when it has them.
-const ORDER = ["question", "reading", "framing", "experiments", "verified", "pause", "paused", "answer", "live"];
+// A turn pauses before its last batch, so its pause stands before the replay that verifies the experiments.
+const ORDER = ["question", "reading", "framing", "experiments", "pause", "verified", "paused", "answer", "live"];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const motion = () => !reduced.matches && document.documentElement.dataset.motion!=="reduced";
 const clock = t => t==null ? "" : Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");

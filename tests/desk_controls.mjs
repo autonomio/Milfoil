@@ -595,17 +595,32 @@ const waiter = () => {
   const pause = {solver: "a", tried: "Sent it the density of water.", why: "It reads fluids.", alternative: "b",
                  seen: "A held the claim.", check: 0, accepted: false, reply: ""};
   const check = {purpose: "Run the sweep", response: {ok: true}, receipt_id: "sha256:0123456789abcdef"};
-  const turn = {input: "Which?", checks: [check], replayed: true, pauses: [pause], answer: null};
+  const turn = {input: "Which?", design: {lenses: [], solvers: ["a"], rubric: ""}, checks: [check], replayed: true,
+                pauses: [pause], answer: null};
   log.update({turn, phase: "waiting"});
   const text = page.textContent;
-  for (const says of ["A can’t take this question. It reads fluids.", "Sent it the density of water.", "A held the claim."])
+  for (const says of ["Solver paused", "A can’t take this question. It reads fluids.", "Sent it the density of water.",
+                      "A held the claim."])
     expect(text.includes(says), `a pause should say "${says}"`);
   expect(!text.includes("Waiting for your agent"), "a paused turn says it waits for the agent");
-  find(page, "Use B instead")?.click();
-  expect(taken === 1, "Use B instead does not take the offered solver");
+  // It came before the last batch, so it stands before the replay that verified the experiments.
+  const order = page.querySelectorAll("li").map(row => row.dataset.entry).join();
+  expect(order === "question,experiments,pause,verified", `the notebook reads ${order}`);
+  // Taking B replaces A in the setup the next turns start from, and the action says so.
+  find(page, "Use B from now on")?.click();
+  expect(taken === 1, "Use B from now on does not take the offered solver");
   log.update({turn: {...turn, pauses: [{...pause, accepted: true}]}, phase: "thinking"});
-  expect(page.textContent.includes("B took A’s place on this question."), "a taken alternative leaves no record");
-  expect(!find(page, "Use B instead"), "a pause already answered still offers its solver");
+  for (const says of ["Solver replaced", "B took A’s place on this question and in your setup."])
+    expect(page.textContent.includes(says), `a taken alternative should say "${says}"`);
+  expect(!page.textContent.includes("Solver paused"), "a pause already answered still says the solver is paused");
+  expect(!find(page, "Use B from now on"), "a pause already answered still offers its solver");
+  // A solver the agent chose itself gives way on this question only.
+  const own = {...turn, design: {lenses: [], solvers: [], rubric: ""}, formulation: {lenses: ["l"], solvers: ["a"], rubric: ""}};
+  log.update({turn: own, phase: "waiting"});
+  expect(find(page, "Use B instead"), "an alternative to the agent's own choice should change this question only");
+  log.update({turn: {...own, pauses: [{...pause, reply: "Keep A."}]}, phase: "thinking"});
+  for (const says of ["Pause answered", "A could not take this question. You replied: Keep A."])
+    expect(page.textContent.includes(says), `a pause answered in words should say "${says}"`);
 }
 
 // An answer's suggestions join the solvers its turn worked with, for the next turn, until the setup holds them.
