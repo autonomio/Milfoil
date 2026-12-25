@@ -17,6 +17,11 @@ import sys
 STEPS = 400_000  # One step is one predecessor computation for one thing.
 NODES = 250_000  # The largest symbolic set allowed, in BDD nodes.
 WORK = 120_000_000  # The sizes of the sets the steps started from, added up, in BDD nodes.
+# Two held together count the same way, in a budget of their own, so the single changes never leave them too little. In 83
+# dense drawings of 10 to 14 things they needed at most 77.3 million, in the second review's drawing whose pairs ran out
+# while they shared WORK; 30 steps of a climb on their work from it reached 111.3 million. A node of theirs took at most
+# 0.146 microseconds of computing, so the whole of this budget is about 18 seconds.
+PAIRS = 120_000_000
 CONTROL = 80_000_000  # AEON's own control, the cross-check of each single change, runs only when the work stayed under this.
 PER_WAY = 64  # Up to this many ways, each way is reported on its own.
 
@@ -175,7 +180,7 @@ def _split(forms, colors):
     return {form["thing"]: [colors.intersect(part).cardinality() for part in form["colors"]] for form in forms}
 
 
-def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=None, control_limit=CONTROL):
+def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=None, control_limit=CONTROL, pair_budget=None):
     net = ba.BooleanNetwork.from_aeon(text)
     named = net.name_implicit_parameters()
     graph = ba.AsynchronousGraph(named)
@@ -235,8 +240,9 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=N
     # A pair is named only where it ends it in more ways than the best fair single change, and than holding nothing.
     beat = max([result["calm_anywhere"]] + [row["ends"] for row in result["changes"] if fair({row["thing"]: row["on"]})])
     if beat < total and len(order) > 1:
-        # Two held together, worked out like everything above and in the same budget, so that no answer ever rests on
-        # work nobody counted. Where the budget runs out, no pair is named rather than some.
+        # Two held together, worked out like everything above and counted in a budget of their own, so that no answer
+        # ever rests on work nobody counted, and the single changes never leave the pairs too little. Where their
+        # budget runs out, no pair is named rather than some.
         try:
             counted = []
             for i, first in enumerate(order):
@@ -248,7 +254,7 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=N
                             if not fair({first: a, second: b}):
                                 continue
                             held = universe.intersect_vertices(graph.mk_subspace_vertices({first: a, second: b}))
-                            ends = _ends(graph, held, movers, calm_v, budget).cardinality()
+                            ends = _ends(graph, held, movers, calm_v, pair_budget).cardinality()
                             if ends > beat:
                                 counted.append(dict(things=[first, second], on=[a, b], ends=ends))
         except Stopped:
@@ -262,13 +268,13 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, given=N
 def run(job):
     import biodivine_aeon as ba
 
-    def budget():
-        return _Budget(job.get("steps", STEPS), job.get("nodes", NODES), job.get("work", WORK))
+    def budget(work=None):
+        return _Budget(job.get("steps", STEPS), job.get("nodes", NODES), job.get("work", WORK) if work is None else work)
 
-    first = budget()
+    first, pairs = budget(), budget(job.get("pair_work", PAIRS))
     answer = _drawing(ba, job["aeon"], job["order"], job["trouble"], job["calm"], first, deep=True, rest=job.get("rest"),
-                      given=job.get("given"), control_limit=job.get("control", CONTROL))
-    answer.update(steps=first.used, work=first.work, variants=[], variants_stopped=False)
+                      given=job.get("given"), control_limit=job.get("control", CONTROL), pair_budget=pairs)
+    answer.update(steps=first.used + pairs.used, work=first.work, pair_work=pairs.work, variants=[], variants_stopped=False)
     # Each arrow left out in turn shares one budget of its own. Where it runs out, the arrows after it are not tried.
     spare = budget()
     for text in job.get("variants", []):

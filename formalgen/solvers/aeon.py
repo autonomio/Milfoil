@@ -658,13 +658,16 @@ def _watch(process, given):
         watch.close()
 
 
-def _read(answer):
-    """AEON's answer as Milfoil reads it: one object with every key it needs, or an error that says what was wrong."""
+def _read(answer, job=None):
+    """AEON's answer as Milfoil reads it: one object with every key it needs, each part of it as Milfoil reads it, or an
+    error that says what was wrong. job, where given, is what AEON was asked, which the answer must answer."""
     def number(word):
         raise ValueError(f"{word} is not a number")
 
     try:
         got = json.loads(bytes(answer), parse_constant=number)
+    except RecursionError:
+        raise ValueError("AEON's answer could not be read: it is nested too deep") from None
     except ValueError as error:
         raise ValueError(f"AEON's answer could not be read ({str(error)[:100]})") from None
     if not isinstance(got, dict):
@@ -677,22 +680,139 @@ def _read(answer):
                                                "the things with the most arrows in, or mark arrows alone or needed where the "
                                                "story says so" if got.get("limit") is True else ""))
 
-    def fits(key, kind):
-        return isinstance(got[key], kind) and isinstance(got[key], bool) == (kind is bool)  # A count is never true or false.
-    wrong = [key for key, kind in _ANSWERED.items() if key not in got or not fits(key, kind)] + [
-        key for key, kind in _MAY_ANSWER.items() if key in got and not fits(key, kind)]
+    wrong = _unfit(got, _ANSWERED, "") + [key for key, kind in _MAY_ANSWER.items() if key in got and not _fits(got[key], kind)]
+    if not wrong:
+        wrong = _unfit_parts(got)
     if wrong:
         names = _listed(wrong, "and") if len(wrong) <= 3 else f"{', '.join(wrong[:3])} and {len(wrong) - 3} more"
         raise ValueError(f"AEON's answer could not be read: {names} {'is' if len(wrong) == 1 else 'are'} missing or of the wrong "
                          "kind")
+    fault = _misfits(got, job)
+    if fault:
+        raise ValueError(f"AEON's answer could not be read: {fault}")
     return got
+
+
+def _fits(value, kind):
+    return isinstance(value, kind) and isinstance(value, bool) == (kind is bool)  # A count is never true or false.
+
+
+def _unfit(row, kinds, where):
+    """The keys of row missing or not of their kind, each named with where row is; row itself where it is no object."""
+    if not isinstance(row, dict):
+        return [where.rstrip(".") or "the answer"]
+    return [f"{where}{key}" for key, kind in kinds.items() if key not in row or not _fits(row[key], kind)]
+
+
+def _unfit_parts(got):
+    """The same, one level down: each change, form, pair and drawing with an arrow left out."""
+    wrong = []
+    for key, kinds in (("changes", _HELD_HERE), ("forms", _FORM), ("variants", _LEFT_OUT), ("pairs", _PAIR)):
+        for i, row in enumerate(got.get(key) or []):
+            wrong += _unfit(row, kinds, f"{key}[{i}].")
+    for i, part in enumerate(got["variants"]):
+        rows = part.get("changes") if isinstance(part, dict) else None
+        for j, row in enumerate(rows if isinstance(rows, list) else []):
+            wrong += _unfit(row, _HELD, f"variants[{i}].changes[{j}].")
+    return wrong
+
+
+def _misfits(got, job):
+    """What in an answer of the right kinds does not hold together, or does not answer the job: one sentence for the first
+    fault found, or None. Each part must hold what the rest refers to, and every count lie between none and all."""
+    n, things = got["ways"], None if job is None else job["order"]
+    if n < 1:
+        return f"it counts {n:,} ways"
+    held = [(row["thing"], row["on"]) for row in got["changes"]]
+    if things is not None and held != [(thing, on) for thing in things for on in (False, True)]:
+        return "its changes do not hold each thing off and on, in the order asked"
+    into = {}  # The arrows into each thing, from the text AEON was given.
+    for line in (job or {}).get("aeon", "").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[1] in ("->", "-|", "->?", "-|?"):
+            into.setdefault(parts[2], set()).add(parts[0])
+    for i, form in enumerate(got["forms"]):
+        thing, inputs, tables = form["thing"], form["inputs"], form["tables"]
+        if [other["thing"] for other in got["forms"]].count(thing) > 1 or (things is not None and thing not in things):
+            return f"forms[{i}] is for {thing}, which is not one thing asked about, once"
+        if not all(isinstance(name, str) for name in inputs) or len(set(inputs)) < len(inputs) or (
+                job is not None and not set(inputs) <= into.get(thing, set())):
+            return f"forms[{i}].inputs are not arrows into {thing}"
+        rows = 1 << len(inputs)
+        if not 1 <= len(tables) <= n or not all(isinstance(table, list) and len(table) == rows and all(
+                bit in (0, 1) and not isinstance(bit, bool) for bit in table) for table in tables):
+            return f"forms[{i}].tables are not 1 to {n:,} rules of {rows} ones and zeros"
+    shares = [(form["thing"], len(form["tables"]), n // len(form["tables"])) for form in got["forms"]]
+
+    def split(counts, whole):
+        """Whether counts splits whole among the forms of every open rule, as AEON's split does."""
+        return isinstance(counts, dict) and all(
+            isinstance(counts.get(thing), list) and len(counts[thing]) == forms and all(
+                _fits(c, int) and 0 <= c <= share for c in counts[thing]) and sum(counts[thing]) == whole
+            for thing, forms, share in shares)
+
+    def counted(row, keys, whole, where, of="ways"):
+        """The first count of row that is not between none and whole, in words."""
+        return next((f"{where}{key} counts {row[key]:,} of {whole:,} {of}" for key in keys if not 0 <= row[key] <= whole), None)
+
+    def marks(line):
+        return line is None or len(line) == n and set(line) <= {"0", "1"}
+
+    fault = counted(got, _COUNTED, n, "") or counted(got, ("sure",), got["starts"], "", "starts")
+    if fault:
+        return fault
+    if things is not None and got["starts"] != n << len(things):
+        return f"starts is {got['starts']:,}, not {n << len(things):,}"
+    if not all(split(got["split"].get(key), got[key]) for key in ("lasts", "keeps", "calm_lasts")):
+        return "its split does not count each form of every open rule"
+    if got["marks"] is not None and not all(isinstance(got["marks"].get(key), str) and marks(got["marks"][key])
+                                            for key in ("lasts", "keeps", "calm_lasts", "calm_anywhere")):
+        return "its marks are not one 0 or 1 for each way"
+    for i, row in enumerate(got["changes"]):
+        fault = counted(row, _CHANGED, n, f"changes[{i}].") or counted(row, ("sure",), row["starts"], f"changes[{i}].", "starts")
+        if fault:
+            return fault
+        if things is not None and row["starts"] != n << (len(things) - 1):
+            return f"changes[{i}].starts is {row['starts']:,}, not {n << (len(things) - 1):,}"
+        if not split(row["split"], row["ends"]):
+            return f"changes[{i}].split does not count each form of every open rule"
+        if not (marks(row["marks"]) and marks(row["lasting"])):
+            return f"changes[{i}] marks are not one 0 or 1 for each way"
+    if job is not None and len(got["variants"]) > len(job["variants"]):
+        return f"it has {len(got['variants']):,} drawings with an arrow left out, of {len(job['variants']):,} asked"
+    for i, part in enumerate(got["variants"]):
+        if part["ways"] < 1 or [(row["thing"], row["on"]) for row in part["changes"]] != held:
+            return f"variants[{i}] does not hold each thing off and on as the changes do"
+        fault = counted(part, _COUNTED, part["ways"], f"variants[{i}].") or next(
+            filter(None, (counted(row, _CHANGED, part["ways"], f"variants[{i}].changes[{j}].")
+                          for j, row in enumerate(part["changes"]))), None)
+        if fault:
+            return fault
+    for i, pair in enumerate(got.get("pairs") or []):
+        named = pair["things"]
+        if len(named) != 2 or len(pair["on"]) != 2 or not all(isinstance(name, str) for name in named) or named[0] == named[1] or (
+                things is not None and not set(named) <= set(things)) or not all(isinstance(on, bool) for on in pair["on"]):
+            return f"pairs[{i}] is not two things asked about, each held on or off"
+        fault = counted(pair, ("ends",), n, f"pairs[{i}].")
+        if fault:
+            return fault
+    return None
 
 
 # What every answer from AEON's process holds, and of what kind; and what some hold.
 _ANSWERED = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, sure=int,
-                 starts=int, steps=int, work=int, changes=list, forms=list, variants=list, split=dict, marks=(dict, type(None)),
-                 checked=bool, variants_stopped=bool)
+                 starts=int, steps=int, work=int, pair_work=int, changes=list, forms=list, variants=list, split=dict,
+                 marks=(dict, type(None)), checked=bool, variants_stopped=bool)
 _MAY_ANSWER = dict(pairs=list, pairs_stopped=bool)
+# What each part of it holds: one thing held, in the drawing and with an arrow left out; one open rule; two held together;
+# the drawing with an arrow left out.
+_COUNTED = ("lasts", "keeps", "comes_back", "calm_lasts", "calm_anywhere", "both")
+_CHANGED = ("ends", "lasts", "keeps", "calm_lasts")
+_HELD = dict(thing=str, on=bool, ends=int, lasts=int, keeps=int, calm_lasts=int)
+_HELD_HERE = _HELD | dict(sure=int, starts=int, split=dict, marks=(str, type(None)), lasting=(str, type(None)))
+_FORM = dict(thing=str, inputs=list, tables=list)
+_PAIR = dict(things=list, on=list, ends=int)
+_LEFT_OUT = dict(ways=int, lasts=int, keeps=int, comes_back=int, calm_lasts=int, calm_anywhere=int, both=int, changes=list)
 # Signals that mean AEON itself broke, rather than being stopped from outside.
 _CRASHES = {signal.SIGSEGV, signal.SIGBUS, signal.SIGABRT, signal.SIGILL, signal.SIGFPE}
 
@@ -739,7 +859,7 @@ def _isolated(job):
                          "Run the check again")
     if code:
         raise ValueError(f"AEON could not run. {said.decode(errors='replace').strip()[-300:]}")
-    return _read(answer)
+    return _read(answer, job)
 
 
 _NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
@@ -864,11 +984,29 @@ def _hang(drawing, got, change, words):
 
 
 def _room(got, change, key=None):
-    """The lowest and highest share when one open rule or fact is settled one way or another."""
-    shares = [counts / (got["ways"] // len(form["tables"]))
-              for form in got["forms"] for counts in (change["split"] if key is None else got["split"][key])[form["thing"]]]
-    whole = (change["ends"] if key is None else got[key]) / got["ways"]
-    return [round(min(shares, default=whole), 6), round(max(shares, default=whole), 6)]
+    """The lowest and highest share when one open rule or fact is settled one way or another, and the rule or fact each
+    end comes from. Where one rule reaches both, it is named for both: the range is then its own. Otherwise each end names
+    the first that reaches it, and the range spans two rules, neither of which moves the share that far alone."""
+    split = change["split"] if key is None else got["split"][key]
+    own = {form["thing"]: [count / (got["ways"] // len(form["tables"])) for count in split[form["thing"]]] for form in got["forms"]}
+    if not own:
+        whole = round((change["ends"] if key is None else got[key]) / got["ways"], 6)
+        return [whole, whole], [None, None]
+    low, high = min(map(min, own.values())), max(map(max, own.values()))
+    spans = [thing for thing, shares in own.items() if min(shares) == low and max(shares) == high]
+    named = spans[:1] * 2 or [next(thing for thing, shares in own.items() if min(shares) == low),
+                              next(thing for thing, shares in own.items() if max(shares) == high)]
+    return [round(low, 6), round(high, 6)], named
+
+
+def _rooms(got, best):
+    """How far the share of ways moves as the open rules are settled: for keeping going, and for the best change."""
+    keeps, keeps_from = _room(got, None, "keeps")
+    room = dict(keeps=keeps, keeps_from=keeps_from)
+    if best:
+        ends, ends_from = _room(got, best[0])
+        room |= dict(ends=ends, ends_from=ends_from, change=_held(best[0]["thing"], best[0]["on"]))
+    return room
 
 
 def _says(drawing, got, rows, main, best, hang, complete=True):
@@ -1109,12 +1247,11 @@ def run(claim: Claim) -> Evidence:
                  for row in got["changes"]],
         best=[dict(hold=row["thing"], to="on" if row["on"] else "off", ends=row["ends"]) for row in best],
         pairs=got.get("pairs"), hangs_on=hang,
-        room=dict(keeps=_room(got, None, "keeps"), **({"ends": _room(got, best[0]), "change": _held(best[0]["thing"], best[0]["on"])}
-                                                     if best else {})),
+        room=_rooms(got, best),
         leans_on_arrow=leans, arrows_left_out=variants if variants else None,
         arrows_left_out_complete=None if not texts else not got["variants_stopped"], checked_by_control=got["checked"],
         open=[dict(thing=form["thing"], forms=words[form["thing"]]) for form in got["forms"]],
-        binding=_bound(drawing), engine=f"{ENGINE} {_installed()}", steps=got["steps"], work=got["work"],
+        binding=_bound(drawing), engine=f"{ENGINE} {_installed()}", steps=got["steps"], work=got["work"], pair_work=got["pair_work"],
         shows=_shows(drawing, got, rows, main, complete, _layout(drawing, rows, main), variants, words))
     if len(json.dumps(details["shows"])) > 256_000:
         details["shows"] = None

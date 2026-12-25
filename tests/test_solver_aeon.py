@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -27,6 +28,22 @@ WORKED = json.loads((HERE / "fixtures" / "aeon_worked.json").read_text())
 DENSE = json.loads((HERE / "fixtures" / "aeon_dense.json").read_text())["dense"]
 COUNTS = ("ways", "keeps", "lasts", "comes_back", "calm_lasts", "calm_anywhere", "both")
 HAVE_AEON = aeon.util.find_spec(aeon.ENGINE) is not None
+
+
+def climbed(arrows, rules):
+    """A drawing from the review's climbs, written "9>0 8|1 6>?9": t9 -> t0, t8 -| t1, t6 ->? t9. Each arrow and rule is
+    told by x, and the trouble is t0 and t1 on, calm both off."""
+    rows = [re.fullmatch(r"(\d+)([>|])(\??)(\d+)", text).groups() for text in arrows.split()]
+    return dict(arrows=[dict(arrow=f"t{a} {'->' if sign == '>' else '-|'}{doubt} t{b}", basis="told", source="x")
+                        for a, sign, doubt, b in rows],
+                trouble=dict(called="the trouble", when={"t0": True, "t1": True}), calm=dict(called="calm", when={"t0": False, "t1": False}),
+                rules={f"t{i}": dict(rule=rule, basis="told", source="x") for i, rule in rules.items()}, outside={})
+
+
+# The second review's drawing of 12 things and 826,686 ways, where its climb on AEON's control stopped: its single changes
+# take 73.8M nodes of work, under the control's 80M gate, and two held together 47.4M more.
+PAST_ONE_BUDGET = climbed("9>0 0>0 6>0 0>1 8|1 7>1 9>2 5>2 6>2 7|3 3>3 11|3 5|4 3>4 11>4 3>5 6|5 11>5 2|6 6>6 9|6 3|7 5|7 6>7 4>8 "
+                          "7|8 11>8 6>?9 3|9 0>?9 2|10 6>10 7>10 1|11 2>11 7>11", {0: "all", 1: "any", 10: "all", 11: "any", 2: "all", 3: "all"})
 
 
 def claim(binding, name="c"):
@@ -418,6 +435,26 @@ class RunTests(unittest.TestCase):
         shares = {thing: [count / (found["ways"] // len(counts)) for count in counts] for thing, counts in held["by_rule"].items()}
         self.assertEqual(max(shares, key=lambda thing: max(shares[thing]) - min(shares[thing])), "t2")
         self.assertEqual(found["room"]["ends"], [round(min(shares["t2"]), 6), round(max(shares["t2"]), 6)])
+        # t2 reaches both ends, so the room is its own: t0's forms reach 0 too, but not two thirds.
+        self.assertEqual(found["room"]["ends_from"], ["t2", "t2"])
+
+    def test_the_room_says_which_rule_each_end_comes_from(self):
+        # The second review's drawing: holding t2 on ends it in 0.056 of the ways at t0's strictest form and in 0.726 at
+        # one of t3's, while it hangs most on t0. No one rule moves it that far alone, so the room names the rule of each
+        # end, and the agent never reads the two as the range of the rule it hangs on.
+        binding = small("t3 -|? t1", arrow("t1 -| t2", alone=True), "t5 -|? t3", "t0 -|? t2", "t1 ->? t0", "t0 -> t5", "t4 -> t1", "t3 -| t5",
+                        "t2 -|? t0", "t4 -| t0", "t5 -| t4", rules={"t4": dict(rule="all", basis="told", source="as told")},
+                        trouble={"t4": False, "t2": True, "t0": False}, calm={"t4": True, "t2": True, "t0": False})
+        found = aeon.run(claim(binding)).details
+        room = found["room"]
+        self.assertEqual((room["change"], found["hangs_on"]["thing"]), ("t2 on", "t0"))
+        self.assertEqual((room["ends"], room["ends_from"]), ([0.055556, 0.72619], ["t0", "t3"]))
+        held = next(row for row in found["changes"] if (row["hold"], row["to"]) == ("t2", "on"))
+        shares = {thing: [count / (found["ways"] // len(counts)) for count in counts] for thing, counts in held["by_rule"].items()}
+        self.assertEqual([round(min(shares["t0"]), 6), round(max(shares["t3"]), 6)], room["ends"])
+        self.assertFalse([thing for thing, own in shares.items() if [round(min(own), 6), round(max(own), 6)] == room["ends"]])
+        # Keeping it going is t0's alone, from none of its ways to four ninths.
+        self.assertEqual((room["keeps"], room["keeps_from"]), ([0.0, 0.444444], ["t0", "t0"]))
 
     def test_two_held_together_are_named_only_where_they_do_better_than_any_one(self):
         self.assertIn("it says so, and names the best two together where they do better", " ".join(aeon.GUIDE.split()))
@@ -610,13 +647,37 @@ class GuardTests(unittest.TestCase):
             whole = _aeon_run.run(job)
         self.assertEqual(sizes, [1])
         self.assertEqual(whole["pairs"], school["expect"]["pairs"])
-        # One node of work fewer: every single change still fits, the pairs do not.
-        part = _aeon_run.run(job | dict(work=whole["work"] - 1))
-        self.assertEqual((part.get("pairs"), part.get("pairs_stopped"), part["changes"]), (None, True, whole["changes"]))
-        with self.changed_job(work=whole["work"] - 1):
+        # One node of work fewer for the pairs: every single change still fits, the pairs do not.
+        part = _aeon_run.run(job | dict(pair_work=whole["pair_work"] - 1))
+        self.assertEqual((part.get("pairs"), part.get("pairs_stopped"), part["changes"], part["work"]),
+                         (None, True, whole["changes"], whole["work"]))
+        with self.changed_job(pair_work=whole["pair_work"] - 1):
             details = aeon.run(claim(school["binding"])).details
         self.assertEqual((details["ways"], details["pairs"]), (18, None))
         self.assertIn("two held together were not tried, as the drawing is too big for that", details["says"])
+        # And the single changes, however much of their own budget they take, leave the pairs theirs.
+        self.assertEqual(_aeon_run.run(job | dict(work=whole["work"]))["pairs"], whole["pairs"])
+        with self.assertRaisesRegex(_aeon_run.Stopped, "worked through"):
+            _aeon_run.run(job | dict(work=whole["work"] - 1))
+
+    def test_two_held_together_have_a_budget_of_their_own(self):
+        # The second review's two drawings, where its climb on AEON's control stopped four times. The single changes take
+        # 73.8M and 71.1M nodes of work, under the control's 80M gate, and two held together 47.4M and 77.3M more. Sharing
+        # the job's 120M, they ran out and the answer said the pairs were not tried, though holding t9 off and t1 off
+        # together ends it in every way. Now the pairs count in a budget of their own.
+        other = copy.deepcopy(PAST_ONE_BUDGET)
+        other["arrows"][11]["arrow"] = "t1 -| t3"
+        for binding, best in [(PAST_ONE_BUDGET, "t1 off for good ends it from anywhere in 285,768"),
+                              (other, "t6 off for good ends it from anywhere in 290,934")]:
+            with self.subTest(arrow=binding["arrows"][11]["arrow"]):
+                found = aeon.run(claim(binding)).details
+                self.assertEqual(found["pairs"], [dict(things=[thing, "t1"], on=[False, False], ends=826_686) for thing in ("t9", "t6")])
+                self.assertIn(f"Holding {best} of 826,686, but no one change does in all 826,686; holding t9 off and t1 off "
+                              "together does, as does one other pair.", found["says"])
+                self.assertEqual((found["ways"], found["checked_by_control"]), (826_686, True))
+                self.assertLessEqual(found["work"], _aeon_run.CONTROL)
+                self.assertGreater(found["work"] + found["pair_work"], _aeon_run.WORK)
+                self.assertLessEqual(found["pair_work"], _aeon_run.PAIRS)
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):
         job = self.job()
@@ -691,11 +752,12 @@ class DeskTests(unittest.TestCase):
 
     def test_an_answer_that_is_not_what_aeon_gives_is_refused_and_says_why(self):
         shaped = dict(ways=1, lasts=0, keeps=0, comes_back=0, calm_lasts=0, calm_anywhere=0, both=0, sure=0, starts=2, steps=0,
-                      work=0, changes=[], forms=[], variants=[], split={}, marks=None, checked=True, variants_stopped=False)
+                      work=0, pair_work=0, changes=[], forms=[], variants=[], split=dict(lasts={}, keeps={}, calm_lasts={}),
+                      marks=None, checked=True, variants_stopped=False)
         unread = "^AEON's answer could not be read"
         for answer, words in [("[]", ": it is a list, not an object$"), ('"done"', ": it is text, not an object$"),
                               ("{\"error\": 5}", ": its error is not text$"),
-                              ("{}", ": ways, lasts, keeps and 15 more are missing or of the wrong kind$"),
+                              ("{}", ": ways, lasts, keeps and 16 more are missing or of the wrong kind$"),
                               ('{"ways": NaN}', r" \(NaN is not a number\)$"), ("not an answer", r" \(Expecting value"),
                               (json.dumps(shaped | dict(ways="many")), ": ways is missing or of the wrong kind$"),
                               (json.dumps(shaped | dict(checked=1)), ": checked is missing or of the wrong kind$"),
@@ -706,6 +768,56 @@ class DeskTests(unittest.TestCase):
         message, _ = self.stopped('print(json.dumps({"error": "x" * 5000}))', "^x+$")
         self.assertEqual(len(message), 400)
         self.assertEqual(aeon._read(json.dumps(shaped).encode()), shaped)
+
+    def test_each_part_of_the_answer_is_read_before_it_is_used(self):
+        # The review's stand-ins: a change with nothing in it raised KeyError, and an answer nested 100,000 deep raised
+        # RecursionError, each caught only by Milfoil's catch-all. Now every part is read as the desk reads it, against
+        # what was asked, and each fault ends in the one error that names it.
+        job = aeon._job(aeon.binding(QUARREL))[0]
+        real = _aeon_run.run(job)
+        unread = "^AEON's answer could not be read: "
+        for answer, words in [('"[" * 100_000', "it is nested too deep$"),
+                              ("json.dumps(dict(real, changes=[{}]))",
+                               r"changes\[0\]\.thing, changes\[0\]\.on, changes\[0\]\.ends and 8 more are missing or of the wrong kind$")]:
+            with self.subTest(answer=answer), self.stand_in(f"real = json.loads({json.dumps(real)!r})\nsys.stdout.write({answer})"):
+                found = aeon.run(claim(QUARREL))
+                self.assertEqual(found.status, "error")
+                self.assertRegex(found.details["error"], unread + words)
+        # What AEON does give is read whole; each part of it changed, it is not.
+        self.assertEqual(aeon._read(json.dumps(real).encode(), job), real)
+        n, first, asked = real["ways"], real["forms"][0]["thing"], len(job["variants"])
+
+        def changed(change):
+            answer = copy.deepcopy(real)
+            change(answer)
+            return json.dumps(answer).encode()
+        for change, words in [
+                (lambda a: a["changes"].reverse(), "its changes do not hold each thing off and on, in the order asked$"),
+                (lambda a: a.update(ways=0), "it counts 0 ways$"),
+                (lambda a: a.update(keeps=n + 1), f"keeps counts {n + 1} of {n} ways$"),
+                (lambda a: a.update(sure=a["starts"] + 1), f"sure counts {real['starts'] + 1:,} of {real['starts']:,} starts$"),
+                (lambda a: a.update(starts=a["starts"] * 2), f"starts is {real['starts'] * 2:,}, not {real['starts']:,}$"),
+                (lambda a: a["forms"][0].update(inputs=["nobody"]), rf"forms\[0\]\.inputs are not arrows into {first}$"),
+                (lambda a: a["forms"].append(a["forms"][0]), rf"forms\[0\] is for {first}, which is not one thing asked about, once$"),
+                (lambda a: a["forms"][0]["tables"].append([1]), rf"forms\[0\]\.tables are not 1 to {n} rules of \d+ ones and zeros$"),
+                (lambda a: a["split"]["keeps"].clear(), "its split does not count each form of every open rule$"),
+                (lambda a: a.update(lasts=a["lasts"] - 1 if a["lasts"] else 1), "its split does not count each form of every open rule$"),
+                (lambda a: a["marks"].update(keeps="1"), "its marks are not one 0 or 1 for each way$"),
+                (lambda a: a["changes"][3].update(ends=n + 1), rf"changes\[3\]\.ends counts {n + 1} of {n} ways$"),
+                (lambda a: a["changes"][3]["split"][first].append(0), r"changes\[3\]\.split does not count each form of every open rule$"),
+                (lambda a: a["changes"][3].update(lasting="01"), r"changes\[3\] marks are not one 0 or 1 for each way$"),
+                (lambda a: a["variants"].append(a["variants"][0]), f"it has {asked + 1} drawings with an arrow left out, of {asked} asked$"),
+                (lambda a: a["variants"][0]["changes"].pop(), r"variants\[0\] does not hold each thing off and on as the changes do$"),
+                (lambda a: a["variants"][0].update(keeps=-1), r"variants\[0\]\.keeps counts -1 of \d+ ways$"),
+                (lambda a: a["variants"][0]["changes"][0].update(on="off"), r"variants\[0\]\.changes\[0\]\.on is missing or of the wrong kind$"),
+                (lambda a: a["pairs"][0].update(things=["shut_down"]), r"pairs\[0\] is not two things asked about, each held on or off$"),
+                (lambda a: a["pairs"][0].update(things=["shut_down", "nobody"]),
+                 r"pairs\[0\] is not two things asked about, each held on or off$"),
+                (lambda a: a["pairs"][0].update(ends=n + 1), rf"pairs\[0\]\.ends counts {n + 1} of {n} ways$"),
+                (lambda a: a["pairs"].append([]), r"pairs\[4\] is missing or of the wrong kind$")]:
+            with self.subTest(words=words):
+                with self.assertRaisesRegex(ValueError, unread + words):
+                    aeon._read(changed(change), job)
 
     def test_a_stop_says_whether_it_was_the_limit_on_computing_or_something_else(self):
         # Before, any kill read as the limit: "AEON was stopped after 120 seconds of computing".
