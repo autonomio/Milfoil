@@ -24,7 +24,11 @@ function shape(tag, attributes = {}) {
 const still = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches || document.documentElement?.dataset?.motion === "reduced";
 const label = name => String(name).replaceAll("_", " ");
 const sentence = text => text.charAt(0).toUpperCase() + text.slice(1);
-const odds = p => p < 0.005 ? "under 1%" : p >= 0.995 ? "over 99%" : `${Math.round(100 * p)}%`;
+// A chance in words, as the solver's sentence words it: Python's f"{chance:.0%}" rounds an exact half to the even whole
+// number, so that 500 of 4,000 draws are 12% and 2,500 are 62%. Rounded the same way, the form's line and the sentence
+// give the same number, and the glyph finds it.
+const even = x => { const near = Math.round(x); return near - x === 0.5 && near % 2 ? near - 1 : near; };
+export const odds = p => p < 0.005 ? "under 1%" : p >= 0.995 ? "over 99%" : `${even(100 * p)}%`;
 const unit = column => column.unit ? (column.unit === "%" ? "%" : ` ${column.unit}`) : "";
 const WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"};
 
@@ -151,10 +155,10 @@ export function show(place, check, context = {}) {
   const model = read(shows), {columns} = model, result = columns.length - 1;
   const drawn = scales(model), claim = shows.claim, quantities = context.claim?.domain ?? {}, units = context.claim?.units ?? {};
   const small = check.details.small, code = columns.some(column => column.own);
-  // The thread's world is the thread's: only a pull sets told, pulled, said and elsewhere, and only the move sets them
-  // aside, for as long as it plays. The reader's own controls change the ring and which odds to show, and nothing else.
-  // hush: while the move plays under a pull, the words stay on the pulled world.
-  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null, hush = false;
+  // The thread's world is the thread's: only a pull sets told, pulled, said and elsewhere. The move plays the claim's own
+  // worlds, so it waits while the thread is pulled. The reader's own controls change the ring and which odds to show, and
+  // nothing else.
+  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null;
   const give = columns.map(column => tenth(column.high - column.low));
   // The result's scale fits the beads on show, before your results or now, so that they spread out instead of piling into a
   // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a pink arrow at the
@@ -174,12 +178,18 @@ export function show(place, check, context = {}) {
   const root = make("div", "pymc");
   const head = make("p", "pymc-head");
   const line = make("p", "pymc-line");
-  line.setAttribute("aria-live", "polite");
+  // Where the page draws the sentence a second time, as the record does, the copy speaks only while the reader works in it,
+  // so that a pull both copies answer is read out once, by the reading's.
+  line.setAttribute("aria-live", context.copy ? "off" : "polite");
   const art = shape("svg", {class: "pymc-art", role: "img"});
   const note = make("p", "pymc-note");
   note.id = `pymc-note-${++notes}`;
   const controls = make("div", "pymc-controls");
   root.append(head, art, line, controls, note);
+  if (context.copy) {
+    root.addEventListener("focusin", () => line.setAttribute("aria-live", "polite"));
+    root.addEventListener("focusout", e => { if (!root.contains(e.relatedTarget ?? null)) line.setAttribute("aria-live", "off"); });
+  }
   place.append(root);
 
   const claimed = `${label(columns[result].name)} is ${WORDS[claim[0]]} ${coarse(claim[1], columns[result].high - columns[result].low)}${unit(columns[result])}`;
@@ -220,7 +230,7 @@ export function show(place, check, context = {}) {
   details.append(make("span", "pymc-at", "at"), where, make("span", "pymc-pm", "give or take"), spread, clear);
   ring.append(which, details);
   controls.append(ring, sides);
-  // The page draws the claim again on every pull. Each control has a name it is found by then, to get the focus back.
+  // Where the page is drawn again, as for a new turn, each control has a name it is found by, to get the focus back.
   for (const [node, name] of [[which, "ring"], [where, "at"], [spread, "give"], [clear, "clear"], [before, "before"], [now, "now"]]) {
     node.dataset.figureControl = `pymc-${name}`;
   }
@@ -240,7 +250,8 @@ export function show(place, check, context = {}) {
     if (names.length) words.push(`The thread holds ${names.join(" and ")} while it is pulled, so ${names.length > 1 ? "they" : "it"} cannot be ringed here.`);
     if (shows.before) words.push(`Before your results and Now wait ${names.length ? "too" : "while the thread is pulled"}: ` +
       "PyMC kept no worlds from before your results for this world.");
-    if (words.length) words.push(`Reset on the thread brings ${names.length > 1 || shows.before ? "them" : "it"} back.`);
+    words.push(`The beads' move waits ${words.length ? "too" : "while the thread is pulled"}: it plays the claim's own worlds.`);
+    words.push(`Reset on the thread brings ${names.length || shows.before ? "them" : "it"} back.`);
     return words.join(" ");
   }
   function choose(c, value) {
@@ -359,7 +370,7 @@ export function show(place, check, context = {}) {
     }
     if (off && !lost && !said) text += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
     // The line is read out whenever it changes, so it is written only when it says something new.
-    if (!hush && line.textContent !== text) line.textContent = text;
+    if (line.textContent !== text) line.textContent = text;
     for (const option of which.querySelectorAll("option")) option.disabled = option.value !== "" && holds.has(Number(option.value));
     note.textContent = [drawn.length - 1 < columns.length - 1 &&
       `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.`, waiting(holds)].filter(Boolean).join(" ");
@@ -377,14 +388,11 @@ export function show(place, check, context = {}) {
   // The one move. With results: the worlds from before them gather where your results put them, on the old scale, and then
   // the scale opens up around them. Without: the worlds fan out from your best guesses. The page is drawn as it ends first,
   // and only the beads and threads travel there.
-  // Where the thread is pulled, the move ends on that world, as the thread shows it, and the words stay on that world
-  // while the beads travel: they answer the world the thread shows, and a screen reader reads out each change.
+  // The move plays the claim's own worlds, so it plays only while the thread is not pulled, and a pull stops it.
   function move() {
     cancelAnimationFrame(moving);
-    hush = !!told;
     rings = []; pulled = []; said = null; elsewhere = false; which.value = "";
-    const end = () => { hush = false; if (told) pull(told); };
-    if (still()) { when = "now"; draw(); return end(); }
+    if (still()) { when = "now"; draw(); return; }
     const places = () => [...art.querySelectorAll(".pymc-bead")].map(bead => [+bead.getAttribute("cx"), +bead.getAttribute("cy")]);
     const {y, x, base} = layout();
     let first = null, wasYes = null;
@@ -435,7 +443,6 @@ export function show(place, check, context = {}) {
           ends[n].map(([px, py], k) => `${(starts[n][k][0] + (px - starts[n][k][0]) * e).toFixed(1)},${py}`).join(" ")));
       }
       if (t < 1) moving = requestAnimationFrame(step);
-      else end();
     };
     moving = requestAnimationFrame(step);
   }
@@ -447,7 +454,8 @@ export function show(place, check, context = {}) {
   // A ring on what the thread now holds goes. If the keyboard was in its controls, which hide with it, it goes back to
   // the choice of what to ring rather than off the page.
   function pull(world) {
-    hush = false;
+    cancelAnimationFrame(moving);
+    root.classList.remove("pymc-moving");
     pulled = []; said = null; when = "now"; elsewhere = false;
     const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
     told = named.length ? world : null;
@@ -519,10 +527,13 @@ export function show(place, check, context = {}) {
     if (group.childNodes.length) layer.append(group);
   }
 
-  place.addEventListener?.("pymc-move", move);
+  // A press on the beads plays the move again, but not while the thread is pulled: the move plays the claim's own worlds,
+  // and the words stay on the pulled one.
+  place.addEventListener?.("pymc-move", () => { if (!told) move(); });
   globalThis.ResizeObserver && new ResizeObserver(() => draw()).observe?.(place);
   draw();
-  // The page asks for the one move when the sentence is read. A form drawn again under a pulled thread has been told that
-  // world by then, and the move would put back the claim's own, so it leaves the pull on show. A press on the beads plays it.
-  return {move: () => { if (!told) move(); }, pull, mark};
+  // The page asks for the one move when the sentence is read. Under a pulled thread the move would put back the claim's own
+  // world, so it leaves the pull on show. A ring the reader made before it is theirs, and the move would take it, so a form
+  // the reader has rung keeps it. A press on the beads plays the move.
+  return {move: () => { if (!told && !rings.length) move(); }, pull, mark};
 }
