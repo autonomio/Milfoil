@@ -328,6 +328,19 @@ def _read(model, m, job, got):
     return status, says + told, dict(share=share, average=average, spread=[low, middle, high], thirds=thirds, shows=shows), results, chance
 
 
+def _longer(m, results, signs):
+    """Whether the runs that miss the claim had more waiting than those that hold it: more waiting at the marks, all told, by
+    more than three errors of luck. Code does not say what its result measures, so only its runs can show which way it
+    misses."""
+    results = np.array([math.nan if value is None else value for value in results])
+    known = np.isfinite(results)
+    waiting, wrong = np.asarray(signs, float)[known].sum(axis=1), ~m.holds(results[known])
+    miss, hold = waiting[wrong], waiting[~wrong]
+    if min(len(miss), len(hold)) < 2:
+        return False
+    return bool(miss.mean() - hold.mean() > 3 * math.sqrt(miss.var(ddof=1) / len(miss) + hold.var(ddof=1) / len(hold)))
+
+
 def _told(m, got, results, known, chance):
     """The code's ordinary run, its biggest miss and how that one's line formed, and the early sign, where the code asked SimPy
     for places. Said as how unusual each is, never why."""
@@ -342,12 +355,16 @@ def _told(m, got, results, known, chance):
     value = lambda run: got["results"][run]
     said = (f" An ordinary run gives {m.reading(value(ordinary))}; the biggest miss gives {m.reading(value(worst))}." if not m.holds(value(worst)) else
             f" An ordinary run gives {m.reading(value(ordinary))}, and even the closest call {m.reading(value(worst))}.")
+    # Code does not say what its result measures. Only where its runs show that those which miss had more waiting is the
+    # line behind the biggest miss told, and the lack of an early sign said: the levels of waiting are weighed at or past a
+    # level, which cannot show runs that miss with less.
+    long = _longer(m, got["results"], got["signs"])
     # A wait ends when a place is granted, or when they give up and leave, and only for those still waiting at the end of
     # the run when it ends. The line goes back as far as everyone before at the same place had to wait.
     places = [sorted(rows, key=lambda row: row[0]) for rows in got["lines"][str(worst)]]
     waits = [(_waited(row, got["ends"][1]) - row[0], p, k) for p, rows in enumerate(places) for k, row in enumerate(rows)]
     longest, p, k = max(waits, default=(0.0, None, None))
-    if k is not None and longest > 0:
+    if long and k is not None and longest > 0:
         rows, first = places[p], k
         while first > 0 and _waited(rows[first - 1], got["ends"][1]) > rows[first - 1][0]:
             first -= 1
@@ -355,10 +372,8 @@ def _told(m, got, results, known, chance):
         usual = len(rows) / got["ends"][1] * (end - start) if got["ends"][1] else 0
         said += f" Its longest wait, {show(longest, 3)}, came at the end of a line that formed at {show(start, 3)} on its clock"
         said += f": {asked:,} asked for a place in that stretch, where {show(usual, 2)} is usual." if usual and asked > 1.2 * usual else "."
-    # Code does not say what its result measures. One held below a limit misses where it runs high, as more waiting makes it;
-    # held above one, the levels of waiting are weighed the other way from a miss, so the lack of a sign goes unsaid.
     hint, early = _simpy_steps.sign(m, np.array([math.nan if v is None else v for v in got["results"]]), got["signs"], got["marks"],
-                                    lambda mark: f"at {show(mark, 3)} on the clock", False, toward=m.op in ("<", "<="))
+                                    lambda mark: f"at {show(mark, 3)} on the clock", False, toward=long)
     shows |= dict(ordinary=ordinary, worst=worst, lines=got["lines"], sign=early, marks=got["marks"])
     return said + hint, shows
 

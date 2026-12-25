@@ -808,9 +808,11 @@ def claim(m):
 
 
 def _misses_long(plan, op):
-    """Whether the claim misses where times run long: a time, or a count or share over a time, held below a limit; or a
-    count or share within a time, held above one. Only then does more waiting, or a longer gap, go with a miss."""
-    return (op in ("<", "<=")) != plan["measure"]["take"].endswith("within")
+    """Whether the claim misses where times run long: a time, or a count or share over a time, held below a limit; or a share
+    within a time, held above one. Only then does more waiting, or a longer gap, go with a miss. A count within a time falls
+    when fewer come as well as when they wait longer, so it misses neither way for sure."""
+    take = plan["measure"]["take"]
+    return take != "count within" and (op in ("<", "<=")) != take.endswith("within")
 
 
 def sign(m, results, signs, marks, when, gaps, unit="", toward=True):

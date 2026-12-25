@@ -130,9 +130,11 @@ def door():
 env.process(door())
 env.run(until=480)
 longest_wait = max(waits)
+average_wait = mean(waits)
 """
+# The busier runs miss, as their waits run long, so the runs show which way the claim misses and the line is told.
 GIVING = dict(quantities=dict(minutes_between=dict(low=0.9, high=1.1, unit="min"), minutes_to_serve=dict(low=1.0, high=1.4, unit="min")),
-              result="longest_wait", unit="min", formula="5 + 0 * minutes_between * minutes_to_serve", claim=["<", 5.5])
+              result="average_wait", unit="min", formula="2.5 * minutes_to_serve / minutes_between", claim=["<", 3])
 
 
 # Issue 227: the same giving up without a with block. The code can't call cancel(), but it can take the request out of the
@@ -176,6 +178,29 @@ average_nurse_wait = mean(waits)
 """
 NURSING = dict(quantities=dict(minutes_with_nurse=dict(low=2.5, high=3.5, unit="min")), result="average_nurse_wait", unit="min",
                formula="10 * minutes_with_nurse", claim=["<", 30])
+# A till that a customer comes to every 1.5 to 2.5 min. Code does not say what its result measures: a claim may miss on
+# the busy runs, as an average wait held below a limit does, or on the quiet ones, with little waiting.
+TILL = """till = Resource(env, capacity=1)
+waits = []
+served = [0.0]
+def customer():
+    came = env.now
+    with till.request() as turn:
+        yield turn
+        waits.append(env.now - came)
+        took = exponential(minutes_per_customer)
+        yield env.timeout(took)
+        served[0] = served[0] + took
+def door():
+    while True:
+        yield env.timeout(exponential(minutes_between))
+        env.process(customer())
+env.process(door())
+env.run(until=120)
+idle_minutes = 120 - served[0]
+average_wait = mean(waits)
+"""
+TILLING = dict(quantities=dict(minutes_between=dict(low=1.5, high=2.5, unit="min"), minutes_per_customer=dict(low=0.8, high=1.2, unit="min")), unit="min")
 
 
 def request(model, **fuller):
@@ -793,10 +818,29 @@ class WordsTests(unittest.TestCase):
                 self.assertRegex(says, "; the biggest miss gives ")
                 self.assertEqual(details["shows"]["began"], {})
                 self.assertNotRegex(says, " it began | ran long from the start| Its longest gap began| Its (longest|shortest) was one at")
-        # A time held below a limit misses where times run long, and so does a share or count within a time held above one.
+        # A time held below a limit misses where times run long, and so does a share within a time held above one. A count
+        # within a time falls when fewer come as well as when they wait longer, so it misses neither way for sure.
         for take, op, long in (("average", "<", True), ("longest", "<=", True), ("percentile", ">", False), ("share within", ">=", True),
-                               ("share within", "<", False), ("count over", "<", True), ("share over", ">", False), ("count within", ">", True)):
+                               ("share within", "<", False), ("count over", "<", True), ("share over", ">", False), ("count within", ">", False),
+                               ("count within", "<=", False)):
             self.assertEqual(steps._misses_long({"measure": {"take": take}}, op), long, (take, op))
+
+    def test_a_count_within_a_time_held_above_a_limit_is_not_read_as_missing_long(self):
+        # Finding 1 of the fourth review: at a quiet till, the days with fewer than 180 served within 1 min are those when
+        # fewer came, with less waiting at every eighth than the days that hold. Yet the biggest miss was told as a line that
+        # formed, and those days were said to look like the rest. The share within 1 min does miss on more waiting.
+        quantities = dict(minutes_between=dict(low=2, high=3, unit="min"), seconds_at_till=dict(low=25, high=35, unit="s"))
+        for take, unit, claim, long in (("count within", "", [">=", 180], False), ("share within", "%", [">=", 97], True)):
+            with self.subTest(take):
+                model = dict(quantities=quantities, result="served_soon", unit=unit, claim=claim,
+                             formula="480 / minutes_between * (1 - seconds_at_till / 60 / minutes_between)")
+                spec = {"unit": "min", "come": {"every": "minutes_between", "until": 480, "who": "customers"},
+                        "steps": [{"name": "till", "takes": "seconds_at_till / 60", "places": 1}], "measure": {"of": "wait", "take": take, "than": 1}}
+                says = ask(model, steps=spec)["details"]["says"]
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertEqual(" it began " in says, long, says)
+                if not long:
+                    self.assertNotIn(" No early sign stands out", says)
 
     def test_no_sign_is_said_to_stand_out_where_none_was_looked_for(self):
         # Issue 214: the levels of waiting are weighed at or past a level, which cannot show runs that miss with less waiting,
@@ -964,6 +1008,20 @@ class RecordTests(unittest.TestCase):
         rows, = shows["lines"][str(shows["worst"])]
         self.assertTrue(any(granted is None and left is not None for _, granted, left in rows))
         self.assertEqual([asked for asked, granted, left in rows if granted is None and left is None and asked < 480 - 5], [])
+
+    def test_code_tells_how_a_bad_run_began_only_where_its_runs_show_the_way_it_misses(self):
+        # Finding 1 of the fourth review: the line behind the biggest miss was told, and the lack of a sign said, as if a
+        # miss came with more waiting. Idle time held below 50 min misses on the quiet runs, which had a third of the
+        # waiting of the rest, yet they were said to look much like it. An average wait held above 1 min misses there too.
+        slow = "minutes_per_customer**2 / (minutes_between - minutes_per_customer)"
+        for result, claim, formula, told in (("idle_minutes", ["<", 50], "120 * (1 - minutes_per_customer / minutes_between)", False),
+                                             ("average_wait", [">", 1], slow, False), ("average_wait", ["<", 1.5], slow, True)):
+            with self.subTest(result=result, claim=claim), patch.object(solving, "FULLER", ("simpy", "pymc")):
+                says = ask(TILLING | dict(result=result, formula=formula, claim=claim), code=TILL)["details"]["says"]
+                self.assertRegex(says, "; the biggest miss gives ")
+                self.assertEqual(" Its longest wait, " in says, told, says)
+                if not told:
+                    self.assertNotIn(" No early sign stands out", says)
 
     def test_the_line_behind_the_longest_wait_is_walked_back_within_its_own_place(self):
         # Finding 2 of the fourth review: the line was walked back over every place's requests at once. Each patient's turn
