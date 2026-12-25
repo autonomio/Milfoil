@@ -2353,7 +2353,7 @@
     },
     "formula": "0.277778*gap_seconds*speed - 0.277778*reaction_time*speed",
     "law": "5*speed*(gap_seconds - reaction_time)/18",
-    "says": "room_left = 5*speed*(gap_seconds - reaction_time)/18. Grip drops out altogether: the law does not depend on it. It comes down to reaction_time < 2. Speed drops out: it changes how big room left is, never whether it is above 0 m. At your best guess, room left is 10 m. Reaction time moves it most, by 45 m across its range: 0.1 seconds more takes off 2.5 m.",
+    "says": "room_left = 5*speed*(gap_seconds - reaction_time)/18. Grip drops out altogether: the law does not depend on it. It comes down to reaction time below 2 seconds. Speed drops out: it changes how big room left is, never whether it is above 0 m. At your best guess, room left is 10 m. Reaction time moves it most, by 45 m across its range: 0.1 seconds more takes off 2.5 m.",
     "shows": {
      "absent": [
       "grip"

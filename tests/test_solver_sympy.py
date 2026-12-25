@@ -851,6 +851,34 @@ class Analysis(unittest.TestCase):
                 for point in _points(m, 20):
                     self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
 
+    def test_a_fourth_root_two_thirds_and_three_quarters_give_shape_and_a_number_keeps_the_digits_that_tell_it(self):
+        # The third review's: (watts/5.67e-8)**0.25 said "and the power 0.25" while T**4 takes no 4, and x**1.000001 said
+        # "It takes the power 1 as given", rounded to six digits. A fourth root, two thirds and three quarters give the law
+        # its shape, as a square does. A number the law takes as given keeps as many digits as it takes not to read as one
+        # that gives the law its shape or changes a unit, as a power of 1 or a factor of 60 would.
+        # The numbers in shows keep six digits, as every number in the evidence does; the sentence's come from the formula as
+        # written, so they read the same on every computer too.
+        watts = {"watts": {"low": 100, "high": 500, "unit": "W"}}
+        one = {"T": {"low": 280, "high": 320, "unit": "K"}}
+        for formula, quantities, held, says in (
+                ("(watts/5.67e-8)**0.25", watts, 1, "It takes 5.67e-08 as given."),
+                ("3.4*T**0.75", one, 1, "It takes 3.4 as given."),
+                ("T**(2/3)/0.03", one, 1, "It takes 0.03 as given."),
+                ("T**(-0.25) + T**(-3/4) + T**(2/3) + T**4", one, 0, None),
+                ("T**1.000001", one, 1, "It takes the power 1.000001 as given."),
+                ("60.0000001*T + T**1.0000002", one, 2, "It takes 60.0000001 as given, and the power 1.0000002."),
+                ("1.2345678*T", one, 1, "It takes 1.23457 as given.")):
+            spec = {"quantities": quantities, "result": "r", "formula": formula, "claim": ["<", 1e9]}
+            with self.subTest(formula):
+                details = _evidence(spec)["details"]
+                if not held:
+                    self.assertNotIn("leans", details["shows"])
+                    self.assertNotIn(" as given", details["says"])
+                    continue
+                self.assertEqual(len(details["shows"]["leans"]["held"]), held)
+                self.assertEqual(details["shows"]["leans"]["says"], says)
+                self.assertIn(says, details["says"])
+
     def test_equal_numbers_are_named_once_with_the_places_they_stand_in(self):
         # From the second review: "5, 5 and 5" told a reader nothing. Each place keeps its own name, so a doubt about one
         # changes the law only there, but the words name each number once, the most used first, and "and N more" counts

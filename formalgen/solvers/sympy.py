@@ -127,9 +127,10 @@ _WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
 _SHAPE = {0.0, 1.0, -1.0, 2.0, -2.0, 3.0, 0.5, -0.5}
 _UNITS = {60.0, 3600.0, 24.0, 7.0, 12.0, 52.0, 365.0, 100.0, 1000.0, 1e6, 0.01, 0.001, 86400.0, 1440.0, 8760.0, 168.0, 3.6,
           31536000.0, 180.0}
-# Powers that give a law its shape wherever they stand: a square, a cube, a fourth power, a root, a cube root and a root's
-# cube, and their inverses. Any other power is a count the law takes as given, as the 360 months of a mortgage.
-_POWERS = (0.0, 1.0, 2.0, 3.0, 4.0, 0.5, 1 / 3, 1.5)
+# Powers that give a law its shape wherever they stand: a square, a cube, a fourth power, a root, a cube root, a fourth
+# root, a root's cube, two thirds and three quarters, and their inverses. Any other power is a count the law takes as
+# given, as the 360 months of a mortgage.
+_POWERS = (0.0, 1.0, 2.0, 3.0, 4.0, 0.5, 1 / 3, 0.25, 1.5, 2 / 3, 0.75)
 _COUNTS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 
 
@@ -258,7 +259,7 @@ def _sides(sp, core, op, first):
     if not right.free_symbols:
         right, op = _bound(sp, right, op)
     bound = _plain(sp, right)
-    lone = (left.name, bound) if left.is_Symbol and not right.free_symbols else None
+    lone = (left.name, op, bound) if left.is_Symbol and not right.free_symbols else None
     return f"{_plain(sp, left)} {op} {bound}", bool(left.free_symbols and right.free_symbols), lone
 
 
@@ -430,12 +431,18 @@ def _shape(value):
                                   for unit in _UNITS)
 
 
+def _shapes(power):
+    """Whether a power gives the law its shape, as a square, a fourth root or three quarters do."""
+    return any(math.isclose(abs(power), shape, rel_tol=1e-12, abs_tol=1e-12) for shape in _POWERS)
+
+
 def _numbers(node, found, amount=False, at=()):
     """Where the formula writes a number that is more than its shape, in the order written, with its size and whether it
     is a power. One that multiplies or divides can change a unit, as 60 or 1000 do, and one that something is taken from
     can be a whole, as 100 or 24 are: neither is leaned on. A power is judged by its number alone, wherever it stands: a
-    square, a cube, a fourth power, a root, a cube root or 3/2 gives the law its shape, as the 4 in T**4 and in (T/300)**4
-    does; any other power is a count and is leaned on, as the 5 in rate**5 and the 360 months of (1 + rate/12)**-360 are.
+    square, a cube, a fourth power, a root, a cube root, a fourth root, 3/2, 2/3 or 3/4 gives the law its shape, as the 4
+    in T**4 and in (T/300)**4 does; any other power is a count and is leaned on, as the 5 in rate**5 and the 360 months of
+    (1 + rate/12)**-360 are.
     So is a number added on or taken off, an amount such as 12 L to start or 180 euros of rent. Each place counts on its
     own, so two 4s are two numbers."""
     value = _value(node)
@@ -446,7 +453,7 @@ def _numbers(node, found, amount=False, at=()):
     kind, *rest = node
     if kind == "**" and (power := _value(rest[1])) is not None:
         _numbers(rest[0], found, False, (*at, 0))
-        if not any(math.isclose(abs(power), shape, rel_tol=1e-12, abs_tol=1e-12) for shape in _POWERS):
+        if not _shapes(power):
             found.append(((*at, 1), abs(power), True))
         return found
     if kind != "name":
@@ -492,6 +499,18 @@ def _leans(sp, m, values, written=None):
     return dict(held=held, gives=gives, says=_taken(held, powers)) | (dict(powers=powers) if powers else {})
 
 
+def _given(value, power):
+    """A number the law takes as given, as the sentence writes it: six significant digits, or as many more as it takes not
+    to read as one that gives the law its shape or changes a unit. So x**1.000001 takes the power 1.000001, never the
+    power 1, and 60.0000001*x takes 60.0000001, never 60."""
+    for digits in range(6, 16):
+        text = show(value, digits)
+        shown = float(text.replace(",", ""))
+        if shown == value or not (_shapes(shown) if power else _shape(shown)):
+            break
+    return text
+
+
 def _taken(held, powers=()):
     """What the law takes as given, in words: each number once, with the places it stands in where there are more, the
     most used first, and then the powers, by their number. Up to three of each, then how many more. So it says "It takes
@@ -503,11 +522,11 @@ def _taken(held, powers=()):
             found.setdefault(held[name], []).append(name)
         return sorted(found.items(), key=lambda item: -len(item[1]))
 
-    def named(groups):
+    def named(groups, power):
         parts, first = [], True
         for value, places in groups:
             count = _COUNTS[len(places)] if len(places) < len(_COUNTS) else f"{len(places):,}"
-            parts.append(show(value, 6) + (f" in {count}{' places' if first else ''}" if len(places) > 1 else ""))
+            parts.append(_given(value, power) + (f" in {count}{' places' if first else ''}" if len(places) > 1 else ""))
             first = first and len(places) == 1
         return _listed(parts)  # Up to three, then how many more.
 
@@ -516,11 +535,11 @@ def _taken(held, powers=()):
     lead = "" if numbers else "the power " if len(raised) == 1 else "the powers "
     if len(subject) == 1 and len(places := subject[0][1]) > 1:
         count = _COUNTS[len(places)] if len(places) < len(_COUNTS) else f"{len(places):,}"
-        text = f"It takes {lead}{show(subject[0][0], 6)} as given, in {count} places"
+        text = f"It takes {lead}{_given(subject[0][0], not numbers)} as given, in {count} places"
     else:
-        text = f"It takes {lead}{named(subject)} as given"
+        text = f"It takes {lead}{named(subject, not numbers)} as given"
     if after:
-        text += f", and {'the power' if len(after) == 1 else 'the powers'} {named(after)}"
+        text += f", and {'the power' if len(after) == 1 else 'the powers'} {named(after, True)}"
     return text + "."
 
 
@@ -567,12 +586,18 @@ def _analysis(sp, m, coded=None):
         says.append(f"{sentence(_listed([label(name) for name in absent]))} {'drops' if one else 'drop'} out altogether: the law "
                     f"does not depend on {'it' if one else 'them'}.")
     # Each flip is named once, with one number. Where what it comes down to names a quantity's one flip, that is its
-    # number, and the line of flips leaves it out.
+    # number, and the line of flips leaves it out. One quantity against a number is said in the reader's words, with its
+    # unit, as the line of flips would: reaction time below 2 seconds.
     told = {}
     if core:
-        if (lone := core.pop("lone", None)) and len(flips.get(lone[0], [])) == 1:
-            told[lone[0]] = [lone[1]]
-        says.append(f"It comes down to {core['text']}.")
+        text = core["text"]
+        if lone := core.pop("lone", None):
+            name, op, bound = lone
+            unit = m.quantities[name]["unit"] or m.spec["quantities"].get(name, {}).get("unit", "")
+            text = f"{label(name)} {_WORDS[op]} {bound}{_unit(unit, False)}"
+            if len(flips.get(name, [])) == 1:
+                told[name] = [bound]
+        says.append(f"It comes down to {text}.")
         if size := [name for name in core["drops"] if name not in absent]:
             one = len(size) == 1
             says.append(f"{sentence(_listed([label(name) for name in size]))} {'drops' if one else 'drop'} out: "

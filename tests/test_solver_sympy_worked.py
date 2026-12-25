@@ -207,9 +207,12 @@ class WorkedQuestions(unittest.TestCase):
 
     def test_two_seconds(self):
         details = self.details("two_seconds")
+        # The third review's: what it comes down to names reaction time's one flip, so the line of flips leaves it out, and
+        # the core then said it as reaction_time < 2, with neither the reader's words nor the seconds. It says it in words.
         self.assertIn("room_left = 5*speed*(gap_seconds - reaction_time)/18. Grip drops out altogether: the law does not depend on it. "
-                      "It comes down to reaction_time < 2. Speed drops out: it changes how big room left is, never whether it "
-                      "is above 0 m.", details["says"])
+                      "It comes down to reaction time below 2 seconds. Speed drops out: it changes how big room left is, never "
+                      "whether it is above 0 m.", details["says"])
+        self.assertEqual((details["comes_down_to"]["text"], details["shows"]["told"]["reaction_time"]), ("reaction_time < 2", ["2"]))
         worlds = [w for w in _worlds("two_seconds", 40) if abs(w["reaction_time"] - 2) > 0.02]
         closest, rest = cars(*(np.array([w[key] for w in worlds]) for key in ("speed", "reaction_time", "grip")))
         for world, near, there in zip(worlds, closest, rest):
