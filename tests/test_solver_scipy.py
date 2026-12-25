@@ -967,6 +967,17 @@ class StraightTests(unittest.TestCase):
                 self.assertEqual(row["details"]["shows"]["plan"]["how"], "search")
                 self.assertIn("the best plan a search found is x 2.5, for profit 326 EUR", row["details"]["says"])
 
+    def test_a_name_of_plan_that_stays_inside_a_function_or_a_comprehension_leaves_the_plan_alone(self):
+        """Only the top of the code gives the name the last line calls: a helper's argument or local, or a comprehension's
+        name, called plan, is not refused. The plan still gives 10 x and 1 more, so x 10 gives 101 EUR."""
+        decide = dict(x=dict(low=0, high=10))
+        for name, code in (("a helper's argument", "def total(plan):\n    return plan + 1.0\ndef plan(x):\n    return 10.0 * x + total(0.0) + 0 * u\n"),
+                           ("a helper's local", "def total(v):\n    plan = v + 1.0\n    return plan\ndef plan(x):\n    return 10.0 * x + total(0.0) + 0 * u\n"),
+                           ("a comprehension's name", "def plan(x):\n    return 10.0 * x + sum([plan for plan in [1.0, 0.0]]) + 0 * u\n")):
+            with self.subTest(name):
+                row = evidence(PROFIT, scipy=dict(code=code + "profit = plan(x=0)", decide=decide))
+                self.assertIn("is x 10, for profit 101 EUR", row["details"]["says"])
+
     def test_the_plan_is_the_function_the_last_line_calls(self):
         # A helper written after the plan, with an argument of the same name. By hand the plan gives 1,000 x: 10,000 EUR at x 10.
         code = "def plan(x):\n    return -twice(x) + 0 * u\ndef twice(x):\n    return -1000 * x\nprofit = plan(x=0)"

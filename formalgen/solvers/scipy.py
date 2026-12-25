@@ -812,6 +812,25 @@ def _givers(root):
     return found
 
 
+def _top_givers(root):
+    """Each name with every part of the top of the code that gives it a value, where the last line looks the plan up: an
+    =, a loop or a def outside every function and comprehension. An argument, a function's own name and a comprehension's
+    are their own, and leave the top's alone. The code takes no global, walrus, import, class, with or match, so nothing
+    else at the top gives a name."""
+    found, todo = {}, list(reversed(root.body))
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.FunctionDef):
+            found.setdefault(node.name, []).append(node)
+            continue
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            continue
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            found.setdefault(node.id, []).append(node)
+        todo.extend(reversed(list(ast.iter_child_nodes(node))))
+    return found
+
+
 def _straight(root, function, decide):
     """Whether the plan's result and every need are straight lines in its numeric choices, read from the code alone. A
     branch, loop or comparison on a choice bends it, and so do min, max, abs, rounding, sorting, powers and every other
@@ -1172,7 +1191,9 @@ def _prepare(spec, m, job, nodes, drawn):
     if call.func.id not in functions:
         raise ValueError(f"{call.func.id} must be the plan, a function written in the code")
     function = functions[call.func.id]
-    if others := [node for node in _givers(root)[function.name] if node is not function]:
+    # The run calls what the plan's name holds at the top when the setup ends. The reading still counts every part that gives
+    # a name anywhere, so a helper whose name the plan gives again is left to the search.
+    if others := [node for node in _top_givers(root)[function.name] if node is not function]:
         raise ValueError(f"Line {others[0].lineno}: {function.name} is the plan, so nothing else may take its name. Give this another name")
     arguments = function.args
     if arguments.vararg or arguments.kwarg or arguments.kwonlyargs or arguments.posonlyargs or arguments.defaults:
