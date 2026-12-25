@@ -699,6 +699,26 @@ class CapTests(unittest.TestCase):
             for day in kept:
                 steps.replay(plan, world, day)  # Too few people drawn, where the luck runs out.
 
+    def test_a_count_that_peaks_between_the_worlds_drawn_keeps_luck_for_its_peak(self):
+        # Finding 7 of the fourth review: a count, or all at once, brings exactly its number, so luck was kept for the most
+        # that any world drawn brings. floor() of this hump reaches 240 only at its top, x = 1.5, where no world drawn lands:
+        # 239 were kept, and the page said that world brings more people than the luck holds. With too little luck, Python's
+        # replay played the count short without a word, and all at once raised an IndexError.
+        hump = "floor(40 + 200 * (1 - 4 * (x - 1.5)**2))"
+        model = dict(quantities=dict(x=dict(low=1, high=2, best=1.1), minutes_at_desk=dict(low=0.3, high=0.5, unit="min")),
+                     result="average_wait", unit="min", formula="minutes_at_desk * x", claim=["<", 1])
+        for come in ({"every": 0.3, "count": hump}, {"together": hump}):
+            with self.subTest(come=come):
+                spec = {"unit": "min", "come": come, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 2}],
+                        "measure": {"of": "wait", "take": "average"}}
+                sent = handed(model, spec, 100)
+                got, plan = steps.work(sent), steps.parse(spec, list(model["quantities"]))
+                day = steps.unpacked(got["luck"], got["people"], len(got["columns"]))[0]
+                top = steps.numbers(plan, sent["fixed"] | sent["best"] | {"x": 1.5})
+                self.assertEqual(len(steps.replay(plan, top, day)["came"]), 240)
+                with self.assertRaisesRegex(ValueError, "Too few people drawn"):
+                    steps.replay(plan, top, [column[:239] for column in day])
+
     def test_the_luck_kept_for_the_page_never_passes_its_cap(self):
         with patch.object(steps, "KEPT", 2_000):
             got = steps.work(job("till", 20))

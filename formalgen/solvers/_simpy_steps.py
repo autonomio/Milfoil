@@ -378,6 +378,9 @@ def replay(plan, world, luck):
             later(int(takes[k][i]) / GRAIN * steps[k]["takes"], False, "done", i, k)
 
     if "together" in world:
+        # Where the luck holds fewer than all of them, as the page does.
+        if world["together"] > (len(luck[0]) if luck else 0):
+            raise ValueError("Too few people drawn")
         for i in range(world["together"]):
             later(0, True, "comes", i)
     else:
@@ -385,9 +388,9 @@ def replay(plan, world, luck):
 
         def knock():  # The door works out the next coming and waits for it.
             nonlocal steady
-            i = next(door, None)
-            if i is None:
-                if "until" in world:
+            i = next(door, len(gaps))
+            if i == len(gaps):  # The luck has run out: too soon, before the door closed or the count came, as the page has it.
+                if "until" in world or i < world.get("count", PEOPLE + 1):
                     raise ValueError("Too few people drawn")
                 return
             if i == world.get("count", PEOPLE + 1):
@@ -660,7 +663,9 @@ def work(job):
     # run's own world, as a rate can be busiest inside its range. A corner that is no world, such as a door that closes at
     # 0, is one no run draws: it is passed over. The best guess is among the corners, and is a world, as read above.
     near = [_world(plan, values) for values in _corners(plan, job)]
-    need = max(expected(world, 3) for world in [*near, *worlds] if isinstance(world, dict))
+    # A count, or all at once, brings just its number. Where floor() of it peaks between the worlds drawn, a pull there brings
+    # one more than any of them, so one more is kept.
+    need = max(expected(world, 3) + ("count" in world or "together" in world) for world in [*near, *worlds] if isinstance(world, dict))
     # As many days as KEPT values hold for the people the busiest world is likely to bring, so that a pulled world nearly
     # always replays. The days that turn out not to fit are let go below.
     days = max(1, min(DAYS, KEPT // (need * len(cols)))) if cols else DAYS
