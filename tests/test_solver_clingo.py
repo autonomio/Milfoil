@@ -1,11 +1,13 @@
 """clingo, the engine that says what follows from the rules: each worked question beside a second method, and each guard."""
 
 from dataclasses import asdict
+import hashlib
 from importlib.util import find_spec
 import itertools
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -543,7 +545,8 @@ class GuardReviewTests(unittest.TestCase):
         # Ranges clingo narrows before it grounds anything are counted before it starts.
         with patch.object(engine, "GROUND", 1000):
             self.stopped(binding([], [":- X = 1..100000, Y = 1..100000, X < Y, Y < X."], ask=[]),
-                         "The ranges written in the rules go through more than 1,000 values")
+                         "The ranges in the rules go through 400,000 values before the search begins, more than the 1,000 counted: "
+                         "200,000 as written, and 200,000 in Milfoil's own checks of them")
         # The same rules over a few values answer, and give the answer they should, as plain clingo gives it.
         for facts, rule, ask, must, may in ((["n(3)."], "1 { p(1..X) } 1 :- n(X).", "p/1", [], ["p(1)", "p(2)", "p(3)"]),
                                             (["n(3)."], "c(C) :- n(X), C = #count { 1..X : n(X) }.", "c/1", ["c(3)"], ["c(3)"]),
@@ -641,11 +644,6 @@ class GuardReviewTests(unittest.TestCase):
 
     # 5. The desk side is bounded too.
 
-    def test_a_words_template_names_each_argument_once(self):
-        evidence = run(binding(["a(1)."], ["b(X) :- a(X)."], ask=["b/1"], words={"b/1": "{0} and {0} and {0}"}))
-        self.assertEqual(evidence.status, "error")
-        self.assertIn("uses {0} more than once", evidence.details["error"])
-
     def test_what_follows_is_named_as_a_sentence_names_it(self):
         follows = run(binding(["a(1..30)."], ["b(X) :- a(X)."], ask=["b/1"])).details["follows"]
         self.assertEqual((len(follows["every"]), follows["every_more"]), (8, 22))
@@ -727,6 +725,352 @@ class GuardReviewTests(unittest.TestCase):
         self.assertIn("more than 1 MB of memory", evidence.details["error"])
         self.assertEqual(len(calls), 1)
 
+
+def frozen(pid, usage=engine._usage):
+    """A process's usage as a starved process shows it: whatever it holds and whatever state the computer gives, but not
+    a second computed, ever."""
+    held, _, *rest = usage(pid)
+    return (held, 0.0, *rest)
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class SecondReviewTests(unittest.TestCase):
+    """What a second review of the guards found, each fixed, and kept fixed here."""
+
+    stopped = GuardReviewTests.stopped
+    question = binding(["a."], ["b :- a."], ask=["b/0"])
+
+    # A. A process the computer keeps waiting is slow, not stuck.
+
+    def test_the_state_of_a_process_is_read_as_the_computer_gives_it(self):
+        spin = subprocess.Popen([sys.executable, "-c", "while True:\n    pass\n"])
+        sleep = subprocess.Popen([sys.executable, "-c", "import time\nprint('asleep', flush=True)\ntime.sleep(60)\n"],
+                                 stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(sleep.stdout.readline(), "asleep\n")
+            seen = []
+            for _ in range(50):  # It prints, then sleeps: the state follows within a moment.
+                seen.append((engine._usage(spin.pid)[2], engine._usage(sleep.pid)[2]))
+                if seen[-1][1] is False:
+                    break
+                engine.time.sleep(0.1)
+        finally:
+            for process in (spin, sleep):
+                process.kill()
+                process.wait()
+            sleep.stdout.close()
+        self.assertEqual(seen[-1], (True, False), seen)
+        self.assertTrue(all(ready for ready, _ in seen), seen)
+
+    def test_a_process_the_computer_keeps_waiting_is_never_taken_for_stuck(self):
+        with tempfile.TemporaryDirectory() as box:
+            busy = stand_in(box, "busy.py", "import runpy, sys, time\nend = time.process_time() + 3\n"
+                                            "while time.process_time() < end:\n    pass\n"
+                                            f"sys.argv = [{str(REAL_CHILD)!r}]\nrunpy.run_path({str(REAL_CHILD)!r}, run_name='__main__')\n")
+            asleep = stand_in(box, "asleep.py", "import time\ntime.sleep(60)\n")
+            with patch.object(engine, "WAITING", 1), patch.object(engine, "_usage", frozen):
+                with patch.object(engine, "CHILD", busy):
+                    computed = run(self.question)
+                with patch.object(engine, "CHILD", asleep):
+                    slept = run(self.question)
+        # Runnable all along, with not a second computed as far as the clock can tell: it answers as it would have.
+        self.assertEqual(plain(computed), plain(run(self.question)))
+        self.assertEqual(slept.status, "error")
+        self.assertIn("computed nothing for 1 second and was stopped", slept.details["error"])
+
+    def test_a_process_that_gets_no_time_at_all_is_stopped_in_the_end(self):
+        with tempfile.TemporaryDirectory() as box:  # It spins for a minute at most, so a missing backstop cannot hang here.
+            spin = stand_in(box, "spin.py", "import time\nend = time.monotonic() + 60\nwhile time.monotonic() < end:\n    pass\n")
+            with patch.object(engine, "STARVED", 2), patch.object(engine, "_usage", frozen), patch.object(engine, "CHILD", spin):
+                started = engine.time.monotonic()
+                evidence = run(self.question)
+                took = engine.time.monotonic() - started
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("clingo's process got no time on the computer for 2 seconds and was stopped", evidence.details["error"])
+        self.assertLess(took, 30)
+
+    # B. Each term is read once, and counted.
+
+    def test_each_term_is_read_once_however_many_atoms_share_it(self):
+        # A term doubled at each step: 2**40 leaves written out, and 40 terms as clingo keeps them.
+        doubling = binding(["t(a,0)."], ["t(f(X,X),N+1) :- t(X,N), N < 40.", "done :- t(X,40)."], ask=["done/0"])
+        with patch.object(engine, "SECONDS", 10):
+            evidence = run(doubling)
+        self.assertEqual(evidence.status, "supported", evidence.details)
+
+    def test_the_terms_read_for_numbers_are_counted(self):
+        chain = binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 2000.", "done :- t(X,2000)."], ask=["done/0"])
+        self.assertGreater(run(chain).details["search"]["named"], 3 * 2000)  # each level's atom, its term and its number
+        with patch.object(engine, "NAMED", 5000):
+            self.stopped(chain, "Milfoil read more than 5,000 atoms and the terms in them, checking the numbers the rules made")
+        # Where they run out only on the rules with the unstated facts tried, the sentence says the search ran out, and
+        # names no other reason.
+        late = binding(["f(0).", "g(1..300)."], ["win :- not f(1), not f(2).", "h(X) :- g(X)."], ask=["win/0"])
+        full = run(late).details["search"]["named"]
+        with patch.object(engine, "NAMED", full - 1):
+            says = run(late).details["says"]
+        self.assertTrue(says.endswith("It counts anything nobody stated as not so. Rules read 2 such facts, and the search ran out "
+                                      "before any could be tried as so."), says)
+
+    def test_an_atom_is_written_out_once_and_counted_by_its_length(self):
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, N, S = clingo.Function, clingo.Number, clingo.String
+        deep = F("z")
+        for _ in range(6):
+            deep = F("g", [deep, deep])
+        with patch.object(child, "C", clingo), patch.object(child, "_SIZES", {}):
+            for symbol in (N(-17), S('a"b\\c\nd'), S("ünï"), clingo.Infimum, clingo.Supremum, F("a", [], False), F(""),
+                           F("", [N(1)]), F("", [N(1), N(2)]), F("f", [N(1), F("", [S("x")])], False), F("t", [deep, N(6)])):
+                self.assertEqual(child._written(symbol), len(str(symbol)), str(symbol))
+        # Atoms long written out, read in each of 1,024 combinations: the answer runs far past what Milfoil reads, and it is
+        # stopped for that, before each atom is written out again for each combination, in more memory than it may hold.
+        many = binding(["t(z,0)."], ["t(g(X,X),N+1) :- t(X,N), N < 15.", *[f"w({k}) :- u{k}." for k in range(10)]],
+                       [f"{{ u{k} }}." for k in range(10)], ask=["t/2", "w/1"])
+        with patch.object(engine, "MEMORY", 300 << 20):
+            self.stopped(many, "The answer ran past 16 MB, more than Milfoil reads")
+
+    # D. A range is counted as often as clingo goes through it, and the reason says whose each count is.
+
+    def test_a_range_is_counted_as_often_as_clingo_goes_through_it(self):
+        alone = run(binding([], ["a(X) :- X = 1..100001."], ask=[]))
+        self.assertEqual(alone.status, "supported", alone.details.get("says"))
+        with patch.object(engine, "GROUND", 1000):
+            self.stopped(binding([], ["a(X) :- X = 1..1001."], ask=[]),
+                         "The ranges written in the rules go through 1,001 values before the search begins, more than the 1,000 counted")
+            self.stopped(binding([], ["a(Y) :- X = 1..600, Y = X*2."], ask=[]),
+                         "The ranges in the rules go through 1,200 values before the search begins, more than the 1,000 counted: "
+                         "600 as written, and 600 in Milfoil's own checks of them")
+            # A range in a choice's elements, in their condition or in what an aggregate counts is counted once, as written.
+            self.stopped(binding([], ["{ p(1..1001) }."], ask=[]),
+                         "The ranges written in the rules go through 1,001 values before the search begins, more than the 1,000 counted")
+            for rules in (["{ p(X) : X = 1..600 }."], ["c(C) :- C = #count { X : X = 1..600 }."]):
+                self.assertEqual(run(binding([], rules, ask=[])).status, "supported", rules)
+
+    # E. Smaller.
+
+    def test_words_may_name_an_argument_twice_and_stay_short(self):
+        owes = binding(["owes(ann,bob)."], ["pays(X,Y) :- owes(X,Y)."], ask=["pays/2"],
+                       words={"pays/2": "{0} pays {1}, so {0} is square"})
+        self.assertIn("ann pays bob, so ann is square", run(owes).details["says"])
+        echo = run(binding([f"b(1,{'c' * 500})."], ["a(X,Y) :- b(X,Y)."], ask=["a/2"], words={"a/2": "{1}" * 40}))
+        self.assertEqual(echo.status, "supported", echo.details)
+        self.assertEqual(echo.details["follows"]["every"], ["c" * (engine.WORDS - 1) + "…"])
+        self.assertLess(len(echo.details["says"]), 2 * engine.WORDS)
+
+    def test_what_follows_is_listed_in_the_order_a_sentence_lists_it(self):
+        evidence = run(binding(["n(1..30)."], ["{ p(X) } :- n(X).", "q(X) :- n(X)."], ask=["p/1", "q/1"]))
+        follows = evidence.details["follows"]
+        self.assertEqual((follows["every"], follows["every_more"]), ([f"q({k})" for k in range(1, 9)], 22))
+        self.assertEqual((follows["some"], follows["some_more"]), ([f"p({k})" for k in range(1, 9)], 22))
+        self.assertIn("q(1), q(2), q(3), q(4), q(5), q(6), q(7) and 23 more", evidence.details["says"])
+        # Atoms first met in different cases: r(5) in the first, and q(1) to q(15) only once the unknown is so.
+        found = run(binding(["n(1..30)."], ["q(X) :- n(X), X > 15.", "q(X) :- n(X), u.", "r(5) :- not u."], ["{ u }."],
+                            ask=["q/1", "r/1"])).details["follows"]
+        self.assertEqual((found["every"], found["some"]), ([f"q({k})" for k in range(16, 24)], [f"q({k})" for k in range(1, 9)]))
+        # A term doubled at each step: the smallest atoms first, as the sentence names them, each cut short.
+        doubling = run(binding(["t(z,0)."], ["t(g(X,X),N+1) :- t(X,N), N < 18."], ask=["t/2"]))
+        every = doubling.details["follows"]["every"]
+        self.assertEqual(every[:3], ["t(z,0)", "t(g(z,z),1)", "t(g(g(z,z),g(z,z)),2)"])
+        self.assertTrue(all(len(words) <= engine.WORDS for words in every), every)
+        self.assertLess(len(json.dumps(doubling.details)), 64 << 10)
+
+    def test_a_fact_nobody_stated_is_named_short_too(self):
+        # Each fact nobody stated is a term doubled at each step, so the 16 of them run to a megabyte written out.
+        evidence = run(binding(["t(z,0).", "ok(z)."], ["t(g(X,X),N+1) :- t(X,N), N < 16.", "bad(N) :- t(X,N), not ok(X).",
+                                                        "ok(X) :- t(X,N), N < 0."], ask=["bad/1"]))
+        rows = evidence.details["silent"]
+        self.assertEqual(len(rows), 16)
+        self.assertEqual((rows[0]["atom"], rows[0]["fact"]), ("ok(g(z,z))", "ok(g(z,z))."))
+        self.assertTrue(all(len(row["atom"]) <= engine.TEXT and len(row["fact"]) <= engine.TEXT for row in rows), rows[-1]["atom"][-20:])
+        self.assertLess(len(json.dumps(evidence.details)), 128 << 10)
+
+    def test_a_fact_nobody_stated_is_tried_without_being_written_out(self):
+        # The facts tried as so are terms doubled at each step: written out, the deepest runs to half a megabyte, and
+        # reading them back as text took longer than the computing limit here.
+        deep = binding(["t(z,0).", "ok(z)."], ["t(g(X,X),N+1) :- t(X,N), N < 18.", "bad(N) :- t(X,N), not ok(X).",
+                                                "ok(X) :- t(X,N), N < 0."], ask=["bad/1"])
+        with patch.object(engine, "SECONDS", 10):
+            evidence = run(deep)
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        self.assertEqual(evidence.details["silent_read"], 18)
+        self.assertTrue(all(row["changes"] and row["tried_in"] == 1 for row in evidence.details["silent"]))
+
+    def test_where_a_fact_nobody_stated_changes_the_answer_is_counted_past_the_list(self):
+        many = binding(["f(0)."], ["p :- " + ", ".join(f"not f({k})" for k in range(1, 41)) + ".", "q :- u1.", "q :- u2.", "q :- u3.",
+                            "q :- u4."], ["{ u1 }.", "{ u2 }.", "{ u3 }.", "{ u4 }."], ask=["p/0", "q/0"])
+        rows = run(many).details["silent"]
+        self.assertEqual({(row["tried_in"], len(row["changes_where"]), row.get("changes_more")) for row in rows}, {(12, 8, 4)})
+
+    def test_an_answer_nested_deeper_than_json_can_follow_is_a_plain_error(self):
+        with tempfile.TemporaryDirectory() as box:
+            nested = stand_in(box, "nested.py", "import sys\nsys.stdout.write('[' * 200000 + ']' * 200000)\n")
+            with patch.object(engine, "CHILD", nested):
+                evidence = run(self.question)
+        self.assertEqual((evidence.status, evidence.details["error"]), ("error", "clingo's process gave an answer Milfoil cannot read"))
+
+    def test_nothing_waits_on_pipes_held_by_something_the_process_left_behind(self):
+        # What it leaves behind holds the pipes for a minute, out of the process's group: asleep, or writing a little
+        # at a time, so that a pipe always has something new to read.
+        for name, holds in (("asleep", "time.sleep(60)"), ("writing", "for _ in range(1200):\n        os.write(2, b'.')\n"
+                                                                       "        time.sleep(0.05)")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as box:
+                mark = Path(box, "left_behind")
+                code = ("import os, sys, time\nsys.stdin.read()\nif os.fork() == 0:\n    os.setsid()\n"
+                        f"    open({str(mark)!r}, 'w').write(str(os.getpid()))\n    {holds}\n    os._exit(0)\n"
+                        f"while not os.path.exists({str(mark)!r}):\n    time.sleep(0.01)\n"
+                        "sys.stdout.write('{\"error\": \"it ended\"}')\nsys.stdout.flush()\nos._exit(0)\n")
+                with patch.object(engine, "CHILD", stand_in(box, "leaves.py", code)):
+                    started = engine.time.monotonic()
+                    evidence = run(self.question)
+                    took = engine.time.monotonic() - started
+                try:
+                    os.kill(int(mark.read_text()), engine.signal.SIGKILL)
+                except (OSError, ValueError):
+                    pass
+                self.assertEqual((evidence.status, evidence.details["error"]), ("error", "it ended"))
+                self.assertLess(took, 30)
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class ThirdReviewTests(unittest.TestCase):
+    """What a third review found, fixed, and kept fixed here."""
+
+    stopped = GuardReviewTests.stopped
+
+    # H. Atoms are listed in an order whose comparisons cost no more than their text, which is counted.
+
+    def test_no_two_atoms_are_compared_as_clingo_compares_them(self):
+        # clingo's own comparison of two deep atoms costs the square of their depth. Here every place that lists atoms
+        # is reached: the atoms asked about, every atom of the answer, the facts nobody stated, and the atoms asked about
+        # with each of those tried as so.
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        import clingo.ast
+        compared = []
+
+        def counted(name):
+            compare = getattr(clingo.Symbol, name)
+
+            def counting(one, other):
+                compared.append(name)
+                return compare(one, other)
+            return counting
+
+        question = binding(["t(a,0).", "ok(z)."], ["t(f(X),N+1) :- t(X,N), N < 30.", "bad(X) :- t(X,N), not ok(X).",
+                                                  "ok(X) :- t(X,N), N < 0."], ask=["bad/1"])
+        job = engine.binding(question)
+        with patch.object(child, "C", clingo), patch.object(child, "A", clingo.ast), \
+                patch.multiple(clingo.Symbol, **{name: counted(name) for name in ("__lt__", "__le__", "__gt__", "__ge__")}):
+            child._limits(job)
+            got = child.work(job)
+        self.assertEqual(compared, [])
+        self.assertEqual((len(got["answers"][0]["may"]), got["silent_read"], len(got["silent"])), (31, 31, 31))
+
+    def test_atoms_nested_deep_answer_within_the_counted_limits(self):
+        # Each is small by every count Milfoil keeps. Sorted as clingo compares atoms, each took 23 to 47 seconds of
+        # computing, past the limit here.
+        chain = binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 2000."], ask=["t/2"])
+        roots, grown = ",".join(f"r{k}" for k in range(1, 11)), ",".join(f"X{k}" for k in range(1, 11))
+        ten = binding([f"t({roots},0)."], [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < 10000.",
+                                           *[f"deep(X{k}) :- t({grown},10000)." for k in range(1, 11)]], ask=["deep/1"])
+        silent = binding(["t(a,0).", "ok(z)."], ["t(f(X),N+1) :- t(X,N), N < 3000.", "bad(N) :- t(X,N), not ok(X).",
+                                                "ok(X) :- t(X,N), N < 0."], ask=["bad/1"])
+        with patch.object(engine, "SECONDS", 15):
+            self.stopped(chain, "The answer ran past 16 MB, more than Milfoil reads")
+            evidence = run(ten)
+            self.assertEqual(evidence.status, "supported", evidence.details)
+            self.assertEqual((len(evidence.details["follows"]["every"]), evidence.details["follows"]["every_more"]), (8, 2))
+            evidence = run(silent)
+            self.assertEqual(evidence.status, "supported", evidence.details)
+            self.assertEqual((evidence.details["silent_read"], len(evidence.details["silent"])), (3001, 64))
+
+    def test_atoms_are_listed_as_clingo_orders_them_but_inside_a_nested_term(self):
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, N, S = clingo.Function, clingo.Number, clingo.String
+        T = clingo.Tuple_
+        atoms = [F("p", [F("f", [N(10)])]), F("p", [N(10)]), F("q"), F("p", [S("s")]), F("p", [F("f", [N(2)])]), F("p", [N(2)]),
+                 F("q", [], False), F("p", [N(1), N(1)]), F("p", [F("a")]), F("p", [N(1)], False), F("p", [T([N(1), N(10)])]),
+                 F("p", [T([N(2), N(1)])]), F("p", [F("g", [F("g", [F("z")])])]), F("p", [F("g", [F("z")])])]
+        with patch.object(child, "C", clingo), patch.object(child, "_TEXTS", {}), patch.object(child, "_SIZES", {}), \
+                patch.object(child, "_KEYS", {}), patch.object(child.Solver, "text", 1 << 20):
+            listed = [str(atom) for atom in sorted(atoms, key=child._order)]
+        # Numbers by their value, as clingo orders them. Two nested terms of one signature go the shorter first, so
+        # (2,1) before (1,10), where clingo puts (1,10) first, and then by their text.
+        self.assertEqual(listed, ["q", "-q", "p(2)", "p(10)", "p(a)", 'p("s")', "p(f(2))", "p(f(10))", "p(g(z))", "p(g(g(z)))",
+                                  "p((2,1))", "p((1,10))", "p(1,1)", "-p(1)"])
+
+    def test_each_term_is_read_once_to_work_out_how_long_its_atom_is(self):
+        # Ten terms grown together, as the review grew them, 300 deep. Each term's arguments were read six times, which
+        # at 30,000 deep took most of the job's computing once the atoms were no longer compared as clingo compares them.
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        F, arguments, read = clingo.Function, clingo.Symbol.arguments, []
+
+        def counting(term):
+            read.append(term)
+            return arguments.fget(term)
+
+        grown = [F(f"r{k}") for k in range(1, 11)]
+        for _ in range(300):
+            grown = [F("f", [term]) for term in grown]
+        atoms = [F("deep", [term]) for term in grown]
+        with patch.object(child, "C", clingo), patch.object(child, "_SIZES", {}), \
+                patch.object(clingo.Symbol, "arguments", property(counting)):
+            sizes = [child._written(atom) for atom in atoms]
+        self.assertEqual(sizes, [len(str(atom)) for atom in atoms])
+        self.assertEqual((len(read), len(set(read))), (10 * 302, 10 * 302))  # each deep(...), each f(...) and each root, once
+
+    # I. clingo crashing on a term nested too deep for it to write out is said plainly.
+
+    def test_a_crash_in_clingo_itself_is_said_plainly(self):
+        crashed = "clingo itself crashed, as it does when the answer's terms are nested too deep for it to show"
+        # Twenty levels a step, 600,000 deep: far past what clingo's stack holds on any platform's build.
+        deep = binding(["t(a,0)."], [f"t({'f(' * 20}X{')' * 20},N+1) :- t(X,N), N < 30000.", "deep(X) :- t(X,30000)."],
+                       ask=["deep/1"])
+        evidence = run(deep)
+        self.assertEqual(evidence.status, "error", evidence.details)
+        self.assertTrue(evidence.details["error"].startswith(crashed), evidence.details)
+        with tempfile.TemporaryDirectory() as box:
+            child = stand_in(box, "crashes.py", "import os, signal, sys\nsys.stdin.read()\nos.kill(os.getpid(), signal.SIGSEGV)\n")
+            with patch.object(engine, "CHILD", child):
+                evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
+        self.assertEqual(evidence.status, "error", evidence.details)
+        self.assertTrue(evidence.details["error"].startswith(crashed), evidence.details)
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class PlatformTests(unittest.TestCase):
+    """clingo's counts of a job, pinned. ground and named come from grounding, the same code on every platform, so they
+    are pinned everywhere. conflicts and models follow clasp's search, and so does the digest of the whole evidence: each
+    platform's wheel is built apart, with another compiler and library, and may search another way. They are pinned as
+    each platform gives them, and a platform not yet pinned is held to macOS on arm64, so the first run there says
+    whether it searches alike, and by how much if not."""
+
+    def jobs(self):
+        return dict(pigeons=run(PIGEONS), inheritance=run(QUESTIONS["inheritance"]["binding"]))
+
+    def test_grounding_counts_alike_wherever_it_runs(self):
+        for name, evidence in self.jobs().items():
+            search = evidence.details["search"]
+            self.assertEqual(dict(ground=search["ground"], named=search["named"]), GROUNDED[name], name)
+
+    def test_the_search_counts_alike_wherever_it_runs(self):
+        jobs = self.jobs()
+        here = (platform.system(), platform.machine())
+        got = {name: dict(conflicts=evidence.details["search"]["conflicts"], models=evidence.details["search"]["models"])
+               for name, evidence in jobs.items()}
+        got["digest"] = hashlib.sha256(plain(jobs["pigeons"]).encode()).hexdigest()[:16]
+        pinned = SEARCHED.get(here, SEARCHED[("Darwin", "arm64")])
+        self.assertEqual(got, pinned, f"clasp searched another way on {here[0]} {here[1]}: {got}. Pin these for it in SEARCHED"
+                                      if here not in SEARCHED else None)
+
+
+PIGEONS = binding(["pigeon(1..9).", "hole(1..8)."], ["1 { in(P,H) : hole(H) } 1 :- pigeon(P).", ":- in(P,H), in(Q,H), P < Q."])
+GROUNDED = dict(pigeons=dict(ground=[1081, 499], named=931), inheritance=dict(ground=[164, 225], named=1222))
+SEARCHED = {("Darwin", "arm64"): dict(pigeons=dict(conflicts=37659, models=3116), inheritance=dict(conflicts=384, models=52160),
+                                      digest="369adb89f4ca28f4")}
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")

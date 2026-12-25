@@ -7,8 +7,9 @@ way and says whether any of them would change the answer.
 
 The program runs in a process of its own that can open no file, with its memory watched from here. clingo's own parser
 reads it there, and nothing is grounded until every statement has passed the checks in _clingo_run. Limits count steps,
-never seconds: ground statements with each combination of values a rule goes through, conflicts, models and the atoms
-read from them. So a repeat gives the same answer, byte for byte, however busy the computer is.
+never seconds: ground statements with each combination of values a rule goes through, conflicts, models, and the atoms
+read from them or, with their terms, for their numbers. So a repeat gives the same answer, byte for byte, however busy
+the computer is.
 """
 
 import hashlib
@@ -35,10 +36,16 @@ ALWAYS = "Always works out what follows in every case still possible, and which 
 CANNOT = "Can't know a fact nobody stated."
 # Reaching the memory or the computing limit is an error, so neither ever changes an answer.
 MEMORY, SECONDS, GROUND, CONFLICTS, MODELS, NAMED = 1 << 30, 120, 200_000, 400_000, 300_000_000, 4_000_000
-WAITING = 300  # seconds on the clock while the process computes nothing at all, which only a fault could cause
+# Seconds the process may sleep without computing anything, which only a fault could cause. A process that waits for
+# the computer or the disk is never stopped for it: a busy computer only slows it down.
+WAITING = 300
+STARVED = 3_600  # seconds the process may get no time on the computer at all, whatever it waits for: a backstop for faults
 ANSWER, SAID = 16 << 20, 600  # bytes read from the process at most, and characters kept of what it says went wrong
+# Reads from its pipes once the process has ended. What it wrote is in them already, a pipe's worth at most, so a few
+# reads take it all. Only something it left behind could keep them full, and it is not waited for.
+DRAINED = 64
 UNKNOWNS, ENTRIES, TEXT, TOTAL, SHOWS = 10, 80, 600, 30_000, 256 << 10
-LISTED = 8  # atoms named in a list of what follows, as a sentence names them
+LISTED, WORDS = 8, 240  # atoms named in a list of what follows, as a sentence names them, and characters for one atom's words
 CHILD = Path(__file__).with_name("_clingo_run.py")
 
 FORMAT = (
@@ -165,9 +172,6 @@ def binding(parameters):
         if any(int(n) >= arity for n in places) or {"{", "}"} & set(_PLACE.sub("", text)):
             raise ValueError(f"words[{signature!r}] may use " + (f"{{0}} to {{{arity - 1}}}" if arity else "no braces") +
                              f" for the arguments of {signature}, and no other braces")
-        if len(places) != len(set(places)):  # each argument once, so the words of an atom stay as short as its arguments
-            repeated = next(n for n in places if places.count(n) > 1)
-            raise ValueError(f"words[{signature!r}] uses {{{repeated}}} more than once. Name each argument once")
         checked[signature] = text
     claim = parameters.get("claim")
     if claim is not None:
@@ -186,17 +190,33 @@ def _clock(shown):
     return seconds + int(days or 0) * 86_400
 
 
+_READY = {"R", "D", "U"}  # runnable, or waiting on the disk: D on Linux, U on macOS. Anything else waits on nothing it needs.
+
+
 def _usage(pid):
-    """What a process holds now, in bytes, and how many seconds it has computed so far, or None where that cannot be read."""
+    """What a process holds now, in bytes, how many seconds it has computed so far, and whether it waits only for the
+    computer: runnable, or waiting on the disk, which on a busy computer can last minutes without a second computed.
+    None for what cannot be read.
+
+    Linux gives a thread's state in its own /proc/PID/task/TID/stat, and the process is ready if any thread is. macOS's
+    ps gives the state of the readiest thread already."""
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        return int(fields[21]) * os.sysconf("SC_PAGE_SIZE"), (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+        held = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+        seconds = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
     except (OSError, IndexError, ValueError):
-        shown = subprocess.run(["ps", "-o", "rss=,time=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        shown = subprocess.run(["ps", "-o", "rss=,time=,state=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
         try:
-            return int(shown[0]) * 1024, _clock(shown[1])
+            return int(shown[0]) * 1024, _clock(shown[1]), shown[2][:1] in _READY
         except (IndexError, ValueError):
-            return 0, None
+            return 0, None, None
+    states = {fields[0][:1]}
+    try:
+        for task in Path(f"/proc/{pid}/task").iterdir():
+            states.add(task.joinpath("stat").read_text().rsplit(")", 1)[1].split()[0][:1])
+    except (OSError, IndexError):
+        pass  # A thread that ended while it was read. The process's own state stands.
+    return held, seconds, bool(states & _READY)
 
 
 class _Watched:
@@ -218,9 +238,12 @@ class _Watched:
 def _isolated(job):
     """Run a job in a process of its own, with none of this one's settings, keys or files, and its memory watched from here.
 
-    Nothing here counts the time a process takes: a busy computer only slows it down. The clock runs only while the
-    process computes nothing at all, which only a fault could cause, and it reads the real time. At most ANSWER bytes
-    are read of what the process answers, and the last few thousand of what it says beside it."""
+    Nothing here counts the time a process takes: a busy computer only slows it down. One clock runs only while the
+    process sleeps without computing anything, which only a fault could cause: a process that waits for the computer or
+    the disk is never stopped by it. Another stops a process that gets no time on the computer at all for an hour, so
+    a computer too busy ever to run it cannot hold this one for good. Both read the real time. At most ANSWER bytes are
+    read of what the process answers, and the last few thousand of what it says beside it. Once it has ended, or been
+    stopped, nothing waits on its pipes, whatever it left behind holding them open."""
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase())
         process = subprocess.Popen([sys.executable, "-B", "-P", str(CHILD)], cwd=box, env=env, stdin=subprocess.PIPE,
@@ -228,16 +251,18 @@ def _isolated(job):
         watched = _Watched(process)
         given = json.dumps(job | dict(limits=dict(ground=GROUND, conflicts=CONFLICTS, models=MODELS, named=NAMED, seconds=SECONDS,
                                                   answer=ANSWER))).encode()
-        out, problem, sent = bytearray(), bytearray(), 0
-        computed, since, look = None, time.monotonic(), 0.0
+        out, problem, sent, ended, drained = bytearray(), bytearray(), 0, False, 0
+        computed, look = None, 0.0
+        since = starved = time.monotonic()  # when it last did anything but sleep, and when it last computed
         try:
             with selectors.DefaultSelector() as selector:
                 for pipe, event in ((process.stdin, selectors.EVENT_WRITE), (process.stdout, selectors.EVENT_READ),
                                     (process.stderr, selectors.EVENT_READ)):
                     os.set_blocking(pipe.fileno(), False)
                     selector.register(pipe, event)
-                while selector.get_map():
-                    for key, _ in selector.select(timeout=0.1):
+                while selector.get_map() and watched.why is None:  # Once it is stopped, nothing it says changes why.
+                    events = selector.select(timeout=0.1)
+                    for key, _ in events:
                         if key.fileobj is process.stdin:
                             try:
                                 sent += os.write(key.fd, given[sent:sent + (1 << 16)])
@@ -263,29 +288,48 @@ def _isolated(job):
                         else:
                             problem += chunk
                             del problem[:-4096]
-                    now = time.monotonic()
-                    if process.poll() is not None:
-                        watched.stop()  # Anything it left behind would hold the pipes open.
+                    if ended:
+                        drained += 1
+                        if not events or drained > DRAINED:
+                            break  # All it wrote has been read. Only something it left behind could hold the pipes open.
                         continue
+                    if process.poll() is not None:
+                        ended = True
+                        watched.stop()  # Anything it left behind in its group would hold the pipes open.
+                        if not process.stdin.closed:
+                            selector.unregister(process.stdin)  # Nothing is left to read what it was given.
+                            process.stdin.close()
+                        continue
+                    now = time.monotonic()
                     if now < look:
                         continue
-                    look = now + 0.1
-                    held, seconds = _usage(process.pid)
+                    look = now + 0.1  # often enough that memory cannot grow far past MEMORY between two looks
+                    held, seconds, ready = _usage(process.pid)
                     if held > MEMORY:
                         watched.stop("memory")
                     if seconds is not None and seconds != computed:
-                        computed, since = seconds, now
-                    elif now - since > WAITING:
+                        computed, since, starved = seconds, now, now
+                    elif ready:
+                        since = now  # It waits for the computer or the disk, as on a busy computer, and is not stuck.
+                    if now - since > WAITING:
                         watched.stop("waiting")
+                    elif now - starved > STARVED:
+                        watched.stop("starved")
         finally:
             if process.poll() is None:
                 watched.stop("ended")
-            process.wait()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass  # Killed, but not yet given the time to end. It ends when it is, and nothing here waits for it.
             for pipe in (process.stdin, process.stdout, process.stderr):
                 if not pipe.closed:
                     pipe.close()
     if watched.why == "waiting":
         raise ValueError(f"clingo's process computed nothing for {WAITING} second{'s' if WAITING != 1 else ''} and was stopped")
+    if watched.why == "starved":
+        raise ValueError(f"clingo's process got no time on the computer for {STARVED:,} second{'s' if STARVED != 1 else ''} and was "
+                         "stopped. Run it again when the computer is less busy")
     if watched.why == "memory":
         raise ValueError(f"clingo needed more than {MEMORY >> 20:,} MB of memory. Narrow the ranges, such as 1..1000, or split the question")
     if watched.why == "answer":
@@ -294,6 +338,9 @@ def _isolated(job):
     if process.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         raise ValueError(f"clingo was stopped after {SECONDS} second{'s' if SECONDS != 1 else ''} of computing. Narrow the ranges or "
                          "declare fewer unknowns")
+    if process.returncode in (-signal.SIGSEGV, -signal.SIGBUS):  # clingo's own stack, run out on writing a deep term
+        raise ValueError("clingo itself crashed, as it does when the answer's terms are nested too deep for it to show. Nest the terms "
+                         "less deeply, or ask about other predicates")
     said = " ".join(problem.decode("utf-8", "replace").split())
     if process.returncode or not out.strip():
         if not said:
@@ -301,7 +348,7 @@ def _isolated(job):
         raise ValueError(f"clingo could not run. {said[-300:]}")
     try:
         got = json.loads(out)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: nested deeper than json can follow
         got = None
     if not isinstance(got, dict):
         raise ValueError("clingo's process gave an answer Milfoil cannot read")
@@ -332,6 +379,11 @@ def _upper(text):
     return text[:1].upper() + text[1:]
 
 
+def _cut(text, most=WORDS):
+    """Text no longer than most characters, cut where it would run past them."""
+    return text if len(text) <= most else text[:most - 1] + "…"
+
+
 def _bits(mask):
     return bin(mask).count("1")
 
@@ -356,15 +408,21 @@ class _Reading:
         index = self.combos[mask][1]
         return self.answers[index] if index >= 0 else None
 
-    def say(self, atom):
-        signature, parts = self.atoms.get(atom, (None, []))
+    def template(self, atom):
+        """The words given for an atom's predicate, or None."""
+        signature, _ = self.atoms.get(atom, (None, []))
         if signature is None and "(" not in atom:
             signature = f"{atom}/0"  # An atom without arguments needs no reading to find its words.
-        template = self.words.get(signature)
+        return self.words.get(signature)
+
+    def say(self, atom):
+        """An atom in words, no longer than WORDS characters, however long its arguments or however often its words
+        name them."""
+        template = self.template(atom)
         if template is None:
-            return atom
-        values = [_value(part) for part in parts]
-        return _PLACE.sub(lambda match: values[int(match[1])], template)
+            return _cut(atom)
+        values = [_cut(_value(part)) for part in self.atoms.get(atom, (None, []))[1]]
+        return _cut(_PLACE.sub(lambda match: values[int(match[1])], template))
 
     def claimed(self, answer):
         """The claim, and whether it holds in a case, in words."""
@@ -549,6 +607,8 @@ def _lean(reading, silent):
         why = ("a number could then grow past what clingo's numbers hold" if left == "numbers" else
                f"the rules would then grow past {GROUND:,} ground statements")
         return f"{lean}. Rules read {facts} and none could be tried as so, for {why}."
+    if left == "stopped" and not silent and not got.get("silent_wrapped"):
+        return f"{lean}. Rules read {facts}, and the search ran out before any could be tried as so."
     tried, wrapped, combos, within = len(silent), got.get("silent_wrapped", 0), len(reading.combos), got.get("silent_in", 0)
     if not combos:
         return f"{lean}. Rules read {facts}, and none was tried as so, for no combination of the unknowns can arise."
@@ -599,7 +659,7 @@ def _says(reading, status, turns, hinge, silent):
         here = reading.answer(reading.reference)
         if reading.claim:
             claimed = reading.say(reading.claim)
-            if claimed == reading.claim:
+            if reading.template(reading.claim) is None:
                 claimed += " holds"
             truths = [reading.truth(reading.answers[index]) for index in reading.cases.values()]
             yes, maybe = truths.count("yes"), truths.count("open")
@@ -677,14 +737,17 @@ def _says(reading, status, turns, hinge, silent):
 
 
 def _follows(reading):
-    """What holds in every case the rules leave open, and what only in some: the first LISTED of each, as a sentence
-    names them, and how many more there are."""
+    """What holds in every case the rules leave open, and what only in some: the first LISTED of each, in the order a
+    sentence names them, each in no more than WORDS characters, and how many more there are."""
     if not reading.cases:
         return dict(every=[], some=[])
     distinct = set(reading.cases.values())  # each answer once, however many cases share it
     musts = [set(reading.shown(reading.answers[index][0])) for index in distinct]
     mays = set().union(*(set(reading.shown(reading.answers[index][1])) for index in distinct))
-    every, some = sorted(set.intersection(*musts)), sorted(mays - set.intersection(*musts))
+    # The order the process lists every atom and every answer in, clingo's own but inside nested terms, so a sentence's too
+    order = {atom: at for at, atom in enumerate(reading.atoms)}
+    ranked = lambda atoms: sorted(atoms, key=lambda atom: (order.get(atom, len(order)), atom))
+    every, some = ranked(set.intersection(*musts)), ranked(mays - set.intersection(*musts))
     found = dict(every=[reading.say(atom) for atom in every[:LISTED]], some=[reading.say(atom) for atom in some[:LISTED]])
     if len(every) > LISTED:
         found["every_more"] = len(every) - LISTED
@@ -797,9 +860,11 @@ def read(job, got):
                     give_up=[[reading.entry(i)["means"] for i in ids] for ids in row["give_up"]],
                     clash=[reading.entry(i)["means"] for i in row["clash"]] if row.get("clash") else None)
                for mask, row in got.get("ruled", [])[:8]],
-        silent=[dict(atom=row["atom"], says=reading.say(row["atom"]), read_by=reading.entry(row["by"])["means"], changes=row["changes"],
-                     fact=row["atom"] + ".", tried_in=len(row["tried"]),
+        # A fact longer than an entry may be could never be stated, so it is cut there, as long words are.
+        silent=[dict(atom=_cut(row["atom"], TEXT), says=reading.say(row["atom"]), read_by=reading.entry(row["by"])["means"],
+                     changes=row["changes"], fact=_cut(row["atom"] + ".", TEXT), tried_in=len(row["tried"]),
                      changes_where=[reading.where(mask) for mask in row["changes_at"][:LISTED]],
+                     **({"changes_more": len(row["changes_at"]) - LISTED} if len(row["changes_at"]) > LISTED else {}),
                      # Every fact tried is tried first where the answer is read, so its answer there is always known.
                      answer=reading.told(row["tried"][got["doubted_at"]]) if got.get("doubted_at") in row["tried"] else None)
                 for row in silent],
