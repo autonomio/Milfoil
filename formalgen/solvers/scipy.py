@@ -1197,15 +1197,18 @@ def _bound(m, job):
     from ..solver_minimums import _tidied
     from ._scipy_run import LISTED, REACH, SHOWN, STRETCHES
 
-    # Six digits near 1e15 are written out in full, 19 characters, the longest a tidied number takes; the needs named last
-    # have the longest numbers.
+    # A result may be anything: six digits near 1e15 are written out in full, 19 characters, the longest a tidied number
+    # takes. A setting stays inside its range, and below 1e10 no tidied number takes more than 13, as -1.23457e-100 does.
+    # The needs named last have the longest numbers.
     number, needs = -1234570000000000.0, list(range(len(job["needs"])))
     shown = [*job["decide"], *sorted(job["unknown"], key=lambda name: (-len(json.dumps(name)), name))[:SHOWN]]
 
     def longest(name):
+        """The longest setting the page could write for one choice or unknown."""
         row = job["decide"].get(name)
         if row is None or not row.get("whole") and "options" not in row:
-            return number
+            low, high = (row["low"], row["high"]) if row else job["unknown"][name][:2]
+            return -1.23456789012e-100 if max(abs(low), abs(high)) < 1e9 else number  # 1e9 leaves room for a search's last bit.
         values = row["options"] if "options" in row else [row["low"], row["high"]]
         return max(values, key=lambda value: len(json.dumps(_tidied([value]))))  # As the page will write it.
 
@@ -1223,7 +1226,7 @@ def _bound(m, job):
         return {name: [[longest(name), number, number, needs[-LISTED:], len(needs)]] * bars(name) for name in names}
 
     unknown = [name for name in shown if name not in job["decide"]]
-    ends = [number, needs, {name: number for name in job["unknown"]}]
+    ends = [number, needs, {name: longest(name) for name in job["unknown"]}]
     got = dict(
         plan=[longest(name) for name in job["decide"]], value=[number, needs], how="branches", digits=dict(plan=None, anyway=None),
         said={key: {name: written(name) for name in job["decide"]} for key in ("plan", "anyway")},

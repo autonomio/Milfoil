@@ -722,17 +722,35 @@ def bounds(floor, ceiling, anyway=0):
             f"    return price * units - 0.8 * units\nprofit = plan(units={anyway})")
 
 
-def longest():
+def longest(big=3.87654321e14, scale=1):
     """The reviewer's longest page: names at their 40-character cap, every range near 1e15, so that each number tidied to six
-    digits is written out in full, and 12 needs that break at the worst."""
+    digits is written out in full, and 12 needs that break at the worst. With a smaller big, the settings are shorter, and
+    scale keeps the results near 1e15."""
     def name(prefix, i):
         return (prefix + f"{i:02d}" + "q" * 40)[:40]
 
-    m, e, c, big = [name("m", i) for i in range(12)], [name("e", i) for i in range(12)], [name("c", i) for i in range(6)], 3.87654321e14
+    m, e, c = [name("m", i) for i in range(12)], [name("e", i) for i in range(12)], [name("c", i) for i in range(6)]
     code = (f"def plan({', '.join(c)}):\n" + "".join(f"    need({u} <= {big * 0.5:.6g} + 0 * {x}, \"need {k}\")\n" for k, (u, x) in enumerate(zip(m, c * 2)))
-            + f"    return {' + '.join(f'0.5 * {x}' for x in c)} + {' + '.join(f'0.1 * {u}' for u in m + e)}\n" + f"load = plan({', '.join(f'{x}=1' for x in c)})")
+            + f"    return {scale:g} * ({' + '.join(f'0.5 * {x}' for x in c)} + {' + '.join(f'0.1 * {u}' for u in m + e)})\n"
+            + f"load = plan({', '.join(f'{x}=1' for x in c)})")
     model = dict(quantities={u: dict(low=-big, high=big) for u in m}, result="load", formula=" + ".join(f"0.1 * {u}" for u in m), claim=["<=", big])
     return model, dict(code=code, decide={x: dict(low=-big, high=big) for x in c}, quantities={u: dict(low=-big, high=big) for u in e})
+
+
+def largest(choices, unknowns, needs, options, letter):
+    """The reviewer's largest legal shapes: names at 40 characters, the words of each need at 60 in letter, choices from 0
+    to 100 and unknowns from 0 to 1, with a choice of options for each count in options."""
+    names = [(f"c{i}_" + "x" * 40)[:40] for i in range(choices)]
+    kinds = [(f"k{i}_" + "w" * 40)[:40] for i in range(len(options))]
+    unknown = [(f"u{i:02d}_" + "y" * 40)[:40] for i in range(unknowns)]
+    decide = {x: dict(low=0, high=100) for x in names} | {x: dict(options=[(f"o{j}_" + letter * 40)[:40] for j in range(n)]) for x, n in zip(kinds, options)}
+    code = (f"def plan({', '.join(names + kinds)}):\n"
+            + "".join(f"    need({unknown[k % len(unknown)]} <= 0.9 + 0 * {names[k % len(names)]}, \"{(f'need {k} ' + letter * 60)[:60]}\")\n"
+                      for k in range(needs))
+            + f"    return {' + '.join(names)} + {' + '.join(unknown)}\n"
+            + f"profit = plan({', '.join([f'{x}=1' for x in names] + [f'{x}=' + json.dumps(decide[x]['options'][0]) for x in kinds])})")
+    model = dict(quantities={u: dict(low=0, high=1) for u in unknown[:12]}, result="profit", unit="EUR", formula=" + ".join(unknown[:12]), claim=["<=", 30])
+    return model, dict(code=code, decide=decide, **({"quantities": {u: dict(low=0, high=1) for u in unknown[12:]}} if unknowns > 12 else {}))
 
 
 def straight(code):
@@ -957,10 +975,23 @@ class CodePlanTests(unittest.TestCase):
 
     def test_the_page_bound_holds_every_number_at_its_longest(self):
         from formalgen.solvers import scipy as code_path
-        model, spec = longest()
-        shows = evidence(model, scipy=spec)["details"]["shows"]
+        # Every number near 1e15, and settings just below 1e9, the most a setting may reach and still count as shorter,
+        # beside results near 1e15.
+        for big, scale in ((3.87654321e14, 1), (9.87654321e8, 1e6)):
+            with self.subTest(big=big):
+                model, spec = longest(big, scale)
+                shows = evidence(model, scipy=spec)["details"]["shows"]
+                bound, _ = code_path._bound(Model(model).decided(), fuller_model._job("scipy", spec, Model(model).decided()))
+                self.assertLessEqual(len(json.dumps(shows)), bound)
+
+    def test_the_page_bound_counts_a_setting_by_its_range(self):
+        # A setting stays inside its range, so one below 1e9 counts at 13 characters and a result, which may be anything, at
+        # 19: the reviewer's large legal shape with 12 options written in letters of two bytes fits, as it did before the
+        # bound was made true.
+        from formalgen.solvers import scipy as code_path
+        model, spec = largest(4, 12, 12, (12,), "ж")
         bound, _ = code_path._bound(Model(model).decided(), fuller_model._job("scipy", spec, Model(model).decided()))
-        self.assertLessEqual(len(json.dumps(shows)), bound)
+        self.assertLessEqual(bound, code_path.PAGE)
 
     def test_every_plan_named_keeps_as_written_what_it_is_said_to_keep(self):
         cases = [(contract(7321, 3), dict(units=dict(low=0, high=10000, unit="units"))),
