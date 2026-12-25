@@ -93,12 +93,17 @@ def drawn():
     return ask(WORKED["till"]["model"])
 
 
+def handed(model, spec, runs):
+    """What these steps beside this model hand SimPy's child, with fewer runs."""
+    whole = fuller_model._job("simpy", dict(steps=spec), Model(model).decided())
+    return whole | dict(runs=runs, drawn={name: values[:runs] for name, values in whole["drawn"].items()})
+
+
 def job(name, runs, model=None, **change):
     """What a worked question hands its child, with fewer runs: enough to see what a cap does, at a fraction of the cost.
     Another model, or a change to the steps, may stand in for its own."""
     case = WORKED[name]
-    whole = fuller_model._job("simpy", dict(steps=case["steps"] | change), Model(model or case["model"]).decided())
-    return whole | dict(runs=runs, drawn={name: values[:runs] for name, values in whole["drawn"].items()})
+    return handed(model or case["model"], case["steps"] | change, runs)
 
 
 def played(name, runs, model=None, **change):
@@ -386,6 +391,39 @@ class CapTests(unittest.TestCase):
         self.assertEqual(bound(5, [10_000, 999_999_999, 999_999]), bound(5))
         # Twice as often from 3 min, with the door closing at 5, brings as many as 7 min at the usual rate.
         self.assertEqual(bound(5, [3, 10, 2]), bound(7))
+
+    def test_a_corner_of_the_ranges_that_is_no_world_is_passed_over(self):
+        # No run draws the very end of a range, so a corner that is no world refused the claim for nothing. The review's
+        # three: a rush whose times as often may start at 0, a rush whose start and end may meet at 20 min, and a door
+        # that may close at 0. In the last, no corner at all is a world, and the best guess alone sizes the luck.
+        desk, wait = [{"name": "desk", "takes": "minutes_at_desk"}], {"of": "wait", "take": "average"}
+
+        def claim(more, come, formula="minutes_at_desk / minutes_between"):
+            quantities = dict(minutes_at_desk=dict(low=0.3, high=0.5, unit="min")) | more
+            used = "".join(f" + 0 * {name}" for name in more if name != "minutes_between")
+            model = dict(quantities=quantities, result="average_wait", unit="min", claim=["<", 2], formula=formula + used)
+            return model, {"unit": "min", "come": come, "steps": desk, "measure": wait}
+        between = dict(minutes_between=dict(low=0.9, high=1.1, unit="min"))
+        cases = {
+            "rush": claim(between | dict(rush=dict(low=0, high=3)), {"every": "minutes_between", "until": 60, "busier": [[30, 40, "rush"]]}),
+            "window": claim(between | dict(rush_from=dict(low=10, high=20), rush_to=dict(low=20, high=30)),
+                            {"every": "minutes_between", "until": 60, "busier": [["rush_from", "rush_to", 2]]}),
+            "door": claim(dict(door=dict(low=0, high=60), gap=dict(low=0.9, high=1.1)), {"every": "gap", "until": "door"}, "minutes_at_desk"),
+            "no corner": claim(dict(x=dict(low=0, high=1)), {"every": 1, "until": "240 * x * (1 - x)"}, "minutes_at_desk"),
+        }
+        for name, (model, spec) in cases.items():
+            with self.subTest(name):
+                sent = handed(model, spec, 200)
+                got = steps.work(sent)
+                status, says = steps.read(Model(model), Model(model).decided(), sent, got)[:2]
+                self.assertIn(status, ("supported", "inconclusive", "counterexample"))
+                self.assertRegex(says, "^Played out one by one, average wait is below 2 min in [\\d,]+ of [\\d,]+ runs")
+                self.assertLessEqual(len(got["days"]) * got["people"] * len(got["columns"]), steps.KEPT)
+        # A best guess that is no world is still refused.
+        model, spec = cases["door"]
+        model["quantities"]["door"]["best"] = 0
+        with self.assertRaisesRegex(ValueError, "^come until must be above 0$"):
+            steps.work(handed(model, spec, 20))
 
     def test_the_luck_kept_for_the_page_never_passes_its_cap(self):
         with patch.object(steps, "KEPT", 2_000):

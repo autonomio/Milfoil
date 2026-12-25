@@ -547,6 +547,14 @@ def unpacked(text, people, width):
     return [[flat[day, :, column] for column in range(width)] for day in range(len(flat))]
 
 
+def _world(plan, values):
+    """The steps at these values, or why they are no world, such as a door that closes at 0."""
+    try:
+        return numbers(plan, values)
+    except ValueError as error:
+        return error
+
+
 def _corners(plan, job):
     """The values at the best guess and at every corner of the ranges that decide how many come."""
     deciding = [name for name in dict.fromkeys(n for tree in _trees(plan["come"]) for n in names(tree)) if name in job["drawn"]]
@@ -575,9 +583,11 @@ def work(job):
     plan, whole = parse(job["steps"], job["known"]), job["whole"]
     cols, called = columns(plan), plan["run"]
     best = numbers(plan, job["fixed"] | job["best"])
-    need = max(expected(numbers(plan, values), 3) for values in _corners(plan, job))
+    # A corner of the ranges that is no world, such as a door that closes at 0, is one no run draws: it is passed over. The
+    # best guess is among them, and is a world, as it was read on the line above.
+    need = max(expected(world, 3) for world in (_world(plan, values) for values in _corners(plan, job)) if isinstance(world, dict))
     # As many days as KEPT values hold for the people the busiest corner of the ranges is likely to bring, so that a pulled
-    # world nearly always replays. The corners count the best guess too. The days that turn out not to fit are let go below.
+    # world nearly always replays. The days that turn out not to fit are let go below.
     days = max(1, min(DAYS, KEPT // (need * len(cols)))) if cols else DAYS
     checked, differ, met, spent = 0, 0, 0, [0]
 
