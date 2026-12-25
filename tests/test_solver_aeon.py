@@ -402,12 +402,39 @@ class GuardTests(unittest.TestCase):
         self.assertIn("The search for loops stopped before it found one through the trouble.", none.details["says"])
         self.assertNotIn("No loop", none.details["says"])
 
-    def test_aeon_s_own_control_runs_only_where_the_work_stayed_small(self):
+    def changed_job(self, **more):
         made = aeon._job
-        with patch.object(aeon, "_job", lambda drawing: (lambda job, texts: (job | dict(control=0), texts))(*made(drawing))):
-            details = aeon.run(claim(WORKED["school_refusal"]["binding"])).details
+        return patch.object(aeon, "_job", lambda drawing: (lambda job, texts: (job | more, texts))(*made(drawing)))
+
+    def test_aeon_s_own_control_runs_only_where_the_work_stayed_small(self):
+        school = WORKED["school_refusal"]
+        with self.changed_job(control=0):
+            details = aeon.run(claim(school["binding"])).details
         self.assertFalse(details["checked_by_control"])
-        self.assertIsNone(details["pairs"])
+        # The pairs no longer come from AEON's control, so they are there all the same.
+        self.assertEqual(details["pairs"], school["expect"]["pairs"])
+
+    def test_two_held_together_take_their_steps_from_the_counted_budget(self):
+        # The review found AEON's own control working out the pairs, uncounted: 18 seconds of computing on one drawing
+        # whose counted work stayed under the gate. AEON's control now only cross-checks one thing held, and the pairs
+        # count their steps like everything else. Where the budget runs out, no pair is named and the sentence says why.
+        import biodivine_aeon as ba
+        school = WORKED["school_refusal"]
+        job, sizes, real = self.job(school["binding"]), [], ba.Control.phenotype_permanent
+
+        def control(*args, **options):
+            sizes.append(options.get("size_limit"))
+            return real(*args, **options)
+        with patch.object(ba.Control, "phenotype_permanent", control):
+            whole = _aeon_run.run(job)
+        self.assertEqual(sizes, [1])
+        self.assertEqual(whole["pairs"], school["expect"]["pairs"])
+        # One node of work fewer: every single change still fits, the pairs do not.
+        part = _aeon_run.run(job | dict(work=whole["work"] - 1))
+        self.assertEqual((part.get("pairs"), part.get("pairs_stopped"), part["changes"]), (None, True, whole["changes"]))
+        with self.changed_job(work=whole["work"] - 1):
+            details = aeon.run(claim(school["binding"])).details
+        self.assertEqual((details["ways"], details["pairs"]), (18, None))
         self.assertIn("two held together were not tried, as the drawing is too big for that", details["says"])
 
     def test_leaving_each_arrow_out_has_a_budget_of_its_own(self):

@@ -17,7 +17,7 @@ import sys
 STEPS = 400_000  # One step is one predecessor computation for one thing.
 NODES = 250_000  # The largest symbolic set allowed, in BDD nodes.
 WORK = 120_000_000  # The sizes of the sets the steps started from, added up, in BDD nodes.
-CONTROL = 80_000_000  # AEON's own control (the cross-check and the pairs) runs only when the work stayed under this.
+CONTROL = 80_000_000  # AEON's own control, the cross-check of each single change, runs only when the work stayed under this.
 PER_WAY = 64  # Up to this many ways, each way is reported on its own.
 
 
@@ -60,6 +60,16 @@ def _closure(graph, start, universe, movers, budget):
     return found
 
 
+def _trap(graph, region, universe, movers, budget):
+    """The greatest trap set inside region: the states of it from which nothing outside it can be reached."""
+    return region.minus(_closure(graph, universe.minus(region), universe, movers, budget))
+
+
+def _never(graph, settled, universe, movers, budget):
+    """The states that can never reach the calm trap. They form a trap of their own."""
+    return universe.minus(_closure(graph, settled, universe, movers, budget))
+
+
 def _resting(graph, universe, movers, trouble, calm, budget):
     """Where it can come to rest, from backward reachability alone.
 
@@ -67,20 +77,24 @@ def _resting(graph, universe, movers, trouble, calm, budget):
     every resting group lies inside the calm trap exactly when every state can reach it. The states that can never reach
     the calm trap form a trap of their own, and a start is sure to end calm when it cannot reach that trap.
     """
-    def trap(region):
-        return region.minus(_closure(graph, universe.minus(region), universe, movers, budget))
-
     in_trouble, in_calm = universe.intersect_vertices(trouble), universe.intersect_vertices(calm)
-    stuck, settled = trap(in_trouble), trap(in_calm)
+    stuck, settled = _trap(graph, in_trouble, universe, movers, budget), _trap(graph, in_calm, universe, movers, budget)
     # States from which the trouble can always be reached again: every resting group they lead to touches it.
     reach = _closure(graph, in_trouble, universe, movers, budget)
     returns = universe.minus(_closure(graph, universe.minus(reach), universe, movers, budget))
     cycles = returns.minus(_closure(graph, stuck, universe, movers, budget))
-    never = universe.minus(_closure(graph, settled, universe, movers, budget))
+    never = _never(graph, settled, universe, movers, budget)
     sure = universe.minus(_closure(graph, never, universe, movers, budget))
     colors = universe.colors()
     return dict(lasts=stuck.colors(), keeps=returns.colors(), comes_back=cycles.colors(), calm_lasts=settled.colors(),
                 ends=colors.minus(never.colors()), sure=sure)
+
+
+def _ends(graph, universe, movers, calm, budget):
+    """The ways in which every start comes to rest in calm: the part of _resting that two things held together need, worked
+    out the same way and counted in the same budget."""
+    settled = _trap(graph, universe.intersect_vertices(calm), universe, movers, budget)
+    return universe.colors().minus(_never(graph, settled, universe, movers, budget).colors())
 
 
 def _value(expression, row):
@@ -186,8 +200,8 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, control
                            for (name, value), row in changes.items()])
     if not deep:
         return result
-    # AEON's own control finds the same changes another way; if the two ever differ, nothing is reported. Its work cannot
-    # be counted from here, so it runs only where the steps above stayed small, and the pairs come only from it.
+    # AEON's own control finds the same single changes another way; if the two ever differ, nothing is reported. Its work
+    # cannot be counted from here, so it runs only where the steps above stayed small, and only for one thing held.
     result["checked"] = budget.work <= control_limit
     if result["checked"]:
         control = ba.AsynchronousPerturbationGraph(named)
@@ -213,20 +227,28 @@ def _drawing(ba, text, order, trouble, calm, budget, *, deep, rest=None, control
                                              calm_lasts=_marks(ways, base["calm_lasts"]), calm_anywhere=_marks(ways, base["ends"])))
     # Holding on or off exactly what calm means ends it by definition, so it is never offered as a change.
     fair = [row for row in result["changes"] if {row["thing"]: row["on"]} != calm]
-    if result["checked"] and not any(row["ends"] == total for row in fair) and len(order) > 1:
-        pairs = ba.Control.phenotype_permanent(control, control.mk_subspace_vertices(calm), size_limit=2)
-        counted = []
-        for i, first in enumerate(order):
-            for second in order[i + 1:]:
-                for a in (False, True):
-                    for b in (False, True):
-                        if calm in ({first: a}, {second: b}, {first: a, second: b}):
-                            continue
-                        ends = pairs.select_perturbation({first: a, second: b}).cardinality()
-                        if ends:
-                            counted.append(dict(things=[first, second], on=[a, b], ends=ends))
-        best = max((row["ends"] for row in counted), default=0)
-        result["pairs"] = [row for row in counted if row["ends"] == best]
+    if not any(row["ends"] == total for row in fair) and len(order) > 1:
+        # Two held together, worked out like everything above and in the same budget, so that no answer ever rests on
+        # work nobody counted. Where the budget runs out, no pair is named rather than some.
+        try:
+            counted = []
+            for i, first in enumerate(order):
+                for second in order[i + 1:]:
+                    pinned = [named.find_variable(first), named.find_variable(second)]
+                    movers = [v for v in every if v not in pinned]
+                    for a in (False, True):
+                        for b in (False, True):
+                            if calm in ({first: a}, {second: b}, {first: a, second: b}):
+                                continue
+                            held = universe.intersect_vertices(graph.mk_subspace_vertices({first: a, second: b}))
+                            ends = _ends(graph, held, movers, calm_v, budget).cardinality()
+                            if ends:
+                                counted.append(dict(things=[first, second], on=[a, b], ends=ends))
+        except Stopped:
+            result["pairs_stopped"] = True
+        else:
+            best = max((row["ends"] for row in counted), default=0)
+            result["pairs"] = [row for row in counted if row["ends"] == best]
     return result
 
 

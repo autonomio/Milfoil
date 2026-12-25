@@ -752,7 +752,7 @@ def _says(drawing, got, rows, main, best, hang, complete=True):
         tail = f", and no two together do; {both_held} comes closest, in {_of(pair['ends'], n)}{also}"
     elif "pairs" in got:
         tail = ", and no two together do either" if n == 1 else ", and no two together end it in any of them"
-    elif not got.get("checked", True):
+    elif got.get("pairs_stopped"):
         tail = "; two held together were not tried, as the drawing is too big for that"
     else:
         tail = ""
@@ -767,7 +767,7 @@ def _says(drawing, got, rows, main, best, hang, complete=True):
                     f"; {both_held} does in {_of(pair['ends'], n)}{also}"
             elif "pairs" in got:
                 more = ", and no two held together do either"
-            elif not got.get("checked", True):
+            elif got.get("pairs_stopped"):
                 more = "; two held together were not tried, as the drawing is too big for that"
             else:
                 more = ""
