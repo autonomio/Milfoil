@@ -24,7 +24,8 @@ def _claim(check):
     return check["response"]["ok"] and check["request"]["operation"] in ("experiment", "evaluate")
 
 
-def _entries(turn):
+def _entries(turn, *, admit=False):
+    """A new answer gives one finding per study. A saved turn is read as stored, as older turns without findings are."""
     checks = turn["checks"]
     # Older turns predate finding selection. Keep their projections byte-stable.
     findings = turn["answer"].get("findings")
@@ -33,8 +34,10 @@ def _entries(turn):
         experiments = {i for i, c in enumerate(checks)
                        if c["response"]["ok"] and c["request"]["operation"] == "experiment"}
         selected = {f["check"]: f for f in findings}
-        if len(selected) != len(findings) or selected.keys() != experiments:
+        if admit and (len(selected) != len(findings) or selected.keys() != experiments):
             raise ValueError(f"Give exactly one finding per experiment check: {sorted(experiments)}")
+        # A study saved without its finding states its own result.
+        selected = {i: f for i, f in selected.items() if i in experiments}
     for i, check in enumerate(checks):
         if _claim(check):
             yield check, selected.get(i)
@@ -145,7 +148,7 @@ def check_update(turn, previous):
                   or not CausalHistory(previous, remove=reports).reports.issuperset(prior)):
         raise ValueError("Base a comparison only on distinct active earlier reports in this thread")
     records = [record_for(check, turn.get("replayed"), finding=finding)
-               for check, finding in _entries(turn)]
+               for check, finding in _entries(turn, admit=True)]
     support = {}
     for record in records:
         validate(record)
