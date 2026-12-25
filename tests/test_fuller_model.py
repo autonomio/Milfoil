@@ -129,7 +129,8 @@ average_wait = mean(waits)
         self.assertAlmostEqual(details["average"], start + slope * 12, delta=0.4)
         self.assertAlmostEqual(details["after"], 0.70, delta=0.03)
         self.assertAlmostEqual(details["learned"]["monthly_rise"][0], slope, delta=0.05)
-        self.assertRegex(details["says"], "^Learning from your results, the chance that sales next month is above 115 thousand euros is (69|70|71)%, from .*"
+        self.assertRegex(details["says"], "^Before your results, the starting guesses in the code put the chance that sales next month is above 115 "
+                                          "thousand euros at [0-9]+%[.] Your results on this case, 12 numbers in sales, moved it to (69|70|71)%[.] .*"
                                           "monthly rise at 2[.]8.* The formula alone gives 58%[.]$")
         self.assertIn("Reported sales: 82, 85, 91, 88, 94, 99, 97, 103, 104, 110, 108, 115", claim["claim"]["assumptions"])
         # The repeat finds the model already compiled. It must still match to the last digit.
@@ -250,9 +251,12 @@ class WhereItRunsTests(unittest.TestCase):
         response = agent.run(request(POND, **POND_CODE))
         self.assertEqual((response["ok"], response["error"]), (False, "invalid_request"))
         self.assertIn("only on a local desk or the command line", response["message"])
-        # Off here, a solver that runs only on this computer is left out as well, like the code beside the model.
+        # Off here, a solver that runs only on this computer is left out as well, like the code beside the model. A card's
+        # own guide still comes wherever its solver runs, but not when and how to write code beside the model.
         anywhere = {name: says for name, says in SOLVER_GUIDE.items() if solving.CARDS[name].hosted}
-        self.assertEqual((solver_guide(), list(solver_bindings(["simpy", "pymc"]))), (anywhere, ["model"]))
+        guides = {name: solving.CARDS[name].guide for name in ("simpy", "pymc") if solving.CARDS[name].guide}
+        bindings = solver_bindings(["simpy", "pymc"])
+        self.assertEqual((solver_guide(), list(bindings), bindings.get("guides", {})), (anywhere, ["model"] + ["guides"] * bool(guides), guides))
         with patch.object(solving, "main", lambda argv: solving.FULLER):
             self.assertEqual(sorted(main([])), ["pymc", "simpy"] if os.name == "posix" else [])
         self.assertEqual(solving.FULLER, ())  # On only while a command runs.

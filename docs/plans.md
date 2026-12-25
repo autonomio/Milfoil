@@ -86,12 +86,14 @@ Reported results narrow the ranges for all five solvers. Milfoil refuses a formu
 | `sympy` | Gives the formula, where the answer flips and what moves it most | Give odds |
 | `z3` | Looks for the nearest case where the answer fails, or proves there is none in the ranges | Say how likely a failure is |
 | `scipy` | Finds the best and worst result | Prove those are the extremes |
-| `pymc` | Updates the odds from the results, or says what to measure first | Learn without results |
+| `pymc` | Says what you believed before your results, what moved it and what to believe now, for this case, or what to measure first | Learn without results |
 | `simpy` | Plays it out 1,000 times with the uncertain quantities varying, and shows what the answer hinges on | Show that its rules match real life |
 
 Read the finding in `details.says`. The numbers behind it are beside it. No solver can tell whether the model fits the situation, so check the formula and the ranges first.
 
-Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle.
+Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 reads a formula exactly if it has no `pi`, `exp`, `log`, `sin` or `cos` and its powers are square roots or whole numbers up to 12. For the others, and where it cannot settle one, intervals rounded outward cover the ranges instead and `details.method` says so. PyMC draws four chains and leaves the odds out if they do not settle. Its sentence names your results, says how far the ones that pulled most would move the odds on their own, where the draws can tell them apart from the rest, and says what the answer takes for granted. Its `details.shows` holds the draws, so its form on the page can count them again for a measurement you ring in, without running PyMC. When fewer than 200 draws' worth fit, the form says that PyMC has to draw again.
+
+On the desk, 100 small beads sit under the number in PyMC's sentence, filled where the claim holds. Its [living form](../milfoil/web/solvers/README.md) draws 100 worlds that fit what you know, each a thread from the unknowns to the result, and 100 beads on the result. Pressing the beads plays the one move: the worlds from before your results gather where the results put them, and the scale then opens around them. A pull of the claim's thread counts the same draws again for that world, and says so when PyMC drew nothing like it. While its sentence is read, PyMC marks the thread with the band its worlds make on each scale it drew: the middle half darker, and a tick where half lie on either side. Under a pull there is no band, since it would show the claim's own worlds.
 
 ## Add code to the model
 
@@ -113,7 +115,7 @@ Seeds are fixed and limits count steps, so a repeat gives the same numbers. Z3 r
 | `pymc.code` | Says what could have produced the reported numbers and draws the result. Write the distributions of PyMC without `pm.` in front. |
 | `pymc.data` | 1 to 20 named lists of reported numbers. |
 
-The answer from the code comes first in `details.says`, then what the formula alone gives. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
+The answer from the code comes first in `details.says`, then what the formula alone gives. PyMC says it as it does for the formula: what the starting guesses in the code put the odds at before your results, and where your results moved them. If the formula does not allow that answer, the two disagree and the status is `inconclusive`. Find out which one is wrong and correct it. `details.small` keeps what the solver found from the formula.
 
 Milfoil checks every word of the code against a short list before it runs. Imports, classes, files and hidden attributes are refused. The code then runs in a process of its own, without the settings and keys of the one that started it. One SimPy run may take 200,000 steps, where an event counts as ten. After 240 seconds of computing or 3 GB of memory the process is stopped, and the check returns an error instead of a partial answer.
 
