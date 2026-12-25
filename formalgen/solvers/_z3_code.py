@@ -421,32 +421,31 @@ class _Code:
         return twos
 
     def moved(self, key, soft, hard):
-        """The number a statement must take instead, so that it stands with the others. None where no number would do."""
+        """The number a statement must take instead, so that it stands with the others: for an equality the nearest one,
+        else the most or least the others allow. None where no number would do, or none is nearest, as next to a value
+        the others rule out."""
         condition = dict(soft)[key]
         parsed = _comparison(condition)
-        if parsed is None or parsed[1] in ("<", ">"):
+        if parsed is None or parsed[1] in ("<", ">") or self.spent >= BUDGET:
             return None
         expression, op, number = parsed
-        rest = [*hard, *(other for name, other in soft if name != key)]
-        ends = {}
-        for goal in (("max",) if op == ">=" else ("min",) if op == "<=" else ("min", "max")):
-            if self.spent >= BUDGET:
-                return None
-            solver = engine.Optimize(ctx=self.ctx)
-            solver.set("rlimit", LIMIT)
-            solver.add(*rest)
-            handle = solver.maximize(expression) if goal == "max" else solver.minimize(expression)
-            answer = solver.check()
-            self.spent = _counted(solver)
-            if answer != engine.sat:
-                return None
-            end = handle.upper() if goal == "max" else handle.lower()
-            if not (engine.is_rational_value(end) or engine.is_int_value(end) or engine.is_algebraic_value(end)):
-                return None
-            ends[goal] = _number(end)
-        old = _number(number)
-        new = ends["max"] if op == ">=" else ends["min"] if op == "<=" else min(ends.values(), key=lambda end: abs(end - old))
-        return old, new
+        solver = engine.Optimize(ctx=self.ctx)
+        solver.set("rlimit", LIMIT)
+        solver.add(*hard, *(other for name, other in soft if name != key))
+        if op == "==":
+            gap = engine.FreshReal("gap", self.ctx)
+            solver.add(gap >= expression - number, gap >= number - expression)
+            handle = solver.minimize(gap)
+        else:
+            handle = solver.maximize(expression) if op == ">=" else solver.minimize(expression)
+        answer = solver.check()
+        self.spent = _counted(solver)
+        if answer != engine.sat:
+            return None
+        end = handle.upper() if op == ">=" else handle.lower()
+        if not (engine.is_rational_value(end) or engine.is_int_value(end) or engine.is_algebraic_value(end)):
+            return None
+        return _number(number), _number(solver.model().eval(expression, model_completion=True))
 
     # Words.
     def quoted(self, keys):

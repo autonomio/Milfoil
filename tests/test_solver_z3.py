@@ -4,6 +4,7 @@ frees it. It hands over what it proved from other starting points, and its limit
 from itertools import permutations, product
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import unittest
@@ -327,6 +328,39 @@ class CodeTests(unittest.TestCase):
                     'rule("a is above one half", a > 0.5)\nrule("a is below one quarter", a < 0.25)\ny = a * 2')
         self.failed("Z3 cannot work out exp of an unknown", model, 'said("a is small", a < 1)\ny = exp(a)')
         self.failed("both said and a rule", model, 'said("a is small", a < 1)\nrule("a is small", a < 2)\ny = a * 2')
+
+    def test_the_smallest_change_for_an_equality_is_the_nearest_value_that_frees_it(self):
+        """From the review. Where the values that stand have a gap, the nearer end of their span is not the nearest value."""
+        model = {"quantities": {"a": {"low": 0, "high": 10}}, "result": "r", "formula": "a * 2", "claim": ["<", 100]}
+
+        def change(code, model=model):
+            return re.search(r"The smallest change that frees it is (.*?)\. The formula", ask(model, code)["details"]["says"]).group(1)
+
+        # x is even, and said to be 5: 4 and 6 stand, where 0 and 10 are the ends of the span.
+        self.assertIn(change('x = whole("x", 0, 10)\nk = whole("half of x", 0, 5)\nrule("x is even", x == 2 * k)\n'
+                             'said("x is 5", x == 5)\nr = x + 0 * a'), {"4 in place of 5 in “x is 5”", "6 in place of 5 in “x is 5”"})
+        self.assertIn(change('x = number("x")\nrule("x is at most 3 or at least 7", Or(x <= 3, x >= 7))\n'
+                             'rule("x lies between 0 and 10", And(x >= 0, x <= 10))\nsaid("x is 5", x == 5)\nr = x + 0 * a'),
+                      {"3 in place of 5 in “x is 5”", "7 in place of 5 in “x is 5”"})
+        # The reviewer's brute force. By hand: every case the other statements allow, and the sums in it nearest 9.
+        cases = [(x, y, z) for x, y, z in product(range(7), repeat=3) if x + y >= 2 and x - z <= 3 and x + y - z <= 8 and 2 * x <= 0]
+        sums = {2 * y + 2 * z for _, y, z in cases}
+        nearest = {total for total in sums if abs(total - 9) == min(abs(other - 9) for other in sums)}
+        self.assertEqual(nearest, {8, 10})
+        code = ('x = whole("x count", 0, 6)\ny = whole("y count", 0, 6)\nz = whole("z count", 0, 6)\n'
+                'said("x plus y at least 2", 1*x + 1*y >= 2)\nsaid("x minus z at most 3", 1*x + -1*z <= 3)\n'
+                'said("x plus y minus z at most 8", 1*x + 1*y + -1*z <= 8)\nsaid("2 times x at most 0", 2*x <= 0)\n'
+                'said("2 times y plus 2 times z is 9", 2*y + 2*z == 9)\nr = x + y + z + 0 * a')
+        self.assertIn(change(code), {f"{total} in place of 9 in “2 times y plus 2 times z is 9”" for total in nearest})
+        # A price that is neither 15 nor 18: any price next to 15 frees it, so none is nearest. Z3 says to give it up.
+        bill = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 100]}
+        self.assertEqual(change('n = whole("diners", 1, 4)\npaid = number("bill paid")\n'
+                                'rule("the bill is what each paid times the diners", paid == price * n)\n'
+                                'rule("the diners are the people", people == n)\nbill = paid\nsaid("four came", n == 4)\n'
+                                'said("the price was neither 15 nor 18", And(price != 15, price != 18))\n'
+                                'said("the price was 15", price == 15)', bill),
+                         "giving up “the price was neither 15 nor 18” or giving up “the price was 15”")
 
     def test_python_asking_whether_an_unknown_equals_a_number_is_turned_away_at_its_line(self):
         """From the review. Python asks z3 whether price == 15 is true, and z3 answers by comparing shapes: no. The
