@@ -207,6 +207,23 @@ class RuleTests(unittest.TestCase):
         rule = self.cases["four"]["checks"][0]["details"]["shows"]["rule"]
         self.assertEqual(rule["reach"], [0.0, 3.25])
 
+    def test_reach_finds_an_end_at_a_kink_between_the_grid_points(self):
+        import sympy as sp
+
+        # The lowest result, 0, is where every quantity is 0.123, between the points of every grid.
+        for count in (2, 3, 4, 6):
+            with self.subTest(count):
+                qs = "abcdef"[:count]
+                spec = {"quantities": {q: {"low": 0, "high": 1} for q in qs}, "result": "r",
+                        "formula": " + ".join(f"abs({q} - 0.123)" for q in qs), "claim": ["<", 0.01]}
+                found = R.rule(sp, Model(spec))
+                self.assertEqual(found["reach"][0], 0.0)
+        # Five quantities: from -1 + cos(3) - 1 to 1 + 1 - cos(3), each reached within the rounding.
+        wave = {"quantities": {q: {"low": 0, "high": 3} for q in "abcde"}, "result": "r",
+                "formula": "sin(a)*cos(b) + sin(c) - cos(d)*e/3", "claim": ["<", 1]}
+        low, high = R.rule(sp, Model(wave))["reach"]
+        self.assertTrue(low <= math.cos(3) - 1 < low + 1e-4 and high - 1e-4 < 2 - math.cos(3) <= high, (low, high))
+
     def test_a_middle_scale_never_comes_back_on_itself(self):
         for name, m, rule, _ in self.rules():
             if len(rule.get("order", [])) != 3:

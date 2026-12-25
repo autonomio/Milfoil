@@ -517,13 +517,29 @@ def _along(m, names, held, point, value, sign, passes=3, count=61):
             j = _extreme(found, sign)
             if j is not None and sign * found[j] < sign * value:
                 point, value = point | {name: float(grid[j])}, float(found[j])
+    return point, value
+
+
+def _finer(m, names, held, point, value, sign, steps, passes=4, count=21):
+    """Move a world to a lower (sign 1) or higher (sign -1) result one quantity at a time, in a window around where it
+    stands that narrows tenfold each pass, a fixed number of times: so a lowest or highest result at a kink between the
+    grid's points is reached."""
+    for k in range(passes):
+        for name in names:
+            row, half = m.quantities[name], steps[name] / 10**k
+            grid = np.clip(np.linspace(point[name] - half, point[name] + half, count), row["low"], row["high"])
+            found = _results(m, point | held | {name: grid}, count)
+            j = _extreme(found, sign)
+            if j is not None and sign * found[j] < sign * value:
+                point, value = point | {name: float(grid[j])}, float(found[j])
     return value
 
 
 def reach(m, names):
     """The lowest and highest result in the ranges, rounded outwards to six digits. For up to three quantities, from a fine
     grid. For more, from the draws and the corners, each end then moved along one quantity's range at a time, a fixed
-    number of times over, so that a top or bottom between the corners is reached."""
+    number of times over, so that a top or bottom between the corners is reached. Either way, each end is then looked for
+    in ever finer windows around where it was found."""
     rows = [m.quantities[name] for name in names]
     held = {name: row["low"] for name, row in m.quantities.items() if name not in names}
     count = {1: 4001, 2: 401, 3: 61}.get(len(rows))
@@ -534,15 +550,16 @@ def reach(m, names):
         corners = np.array(np.meshgrid(*[(row["low"], row["high"]) for row in rows])).reshape(len(rows), -1)
         values = {name: np.concatenate([np.asarray(m.draws[name]), corners[i]]) for i, name in enumerate(names)}
     found = _results(m, values | held, len(values[names[0]]))
+    steps = {name: (row["high"] - row["low"]) / ((count or 61) - 1) for name, row in zip(names, rows)}
     ends = []
     for sign in (1, -1):
         j = _extreme(found, sign)
         if j is None:
             return None
-        value = float(found[j])
+        point, value = {name: float(values[name][j]) for name in names}, float(found[j])
         if not count:
-            value = _along(m, names, held, {name: float(values[name][j]) for name in names}, value, sign)
-        ends.append(value)
+            point, value = _along(m, names, held, point, value, sign)
+        ends.append(_finer(m, names, held, point, value, sign, steps))
     low, high = ends
     if low == high:
         return None
