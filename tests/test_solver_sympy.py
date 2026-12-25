@@ -1565,6 +1565,40 @@ class Stalls(unittest.TestCase):
                 signs.append(S._sign(sp, scale * (1 + rate / period)**(period * years) - scale, m, syms))
         self.assertEqual((signs, past), ([0, 1], []))
 
+    def test_a_sign_through_a_steep_power_is_left_unproved_however_small_its_reach(self):
+        import sympy as sp
+        from formalgen import fuller_model
+        from formalgen.solvers import card
+
+        # The third review's: p*(1 + r/525600)**(1.234567*t) held the desk's own process 67 seconds where main took 0.37,
+        # and through code 117. Its exponent is 37 at most, well within REACH, but interval arithmetic raised the ends of
+        # r's range exactly to 1234567/1000000, and SymPy works out such a root through numbers of millions of digits.
+        real, roots = sp.Integer._eval_power, []
+
+        def power(number, exponent):
+            if isinstance(exponent, sp.Rational) and exponent.q > 10**4 and abs(number) > 1:
+                roots.append(f"{number}**{exponent}")
+                raise AssertionError(f"worked out {roots[-1]} exactly")
+            return real(number, exponent)
+
+        def here(job):
+            got = json.loads(json.dumps(card(job["solver"]).code.work(json.loads(json.dumps(job)))))
+            if "error" in got:
+                raise ValueError(got["error"])
+            return got
+        specs = [{"quantities": self.COMPOUND, "result": "balance", "formula": formula, "claim": ["<", 10000]}
+                 for formula in ("p*(1 + r/525600)**(1.234567*t)", "p*(1 + r/12)**(1.234567*t)", "p*(1 + r/525600)**(0.693147*t)")]
+        code = '"Interest is added each minute, for a year that is not quite a year."\nbalance = p*(1 + r/525600)**(1.234567*t)'
+        with self.steep() as taken, patch.object(sp.Integer, "_eval_power", power), patch.object(fuller_model, "_isolated", here):
+            found = [_evidence(spec) for spec in specs] + [_evidence(specs[0], code)]
+        self.assertEqual((taken, roots), ([], []))
+        # Over thirty years such a power stays below 1.4, so no balance reaches 10,000.
+        self.assertEqual([one["status"] for one in found], ["supported"] * 4)
+        m = Model(specs[0]).narrowed()
+        _, syms, _ = S._exact(sp, m)
+        p, r, t = (syms[name] for name in "prt")
+        self.assertEqual(S._sign(sp, p * (1 + r / 525600)**(sp.Rational(1234567, 10**6) * t) - 10000, m, syms), 0)
+
 
 class FormTests(unittest.TestCase):
     """SymPy's living form (milfoil/web/solvers/sympy.js), driven in node with what SymPy returns now."""

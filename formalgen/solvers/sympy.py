@@ -196,9 +196,11 @@ def _sign(sp, part, m, syms):
                   for name in m.free if syms[name] in part.free_symbols}
         # Interval arithmetic works with exact numbers, and a power by a quantity can make numbers of millions of digits:
         # (1 + rate/8760)**(8760*years) over 30 years takes it half a minute. Past REACH, such a part keeps no sign proved.
+        # Nor does a steep one within it: (1 + r/525600)**(1.234567*t) raises the ends of r's range to 1234567/1000000, a
+        # root SymPy works out through numbers of millions of digits, for a minute.
         for power in part.atoms(sp.Pow):
             if power.exp.free_symbols:
-                if any(inner.exp.free_symbols for inner in power.exp.atoms(sp.Pow)):
+                if any(inner.exp.free_symbols for inner in power.exp.atoms(sp.Pow)) or R.steep(sp, power):
                     return 0
                 reach = power.exp.xreplace(ranges)
                 if max(abs(end) for end in ((reach.min, reach.max) if isinstance(reach, sp.AccumBounds) else (reach,))) > REACH:
