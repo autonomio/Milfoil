@@ -276,6 +276,21 @@ function make(tag, className, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
+
+// Two lines that change together, shown in one place over unseen copies of the longest they can say, so that the place
+// keeps the room of the tallest. Each copy keeps its line's class, for its type, and comes after the line itself.
+function slot(className, first, second) {
+  const room = make("div", `simpy-room ${className}`), shown = make("div", "simpy-pair"), unseen = make("div", "simpy-unseen");
+  unseen.setAttribute("aria-hidden", "true");
+  shown.append(first, second);
+  room.append(shown, unseen);
+  const pair = ([a, b]) => {
+    const one = make("div", "simpy-pair");
+    one.append(make("p", first.className, a), make("p", second.className, b));
+    return one;
+  };
+  return {room, hold: pairs => unseen.replaceChildren(...pairs.map(pair))};
+}
 function draw(tag, attrs, parent) {
   const node = document.createElementNS(svgNS, tag);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
@@ -376,13 +391,15 @@ function steps(place, check, shows, context) {
   }
   // The readout's room: the longest words it can say, laid under it unseen, so that the buttons below keep their place from
   // one day, one moment of the clock and one person picked to the next, at any width.
-  const room = make("div", "simpy-room"), unseen = make("div", "simpy-unseen");
+  const room = make("div", "simpy-room simpy-spoken"), unseen = make("div", "simpy-unseen");
   unseen.setAttribute("aria-hidden", "true");
   room.append(readout, unseen);
   const tally = make("p", "simpy-tally");
   const figure = make("div", "simpy-figure");
   const svg = draw("svg", {class: "simpy-svg", role: "img"});
-  figure.append(svg);
+  // Where nothing was played for a pulled world, the strip's own place says why, so that the form keeps its size.
+  const why = make("p", "simpy-why");
+  figure.append(svg, why);
   svg.tabIndex = 0;
   // Each control has its own name, so that the one that had the focus gets it back when the page draws the claim again.
   svg.dataset.figureControl = "simpy-strip";
@@ -415,20 +432,43 @@ function steps(place, check, shows, context) {
   const missed = worst !== null && !holds(shows.claim, given[worst]);
   if (worst !== null) button("worst", missed ? "The biggest miss" : "The closest call", () => { stop(); chosen = true; day = worst; person = null; paint(); });
   const note = make("p", "simpy-note");
-  root.append(title, tally, figure, room, tools, legend, note);
+  // Every line the form can show has its place from the start: the title and the tally above the strip, and the legend
+  // and the note under the buttons, each hold the room of the longest they can say, so that a pull never moves the strip
+  // and never changes the form's size.
+  const head = slot("simpy-head", title, tally), foot = slot("simpy-foot", legend, note);
+  root.append(head.room, figure, room, tools, foot.room);
   place.append(root);
 
   const allThere = "together" in best;
   const kept = [allThere ? "" : "the gap before them", shows.names?.length ? "their time at each step" : ""].filter(Boolean).join(" and ");
   // What the drawing shows. A pulled world draws no early sign, so its words go with it.
-  const describe = none => (words.what === "gap" ? `Each stroke is one of the ${who}: where along the ${run} it came, and how high, the gap before it. `
+  const describe = (none, away = Boolean(pulled), faint = days.some(one => one.end > 0 && one.end < clockSpan * (1 - 1e-9))) =>
+    (words.what === "gap" ? `Each stroke is one of the ${who}: where along the ${run} it came, and how high, the gap before it. `
     : `Each stroke is one of the ${who}: where along the ${run} they ${allThere ? "started" : "came"}, and how high, their ${words.what}. `) +
     `On the right, each of the ${total} ${runs} leaves one stroke at its ${words.day}` + (none ? `, but for the ${none} on which ${nobody}.` : ".") +
     (words.sameScale ? " The pink line is the claim." : "") +
-    (signed && !pulled ? " The dotted line is when the early sign is read." : "") +
-    (days.some(one => one.end > 0 && one.end < clockSpan * (1 - 1e-9)) ? ` The strip keeps one length for all the ${runs}. A faint line marks where a shorter one ended.` : "") +
+    (signed && !away ? " The dotted line is when the early sign is read." : "") +
+    (faint ? ` The strip keeps one length for all the ${runs}. A faint line marks where a shorter one ended.` : "") +
     ` The same ${total} ${runs} are replayed from the luck SimPy kept for each of the ${who}: ${kept}, as multiples of the average.`;
   const givenNote = off ? `The replay here differs from SimPy's on ${count(off, run, runs)}.` : "";
+  // The tally's words: the runs that hold, of those that gave a number, and the runs with none. In a pulled world the
+  // tally keeps the shape it has at the best guess, so that the lines above the strip never change their length, and the
+  // rest goes to the note under the buttons: the runs with no number, and the tally at the best guess.
+  const claimed = `${words.claim[0].toUpperCase()}${words.claim.slice(1)}`;
+  const tallied = (fine, numbered, unnumbered) => `${claimed} on ${fine} of ${numbered} ${runs}` + (unnumbered ? `; on ${unnumbered} more, ${nobody}.` : ".");
+  const named = `One ${run}, one by one, among ${total} ${runs}`, emptied = "Nothing was played for this world.";
+  const givenFine = given.filter(value => holds(shows.claim, value)).length, givenNumbered = given.filter(Number.isFinite).length;
+  const elsewhere = (unnumbered, aside) => ["In the world you pulled.", unnumbered ? `On ${unnumbered} more, ${nobody}.` : "",
+    `At your best guess, ${words.claim} on ${givenFine} of ${givenNumbered} ${runs}.`, aside].filter(Boolean).join(" ");
+  // What a pulled world can say, with every count as wide as it can come. It can leave runs with no number where people
+  // come until a time, or where some never reach the step measured. A pull can name any quantity the steps do not use.
+  const widest = String(total).replace(/\d/g, "8"), gaps = "until" in best || "at" in measure || givenNumbered < total;
+  const unusedAll = Object.keys(context?.model?.quantities ?? {}).filter(name => name !== resultName && !names.includes(name)).map(plain).join(" or ");
+  let aside = "";
+  head.hold([[named, tallied(givenFine, givenNumbered, total - givenNumbered)], [named, tallied(widest, widest, 0)], [emptied, ""]]);
+  foot.hold([[describe(total - givenNumbered, false), givenNote],
+             [describe(gaps ? widest : 0, true, true), elsewhere(gaps ? widest : 0, unusedAll ? `The steps do not use ${unusedAll}.` : "")],
+             ...(unusedAll ? [[describe(total - givenNumbered, false), `The steps do not use ${unusedAll}, so the days stay as they were.`]] : [])]);
 
   // The readout's words, piece by piece: for paint(), and for its room, from the widest each number can come to.
   const reached = "at" in measure ? rule.steps[measure.at].name : "";
@@ -442,10 +482,12 @@ function steps(place, check, shows, context) {
   // Every digit as wide as it can come. Below 1,000, a time reads in four characters at most, as 99.9 or 9.99 does.
   const wide = most => (most >= 1000 ? number(most) : "88.8").replace(/\d/g, "8");
   const lines = list => {
-    const people = list.reduce((most, one) => Math.max(most, one.xs.length), 1), end = list.reduce((most, one) => Math.max(most, one.end), 0);
+    // No run of any world the luck can replay has more people than the luck holds, and below 1,000 a run's number reads
+    // in four characters at most, as 8.88 does.
+    const people = list.reduce((most, one) => Math.max(most, one.xs.length), Math.max(1, shows.luck?.people ?? 1)), end = list.reduce((most, one) => Math.max(most, one.end), 0);
     const waited = list.reduce((most, one) => one.mine.reduce((top, value) => (value !== null && value > top ? value : top), most), 0);
     const no = String(total).replace(/\d/g, "8"), kind = [`, an ordinary ${run}`, ", the biggest miss", ", the closest call"].reduce(longer);
-    const said = list.map(one => one.value).filter(Number.isFinite).map(value => words.said(value)).reduce(longer, "");
+    const said = [...list.map(one => one.value).filter(Number.isFinite), 8.88].map(value => words.said(value)).reduce(longer, "");
     const tail = someone(`${String(people).replace(/\d/g, "8")}th`, wide(end),
       [`${words.what} ${wide(waited)} ${unit}.`, ...(reached ? [`they did not reach the ${reached}.`] : [])].reduce(longer));
     return [opening(no, kind) + `${words.day} ${said}, ${[`from ${from(people)}`, `from ${from(1)}`, `as ${nobody}`].reduce(longer)}.` +
@@ -511,13 +553,15 @@ function steps(place, check, shows, context) {
     svg.setAttribute("height", height);
     svg.replaceChildren();
     if (nothing) {
-      title.textContent = `Nothing was played for this world.`;
-      tally.textContent = nothing;
+      title.textContent = emptied;
+      tally.textContent = "";
+      why.textContent = nothing;
       speak("");
       svg.setAttribute("aria-label", nothing);
       root.dataset.state = "nothing";
       return;
     }
+    why.textContent = "";
     root.dataset.state = pulled ? "pulled" : "given";
     const marks = days.map(one => one.value), numbered = marks.flatMap((value, d) => (Number.isFinite(value) ? [{value, d}] : []));
     legend.textContent = describe(total - numbered.length);
@@ -612,10 +656,9 @@ function steps(place, check, shows, context) {
       return gap < 12 ? bestAt : null;
     };
     const fine = numbered.filter(one => holds(shows.claim, one.value)).length, unnumbered = total - numbered.length;
-    const was = pulled ? ` At your best guess it was ${given.filter(value => holds(shows.claim, value)).length}.` : "";
-    title.textContent = `One ${run}, one by one, among ${total} ${runs}${pulled ? ", in the world you pulled" : ""}`;
-    tally.textContent = `${words.claim[0].toUpperCase()}${words.claim.slice(1)} on ${fine} of ${numbered.length} ${runs}` +
-      (unnumbered ? `; on ${unnumbered} more, ${nobody}.` : ".") + was;
+    title.textContent = named;
+    tally.textContent = tallied(fine, numbered.length, pulled ? 0 : unnumbered);
+    if (pulled) note.textContent = elsewhere(unnumbered, aside);
     const kind = day === shows.ordinary ? `, an ordinary ${run}` : day === worst ? (missed ? ", the biggest miss" : ", the closest call") : "";
     const come = xs.filter(at => at <= until + 1e-9).length, n = values.length;
     // Whom the day's number is drawn from, in words that read right for one as for many.
@@ -642,7 +685,7 @@ function steps(place, check, shows, context) {
     pull(next) {
       stop();
       if (next === null || next === undefined) {
-        world = best; pulled = null; nothing = null; days = live(best); fit(); fitRoom(atBest);
+        world = best; pulled = null; nothing = null; days = live(best); fit(); fitRoom(atBest); aside = "";
         note.textContent = givenNote;
         paint();
         return;
@@ -673,7 +716,8 @@ function steps(place, check, shows, context) {
         nothing = `${error.message.replace(/\.$/, "").replace("more people", `more ${who}`)}. The page replays only what SimPy kept.`;
         pulled = moved;
       }
-      note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}.` : "";
+      aside = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}.` : "";
+      note.textContent = aside;
       paint();
     },
     // Its mark on the claim's thread is the luck in the world on show. Each kept run leaves one stroke on the result's
@@ -738,7 +782,12 @@ function runs(place, check, shows) {
     ? "Each stroke is one run's result. The page cannot replay code, so a pulled world needs the code run again."
     : "Each stroke is one draw of the formula. With no steps, nothing here plays out in time. Give steps beside the model to see days person by person.");
   const note = make("p", "simpy-note");
-  root.append(title, svg, legend, note);
+  // The note a pull brings has its place from the start, so that the form keeps its size.
+  const away = shows.kind === "code" ? "This answer came from code beside the model, which the page cannot replay. Nothing was played for this world."
+    : "Without steps there is no day to replay. Nothing was played for this world.";
+  const foot = slot("simpy-foot", legend, note);
+  foot.hold([[legend.textContent, away]]);
+  root.append(title, svg, foot.room);
   place.append(root);
   const values = shows.runs.filter(Number.isFinite);
   const paint = () => {
@@ -762,10 +811,7 @@ function runs(place, check, shows) {
   paint();
   return {
     move() {},
-    pull(world) {
-      note.textContent = world ? (shows.kind === "code" ? "This answer came from code beside the model, which the page cannot replay. Nothing was played for this world."
-        : "Without steps there is no day to replay. Nothing was played for this world.") : "";
-    },
+    pull(world) { note.textContent = world ? away : ""; },
   };
 }
 

@@ -6,20 +6,24 @@
 .solver-form[data-solver="simpy"] .simpy-title { color:var(--muted); font-size:13px; letter-spacing:.01em }
 .solver-form[data-solver="simpy"] .simpy-tally { font-size:19px; line-height:1.3; letter-spacing:-.01em; text-wrap:pretty }
 .solver-form[data-solver="simpy"] .simpy-form[data-state=pulled] .simpy-tally { color:var(--pink) }
-.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-tally { color:var(--muted) }
+/* Where nothing was played for a pulled world, the strip's own place says why, in the tally's type. */
+.solver-form[data-solver="simpy"] .simpy-why { position:absolute; inset:0 0 auto 0; color:var(--muted); font-size:19px; line-height:1.3; letter-spacing:-.01em; text-wrap:pretty }
 /* The readout's room: the longest words it can say lie unseen in its place, in the readout's own type, so that the
    buttons under it never move. */
-.solver-form[data-solver="simpy"] .simpy-readout, .solver-form[data-solver="simpy"] .simpy-unseen p { color:var(--muted); line-height:1.4; min-height:2.8em }
+.solver-form[data-solver="simpy"] .simpy-readout, .solver-form[data-solver="simpy"] .simpy-spoken .simpy-unseen p { color:var(--muted); line-height:1.4; min-height:2.8em }
 .solver-form[data-solver="simpy"] .simpy-room, .solver-form[data-solver="simpy"] .simpy-unseen { display:grid; min-width:0 }
 .solver-form[data-solver="simpy"] .simpy-room > *, .solver-form[data-solver="simpy"] .simpy-unseen > * { grid-area:1/1; min-width:0 }
 .solver-form[data-solver="simpy"] .simpy-unseen { visibility:hidden }
+/* So does every other line a pull can change: the title with the tally, and the legend with the note, each pair over
+   unseen copies of the longest it can say, spaced as the form spaces its lines. */
+.solver-form[data-solver="simpy"] .simpy-pair { display:grid; gap:8px; align-content:start; min-width:0 }
 .solver-form[data-solver="simpy"] .simpy-legend, .solver-form[data-solver="simpy"] .simpy-note { color:var(--muted); font-size:13px; line-height:1.4 }
 .solver-form[data-solver="simpy"] .simpy-note:empty { display:none }
-/* Where nothing was played, there is nothing to draw, turn or describe. */
-.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-figure,
+/* Where nothing was played, there is nothing to draw, turn or describe, and each keeps its room. */
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-svg,
 .solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-tools,
-.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-legend { display:none }
-.solver-form[data-solver="simpy"] .simpy-figure { min-width:0; overflow:hidden }
+.solver-form[data-solver="simpy"] .simpy-form[data-state=nothing] .simpy-legend { visibility:hidden }
+.solver-form[data-solver="simpy"] .simpy-figure { position:relative; min-width:0; overflow:hidden }
 .solver-form[data-solver="simpy"] .simpy-svg { display:block; max-width:100%; height:auto; overflow:visible; border-radius:6px; outline-offset:3px; touch-action:manipulation }
 .solver-form[data-solver="simpy"] .simpy-svg:focus-visible { outline:2px solid var(--blue) }
 .solver-form[data-solver="simpy"] .simpy-small { fill:var(--muted); stroke:none; font-size:11px; font-weight:400; font-family:inherit; paint-order:normal }

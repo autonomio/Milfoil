@@ -54,6 +54,17 @@ for (const file of process.argv.slice(2)) {
   const host = new Element("div");
   const form = show(host, check, {claim, checks: [check], model});
   const root = host.children[0], text = cls => root.querySelector(`p.${cls}`)?.textContent ?? "";
+  // Every line the form can show has its place from the start (figures never jump while used): under any pull, the title
+  // and the tally, and the legend and the note, each say no more than one of the unseen pairs laid in their place.
+  const pairsOf = (there, cls) => (there.querySelector(`div.${cls}`)?.querySelector("div.simpy-unseen")?.children ?? [])
+    .map(pair => pair.children.map(line => line.textContent));
+  const inRoom = (there, cls, lines, what) => {
+    const both = lines.map(line => there.querySelector(`p.${line}`)?.textContent ?? "");
+    expect(pairsOf(there, cls).some(pair => pair.length === 2 && both.every((said, k) => said.length <= pair[k].length)),
+      `${name}: no room laid for the ${lines.join(" and ")} holds what they say ${what}: "${both.join('" / "')}"`);
+  };
+  const laid = there => JSON.stringify(["simpy-head", "simpy-foot"].map(cls => pairsOf(there, cls)));
+  const given = laid(root);
 
   if (shows.kind !== "steps") {
     // Code and the formula alone: the runs as returned, and nothing for a pulled world.
@@ -64,8 +75,11 @@ for (const file of process.argv.slice(2)) {
     const held = (paths(root, "simpy-run").find(path => !path.classList.contains("simpy-miss"))?.getAttribute("d").match(/M/g) ?? []).length;
     expect(!told || Number(told[1].replaceAll(",", "")) === held, `${name}: the page holds the claim on ${held} runs, SimPy's sentence on ${told?.[1]}`);
     expect(glyph(new Element("p"), check) === null, `${name}: no glyph where no day can be replayed`);
+    inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], "at the best guess");
     form.pull({anything: 1});
     expect(/Nothing was played for this world[.]$/.test(text("simpy-note")), `${name}: a pull says nothing was played: ${text("simpy-note")}`);
+    inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], "in a pulled world");
+    expect(laid(root) === given, `${name}: the room laid for the form's lines changed under a pull`);
     form.pull(null);
     expect(text("simpy-note") === "", `${name}: a pull of null goes back`);
     continue;
@@ -91,6 +105,10 @@ for (const file of process.argv.slice(2)) {
   const nobody = "at" in shows.measure ? `nobody reached the ${shows.rule.steps[shows.measure.at].name}` : "nobody came";
   const tallied = (holding, known = numbered.length) => ` on ${holding} of ${known} ${shows.plural}` +
     (known < total ? `; on ${total - known} more, ${nobody}.` : ".");
+  // A pulled world's tally keeps the shape it has at the best guess, and its note says the rest: that the world is the one
+  // pulled, the runs with no number, and the tally at the best guess.
+  const pulledTally = (holding, known) => ` on ${holding} of ${known} ${shows.plural}.`;
+  const pulledNote = known => `In the world you pulled. ${known < total ? `On ${total - known} more, ${nobody}. ` : ""}At your best guess, `;
 
   // The glyph goes under the count of runs at the best guess, and the words stay as they are.
   const sentence = new Element("p");
@@ -233,7 +251,7 @@ for (const file of process.argv.slice(2)) {
   const svg = root.querySelector("svg"), press = key => svg.listeners.keydown.forEach(listen => listen({key, preventDefault() {}}));
   // The readout's room holds the longest words it says, so the buttons under it keep their place: on every run, with the
   // first and the last one picked, while the clock runs, and in a pulled world (figures never jump while used).
-  const roomOf = there => (there.querySelector("div.simpy-unseen")?.querySelectorAll("p") ?? []).map(line => line.textContent);
+  const roomOf = there => (there.querySelector("div.simpy-spoken")?.querySelector("div.simpy-unseen")?.querySelectorAll("p") ?? []).map(line => line.textContent);
   const fits = (there, what) => {
     const said = there.querySelector("p.simpy-readout").textContent, widest = Math.max(0, ...roomOf(there).map(line => line.length));
     expect(said.length <= widest, `${name}: the readout's room, ${widest} long, is shorter than what it says ${what}: "${said}"`);
@@ -294,17 +312,27 @@ for (const file of process.argv.slice(2)) {
   form.pull(null);
 
   // Pulled worlds: the same people with the same luck live the run again, as Python's replay says.
+  inRoom(root, "simpy-head", ["simpy-title", "simpy-tally"], "at the best guess");
+  inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], "at the best guess");
   for (const pull of pulls) {
     form.pull(pull.world);
     const tally = text("simpy-tally"), where = `${name}: ${JSON.stringify(pull.world)}`;
+    // Above the strip and under the buttons, as in the readout, nothing says more than its room holds, and no room changes.
+    inRoom(root, "simpy-head", ["simpy-title", "simpy-tally"], `in ${where}`);
+    if (Object.keys(pull.world).every(key => key in (model?.quantities ?? {}))) inRoom(root, "simpy-foot", ["simpy-legend", "simpy-note"], `in ${where}`);
+    expect(laid(root) === given && roomOf(root).join(" | ") === givenRoom, `${where}: a room laid for the form's lines changed under the pull`);
     if (pull.expect === "nothing") {
-      expect(root.dataset.state === "nothing" && tally.endsWith("The page replays only what SimPy kept."), `${where} has nothing to replay: ${tally}`);
-      expect(!tally.includes("more people") || (shows.who ?? "people") === "people", `${where} calls them by the steps' own name: ${tally}`);
+      // The strip's own place says why, so that the form keeps its size.
+      const why = text("simpy-why");
+      expect(root.dataset.state === "nothing" && why.endsWith("The page replays only what SimPy kept.") && tally === "", `${where} has nothing to replay: "${why}" / "${tally}"`);
+      expect(!why.includes("more people") || (shows.who ?? "people") === "people", `${where} calls them by the steps' own name: ${why}`);
       expect(marked().strokes.length === 0, `${where} leaves no mark where nothing was played`);
     } else if (pull.expect === "unused") {
       expect(root.dataset.state === "given" && text("simpy-note").startsWith("The steps do not use "), `${where} is unused: ${text("simpy-note")}`);
     } else {
-      expect(root.dataset.state === "pulled" && tally.includes(tallied(pull.expect, pull.known ?? total)), `${where} gives ${pull.expect}: ${tally}`);
+      expect(root.dataset.state === "pulled" && tally.endsWith(pulledTally(pull.expect, pull.known ?? total)), `${where} gives ${pull.expect}: ${tally}`);
+      expect(text("simpy-note").startsWith(pulledNote(pull.known ?? total)) && text("simpy-note").includes(` on ${fine} of ${numbered.length} ${shows.plural}.`),
+        `${where}: the note says the world is the one pulled, the runs with no number, and the tally at the best guess: ${text("simpy-note")}`);
       // The early sign was read at the best guess, so a pulled world draws none and its legend names none.
       expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
       marks(marked(), pull.expect, `${where}, its mark`, pull.known ?? total);
@@ -514,7 +542,7 @@ for (const file of process.argv.slice(2)) {
     redrawn.pull(pull.world);
     const pulledView = view();
     redrawn.move();
-    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").includes(tallied(pull.expect, pull.known ?? total)),
+    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").endsWith(pulledTally(pull.expect, pull.known ?? total)),
       `${where}, the page's move undid a pull the thread still shows: ${said("simpy-tally")}`);
     expect(said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}: `), `${where}, the move shows the ordinary ${shows.run} in that world: ${said("simpy-readout")}`);
     expect(layer() === (pull.known ?? total) - pull.expect, `${where}, the mark left the pulled world: ${layer()} muted`);
