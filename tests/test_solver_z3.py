@@ -132,6 +132,16 @@ class SmallModelTests(unittest.TestCase):
         self.assertTrue(np.all(m.holds(m.at({**m.best(), **inside}))))
         self.assertTrue(any(not low <= beyond[name] <= high for name, (low, high) in box.items()))
 
+    def test_a_proof_names_every_end_it_rests_on(self):
+        """From the review: four quantities from 0 to 1 add up to at most 4 only while each stays at most 1."""
+        names = ["x", "y", "z", "w", "v", "u", "t", "s"]
+        for count, words in ((4, "x at most 1, y at most 1, z at most 1 and w at most 1."),
+                             (8, "x at most 1, y at most 1, z at most 1, w at most 1, v at most 1, u at most 1 and 2 more.")):
+            quantities = {name: {"low": 0, "high": 1} for name in names[:count]}
+            found = ask({"quantities": quantities, "result": "r", "formula": " + ".join(quantities), "claim": ["<=", count]})
+            self.assertTrue(found["details"]["says"].endswith(f"It rests on these ends of your ranges: {words}"), found["details"]["says"])
+            self.assertEqual(found["details"]["shows"]["rests"], [{"name": name, "side": "high"} for name in quantities])
+
     def test_where_an_at_most_claim_reaches_its_limit_no_level_is_named_that_it_never_reaches(self):
         """From the review: x times y is at most 1, and reaches 1 at x 1, y 1."""
         found = ask({"quantities": {"x": {"low": 0, "high": 1}, "y": {"low": 0, "high": 1}}, "result": "r", "formula": "x * y",

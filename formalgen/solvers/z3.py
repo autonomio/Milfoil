@@ -464,7 +464,7 @@ def _walls(m, core, case):
     has one, else the ends the closest case lies on."""
     touched = _touched(m, case)
     found = [key for key in touched if key in core] if core is not None else touched
-    return (found or (core or []))[:3]
+    return found or core or []
 
 
 def _end_words(m, name, side, value=None):
@@ -480,8 +480,9 @@ def _joined(parts, word="and"):
 
 
 def _wall_words(m, walls):
-    """What a proof takes for granted, in words."""
-    return f"It rests on {'this end' if len(walls) == 1 else 'these ends'} of your ranges: {_joined([_end_words(m, *wall) for wall in walls])}."
+    """What a proof takes for granted, in words: up to six ends, and how many more."""
+    words = [_end_words(m, *wall) for wall in walls[:6]] + ([f"{len(walls) - 6} more"] if len(walls) > 6 else [])
+    return f"It rests on {'this end' if len(walls) == 1 else 'these ends'} of your ranges: {_joined(words)}."
 
 
 def _beyond(m, search, clear=None):
