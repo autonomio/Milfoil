@@ -67,12 +67,16 @@ CUP = dict(quantities=dict(rise=dict(low=2, high=8, unit="mmHg"), tolerance=dict
 # What four trials measured after a cup. PyMC cannot decide on the ranges alone, and these let it.
 TRIALS = [dict(of="rise", values=[3.1, 4.2, 2.8, 5.0])]
 # How thick blood is at body temperature, which sets how hard the heart pushes: the part of the question a fluid's
-# state could answer. CoolProp knows no blood.
-BLOOD = dict(id="blood", statement="Blood at body temperature is 3 to 4 mPa s thick.",
-             parameters=dict(coolprop=dict(fluid="Blood", output="V", state=dict(T=310, P=101325), target=[0.003, 0.004])),
+# state could answer. CoolProp knows no blood, so it reads the water that carries blood's cells, which is far thinner.
+BLOOD = dict(id="blood",
+             statement="Water, which carries blood's cells, is as thick as blood at body temperature: 3 to 4 mPa s.",
+             parameters=dict(coolprop=dict(fluid="Water", output="V", state=dict(T=310, P=101325), target=[0.003, 0.004])),
              stages=[dict(solvers=["coolprop"])])
-TRIED = dict(solver="coolprop", tried="The thickness of blood at body temperature, which sets how hard the heart must push.",
-             why="CoolProp knows pure fluids and their mixtures, and blood is neither of them.", alternative="z3")
+TRIED = dict(solver="coolprop",
+             tried="The thickness of blood at body temperature, with water standing in for the plasma that carries its "
+                   "cells.",
+             why="CoolProp knows pure fluids and their mixtures, and water there is five times thinner than blood.",
+             alternative="z3")
 # That coffee says no more about the rise than the caffeine it brings, where caffeine carries all of its effect.
 THROUGH = dict(id="through", statement="Coffee tells no more about the rise than the caffeine it brings.",
                parameters=dict(information=dict(variables="CKR", unit="bits", assumptions=[
@@ -519,15 +523,14 @@ class SolversAlwaysWork(unittest.TestCase):
                 send(desk, "respond", reply=pause(**change))
         with self.assertRaisesRegex(ValueError, "Send pause alone"):
             send(desk, "respond", reply=run(CAFFEINE) | dict(pause=TRIED))
-        # A run that fails is an attempt, though its batch is not saved: CoolProp knows no blood.
-        with self.assertRaisesRegex(ValueError, "Correct coolprop"):
-            send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(BLOOD)))
+        # CoolProp knows no blood, so it reads the water that carries blood's cells and cannot meet blood's thickness.
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(BLOOD)))
         book = send(desk, "respond", reply=pause())["thread"]
         self.assertEqual(book["phase"], "waiting")
         entry, = book["turns"][0]["pauses"]
         self.assertEqual({key: entry[key] for key in TRIED}, TRIED)
-        self.assertTrue(entry["seen"].startswith("CoolProp failed: Unknown CoolProp fluid"))
-        self.assertIsNone(entry["check"])
+        self.assertEqual(entry["check"], 2)
+        self.assertTrue(entry["seen"].startswith("CoolProp could not decide: Water, which carries blood's cells"))
         with self.assertRaisesRegex(ValueError, "waits for the researcher"):
             send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
         # Taking the alternative swaps it in for the paused solver, and the turn goes on to run it.
@@ -536,9 +539,9 @@ class SolversAlwaysWork(unittest.TestCase):
         self.assertTrue(book["turns"][0]["pauses"][0]["accepted"])
         self.assertEqual(context_for(book)["design"]["solvers"], ["sympy", "coolprop", "z3"])
         with self.assertRaisesRegex(ValueError, "one stage of sympy, z3"):
-            send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy"))))
-        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy", "z3"))))
-        send(desk, "respond", reply=concluded(said(1, CUP_SAID + " Z3 finds no case inside the ranges where it is not "
+            send(desk, "respond", reply=run(evaluate(model("z3"))))
+        send(desk, "respond", reply=run(evaluate(model("sympy", "z3"))))
+        send(desk, "respond", reply=concluded(said(3, CUP_SAID + " Z3 finds no case inside the ranges where it is not "
                                                                  "above 0.")))
         doc = pack(desk.book, desk.layout)
         self.assertTrue(all(row["matched"] for row in replay(unpack(doc)[0])))
@@ -549,6 +552,26 @@ class SolversAlwaysWork(unittest.TestCase):
         turn["id"] = digest({k: v for k, v in turn.items() if k != "id"})
         with self.assertRaisesRegex(ValueError, "Invalid pause at turn 1"):
             unpack(forged)
+
+    def test_a_request_its_solver_could_not_read_is_no_attempt(self):
+        # The review's probe sent a fluid CoolProp does not know. A binding without its state fails the same way, and the
+        # engine refuses a claim that names CoolProp twice in one stage. CoolProp reads none of them, so none is an attempt.
+        coolprop = BLOOD["parameters"]["coolprop"]
+        for broken, says in (
+                (BLOOD | dict(parameters=dict(coolprop=dict(coolprop, fluid="Nope"))), "Correct coolprop for blood"),
+                (BLOOD | dict(parameters=dict(coolprop={key: value for key, value in coolprop.items() if key != "state"})),
+                 "Correct coolprop for blood"),
+                (BLOOD | dict(stages=[dict(solvers=["coolprop", "coolprop"])]), "Correct the evaluate request")):
+            desk = self.desk(dict(lenses=["balance"], solvers=["sympy", "coolprop"], rubric=RISE))
+            with self.subTest(broken=broken):
+                with self.assertRaisesRegex(ValueError, says):
+                    send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(broken)))
+                with self.assertRaisesRegex(ValueError, "Before pausing coolprop.*is no attempt"):
+                    send(desk, "respond", reply=pause())
+                # Once it reads the question's own claim and cannot meet it, the pause stands.
+                send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(BLOOD)))
+                entry, = send(desk, "respond", reply=pause())["thread"]["turns"][0]["pauses"]
+                self.assertEqual(entry["check"], 2)
 
     def test_a_researcher_can_answer_a_pause_in_words(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "desk.sqlite"
@@ -637,7 +660,7 @@ class SolversAlwaysWork(unittest.TestCase):
                               native=True)
         suggested["answer"]["suggestions"] = [dict(solver="scipy", adds="It would find the largest and smallest rise.")]
         daily = model("sympy", "pymc", "scipy", data=TRIALS)
-        swapped = said(1, "With the trials' results, SciPy puts a daily drinker's rise between 0.5 and 5.4 mmHg, Z3 "
+        swapped = said(3, "With the trials' results, SciPy puts a daily drinker's rise between 0.5 and 5.4 mmHg, Z3 "
                           "finds no case where it is not above 0, PyMC gives a rise above 0 over 99% and SymPy places "
                           "it at 2.3 mmHg.")
         home = fake_codex(self, *[dict(reply=reply) for reply in (
@@ -646,7 +669,8 @@ class SolversAlwaysWork(unittest.TestCase):
             run(CAFFEINE, evaluate(model("sympy", "pymc"))), run(evaluate(model("sympy", "pymc", data=TRIALS))),
             concluded(native=True), suggested,
             run(CAFFEINE, evaluate(daily), evaluate(BLOOD)), pause(),
-            run(CAFFEINE, evaluate(daily)), run(CAFFEINE, evaluate(model("sympy", "pymc", "scipy", "z3", data=TRIALS))),
+            run(evaluate(model("sympy", "pymc", "scipy"))),
+            run(evaluate(model("sympy", "pymc", "scipy", "z3", data=TRIALS))),
             concluded(swapped, native=True))])
         desk = Inquiry(responder=codex_turn)
         self.enterContext(closing(desk.db))
@@ -672,8 +696,8 @@ class SolversAlwaysWork(unittest.TestCase):
         book = settled(desk)
         self.assertEqual(book["phase"], "waiting", book["error"])
         entry, = book["turns"][1]["pauses"]
-        self.assertEqual((entry["solver"], entry["alternative"], entry["check"]), ("coolprop", "z3", None))
-        self.assertTrue(entry["seen"].startswith("CoolProp failed: Unknown CoolProp fluid"))
+        self.assertEqual((entry["solver"], entry["alternative"], entry["check"]), ("coolprop", "z3", 2))
+        self.assertTrue(entry["seen"].startswith("CoolProp could not decide: Water, which carries blood's cells"))
         self.assertIn("pause", codex_calls(home)[-1]["schema"]["required"])
         send(desk, "resume")
         book = settled(desk)
@@ -691,10 +715,10 @@ class SolversAlwaysWork(unittest.TestCase):
         from milfoil import chat
 
         database = Path(self.enterContext(TemporaryDirectory())) / "chats.sqlite"
-        answered = concluded(said(1, "Z3 finds no case inside the ranges where a cup's rise is not above 0."), native=True)
+        answered = concluded(said(2, "Z3 finds no case inside the ranges where a cup's rise is not above 0."), native=True)
         home = fake_codex(self, *[dict(reply=reply) for reply in (
             prepare(dict(lenses=["balance"], solvers=["coolprop"], rubric=RISE)), run(CAFFEINE, evaluate(BLOOD)),
-            pause(), run(CAFFEINE, evaluate(model("z3"))), answered)])
+            pause(), run(evaluate(model("z3"))), answered)])
 
         def ask(*flags, text=""):
             with (patch.object(chat, "chat_database", return_value=database), patch("sys.stdin", StringIO(text)),

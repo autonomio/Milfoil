@@ -158,8 +158,8 @@ class NoRun(Record):
 
 
 class Pause(Record):
-    """A chosen solver given up on this turn, once its input for this question was sent and failed or did not fit, with
-    one solver that is not selected to take its place."""
+    """A chosen solver given up on this turn, once it read its claim for this question and could not take it, with one
+    solver that is not selected to take its place."""
     solver: str
     tried: str = Field(max_length=600)
     why: str = Field(max_length=600)
@@ -167,8 +167,8 @@ class Pause(Record):
 
 
 class _Pause(Pause):
-    solver: str = Field(description="A chosen solver whose input for this question you sent this turn and saw fail or "
-                                    "not fit")
+    solver: str = Field(description="A chosen solver that read its claim for this question this turn and found a "
+                                    "counterexample or could not decide, or one this desk cannot run")
     tried: str = Field(max_length=600, description="What you sent it for this question, in plain words")
     why: str = Field(max_length=600, description="Why it cannot take this question, in plain words")
     alternative: str = Field(description="One solver from solvers that is not selected, whose kind of answer this "
@@ -792,11 +792,12 @@ reader why they differ. If it fails twice, send the model without it and say wha
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question: find the part of it this solver decides and
 write that, never a toy that merely runs. Simulation alone is not verification.
-When a chosen solver fails, read what it said, correct its input and send it again. When it does
-not fit, put the question to it another way: another quantity, another claim, its own shape. One
-that held the claim you sent has taken the question: its finding says what it found, and it is not
-paused. Only after you have written its input for this question, sent it and seen it fail, find a
-counterexample or not decide, you may send pause alone, with checks [] and answer null:
+When a chosen solver fails or the engine refuses what you sent, read what it said, correct its
+input and send it again: a request it could not read is no attempt. When it does not fit, put the
+question to it another way: another quantity, another claim, its own shape. One that held the claim
+you sent has taken the question: its finding says what it found, and it is not paused. Only after
+it has read a claim you wrote for this question and found a counterexample, could not decide or
+could not run here, you may send pause alone, with checks [] and answer null:
 pause={"solver":"ID","tried":"what you sent it, in plain words","why":"why it cannot take this
 question","alternative":"ID"}. Write tried and why as plain sentences of six words or more. A
 chosen solver this desk cannot run takes no input here: pause it before the last batch, saying so
@@ -1317,24 +1318,10 @@ def _mend(request, message):
     return ""
 
 
-class _Failed(ValueError):
-    """A check the engine ran and refused, with what Milfoil saw of each solver whose input it carried."""
-
-    def __init__(self, message, seen):
-        super().__init__(message)
-        self.seen = seen
-
-
 def _claims(request):
     """The claims a request carries, in an experiment's manifest or an evaluation."""
     holder = request.get("document") or {} if request["operation"] == "experiment" else request
     return holder.get("claims") or []
-
-
-def _scheduled(request):
-    """The solvers a request's claims put to work."""
-    return list(dict.fromkeys(name for claim in _claims(request) for stage in claim.get("stages", [])
-                              for name in stage.get("solvers", [])))
 
 
 # What a saved check's evidence row says a solver did, for a pause that cites it.
@@ -1348,8 +1335,10 @@ def _said(name, text):
     return line if len(line) <= 600 else line[:599] + "…"
 
 
-# A saved run is an attempt a pause may cite only where the solver did not take the claim. One that held it took the
-# question as it was sent, and a skipped stage never put it to work.
+# A saved run is an attempt a pause may cite only where the solver read the claim and could not take it, or could not
+# run on this desk at all. One that held it took the question as it was sent, and a skipped stage never put it to work.
+# A request it could not read is no attempt: the engine refuses it, or the solver's row is an error, and every parse,
+# schema or name it does not know comes back so. Such a batch is not saved, and the agent corrects it and sends it again.
 _UNFIT = ("counterexample", "inconclusive", "unavailable")
 # Where a solver worked on the question: it held the claim, found a counterexample or could not decide.
 _WORKED = ("supported", "counterexample", "inconclusive")
@@ -1392,20 +1381,13 @@ def _calculate(check, request, activity, index, **links):
     if not response["ok"]:
         activity.report("check_failed", index=index, reason=response["error"], **summary)
         mend = _mend(request, response["message"])
-        # Only an evaluation is about its claims alone. A refused experiment says nothing of the solvers beside it.
-        seen = {name: _said(name, f"was refused: {response['message']}")
-                for name in _scheduled(request)} if request["operation"] == "evaluate" else {}
-        raise _Failed(f"Correct the {request['operation']} request. {response['message']}" +
-                      ("." if mend and response["message"][-1:].isalnum() else "") + mend, seen)
+        raise ValueError(f"Correct the {request['operation']} request. {response['message']}" +
+                         ("." if mend and response["message"][-1:].isalnum() else "") + mend)
     result = response["result"]
-    failed = [row for row in evidence_rows(result) if row["status"] == "error"]
-    if failed:
-        activity.report("check_failed", index=index, reason="solver_error", **summary)
-        row = failed[0]
-        raise _Failed(f"Correct {row['solver']} for {row['claim_id']}. {row['details']}",
-                      {row["solver"]: _said(row["solver"], "failed: " + str(row["details"].get("error") or
-                                                                            row["details"].get("reason") or row["details"]))
-                       for row in reversed(failed)})
+    for row in evidence_rows(result):
+        if row["status"] == "error":
+            activity.report("check_failed", index=index, reason="solver_error", **summary)
+            raise ValueError(f"Correct {row['solver']} for {row['claim_id']}. {row['details']}")
     activity.report("executed", index=index, **summary)
     return record
 
@@ -1828,7 +1810,6 @@ class Inquiry:
         # process. Another process can still be answering in a shared local database.
         self.events = EventLog(self.db, self.lock, recover=monitored if recover is None else recover)
         self.activity = None
-        self.tried = {}
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
         # A deleted inquiry waits here until its repository copy is removed, so a restart cannot leave it behind.
         self.db.execute("CREATE TABLE IF NOT EXISTS deleted(id TEXT PRIMARY KEY, at REAL)")
@@ -2150,17 +2131,9 @@ class Inquiry:
                     Thread(target=self._advance, daemon=True).start()
             return self.state()
 
-    def _attempts(self):
-        """What Milfoil saw of each solver whose input failed to run on the open turn, until a pause cites it."""
-        turn = self.book["turns"][-1]
-        key = (self.book["id"], len(self.book["turns"]), turn["at"])
-        if self.tried.get("turn") != key:
-            self.tried = dict(turn=key, seen={})
-        return self.tried["seen"]
-
     def _paused(self, turn, pause):
-        """A pause the researcher can answer: for a chosen solver still to run, once it failed, could not decide or found
-        a counterexample on this turn, or for one this desk cannot run."""
+        """A pause the researcher can answer: for a chosen solver still to run, once on this turn it read a claim of this
+        question and found a counterexample or could not decide, or could not run here, or for one this desk cannot run."""
         design, excused = _design(turn), _excused(turn)
         waiting = [name for name in design["solvers"] if name not in excused]
         if pause.solver not in waiting:
@@ -2177,13 +2150,13 @@ class Inquiry:
                              "put the question to it another way." if _here(pause.solver) else
                              f"Every solver this desk runs is chosen, so none is left to offer for {pause.solver}. Finish "
                              "the work and answer.")
+        seen = check = None
         if not _here(pause.solver):
             # Nothing can be sent to a solver this desk cannot run, so its pause waits on no attempt.
-            seen, check = _said(pause.solver, "runs only on a local desk or the command line, not on this one."), None
+            seen = _said(pause.solver, "runs only on a local desk or the command line, not on this one.")
         else:
-            seen, check = self._attempts().get(pause.solver), None
-        if seen is None:
-            # A saved check where the solver failed to take the claim, that no earlier pause on this turn answered for.
+            # A saved check where the solver read the claim and could not take it, that no earlier pause on this turn
+            # answered for. A request it could not read was never saved.
             cited = {entry["check"] for entry in turn.get("pauses", ()) if entry.get("check") is not None}
             for index in reversed(range(len(turn["checks"]))):
                 result = turn["checks"][index]["response"]["result"]
@@ -2200,12 +2173,12 @@ class Inquiry:
             held = any(row["solver"] == pause.solver and row["status"] == "supported"
                        for saved in turn["checks"] for row in evidence_rows(saved["response"]["result"]))
             raise ValueError(f"{pause.solver} held the claim you sent it, so it takes this question. Say in a finding what "
-                             "it found about the question. Pause it only once it fails, cannot decide or finds a "
-                             "counterexample on this question." if held else
-                             f"Before pausing {pause.solver}, write its input for this question and send it, as "
-                             "bindings gives it. Pause only once you have seen it fail, find a counterexample or not "
-                             "decide.")
-        self._attempts().pop(pause.solver, None)
+                             "it found about the question. Pause it only once it reads a claim of this question and "
+                             "finds a counterexample or cannot decide it." if held else
+                             f"Before pausing {pause.solver}, send it this question's own claim, written as bindings gives "
+                             "it, for it to read. A request it refused or could not read is no attempt: correct it as its "
+                             "error says and send it again. Pause only once it has read the claim and found a "
+                             "counterexample or could not decide, or could not run on this desk.")
         return Paused(**pause.model_dump(), seen=seen, check=check).model_dump()
 
     def _respond(self, reply):
@@ -2313,12 +2286,7 @@ class Inquiry:
                 for index, (c, request, refs) in enumerate(zip(reply.checks, requests, links), len(saved) + 1):
                     activity.check()
                     activity.report("checking", index=index, count=total, request_id=digest(request))
-                    try:
-                        turn["checks"].append(_calculate(c, request, activity, index, **refs))
-                    except _Failed as failure:
-                        # A failed run is an attempt a pause may cite, though the batch is not saved.
-                        self._attempts().update(failure.seen)
-                        raise
+                    turn["checks"].append(_calculate(c, request, activity, index, **refs))
                 complete = turn.get("replayed", True)
                 for index, check in enumerate(turn["checks"][len(saved):], len(saved) + 1):
                     activity.check()
