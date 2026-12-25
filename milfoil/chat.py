@@ -104,8 +104,9 @@ def main(argv=None):
             # Report only this turn's work. Inherited claims belong to --state.
             current = research_state(thread, [turn], delta=True)
             records = {key: current[key] for key in ("claims", "evidence", "sources", "coverage")}
-            if turn.get("follow_up"):
-                records["follow_up"] = turn["follow_up"]
+            for key in ("follow_up", "broken"):
+                if turn.get(key):
+                    records[key] = turn[key]
             if turn.get("world"):
                 records["world"] = turn["world"]
             print(json.dumps(turn["answer"] | records, ensure_ascii=False))

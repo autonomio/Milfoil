@@ -13,7 +13,7 @@ from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import experiments, inquiry_view, verify, verify_main
 
-from test_inquiry import ACTIONS, DESIGN, answer, checks, send, wait_for_answer
+from test_inquiry import ACTIONS, DESIGN, answer, automatic, checks, send, wait_for_answer, without_lenses
 from test_research_turn import batch, prepare
 
 
@@ -156,7 +156,7 @@ class ExecutionTests(unittest.TestCase):
 
     def test_automatic_preprocessing_and_postprocessing(self):
         first = PLAN | dict(kind="external", checks=[], method="Prepare input")
-        reply = answer(discussion=False)
+        reply = automatic(discussion=False)
         reply["answer"]["derivations"] = [WORK | dict(kind="external", checks=[], method=first["method"]), WORK]
         steps = iter([justify(first), checks(), justify(PLAN), reply])
         contexts = []
@@ -172,6 +172,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(len(verify(pack(book, desk.layout), evidence=True)["execution"][0]["derivations"]), 2)
 
     def test_legacy_and_explicit_empty_disclosure_and_no_run(self):
+        self.enterContext(without_lenses())
         with self.assertRaisesRegex(ValueError, "derivations"):
             parse_reply(answer(choices=ACTIONS), {})
         reply = answer()
@@ -191,7 +192,7 @@ class ExecutionTests(unittest.TestCase):
 
     def test_sampling_and_resuming_before_answer(self):
         doc = experiments()["Tank capacity"]
-        doc["sweep"] = dict(mode="sample", budget=2, seed=13, retain=0)
+        doc["sweep"] = dict(mode="sample", budget=2, seed=13, retain=2)
         send(self.desk, "respond", reply=batch(doc))
         desk = Inquiry(self.home / "desk.sqlite")
         self.addCleanup(desk.db.close)
@@ -207,7 +208,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertIn("Sampled", result["targets"]["scope"])
 
     def test_measurement_record_links_to_the_selected_test_without_its_name(self):
-        send(self.desk, "respond", reply=answer())
+        with without_lenses():
+            send(self.desk, "respond", reply=answer())
         send(self.desk, "turn", text="Compare", design=dict(lenses=["heat"], solvers=[], rubric="Test"))
         send(self.desk, "respond", reply=prepare(self.desk.book["design"]))
         prepared = self.desk.events.read()[-1]

@@ -17,7 +17,7 @@ from milfoil.manifest import canonical, digest
 from milfoil.portable import pack, replay, unpack
 from milfoil.workbench import serve
 from test_agent import cli, example, request
-from test_inquiry import DESIGN, answer, checks, send, wait_for_answer
+from test_inquiry import DESIGN, TANK, answer, checks, send, wait_for_answer
 
 
 def batch(document, partial=False):
@@ -156,7 +156,8 @@ class ReceiptTests(unittest.TestCase):
     def test_automatic_ranking_then_experiment(self):
         ranking = request("investigate", **example("investigation"))
         result = answer(discussion=False)
-        result["answer"]["findings"] = [dict(check=1, statement="The tank can exceed 19 L.", reading=None)]
+        result["answer"].update(findings=[dict(check=1, statement="The tank can exceed 19 L.", reading=None)],
+                                through=[TANK | dict(check=1)])
         replies = iter([batch(ranking, True), checks(), result])
         desk = self.desk(lambda context: Reply.model_validate(next(replies)))
         book = wait_for_answer(desk)

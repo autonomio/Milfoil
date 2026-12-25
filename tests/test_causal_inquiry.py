@@ -13,7 +13,7 @@ from milfoil.portable import pack, replay, unpack
 from milfoil.workbench import inquiry_view
 from milfoil.world import continuation
 
-from test_inquiry import automatic, codex_calls, fake_codex, send, wait_for_answer
+from test_inquiry import automatic, codex_calls, fake_codex, look, reading, send, wait_for_answer, without_lenses
 
 
 QUESTION = "We shipped on time on 8/10 early, 7/10 split and 1/10 late shifts. Which shift should we use?"
@@ -28,9 +28,10 @@ def proposal(objective="decision", **overrides):
     return dict(prepare=setup | overrides, checks=[], answer=None)
 
 
-def conclusion():
+def conclusion(actions=("early", "split", "late")):
     reply = automatic(discussion=False)
-    reply["answer"].update(title="Try the early shift", insight="A late shipment would favor switching.",
+    reply["answer"].update(through=[reading("causation", 0, actions[0], dict.fromkeys(actions, ""))],
+                           title="Try the early shift", insight="A late shipment would favor switching.",
                            findings=[dict(check=0, statement="Early leads under equal weights.", reading=None)])
     return reply
 
@@ -162,19 +163,22 @@ class CausalInquiryTests(unittest.TestCase):
             send(desk, "turn", text=text)
             with self.assertRaisesRegex(ValueError, error):
                 send(desk, "respond", reply=report(text, "success", turn))
-            send(desk, "respond", reply=automatic())
+            look(desk)
+            send(desk, "respond", reply=automatic(discussion=False))
         send(desk, "turn", text=f"Remember? {text}")
         with self.assertRaisesRegex(ValueError, "Already reported"):
             send(desk, "respond", reply=report(text, "success", 2))
-        send(desk, "respond", reply=automatic())
+        look(desk)
+        send(desk, "respond", reply=automatic(discussion=False))
         send(desk, "fork", layout=dict(focus=0))
         self.assertEqual(inquiry_view(desk.state())["open_tests"][0]["test"], "0:early")
 
     def tell(self, desk, text, turn=None, **result):
         send(desk, "turn", text=text)
         send(desk, "respond", reply=report(text, turn=turn or len(desk.book["turns"]) - 1, **result))
-        send(desk, "respond", reply=conclusion())
-        return desk.book["turns"][-1]["checks"][0]["response"]["result"]
+        receipt = desk.book["turns"][-1]["checks"][0]["response"]["result"]
+        send(desk, "respond", reply=conclusion(list(receipt["plan"]["displays"])))
+        return receipt
 
     def test_more_trials_of_one_action_add_up_one_by_one_or_together(self):
         desk = self.completed()
@@ -204,6 +208,27 @@ class CausalInquiryTests(unittest.TestCase):
         book["turns"][3]["follow_up"]["trials"]["successes"] = 9
         with self.assertRaisesRegex(ValueError, "reported observation"):
             unpack(book)
+
+    def test_the_figure_of_a_causal_reading_compares_the_choices(self):
+        def shown(desk):
+            view = inquiry_view(desk.state())
+            look, = [section for section in view["sections"] if section["kind"] == "lens"]
+            figure = desk.book["turns"][-1]["answer"]["elements"][look["element"]]
+            self.assertEqual(figure["references"][0]["value"], 53.3)
+            return [(row["label"], row["values"], row["detail"]) for row in figure["items"]], view["previews"]["0"]["note"]
+
+        desk = self.completed()
+        split, late = ("Split", [53.3, 61.7, 70], "7 of 10 reported."), ("Late", [10, 31.7, 53.3], "1 of 10 reported.")
+        note = "The chance is 53.3 to 80% with early, 53.3 to 70% with split and 10 to 53.3% with late."
+        self.assertEqual(shown(desk), ([("Early", [53.3, 66.7, 80], "8 of 10 reported."), split, late], note))
+        # A curve through a single setting is a dot, so none is offered.
+        self.assertFalse(any(e["kind"] == "plot" for e in desk.book["turns"][-1]["answer"]["elements"]))
+        self.tell(desk, "Ten more early shifts, seven on time.", trials=(7, 10))
+        self.assertEqual(shown(desk), ([("Early", [53.3, 68.6, 80], "8 of 10 reported, then 7 of 10 more."), split, late], note))
+        self.assertEqual(unpack(pack(desk.book, desk.layout))[0]["turns"], desk.book["turns"])
+        # Without weights there is no average, so the mark is the record itself.
+        rows, _ = shown(self.completed(proposal("comparison")))
+        self.assertEqual([values for _, values, _ in rows], [[53.3, 80, 80], [53.3, 70, 70], [10, 10, 53.3]])
 
     def test_a_batch_reports_a_study_no_single_trial_could_change(self):
         setup = proposal()
@@ -252,7 +277,8 @@ class CausalInquiryTests(unittest.TestCase):
         self.tell(desk, "Ten early, seven on time.", trials=(7, 10))
         wrong = continuation(desk.book)["research_state"]["claims"][0]["id"]
         send(desk, "turn", text="Those ten were split shifts.")
-        correction = automatic()
+        look(desk)
+        correction = automatic(discussion=False)
         correction["answer"]["supersedes"] = [wrong]
         send(desk, "respond", reply=correction)
         early, split = inquiry_view(desk.state())["open_tests"]
@@ -308,7 +334,8 @@ class CausalInquiryTests(unittest.TestCase):
         turn = desk.book["turns"][-1]
         self.assertFalse(turn["checks"])
         self.assertNotIn("follow_up", turn)
-        send(desk, "respond", reply=automatic())
+        look(desk)
+        send(desk, "respond", reply=automatic(discussion=False))
         self.assertEqual(inquiry_view(desk.state())["open_tests"][0]["test"], "0:early")
         desk = self.failed_update(self.completed())
         without = conclusion()
@@ -376,30 +403,42 @@ class CausalInquiryTests(unittest.TestCase):
         send(desk, "respond", reply=report("Early was late."))
         send(desk, "respond", reply=conclusion())
         send(desk, "turn", text="Those original records were incorrect.")
-        correction = automatic()
-        correction["answer"]["supersedes"] = [prior]
+        look(desk)
+        correction = automatic(discussion=False)
+        correction["answer"].update(supersedes=[prior], findings=[
+            dict(check=0, statement="The tank can pass 19 L.", reading=None)])
         send(desk, "respond", reply=correction)
         self.assertNotIn("open_tests", inquiry_view(desk.state()))
-        self.assertFalse(continuation(desk.book)["research_state"]["claims"])
+        claim, = continuation(desk.book)["research_state"]["claims"]
+        self.assertIn("The tank can pass 19 L.", claim["statement"])
 
     def test_qualitative_update_after_an_unrelated_turn(self):
         desk = self.desk()
-        reply = automatic()
+        look(desk)
+        reply = automatic(discussion=False)
         contrast = dict(explanation="Time helps.", alternative="Easier orders arrive early.",
                         test="Compare similar orders.")
         reply["answer"]["contrast"] = contrast
         send(desk, "respond", reply=reply)
         send(desk, "turn", text="What does selection mean?")
-        send(desk, "respond", reply=automatic())
+        look(desk)
+        send(desk, "respond", reply=automatic(discussion=False))
         send(desk, "turn", text="We matched orders. The advantage disappeared.")
         self.assertEqual(context_for(desk.book)["open_tests"][0]["contrast"], contrast)
+        # The report comes first and alone, so the lenses look at it too.
         update = report("The advantage disappeared.", "alternative", check=None, test=None)
-        with self.assertRaisesRegex(ValueError, "revised contrast"):
-            send(desk, "respond", reply=update | automatic())
+        send(desk, "respond", reply=update)
+        with self.assertRaisesRegex(ValueError, "once"):
+            send(desk, "respond", reply=update)
+        self.assertEqual(context_for(desk.book)["follow_up"]["report"], update["follow_up"])
+        unpack(pack(desk.book, desk.layout))
+        look(desk)
+        with self.assertRaisesRegex(ValueError, "Revise the contrast"):
+            send(desk, "respond", reply=automatic(discussion=False))
         reply["answer"]["contrast"] = contrast | dict(test="Compare workloads on the same day.")
-        send(desk, "respond", reply=update | reply)
+        send(desk, "respond", reply=reply)
         turn = unpack(pack(desk.book, desk.layout))[0]["turns"][-1]
-        self.assertFalse(turn["checks"])
+        self.assertEqual(len(turn["checks"]), 1)
         self.assertEqual(turn["follow_up"]["outcome"], "alternative")
         item, = inquiry_view(desk.state())["open_tests"]
         self.assertEqual(item["turn"], 3)
@@ -442,6 +481,7 @@ class CausalInquiryTests(unittest.TestCase):
             engine.assert_not_called()
 
     def test_qualitative_contrast_is_uncomputed_and_portable(self):
+        self.enterContext(without_lenses())
         desk = Inquiry()
         self.addCleanup(desk.db.close)
         send(desk, "turn", text="Will starting earlier help our shipments?")

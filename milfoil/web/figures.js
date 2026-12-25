@@ -229,10 +229,12 @@ function experiment(root, element, turn, inspect) {
   const keys = figure.x === null ? varied(rows) : [];
   let ruler, cursor;
   function show(i) {
-    const row = rows[i], {x,y} = figure;
+    const row = rows[i], {x,y,terms} = figure;
     ruler?.select(i);
     const {x:sx, y:sy} = figure.display || {};
-    position.textContent = x === null ? setting(row, keys, plan) : sx ? name(x) + " " + shown(axis(row,x), sx) :
+    // The value comes first where the name may be long, since the line is cut at its end.
+    position.textContent = x === null ? setting(row, keys, plan, terms) : terms?.[x] ? shown(axis(row,x), sx) + " · " + name(x, terms) :
+      sx ? name(x) + " " + shown(axis(row,x), sx) :
       name(x) + " " + number(axis(row,x)) + " " + (plan.inputs[x] || "");
     // One line: the unit once, after the saved value a rerun is read against.
     const whole = v => sy ? shown(v, sy) : number(v) + " " + plan.displays[y];

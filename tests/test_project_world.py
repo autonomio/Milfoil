@@ -18,7 +18,7 @@ from milfoil.project_world import VIEW_BYTES, ProjectWorld
 from milfoil.sync import chat_database
 from milfoil.world import WORLD_BYTES, claim_reader, continuation, size
 from test_causal_inquiry import QUESTION, conclusion, proposal, report
-from test_inquiry import answer
+from test_inquiry import answer, without_lenses
 from test_research_turn import prepare
 from test_thread_world import DESIGN, tank
 
@@ -60,6 +60,7 @@ def concluded(*premises):
 
 class ProjectWorldTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.home = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch("pathlib.Path.home", return_value=self.home))
         self.contexts = []

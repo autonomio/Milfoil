@@ -1,6 +1,7 @@
 import {certainty, stamp} from "./figures.js";
 import {svg} from "./plot.js";
 import {visual} from "./visuals.js";
+import {used} from "./used.js";
 
 const endpoint = "/api/v1/shares";
 const count = n => n+" turn"+(n === 1 ? "" : "s");
@@ -222,8 +223,28 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
     clear();
     message("This snapshot is no longer available.");
   }
-  function approach(page, {design,formulation,limits,no_run,checks=[]}) {
-    design=formulation||design;
+  // What each lens showed, then all of them together, as the desk gives it.
+  function looks(page, {answer:{through,together},broken}) {
+    for (const {lens,sees,blind} of through||[]) {
+      add(page,"h4","","Through "+(lenses[lens]?.name || lens));
+      add(page,"p","",sees);
+      add(page,"p","muted",blind);
+    }
+    for (const {lens,fault,url,number} of broken||[]) {
+      add(page,"h4","",(lenses[lens]?.name || lens)+" is broken");
+      add(page,"p","muted","It fails on its own worked example. "+fault);
+      const link = add(page,"a","link",number ? "Ticket "+number+" on GitHub" : "Post its ticket on GitHub. It is filled in");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+    }
+    if (together) {
+      add(page,"h4","","All together");
+      add(page,"p","",together.sees);
+    }
+  }
+  function approach(page, turn) {
+    const {formulation,limits,no_run,checks=[]} = turn, design = formulation||turn.design;
     if (!design && !checks.length) return;
     const panel = add(page,"details","share-approach");
     add(panel,"summary","","Approach and checks");
@@ -234,11 +255,13 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
       add(facts,"dd","",text);
     }
     if (design) {
-      fact("Lenses",design.lenses.map(id => lenses[id]?.name || id).join(" · ") || "None selected");
-      fact("Solvers",design.solvers.map(id => solverNames[id] || id).join(" · ") || "None selected");
+      const nameOf = id => lenses[id]?.name || solverNames[id] || id;
+      const all = used(turn), list = rows => rows.map(({id,ran}) => nameOf(id)+(ran ? " · Ran" : " · Did not run")).join("\n");
+      fact("Lenses",list(all.lenses) || "None selected");
+      fact("Solvers",list(all.solvers) || "None selected");
       fact("Conditions",design.rubric);
       fact("Basis",formulation?.basis);
-      for (const {item,reason} of limits||[]) fact(item+" omitted",reason);
+      for (const {item,reason} of limits||[]) fact(nameOf(item)+" did not run",reason);
     }
     if (!checks.length) fact("No calculation",no_run?.reason||"None recorded");
     for (const {purpose,response} of checks) {
@@ -307,8 +330,12 @@ export function mountSharing({request,getState,render,notice,visuals={},lenses={
       if (input) add(page,"p","link",input);
       add(page,"h3","",answer.title);
       add(page,"p","",answer.insight);
+      looks(page,turns[i]);
       approach(page,turns[i]);
+      // The readings already say what their own plots show.
+      const read = [...answer.through||[],answer.together].filter(Boolean);
       for (const element of answer.elements || []) {
+        if (element.kind === "plot" && read.some(look => look.check === element.check && look.display === element.display)) continue;
         if (element.kind === "visual" && visuals[element.form]) {
           const block = add(page,"figure","mf-figure");
           add(block,"figcaption","",element.title);

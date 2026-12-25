@@ -6,7 +6,7 @@ from milfoil.inquiry import fits
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import experiments, inquiry_view
-from test_inquiry import Inquiry, answer, send
+from test_inquiry import Inquiry, answer, send, without_lenses
 
 DESIGN = dict(lenses=["oscillation"], solvers=[], rubric="Keep the swing small")
 FIGURE = dict(kind="plot", title="How far the mass swings", check=0, display="amplitude_m")
@@ -90,7 +90,8 @@ class NextTurn(unittest.TestCase):
         stiff = row["predictions"][STIFF]["amplitude_m"]
         send(desk, "view", layout=dict(inspect=dict(element=0, index=0, case=SOFT, reading=reading)))
         send(desk, "turn", text="So which is it?")
-        done = send(desk, "respond", reply=answer(discussion=True))
+        with without_lenses():
+            done = send(desk, "respond", reply=answer(discussion=True))
         body = json.loads(json.dumps(pack(done["thread"], done["layout"])))
 
         def forged(change):

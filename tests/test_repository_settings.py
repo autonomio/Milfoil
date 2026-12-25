@@ -14,13 +14,14 @@ from milfoil import chat, repository
 from milfoil.inquiry import Reply
 from milfoil.sync import chat_database, pin_path
 from milfoil.workbench import REPOSITORIES, serve
-from test_inquiry import answer
+from test_inquiry import answer, without_lenses
 from test_repository import NAME, REPO
 from test_thread_sync import wait_for
 
 
 class RepositorySettingsTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.home = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch("pathlib.Path.home", return_value=self.home))
         self.path = self.home / "desk.sqlite"

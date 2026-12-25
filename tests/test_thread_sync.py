@@ -11,7 +11,7 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
-from test_inquiry import DISCUSSION
+from test_inquiry import DISCUSSION, without_lenses
 from milfoil.artifacts import build_folder
 from milfoil.inquiry import Inquiry, context_for
 from milfoil.manifest import digest
@@ -46,6 +46,7 @@ def wait_for(desk, status):
 
 class ThreadTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.home = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch("pathlib.Path.home", return_value=self.home))
         self.path = self.home / "desk.sqlite"

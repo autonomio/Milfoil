@@ -145,6 +145,7 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
 #criterion { flex:1; overflow:auto }
 .item { display:flex; align-items:flex-start; padding:5px 4px; gap:12px; font-size:17px; cursor:pointer; user-select:none }
 .item:hover, .item:has(:checked) { color:var(--blue) }
+.item:has(:disabled) { color:var(--muted); cursor:default }
 .item input { margin-top:4px; accent-color:var(--blue); width:16px; height:16px; flex:none }
 .lenses .item { align-items:center; gap:9px; padding:3px 4px; min-height:25px; font-size:15px; line-height:1.2; border-radius:5px }
 .lenses .item input { width:14px; height:14px; margin:0 }
@@ -154,10 +155,24 @@ input[type=search], #rubric { background:var(--panel); padding:10px 12px; border
 /* What the shown turn used, beside what the next turn will use. */
 #setup-note, #grades { margin:0; color:var(--muted); font-size:14px; line-height:1.35 }
 #grades { font-size:13px }
-.item .used {
+.item .ran-in {
   margin-left:8px; padding:1px 6px; border:1px solid var(--edge); border-radius:999px;
   color:var(--blue); font-size:12px; letter-spacing:.02em; white-space:nowrap
 }
+/* What ran in a turn: a line that says it, then every lens and solver by name. */
+.used { margin-top:22px; max-width:66ch }
+.used .used-line { margin:0; color:var(--ink); font-size:17px; line-height:1.45 }
+.used .used-list { display:flex; flex-wrap:wrap; gap:6px 16px; margin:10px 0 0; padding:0; list-style:none; font-size:15px; line-height:1.4 }
+.used-list li { display:inline-flex; align-items:center; gap:6px; color:var(--muted) }
+.used-list li svg { width:13px; height:13px; flex:none }
+.used-list li.ran { color:var(--ink) }
+.used-list li.ran svg { color:var(--blue) }
+.used-state { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.used-more { margin-top:10px; font-size:15px; line-height:1.5 }
+.used-more summary { color:var(--blue); cursor:pointer }
+.used-more p { margin-top:8px !important; color:var(--muted) }
+.used-more dt { margin-top:12px; color:var(--ink) }
+.used-more dd { margin:2px 0 0; color:var(--muted) }
 /* What a lens or solver is for, once the pointer has rested on its name. */
 .item-tip {
   position:fixed; z-index:6; pointer-events:none; width:min(288px,100% - 16px); padding:10px 12px;

@@ -6,7 +6,7 @@ import unittest
 
 from milfoil.portable import pack, unpack
 from milfoil.workbench import API, board_turn, board_view, serve
-from test_inquiry import DESIGN, PLOT, Inquiry, answer, checks, send
+from test_inquiry import DESIGN, PLOT, Inquiry, answer, checks, send, without_lenses
 import test_futures
 import test_rerun
 
@@ -22,7 +22,8 @@ def library():
     desk, tank = test_rerun.answered()
     send(desk, "new")
     send(desk, "turn", text="What sets the level?", design=DESIGN)
-    return desk, tank["thread"], send(desk, "respond", reply=answer(MAP, TEXT))["thread"]
+    with without_lenses():
+        return desk, tank["thread"], send(desk, "respond", reply=answer(MAP, TEXT))["thread"]
 
 
 class Board(unittest.TestCase):
@@ -112,6 +113,7 @@ class Panel(unittest.TestCase):
                 board_turn(desk, query)
 
     def test_a_written_answer_shows_the_argument_the_canvas_draws_for_it(self):
+        self.enterContext(without_lenses())
         desk = Inquiry()
         send(desk, "turn", text="What is it?", design=DESIGN)
         state = send(desk, "respond", reply=answer(TEXT))
@@ -139,6 +141,7 @@ class Forking(unittest.TestCase):
         self.assertEqual(send(desk, "respond", reply=answer(PLOT, discussion=False))["thread"]["phase"], "ready")
 
     def test_forks_with_a_reply_of_your_own_or_with_nothing_yet(self):
+        self.enterContext(without_lenses())
         desk, tank, _ = library()
         mine = send(desk, "fork", thread=tank["id"], text="What if it leaks?", layout=dict(focus=0))["thread"]
         self.assertEqual((mine["turns"][-1]["input"], mine["turns"][-1]["selected"]), ("What if it leaks?", ""))

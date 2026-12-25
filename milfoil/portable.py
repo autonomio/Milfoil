@@ -16,6 +16,7 @@ from .inquiry import (Answer, Design, Formulation, KeptPull, KeptRerun, Layout, 
 from .manifest import Manifest, Record, canonical, digest, require_json
 from .project_world import Pin
 from .public_data import MAX_SOURCES, Source
+from .ticket import Ticket
 from .tracing import destination
 from .world import check_update
 
@@ -47,6 +48,7 @@ class _Turn(Record):
     design: Design
     formulation: Formulation | None = None
     limits: list[Limit] = []
+    broken: list[Ticket] = []
     partial: bool = False
     replayed: bool | None = None
     no_run: NoRun | None = None
@@ -246,7 +248,8 @@ def _check_thread(thread):
             follow_up.validate_saved(thread["turns"][:n - 1], raw, turn.follow_up)
         if ("limits" in raw or turn.replayed is not None or (turn.formulation and turn.checks)
                 or any(c.template or c.request["operation"] in ("investigate", "phenomenon", "behavior") for c in turn.checks)):
-            _coverage(design, [c.request for c in turn.checks], turn.limits, partial=turn.partial)
+            _coverage(design, [c.request for c in turn.checks], turn.limits, partial=turn.partial,
+                      broken={item.lens for item in turn.broken})
             if any(not c.response.ok for c in turn.checks):
                 raise ValueError("A failed request cannot establish a completed run")
         if turn.no_run and (turn.checks or not turn.answer or not turn.no_run.reason.strip()):

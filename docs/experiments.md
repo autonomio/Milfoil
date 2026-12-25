@@ -41,7 +41,7 @@ Edit the child before running it to test a change. Source files can be JSON or s
 | `hypotheses` | Named alternatives binding the same uncertain inputs to different values. Only explicit probabilities in `design.prior` carry probability mass. |
 | `worlds` | Generate [causal alternatives](#generate-causal-worlds) from a common table of action and outcome counts |
 | `displays` | Distinct outputs to retain, in their declared units |
-| `steps` | Optional ordered downstream models. A link connects an earlier output to an input of the same unit. Other downstream inputs and outputs use `step.field` names. |
+| `steps` | Optional ordered downstream models. A link connects an earlier output to an input, as it is in the same unit or through a [translation](#join-lenses-in-different-units). Other downstream inputs and outputs use `step.field` names. |
 | `sweep` | `mode` defaults to `exact`, `budget` to 10,000 representative evaluations, `seed` to 0 and `retain` to 64 records per collection. Use zero retention for aggregates alone. |
 | `targets` | Inclusive minima or maxima on displays, combined by conjunction |
 | `crossing` | Optional decimal places for a continuous probability crossing on a known monotone axis |
@@ -50,7 +50,22 @@ Edit the child before running it to test a change. Source files can be JSON or s
 | `design` | Optional prior, probes, cost unit, measurements, held-out tests, policy or preference snapshot |
 | `claims` | Optional independent [solver bindings](plans.md) for the stated question |
 
-Each free input has exactly one source. The compiler rejects missing inputs, overlapping roles, unknown fields and links that would require implicit unit conversion. An input that a lens gained later may stay unstated. The plan then records its neutral value under `neutral`, and the result equals that of the earlier equation. The [controller example](../examples/experiments/controller.yaml) connects a command to a thermal store and looks for a rise followed by a plateau. Each setting starts fresh. Time evolution needs explicit state inputs or a model that implements it.
+Each free input has exactly one source. The compiler rejects missing inputs, overlapping roles, unknown fields and plain links between different units. An input that a lens gained later may stay unstated. The plan then records its neutral value under `neutral`, and the result equals that of the earlier equation. The [controller example](../examples/experiments/controller.yaml) connects a command to a thermal store and looks for a rise followed by a plateau. Each setting starts fresh. Time evolution needs explicit state inputs or a model that implements it.
+
+### Join lenses in different units
+
+What one lens gives is often what another starts from, though each counts it in its own unit. A translation says how the one becomes the other, so the unit changes in plain sight:
+
+```yaml
+model: balance
+steps:
+  - name: water
+    model: heat
+    links:
+      C: {output: volume, times: 4186, reason: Each litre takes 4186 J to warm by one kelvin.}
+```
+
+The input is `plus + times × output`. Leave out `plus` for 0 and `times` for 1. Set `whole: true` for an input that counts, and the result is rounded to the nearest whole number. `reason` is required and stays in the receipt. A translated value outside the lens's domain stops the run and names the value it was fed.
 
 ## Native sweep execution
 
@@ -176,7 +191,7 @@ Milfoil compares the displayed actions for one future occasion, treating a highe
 
 In the couple example, listening wins outright in five worlds and ties for best in three. Its worst regret is zero. Even learning the exact world would add nothing to the chance of success from choosing optimally. This conclusion depends on the invented counts and alternatives. Changing the `otherwise` rates can change the choice.
 
-Read `result.worlds.decision` in the receipt or open Evidence in the workbench.
+Read `result.worlds.decision` in the receipt or open Evidence in the workbench. Beside the reading of the causation lens, the workbench draws the lowest, expected and highest chance of every action, across the worlds still possible. Without weights the mark is the chance nearest the action's own record.
 
 - An action's regret in a world is the gap between its success probability and the best available one. A gap of 0.05 means five percentage points. `robust` lists actions with zero regret in every remaining world. `minimax_regret` lists actions with the smallest worst gap, including ties.
 - Without a prior these comparisons use every generated world. With a design they use worlds with positive posterior weight. `best_expected` maximizes weighted success. Its expected regret is `perfect_information_value`, the maximum gain from knowing the world. A contradictory observation leaves the decision null.

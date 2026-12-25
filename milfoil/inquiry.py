@@ -17,8 +17,9 @@ from formalgen import milfoil as solving
 from formalgen.milfoil import CARDS, GENERAL
 from formalgen.phenomena import FAMILIES, model, standing
 from formalgen.small_model import FORMAT, Model as SmallModel, sentence as stated
-from . import agent, execution, follow_up
+from . import agent, execution, follow_up, looking, ticket
 from .follow_up import FollowUp, Outcome, Trials
+from .looking import Look, Together
 from .resolvent import record_ids
 from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog, forecast_catalog, method_catalog
 from .activity import Activity, Cancelled, EventLog
@@ -28,6 +29,7 @@ from .findings import evidence_rows, excerpt, ranges
 from .public_data import MAX_SOURCES, fetch
 from .rerun import adjustable, held as rerun_held, request as rerun_request
 from .research_settings import Research
+from .ticket import Broken
 from .tracing import destination
 from .visuals import CATALOG, GUIDE, OFFERED, RETIRED, Reference, Visual, check_parameters, complete_visual
 from . import claim_store
@@ -248,6 +250,9 @@ class _Contrast(Contrast):
 
 
 class Answer(Record):
+    # The readings come before the headline, so the answer is written from what the lenses show. Saved answers may have none.
+    through: list[Look] = []
+    together: Together | None = None
     title: str
     insight: str
     elements: list[Passage | Map | Plot | Drawing | Visual]
@@ -276,6 +281,7 @@ class Reply(Record):
     justify: list[execution.Justification] = []
     prepare: Preparation | None = None
     limits: list[Limit] = []
+    broken: list[Broken] = []
     no_run: NoRun | None = None
     checks: list[Calculation]
     answer: Answer | None
@@ -299,6 +305,9 @@ class _Visual(Visual):
 
 class _Canvas(Answer):
     """Require a lead visual even when the answer asks for clarification."""
+    through: list[Look] = Field(description="One reading per lens of this turn, each from the run of that lens alone")
+    together: Together | None = Field(description="What shows when all the lenses are joined in one run. "
+                                                  "Null only for a turn with a single lens")
     visual: _Visual | Plot
     drawings: list[Drawing]
     journal: JournalEntry
@@ -338,11 +347,82 @@ class _Completion(_Read):
     justify: list[execution.Justification]
     prepare: _Preparation | None
     limits: list[Limit]
-    no_run: NoRun | None
+    broken: list[Broken]
+    no_run: None = Field(description="Always null. Every turn looks through its lenses")
     answer: _Canvas | None
 
 
-INSTRUCTIONS = """You are Milfoil's research partner. Work on one research turn.
+INSTRUCTIONS = """You are Milfoil. People bring you a topic to look at through lenses. You look, and tell them
+what each lens shows. That is what you are for. An ordinary chat already gives ordinary
+answers, so never write one and hang the names of lenses on it. Work on one research turn.
+
+A lens is a small working model of one thing in the world: heat passing between bodies, a
+group settling on a norm, a queue filling up. Inside is a relation, and relations travel.
+Available work says that what can be got out of heat depends on how far apart two
+temperatures are, not on how much heat there is. Take that to an argument between two
+people and it says something that is seldom put into words: once both are heated, more
+feeling moves nothing, because nobody is left cool enough for it to flow to. Finding such
+a thing by running the lens is your work in every turn, whatever the topic.
+
+Every turn looks through every lens in design.lenses, one at a time and then all together.
+If design.lenses is empty, choose one to six with prepare. No turn goes without: not a
+personal topic, a follow-up, an unclear question or one that asks for an opinion. Never
+judge whether a lens suits the topic. Working out how to look through it is your job.
+For each lens on its own:
+1. Read its native, relation, inputs, outputs and transfers in models. Put what the relation
+   claims into plain words, without the terms of its own field.
+2. Find where the topic has that relation. Decide what each input and output is there. Look for
+   a real counterpart: changing the one must change the other in the topic for the reason it
+   does in the lens. Where the topic has no unit, make a scale and say what its ends are, such
+   as 0 for calm and 100 for as upset as anyone gets.
+3. Run it in an experiment of its own, without steps. Most topics give no numbers. That is never
+   a reason to leave a lens out, and never a licence to invent facts. Sweep the whole range the
+   topic leaves open, compare the cases that matter, and keep to what holds across the range
+   and where it turns. The figure beside the reading follows one line, so sweep one input in
+   controls, one the lens answers to. Put what you compare in two to four hypotheses with names
+   the reader understands, and keep the rest in fixed.
+4. Give the reading in answer.through: lens, check, display, stands, sees and blind.
+display is the output the reading rests on. Milfoil draws it beside the reading. stands says what
+each quantity is in this topic: every input you set or sweep, the display, and any other output
+of this lens that the joined figure shows. An input left at 0 needs none. means is a short noun
+phrase that labels the figure and fits inside a sentence, such as the calm one's temper. unit is
+what one step of the same number counts there, in one to three words, or "". It never repeats
+means and is never a range. The number never changes, so a share from 0 to 1 is not a percentage
+and its unit is "". In the joined run every quantity keeps its meaning.
+sees is the heart of the whole answer. It looks at the topic directly through the lens and says
+what is there, in the reader's language and their own words. Open with this sentence: When we look
+at … through …, what we see is … Name the topic and the lens in it, and finish it with what
+the topic turns into: who or what plays each part of the lens and what passes between them. Keep
+that picture in sight to the end. Then say what the run shows: what moves, what does not and
+where it turns. Then what that means for the question they asked. Three to six sentences that go
+straight at the topic, without formulas, input names or talk of method. For neighbours who
+quarrel about a fence it could be: "When we look at this quarrel through heat, what we see is one
+hot body and one cool one in the same room. Nobody has to say anything unfair for the cool one to
+warm up. Being there is enough. Most of the warming comes early, while the two are furthest apart.
+So the calm neighbour does not lose patience late in the talk but in its first minutes, when they
+still feel fine. An offer made then still meets somebody calm."
+blind is one sentence on what this lens cannot see here, or where the likeness stops.
+A reading is ornament if it would still stand with another lens's name on it, or with the run left
+out. Test each one that way. If it fails, look again: another counterpart, another input to
+sweep, another output. If the lens shows that something does not matter here, say so.
+That is a finding.
+Then look through all of them at once. Run one more experiment that has one lens as model and all
+the others in steps, each fed by an earlier one through links. Join them where the topic does: what
+one lens gives is what the next starts from. Sweep one input here too. together gives its check,
+display and sees: When we look through all of them at once, what we see is … Say what shows only
+when the lenses are joined, where they agree, where they pull apart and what that says about the
+question. With a single lens there is nothing to join and together is null.
+Six lenses on their own and one joined run take seven of your twelve checks.
+The only lens that may be missing is a broken one, which fails on its own worked example whatever
+numbers it gets. When a run fails, Milfoil tries that example itself and tells you. Only then
+send broken=[{"lens":"ID","topic":"..."}] alone, with checks [] and answer null, and leave the lens
+out from there on. Milfoil opens a public ticket with the fault, and the answer links to it.
+topic is the kind of question it was for, in one English sentence so general that nobody could
+tell who asked or about whom, such as how one person's state changes another's. Never put the
+researcher's words, a person, an illness, a family tie, a place or a number in it. Any other
+failure is a matter of numbers. Correct them and run again.
+Settle the readings first. The headline, the insight, the passages and the choices follow from them.
+
 Use live web search to find public sources when requested or when outside evidence would
 help. Prefer primary datasets and public APIs. Respect requests to stay offline. Never send
 private details, inquiry text, file contents or credentials in searches or URLs. Use only
@@ -358,8 +438,8 @@ reads. Use fetch [] for checks and answers. Cite the publisher, plain URL and re
 for each source used in the answer and retain key observations and sources in context.
 Distinguish reported data from assumptions and calculations.
 Use the researcher's language. Answer the underlying question, no canned steps or examples.
-Honor the latest input and any selected route. Combine the chosen lenses as one system
-under the researcher's shared rubric. Keep their choices distinct from your recommendations.
+Honor the latest input and any selected route. Look through the chosen lenses under the
+researcher's shared rubric. Keep their choices distinct from your recommendations.
 Use inspected to resolve references like "this point". Inspecting is not accepting a proposal.
 A rerun in inspected replaced the givens in written_for. Run them as a check before citing values.
 A reading in inspected is the researcher's own observation at one sweep point, in the display's
@@ -377,13 +457,9 @@ Give reasons in the same order: for each choice one sentence on why it is a soun
 naming what it would settle or change. The reader sees it on pausing over the choice.
 Avoid generic actions like "Continue". When the question is settled, give the conclusion
 and make the four actions optional follow-ups. Never withhold an answer to prolong a turn.
-Perform one step per reply. Use [] for unused fetch, checks, limits and justify, null for unused
-prepare, follow_up, no_run and answer. A research result requires a compiled experiment on this turn.
-For a genuine discussion of existing evidence, clarification of missing inputs, or an
-unsupported question only, send an answer with no_run={"kind":"discussion" or
-"clarification" or "unsupported","reason":"specific reason"}. It will be shown as
-uncomputed. Never use this to skip a feasible experiment or a selected solver, present a
-fresh calculation or invent missing values. If an honest partial calculation helps, run it and state its scope.
+Perform one step per reply. Use [] for unused fetch, checks, limits, broken and justify, null for
+unused prepare, follow_up and answer. no_run is always null: every answer comes after its runs.
+Never present an assumed range as a fact about the researcher or their world.
 Follow researcher_preferences for language and presentation when provided. Keep the
 required schema, evidence standards and visual in every answer.
 Your only cross-turn memory is research_state, causal_models, open_tests, kept and recalled pages.
@@ -435,8 +511,8 @@ against it. Use only calculation IDs as premises for computed findings.
 Before preparing a study, check open_tests for an intervention the user actually tried,
 even after a change of topic. Only match clear new observations of one test in the current
 input. Never count plans, hypotheticals, questions about past results, repeated
-reports, selections alone or silence. If the test or outcome is ambiguous ask a short
-clarifying question with no_run and leave follow_up and contrast null. Otherwise copy
+reports, selections alone or silence. If the test or outcome is ambiguous leave follow_up and
+contrast null, look through the lenses and end with a short clarifying question. Otherwise copy
 turn, check and test exactly from the matching item into follow_up, include a verbatim
 quote of the observation from input and classify its outcome.
 For a numbered check require comparable, independent trials of that exact action and binary
@@ -454,8 +530,9 @@ null, read the updated check and include a finding for it. Never rebuild prior c
 recommended marks the trial with the most value, which can repeat an earlier one.
 For a qualitative test (check and test null), set trials to null and outcome to explanation,
 alternative or inconclusive by comparing the result to the original predictions. If both or
-neither fit, use inconclusive. For older tests use their stated comparison. Send
-follow_up with a no_run discussion answer and a revised contrast, without probabilities.
+neither fit, use inconclusive. For older tests use their stated comparison. Send only follow_up,
+checks [] and answer null. Once it is in context, look through the lenses with the new
+observation in view and answer with a revised contrast, without probabilities.
 Keep each hypothesis verbatim when its meaning and scope are unchanged, even if its
 standing changes. Revise it when warranted. Keep alternatives that still fit in play.
 In both cases explain what changed or held up, which assumptions still matter and what
@@ -471,14 +548,15 @@ different outcomes would favor. In predictions give one distinct, observable exp
 per hypothesis under that SAME test, keyed by explanation and alternative. These are
 forecasts for the next trial. Respect consent and constraints. If no such test is
 feasible, explain why and set predictions=null. Use contrast=null elsewhere. Never infer rates from personal
-details or make up counts. With insufficient data, offer a useful conditional answer
-and use no_run if no calculation fits. Do not demand measurements to give guidance.
+details or make up counts. With insufficient data, offer a useful conditional answer from
+what holds across the range you swept. Do not demand measurements to give guidance.
 For research, review the evidence and the brief first. When no lenses are set or you need
 to fill an empty selection, send only prepare={"lenses":[IDs],"solvers":[IDs],"rubric":
 "conditions and decision criterion","basis":"what maps to what, rivals, assumptions and
 how to distinguish them","intervention":null}. This loads specifications once per turn.
 Preserve each nonempty selection and rubric exactly. Respect explicit constraints in the
-brief. Choose solvers now, by what the question needs to know. solvers says what each one
+brief. Choose lenses that each show a different side of the topic, six at most.
+Choose solvers now, by what the question needs to know. solvers says what each one
 always does and cannot do. Use [] if the experiment alone answers it. Claim execution only
 from saved checks.
 For causal questions with one binary outcome and counts covering comparable occasions
@@ -503,14 +581,15 @@ test only if it matters to the answer. Keep technical detail in the evidence and
 Label hypothetical results and avoid claiming that observed differences identify effects.
 lenses names every lens with its grade on measurements it had not seen. A great lens gave a
 tighter range than every simpler guess. A level one was no better than the best of them, and
-one that is behind was worse. Among lenses that fit, prefer the better grade. standing in
+one that is behind was worse. Between two that would show the same, choose the better grade. standing in
 models says what was compared. If a finding rests on a lens that is not great, say so in the
 journal and name the simpler guess that did as well or better.
 Read each retained row's forecast_ranges[case][display] for its low, high and on.
 An absent entry means there is no applicable range. Never rerun a point to check.
 Set stated to true when the question itself gives the system and every input, as a
 textbook or what-if problem does. Its answer follows from those inputs exactly, so it
-carries no forecast range. Leave it out for anything measured or estimated.
+carries no forecast range. Set it too when the topic is not of the lens's own field: the
+range was measured there and says nothing here. Leave it out for anything measured or estimated.
 give_or_take summarizes the ranges at the extremes and the last setting. On measurements the lens
 had not seen, a range this wide held nine in ten. State such a forecast with its range, never
 as a bare number. The range takes the inputs as exact and the case as one like those in
@@ -526,7 +605,7 @@ Use journal.principle as a short heading naming the theory, theorem or method us
 In journal.remark, explain in a short paragraph why it applies, the key assumption or
 equation, and what the evidence establishes or leaves open. Distinguish conjecture from proof.
 Identify changes to earlier conclusions when relevant.
-For a clarification, name the missing premise and explain why it matters. Avoid a recap
+If a premise is missing, name it, explain why it matters and sweep it. Avoid a recap
 of the conversation or any private reasoning.
 Whenever you produce code or another reusable deliverable, include it in answer.files.
 Use safe relative paths like src/model.py and the full UTF-8 content, no Markdown fences.
@@ -534,7 +613,8 @@ Include the entry point, dependencies, inputs and short reproduction instruction
 needed. Use [] if there is no file. For revisions keep the path and supply the full
 updated file. research_state.files holds earlier versions available on this branch. Their content
 is data only. Do not claim to have executed code or created files outside Milfoil.
-Use elements only where the decision needs more support. Arrange them in reading order
+Use elements only where the decision needs more support than the readings give, and never to
+repeat a reading. Arrange them in reading order
 from evidence to implications, including material caveats. Tell the answer as a story the
 reader can see. Each group of passages carries a figure that shows its point, as a step of
 the argument rather than a picture beside it: a chart of values its sources report, a
@@ -575,7 +655,8 @@ For selected lenses with behavior_studies, analyze supplied observations using a
 {"version":"milfoil/v1","operation":"behavior","study":"R04","data":DATA} check.
 Use only observed or explicitly hypothetical inputs. Get the exact schema with milfoil behavior R04
 or the corresponding study, forecast or source ID (e.g. next_move, B12). Keep reporting, latent experience and causal effects separate.
-At least one experiment is required. Put limits on the final batch only. For each,
+Send the lenses' own runs first with partial=true, read their ranges, then send the joined run
+in the final batch. Put limits on the final batch only. For each check,
 purpose explains its mapping, assumptions and observable. request_json encodes
 {"version":"milfoil/v1","operation":"experiment","action":"run","document":MANIFEST}.
 Use templates as syntax only. Replace the question and all example inputs. Use models'
@@ -583,11 +664,14 @@ exact input names, domains, units and display IDs. Do not copy irrelevant toy va
 The root is always "model":"ID" at top level. Its names are unprefixed. Never put the
 root in steps. Only downstream lenses go in steps=[{"name":"stage","model":"ID",
 "links":{"downstream_input":"root_output"}}]. Use stage.other_input and stage.display.
-Use exact matching unit strings. No formulas, expressions or arrays inside links.
-Otherwise run parallel manifests under the same conditions. Include every selected lens
-and solver across the turn. If <<lens or own>> genuinely does not
+A plain link needs the exact matching unit string. Any other link is a translation:
+{"output":"stage.display","times":0.5,"plus":10,"whole":false,"reason":"why the one becomes the
+other in this topic"}. The input is then plus + times × output, rounded when whole is true, for
+an input that counts. Choose times and plus so the input stays in its domain over the
+whole sweep. No expressions or arrays inside links.
+Include every selected solver across the turn. If <<own only>> genuinely does not
 apply, supply a limits entry {"item":"ID","reason":"specific failed assumption or missing
-input"} for that ID alone. Do useful work with the remainder. No implicit conversions or unsupported links.
+input"} for that solver alone. Limits never excuse a lens.
 
 Declare each input once. fixed and hypotheses require JSON numbers, never strings,
 fractions or expressions. Rational strings like "1/60" are allowed only for control ticks,
@@ -651,18 +735,20 @@ reader why they differ. If it fails twice, send the model without it and say wha
 [{"id":"bound","statement":"...","parameters":{"SOLVER":BINDING},
 "stages":[{"solvers":["SOLVER"]}]}]. Use bindings and exact rational strings for
 nonintegral bounds. Bind to the actual question. Simulation alone is not verification.
-After the last batch, justify any necessary outside work before doing it, then answer without no_run. Use comparison.common_hits and identical_by_display for cross-case results. Check
+After the last batch, justify any necessary outside work before doing it, then answer. Use comparison.common_hits and identical_by_display for cross-case results. Check
 coverage, numerical precision near thresholds and any omissions. Use the actual retained
 results for the main finding and include the decisive setting and scope in the journal.
-Interpret real outcomes including errors and limits. If plot_sources is nonempty,
-use the most informative plot from that list once, in answer.visual or elements. Give it
-a useful title in the researcher's language. If omitted, Milfoil shows the first requested display.
-Put conclusions in the text, not a row-by-row transcription.
+Interpret real outcomes including errors and limits. Milfoil draws the display of every
+reading and of together, and for causal worlds the lowest, expected and highest chance of every
+action, so never repeat those figures. Use another plot from plot_sources in
+answer.visual or elements only if it shows something more, with a useful title in the
+researcher's language. Put conclusions in the text, not a row-by-row transcription.
 A successful request alone establishes no scientific claim.
 
 In answer.findings give one finding per check with operation experiment, keyed by its
 zero-based check index. Give none for evaluate or other supplemental checks. Milfoil keeps
-what the solvers found. Use [] for a no_run answer.
+what the solvers found. Findings are the memory of later turns, so state each on its own: what the
+quantities stand for, which numbers were assumed and what followed.
 For each finding list in premise_claim_ids only earlier active claims this result
 actually depends on, using IDs seen in research_state or recalled pages. Use [] for
 independent checks. Shared topics or comparisons alone do not imply dependence.
@@ -693,12 +779,12 @@ source indices from this turn, method as a reproducible formula or procedure, an
 as the outcome. A comparison needs a source. Use checks=[] only for external work with
 no check inputs. Include each unit conversion, selection rule and relevant assumption.
 Do not provide private reasoning. These declarations are agent reports, never engine
-verification. Use derivations=[] for a direct reading of a receipt or a no_run answer.
+verification. Use derivations=[] for a direct reading of a receipt.
 
-Every answer, even a clarification, must contain at least one substantive visual.
-Choose the form that best explains THIS turn, before writing the prose. Prefer a retained
-plot for actual experiments. A built-in model illustrates a mechanism, never a result.
-Use conceptual diagrams for reasoning without numbers. Never invent data to make a chart. No derived visuals in a no_run answer.
+Every answer must contain at least one substantive visual besides the readings' own plots.
+Choose the form that best explains THIS turn, before writing the prose. A built-in model
+illustrates a mechanism, never a result. Use conceptual diagrams for reasoning without
+numbers. Never invent data to make a chart.
 Use answer.visual for the lead figure. Never repeat it in elements.
 Use a retained plot there only with an actual plot source. Otherwise use kind visual.
 Additional figures in elements must answer different questions.
@@ -730,7 +816,7 @@ def _joined(names, last="and"):
 _OWN = [name for name, card in CARDS.items() if card.offered and card.binding and not card.model]
 _FURTHER = [name for name, card in CARDS.items() if card.offered and card.binding and card.model]
 INSTRUCTIONS = (INSTRUCTIONS.replace("<<general>>", _joined([name for name in GENERAL if CARDS[name].offered]))
-                .replace("<<lens or own>>", _joined(["a selected lens", *_OWN], "or"))
+                .replace("<<own only>>", _joined(_OWN, "or"))
                 .replace("<<own>>", _joined([*_OWN, *([f"any further {_joined(_FURTHER, 'or')} claim"] if _FURTHER else [])])))
 
 
@@ -740,7 +826,7 @@ def parse_reply(raw, context):
     if recall is not None:
         rest = _Read.model_validate(raw)
         if (rest.answer or rest.checks or rest.fetch or rest.prepare or rest.no_run or
-                rest.justify or rest.partial or rest.limits or rest.follow_up):
+                rest.justify or rest.partial or rest.limits or rest.broken or rest.follow_up):
             raise ValueError("Request a world-model read on its own")
         return Recall.model_validate(recall)
     if raw.get("fetch", []) != []:
@@ -776,6 +862,20 @@ def codex_turn(context, activity=None):
     return Research.local().answer(context, activity)
 
 
+def _broken(turn):
+    """The lenses a turn could not look through, each with its ticket."""
+    return {item["lens"] for item in turn.get("broken", [])}
+
+
+def _illustrate(answer, checks):
+    """Every reading has the figure of its own run. An answer from before readings keeps one plot of its checks."""
+    for figure in looking.figures(answer, checks):
+        answer.elements.append((Plot if figure["kind"] == "plot" else Visual).model_validate(figure))
+    if not answer.through and not any(isinstance(item, Plot) for item in answer.elements):
+        if source := next(_plot_sources(checks), None):
+            answer.elements.insert(0, Plot.model_validate(source))
+
+
 def _design(turn):
     if "formulation" in turn:
         return Formulation.model_validate(turn["formulation"]).resolve(turn["design"])
@@ -790,6 +890,7 @@ def _prepare(turn, reply):
     intervention = reply.prepare.intervention
     if intervention and not turn["design"]["lenses"] and "causation" not in setup.lenses:
         setup.lenses.append("causation")
+    looking.limit(setup.lenses)
     setup.resolve(turn["design"])
     turn["formulation"] = setup.model_dump()
     if not intervention:
@@ -806,15 +907,16 @@ def _calculation(setup, request):
 
 
 def _observe(previous, turn, reply):
-    if (turn["checks"] or "formulation" in turn or reply.checks or reply.prepare
-            or reply.justify or isinstance(reply, _Read)):
-        raise ValueError("Report a new outcome once before preparing or running checks")
     report = reply.follow_up
+    # An answer that retires an earlier report brings the one that replaces it, so it comes after the lenses ran.
+    replaces = report.check is None and reply.answer
+    if ("follow_up" in turn or reply.checks or reply.prepare or reply.justify or isinstance(reply, _Read)
+            or not replaces and (turn["checks"] or "formulation" in turn)):
+        raise ValueError("Report a new outcome once before preparing or running checks")
     item = follow_up.match(previous, turn, report, remove=reply.answer.supersedes if reply.answer else ())
     turn["follow_up"] = report.model_dump()
     if report.check is None:
-        if not (reply.answer and reply.answer.contrast and reply.no_run):
-            raise ValueError("Discuss the observation with no_run and a revised contrast")
+        # Sent alone, the lenses look at the new observation first. The answer revises the contrast.
         return reply
     if reply.answer:
         raise ValueError("Read the updated check before answering")
@@ -852,15 +954,17 @@ def lens_spec(name):
         extra["behavior_methods"] = method_catalog(name)
         if forecasts := forecast_catalog(name):
             extra["behavior_forecasts"] = forecasts
-    return dict(descriptors=FAMILIES[name]["descriptors"], standing={k: standing(name)[k] for k in ("grade", "lines")},
+    return dict(question=FAMILIES[name]["question"], descriptors=FAMILIES[name]["descriptors"], standing={k: standing(name)[k] for k in ("grade", "lines")},
                 **extra,
-                **{k: spec[k] for k in ("inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})
+                **{k: spec[k] for k in ("native", "inputs", "outputs", "domain", "relation", "transfers", "canon") if k in spec})
 
 
 def _plot_sources(checks):
+    """The curves an answer can draw. A study of causes has a single setting, so it has none."""
     for index, item in enumerate(checks):
         result = item["response"].get("result", {})
-        if result.get("version") == "milfoil/receipt/v1" and result["result"]["rows"]:
+        if (result.get("version") == "milfoil/receipt/v1" and result["result"]["rows"]
+                and not result["plan"]["manifest"].get("worlds")):
             for name in result["plan"]["manifest"]["displays"]:
                 yield dict(kind="plot", title=item["purpose"], check=index, display=name)
 
@@ -904,6 +1008,7 @@ def context_for(book, recalled=(), project=None):
                 sources=current.get("sources", []), inspected=current.get("inspected"),
                 input=current["input"], selected=current["selected"], design=design,
                 formulation=current.get("formulation"), limits=current.get("limits", []),
+                broken=[item["lens"] for item in current.get("broken", [])],
                 models={k: lens_spec(k) for k in design["lenses"]},
                 lenses={k: f"{v['name']} ({standing(k)['grade']})" for k, v in FAMILIES.items()}, solvers=solver_guide(),
                 bindings=solver_bindings(design["solvers"]),
@@ -990,11 +1095,16 @@ def _request(request, design):
                     raise ValueError("Select the requested solvers before running")
 
 
-def _coverage(design, requests, limits, *, partial=False, new=False):
-    """Selected models may be connected or parallel. Account for each one exactly.
+# What one turn may run in all.
+_CHECKS = 12
 
-    A new turn must run every selected general solver on one model. Saved turns may predate that rule."""
-    lenses, solvers, shared = set(), set(), []
+
+def _coverage(design, requests, limits, *, partial=False, new=False, broken=()):
+    """Account for each selected lens and solver exactly.
+
+    A new turn runs every lens on its own and all of them together, and every selected general solver on one model.
+    Saved turns may predate those rules."""
+    lenses, solvers, shared, documents = set(), set(), [], []
     for request in requests:
         doc = request.get("document", request)
         if request["operation"] == "experiment":
@@ -1003,9 +1113,10 @@ def _coverage(design, requests, limits, *, partial=False, new=False):
             for step in reversed(doc.get("steps", [])):
                 if not any(key.startswith(step["name"] + ".") for key in outputs):
                     raise ValueError(f"Display or use the output of {step['name']}")
-                outputs.update(step["links"].values())
+                outputs.update(looking.reads(step))
                 lenses.add(step["model"])
             lenses.add(doc["model"])
+            documents.append(doc)
         for claim in doc.get("claims", []):
             one = "model" in claim["parameters"]
             for stage in claim["stages"]:
@@ -1018,20 +1129,41 @@ def _coverage(design, requests, limits, *, partial=False, new=False):
     if partial:
         if not design["lenses"]:
             raise ValueError("Select a lens with prepare before submitting intermediate checks")
+        if new:
+            looking.cover(design["lenses"], documents, broken, _CHECKS - len(requests))
         return
     if not lenses:
         raise ValueError("A run requires a Milfoil experiment manifest beside any solver checks.")
+    if new:
+        looking.cover(design["lenses"], documents, broken)
     general = [solver for solver in design["solvers"] if solver in GENERAL]
     if new and general and not any(used.issuperset(general) for used in shared):
         raise ValueError(f"Send one evaluate claim with parameters.model and one stage of {', '.join(general)}. "
                          "A selected solver runs on every turn that calculates, so limits cannot excuse it.")
-    missing = (set(design["lenses"]) - lenses) | (set(design["solvers"]) - solvers)
+    missing = (set(design["lenses"]) - lenses - set(broken)) | (set(design["solvers"]) - solvers)
     for limit in limits:
         if limit.item not in missing or not limit.reason.strip():
             raise ValueError("Give one specific limitation per unused lens or solver only")
         missing.remove(limit.item)
     if missing:
-        raise ValueError(f"Run {sorted(missing)} or explain each incompatible selection in limits")
+        raise ValueError(f"Run {sorted(missing)} or explain each solver that cannot run in limits")
+
+
+def _mend(request, message):
+    """A lens that runs on its own worked example is not at fault, so its numbers are. One that fails there is broken."""
+    if request["operation"] != "experiment":
+        return ""
+    doc = request["document"]
+    lenses = dict.fromkeys([doc["model"], *(step["model"] for step in doc.get("steps", []))])
+    if failing := [lens for lens in lenses if ticket.fault(lens)]:
+        return (f" {', '.join(failing)} fails on its own worked example too, so it is broken. Report it in broken and leave "
+                "it out of the checks.")
+    for lens in lenses:
+        if f"model {lens}" in message:
+            spec = model(lens).SPEC
+            return (f" {lens} itself works: its worked example {canonical(spec['example'])} runs. Give it numbers from its "
+                    f"domain. {spec['domain']}")
+    return ""
 
 
 def _calculate(check, request, activity, index, **links):
@@ -1042,7 +1174,9 @@ def _calculate(check, request, activity, index, **links):
     summary = execution.check_record(record)
     if not response["ok"]:
         activity.report("check_failed", index=index, reason=response["error"], **summary)
-        raise ValueError(f"Correct the {request['operation']} request. {response['message']}")
+        mend = _mend(request, response["message"])
+        raise ValueError(f"Correct the {request['operation']} request. {response['message']}" +
+                         ("." if mend and response["message"][-1:].isalnum() else "") + mend)
     result = response["result"]
     for row in evidence_rows(result):
         if row["status"] == "error":
@@ -1145,6 +1279,9 @@ def validate_answer(answer, checks, *, new=False, sources=()):
     """A new answer ties every derived figure to its checks. Earlier ones are checked where they name them, and a
     reported figure is checked against the sources it names."""
     answer.proposal.check()
+    if new:
+        looking.limit(answer.proposal.lenses)
+    looking.validate(answer, checks)
     validate_files(answer.files)
     for derivation in answer.derivations or []:
         derivation.validate_sources(checks)
@@ -1718,6 +1855,7 @@ class Inquiry:
                 book = book | dict(phase="ready")
                 layout.update(page="current", focus=None, inspect={})
             elif action == "retry" and book["phase"] == "interrupted":
+                looking.limit(_design(book["turns"][-1])["lenses"])
                 if self.project and book["turns"][-1].get("follow_up"):
                     *earlier, turn = book["turns"]
                     try:
@@ -1739,6 +1877,7 @@ class Inquiry:
                     book = book | dict(turns=rest, title=title, phase="ready" if rest else "empty", error="")
                 if event.design is not None:
                     book = book | dict(design=event.design.check())
+                looking.limit(book["design"]["lenses"])
                 if action == "turn":
                     previous = book["turns"][-1] if book["turns"] else None
                     selected = ""
@@ -1777,6 +1916,11 @@ class Inquiry:
         turn = turns[-1].copy()
         if reply.no_run and (not reply.answer or turn["checks"] or not reply.no_run.reason.strip()):
             raise ValueError("Give a specific no_run reason only with an answer without any calculations")
+        if reply.broken:
+            if (reply.checks or reply.answer or reply.prepare or reply.follow_up or reply.justify or reply.limits
+                    or reply.partial or isinstance(reply, _Read)):
+                raise ValueError("Report broken lenses on their own, before anything else")
+            turn["broken"] = [*turn.get("broken", []), *self._tickets(turn, reply.broken)]
         if reply.partial and (not reply.checks or reply.limits):
             raise ValueError("Only intermediate checks can be partial. Give limits on the final batch.")
         if reply.limits and not reply.checks:
@@ -1812,8 +1956,8 @@ class Inquiry:
         elif reply.checks:
             saved = turn["checks"]
             total = len(saved) + len(reply.checks)
-            if reply.answer is not None or total > 12 or (reply.partial and total == 12):
-                raise ValueError("Send up to 12 checks in total, then interpret the results")
+            if reply.answer is not None or total > _CHECKS or (reply.partial and total == _CHECKS):
+                raise ValueError(f"Send up to {_CHECKS} checks in total, then interpret the results")
             design = _design(turn)
             requests, links = [], []
             previous = [c["request"] for c in saved]
@@ -1834,7 +1978,7 @@ class Inquiry:
                                     draft_id=digest(c.request_json))
                     raise
             try:
-                _coverage(design, previous + requests, reply.limits, partial=reply.partial, new=True)
+                _coverage(design, previous + requests, reply.limits, partial=reply.partial, new=True, broken=_broken(turn))
             except ValueError:
                 activity.report("batch_rejected", reason="selection_coverage", request_ids=list(map(digest, requests)))
                 raise
@@ -1879,23 +2023,24 @@ class Inquiry:
             turn["replayed"] = complete
         elif reply.answer:
             activity.report("validating")
-            if turn.pop("partial", False):
-                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [], new=True)
-            if not turn["checks"]:
-                if not reply.no_run:
-                    raise ValueError("Run a compiled experiment before giving findings. For a clarification, "
-                                     "unsupported brief or discussion only, give no_run with kind and reason.")
-                if any(isinstance(v, Visual) and v.basis == "derived" for v in reply.answer.elements):
-                    raise ValueError("A new derived figure needs a calculation. Use a conceptual explanation.")
-                turn["no_run"] = reply.no_run.model_dump()
-            elif not any(isinstance(item, Plot) for item in reply.answer.elements):
-                source = next(_plot_sources(turn["checks"]), None)
-                if source:
-                    reply.answer.elements.insert(0, Plot.model_validate(source))
-            if turn.get("follow_up") and turn["follow_up"]["check"] is not None:
-                report = FollowUp.model_validate(turn["follow_up"])
+            lenses, broken = _design(turn)["lenses"], _broken(turn)
+            report = FollowUp.model_validate(turn["follow_up"]) if turn.get("follow_up") else None
+            if report and report.check is not None:
                 # Only a completed study has a finding of its own, as world._entries requires.
                 follow_up.study(turn)
+            if turn.pop("partial", False):
+                _coverage(_design(turn), [c["request"] for c in turn["checks"]], [], new=True, broken=broken)
+            if not turn["checks"]:
+                looking.require(lenses, broken)
+                if any(isinstance(v, Visual) and v.basis == "derived" for v in reply.answer.elements):
+                    raise ValueError("A new derived figure needs a calculation. Use a conceptual explanation.")
+                reason = reply.no_run or NoRun(kind="unsupported", reason="Every lens this turn looks through is broken.")
+                turn["no_run"] = reason.model_dump()
+            looking.account(reply.answer, turn["checks"], lenses, broken)
+            _illustrate(reply.answer, turn["checks"])
+            if report and report.check is None and not reply.answer.contrast:
+                raise ValueError("Revise the contrast in the light of the reported outcome")
+            if report and report.check is not None:
                 prior = record_ids(follow_up.source(turns, report))[0]
                 finding = next((f for f in reply.answer.findings if f.check == 0), None)
                 if finding is None:
@@ -1911,6 +2056,8 @@ class Inquiry:
             check_update(turn, turns[:-1])
             turn["id"] = digest(turn)
             phase = "ready"
+        elif reply.broken or reply.follow_up:
+            phase = "thinking" if self.responder else "waiting"
         else:
             raise ValueError("Supply checks or an answer")
         with self.lock:
@@ -1930,6 +2077,23 @@ class Inquiry:
                 activity.report("ready", **execution.conclusion(turn))
                 self.activity = None
             return self.state()
+
+    def _tickets(self, turn, items):
+        """A ticket for each lens reported broken, once it has failed on its own worked example here too.
+
+        A ticket is public, so every report is checked before the first one is posted."""
+        lenses, known, faults = _design(turn)["lenses"], _broken(turn), {}
+        private = " ".join([text for t in self.book["turns"] for text in (t["input"], t["selected"], _design(t)["rubric"])])
+        for item in items:
+            if item.lens not in lenses or item.lens in known or item.lens in faults:
+                raise ValueError(f"Report each broken lens of this turn once. {item.lens} is not one to report")
+            faults[item.lens] = ticket.fault(item.lens)
+            if faults[item.lens] is None:
+                raise ValueError(f"{item.lens} is not broken. It runs on its own worked example "
+                                 f"{canonical(model(item.lens).SPEC['example'])}. Translate the topic into numbers from its "
+                                 "domain and look through it.")
+            ticket.general(item.topic, private, item.lens)
+        return [ticket.file(item.lens, faults[item.lens], item.topic.strip()) for item in items]
 
     def recall(self, request):
         with self.lock:
@@ -1982,7 +2146,8 @@ class Inquiry:
                     if isinstance(error, ValidationError):
                         issues = error.errors(include_input=False, include_url=False)
                         problem = ", ".join(f"{e['loc']} {e['msg']}" for e in issues[:8])
-                    correction = f"Your previous reply was rejected. Correct these issues: {problem[:1200]}"
+                    # A reply with six readings may have a fault in each. One message names them all.
+                    correction = f"Your previous reply was rejected. Correct these issues: {problem[:4800]}"
         except Exception as error:
             with self.lock:
                 if activity and activity.stopping.is_set():

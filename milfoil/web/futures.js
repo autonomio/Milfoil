@@ -36,14 +36,16 @@ function ink(node, keys) {
   });
 }
 
-export function futures({key, stage, drawing, saved, reading, ask, add, button, icon}) {
+// compare says that the text beside the figure weighs its cases, so all of them are in view from the start.
+export function futures({key, stage, drawing, saved, reading, compare, ask, add, button, icon}) {
   const {rows} = saved.result;
   const {x, y, display, cases:names = {}} = drawing.figure;
   // Futures step in the order of where they end, so the curve moves one way as the reader steps.
   const cases = Object.keys(saved.result.surfaces).sort((a, b) =>
     rows.at(-1).predictions[a][y] - rows.at(-1).predictions[b][y] || a.localeCompare(b));
   const current = drawing.case, unit = display.y.unit;
-  const view = views.get(key) ?? {all:false, seen:new Set([current]), open:false};
+  const seen = all => new Set(all || compare ? cases : [current]);
+  const view = views.get(key) ?? {all:false, seen:seen(false), open:false};
   views.set(key, view);
   // A future the reader steps to draws itself in. One they have seen before is simply there.
   let inking = view.seen.has(current) ? [] : [current], shownReceipt = saved, assumed = null;
@@ -163,7 +165,7 @@ export function futures({key, stage, drawing, saved, reading, ask, add, button, 
   function showAll() {
     view.all = !view.all;
     if (view.all) inking = cases.filter(k => !view.seen.has(k));
-    view.seen = new Set(view.all ? cases : [current]);
+    view.seen = seen(view.all);
     stage.paint();
   }
 

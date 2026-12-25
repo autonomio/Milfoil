@@ -19,6 +19,8 @@ from milfoil.agent import run
 from milfoil.experiments import compare, compile_experiment, fork, replay, run_experiment
 from milfoil.manifest import Manifest, digest, read_document, template
 
+from test_inquiry import JOINED
+
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -105,6 +107,39 @@ class CompiledExperiments(unittest.TestCase):
         d = example("controller")
         d["steps"][0]["links"] = {"bath_K": "power_W"}
         with self.assertRaisesRegex(ValueError, "preceding output in K"):
+            compile_experiment(d)
+
+    def test_a_translation_joins_lenses_in_different_units(self):
+        d = deepcopy(JOINED)
+        receipt = run_experiment(d)
+        self.assertEqual(receipt, replay(receipt))
+        water = {k.split(".")[1]: v for k, v in d["fixed"].items() if "." in k}
+        tank = {k: v for k, v in d["fixed"].items() if "." not in k}
+        for row in receipt["result"]["rows"]:
+            volume = predict("balance", tank | row["controls"])["volume"]
+            self.assertEqual(row["predictions"]["baseline"]["water.temperature_K"],
+                             predict("heat", water | {"C": 4186 * volume})["temperature_K"])
+        link = receipt["plan"]["manifest"]["steps"][0]["links"]["C"]
+        self.assertEqual(link["reason"], "Each litre takes 4186 J to warm by one kelvin.")
+        # An input that counts takes the nearest whole number.
+        paths = d | dict(fixed=tank | {"net.p": .5, "net.length": 2, "net.links": 4}, displays=["volume", "net.connected"],
+                         steps=[dict(name="net", model="percolation", links=dict(paths=dict(
+                             output="volume", times=.5, plus=-4.5, whole=True, reason="Two litres fill one channel.")))])
+        paths["displays"][1] = "net." + next(iter(model("percolation").SPEC["outputs"]))
+        for row in run_experiment(paths)["result"]["rows"]:
+            values = row["predictions"]["baseline"]
+            count = math.floor(values["volume"] * .5 - 4.5 + .5)
+            self.assertEqual(values[paths["displays"][1]], predict("percolation", dict(p=.5, length=2, links=4, paths=count))[
+                paths["displays"][1].split(".")[1]])
+        for change, error in [(dict(times=0), "times is not 0"), (dict(reason=" "), "reason"), (dict(output="level"), "Choose from"),
+                              (dict(times=-1), "model heat fed C -12")]:
+            wrong = deepcopy(d)
+            wrong["steps"][0]["links"]["C"].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                run_experiment(wrong)
+        # Without a translation nothing is converted in silence.
+        d["steps"][0]["links"]["C"] = "volume"
+        with self.assertRaisesRegex(ValueError, "preceding output in J/K. For one in another unit give a translation"):
             compile_experiment(d)
 
     def test_bounds_and_independent_claims_keep_witnesses(self):

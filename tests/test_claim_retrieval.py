@@ -16,7 +16,7 @@ from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.resolvent import contribution
 from milfoil.world import WORLD_BYTES, check_update, claim_reader, continuation, size
-from test_inquiry import answer, send
+from test_inquiry import answer, send, without_lenses
 from test_research_turn import prepare
 from test_thread_world import DESIGN, tank
 
@@ -36,6 +36,7 @@ def recall(operation, query, offset=0):
 
 class RetrievalTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.home = Path(self.enterContext(TemporaryDirectory()))
         self.path = self.home / "desk.sqlite"
         self.desk = Inquiry(self.path)

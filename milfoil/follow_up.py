@@ -205,7 +205,7 @@ def study(turn):
 def validate_saved(previous, turn, report):
     match(previous, turn, report, remove=(turn["answer"] or {}).get("supersedes", []))
     if report.check is None:
-        if not (turn.get("no_run") and turn["answer"] and turn["answer"].get("contrast")):
+        if turn["answer"] and not turn["answer"].get("contrast"):
             raise ValueError("A qualitative follow-up needs a revised contrast")
         return
     check = study(turn)

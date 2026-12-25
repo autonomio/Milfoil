@@ -14,7 +14,7 @@ from milfoil.resolvent import contribution
 from milfoil.workbench import inquiry_view
 from milfoil.world import claim_reader, continuation
 from test_causal_inquiry import report
-from test_inquiry import automatic, codex_calls, fake_codex, send, wait_for_answer
+from test_inquiry import automatic, codex_calls, fake_codex, send, wait_for_answer, without_lenses
 
 
 TIMING = "The handoff happens too late."
@@ -38,6 +38,7 @@ def result(quote=FIRST, outcome="explanation", turn=1):
 
 class CausalMemoryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         self.desk = Inquiry()
         self.addCleanup(self.desk.db.close)
 

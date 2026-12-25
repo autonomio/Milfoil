@@ -1,0 +1,56 @@
+name: Broken lens
+description: A lens that fails on its own worked example. This is the only reason a lens may be missing from an answer.
+title: "Broken lens: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Post this only for a lens that **fails when it runs on its own worked example**. Check it with `milfoil phenomena LENS`.
+
+        These are not reasons, and tickets that give them are closed:
+        - the lens does not suit the topic
+        - there is no data or no measurement
+        - it was not needed, or another lens says the same
+
+        Looking at the topic through the lens is the work. When the topic gives no numbers, sweep the range it leaves open.
+  - type: input
+    id: lens
+    attributes:
+      label: Lens
+      description: Its ID and its name.
+    validations:
+      required: true
+  - type: textarea
+    id: fault
+    attributes:
+      label: What goes wrong on its own worked example
+      description: The message Milfoil gives, copied as it is.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Milfoil and Python
+      description: What `milfoil --version` and `python --version` say.
+    validations:
+      required: true
+  - type: input
+    id: topic
+    attributes:
+      label: The kind of question it was for
+      description: >-
+        One sentence, so general that nobody could tell whose question it was. Say "how one person's state changes another's",
+        not what happened to whom. No names, ages, health, family, places, dates, quotes or numbers.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you post
+      options:
+        - label: The lens fails on its own worked example, not only on my numbers.
+          required: true
+        - label: This ticket is public. The question is stated in general terms and nothing here points to a person.
+          required: true
+        - label: No open ticket is about this lens already.
+          required: true

@@ -7,7 +7,7 @@ from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import inquiry_view
 from milfoil.world import continuation
-from test_inquiry import PLOT, answer, checks, send
+from test_inquiry import PLOT, answer, checks, send, without_lenses
 from test_rerun import answered
 
 
@@ -71,7 +71,8 @@ class Shelf(unittest.TestCase):
         send(desk, "turn", text="And with a bigger tank?")
         state = send(desk, "keep", kept=entry(capacity=25))
         self.assertEqual(state["thread"]["phase"], "waiting")
-        done = send(desk, "respond", reply=answer(discussion=True))
+        with without_lenses():
+            done = send(desk, "respond", reply=answer(discussion=True))
         self.assertEqual(done["thread"]["phase"], "ready")
         self.assertEqual(done["thread"]["kept"], [entry(capacity=25)])
 

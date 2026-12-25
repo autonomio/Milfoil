@@ -15,7 +15,7 @@ from milfoil.portable import pack, replay, unpack
 from milfoil.workbench import experiments
 
 from test_causal_inquiry import QUESTION, conclusion, proposal, report
-from test_inquiry import DESIGN, PLOT, answer, checks, send, wait_for_answer
+from test_inquiry import DESIGN, JOINED, PLOT, answer, automatic, checks, prepare, send, wait_for_answer, without_lenses
 
 
 def batch(*docs, limits=()):
@@ -36,10 +36,6 @@ def shared(doc, *stages, limits=()):
     return reply
 
 
-def prepare(design):
-    return dict(checks=[], answer=None, prepare=dict(**design, basis="Compare outcomes under the stated inputs."))
-
-
 class ResearchTests(unittest.TestCase):
     def desk(self, design=None):
         desk = Inquiry()
@@ -51,8 +47,8 @@ class ResearchTests(unittest.TestCase):
         contexts = []
         invalid = experiments()["Tank capacity"]
         invalid["cutoffs"] = {"volume": [19]}
-        replies = iter([answer(discussion=False), prepare(DESIGN), batch(invalid), checks(),
-                        answer(PLOT, discussion=False), answer()])
+        replies = iter([automatic(discussion=False), prepare(DESIGN), batch(invalid), checks(),
+                        automatic(PLOT, discussion=False), prepare(DESIGN), checks(), automatic(discussion=False)])
 
         def provider(context):
             contexts.append(context)
@@ -63,7 +59,7 @@ class ResearchTests(unittest.TestCase):
         send(desk, "turn", text="Does the tank always stay within 19 L?")
         book = wait_for_answer(desk)
         self.assertEqual(book["phase"], "ready", book["error"])
-        self.assertIn("compiled experiment", contexts[1]["correction"])
+        self.assertIn("Choose one to six lenses with prepare", contexts[1]["correction"])
         self.assertEqual(contexts[2]["design"], DESIGN)
         self.assertIn("balance", contexts[2]["models"])
         self.assertNotIn("correction", contexts[2])
@@ -74,7 +70,8 @@ class ResearchTests(unittest.TestCase):
         self.assertTrue(book["turns"][0]["replayed"])
         self.assertTrue(replay(unpack(pack(book, desk.layout))[0])[0]["matched"])
         send(desk, "turn", text="Compare to the last run")
-        wait_for_answer(desk)
+        self.assertEqual(wait_for_answer(desk)["phase"], "ready")
+        self.assertEqual(len(contexts), 8)
         self.assertEqual(contexts[-1]["research_state"]["sources"][0]["locator"], book["turns"][0]["checks"][0]["receipt_id"])
 
     def test_any_catalog_lens_can_run_with_its_actual_inputs(self):
@@ -99,14 +96,20 @@ class ResearchTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unchanged"):
                 send(desk, "respond", reply=prepare(mandatory | override))
         heat, tank = (experiments()[k] for k in ("Heat transfer", "Tank capacity"))
+        limits = [dict(item="information", reason="Nothing here concerns entropy.")]
         with patch("milfoil.agent.run") as engine:
-            for proposal in [checks(), batch(tank, heat), batch(tank, heat, limits=[dict(item="heat", reason="X")]),
-                             batch(tank, heat, limits=[dict(item="information", reason=" ")])]:
-                with self.assertRaises(ValueError):
+            for proposal, error in [
+                    (batch(tank, limits=limits), "Run heat on its own"),
+                    (batch(tank, limits=[*limits, dict(item="heat", reason="Nothing is warm here.")]), "Run heat on its own"),
+                    (batch(tank, JOINED, limits=limits), "Run heat on its own"),
+                    (batch(tank, heat, limits=limits), "joins balance and heat"),
+                    (batch(tank, heat, JOINED), "information"),
+                    (batch(tank, heat, JOINED, limits=[*limits, dict(item="heat", reason="X")]), "specific limitation"),
+                    (batch(tank, heat, JOINED, limits=[dict(item="information", reason=" ")]), "specific limitation")]:
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
                     send(desk, "respond", reply=proposal)
             engine.assert_not_called()
-        limits = [dict(item="information", reason="Nothing here concerns entropy.")]
-        send(desk, "respond", reply=batch(tank, heat, limits=limits))
+        send(desk, "respond", reply=batch(tank, heat, JOINED, limits=limits))
         send(desk, "respond", reply=answer(PLOT, discussion=False))
         doc = pack(desk.book, desk.layout)
         self.assertEqual(unpack(doc)[0]["turns"][0]["limits"], limits)
@@ -219,7 +222,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_no_silent_bypass_or_mixed_discussion(self):
         desk = self.desk(DESIGN)
-        with self.assertRaisesRegex(ValueError, "compiled experiment"):
+        with self.assertRaisesRegex(ValueError, "Look at the topic through balance before answering"):
             send(desk, "respond", reply=answer(discussion=False))
         with self.assertRaisesRegex(ValueError, "specific"):
             send(desk, "respond", reply=answer() | dict(no_run=dict(kind="clarification", reason=" ")))
@@ -227,7 +230,12 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no_run"):
             send(desk, "respond", reply=answer())
         other = self.desk()
-        send(other, "respond", reply=answer())
+        for reply in (answer(), answer(discussion=False)):
+            with self.assertRaisesRegex(ValueError, "Choose one to six lenses with prepare"):
+                send(other, "respond", reply=reply)
+        # A turn saved before every lens had to run still opens.
+        with without_lenses():
+            send(other, "respond", reply=answer())
         self.assertEqual(unpack(pack(other.book, other.layout))[0]["turns"][0]["no_run"]["kind"], "discussion")
 
     def test_ordered_trends_and_roundoff_warnings_never_change_membership(self):

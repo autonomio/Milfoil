@@ -11,7 +11,7 @@ from unittest.mock import patch
 from milfoil.hosted import HOST, PortalServer
 from milfoil.inquiry import Reply
 from milfoil.workbench import API, INQUIRY, SHARES
-from test_inquiry import DESIGN, answer, checks, wait_for_answer
+from test_inquiry import DESIGN, answer, automatic, checks, prepare, wait_for_answer, without_lenses
 from milfoil.portable import replay, unpack
 
 SETTINGS = API + "/settings"
@@ -60,6 +60,7 @@ class HostedTests(unittest.TestCase):
         self.assertTrue(self.call(INQUIRY + "/catalog")["hosted"])
 
     def test_accounts_preferences_and_threads_are_private_and_durable(self):
+        self.enterContext(without_lenses())
         a, b = self.call(), self.call(user="789")
         self.assertNotEqual(a["user"], b["user"])
         change = dict(action="save", revision=a["revision"], changes=dict(
@@ -90,9 +91,8 @@ class HostedTests(unittest.TestCase):
         self.assertFalse(self.call(INQUIRY, user="789")["library"])
 
     def test_hosted_research_compiles_and_replays_before_reporting(self):
-        prepare = dict(checks=[], answer=None, prepare=dict(**DESIGN, basis="Bound the final volume."))
         self.providers.turn.side_effect = [Reply.model_validate(r) for r in
-                                           (prepare, checks(), answer(discussion=False))]
+                                           (prepare(DESIGN), checks(), automatic(discussion=False))]
         revision = self.call(INQUIRY)["revision"]
         self.call(INQUIRY, dict(action="turn", revision=revision, text="Can the tank exceed 19 L?"))
         book = wait_for_answer(self.server.users["123"].inquiry)
@@ -110,6 +110,7 @@ class HostedTests(unittest.TestCase):
         self.assertEqual(self.call(INQUIRY + "/events", user="789")["events"], [])
 
     def test_model_defaults_and_supported_efforts(self):
+        self.enterContext(without_lenses())
         state = self.call()
         self.assertEqual(state["models"], {"codex": ["gpt-6.3-astra", "gpt-6.2-sol"],
                                            "claude": ["claude-opus-5-5", "claude-fable-5-2"]})
@@ -168,6 +169,7 @@ class HostedTests(unittest.TestCase):
             self.assertEqual(settings.read_text(), original)
 
     def test_cancel_discards_a_late_answer_and_keeps_private_events_across_restart(self):
+        self.enterContext(without_lenses())
         started = Event()
         def delayed(*args, activity, **kwargs):
             activity.report("reasoning")
@@ -226,6 +228,7 @@ class HostedTests(unittest.TestCase):
         return path
 
     def turn(self, text, user="123"):
+        self.enterContext(without_lenses())
         state = self.call(INQUIRY, user=user)
         self.call(INQUIRY, dict(action="turn", revision=state["revision"], text=text), user=user)
         self.assertEqual(wait_for_answer(self.server.users[user].inquiry)["phase"], "ready")

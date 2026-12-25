@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from milfoil import repository
-from test_inquiry import DISCUSSION
+from test_inquiry import DISCUSSION, without_lenses
 from milfoil.artifacts import build_folder
 from milfoil.inquiry import Inquiry
 from milfoil.portable import pack
@@ -22,6 +22,7 @@ TIP, BASE, TREE, COMMIT = (c * 40 for c in "abcd")
 
 class RepositoryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(without_lenses())
         desk = Inquiry()
         self.enterContext(closing(desk.db))
         desk.update(dict(revision=desk.revision, action="turn", text="A private question"))

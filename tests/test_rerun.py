@@ -6,7 +6,7 @@ from milfoil import agent, rerun
 from milfoil.manifest import digest
 from milfoil.portable import pack, unpack
 from milfoil.workbench import _rerun, experiments, inquiry_view
-from test_inquiry import DESIGN, PLOT, Inquiry, answer, checks, send
+from test_inquiry import DESIGN, PLOT, Inquiry, answer, checks, send, without_lenses
 
 
 def saved(name):
@@ -151,7 +151,8 @@ class Canvas(unittest.TestCase):
         # The saved value belongs to other givens, so it is left out.
         self.assertNotIn("value", inspected)
         self.assertEqual((inspected["case"], inspected["index"], inspected["display"]), ("baseline", 2, "volume"))
-        done = send(desk, "respond", reply=answer(discussion=True))
+        with without_lenses():
+            done = send(desk, "respond", reply=answer(discussion=True))
         source, _, _ = unpack(json.loads(json.dumps(pack(done["thread"], done["layout"]))))
         self.assertEqual(source["turns"][-1]["inspected"]["rerun"], inspected["rerun"])
 
@@ -159,7 +160,8 @@ class Canvas(unittest.TestCase):
         desk, _ = answered()
         send(desk, "view", layout=dict(inspect=dict(element=0, index=2, case="baseline", fixed={"initial": 10})))
         send(desk, "turn", text="What does that mean?")
-        done = send(desk, "respond", reply=answer(discussion=True))
+        with without_lenses():
+            done = send(desk, "respond", reply=answer(discussion=True))
         body = json.loads(json.dumps(pack(done["thread"], done["layout"])))
 
         def forged(change):
