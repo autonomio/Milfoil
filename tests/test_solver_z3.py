@@ -151,9 +151,10 @@ class SmallModelTests(unittest.TestCase):
         peak = {"quantities": {"x": {"low": 0, "high": 10}}, "result": "r", "formula": "1 / ((x - 3.14159)**2 + 0.000001)", "claim": ["<", 1100000]}
         wave = {"quantities": {"t": {"low": 0, "high": 100, "unit": "s"}}, "result": "v", "unit": "V", "formula": "325 * sin(1000 * t)",
                 "claim": ["<", 330]}
-        for model, words in ((peak, "x 3.1416, where r is 999,900."), (wave, "t 31.4489 s, where v is 325 V.")):
+        for model, words in ((peak, "The closest case Z3 found is x 3.1416, where r is 999,900."),  # r reaches 999,999.99998.
+                             (wave, "It comes closest at t 31.4489 s, where v is 325 V.")):
             found = ask(model)
-            self.assertEqual(found["details"]["says"], f"No exception exists inside your ranges. It comes closest at {words}")
+            self.assertEqual(found["details"]["says"], f"No exception exists inside your ranges. {words}")
             closest, m = found["details"]["shows"]["closest"], Model(model)
             self.assertEqual(tidy(float(m.at({**m.best(), **closest["at"]}))), closest["value"])  # In the six digits the page keeps.
             self.assertLess(closest["never"] - closest["value"], 0.002 * closest["never"])  # Near what it never reaches.
@@ -188,6 +189,23 @@ class SmallModelTests(unittest.TestCase):
         wave = {"quantities": {"t": {"low": 0, "high": 100, "unit": "s"}}, "result": "v", "unit": "V", "formula": "325 * sin(1000 * t)",
                 "claim": ["<=", 325]}
         self.assertEqual(ask(wave)["details"]["says"], "No exception exists inside your ranges. It comes closest at t 45.62378 s, where v is 325 V.")
+
+    def test_it_comes_closest_only_where_no_case_reads_a_digit_nearer(self):
+        """From the confirming pass of 95f6218 (F2). The last question asked for a case a whole step of the last digit
+        nearer the limit than the value found, so it missed a case that reads one digit nearer: "It comes closest at y
+        0.6667, x 0.33333, where r is -0.5186", though r is -0.518519 at the corner, which reads -0.5185. It now asks from
+        half a step past the value as shown, where a result begins to read a digit nearer. A value on that half step is
+        asked just past itself: 0.28125, shown as 0.2812, is the most r reaches there, so that claim still comes closest."""
+        corner = {"quantities": {"x": {"low": 0.25, "high": 1 / 3, "best": 0.2777777777777778}, "y": {"low": 2 / 3, "high": 1, "best": 0.7666666666666666}},
+                  "result": "r", "formula": "-2*y**2 + x*y*x + x*y*x + 1*x*y", "claim": ["<=", -0.4666666666666667]}
+        wave = {"quantities": {"a": {"low": 0, "high": 1}, "b": {"low": 0, "high": 1}}, "result": "y", "formula": "sin(pi*a)*cos(pi*b)",
+                "claim": ["<=", 1.001]}
+        tie = {"quantities": {"x": {"low": 1 / 7, "high": 0.25, "best": 0.15357142857142855}, "y": {"low": 0.2, "high": 0.5, "best": 0.23}},
+               "result": "r", "formula": "0.75*y**3 + 1*x*y + y*y*x", "claim": ["<=", 0.3]}
+        for model, words in ((corner, "The closest case Z3 found is y 0.6667, x 0.33333, where r is -0.5186."),
+                             (wave, "The closest case Z3 found is a 0.504, b 0, where y is 0.9999."),
+                             (tie, "It comes closest at y 0.5, x 0.25, where r is 0.2812.")):
+            self.assertIn(f"No exception exists inside your ranges. {words}", ask(model)["details"]["says"])
 
     def test_a_closest_result_of_zero_asks_for_no_nearer_digit(self):
         """Found while measuring the confirming pass. 0 has no last digit to step from. Where the result is 0 in most of

@@ -867,15 +867,19 @@ def _closest_shown(point):
 
 
 def _nearer(m, value, never, op):
-    """The result one digit nearer the limit than the sentence shows value, where that falls short of the limit and of
-    never, the level Z3 proved the result never reaches: no case lies past it. None where it does not, or where the
-    sentence shows the result as 0, as m.reading has it. 0 itself has no last digit to step from, also where most draws
-    give 0, so that their scale is 0."""
+    """Where a result begins to read a digit nearer the limit than the sentence shows value: half a step of its last
+    digit past the value as shown. A value on that half step, such as 0.28125 shown as 0.2812, is asked just past
+    itself. None where that does not fall short of the limit and of never, the level Z3 proved the result never
+    reaches, so that no case lies there. None too where the sentence shows the result as 0, as m.reading has it. 0
+    itself has no last digit to step from, also where most draws give 0, so that their scale is 0."""
     if not math.isfinite(value) or value == 0 or abs(value) < 1e-6 * m.scale and m.holds(0.0) == m.holds(value):
         return None
     digits = next((n for n in range(4, 13) if m.holds(float(f"{value:.{n}g}")) == m.holds(value)), 12)  # As m.reading has it.
-    step = 10.0 ** (math.floor(math.log10(abs(value))) - digits + 1)
-    nearer, bound = value + step if op == "<" else value - step, m.limit if never is None else never
+    shown = float(f"{value:.{digits}g}")
+    step = 10.0 ** (math.floor(math.log10(abs(shown))) - digits + 1)  # The last digit of the value as shown.
+    nearer = shown + step / 2 if op == "<" else shown - step / 2
+    nearer = nearer if (nearer > value if op == "<" else nearer < value) else math.nextafter(value, math.inf if op == "<" else -math.inf)
+    bound = m.limit if never is None else never
     return nearer if (nearer < bound if op == "<" else nearer > bound) else None
 
 
