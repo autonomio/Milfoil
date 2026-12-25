@@ -125,9 +125,19 @@ for (const file of process.argv.slice(2)) {
   const option = c => which.querySelectorAll("option").find(node => node.value === String(c));
   form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
   const onPull = state(), saidOnPull = line.textContent;
+  // While the move plays under a pull, the words stay on the pulled world: the line is read out each time it changes.
+  const writes = [], text = Object.getOwnPropertyDescriptor(Element.prototype, "textContent");
+  Object.defineProperty(line, "textContent", {configurable: true, get() { return text.get.call(this); },
+                                              set(value) { writes.push(String(value)); text.set.call(this, value); }});
   fire(host, "pymc-move");
+  const during = [line.textContent];
+  frames.shift()?.(performance.now() + 450);
+  during.push(line.textContent);
   settle();
+  delete line.textContent;
   expect(state() === onPull, `${name}: a press on the beads left the pulled world: ${line.textContent}`);
+  expect([...during, ...writes].every(words => words === saidOnPull),
+         `${name}: while the move played under a pull, the words said another world: ${[...during, ...writes].find(words => words !== saidOnPull)}`);
   which.value = "1";
   fire(which, "change");
   expect(line.textContent !== saidOnPull, `${name}: a ring under a pull is weighed with it: ${line.textContent}`);

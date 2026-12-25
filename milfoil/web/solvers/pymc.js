@@ -152,7 +152,8 @@ export function show(place, check, context = {}) {
   const small = check.details.small, code = columns.some(column => column.own);
   // The thread's world is the thread's: only a pull sets told, pulled, said and elsewhere, and only the move sets them
   // aside, for as long as it plays. The reader's own controls change the ring and which odds to show, and nothing else.
-  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null;
+  // hush: while the move plays under a pull, the words stay on the pulled world.
+  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null, hush = false;
   const give = columns.map(column => tenth(column.high - column.low));
   // The result's scale fits the beads on show, before your results or now, so that they spread out instead of piling into a
   // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a pink arrow at the
@@ -334,18 +335,21 @@ export function show(place, check, context = {}) {
       const c = columns[column];
       return `${label(c.name)} near ${coarse(value, c.high - c.low)}${unit(c)}, give or take ${Number(g.toPrecision(2)).toLocaleString("en", {maximumSignificantDigits: 2})}`;
     });
-    if (said) line.textContent = said;
-    else if (when === "before") line.textContent = `Before your results: in ${filled} of 100 worlds ${claimed}, ${odds(shows.before.odds)} in all.`;
-    else if (lost) line.textContent = `Too few of the ${model.count.toLocaleString("en")} worlds PyMC ` +
+    let text;
+    if (said) text = said;
+    else if (when === "before") text = `Before your results: in ${filled} of 100 worlds ${claimed}, ${odds(shows.before.odds)} in all.`;
+    else if (lost) text = `Too few of the ${model.count.toLocaleString("en")} worlds PyMC ` +
       (model.drawn > model.count ? `handed over, of the ${model.drawn.toLocaleString("en")} it drew,` : "drew") + ` fit ${ringed.join(" and ")}: ` +
       `under ${model.enough} draws' worth. PyMC has to draw again to say what that would do.`;
-    else if (weighed) line.textContent = `With ${ringed.join(" and ")}, ${filled} of 100 worlds that fit have ${claimed.replace(" is ", " ")}: ${odds(weighed.odds)}.`;
-    else line.textContent = `In ${filled} of 100 worlds that fit what you know, ${claimed}: ${odds(shows.odds)}.`;
+    else if (weighed) text = `With ${ringed.join(" and ")}, ${filled} of 100 worlds that fit have ${claimed.replace(" is ", " ")}: ${odds(weighed.odds)}.`;
+    else text = `In ${filled} of 100 worlds that fit what you know, ${claimed}: ${odds(shows.odds)}.`;
     if (code && small && when === "now" && !weighed && !said) {
       const alone = small.after ?? small.before;
-      if (alone != null) line.textContent += ` The formula alone gives ${odds(alone)}.`;
+      if (alone != null) text += ` The formula alone gives ${odds(alone)}.`;
     }
-    if (off && !lost && !said) line.textContent += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
+    if (off && !lost && !said) text += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
+    // The line is read out whenever it changes, so it is written only when it says something new.
+    if (!hush && line.textContent !== text) line.textContent = text;
     for (const option of which.querySelectorAll("option")) option.disabled = option.value !== "" && holds.has(Number(option.value));
     note.textContent = [drawn.length - 1 < columns.length - 1 &&
       `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.`, waiting(holds)].filter(Boolean).join(" ");
@@ -362,11 +366,13 @@ export function show(place, check, context = {}) {
   // The one move. With results: the worlds from before them gather where your results put them, on the old scale, and then
   // the scale opens up around them. Without: the worlds fan out from your best guesses. The page is drawn as it ends first,
   // and only the beads and threads travel there.
-  // Where the thread is pulled, the move ends on that world, as the thread shows it.
+  // Where the thread is pulled, the move ends on that world, as the thread shows it, and the words stay on that world
+  // while the beads travel: they answer the world the thread shows, and a screen reader reads out each change.
   function move() {
     cancelAnimationFrame(moving);
+    hush = !!told;
     rings = []; pulled = []; said = null; elsewhere = false; which.value = "";
-    const end = () => told && pull(told);
+    const end = () => { hush = false; if (told) pull(told); };
     if (still()) { when = "now"; draw(); return end(); }
     const places = () => [...art.querySelectorAll(".pymc-bead")].map(bead => [+bead.getAttribute("cx"), +bead.getAttribute("cy")]);
     const {y, x, base} = layout();
@@ -430,6 +436,7 @@ export function show(place, check, context = {}) {
   // A ring on what the thread now holds goes. If the keyboard was in its controls, which hide with it, it goes back to
   // the choice of what to ring rather than off the page.
   function pull(world) {
+    hush = false;
     pulled = []; said = null; when = "now"; elsewhere = false;
     const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
     told = named.length ? world : null;
