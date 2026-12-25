@@ -102,8 +102,9 @@ def _memory(pid):
         return int(shown or 0) * 1024
 
 
-def _isolated(job, what="code"):
+def _isolated(job):
     """Run a job in a process of its own, with none of this one's settings, keys or files."""
+    what = sent(job["solver"], job)  # The job keeps what was sent under its own name: code, or the solver's plain input.
     with tempfile.TemporaryDirectory(prefix="milfoil-") as box:
         # A repeat uses models compiled earlier. Fast maths would round those differently, so it stays off.
         env = dict(PATH="/usr/bin:/bin", HOME=box, TMPDIR=box, LANG="C.UTF-8", PYTHONUSERBASE=site.getuserbase(),
@@ -177,7 +178,7 @@ def work_out(solver, claim):
     spec = claim.parameters["fuller"][solver]
     job, what = _job(solver, spec, m), sent(solver, spec)
     try:
-        return model, m, *card(solver).code.read(model, m, job, _isolated(job, what))
+        return model, m, *card(solver).code.read(model, m, job, _isolated(job))
     except ValueError as error:
         raise ValueError(f"The {solver} {what} failed. {str(error).rstrip('.')}. Correct it, or leave it out if it failed before") from None
 
