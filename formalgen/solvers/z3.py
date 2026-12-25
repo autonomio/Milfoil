@@ -860,6 +860,12 @@ def _closest(m, search, start=None):
     return rounded, value, never, settled, extra
 
 
+def _closest_shown(point):
+    """The closest case as the evidence may keep it. The evidence holds six digits of each value, so a case the sentence
+    prints with more is left out, and marked unwritten: a six-digit copy would name another case."""
+    return dict(at=point) if all(tidy(value) == value for value in point.values()) else dict(unwritten=True)
+
+
 def _nearer(m, value, never, op):
     """The result one digit nearer the limit than the sentence shows value, where that falls short of the limit and of
     never, the level Z3 proved the result never reaches: no case lies past it. None where it does not, or where the
@@ -1063,8 +1069,8 @@ def _answer(engine, m):
             if walls:
                 says += " " + _wall_words(m, walls)
             clear = lambda share: bool(exact) and budget() > 0 and exact.undefined(share)[0] == "none"  # noqa: E731
-            shows |= dict(closest=dict(at=closest, value=reached, never=_level(m, never)), rests=[dict(name=n, side=s) for n, s in walls],
-                          beyond=_beyond(m, past, clear))
+            shows |= dict(closest=dict(**_closest_shown(closest), value=reached, never=_level(m, never)),
+                          rests=[dict(name=n, side=s) for n, s in walls], beyond=_beyond(m, past, clear))
     else:
         shows |= dict(proved="none", starts=[], left=0)
     shows["method"] = " and ".join(sorted(spread | used))

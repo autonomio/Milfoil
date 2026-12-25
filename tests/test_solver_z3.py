@@ -189,6 +189,25 @@ class SmallModelTests(unittest.TestCase):
                 "claim": ["<=", 325]}
         self.assertEqual(ask(wave)["details"]["says"], "No exception exists inside your ranges. It comes closest at t 45.62378 s, where v is 325 V.")
 
+    def test_the_evidence_keeps_no_six_digit_copy_of_a_closest_case_that_needs_more(self):
+        """From the confirming pass. The evidence holds six digits of each value, and the sentence prints as many as the
+        case needs, so the copy named another case: t 3,351.57, where v is 252.4 V, for "t 3,351.5678 s, where v is 325 V",
+        and x 0.666667, past the end of its range at 2/3. Such a case is left out of the evidence and marked unwritten."""
+        mains = {"quantities": {"t": {"low": 3000, "high": 3600, "unit": "s"}}, "result": "v", "unit": "V", "formula": "325 * sin(314.159 * t)",
+                 "claim": ["<", 330]}
+        thirds = {"quantities": {"x": {"low": 0.25, "high": 2 / 3, "best": 0.375}, "y": {"low": 2 / 3, "high": 3, "best": 1.8333333333333335}},
+                  "result": "r", "formula": "-1*y**4 + 1*abs(y - x) + 0.3333333333333333*floor(x) + -2*floor(y)", "claim": [">=", -84.66666666666667]}
+        for model, words in ((mains, "t 3,351.5678 s, where v is 325 V"), (thirds, "y 3, x 0.666666666, where r is -84.66666667")):
+            found = ask(model)
+            self.assertIn(f" It comes closest at {words}.", found["details"]["says"])
+            closest = found["details"]["shows"]["closest"]
+            self.assertEqual((closest.get("at"), closest.get("unwritten")), (None, True))
+        with patch.object(solving, "FULLER", ("z3",)):  # The same beside code.
+            found = ask({"quantities": {"x": {"low": 0, "high": 10}}, "result": "r", "formula": "x * 1", "claim": ["<", 4]},
+                        'said("x is at most a third of ten", x <= 10 / 3)\nr = x * 1')
+        self.assertIn("It comes closest at x 3.3330078125, where r is 3.333.", found["details"]["says"])
+        self.assertEqual((found["details"]["shows"]["closest"].get("at"), found["details"]["shows"]["closest"].get("unwritten")), (None, True))
+
     def test_a_closest_case_beside_an_end_such_as_a_seventh_keeps_few_digits(self):
         """Found in the third round's check of 509 claims. A range that ends at 1/7 or 2/3 has an end no short decimal
         prints. Rounding a case past that end, or moving it onto the end, left a case the sentence could print only with
