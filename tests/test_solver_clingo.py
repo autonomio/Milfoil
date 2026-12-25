@@ -456,6 +456,278 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(seen["session"])
 
 
+def stand_in(box, name, code):
+    """A process of clingo's own, stood in for by a few lines, run just as the real one is."""
+    path = Path(box, name)
+    path.write_text(code)
+    return path
+
+
+REAL_CHILD = Path(engine.__file__).with_name("_clingo_run.py")
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class GuardReviewTests(unittest.TestCase):
+    """What a second review that tried to break the guards found, each fixed, and kept fixed here."""
+
+    refused = GuardTests.refused
+
+    def stopped(self, parameters, words):
+        evidence = run(parameters)
+        self.assertEqual(evidence.status, "inconclusive", evidence.details)
+        self.assertIn(words, evidence.details["stopped"])
+        return evidence
+
+    # 1. Arithmetic through an assignment is checked like arithmetic through an atom.
+
+    def test_arithmetic_through_an_assignment_is_checked_too(self):
+        estate = binding(["asset(house,25000000).", "asset(savings,8000000)."],
+                         ["pence(P) :- S = #sum { V,A : asset(A,V) }, P = S*100."], ask=["pence/1"],
+                         words={"pence/1": "the estate is {0} pence"})
+        self.assertNotIn("-994,967,296", json.dumps(asdict(run(estate))))
+        self.refused(estate, "a number past 2,147,483,647")
+        for rule in ("p :- X = 50000, Y = X*X, Y < 0.", "p :- a(X), Y = X*1000, Y*Y < 0."):
+            with self.subTest(rule=rule):
+                self.refused(binding(["a(50)."], [rule], ask=["p/0"]), "a number past 2,147,483,647")
+        # clingo's own word about a value from outside an element, where Milfoil could not check it before.
+        self.refused(binding(["a(1..3)."], ["p(S) :- K = 1000, S = #sum { K,X : a(X) }."], ask=["p/1"]),
+                     "Rule 1: global variable in tuple of aggregate element (K)")
+        # What does not wrap round still answers, and an assignment clingo works backwards gives what it should.
+        for facts, rule, ask, holds in ((["a(1..3)."], "b(Y) :- a(X), Y = X*2.", "b/1", ["b(2)", "b(4)", "b(6)"]),
+                                        (["a(1..3)."], "b(Y) :- a(X), X = Y+1.", "b/1", ["b(0)", "b(1)", "b(2)"]),
+                                        # A test before an assignment keeps it from values it is not defined for, as
+                                        # before: the rules that count the join never stand in for the rule itself.
+                                        (["a(4).", "c(0).", "c(2)."], "b(Z) :- a(X), c(Y), Y != 0, Z = X/Y.", "b/1", ["b(2)"]),
+                                        (["a(foo).", "a(1).", "c(1..3)."], "b(Y) :- a(X), c(W), X != foo, Y = X+W.", "b/1",
+                                         ["b(2)", "b(3)", "b(4)"]),
+                                        (["asset(house,250000).", "asset(savings,80000)."],
+                                         "pence(P) :- S = #sum { V,A : asset(A,V) }, P = S*100.", "pence/1", ["pence(33000000)"])):
+            with self.subTest(rule=rule):
+                got = engine.answers_by_case(binding(facts, [rule], ask=[ask]))
+                self.assertEqual(got, {frozenset(): (frozenset(holds), frozenset(holds))})
+
+    def test_an_operation_is_checked_even_where_the_analysis_cannot_follow_its_values(self):
+        from formalgen.solvers import _clingo_run as child
+        import clingo
+        import clingo.ast
+        gives = child._gives
+        # As if the analysis could not tell that = gives a variable its value, nor an aggregate: the check then reads
+        # the rule as clingo reads it, and still finds the number that wraps round.
+        blind = lambda literal, bound: None if literal.atom.ast_type.name in ("Comparison", "BodyAggregate") else gives(literal, bound)
+        for facts, rule in ((["a(50)."], "p :- a(X), Y = X*1000, Y*Y < 0."),
+                            (["asset(house,25000000)."], "p(P) :- S = #sum { V,A : asset(A,V) }, P = S*100."),
+                            (["a(50)."], "p :- a(X), Y = X*1000, Z = Y*Y, Z < 0.")):
+            with self.subTest(rule=rule), patch.object(child, "C", clingo), patch.object(child, "A", clingo.ast):
+                job = engine.binding(binding(facts, [rule], ask=["p/0" if rule.startswith("p :-") else "p/1"]))
+                child._limits(job)
+                with patch.object(child, "_gives", blind), self.assertRaises(child.Refused) as caught:
+                    child.work(job)
+                self.assertIn("a number past 2,147,483,647", str(caught.exception))
+
+    # 2. Counted steps decide, never seconds.
+
+    def test_grounding_that_makes_nothing_is_counted_too(self):
+        chain = "X < Y, Y < Z, Z < X"
+        for facts, rule in ((["a(1..200)."], f"b :- a(X), a(Y), a(Z), {chain}."),
+                            (["a(1..100)."], f"n(M) :- M = #count {{ X,Y,Z : a(X), a(Y), a(Z), {chain} }}."),
+                            (["a(1..100)."], f"{{ c(X,Y,Z) : a(X), a(Y), a(Z), {chain} }}."),
+                            (["a(1..100).", "c(1,2,3)."], f"b :- c(X,Y,Z) : a(X), a(Y), a(Z), {chain}."),
+                            (["r(1..2000)."], "q(Z) :- q(X), q(Y), X+Y < 0, Z = X."),
+                            # A range in what an element makes or counts goes in one statement, an element for each value.
+                            (["n(5000000)."], "1 { p(1..X) } 1 :- n(X)."),
+                            (["n(5000000)."], "c(C) :- n(X), C = #count { 1..X : n(X) }."),
+                            ([], ":- X = 1..1000, Y = 1..1000, X*Y < 0.")):
+            with self.subTest(rule=rule):
+                rules = [rule, "q(X) :- r(X)."] if rule.startswith("q(") else [rule]
+                self.stopped(binding(facts, rules, ask=[]), "grew past 200,000 ground statements")
+        # Ranges clingo narrows before it grounds anything are counted before it starts.
+        with patch.object(engine, "GROUND", 1000):
+            self.stopped(binding([], [":- X = 1..100000, Y = 1..100000, X < Y, Y < X."], ask=[]),
+                         "The ranges written in the rules go through more than 1,000 values")
+        # The same rules over a few values answer, and give the answer they should, as plain clingo gives it.
+        for facts, rule, ask, must, may in ((["n(3)."], "1 { p(1..X) } 1 :- n(X).", "p/1", [], ["p(1)", "p(2)", "p(3)"]),
+                                            (["n(3)."], "c(C) :- n(X), C = #count { 1..X : n(X) }.", "c/1", ["c(3)"], ["c(3)"]),
+                                            (["m(2;3)."], "1 { p(1..Y) : m(Y) } 2.", "p/1", [], ["p(1)", "p(2)", "p(3)"])):
+            with self.subTest(rule=rule):
+                self.assertEqual(engine.answers_by_case(binding(facts, [rule], ask=[ask])), {frozenset(): (frozenset(must), frozenset(may))})
+        self.assertEqual(run(binding(["a(1..5)."], [f"b :- a(X), a(Y), a(Z), {chain}."], ask=["b/0"])).details["says"],
+                         "In the one case the rules leave open, it is not so that b. It counts anything nobody stated as not so.")
+
+    def test_the_same_steps_decide_at_any_priority(self):
+        wrapper = ["/usr/bin/nice", "-n", "19"]  # The report shows the same at macOS background priority, as the reviewer ran it.
+        if not Path(wrapper[0]).exists():
+            self.skipTest("no way to run a process at low priority here")
+        chain = binding(["a(1..1500)."], ["b :- a(X), a(Y), a(Z), X < Y, Y < Z, Z < X."], ask=["b/0"])
+        questions = [chain, QUESTIONS["inheritance"]["binding"]]
+        normal = [plain(run(parameters)) for parameters in questions]
+        with tempfile.TemporaryDirectory() as box:
+            low = stand_in(box, "low_python", f"#!/bin/sh\nexec {' '.join(wrapper)} '{sys.executable}' \"$@\"\n")
+            low.chmod(0o755)
+            with patch.object(engine.sys, "executable", str(low)):
+                background = [plain(run(parameters)) for parameters in questions]
+        self.assertEqual(background, normal)
+        self.assertIn('"status": "inconclusive"', normal[0])
+
+    def test_the_clock_runs_only_while_the_process_computes_nothing(self):
+        with tempfile.TemporaryDirectory() as box:
+            asleep = stand_in(box, "asleep.py", "import time\ntime.sleep(60)\n")
+            busy = stand_in(box, "busy.py", "import runpy, sys, time\nend = time.process_time() + 3\n"
+                                            "while time.process_time() < end:\n    pass\n"
+                                            f"sys.argv = [{str(REAL_CHILD)!r}]\nrunpy.run_path({str(REAL_CHILD)!r}, run_name='__main__')\n")
+            question = binding(["a."], ["b :- a."], ask=["b/0"])
+            with patch.object(engine, "WAITING", 1):
+                with patch.object(engine, "CHILD", asleep):
+                    started = engine.time.monotonic()
+                    evidence = run(question)
+                    waited = engine.time.monotonic() - started
+                with patch.object(engine, "CHILD", busy):
+                    computed = run(question)
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("computed nothing for 1 second and was stopped", evidence.details["error"])
+        self.assertLess(waited, 30)
+        # Three seconds of computing is three seconds of computing, however long it waited on the clock.
+        self.assertEqual(computed.status, "supported", computed.details)
+
+    # 3. The sentence about facts nobody stated says only what the run tried.
+
+    def test_each_fact_nobody_stated_is_tried_in_every_combination(self):
+        crowd = binding(["person(p1;p2;p3;p4;p5;p6;p7;p8;p9;p10;p11;p12;p13;p14;p15;p16;p17).", "ok(nobody).", "closed(shop1)."],
+                        ["crowd :- person(X), not ok(X).", "open_now :- not closed(shop2)."], ask=["crowd/0", "open_now/0"],
+                        words={"open_now/0": "shop 2 is open", "crowd/0": "a crowd forms"})
+        self.assertIn("It counts anything nobody stated as not so. Rules read 18 such facts, and each was tried as so, one at a "
+                      "time: if it were so that closed(shop2), the answer would change.", run(crowd).details["says"])
+        late = binding(["f(0)."], ["win :- not u.", "win :- u, not f(1)."], ["{ u }."], ask=["win/0"], claim="win",
+                       words={"win/0": "you win"})
+        self.assertIn("Rules read 1 such fact, and it was tried as so, in each of the 2 combinations of the unknowns: if it were so "
+                      "that f(1), the answer would change if unknown 1.", run(late).details["says"])
+        # Too many facts for every combination: the sentence says how many were tried, and where.
+        many = binding(["f(0)."], ["p :- " + ", ".join(f"not f({k})" for k in range(1, 41)) + ".", "q :- u1.", "q :- u2.", "q :- u3.",
+                            "q :- u4."], ["{ u1 }.", "{ u2 }.", "{ u3 }.", "{ u4 }."], ask=["p/0", "q/0"])
+        says = run(many).details["says"]
+        self.assertIn("Rules read 40 such facts, and each was tried as so, one at a time, in the 12 of the 16 combinations of the "
+                      "unknowns nearest the one where none of the 4 unknowns is so: if it were so that f(1), the answer would change, "
+                      "and so it would for 39 more such facts.", says)
+        self.assertEqual({row["tried_in"] for row in run(many).details["silent"]}, {12})
+
+    def test_what_each_fact_nobody_stated_would_change_is_worked_out_again_with_it_stated(self):
+        questions = [binding(["f(0)."], ["win :- not u.", "win :- u, not f(1)."], ["{ u }."], ask=["win/0"], claim="win"),
+                     *(QUESTIONS[key]["binding"] for key in ("inheritance", "migraine", "wedding", "castle"))]
+        for parameters in questions:
+            job = engine.binding(parameters)
+            reading = engine._Reading(job, engine._isolated(job))
+            rows = engine._silent(reading)
+            self.assertTrue(rows)
+            for row in rows:
+                stated = engine.answers_by_case(engine.pushed(parameters, {"fact": row["atom"] + "."}))
+                for mask, answer in row["tried"].items():
+                    key = frozenset(reading.got["unknowns"][k]["atom"] for k in range(len(job["unknowns"])) if mask >> k & 1)
+                    with self.subTest(fact=row["atom"], combination=sorted(key)):
+                        self.assertEqual(stated.get(key), None if answer is None else (frozenset(answer[0]), frozenset(answer[1])))
+
+    # 4. A claim that may hold in some cases never reads "in none of the cases".
+
+    def test_a_claim_that_may_hold_is_never_said_to_hold_in_none(self):
+        shift = dict(facts=[dict(text="person(anna;ben).", source="the rota")], unknowns=[],
+                     rules=[dict(text="1 { works(P) : person(P) } 1.", means="one person works the shift", source="the rota")],
+                     ask=["works/1"], claim="works(anna)", words={"works/1": "{0} works the shift"})
+        late = dict(shift, unknowns=[dict(text="{ late(bus) }.", means="the bus is late")])
+        says = run(late).details["says"]
+        self.assertIn("Anna works the shift for certain in none of the 2 cases the rules leave open, though it may be so in both", says)
+        self.assertNotIn("in none of the 2 cases the rules leave open;", says)
+        self.assertIn("Anna works the shift or not, as the case goes, in the one case the rules leave open, and then ben works the "
+                      "shift may hold.", run(shift).details["says"])
+        forced = dict(late, rules=[*late["rules"], dict(text="works(anna) :- late(bus).", means="anna covers a late bus", source="the rota")])
+        self.assertIn("Anna works the shift in 1 of the 2 cases the rules leave open, and may be so in 1 more", run(forced).details["says"])
+
+    # 5. The desk side is bounded too.
+
+    def test_a_words_template_names_each_argument_once(self):
+        evidence = run(binding(["a(1)."], ["b(X) :- a(X)."], ask=["b/1"], words={"b/1": "{0} and {0} and {0}"}))
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("uses {0} more than once", evidence.details["error"])
+
+    def test_what_follows_is_named_as_a_sentence_names_it(self):
+        follows = run(binding(["a(1..30)."], ["b(X) :- a(X)."], ask=["b/1"])).details["follows"]
+        self.assertEqual((len(follows["every"]), follows["every_more"]), (8, 22))
+
+    def test_only_so_much_is_read_from_the_process(self):
+        code = ("import json, resource, sys\nfrom pathlib import Path\nfrom formalgen.solvers import clingo as engine\n"
+                "engine.CHILD = Path(sys.argv[1])\nbefore = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+                "try:\n    engine._isolated({})\n    said = 'answered'\nexcept ValueError as error:\n    said = str(error)\n"
+                "grew = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before\n"
+                "print(json.dumps(dict(said=said, grew_mb=grew / (2**20 if sys.platform == 'darwin' else 2**10))))\n")
+        with tempfile.TemporaryDirectory() as box:
+            floods = {"answer": stand_in(box, "out.py", "import sys\nsys.stdout.write('{\"error\": \"' + 'y' * (200 << 20) + '\"}')\n"),
+                      "beside": stand_in(box, "err.py", "import sys\nfor _ in range(200):\n    sys.stderr.write('e' * (1 << 20))\n"
+                                                         "sys.exit(1)\n")}
+            seen = {name: json.loads(subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True,
+                                                    cwd=ROOT, check=True).stdout) for name, path in floods.items()}
+        self.assertIn("answer ran past 16 MB", seen["answer"]["said"])
+        self.assertTrue(seen["beside"]["said"].startswith("clingo could not run. ee"), seen["beside"]["said"][:80])
+        self.assertLess(len(seen["beside"]["said"]), 400)
+        for name, found in seen.items():
+            with self.subTest(flood=name):
+                self.assertLess(found["grew_mb"], 64)
+
+    def test_an_answer_longer_than_milfoil_reads_is_a_limit_reached(self):
+        question = binding(["a(1..2000)."], ["b(X) :- a(X)."], ask=["b/1"])
+        self.assertEqual(run(question).status, "supported")
+        with patch.object(engine, "ANSWER", 4096):
+            self.stopped(question, "The answer ran past 4,096 bytes, more than Milfoil reads")
+
+    def test_what_the_process_says_went_wrong_is_trimmed(self):
+        with tempfile.TemporaryDirectory() as box:
+            long = stand_in(box, "long.py", "import json\nprint(json.dumps({'error': 'it went wrong\\n' * 5000}))\n")
+            with patch.object(engine, "CHILD", long):
+                evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
+        self.assertEqual(evidence.status, "error")
+        self.assertLessEqual(len(evidence.details["error"]), engine.SAID)
+        self.assertNotIn("\n", evidence.details["error"])
+
+    # 6. Models are counted against a budget, and only the latest brave or cautious model is kept.
+
+    def test_models_are_counted_against_a_budget(self):
+        choices = binding(["a(1..200)."], ["{ p(X) } :- a(X)."], ask=["p/1"])
+        self.assertEqual(run(choices).status, "supported")
+        with patch.object(engine, "MODELS", 10_000):
+            self.stopped(choices, "The search went through as many models as it may")
+
+    def test_the_atoms_read_from_the_answers_are_counted(self):
+        many = binding(["a(1..100)."], ["b(X) :- a(X), u1."], ["{ u1 }.", "{ u2 }.", "{ u3 }.", "{ u4 }."], ask=["a/1", "b/1"])
+        self.assertEqual(run(many).status, "supported")
+        with patch.object(engine, "NAMED", 1000):
+            self.stopped(many, "The search read more than 1,000 atoms from its answers")
+
+    def test_only_the_latest_brave_or_cautious_model_is_kept(self):
+        with patch.object(engine, "MEMORY", 200 << 20):
+            evidence = run(binding(["a(1..4000)."], ["{ p(X) } :- a(X)."], ask=["p/1"]))
+        self.assertEqual(evidence.status, "supported", evidence.details.get("error"))
+        self.assertIn("any of these may hold: p(1), p(2), p(3), p(4), p(5), p(6), p(7) or 3993 more", evidence.details["says"])
+
+    # 7. Only an object is an answer, and the process is stopped once.
+
+    def test_only_an_object_is_an_answer(self):
+        with tempfile.TemporaryDirectory() as box:
+            for name, code in (("list", "print('[]')\n"), ("garbage", "print('not json at all')\n"), ("number", "print('7')\n")):
+                with self.subTest(answer=name), patch.object(engine, "CHILD", stand_in(box, f"{name}.py", code)):
+                    evidence = run(binding(["a."], ["b :- a."], ask=["b/0"]))
+                    self.assertEqual(evidence.status, "error")
+                    self.assertEqual(evidence.details["error"], "clingo's process gave an answer Milfoil cannot read")
+
+    def test_the_process_is_stopped_once(self):
+        calls, kill = [], engine.os.killpg
+
+        def once_then_refused(pid, number):
+            calls.append(pid)
+            kill(pid, number)
+            raise PermissionError("the group is gone")  # As macOS says of a group whose leader has been killed.
+        with patch.object(engine, "MEMORY", 1 << 20), patch.object(engine.os, "killpg", once_then_refused):
+            evidence = run(binding(["a(1..300)."], ["b(X,Y) :- a(X), a(Y)."], ask=["b/2"]))
+        self.assertEqual(evidence.status, "error")
+        self.assertIn("more than 1 MB of memory", evidence.details["error"])
+        self.assertEqual(len(calls), 1)
+
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class SameAnswerTests(unittest.TestCase):
