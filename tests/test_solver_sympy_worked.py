@@ -14,7 +14,6 @@ import numpy as np
 
 from formalgen import milfoil as solving
 from formalgen.milfoil import Claim, Stage, evaluate
-from formalgen.small_model import Model
 from formalgen.solvers import _sympy_rule as R
 
 ROOT = Path(__file__).parents[1]
@@ -126,7 +125,10 @@ def loan_amortized(rate, years, principal=200_000.0):
 def ice_stepped(degrees, days, k=2.2, density=917.0, latent=334_000.0):
     """The ice thickened in small steps, each freezing what the heat leaving up through it allows. In cm."""
     h, t, end = 1e-4, 0.0, days * 86400
-    rate = lambda thick: k * degrees / (density * latent * thick)
+
+    def rate(thick):
+        return k * degrees / (density * latent * thick)
+
     while t < end:
         dt = min(1e-3 * h / rate(h), end - t)
         h += dt * rate(h + dt * rate(h) / 2)
