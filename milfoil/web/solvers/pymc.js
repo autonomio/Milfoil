@@ -221,7 +221,19 @@ export function show(place, check, context = {}) {
     const c = which.value === "" ? null : Number(which.value);
     return c == null ? [] : [{column: c, value: Number(where.value), give: Math.max(Number(spread.value) || give[c], 1e-12)}];
   }
+  // What the thread holds while it is pulled. A ring on one of these would name two values for it and answer for neither,
+  // so the form offers no ring on them, and a pull takes away a ring that is on one.
+  const held = () => new Set(Object.keys(told ?? {}).map(name => columns.findIndex(column => column.name === name)).filter(c => c >= 0));
+  // While the thread is pulled, what it holds, said in the form itself. Reset is on the thread's own bar while it is pulled.
+  function waiting(holds) {
+    if (!told) return "";
+    const names = [...holds].map(c => label(columns[c].name)), words = [];
+    if (names.length) words.push(`The thread holds ${names.join(" and ")} while it is pulled, so ${names.length > 1 ? "they" : "it"} cannot be ringed here.`);
+    if (words.length) words.push(`Reset on the thread brings ${names.length > 1 ? "them" : "it"} back.`);
+    return words.join(" ");
+  }
   function choose(c, value) {
+    if (c != null && held().has(c)) { which.value = rings.length ? String(rings[0].column) : ""; return; }
     which.value = c == null ? "" : String(c);
     if (c != null) {
       const column = columns[c], step = (column.high - column.low) / 200 || 1;
@@ -256,6 +268,7 @@ export function show(place, check, context = {}) {
   function draw() {
     const {width, pad, y, x, base} = layout();
     let off = 0; // Where the reader's limit lies when it is off the result's scale: -1 to the left, 1 to the right.
+    const holds = held();
     art.replaceChildren();
     const weighed = when === "now" && (rings.length || pulled.length) ? weigh(model, [...rings, ...pulled]) : null;
     const lost = weighed && weighed.odds == null;
@@ -271,7 +284,8 @@ export function show(place, check, context = {}) {
     art.append(threads);
     // Scales: a name above, the ends below, the reader's limit in pink on the result.
     drawn.forEach((c, k) => {
-      const column = columns[c], group = shape("g", {class: c === result ? "pymc-scale pymc-result" : "pymc-scale", "data-column": column.name});
+      const column = columns[c], group = shape("g", {class: ["pymc-scale", c === result && "pymc-result", holds.has(c) && "pymc-held"].filter(Boolean).join(" "),
+                                                     "data-column": column.name});
       const name = shape("text", {x: pad, y: y[k] - 8, class: "pymc-name"});
       name.textContent = label(column.name) + (c === result ? "" : column.own ? " (the code's own)" : "");
       const [first, last] = span(c), low = shape("text", {x: pad, y: y[k] + 14, class: "pymc-end"});
@@ -332,8 +346,9 @@ export function show(place, check, context = {}) {
       if (alone != null) line.textContent += ` The formula alone gives ${odds(alone)}.`;
     }
     if (off && !lost && !said) line.textContent += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
-    note.textContent = drawn.length - 1 < columns.length - 1 ?
-      `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.` : "";
+    for (const option of which.querySelectorAll("option")) option.disabled = option.value !== "" && holds.has(Number(option.value));
+    note.textContent = [drawn.length - 1 < columns.length - 1 &&
+      `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.`, waiting(holds)].filter(Boolean).join(" ");
     note.hidden = !note.textContent;
     before.setAttribute("aria-checked", String(when === "before"));
     now.setAttribute("aria-checked", String(when === "now"));
@@ -412,10 +427,14 @@ export function show(place, check, context = {}) {
   // A choice's odds were worked out at each step with everything else as PyMC drew it, so they answer only a world that
   // moves that one choice and nothing else. The thread passes the result it works out along with every pull, and that
   // result is not something else moved: the step's odds are for the worlds PyMC drew with the choice there.
+  // A ring on what the thread now holds goes. If the keyboard was in its controls, which hide with it, it goes back to
+  // the choice of what to ring rather than off the page.
   function pull(world) {
     pulled = []; said = null; when = "now"; elsewhere = false;
     const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
     told = named.length ? world : null;
+    const inside = details.contains(globalThis.document?.activeElement ?? null), holds = held();
+    if (rings.some(ring => holds.has(ring.column))) { rings = []; which.value = ""; }
     for (const [name, value] of named) {
       const c = columns.findIndex(column => column.name === name);
       const quantity = quantities[name];
@@ -442,6 +461,7 @@ export function show(place, check, context = {}) {
     }
     if (said) { elsewhere = true; pulled = []; }
     draw();
+    if (inside && details.hidden) which.focus?.();
   }
 
   // Its mark on the claim's thread: on each scale of a quantity it drew, and on the result's, the band its worlds make now.

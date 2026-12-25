@@ -19,6 +19,7 @@
 .solver-form[data-solver="pymc"] .pymc-end { fill:var(--pm-muted); font-size:11px }
 .solver-form[data-solver="pymc"] .pymc-axis { stroke:var(--pm-edge); stroke-width:1.2 }
 .solver-form[data-solver="pymc"] .pymc-hit { stroke:transparent; stroke-width:16; cursor:crosshair; pointer-events:stroke }
+.solver-form[data-solver="pymc"] .pymc-held .pymc-hit { cursor:default }
 .solver-form[data-solver="pymc"] .pymc-limit { stroke:var(--pm-pink); stroke-width:2 }
 .solver-form[data-solver="pymc"] .pymc-band { fill:color-mix(in srgb,var(--pm-pink) 22%,transparent); pointer-events:none }
 .solver-form[data-solver="pymc"] .pymc-ringed { fill:none; stroke:var(--pm-pink); stroke-width:2; pointer-events:none }
