@@ -270,7 +270,7 @@ class WhereItRunsTests(unittest.TestCase):
         self.assertEqual(bindings.pop("fuller", {}), plain)
         self.assertEqual((solver_guide(), list(bindings), bindings.get("guides", {})), (anywhere, ["model"] + ["guides"] * bool(guides), guides))
         with patch.object(solving, "main", lambda argv: solving.FULLER):
-            self.assertEqual(sorted(main([])), ["pymc", "simpy", "sympy"] if os.name == "posix" else [])
+            self.assertEqual(sorted(main([])), sorted(solving.CODE) if os.name == "posix" else [])
         self.assertEqual(solving.FULLER, ())  # On only while a command runs.
         hosted = "import milfoil.hosted\nfrom formalgen import milfoil\nprint(milfoil.FULLER)"
         run = subprocess.run([sys.executable, "-c", hosted], capture_output=True, text=True, check=True)
