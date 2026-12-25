@@ -45,7 +45,8 @@
 }
 .solver-form[data-solver="pymc"] input[type="number"] { width:6.5em }
 .solver-form[data-solver="pymc"] input[type="range"] { width:min(220px,100%); accent-color:var(--pm-pink) }
-.solver-form[data-solver="pymc"] input:disabled { opacity:.45 }
+.solver-form[data-solver="pymc"] input:disabled,
+.solver-form[data-solver="pymc"] .pymc-side:disabled { opacity:.45 }
 .solver-form[data-solver="pymc"] .pymc-when { display:flex; gap:4px }
 .solver-form[data-solver="pymc"] .pymc-side[aria-checked="true"] { border-color:var(--pm-blue); color:var(--pm-blue) }
 .solver-form[data-solver="pymc"] :focus-visible { outline:2px solid var(--pm-blue); outline-offset:2px }

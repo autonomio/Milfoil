@@ -116,6 +116,43 @@ for (const file of process.argv.slice(2)) {
   fire(root.querySelector("button.pymc-clear"), "click");
   expect(line.textContent.includes(`In ${filled} of 100 worlds`), `${name}: Clear goes back`);
 
+  // The form's own controls stay inside the form, and none of them drops a pull the thread still shows. A press on the
+  // beads plays the move and ends on the pulled world. Clear takes away the reader's ring and nothing else. Before and
+  // Now wait while the thread is pulled, since PyMC kept no worlds from before your results for another world.
+  const state = () => [line.textContent, places(root), lines(root)].join("|");
+  const clear = root.querySelector("button.pymc-clear"), toggles = root.querySelectorAll("button.pymc-side");
+  form.pull({[first.name]: first.low + 0.3 * (first.high - first.low)});
+  const onPull = state(), saidOnPull = line.textContent;
+  fire(host, "pymc-move");
+  settle();
+  expect(state() === onPull, `${name}: a press on the beads left the pulled world: ${line.textContent}`);
+  which.value = "1";
+  fire(which, "change");
+  expect(line.textContent !== saidOnPull, `${name}: a ring under a pull is weighed with it: ${line.textContent}`);
+  fire(clear, "click");
+  expect(state() === onPull, `${name}: Clear took the pull away with the ring: ${line.textContent}`);
+  if (toggles.length) {
+    expect(toggles.every(button => button.disabled), `${name}: Before and Now are open under a pull`);
+    fire(toggles[0], "click");
+    settle();
+    expect(state() === onPull, `${name}: Before your results left the pulled world: ${line.textContent}`);
+    fire(toggles[1], "click");
+    settle();
+    expect(state() === onPull, `${name}: Now left the pulled world: ${line.textContent}`);
+  }
+  // A world PyMC has nothing for is said so whatever the reader rings, and Clear does not take that away.
+  form.pull({[first.name]: "high"});
+  const words = line.textContent;
+  which.value = "1";
+  fire(which, "change");
+  expect(line.textContent === words, `${name}: a ring took away what the form says of a world it has nothing for: ${line.textContent}`);
+  fire(clear, "click");
+  expect(line.textContent === words, `${name}: and so did Clear: ${line.textContent}`);
+  // Back on the claim's own world, the form is as it was, and every control is open again.
+  form.pull(null);
+  expect(line.textContent.includes(`In ${filled} of 100 worlds`) && places(root) === drawn[0] && toggles.every(button => !button.disabled),
+         `${name}: back from the pull the form is not as it was: ${line.textContent}`);
+
   // Before the results, where there were results.
   const sides = root.querySelectorAll("button.pymc-side");
   if (shows.before) {

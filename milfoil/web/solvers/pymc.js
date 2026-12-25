@@ -150,7 +150,9 @@ export function show(place, check, context = {}) {
   const model = read(shows), {columns} = model, result = columns.length - 1;
   const drawn = scales(model), claim = shows.claim, quantities = context.claim?.domain ?? {}, units = context.claim?.units ?? {};
   const small = check.details.small, code = columns.some(column => column.own);
-  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false;
+  // The thread's world is the thread's: only a pull sets told, pulled, said and elsewhere, and only the move sets them
+  // aside, for as long as it plays. The reader's own controls change the ring and which odds to show, and nothing else.
+  let rings = [], pulled = [], when = "now", said = null, moving = null, elsewhere = false, told = null;
   const give = columns.map(column => tenth(column.high - column.low));
   // The result's scale fits the beads on show, before your results or now, so that they spread out instead of piling into a
   // tower when the results narrowed them a lot. The reader's limit is on it when it is near; otherwise a pink arrow at the
@@ -202,9 +204,11 @@ export function show(place, check, context = {}) {
     button.type = "button";
     button.setAttribute("role", "radio");
     // From before your results to now, the beads travel there as in the move. Each side has its own scale for the result.
+    // While the thread is pulled they wait: PyMC kept no worlds from before your results for another world.
     button.addEventListener("click", () => {
+      if (told) return;
       if (side === "now" && when === "before") return move();
-      when = side; rings = []; pulled = []; said = null; elsewhere = false; which.value = ""; draw();
+      when = side; rings = []; which.value = ""; draw();
     });
   }
   if (shows.before) sides.append(before, now);
@@ -225,11 +229,11 @@ export function show(place, check, context = {}) {
       spread.value = give[c];
       spread.step = give[c] / 10;
     }
-    when = "now"; rings = own(); said = null; elsewhere = false; draw();
+    when = "now"; rings = own(); draw();
   }
   which.addEventListener("change", () => choose(which.value === "" ? null : Number(which.value)));
-  for (const input of [where, spread]) input.addEventListener("input", () => { when = "now"; rings = own(); said = null; draw(); });
-  clear.addEventListener("click", () => { choose(null); pulled = []; draw(); });
+  for (const input of [where, spread]) input.addEventListener("input", () => { when = "now"; rings = own(); draw(); });
+  clear.addEventListener("click", () => choose(null));
 
   // Pixels: the drawing takes the width it is given.
   const size = () => Math.max(280, Math.min(760, place.clientWidth || root.clientWidth || 640));
@@ -333,16 +337,22 @@ export function show(place, check, context = {}) {
     note.hidden = !note.textContent;
     before.setAttribute("aria-checked", String(when === "before"));
     now.setAttribute("aria-checked", String(when === "now"));
+    for (const button of [before, now]) {
+      button.disabled = !!told;
+      button.title = told ? "PyMC kept no worlds from before your results for the world the thread is pulled to." : "";
+    }
     details.hidden = which.value === "";
   }
 
   // The one move. With results: the worlds from before them gather where your results put them, on the old scale, and then
   // the scale opens up around them. Without: the worlds fan out from your best guesses. The page is drawn as it ends first,
   // and only the beads and threads travel there.
+  // Where the thread is pulled, the move ends on that world, as the thread shows it.
   function move() {
     cancelAnimationFrame(moving);
     rings = []; pulled = []; said = null; elsewhere = false; which.value = "";
-    if (still()) { when = "now"; draw(); return; }
+    const end = () => told && pull(told);
+    if (still()) { when = "now"; draw(); return end(); }
     const places = () => [...art.querySelectorAll(".pymc-bead")].map(bead => [+bead.getAttribute("cx"), +bead.getAttribute("cy")]);
     const {y, x, base} = layout();
     let first = null, wasYes = null;
@@ -393,6 +403,7 @@ export function show(place, check, context = {}) {
           ends[n].map(([px, py], k) => `${(starts[n][k][0] + (px - starts[n][k][0]) * e).toFixed(1)},${py}`).join(" ")));
       }
       if (t < 1) moving = requestAnimationFrame(step);
+      else end();
     };
     moving = requestAnimationFrame(step);
   }
@@ -403,6 +414,7 @@ export function show(place, check, context = {}) {
   function pull(world) {
     pulled = []; said = null; when = "now"; elsewhere = false;
     const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
+    told = named.length ? world : null;
     for (const [name, value] of named) {
       const c = columns.findIndex(column => column.name === name);
       const quantity = quantities[name];
@@ -443,7 +455,7 @@ export function show(place, check, context = {}) {
     return [[column.name, [0.05, 0.25, 0.5, 0.75, 0.95].map(p => sorted[Math.round(p * (sorted.length - 1))])]];
   }));
   function mark(layer, chart) {
-    if (pulled.length || elsewhere) return;
+    if (told) return;
     const group = shape("g", {class: "pymc-mark"});
     for (const name of chart.order ?? []) {
       const band = bands.get(name), [low, high] = chart.ranges?.[name] ?? [];
@@ -473,5 +485,5 @@ export function show(place, check, context = {}) {
   draw();
   // The page asks for the one move when the sentence is read. A form drawn again under a pulled thread has been told that
   // world by then, and the move would put back the claim's own, so it leaves the pull on show. A press on the beads plays it.
-  return {move: () => { if (!pulled.length && !elsewhere) move(); }, pull, mark};
+  return {move: () => { if (!told) move(); }, pull, mark};
 }
