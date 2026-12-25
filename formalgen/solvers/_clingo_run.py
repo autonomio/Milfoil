@@ -1615,7 +1615,7 @@ def work(job):
         probes += counts.rules
     probes += [_rule(_atom("__open", k), list(item["statements"][0].body)) for k, item in enumerate(program.unknowns)]
     main = Solver(program, [*facts, *choices, *rules, *probes],
-                  "#external __strict. #show __wrap/1. #show __rem/1. " + _show(program.shown))
+                  "#external __strict. #show __wrap/1. #show __rem/1. #show __open/1. " + _show(program.shown))
     arises = [main.literal(atom) is not None for atom in unknown]
 
     def fixed(mask):
@@ -1625,13 +1625,16 @@ def work(job):
     def opened(model):
         return sum(1 << k for k in range(len(unknown)) if model.contains(C.Function("__open", [C.Number(k)])))
 
-    noted = {"__wrap": set(), "__rem": set()}
+    noted, held = {"__wrap": set(), "__rem": set()}, [0]
 
     def shown(model):
-        found = []
+        """The atoms a model shows, with Milfoil's own taken out: the unknowns whose condition holds go to held."""
+        found, held[0] = [], 0
         for symbol in model.symbols(shown=True):
             if symbol.name in noted:
                 noted[symbol.name].add(symbol.arguments[0].number)
+            elif symbol.name == "__open":
+                held[0] |= 1 << symbol.arguments[0].number
             else:
                 found.append(symbol)
         return found
@@ -1653,6 +1656,9 @@ def work(job):
         if not found:
             continue
         must, _ = main.solve(fixed(mask), mode="cautious", models=0, collect=shown)
+        # Whose condition holds, as the rules have it: in every case of the combination. The pass that found it could
+        # arise holds without what only forbids, such as a choice's bounds, so its model can leave out what they make.
+        combos[mask] = held[0]
         may, must = sorted(may[-1], key=_order), sorted(must[-1], key=_order)
         for symbol in may:
             atoms.setdefault(_text(symbol), symbol)

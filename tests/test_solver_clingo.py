@@ -1207,6 +1207,26 @@ class FourthReviewTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
+class FifthReviewTests(unittest.TestCase):
+    """What the review of #221 and a fifth review found, fixed, and kept fixed here, with issue #222."""
+
+    stopped = GuardReviewTests.stopped
+
+    # #222 (3). Whose condition holds in a combination is read from its cases, where every rule holds. The pass that
+    # finds which combinations can arise holds without what only forbids, such as a choice's bounds, and its model could
+    # leave out what they make: step, here, which holds in every case.
+
+    def test_whose_condition_holds_is_read_from_every_case_of_a_combination(self):
+        for rules in (["{ step } = 1."], ["{ step }.", ":- not step."]):
+            with self.subTest(rules=rules):
+                shows = run(binding([], rules, ["{ adopted } :- step."], ask=["step/0"])).details["shows"]
+                self.assertEqual(shows["combos"], [[0, 1, 0], [1, 1, 0]])
+        # Where it holds in some cases and not in others, it is not said to hold.
+        shows = run(binding([], ["{ step }."], ["{ adopted } :- step."], ask=["step/0"])).details["shows"]
+        self.assertEqual(shows["combos"], [[0, 0, 0], [1, 1, 1]])
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
     """clingo's counts of a job, pinned. ground and named come from grounding, the same code on every platform, so they
     are pinned everywhere. conflicts and models follow clasp's search, and so does the digest of the whole evidence: each
