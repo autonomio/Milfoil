@@ -162,12 +162,13 @@ for (const [compare, first] of [[true, "a,b faint"], [undefined, "a"]]) {
 }
 
 // The desk's writes, against a server in small: its inquiry, its revision, and each POST as it reaches the server. A
-// POST that hold() picks waits there until release(). bump() is a write from elsewhere, such as another window's.
+// POST that hold() picks waits there until release(), and one that fail() picks is answered with a server error. bump()
+// is a write from elsewhere, such as another window's.
 const {writes} = await import("../milfoil/web/writes.js");
 const {settles} = await import("../milfoil/web/thread.js");
 function inquiryServer() {
   const own = {revision: 1, thread: {id: "a", turns: [{input: "First?"}]}, layout: {page: "current", focus: null, left: false,
-    right: false, setup: "lenses", inspect: {}}, posts: [], held: [], gets: 0, hold: () => false};
+    right: false, setup: "lenses", inspect: {}}, posts: [], held: [], gets: 0, hold: () => false, fail: () => false};
   const copy = value => JSON.parse(JSON.stringify(value));
   const reply = (status, body) => ({ok: status < 300, status, json: async () => copy(body)});
   own.state = () => copy({revision: own.revision, thread: own.thread, layout: own.layout});
@@ -178,6 +179,7 @@ function inquiryServer() {
     const body = JSON.parse(options.body);
     own.posts.push(body);
     if (own.hold(body)) await new Promise(go => own.held.push(go));
+    if (own.fail(body)) return reply(500, {error: "Server error"});
     if (body.revision !== own.revision) return reply(409, {error: "The inquiry changed. Read the latest turn and retry."});
     if (body.action === "view") own.layout = {...own.layout, ...body.layout};
     else if (body.action === "turn") { own.thread.turns.push({input: body.text}); own.layout.inspect = {}; }
@@ -190,7 +192,8 @@ function inquiryServer() {
   return own;
 }
 // A desk page on that server. It draws an answer as desk.js does: it tells settling what it shows, and an answer that
-// moves the page, or is not the page's own pull on show already, draws the page anew.
+// moves the page, or is not the page's own pull on show already, draws the page anew, as does any answer while the page
+// shows a view the server did not save.
 const shownAt = state => [state.thread.id, state.layout.page, state.layout.focus, state.thread.turns.length].join("\n");
 function deskPage(srv) {
   const settling = settles();
@@ -202,7 +205,7 @@ function deskPage(srv) {
     const changed = old.thread.id !== next.thread.id, moved = shownAt(old) !== shownAt(next);
     settling.shows(shownAt(next));
     const mine = !changed && settling.own(old.layout.inspect, next.layout.inspect);
-    if (moved || JSON.stringify(old.layout.inspect) !== JSON.stringify(next.layout.inspect) && !mine) {
+    if (moved || settling.lost?.() || JSON.stringify(old.layout.inspect) !== JSON.stringify(next.layout.inspect) && !mine) {
       own.drawn++;
       settling.redrawn();
     }
@@ -438,6 +441,68 @@ const waiter = () => {
   srv.release();
   await imported;
   expect(ran && note.taken === 1, "an import that waited never ran once the write before it was done");
+}
+
+// A refused import leaves no pull waiting behind it. A pull asked for during it goes as soon as it is done, and a later
+// pull goes after that one, so the server ends at the later pull.
+{
+  const srv = inquiryServer(), desk = deskPage(srv);
+  let refused;
+  const imported = desk.writer.run(() => new Promise(done => { refused = done; }));
+  desk.writer.settle(pull(1), "thread");
+  await settled();
+  refused();
+  await imported;
+  await settled();
+  await desk.writer.settle(pull(2), "thread");
+  await settled();
+  expect(posted(srv) === "pull 1, pull 2" && JSON.stringify(srv.state().layout.inspect) === JSON.stringify(pull(2)),
+    `a refused import, then a pull: the server got "${posted(srv)}" and holds ${JSON.stringify(srv.state().layout.inspect)}`);
+}
+
+// A figure's view that waits, taken over by a newer pull as the newest goes, goes no more. The pull's answer is not the
+// page's own, so the page is drawn again and the figure shows the canvas view, as the server holds it.
+{
+  const srv = inquiryServer(), desk = deskPage(srv);
+  srv.hold = body => body.action === "view";
+  desk.writer.settle(pull(1), "thread");
+  await settled();
+  desk.writer.settle({element: 5, index: 2, case: "a"});
+  desk.writer.settle(pull(2), "thread");
+  srv.hold = () => false;
+  srv.release();
+  await settled();
+  expect(posted(srv) === "pull 1, pull 2", `a figure's view taken over by a newer pull: the server got "${posted(srv)}", not "pull 1, pull 2"`);
+  expect(desk.drawn === 1, `a figure's view taken over by a newer pull: the page was drawn again ${desk.drawn} times, not once`);
+}
+
+// Two tabs. This one's pull is held while the other tab's reaches the server first, and the reader pulls again. The first
+// is refused for the conflict and goes no more, as a newer one waits. The newer one goes on the revision read again, so it
+// is saved, and the reader is told nothing.
+{
+  const srv = inquiryServer(), desk = deskPage(srv);
+  srv.hold = body => body.action === "view";
+  desk.writer.settle(pull(1), "thread");
+  await settled();
+  srv.bump({inspect: {check: 1, claim: "d", fixed: {k: 9}}});
+  desk.writer.settle(pull(2), "thread");
+  srv.hold = () => false;
+  srv.release();
+  await settled();
+  expect(posted(srv) === "pull 1, pull 2" && JSON.stringify(srv.state().layout.inspect) === JSON.stringify(pull(2)),
+    `two tabs: the server got "${posted(srv)}" and holds ${JSON.stringify(srv.state().layout.inspect)}, not the newer pull`);
+  expect(!desk.notices.length, `two tabs: the reader was told "${desk.notices.join(" / ")}"`);
+}
+
+// A view the server fails, as with a server error, is not saved. The page reads the inquiry again and is drawn from what
+// it holds, and the reader is told what went wrong, so the page shows no pull the server lost.
+{
+  const srv = inquiryServer(), desk = deskPage(srv);
+  srv.fail = body => body.action === "view";
+  await desk.writer.settle(pull(1), "thread");
+  await settled();
+  expect(srv.gets === 1 && desk.drawn === 1, `a pull the server failed: read again ${srv.gets} times and drawn again ${desk.drawn} times, not once each`);
+  expect(desk.notices.includes("Server error"), `a pull the server failed told the reader ${JSON.stringify(desk.notices)}`);
 }
 
 // A write asked for while none is out goes at once, and says nothing of waiting.

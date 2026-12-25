@@ -1459,9 +1459,11 @@ function render(next) {
   // another inquiry, page or turn, so one asked before the page moved never goes.
   settling.shows([book.id,l.page,l.focus,turns.length].join("\n"));
   const own=!changed && settling.own(old?.layout.inspect,l.inspect);
+  // A view of the page's own that the server did not save leaves the page showing it: the page is drawn from the view.
+  const lost=settling.lost();
   const redraw=!stay && !keep && (pageChanged || forming!==shownForming || phase!==old.thread.phase || !same(old.layout.inspect,l.inspect) && !own
     || !same(old.thread.design,book.design) || !same(old.thread.kept,book.kept)
-    || turn?.checks.length!==old.thread.turns[index]?.checks.length);
+    || turn?.checks.length!==old.thread.turns[index]?.checks.length || lost);
   // The canvas view keeps one claim's pull. Another claim's thread that the view no longer keeps goes back to its world,
   // unless the reader has moved it since, or its own pull waits to go.
   if (own && !redraw) settling.others(claimThreads,l.inspect);
@@ -1473,6 +1475,9 @@ function render(next) {
       || turn.checks.length!==was?.checks.length || turn.sources?.length!==was?.sources?.length)) loadSteps();
   }
   if (redraw) {
+    // A thread the reader moved that has not settled yet settles now, so its view goes next and is not lost with the
+    // thread. Not where the page moves to another inquiry, page or turn: the desk clears what is inspected there.
+    if (!pageChanged) for (const {thread} of claimThreads) thread.flush();
     const top=surface.scrollTop;
     const reset=pageChanged || forming!==shownForming || old?.thread.phase!==phase;
     const anchor=!reset && reader ? reader.position() : null;

@@ -101,7 +101,15 @@ export function writes({request, api, state, render, notice, settling, stale = (
         render(result);
         return;
       }
-    } catch (error) { notice(error.message); }
+    } catch (error) {
+      // A view of the page's own that the server did not save: the page reads the inquiry again and is drawn from what it
+      // holds, so it shows no pull the server lost.
+      if (asked) {
+        settling.fail(asked);
+        try { await reread(); } catch {}
+      }
+      notice(error.message);
+    }
     finally { settling.done(asked); }
   }
 
