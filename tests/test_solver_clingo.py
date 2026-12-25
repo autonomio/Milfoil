@@ -1356,6 +1356,80 @@ class FifthReviewTests(unittest.TestCase):
         self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, 0]])
         self.assertIn("The rules can all hold together, however the 2 unknowns fall.", details["says"])
 
+    def test_a_loop_between_kinds_of_atom_whose_ground_atoms_make_a_chain_holds_as_written(self):
+        # Eighth review, Q1. in(X) :- arg(X), not out(X) with out(X) :- attacks(Y,X), in(Y) is a loop between kinds of
+        # atom, but where a attacks b and b attacks c its ground atoms make a chain, with one case: a and c in, b out. So
+        # appeal, which needs in(c) not to hold, cannot arise, as main read it. The loop was a choice wherever an atom it
+        # reads under not could hold at all, so it left in(c) unmade, and each read "It turns most on whether unknown
+        # 2, … if so, no case fits the rules". So too for a chain of four, an attack that a rule makes, a count of the
+        # attackers, rivals who block a promotion, an excuse that needs another to work who is away, a count whose
+        # condition holds nowhere, a classical negation, and a chain of 301.
+        args = ["arg(a).", "arg(b).", "arg(c).", "attacks(a,b).", "attacks(b,c)."]
+        argue, free = ["in(X) :- arg(X), not out(X).", "out(X) :- attacks(Y,X), in(Y)."], [[0, 1, 0], [1, 1, 0]]
+        appeal = lambda condition: ["{ urgent }.", f"{{ appeal }} :- {condition}."]
+        for facts, rules, unknowns, combos in (
+                (args, argue, appeal("not in(c)"), free),
+                ([*args, "arg(d).", "attacks(c,d)."], argue, appeal("not out(d)"), free),
+                (["arg(a).", "arg(b).", "arg(c).", "attacks(b,c)."], [*argue, "attacks(a,b) :- strong(a)."],
+                 ["{ strong(a) }.", "{ appeal } :- not in(c)."], [[0, 3, 0], [1, 1, 0], [2, 3, 0]]),
+                (args, ["in(X) :- arg(X), #count { Y : in(Y), attacks(Y,X) } = 0."], appeal("not in(c)"), free),
+                (["candidate(1).", "candidate(2).", "candidate(3).", "rival(1,2).", "rival(2,3)."],
+                 ["promoted(P) :- candidate(P), not blocked(P).", "blocked(P) :- promoted(Q), rival(Q,P)."],
+                 ["{ urgent }.", "{ appeal(3) } :- not promoted(3)."], free),
+                (["person(anna).", "person(bob).", "cover(anna,bob).", "away(bob)."],
+                 ["works(P) :- person(P), not excused(P).", "excused(P) :- works(Q), sick(P), cover(P,Q).", "excused(P) :- away(P)."],
+                 ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."], free),
+                (["d(1..3).", "e(1,2)."], ["p(X) :- d(X), not q(X).", "q(X) :- d(X), #count { Y : p(Y), e(Y,X) } = 0."],
+                 appeal("not q(3)"), free),
+                (args, ["-out(X) :- arg(X), not out(X).", "out(X) :- attacks(Y,X), -out(Y)."], appeal("not -out(c)"), free),
+                (["arg(1..301)."], [*argue, "attacks(X,X+1) :- arg(X), X < 301."], appeal("not in(301)"), free)):
+            with self.subTest(rules=rules, unknowns=unknowns):
+                details = run(binding(facts, rules, unknowns)).details
+                self.assertEqual(details["shows"]["combos"], combos)
+                self.assertIn("The rules can all hold together, however the 2 unknowns fall.", details["says"])
+        # A rule with a ; in its head is read one part at a time: works(bob) is on no loop, so it holds as written, and
+        # home(bob), which needs it not to, cannot arise, where it read "if so, no case fits the rules" there too.
+        details = run(binding(["person(anna).", "person(bob)."], ["works(anna;bob) :- not excused(anna).",
+                                                                  "excused(P) :- works(P), sick(P)."],
+                              ["{ sick(anna) }.", "{ home(bob) } :- not works(bob)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+        # So too where the loop has no shadow, since excused(P) builds a term in H + 2 > 8: only the part whose atom is
+        # on the loop is a choice. With the ; read whole, home(bob) read as ruled out even where anna is not sick.
+        details = run(binding(["person(anna).", "person(bob).", "hours(anna,7)."],
+                              ["works(anna;bob) :- person(anna), not excused(anna).",
+                               "excused(P) :- works(P), sick(P), hours(P,H), H + 2 > 8."],
+                              ["{ sick(anna) }.", "{ home(bob) } :- not works(bob)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 1, 0], [1, 1, -1]])
+        # Where the attacks close a loop of three, or a count's own condition does, the ground atoms make a loop through
+        # not an odd number of times, so no case fits the rules. So too through a sum where a weight below 0 reads ok
+        # the other way round, as not does: ok :- sick(anna), not ok.
+        for facts, rules, unknowns, combos in (
+                ([*args, "attacks(c,a)."], argue, ["{ urgent }.", "{ appeal } :- in(b)."], [[0, 1, -1], [1, 1, -1], [2, 3, -1], [3, 3, -1]]),
+                ([*args, "attacks(c,a)."], ["in(X) :- arg(X), #count { Y : in(Y), attacks(Y,X) } = 0."],
+                 ["{ urgent }.", "{ appeal } :- not in(c)."], [[0, 3, -1], [1, 3, -1], [2, 3, -1], [3, 3, -1]]),
+                (["person(anna)."], ["ok :- sick(anna), #sum { -1 : ok } >= 0."], ["{ sick(anna) }.", "{ home(anna) } :- not ok."],
+                 [[0, 3, 0], [1, 3, -1], [2, 3, 0], [3, 3, -1]])):
+            with self.subTest(rules=rules, unknowns=unknowns):
+                self.assertEqual(run(binding(facts, rules, unknowns)).details["shows"]["combos"], combos)
+
+    def test_a_loop_through_what_a_choice_makes_always_leaves_a_case(self):
+        # Eighth review, Q2. A choice never forces what it makes, so a loop through { excused(P) } :- works(P), sick(P)
+        # can always be broken by leaving excused(anna) unmade. works(anna) holds in every case, and home(anna), which
+        # needs it not to, cannot arise, as main read it. Taken as a loop through not, works(P) :- person(P), not
+        # excused(P) was a choice while what can arise was found, and home(anna) with sick(anna) read as ruled out. With
+        # bounds, 1 { excused(P) } 1 rules out every case where anna is sick, but home(anna) still cannot arise there, as
+        # main reads it, for the bounds are left out while what can arise is found.
+        unknowns, works = ["{ sick(anna) }.", "{ home(anna) } :- not works(anna)."], "works(P) :- person(P), not excused(P)."
+        for rule, combos in (("{ excused(P) } :- works(P), sick(P).", [[0, 1, 0], [1, 1, 0]]),
+                             ("1 { excused(P) } 1 :- works(P), sick(P).", [[0, 1, 0], [1, 1, -1]])):
+            with self.subTest(rule=rule):
+                self.assertEqual(run(binding(["person(anna)."], [works, rule], unknowns)).details["shows"]["combos"], combos)
+        # Where a rule makes excused(anna) too, only that rule carries the loop round: where anna is sick but not tired,
+        # works(anna) still holds in every case, so home(anna) cannot arise there (mask 5), where it read as ruled out.
+        details = run(binding(["person(anna)."], [works, "{ excused(P) } :- works(P), sick(P).", "excused(P) :- works(P), tired(P)."],
+                              ["{ sick(anna) }.", "{ tired(anna) }.", "{ home(anna) } :- not works(anna)."])).details
+        self.assertEqual(details["shows"]["combos"], [[0, 3, 0], [1, 3, 0], [2, 7, -1], [3, 7, -1], [6, 7, -1], [7, 7, -1]])
+
     def test_a_loop_only_an_unknown_without_its_condition_sets_off_rules_nothing_out(self):
         # Sixth review, N1. home(anna) can be so only where anna is sick, and there the loop never fires. The second look
         # took each unknown as so whatever its condition, set the loop off, and called home(anna) without sick(anna),
