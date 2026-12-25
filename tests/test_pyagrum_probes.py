@@ -888,6 +888,41 @@ class HeldEqual(unittest.TestCase):
                       "one comes from a longer formula, which something not drawn that influences both x and y could move much "
                       "further, so the strength cannot settle it.", found.details["says"])
 
+    @staticmethod
+    def nothing_leads(claim, strength, counts=False):
+        """The review's z -> x -> y asked of y on x, from chances; or z driving x and y, asked of x on y, from counts. Either
+        way nothing leads from what is done to what it is asked about."""
+        two = ["no", "yes"]
+        if counts:
+            binding = {"things": {"z": two, "x": two, "y": two}, "arrows": ["z -> x", "z -> y"],
+                       "counts": [{"z": z, "x": x, "y": y, "n": round(n * (0.7 if (x == "yes") == (z == "yes") else 0.3) * (0.8 if y == x else 0.2))}
+                                  for z, n in (("no", 600), ("yes", 400)) for x in two for y in two],
+                       "effect": {"of": "x", "doing": "yes", "instead": "no", "on": "y", "outcome": "yes", "claim": claim}}
+        else:
+            binding = {"things": {"z": two, "x": two, "y": two}, "arrows": ["z -> x", "x -> y"],
+                       "chances": [{"of": "z", "chances": {"no": 0.6, "yes": 0.4}},
+                                   {"of": "x", "given": {"z": "no"}, "chances": {"no": 0.7, "yes": 0.3}},
+                                   {"of": "x", "given": {"z": "yes"}, "chances": {"no": 0.2, "yes": 0.8}},
+                                   {"of": "y", "given": {"x": "no"}, "chances": {"no": 0.9, "yes": 0.1}},
+                                   {"of": "y", "given": {"x": "yes"}, "chances": {"no": 0.4, "yes": 0.6}}],
+                       "effect": {"of": "y", "doing": "yes", "instead": "no", "on": "x", "outcome": "yes", "claim": claim}}
+        if strength:
+            binding["hidden"] = {"u": {"affects": ["x", "y"], "strength": {"common": 1.5, "changes": 1.5}}}
+        return binding
+
+    def test_a_strength_beside_an_answer_doing_cannot_change_changes_nothing(self):
+        # (j). Doing what nothing leads from changes nothing, whatever influences both: the answer is exact. With the strength
+        # it was inconclusive, from 0.111 lower to 0.111 higher, while it said doing it changes nothing.
+        for counts in (False, True):
+            for claim, status in (([">", 0], "counterexample"), (["<=", 0], "supported"), ([">", -0.05], "supported")):
+                plain, given = ask(self.nothing_leads(claim, False, counts)), ask(self.nothing_leads(claim, True, counts))
+                self.assertEqual((plain.status, given.status), (status, status), (counts, claim))
+                self.assertIsNone(given.details["bounded"])
+                self.assertEqual(given.details["room"], plain.details["room"])
+            self.assertIn("so doing it changes nothing. Something not drawn that influences both can make them go together, but "
+                          f"cannot make doing it change {'y' if counts else 'x'}, so the strength is not needed.", given.details["says"])
+            self.assertNotIn("strength is not needed", plain.details["says"])
+
 
 class Counted(unittest.TestCase):
     """N2. The work counted stays at or above the work measured: each thing and each number of its tables in a plan for a
@@ -1021,6 +1056,62 @@ class Vanishing(unittest.TestCase):
         self.assertAlmostEqual(found.details["saving"], -2, places=9)
         self.assertIn("claim compares what the best wait saves against acting now, below 0 where acting now is best, with a "
                       "number.", engine.FORMAT)
+
+
+class AnyUnit(unittest.TestCase):
+    """(i). Two costs tie only within CLOSE of the larger, so costs in any unit tie and turn alike: with every cost and time
+    scaled by 1e-10 or by 1e10, the plan, the first step, the fix, each turn and the status stay the same, and the amounts
+    scale with them. Below 1, a tie was within CLOSE of 1 itself."""
+
+    @staticmethod
+    def one_week(scale):
+        return {"wait": {"act": "buy it", "risk": "it sells out", "periods": ["week 1"], "act_cost": [scale], "chance": [0.5],
+                         "wrong_cost": scale, "gain": 0, "after": "nothing", "unit": "billion euros", "claim": [">", 0]}}
+
+    @staticmethod
+    def three_weeks(scale):
+        return {"wait": {"act": "buy it", "risk": "it sells out", "periods": ["week 1", "week 2", "week 3"],
+                         "act_cost": [90 * scale, 60 * scale, 80 * scale], "chance": [0.1, 0.3, 0.2], "wrong_cost": 95 * scale,
+                         "gain": 2 * scale, "after": "act anyway", "unit": "euros", "discount": 0.01, "claim": [">", 0]}}
+
+    @staticmethod
+    def diagnosis(scale):
+        binding = hidden_check(30 * scale)
+        ask_ = binding["diagnose"]
+        ask_["checks"] = {name: price * scale for name, price in ask_["checks"].items()}
+        for fix in ask_["fixes"].values():
+            fix["takes"] *= scale
+        return binding
+
+    def test_the_review_s_wait_in_billionths_waits(self):
+        found = ask(self.one_week(1e-10))
+        self.assertEqual(found.details["plan"], ["wait"])  # It said "Best to buy it now", against a status from the saving.
+        self.assertTrue(found.details["says"].startswith("Best to wait through week 1: 5e-11 billion euros on average, against "
+                                                         "1e-10 billion euros to buy it now"), found.details["says"])
+        self.assertEqual(found.status, "supported")
+        # At 1e-8 it turned under 6e-09.
+        self.assertIn("if the cost of acting were under 5e-09 billion euros instead of 1e-08", ask(self.one_week(1e-8)).details["says"])
+
+    def test_every_cost_and_time_scaled_keeps_the_plan_the_turns_and_the_status(self):
+        for build in (self.one_week, self.three_weeks, self.diagnosis):
+            base = ask(build(1.0))
+            for scale in (1e-10, 1e10):
+                found, where = ask(build(scale)), (build.__name__, scale)
+                self.assertEqual(found.status, base.status, where)
+                self.assertEqual((found.details.get("plan"), found.details.get("first")),
+                                 (base.details.get("plan"), base.details.get("first")), where)
+                if base.details.get("now"):
+                    self.assertEqual(found.details["now"]["fix"], base.details["now"]["fix"], where)
+                    self.assertAlmostEqual(found.details["now"]["cost"] / scale, base.details["now"]["cost"],
+                                           delta=1e-5 * base.details["now"]["cost"], msg=where)
+                else:
+                    self.assertAlmostEqual(found.details["saving"] / scale, base.details["saving"],
+                                           delta=1e-5 * abs(base.details["saving"]), msg=where)
+                self.assertEqual([{k: v for k, v in flip.items() if k != "scale"} for flip in found.details["flips"]],
+                                 [{k: v for k, v in flip.items() if k != "scale"} for flip in base.details["flips"]], where)
+                for flip, was in zip(found.details["flips"], base.details["flips"]):
+                    self.assertAlmostEqual(flip["scale"], was["scale"], delta=1e-6, msg=where)
+            self.assertTrue(base.details["flips"])  # Each has a turn to keep.
 
 
 class ExactlyAtTheMost(unittest.TestCase):

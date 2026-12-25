@@ -179,7 +179,8 @@ such as each age. One number would hide two separate assumptions, so it is refus
 the two chances and states both numbers as given, and what was held equal, for the reader to judge each. With something
 held equal, the bound is wider than with nothing: the cause can lean one way in one group and the other way in another.
 An answer worked out by a longer formula, neither holding things equal nor going through something, is not bounded by a
-strength at all, and stays undecided.
+strength at all, and stays undecided. Where nothing leads from x to y, none is needed: doing x cannot change y, whatever
+influences both.
 
 ## Ask why it keeps happening
 

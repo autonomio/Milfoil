@@ -872,6 +872,9 @@ def _effect_found(job, found, margins, tip, bound, few):
     gap, way = fair[d] - fair[i], found["way"]
     if y not in _below([tuple(arrow) for arrow in job["arrows"]], x):
         says.append(f"In the drawing nothing leads from {say(x)} to {say(y)}, so doing it changes nothing.")
+        if any(spec["strength"] for spec in job["hidden"].values()):
+            says.append(f"Something not drawn that influences both can make them go together, but cannot make doing it change "
+                        f"{say(y)}, so the strength is not needed.")
         return " ".join(says)
     if way == "hold" and not found["hold"]:
         how = "Nothing else drawn links them, so that is already the fair comparison"
@@ -1131,7 +1134,9 @@ def _effect_evidence(job, got):
             # Against 0, a difference is above it just where the ratio is above 1. Against another number, it holds only
             # where it holds whatever the chance among those instead.
             status = _status(_ratio(p1, p0), bound, [claim[0], 1.0]) if claim[-1] == 0 else _status(value, room, claim)
-        elif strength:  # Worked out by a longer formula, which a cause of both left out of it can move past any strength.
+        elif strength and ask["on"] in _below([tuple(arrow) for arrow in job["arrows"]], ask["of"]):
+            # Worked out by a longer formula, which a cause of both left out of it can move past any strength. Where
+            # nothing leads from x to y the answer is exact, and the strength changes nothing.
             status = "inconclusive"
     details = dict(says=_effect_says(job, found, margins, tip, bound, few), question="effect", plain=found["plain"],
                    fair=found["fair"], difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),

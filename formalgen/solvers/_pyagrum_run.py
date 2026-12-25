@@ -544,11 +544,12 @@ def _shares(joint, drawing, x, states, held):
 
 def _strength(job, found):
     """The strength given for everything not drawn, where it can bound the answer: one worked out by holding things equal
-    or by going through something, or one that doing cannot change, as nothing leads from x to y. Then what is held equal,
-    if anything. A longer formula has no such bound: a cause of both left out of it can move it much further."""
+    or by going through something. Then what is held equal, if anything. A longer formula has no such bound: a cause of
+    both left out of it can move it much further. Nor does an answer that doing cannot change, as nothing leads from x to
+    y, need one: it is exact, as no cause of both can make doing x change y."""
     strength = next((spec["strength"] for spec in job["hidden"].values() if spec["strength"]), None)
     ask = job["question"]
-    if strength and (found["way"] in ("hold", "through") or ask["on"] not in _below(Drawing(job).edges(), ask["of"])):
+    if strength and found["way"] in ("hold", "through") and ask["on"] in _below(Drawing(job).edges(), ask["of"]):
         return strength, found["hold"] if found["way"] == "hold" else []
     return None, None
 
@@ -839,7 +840,8 @@ def _belief(bn, drawing, cause, seen):
 
 
 def _tie(a, b):
-    return abs(a - b) <= CLOSE * max(1.0, abs(a), abs(b))
+    # Relative to the larger, so that costs in any unit, however small or large, tie and turn alike.
+    return abs(a - b) <= CLOSE * max(abs(a), abs(b))
 
 
 def _checks(bn, drawing, ask, seen):
@@ -1082,7 +1084,7 @@ def _wait_flips(ask):
     Costs and gains are tried from nothing to ten times as much, chances from nothing to certain. Where they trade places
     at the numbers as given, acting now and waiting cost the same, which the answer says; a turn there is no turn. Nor is
     one at a vanishing multiple: at nothing both can cost nothing, and a tie goes to acting now, so the halving would find
-    where the costs fall under CLOSE, which is no place a person could act on.
+    a turn next to nothing, which is no place a person could act on.
     """
     flips = []
     for key in ("act_cost", "wrong_cost", "gain", "chance"):
