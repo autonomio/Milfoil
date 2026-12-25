@@ -1,6 +1,7 @@
 // PyMC's living form. 100 worlds that fit what you know, each a thread from the unknowns down to the result, and 100
 // beads on the result: filled where the claim holds. Ring a measurement and the same draws are counted again by how well
-// they fit it. Under 200 draws' worth it gives no odds and says that PyMC has to draw again. It never draws anything new.
+// they fit it. Under 200 draws' worth it gives no odds and says that PyMC has to draw again. On the claim's thread, its
+// mark is the band those worlds make on each scale. It never draws anything new.
 
 const SVG = "http://www.w3.org/2000/svg";
 const STEPS = 65535;
@@ -430,8 +431,42 @@ export function show(place, check, context = {}) {
     draw();
   }
 
+  // Its mark on the claim's thread: on each scale of a quantity it drew, and on the result's, the band its worlds make now.
+  // The middle half of them is darker, and a tick stands where half lie on either side. Worked out once, from the draws it
+  // handed over alone, and placed with the thread's own scales. A quantity the code drew under its own name is not the
+  // claim's, so it gets none. The thread's layer lets every press through, and the mark adds nothing that takes one.
+  const bands = new Map(columns.flatMap((column, c) => {
+    if (column.own) return [];
+    const sorted = Float64Array.from(model.values[c]).sort();
+    return [[column.name, [0.05, 0.25, 0.5, 0.75, 0.95].map(p => sorted[Math.round(p * (sorted.length - 1))])]];
+  }));
+  function mark(layer, chart) {
+    const group = shape("g", {class: "pymc-mark"});
+    for (const name of chart.order ?? []) {
+      const band = bands.get(name), [low, high] = chart.ranges?.[name] ?? [];
+      if (!band || !(high > low)) continue;
+      // Along the scale from one value to another, kept to its range, in steps so that a curved scale is followed.
+      const path = (from, to) => {
+        const a = Math.max(low, from), b = Math.min(high, to), points = [];
+        for (let k = 0; b > a && k <= 24; k++) {
+          const p = chart.at(name, a + (b - a) * k / 24);
+          if (p) points.push(`${p.x.toFixed(1)} ${p.y.toFixed(1)}`);
+        }
+        return points.length > 1 ? "M" + points.join("L") : null;
+      };
+      for (const [from, to, kind] of [[band[0], band[4], "pymc-mark-band"], [band[1], band[3], "pymc-mark-core"]]) {
+        const d = path(from, to);
+        if (d) group.append(shape("path", {d, class: kind, "data-name": name}));
+      }
+      const middle = band[2], p = middle >= low && middle <= high ? chart.at(name, middle) : null, t = p && chart.along(name, middle);
+      if (p && t) group.append(shape("path", {class: "pymc-mark-middle", "data-name": name,
+        d: `M${(p.x - 7 * t.y).toFixed(1)} ${(p.y + 7 * t.x).toFixed(1)}L${(p.x + 7 * t.y).toFixed(1)} ${(p.y - 7 * t.x).toFixed(1)}`}));
+    }
+    if (group.childNodes.length) layer.append(group);
+  }
+
   place.addEventListener?.("pymc-move", move);
   globalThis.ResizeObserver && new ResizeObserver(() => draw()).observe?.(place);
   draw();
-  return {move, pull};
+  return {move, pull, mark};
 }

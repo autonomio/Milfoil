@@ -27,10 +27,11 @@ STALL = dict(quantities=dict(price=dict(low=25, high=40, best=32.5, unit="EUR", 
 
 
 def checked(model):
-    """PyMC's check on a model, and the claim it answered."""
-    response = agent.run(dict(version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=dict(model=model), stages=[dict(solvers=["pymc"])])]))
+    """PyMC's check on a model, the claim it answered, and every check on that claim: SymPy's gives the thread its rule."""
+    response = agent.run(dict(version="milfoil/v1", operation="evaluate", claims=[dict(id="answer", parameters=dict(model=model),
+                                                                                       stages=[dict(solvers=["pymc", "sympy"])])]))
     claim, = (claim for group in response["result"]["profiles"].values() for claim in group)
-    return claim["evidence"][0], claim["claim"]
+    return next(row for row in claim["evidence"] if row["solver"] == "pymc"), claim["claim"], claim["evidence"]
 
 
 @unittest.skipUnless(find_spec("pymc") and find_spec("arviz_stats") and shutil.which("node"), "needs the solvers extra and node")
@@ -39,7 +40,7 @@ class PymcFormTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             files = []
             for name, model, choice in (("shift", SHIFT, None), ("till", TILL, None), ("stall", STALL, "price"), ("parts", PARTS, None)):
-                check, claim = checked(model)
+                check, claim, checks = checked(model)
                 shows = check["details"]["shows"]
                 values, _ = draws.unpack(shows)
                 rings = []
@@ -52,7 +53,7 @@ class PymcFormTests(unittest.TestCase):
                 self.assertIn(None, [ring["odds"] for ring in rings])
                 self.assertTrue(np.isfinite([ring["odds"] for ring in rings if ring["odds"] is not None]).all())
                 path = Path(folder, f"{name}.json")
-                path.write_text(json.dumps(dict(name=name, check=check, claim=claim, rings=rings, choice=choice)))
+                path.write_text(json.dumps(dict(name=name, check=check, claim=claim, checks=checks, model=model, rings=rings, choice=choice)))
                 files.append(str(path))
             run = subprocess.run(["node", str(ROOT / "tests/solver_pymc_form.mjs"), *files], capture_output=True, text=True, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr)

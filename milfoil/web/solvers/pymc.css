@@ -62,3 +62,15 @@
 .pymc-glyph .pymc-glyph-yes { fill:var(--blue,#2f51a8) }
 .pymc-glyph .pymc-glyph-no { fill:none; stroke:var(--muted,#626b72); stroke-width:.45 }
 .pymc-glyph:focus-visible { outline:2px solid var(--blue,#2f51a8); outline-offset:1px }
+
+/* Its mark on the claim's thread: the band its worlds make on each scale it drew, the middle half darker, and a tick
+   where half lie on either side. The thread's layer takes no pointer, and nothing here gives it one back. */
+.thread-mark[data-solver="pymc"] .pymc-mark-band,
+.thread-mark[data-solver="pymc"] .pymc-mark-core { fill:none; stroke:var(--blue,#2f51a8); stroke-width:11; stroke-linecap:butt; stroke-linejoin:round }
+.thread-mark[data-solver="pymc"] .pymc-mark-band { stroke-opacity:.14 }
+.thread-mark[data-solver="pymc"] .pymc-mark-core { stroke-opacity:.3 }
+.thread-mark[data-solver="pymc"] .pymc-mark-middle { fill:none; stroke:var(--blue,#2f51a8); stroke-width:2; stroke-linecap:round }
+@container (max-width:520px) {
+  .thread-mark[data-solver="pymc"] .pymc-mark-band,
+  .thread-mark[data-solver="pymc"] .pymc-mark-core { stroke-width:9 }
+}

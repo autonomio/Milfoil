@@ -5,6 +5,26 @@ import {readFileSync} from "node:fs";
 import {Element} from "./dom.mjs";
 
 const {show, glyph, read, weigh} = await import("../milfoil/web/solvers/pymc.js");
+// The claim's thread draws the form's mark itself. It listens to the window and reads its height.
+globalThis.innerHeight = 800;
+globalThis.addEventListener = () => {};
+globalThis.removeEventListener = () => {};
+const {drawThread} = await import("../milfoil/web/thread.js");
+const SVG = "http://www.w3.org/2000/svg";
+const flush = () => new Promise(done => setTimeout(done, 5));
+function add(parent, tag, cls = "", text = "") {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+const button = (parent, text, run, cls = "") => Object.assign(add(parent, "button", cls, text), {onclick: run});
+const icon = () => document.createElement("span");
+const tree = node => [node, ...(node.childNodes ?? []).flatMap(tree)];
+// The points of a path the mark drew, and the value a share of the draws lies below.
+const points = d => d.slice(1).split("L").map(pair => pair.split(" ").map(Number));
+const below = (values, p) => Float64Array.from(values).sort()[Math.round(p * (values.length - 1))];
 
 const failures = [];
 const expect = (ok, message) => ok || failures.push(message);
@@ -30,7 +50,7 @@ globalThis.cancelAnimationFrame = () => frames.splice(0);
 const settle = () => { for (let n = 0; frames.length && n < 1000; n++) frames.shift()(performance.now() + 60_000); };
 
 for (const file of process.argv.slice(2)) {
-  const {name, check, claim, rings, choice} = JSON.parse(readFileSync(file, "utf8"));
+  const {name, check, claim, checks, model: spec, rings, choice} = JSON.parse(readFileSync(file, "utf8"));
   const shows = check.details.shows, model = read(shows);
 
   // What the page unpacks is what the solver sent. Where it sent fewer draws than it drew, they give its odds to half a draw.
@@ -142,6 +162,53 @@ for (const file of process.argv.slice(2)) {
   const mark = glyph(sentence, check);
   expect(mark?.getAttribute("aria-label").startsWith(`${filled} of 100 worlds`), `${name}: the glyph counts the beads`);
   expect(mark.querySelectorAll("circle").filter(c => c.getAttribute("class") === "pymc-glyph-yes").length === filled, `${name}: and draws them`);
+
+  // Its mark on the claim's thread, drawn by the thread itself while PyMC's sentence is read: on each scale of a quantity
+  // PyMC drew, and on the result's, the band its worlds make, from the 5th to the 95th of each hundred and from the 25th
+  // to the 75th, and a tick at the 50th. Nothing for a scale it did not draw, such as a choice.
+  const said = new Element("p");
+  said.getBoundingClientRect = () => ({top: 330, bottom: 356});
+  const holder = new Element("div");
+  holder.connected = true;
+  let chart = null, calls = 0;
+  const loader = {pull(own, world) { if (own === claim) form.pull(world); },
+                  marks: own => own === claim ? [{solver: "pymc", sentence: said, place: host,
+                                                  mark(layer, given) { chart = given; calls++; form.mark(layer, given); }}] : []};
+  const thread = drawThread({holder, context: {claim, checks, model: spec}, forms: loader, add, button, icon, key: `claim-${name}`});
+  settle();
+  const layer = holder.querySelector('g.thread-mark[data-solver="pymc"]');
+  if (!thread || !layer || !chart) { failures.push(`${name}: the thread drew no mark of PyMC's`); continue; }
+  expect(layer.style.display !== "none", `${name}: PyMC's mark is not inked while its sentence is read`);
+  expect(chart.order.includes(shows.columns.at(-1).name) === !!checks.some(c => c.details?.shows?.rule), `${name}: the result's scale comes with a rule`);
+  const marked = () => tree(layer).slice(1).map(node => `${node.getAttribute?.("class")}|${node.getAttribute?.("data-name")}|${node.getAttribute?.("d")}`).join("\n");
+  for (const scale of chart.order) {
+    const c = shows.columns.findIndex(column => column.name === scale && !column.own), [low, high] = chart.ranges[scale];
+    const own = layer.querySelectorAll("path").filter(node => node.getAttribute("data-name") === scale);
+    if (c < 0) { expect(!own.length, `${name}: PyMC marked ${scale}, which it did not draw`); continue; }
+    const at = v => chart.at(scale, Math.min(high, Math.max(low, v)));
+    for (const [kind, from, to] of [["pymc-mark-band", 0.05, 0.95], ["pymc-mark-core", 0.25, 0.75]]) {
+      const path = own.find(node => node.getAttribute("class") === kind), line = path && points(path.getAttribute("d"));
+      const [a, b] = [at(below(model.values[c], from)), at(below(model.values[c], to))];
+      expect(line && Math.hypot(line[0][0] - a.x, line[0][1] - a.y) < 0.06 && Math.hypot(line.at(-1)[0] - b.x, line.at(-1)[1] - b.y) < 0.06,
+             `${name}: the ${kind} on ${scale} does not run between the draws' ${from} and ${to}`);
+    }
+    const tick = own.find(node => node.getAttribute("class") === "pymc-mark-middle"), mid = at(below(model.values[c], 0.5));
+    const ends = tick && points(tick.getAttribute("d"));
+    expect(ends && Math.hypot((ends[0][0] + ends[1][0]) / 2 - mid.x, (ends[0][1] + ends[1][1]) / 2 - mid.y) < 0.1,
+           `${name}: the tick on ${scale} is not where half the draws lie on either side`);
+  }
+  // SVG alone, in its own layer, taking no pointer, and the same whatever world the thread shows.
+  expect(tree(layer).every(node => node.namespaceURI === SVG), `${name}: the mark is not SVG alone`);
+  expect(tree(layer).every(node => !Object.keys(node.listeners ?? {}).length && node.getAttribute?.("pointer-events") == null && !node.style?.pointerEvents),
+         `${name}: the mark takes the pointer`);
+  expect(layer.getAttribute("class") === "thread-mark" && layer.getAttribute("data-solver") === "pymc", `${name}: the mark changed its layer`);
+  const was = marked(), before = calls, lineWas = line.textContent;
+  const step = holder.querySelector(`[data-figure-control="given-${chart.order.find(n => n !== shows.columns.at(-1).name)}"]`);
+  step?.onkeydown({key: "ArrowUp", shiftKey: false, preventDefault() {}});
+  await flush();
+  expect(calls > before && marked() === was, `${name}: a pull drew the mark again differently, or not at all`);
+  expect(line.textContent !== lineWas, `${name}: the pull did not reach the form: ${line.textContent}`);
+  thread.dispose();
 }
 
 console.log(failures.join("\n"));
