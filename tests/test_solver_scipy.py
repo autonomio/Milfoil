@@ -161,6 +161,58 @@ def dearest():
     return dict(quantities=quantities, result="total", formula=text, claim=["<", 1000], **{"while": [f"{text} >= 0"] * 6})
 
 
+# The fourth review's inputs, from its brute force: a hair-thin spike on a first midpoint (seed 1010), a spike whose failing
+# draws lie past the 500 a held search keeps (183), spikes between the settings of a choice that only the search over its
+# range meets (108), and one that only a cloud round the best finds (222).
+FAILED = {
+    "a spike on a first midpoint": dict(quantities=dict(a=dict(low=0, high=1, best=0.107), b=dict(low=0, high=1, best=0.5)), result="r",
+                                        formula="0.5 * a + b + -95.594 * max(0, 1 - abs(a - 0.607142857143) / 3.23513e-06)", claim=[">=", -1.5]),
+    "a spike past 500 draws": dict(quantities=dict(a=dict(low=0, high=1, best=0.033), b=dict(low=0, high=1, best=0.5)), result="r", claim=["<", 2.5],
+                                   formula="0.5 * a + b + 49.6617 * max(0, 1 - abs(a - 0.791858) / 0.0340617) + 139.547 * max(0, 1 - abs(a - 0.862078) / 0.000105283)"),
+    "spikes between the settings of a choice": dict(
+        quantities=dict(a=dict(low=0, high=1, best=0.318, choice=True)), result="r", claim=[">=", -1.5],
+        formula="0.2 * cos(5 * a) + -146.702 * max(0, 1 - abs(a - 0.728275) / 0.00104945) + -118.23 * max(0, 1 - abs(a - 0.299443) / 0.000306834)"),
+    "a spike only a cloud finds": dict(quantities=dict(a=dict(low=0, high=1, best=0.071), b=dict(low=0, high=1, best=0.5)), result="r", claim=["<", 2.5],
+                                       formula="0.3 * sin(3 * a) + b + 88.5435 * max(0, 1 - abs(a - 0.222998) / 0.0099667) + 143.003 * max(0, 1 - abs(a - 0.0750771) / 0.00011063)"),
+}
+
+
+def worked_out(model):
+    """SciPy's evidence, every value of each quantity at which a point it worked out failed the claim, with every other
+    choice at what is leant to, the worst result of every point it worked out, and the stretches at their full values: the
+    evidence shows six digits."""
+    from formalgen.solvers import scipy as hosted
+    failing, worst, real, built, stretches = {}, [None], Model.at, {}, hosted._Reach.stretches
+
+    def at(self, values, real=real):
+        found = real(self, values)
+        if not hasattr(self, "scale"):  # The model drawing its own points, before any solver runs.
+            return found
+        size = max([np.size(found)] + [np.size(value) for value in values.values()])
+        result = np.broadcast_to(np.asarray(found, float), size)
+        bad = np.isfinite(result) & ~np.asarray(self.holds(result), bool)
+        if bad.any():
+            columns, lean = {name: np.broadcast_to(np.asarray(values[name], float), size)[bad] for name in self.free}, self.best()
+            for name in self.free:
+                bears = np.ones(int(bad.sum()), bool)
+                for other in self.choices:
+                    bears &= (columns[other] == lean[other]) | (other == name)
+                failing.setdefault(name, []).append(columns[name][bears])
+            sign = 1 if self.op in ("<", "<=") else -1
+            here = float(result[bad][np.argmax(sign * result[bad])])
+            worst[0] = here if worst[0] is None or sign * (here - worst[0]) > 0 else worst[0]
+        return found
+
+    def whole(self, *arguments):
+        holds, rough = stretches(self, *arguments)
+        built.update(holds)
+        return holds, rough
+
+    with patch.object(Model, "at", at), patch.object(hosted._Reach, "stretches", whole):
+        row = evidence(model)
+    return row, {name: np.concatenate(parts) for name, parts in failing.items()}, worst[0], built
+
+
 class HeldTests(unittest.TestCase):
     """What holds with one quantity held rests on the settings SciPy tried, said first, and never on a point the run found failing."""
 
@@ -189,6 +241,39 @@ class HeldTests(unittest.TestCase):
         self.assertTrue(stretches)
         for low, high in stretches:
             self.assertFalse(low < 0.25194 and 0.25123 < high, (low, high))
+
+    def test_no_stretch_holds_and_no_bar_hides_a_point_any_search_worked_out_failing(self):
+        """Every point SciPy works out counts, by every search: the draws of a held search past the first 500 it keeps, those
+        of the searches between the settings, the clouds round the best as well as the worst, and the search over every
+        range. A stretch never holds one, a bar shows the worst found at its setting, and the worst reported is the worst."""
+        for name, model in FAILED.items():
+            row, failing, worst, built = worked_out(model)
+            with self.subTest(name):
+                self.assertEqual(row["status"], "counterexample")
+                for quantity, stretches in built.items():
+                    for low, high in stretches:
+                        inside = failing[quantity][(failing[quantity] >= low) & (failing[quantity] <= high)]
+                        self.assertFalse(len(inside), f"{quantity} {low}..{high} holds {len(inside)} failing points, as {inside[:1]}")
+                    q = model["quantities"][quantity]
+                    for at, meets in zip(np.linspace(q["low"], q["high"], 15), row["details"]["shows"]["meets"][quantity]):
+                        self.assertFalse(meets and (failing[quantity] == at).any(), f"the bar at {quantity} {at} meets, but a point there failed")
+                # Six digits, as the evidence shows the worst.
+                sign = 1 if model["claim"][0] in ("<", "<=") else -1
+                self.assertLessEqual(sign * (worst - row["details"]["worst"]["value"]), 1e-5 * abs(worst), "a worse point was worked out")
+        # The hair-thin spike sits on the first midpoint of a, 17/28, where every b SciPy draws fails: no stretch of b is left
+        # but single settings, and the bar at b 0.5 shows the failing point found there.
+        row = worked_out(FAILED["a spike on a first midpoint"])[0]
+        self.assertNotIn("at every b SciPy tried from 0.01 on", row["details"]["says"])
+        self.assertFalse(row["details"]["shows"]["meets"]["b"][7])
+        self.assertNotIn("from 0.83 on", worked_out(FAILED["a spike past 500 draws"])[0]["details"]["says"])
+        self.assertIn("The worst r a search of your ranges found is 105.8", worked_out(FAILED["a spike only a cloud finds"])[0]["details"]["says"])
+        # A setting watched from the first point keeps its stretch where a failing point only shares its bin, a millionth of
+        # the range: by hand, at 36 km every speed from 18 km per hour on takes at most 2 hours, and just past 36 km 18 does not.
+        ride = dict(quantities=dict(distance_home=dict(low=36, high=41, unit="km"), speed=dict(low=18, high=24, unit="km per hour", each_time=True)),
+                    result="ride_time", unit="hours", formula="distance_home / speed", claim=["<=", 2])
+        row = evidence(ride)
+        self.assertEqual(row["details"]["shows"]["holds"]["distance_home"], [[36, 36]])
+        self.assertIn("or at every distance home SciPy tried up to 36 km, even the worst ride time it found was at most 2 hours.", row["details"]["says"])
 
     def test_the_status_takes_the_worst_found_in_any_search(self):
         """A spike at a held setting, away from the best guesses, that the search over every range misses."""
