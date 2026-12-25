@@ -446,6 +446,30 @@ class Bounds(unittest.TestCase):
             found = R.rule(sp, Model(spec))
         self.assertEqual(sorted(found["gives"]), ["r"])
 
+    def test_a_chart_with_a_log_is_shown_in_line_without_simplifying_the_log(self):
+        import sympy as sp
+
+        # Growth by the month: simplify wrote 600000000*log(rate/12 + 1) as log((rate/12 + 1)**600000000) and worked that
+        # power out, for minutes. With the logs written out and each one unknown, the determinant cancels at once.
+        growth = {"quantities": {"rate": {"low": 0.02, "high": 0.06}, "years": {"low": 5, "high": 15}}, "result": "grown",
+                  "formula": "(1 + rate/12)**(12*years)", "claim": [">", 1.5]}
+        simplify = sp.simplify
+
+        def plain(e, *args, **kwargs):
+            if e.has(sp.log):
+                raise AssertionError("simplified a log")
+            return simplify(e, *args, **kwargs)
+
+        m = Model(growth)
+        with patch.object(sp, "simplify", plain):
+            found = _tidied(R.rule(sp, m))
+        self.assertEqual(found["order"], ["years", "rate", "grown"])
+        # Every true case is in line on the chart's three scales.
+        for point in _points(m, 50):
+            at = [[part if isinstance(part, (int, float)) else R.work(part, point) for part in found["scales"][name]] for name in found["order"]]
+            (x0, y0), (x1, y1), (x2, y2) = at
+            self.assertAlmostEqual(x0 * (y1 - y2) - y0 * (x1 - x2) + x1 * y2 - x2 * y1, 0, delta=1e-9)
+
     def test_a_quantity_has_at_most_four_ways_back(self):
         import sympy as sp
 
