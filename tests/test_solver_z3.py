@@ -169,11 +169,25 @@ class SmallModelTests(unittest.TestCase):
         from formalgen.solvers.z3 import _closest, _steady
         model = {"quantities": {"x": {"low": 0.5, "high": 1, "best": 2 / 3}, "y": {"low": -1 / 3, "high": 0.2, "best": 0.14666666666666667}},
                  "result": "r", "formula": "0.5*y**4 + 2*floor(x) + 0.75*x + 1*x*y", "claim": [">", 0.21450617283950615]}
-        self.assertIn(" It comes closest at y -0.3333, x 0.5, where r is 0.21452. ", ask(model)["details"]["says"])
+        # At y -1/3, x 0.5, r is 0.21451, a digit the sentence shows nearer the limit: the case is the closest found.
+        self.assertIn(" The closest case Z3 found is y -0.3333, x 0.5, where r is 0.21452. ", ask(model)["details"]["says"])
         m = _steady(Model({"quantities": {"x": {"low": 0, "high": 1, "best": 0.5}}, "result": "r", "formula": "2 * x", "claim": ["<", 2]}).narrowed())
         answers = [("case", {"x": 0.9}), ("case", {"x": 0.88})]  # The second lies past its level, 1.75, but less near the limit.
         case, value, *_ = _closest(m, lambda share, center, op, limit: answers.pop(0) if answers else ("none", None))
         self.assertEqual((case, value), ({"x": 0.9}, 1.8))
+
+    def test_it_comes_closest_only_where_no_case_lies_a_shown_digit_nearer(self):
+        """From the confirming pass. The twelve halvings start from the best guess, and where that lies far from the limit
+        their last gap stays wide: here they ran from -741 to the limit and named x 0.625, where r is -0.09433, though r
+        is 0.008333 at x 0.5. A last question now asks whether a case lies a digit the sentence shows nearer the limit,
+        and where one does the case is only the closest found. The rounding is held to the case found, not to the last
+        halving's level, so that a case found at 325 V is not named where v is 324.9 V."""
+        far = {"quantities": {"x": {"low": 0.5, "high": 10, "best": 9.05}}, "result": "r", "claim": ["<=", 0.008341666666666664],
+               "formula": "-1*x**3 + 0.75*abs(x - x) + 0.3333333333333333*x/(x**2 + 1) + 0.75*abs(x - x)"}
+        self.assertIn(" The closest case Z3 found is x 0.625, where r is -0.09433. ", ask(far)["details"]["says"])
+        wave = {"quantities": {"t": {"low": 0, "high": 100, "unit": "s"}}, "result": "v", "unit": "V", "formula": "325 * sin(1000 * t)",
+                "claim": ["<=", 325]}
+        self.assertEqual(ask(wave)["details"]["says"], "No exception exists inside your ranges. It comes closest at t 45.62378 s, where v is 325 V.")
 
     def test_a_closest_case_beside_an_end_such_as_a_seventh_keeps_few_digits(self):
         """Found in the third round's check of 509 claims. A range that ends at 1/7 or 2/3 has an end no short decimal
@@ -185,9 +199,11 @@ class SmallModelTests(unittest.TestCase):
         thirds = {"quantities": {"x": {"low": 2 / 3, "high": 3, "best": 0.9}, "y": {"low": 0, "high": 2 / 3, "best": 0.2222222222222222},
                                  "z": {"low": 0, "high": 1 / 3, "best": 0.09999999999999999}},
                   "result": "r", "formula": "0.3333333333333333*floor(y) + 2*y + 0.3333333333333333*y*x + 0.1*z", "claim": ["<", 2.035366666666666]}
-        for model, words in ((seventh, "y 0.1429, x -0.5, where r is -0.07893"), (thirds, "y 0.6666, x 3, z 0.3333, where r is 2.033")):
+        # At the seventh's corner r is -0.07891, a digit the sentence shows nearer the limit: the case is the closest found.
+        for model, words in ((seventh, "The closest case Z3 found is y 0.1429, x -0.5, where r is -0.07893"),
+                             (thirds, "It comes closest at y 0.6666, x 3, z 0.3333, where r is 2.033")):
             found = ask(model)
-            self.assertIn(f" It comes closest at {words}. ", found["details"]["says"])
+            self.assertIn(f" {words}. ", found["details"]["says"])
             closest, m = found["details"]["shows"]["closest"], Model(model)
             self.assertEqual(tidy(float(m.at({**m.best(), **closest["at"]}))), closest["value"])  # The case it names, as the page keeps it.
 

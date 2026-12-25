@@ -799,9 +799,11 @@ def _closest(m, search, start=None):
     """Where a proved claim comes closest to failing. The case nearest the limit of those twelve halvings find, and the
     level Z3 proved the result never reaches. Where the result reaches the limit itself, as an at most claim
     allows, the case is there and no such level is named. Then whether every halving was settled: where one was not,
-    the case is only the closest found. Last, the extra digits the sentence names the case with: as few as keep its
-    result as near the limit as the halvings found, to the digits the sentence shows, or None for every digit it has.
-    start: a case and its result to begin from, if not the best guess."""
+    the case is only the closest found. Then the extra digits the sentence names the case with: as few as keep its
+    result as near the limit as the case found, to the digits the sentence shows, or None for every digit it has.
+    Last, whether a case lies nearer the limit by a digit the sentence shows. The halvings start from the best guess,
+    and where that lies far from the limit, their last gap can stay wide: where one does, the case is only the closest
+    found too. start: a case and its result to begin from, if not the best guess."""
     op = "<" if m.op in ("<", "<=") else ">"
     case, reached = start or ({name: m.best()[name] for name in m.free}, float(m.at(m.best())))
     never, settled, held = m.limit, True, float(m.at({**m.best(), **case}))
@@ -823,8 +825,8 @@ def _closest(m, search, start=None):
             case, held = point, float(m.at({**m.best(), **point}))
         if answer != "none":
             never = None
-    digits = next((n for n in range(4, 13) if m.holds(float(f"{reached:.{n}g}")) == m.holds(reached)), 12)  # As the sentence shows it.
-    level = float(f"{reached:.{digits}g}")
+    digits = next((n for n in range(4, 13) if m.holds(float(f"{held:.{n}g}")) == m.holds(held)), 12)  # The case found, as the
+    level = float(f"{held:.{digits}g}")  # sentence shows its result.
 
     def inside(name, value, more):  # Snapped, and inside the range: its ends rounded inward to the same digits, so that
         # an end such as 1/7 does not leave a case the sentence cannot print.
@@ -852,7 +854,22 @@ def _closest(m, search, start=None):
         extra = next((more for more in range(extra, 12) if _printed(m, rounded, more)), None)
         rounded = rounded if extra is not None else case
         value = value if extra is not None else float(m.at({**m.best(), **case}))
+    nearer = _nearer(m, value, never, op) if settled else None  # Last, so that it changes no case: where the halvings left
+    if nearer is not None and search(1.0, None, op, nearer)[0] == "case":  # a wide gap, a case nearer the limit by a digit
+        settled = False  # the sentence shows means the case named is only the closest found.
     return rounded, value, never, settled, extra
+
+
+def _nearer(m, value, never, op):
+    """The result one digit nearer the limit than the sentence shows value, where that falls short of the limit and of
+    never, the level Z3 proved the result never reaches: no case lies past it. None where it does not, or where the
+    sentence shows the result as 0."""
+    if not math.isfinite(value) or abs(value) < 1e-6 * m.scale and m.holds(0.0) == m.holds(value):
+        return None
+    digits = next((n for n in range(4, 13) if m.holds(float(f"{value:.{n}g}")) == m.holds(value)), 12)  # As m.reading has it.
+    step = 10.0 ** (math.floor(math.log10(abs(value))) - digits + 1)
+    nearer, bound = value + step if op == "<" else value - step, m.limit if never is None else never
+    return nearer if (nearer < bound if op == "<" else nearer > bound) else None
 
 
 def _level(m, never):

@@ -19,8 +19,8 @@ import z3 as engine
 
 from ..fuller_run import _PYTHON, STEPS, Stopped, _compiled, _counter
 from ..small_model import COMPARE, Model, label, show
-from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _listed, _named, _points, _printed,
-                 _readable, _reach, _said, _spread, _start_shown, _steady, _touched, _value, _around)
+from .z3 import (LIMIT, _beyond, _bisect, _box_shown, _counted, _end_words, _exact, _joined, _level, _listed, _named, _nearer, _points,
+                 _printed, _readable, _reach, _said, _spread, _start_shown, _steady, _touched, _value, _around)
 
 
 BUDGET = 6_000_000  # Z3's own units for every question about the code together.
@@ -752,7 +752,8 @@ class _Code:
         find, the level Z3 proved the result never reaches, and the code's own unknowns in that case. Where the result
         reaches the limit itself, as an at most claim allows, the case is there and no such level is named. Then whether
         Z3 settled every halving: where it could not, the case is only the closest it found. Last, the extra digits that
-        print the case, or None for every digit: Z3's own case stands where its rounding comes less near."""
+        print the case, or None for every digit: Z3's own case stands where its rounding comes less near. Then whether a
+        case lies nearer the limit by a digit the sentence shows: where one does, the case is only the closest found."""
         w, fm = self.w, self.fm
         op = "<" if fm.op in ("<", "<=") else ">"
         everything = [*hard, *(condition for _, condition in soft)]
@@ -789,6 +790,9 @@ class _Code:
                 found, point = solver.model(), rounded
                 reached = _number(found.eval(self.result, model_completion=True))
         extra = next((more for more in range(1, 12) if _printed(w, point, more)), None) if point == rounded else None
+        nearer = _nearer(w, reached, never, op) if settled else None  # Where the halvings left a wide gap, a case nearer the limit
+        if nearer is not None and self.check([*everything, engine.Not(COMPARE[op](self.result, self.value(nearer)))])[0] == "sat":
+            settled = False  # by a digit the sentence shows means the case named is only the closest found.
         return point, reached, never, self.own_values(found), settled, extra
 
     def nearest(self):
