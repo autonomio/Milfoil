@@ -314,6 +314,8 @@ class _Experiment:
             if m.design and m.design.objective == "decision":
                 study.update(information_next_test=study["next_test"], decision_basis="value_per_cost",
                              next_test=choice["next_test"] if choice else None)
+                study.pop("untried_test", None)
+                study.update({k: choice[k] for k in ("untried_test", "batch_test") if choice and k in choice})
             result["worlds"] = dict(m.worlds.report(study.get("next_test")), decision=choice)
         if m.claims:
             result["evidence"] = evaluate_plan({"claims": m.claims}, base=self.trusted_base)
@@ -436,8 +438,19 @@ def replay(receipt, *, trusted_base=None, limit=None):
     return repeated
 
 
+def open_tests(design, study):
+    """Tests that can take a result, the recommended one first. Once proposed or tried, a test stays open."""
+    names = [study.get("next_test"), study.get("batch_test"), study.get("untried_test"),
+             *design.get("proposed", []), *(row["test"] for row in design["observations"])]
+    return list(dict.fromkeys(name for name in names if name))
+
+
 def fork(receipt, *, observation=None, choice=None):
-    """Produce editable source with an explicit parent, leaving the receipt untouched."""
+    """Produce editable source with an explicit parent, leaving the receipt untouched.
+
+    An observation is one new result or an ordered list. Each belongs to a test that
+    this study or an earlier one froze, or repeats a test already observed.
+    """
     plan = _checked(receipt)
     child = deepcopy(plan["manifest"]) | {"parent": receipt["run_id"]}
     design = child.get("design")
@@ -450,14 +463,22 @@ def fork(receipt, *, observation=None, choice=None):
             raise ValueError("Choose a tied preference test before recording an observation")
         design["choice"] = choice
     if observation is not None:
-        from .manifest import Measurement
+        from .manifest import Observation
 
-        measured = Measurement.model_validate(observation)
-        if (not isinstance(design, dict) or not isinstance(design.get("observations"), list)
-                or design.get("policy") or not study.get("next_test")
-                or measured.test != study["next_test"]):
-            raise ValueError("Supply the frozen next test of a resolved, non-policy study")
-        design["observations"].append(measured.model_dump())
+        measured = [Observation.model_validate(row)
+                    for row in (observation if isinstance(observation, list) else [observation])]
+        if (not measured or not isinstance(design, dict) or not isinstance(design.get("observations"), list)
+                or design.get("policy") or study.get("conflict")
+                or not {row.test for row in measured} <= {*open_tests(design, study)}):
+            raise ValueError("Supply the frozen next test of a resolved, non-policy study, "
+                             "or repeat a test it has already observed")
+        design["observations"].extend(row.model_dump() for row in measured)
+        observed = {row["test"] for row in design["observations"]}
+        # A result can arrive after another one has changed the advice.
+        waiting = [name for name in open_tests(design, study) if name not in observed]
+        design.pop("proposed", None)
+        if waiting:
+            design["proposed"] = waiting
         design["basis"] = plan["measurement_basis"]
         design["choice"] = None
     return child

@@ -1,5 +1,6 @@
 from contextlib import closing, redirect_stdout
 from copy import deepcopy
+from fractions import Fraction
 from io import StringIO
 import json
 import math
@@ -89,6 +90,31 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(result["ranking"], [])
         self.assertEqual(result["history"][0]["status"], "impossible")
         json.dumps(result, allow_nan=False)
+
+    def test_repeated_outcomes_add_up_and_can_revive_a_rival(self):
+        law = dict(fair=dict(h=.5, t=.5), bent=dict(h=.9, t=.1))
+
+        def flips(*rows):
+            study = Investigation(dict(fair=.5, bent=.5), dict(coin=dict(cost=1, likelihoods=law)), "flip",
+                                  repeatable=True)
+            return [study.observe("coin", *row) for row in rows]
+
+        batch, singles = flips(("h", 7), ("t", 3)), flips(*[("h",)] * 7, *[("t",)] * 3)
+        fair, bent = Fraction(1, 2)**10, Fraction(9, 10)**7 * Fraction(1, 10)**3
+        for history in (batch, singles, flips(("t", 3), ("h", 7))):
+            self.assertAlmostEqual(history[-1]["posterior"]["fair"], float(fair / (fair + bent)), places=14)
+            self.assertAlmostEqual(sum(e["surprise_bits"] for e in history), -math.log2((fair + bent) / 2))
+        self.assertEqual(batch[0]["count"], 7)
+        self.assertNotIn("count", singles[0])
+        # Agreement beyond the smallest float leaves a rival that later evidence can favor.
+        history = flips(("h", 5000), ("t", 5000))
+        self.assertEqual([e["posterior"]["fair"] for e in history], [0, 1])
+        json.dumps(history, allow_nan=False)
+        for count in (0, -1, 1.0, True):
+            with self.assertRaisesRegex(ValueError, "Count"):
+                flips(("h", count))
+        with self.assertRaisesRegex(ValueError, "Count"):
+            Investigation(**json.loads(DESIGN.read_text())).observe("short", "high", 2)
 
     def test_trial_information(self):
         self.assertAlmostEqual(trial_information(0, 0, 1)["expected_bits"], 1 - .5 / math.log(2))

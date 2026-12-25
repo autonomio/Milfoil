@@ -18,7 +18,7 @@ from formalgen.milfoil import CARDS, GENERAL
 from formalgen.phenomena import FAMILIES, model, standing
 from formalgen.small_model import FORMAT, Model as SmallModel, sentence as stated
 from . import agent, execution, follow_up
-from .follow_up import FollowUp
+from .follow_up import FollowUp, Outcome, Trials
 from .resolvent import record_ids
 from .behavior import LENSES as BEHAVIOR_STUDIES, applies as behavior_applies, catalog as behavior_catalog, forecast_catalog, method_catalog
 from .activity import Activity, Cancelled, EventLog
@@ -318,6 +318,11 @@ class _Read(Reply):
     fetch: list[str]
 
 
+class _FollowUp(FollowUp):
+    outcome: Outcome | None
+    trials: Trials | None
+
+
 class Recall(Record):
     operation: Literal["find", "expand", "inspect"]
     query: str
@@ -327,7 +332,7 @@ class Recall(Record):
 
 class _Completion(_Read):
     # Native providers require every property, including nullable fields.
-    follow_up: FollowUp | None
+    follow_up: _FollowUp | None
     recall: Recall | None
     partial: bool
     justify: list[execution.Justification]
@@ -428,19 +433,28 @@ To replace it in the same reply also send follow_up against the ORIGINAL test tu
 the corrected quote and outcome. Never supersede a hypothesis just because a test goes
 against it. Use only calculation IDs as premises for computed findings.
 Before preparing a study, check open_tests for an intervention the user actually tried,
-even after a change of topic. Only match one clear new observation in the current input.
-Never count plans, hypotheticals, questions about past results, repeated
+even after a change of topic. Only match clear new observations of one test in the current
+input. Never count plans, hypotheticals, questions about past results, repeated
 reports, selections alone or silence. If the test or outcome is ambiguous ask a short
 clarifying question with no_run and leave follow_up and contrast null. Otherwise copy
 turn, check and test exactly from the matching item into follow_up, include a verbatim
 quote of the observation from input and classify its outcome.
-For a numbered check never count corrections. Require one comparable trial of that exact action and binary
-outcome. Send only follow_up with outcome success or failure, checks [] and answer null.
+For a numbered check require comparable, independent trials of that exact action and binary
+outcome. The same action can be tried any number of times and each new trial counts. Send
+only follow_up with checks [] and answer null. For one trial set outcome to success or
+failure and trials to null. For several set outcome to null and trials to the successes and
+total of the new ones alone. Never estimate these counts. In an item, tried tallies the trials
+already counted and reported quotes the latest of them. Never count those or the study's
+original counts again. Take only the new part of a running total. If unsure what is new, ask.
+If the input reports several actions, match one and ask for each other one in its own message.
+Never count a correction as a trial. Supersede the claim of the updated study. That reopens
+its earlier test for the corrected result on the next turn.
 Milfoil updates and replays the saved study. Once follow_up is in context, send it as
 null, read the updated check and include a finding for it. Never rebuild prior counts.
-For a qualitative test (check and test null), set outcome to explanation, alternative
-or inconclusive by comparing the result to the original predictions. If both or neither
-fit, use inconclusive. For older tests use their stated comparison. Send
+recommended marks the trial with the most value, which can repeat an earlier one.
+For a qualitative test (check and test null), set trials to null and outcome to explanation,
+alternative or inconclusive by comparing the result to the original predictions. If both or
+neither fit, use inconclusive. For older tests use their stated comparison. Send
 follow_up with a no_run discussion answer and a revised contrast, without probabilities.
 Keep each hypothesis verbatim when its meaning and scope are unchanged, even if its
 standing changes. Revise it when warranted. Keep alternatives that still fit in play.
@@ -482,6 +496,8 @@ cases, including incompatible explicit lenses. For custom weights, rates, observ
 or costs, use the full causation manifest instead.
 Read worlds.decision for agreement across worlds, regret, sensitivity and the value
 of learning more. A test can distinguish explanations yet leave the choice unchanged.
+next_test can repeat an earlier trial. When no single trial can improve the choice, batch_test
+names an action whose repeated trials could, by at most its entry in assumption_values.
 Lead with the practical conclusion or uncertainty. Surface a reversal condition or next
 test only if it matters to the answer. Keep technical detail in the evidence and journal.
 Label hypothetical results and avoid claiming that observed differences identify effects.
@@ -604,6 +620,7 @@ Otherwise the threshold defaults to the midpoint of the extreme active predictio
 at each setting. State the threshold when reporting bits.
 Set require_targets=true for hard targets. Record only actual observations and
 disjoint holdout as arrays of {"test":"0:display","value":NUMBER}. Never invent feedback.
+Give every independent repeat its own observation, or one with "count" for identical results.
 Without these inputs, compare predictions and state what measurements could distinguish
 rivals. Preserve null or conflicting findings. Information gain ranks measurements.
 
@@ -805,7 +822,7 @@ def _observe(previous, turn, reply):
     prior = _design(previous[report.turn - 1])
     setup = Formulation(lenses=design["lenses"] or ["causation"], solvers=design["solvers"],
                         rubric=design["rubric"] or prior["rubric"] or item["outcome"],
-                        basis=f"Update {item['outcome']} after {report.test} ({report.outcome}).")
+                        basis=f"Update {item['outcome']} after {report.test} ({report.summary()}).")
     setup.resolve(design)
     if "causation" not in setup.lenses:
         raise ValueError("The selected lenses exclude causation")

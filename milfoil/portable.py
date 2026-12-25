@@ -112,10 +112,11 @@ def _check_rows(plan, data):
 
     controls = manifest["controls"].keys()
     design = data.get("design", {})
-    if design.get("next_test"):
-        test = design["tests"][design["next_test"]]
-        if test["readout"] not in displays or not numeric(test["controls"], controls):
-            raise ValueError("Invalid next measurement")
+    for advice in ("next_test", "batch_test", "untried_test"):
+        if design.get(advice):
+            test = design["tests"][design[advice]]
+            if test["readout"] not in displays or not numeric(test["controls"], controls):
+                raise ValueError("Invalid next measurement")
     for case, surface in data["surfaces"].items():
         if "targets" in data:
             verdict = data["targets"]["cases"][case]

@@ -270,6 +270,30 @@ class CompiledExperiments(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "basis"):
             compile_experiment(child)
 
+    def test_repeats_and_earlier_proposals_stay_open(self):
+        first = run_experiment(fork(run_experiment(example("heat")), observation=dict(test="0:outflow_W", value=25)))
+        design = first["result"]["design"]
+        self.assertEqual((design["next_test"], design["untried_test"]), ("0:outflow_W", "1:outflow_W"))
+        rows = [dict(test="0:outflow_W", value=v) for v in (24, 26)]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "run.json"
+            path.write_text(json.dumps(first))
+            child = cli("fork", str(path), "--observe", "0:outflow_W", "24", "--observe", "0:outflow_W", "26")
+        self.assertEqual(child, agent("fork", document=first, observation=rows)["result"])
+        self.assertEqual(child["design"]["observations"], [dict(test="0:outflow_W", value=25), *rows])
+        self.assertEqual(child["design"]["proposed"], ["1:outflow_W"])
+        second = run_experiment(child)
+        self.assertEqual(replay(second), second)
+        self.assertGreater(second["result"]["design"]["posterior"]["small"], design["posterior"]["small"])
+        late = fork(second, observation=dict(test="1:outflow_W", value=20))
+        self.assertNotIn("proposed", late["design"])
+        run_experiment(late)
+        for bad in (dict(test="2:outflow_W", value=9), [], [rows[0], dict(test="2:outflow_W", value=9)],
+                    dict(rows[0], count=0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fork(second, observation=bad)
+        self.assertNotIn("proposed", first["plan"]["manifest"]["design"])
+
     def test_receipt_memory_is_opt_in_stale_aware_and_not_a_vote(self):
         def world(*args):
             with redirect_stdout(StringIO()) as output:

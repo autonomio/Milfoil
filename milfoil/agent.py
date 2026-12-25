@@ -113,7 +113,7 @@ class Experiment(_Request):
     name: str | None = None
     document: dict | None = None
     other: dict | None = None
-    observation: dict | None = None
+    observation: dict | list[dict] | None = None
     choice: str | None = None
 
 

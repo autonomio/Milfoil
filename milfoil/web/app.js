@@ -230,8 +230,8 @@ function evidence(plan,result,view) {
     add(parent,"p",result.targets.scope);
     for(const [key,v] of Object.entries(result.targets.cases)) detail(key+" · "+v.status,v);
   }
-  causalEvidence(result,(type,text)=>add(parent,type,text),detail);
-  if(result.design) detail("Measurement design · "+(result.design.next_test||"No test selected"),result.design);
+  causalEvidence(plan,result,(type,text)=>add(parent,type,text),detail);
+  if(result.design) detail("Measurement design · "+(result.design.next_test||result.design.batch_test||"No test selected"),result.design);
   add(parent,"h3","Independent checks");
   add(parent,"p",result.evidence ?
     "Each solver checks the inputs in its own claim. Review the binding after changing the experiment." :

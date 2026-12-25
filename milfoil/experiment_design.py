@@ -7,6 +7,7 @@ from sys import float_info, maxsize
 from formalgen.discovery import measured_outcome, measurement_design, validate_thresholds
 from formalgen.inference import Investigation, distribution, score
 from formalgen.policy import replay
+from .manifest import MAX_COUNT
 from .surface import meets_targets
 
 
@@ -23,18 +24,20 @@ def _number(value):
 
 def _measurements(rows, label):
     if rows is None:
-        return {}
+        return []
     if not isinstance(rows, list):
         raise ValueError(f"Supply {label} as an ordered list.")
-    values = {}
+    results = []
     for row in rows:
-        if not isinstance(row, dict) or row.keys() != {"test", "value"}:
+        if not isinstance(row, dict) or not {"test", "value"} <= row.keys() <= {"test", "value", "count"}:
             raise ValueError(f"Each entry in {label} needs a test and a value.")
-        name, value = row["test"], row["value"]
-        if not _name(name) or name in values or (value is not None and not _number(value)):
-            raise ValueError(f"Use unique tests and finite measurements or null in {label}.")
-        values[name] = value
-    return values
+        name, value, count = row["test"], row["value"], row.get("count", 1)
+        if not _name(name) or (value is not None and not _number(value)):
+            raise ValueError(f"Use named tests and finite measurements or null in {label}.")
+        if type(count) is not int or not 1 <= count <= MAX_COUNT:
+            raise ValueError(f"Count between 1 and {MAX_COUNT} identical results in {label}.")
+        results.append((name, value, count))
+    return results
 
 
 def _validate_policy(policy, prior, check_test, test_count):
@@ -74,6 +77,15 @@ def _validate_policy(policy, prior, check_test, test_count):
             raise ValueError("Use a declared validation outcome or null.")
 
 
+def recommend(ranking, value, tried):
+    """The best test worth running. If it repeats an earlier one, also name the best of those not tried yet."""
+    useful = [row["test"] for row in ranking if row[value] > 0]
+    advice = dict(next_test=useful[0] if useful else None)
+    if advice["next_test"] in tried:
+        advice["untried_test"] = next((name for name in useful if name not in tried), None)
+    return advice
+
+
 def _held_out(study, baseline, values, outcomes):
     """Score each reserved test under the same frozen posterior and prior."""
     history = []
@@ -100,14 +112,15 @@ def _held_out(study, baseline, values, outcomes):
 
 
 class Design:
-    """One binary measurement per (zero-based sweep point, probe).
+    """One binary measurement per (zero-based sweep point, probe), as often as it is repeated.
 
     Construct before running the sweep. Only supplied observations update beliefs.
+    Every entry is a further independent result. A count records identical ones together.
     A held-out score compares forecasts at unseen controls against the original
     prior. Matched policy replay instead chooses a first test for a new subject.
     """
 
-    def __init__(self, prior, probes, units, *, cost_unit="measurement", observations=None,
+    def __init__(self, prior, probes, units, *, cost_unit="measurement", observations=None, proposed=(),
                  holdout=None, policy=None, point_count=None, required_targets=None):
         self._prior = distribution(prior)
         if sum(p > 0 for p in self._prior.values()) < 2:
@@ -138,10 +151,17 @@ class Design:
             raise ValueError(f"Use positive point counts and at most {MAX_DESIGN_CELLS} design cells.")
         self._limit = point_count or limit
         self._observations = _measurements(observations, "observations")
-        self._holdout = _measurements(holdout, "holdout")
-        self._observed = {self._point(name) for name in self._observations}
+        if len(self._observations) * len(prior) > MAX_DESIGN_CELLS:
+            raise ValueError(f"Observations exceed {MAX_DESIGN_CELLS} design cells. Count identical results together.")
+        held = _measurements(holdout, "holdout")
+        self._holdout = {name: value for name, value, _ in held}
+        if sum(count for _, _, count in held) != len(self._holdout):
+            raise ValueError("Hold out a single result per test.")
+        self._observed = {self._point(name) for name, _, _ in self._observations}
         self._reserved = {self._point(name) for name in self._holdout}
-        for name, value in (self._observations | self._holdout).items():
+        for name in proposed:
+            self._point(name)
+        for name, value, _ in self._observations + held:
             if self._probes[name.partition(":")[2]].get("law") == "bernoulli" and value not in (0, 1, None):
                 raise ValueError("A Bernoulli observation must be 0, 1 or null.")
         if self._observed & self._reserved:
@@ -187,8 +207,7 @@ class Design:
             self._means[key][index] = {h: predictions[h][key] for h in self._prior}
 
     def _tests(self, count):
-        values = self._observations | self._holdout
-        tests, outcomes = {}, {}
+        tests, measurements = {}, {}
         for readout, spec in sorted(self._probes.items()):
             predictions = {f"{i}:{readout}": self._means[readout][i] for i in range(count)}
             if spec.get("law") == "bernoulli":
@@ -203,14 +222,13 @@ class Design:
                                             cost_unit=self._cost_unit, threshold=spec.get("threshold"),
                                             thresholds=spec.get("thresholds"))
                 measurement, menu = design["measurement"], design["tests"]
+            measurements[readout] = measurement
             for i, (name, test) in enumerate(menu.items()):
                 tests[name] = dict(spec, **test, point=i, controls=self._controls[i].copy(), readout=readout,
                                    noise=measurement["noise"], predictions=predictions[name].copy())
                 key = "thresholds" if "thresholds" in spec else "threshold"
                 tests[name][key] = measurement["thresholds"][name]
-                if name in values:
-                    outcomes[name] = measured_outcome(measurement, name, values[name])
-        return tests, outcomes
+        return tests, measurements
 
     def report(self):
         count = self._point_count or len(self._controls)
@@ -223,29 +241,36 @@ class Design:
         if self._observed & reserved:
             raise ValueError("Use disjoint model inputs for observations and holdout.")
 
-        # Investigation preserves insertion order on ties. Use numeric point order.
-        tests, outcomes = self._tests(count)
+        tests, measurements = self._tests(count)
+
+        def outcome(name, value):
+            return measured_outcome(measurements[tests[name]["readout"]], name, value)
+
+        # Investigation preserves insertion order on ties. Prefer an untried test, then numeric point order.
+        tried = {name for name, _, _ in self._observations}
         menu = {name: dict(cost=test["cost"], likelihoods=test["likelihoods"])
-                for name, test in sorted(tests.items(), key=lambda item: item[1]["point"])}
-        study = Investigation(self._prior, menu, self._cost_unit)
+                for name, test in sorted(tests.items(), key=lambda item: (item[0] in tried, item[1]["point"]))}
+        study = Investigation(self._prior, menu, self._cost_unit, repeatable=True)
         baseline = {name: study.estimate(name)["forecast"] for name in self._holdout}
-        for name, value in self._observations.items():
-            event = study.observe(name, outcomes[name])
+        for name, value, repeats in self._observations:
+            event = study.observe(name, outcome(name, value), repeats)
             event["value"] = value
             if study.conflict:
                 break
         result = study.report()
         if self._holdout:
+            outcomes = {name: outcome(name, value) for name, value in self._holdout.items()}
             result["holdout"] = None if study.conflict else _held_out(study, baseline, self._holdout, outcomes)
         if self._targets:
             result["target_excluded_points"] = sorted(self._excluded)
-        if reserved or self._excluded:
-            blocked = reserved | self._excluded
-            result["ranking"] = [row for row in result["ranking"] if tests[row["test"]]["point"] not in blocked]
-        ranking = result["ranking"]
-        next_test = ranking[0]["test"] if ranking and ranking[0]["expected_bits"] > 0 else None
+        # A tried test can be worth repeating. One whose latest reading failed waits for a result.
+        failed = {event["test"]: event["status"] == "missing" for event in study.history}
+        blocked = reserved | self._excluded
+        ranking = result["ranking"] = [row for row in result["ranking"] if not failed.get(row["test"])
+                                       and tests[row["test"]]["point"] not in blocked]
+        advice = recommend(ranking, "expected_bits", tried)
         basis = "expected_bits_per_cost"
-        if self._policy is not None and (next_test or not self._excluded):
+        if self._policy is not None and (advice["next_test"] or not self._excluded):
             policy = self._policy
             if self._excluded:
                 # Replay every strategy on the same permitted menu. Dropping a
@@ -259,7 +284,7 @@ class Design:
                                          validation=None if None in outcomes.values() else episode["validation"]))
                 policy = dict(policy, episodes=episodes)
             result["policy"] = replay(study, **policy)
-            next_test = result["policy"]["next_test"]
+            advice = dict(next_test=result["policy"]["next_test"])
             if result["policy"]["strategy"] != "per_cost":
                 basis = "matched_validation"
-        return dict(result, tests=tests, next_test=next_test, decision_basis=basis)
+        return dict(result, tests=tests, **advice, decision_basis=basis)

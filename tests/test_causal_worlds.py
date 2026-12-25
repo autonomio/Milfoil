@@ -81,7 +81,9 @@ class CausalWorldTests(unittest.TestCase):
             weights = result["design"]["posterior"]
             mass = sum(v for k, v in weights.items() if "listen=transfer" in k)
             self.assertAlmostEqual(mass, {1: 21 / 37, 0: 3 / 11, None: .5}[value])
-            self.assertEqual(result["worlds"]["next_intervention"], "plan_together")
+            # Another trial of the same action can teach the most. A missing result sends it to the back.
+            self.assertEqual(result["worlds"]["next_intervention"], "plan_together" if value is None else "listen")
+            self.assertEqual(result["design"].get("untried_test"), None if value is None else "0:plan_together")
             child["worlds"]["actions"]["listen"]["successes"] -= 1
             with self.assertRaisesRegex(ValueError, "measurement basis"):
                 compile_experiment(child)

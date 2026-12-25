@@ -73,8 +73,6 @@ def _predict(prior, likelihoods):
     outcomes = next(iter(likelihoods.values()))
     joint = {y: {h: p * likelihoods[h][y] for h, p in prior.items()} for y in outcomes}
     predictions = {y: math.fsum(row.values()) for y, row in joint.items()}
-    if any(not joint[y][h] and prior[h] and likelihoods[h][y] for y in outcomes for h in prior):
-        raise ValueError("Joint probability underflow. Rescale or group the outcome model.")
     posteriors = {y: {h: p / predictions[y] for h, p in row.items()}
                   for y, row in joint.items() if predictions[y]}
     # I(H;Y) = E_y D(P(H|y) || P(H)). Zero-mass outcomes never contribute.
@@ -85,11 +83,20 @@ def _predict(prior, likelihoods):
     return predictions, posteriors, gain
 
 
-class Investigation:
-    """One observation per test. Outcomes are conditionally independent given a hypothesis."""
+def _log_sum(logs):
+    """Add masses given by their logarithms, including those too small for a float."""
+    top = max(logs)
+    return top + math.log(math.fsum(math.exp(x - top) for x in logs)) if top > -math.inf else top
 
-    def __init__(self, prior, tests, cost_unit):
+
+class Investigation:
+    """Outcomes are conditionally independent given a hypothesis. Observe each test once unless it is repeatable."""
+
+    def __init__(self, prior, tests, cost_unit, *, repeatable=False):
         self.prior = self.current = distribution(prior)
+        # Long agreement can push a rival below the smallest float. Its logarithm survives for later evidence.
+        self._logs = {h: math.log(p) if p else -math.inf for h, p in self.prior.items()}
+        self.repeatable = repeatable
         if not isinstance(cost_unit, str) or not cost_unit.strip() or not _names(tests):
             raise ValueError("Supply named tests and a common cost unit.")
         self.cost_unit = cost_unit
@@ -123,24 +130,44 @@ class Investigation:
         rows = [self.estimate(n) for n in (self.tests if names is None else names)]
         return sorted(rows, key=lambda row: -row["bits_per_cost"])
 
-    def observe(self, name, outcome):
+    def observe(self, name, outcome, count=1):
+        """Record one outcome, or a count of identical independent outcomes of a repeatable test.
+
+        The forecast and expected information describe one trial. The probability and surprise cover the count.
+        """
         if self.conflict:
             raise ValueError("The previous observation invalidated this model.")
+        if type(count) is not int or count < 1 or (count > 1 and not self.repeatable):
+            raise ValueError("Count independent outcomes of a repeatable test.")
         estimate = self.estimate(name)
         event = dict(estimate, outcome=outcome)
+        if count > 1:
+            event["count"] = count
         if outcome is None:
             event["status"] = "missing"
         else:
             event.update(score(estimate["forecast"], outcome))
-            if not event["probability"]:
+            laws = self.tests[name]["likelihoods"]
+            logs = {h: w + count * math.log(laws[h][outcome]) if laws[h][outcome] else -math.inf
+                    for h, w in self._logs.items()}
+            evidence = _log_sum(logs.values())
+            if evidence == -math.inf:
                 self.conflict = "Outcome has zero probability under every remaining hypothesis."
                 event["status"] = "impossible"
             else:
-                _, posteriors, _ = _predict(self.current, self.tests[name]["likelihoods"])
-                posterior = posteriors[outcome]
+                self._logs = {h: w - evidence for h, w in logs.items()}
+                posterior = {h: math.exp(w) for h, w in self._logs.items()}
+                # Keep the direct product where nothing vanished, so earlier single results stay identical.
+                direct = _predict(self.current, laws)[1].get(outcome, {})
+                if count == 1 and all(direct.get(h) or not p for h, p in posterior.items()):
+                    posterior = direct
+                else:
+                    event.update(probability=min(1., math.exp(evidence)),
+                                 surprise_bits=max(0., -evidence / math.log(2)))
                 event.update(status="observed", posterior=posterior, change=change(self.current, posterior))
                 self.current = posterior
-        del self.tests[name]
+        if not self.repeatable:
+            del self.tests[name]
         self.history.append(event)
         return event
 

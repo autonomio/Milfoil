@@ -58,8 +58,9 @@ def main(argv):
             parser.add_argument("other", type=Path, help="Second receipt")
         if action == "fork":
             edit = parser.add_mutually_exclusive_group()
-            edit.add_argument("--observe", nargs=2, metavar=("TEST", "VALUE"),
-                              help="Append the selected measurement in its output unit, or null")
+            edit.add_argument("--observe", nargs=2, action="append", metavar=("TEST", "VALUE"),
+                              help="Append a result of the selected or an already observed test in its output unit, "
+                                   "or null. Give one per independent trial")
             edit.add_argument("--choose", metavar="TEST", help="Resolve a tied preference for this decision")
         if action == "run":
             parser.add_argument("--dry-run", action="store_true", help="Compile without execution")
@@ -73,8 +74,7 @@ def main(argv):
         else:
             observation = None
             if getattr(args, "observe", None):
-                test, value = args.observe
-                observation = dict(test=test, value=json.loads(value))
+                observation = [dict(test=test, value=json.loads(value)) for test, value in args.observe]
             result = dispatch("compile" if getattr(args, "dry_run", False) else action,
                               read_document(args.document),
                               observation=observation, choice=getattr(args, "choose", None),

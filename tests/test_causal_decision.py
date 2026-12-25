@@ -2,11 +2,14 @@
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from milfoil import compile_experiment, fork, replay, run_experiment
 from milfoil.agent import run
 from milfoil.findings import excerpt
+from milfoil.inquiry import Intervention
 from milfoil.manifest import read_document, template
 
 
@@ -22,6 +25,17 @@ def alternatives():
                                     support_goal=dict(successes=1, total=4, otherwise=[.75]),
                                     plan_together=dict(successes=0, total=4, otherwise=[0, .5]))
     return doc
+
+
+def shifts(**counts):
+    """The study a thread builds from reported counts."""
+    actions = [dict(name=name, successes=s, total=n) for name, (s, n) in counts.items()]
+    spec = Intervention(outcome="On time", basis="observed", objective="decision", actions=actions)
+    return run_experiment(spec.request("Which shift?")["document"])
+
+
+def trial(receipt, test, *results):
+    return run_experiment(fork(receipt, observation=[dict(test=test, value=v, count=n) for v, n in results]))
 
 
 class CausalDecisionTests(unittest.TestCase):
@@ -76,7 +90,51 @@ class CausalDecisionTests(unittest.TestCase):
             updated = run_experiment(child)["result"]["worlds"]["decision"]
             self.assertEqual(updated["best_expected"], probe[f"best_if_{value}"])
             self.assertGreater(updated["perfect_information_value"], 0)
-            self.assertIsNone(updated["next_test"])
+            # Another success could settle on listening. After a failure only several trials could.
+            self.assertEqual((updated["next_test"], updated.get("batch_test")),
+                             ("0:listen", None) if value else (None, "0:listen"))
+
+    def test_a_batch_is_named_when_no_single_trial_can_change_the_choice(self):
+        start = shifts(early=(5, 8), split=(1, 8), late=(6, 8))
+        design, choice = start["result"]["design"], start["result"]["worlds"]["decision"]
+        self.assertTrue(all(row["value"] == 0 for row in choice["ranking"]))
+        self.assertIsNone(design["next_test"])
+        self.assertEqual((design["batch_test"], choice["batch_test"]), ("0:late", "0:late"))
+        self.assertEqual(choice["assumption_values"][0], dict(assumption="late", value=1 / 32))
+        self.assertEqual(choice["best_expected"], ["late"])
+        # One failure leaves the choice alone. Enough of them change it.
+        once = trial(start, "0:late", (0, 1))["result"]["worlds"]["decision"]
+        self.assertEqual(once["best_expected"], ["late"])
+        often = trial(start, "0:late", (1, 2), (0, 6))
+        self.assertEqual(often["result"]["worlds"]["decision"]["best_expected"], ["early"])
+        self.assertEqual(replay(often), often)
+        with self.assertRaisesRegex(ValueError, "frozen next test"):
+            trial(start, "0:split", (1, 1))
+        # Nothing can change a choice that leads in every world.
+        settled = shifts(early=(7, 10), split=(4, 10), late=(0, 4))["result"]
+        self.assertEqual(settled["worlds"]["decision"]["perfect_information_value"], 0)
+        self.assertIsNone(settled["design"]["next_test"])
+        self.assertNotIn("batch_test", settled["design"])
+
+    def test_the_reader_sees_the_trials_so_far_and_what_to_repeat(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        start = shifts(early=(8, 10), split=(7, 10), late=(1, 10))
+        failed = trial(start, "0:early", (0, 1))
+        more = trial(failed, "0:early", (None, 1), (1, 7), (0, 3))
+        batch = shifts(early=(5, 8), split=(1, 8), late=(6, 8))
+        run = subprocess.run([node, str(Path(__file__).with_name("causal_evidence.mjs"))], timeout=60, text=True,
+                             input=json.dumps([start, failed, more, batch]), capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        start, failed, more, batch = map("\n".join, json.loads(run.stdout))
+        self.assertNotIn("Trials so far", start)
+        self.assertNotIn("repeats an earlier trial", start)
+        self.assertIn("Trials so far · early 0 of 1\n", failed)
+        self.assertIn("This repeats an earlier trial. Best untried · split\n", failed)
+        self.assertIn("Trials so far · early 7 of 11\n", more)
+        self.assertIn("This repeats an earlier trial. No untried test would help.\n", more)
+        self.assertIn("Enough trials of late could, by up to 3.125 percentage points.\n", batch)
 
     def test_no_prior_and_positive_support(self):
         doc = alternatives()
