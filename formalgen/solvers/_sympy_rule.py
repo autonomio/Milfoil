@@ -30,7 +30,7 @@ ROOTS = 4  # The most ways back one quantity may have.
 # the others once, so a top with more terms cannot be written in one tree of NODES parts.
 TERMS = NODES // 2
 OPERATIONS = 120  # The most operations SymPy cancels or simplifies at once.
-CHECKS = 64  # The worlds each way back is checked at.
+CHECKS = 64  # The worlds each way back is checked at: the best guess, up to 32 corners, then draws.
 TREES, RULE_PARTS = 24, 4000  # The most trees one rule may have, and the most parts in them together.
 _MANY = {"min", "max"}
 # Ways to stretch a scale, plainest first. Of the charts that work, the plainest wins.
@@ -263,22 +263,31 @@ def _close(a, b, width):
     return math.isfinite(a) and abs(a - b) <= 1e-9 * (width + abs(b))
 
 
-def turned(sp, formula, name, q, w, width, points, budget):
-    """The rule written to give one quantity, each way that holds at one of the points at least, within what is left of
-    the rule's budget of trees and parts."""
+def turned(sp, formula, name, q, w, width, points):
+    """The rule written to give one quantity, each way that holds at one of the points at least. The way that holds at the
+    first point, the best guess, comes first."""
     kept = []
     for root in solved(sp, formula, q, w):
         try:
             written = tree(sp, root)
         except Unwritable:
             continue
-        if written in kept or len(kept) == budget["trees"] or size(written) > budget["parts"] - sum(map(size, kept)):
-            continue
-        if any(_close(work(written, point), point[name], width) for point in points):
+        if written not in kept and any(_close(work(written, point), point[name], width) for point in points):
             kept.append(written)
-    budget["trees"] -= len(kept)
-    budget["parts"] -= sum(map(size, kept))
-    return kept
+    first = [way for way in kept if points and _close(work(way, points[0]), points[0][name], width)][:1]
+    return first + [way for way in kept if way not in first]
+
+
+def _spent(ways, trees, parts):
+    """The ways each quantity keeps within the rule's budget of trees and parts: one way for every quantity first, in
+    order, and only then a second way, and so on."""
+    kept = {name: [] for name in ways}
+    for rank in range(ROOTS):
+        for name, found in ways.items():
+            if rank < len(found) and trees and size(found[rank]) <= parts:
+                kept[name].append(found[rank])
+                trees, parts = trees - 1, parts - size(found[rank])
+    return {name: found for name, found in kept.items() if found}
 
 
 # ---------------------------------------------------------------- An alignment chart
@@ -472,12 +481,13 @@ def placed(sp, names, syms, ranges, result, w, formula, reach, gives):
 
 
 def _points(m, names, count):
-    """Points inside the ranges where the formula applies: the best guess, even draws, and the corners where there are at
-    most 64 of them."""
+    """Points inside the ranges where the formula applies: the best guess, up to 32 corners, even draws, and the other
+    corners where there are at most 64 in all. So the first CHECKS hold the best guess and the corners as well as draws."""
     rows = [m.quantities[name] for name in names]
     corners = np.array(np.meshgrid(*[(row["low"], row["high"]) for row in rows])).reshape(len(rows), -1).T
+    corners = corners[:64 if len(rows) <= 6 else 0]
     inside = np.random.default_rng(2027).uniform([row["low"] for row in rows], [row["high"] for row in rows], (count, len(rows)))
-    grid = np.concatenate([[[row["best"] for row in rows]], inside, corners[:64 if len(rows) <= 6 else 0]])
+    grid = np.concatenate([[[row["best"] for row in rows]], corners[:32], inside, corners[32:]])
     values = {name: grid[:, i] for i, name in enumerate(names)} | {name: row["low"] for name, row in m.quantities.items() if name not in names}
     result = np.broadcast_to(m.at(values), len(grid))
     return [{name: float(grid[j, i]) for i, name in enumerate(names)} | {m.result: float(result[j])}
@@ -618,10 +628,8 @@ def rule(sp, m):
         return None
     w = symbol(sp, m.result, *span)
     gives = {m.result: [forward]}
-    budget = dict(trees=TREES - 1, parts=RULE_PARTS - size(forward))
-    for name in names:
-        if ways := turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points[:CHECKS], budget):
-            gives[name] = ways
+    ways = {name: turned(sp, formula, name, syms[name], w, ranges[name][1] - ranges[name][0], points[:CHECKS]) for name in names}
+    gives |= _spent(ways, TREES - 1, RULE_PARTS - size(forward))
     found = dict(result=m.result, names=names, gives=gives, reach=span)
     if fixed := {name: row["low"] for name, row in m.quantities.items() if name not in names}:
         found["fixed"] = fixed

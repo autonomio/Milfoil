@@ -224,6 +224,30 @@ class RuleTests(unittest.TestCase):
         low, high = R.rule(sp, Model(wave))["reach"]
         self.assertTrue(low <= math.cos(3) - 1 < low + 1e-4 and high - 1e-4 < 2 - math.cos(3) <= high, (low, high))
 
+    def test_a_way_back_that_holds_only_near_a_corner_is_kept(self):
+        import sympy as sp
+
+        # x comes back as 0.993 plus or minus the rest. The plus way holds only for x above 0.993, which no draw reaches.
+        spec = {"quantities": {"y": {"low": 0, "high": 1, "best": 0.5}, "x": {"low": 0, "high": 1, "best": 0.5}}, "result": "r",
+                "formula": "y + abs(x - 0.993)", "claim": ["<", 1.2]}
+        ways = R.rule(sp, Model(spec))["gives"]["x"]
+        self.assertEqual(len(ways), 2)
+        self.assertIn(0.997, [round(R.work(way, {"y": 0.5, "r": 0.504}), 9) for way in ways])
+
+    def test_every_quantity_gets_the_way_that_holds_at_the_best_guess_before_any_second_way(self):
+        import sympy as sp
+
+        # Twelve quantities, two ways each, and room for 23 trees: each keeps first the way that holds at the best guess.
+        names = [f"q{i:02}" for i in range(12)]
+        formula = " + ".join([f"0.3*({q} - 0.4)**2" for q in names] + [f"0.2*{a}*{b}" for a, b in zip(names, names[1:] + names[:1])])
+        m = Model({"quantities": {q: {"low": 0, "high": 1} for q in names}, "result": "r", "formula": formula, "claim": ["<", 5]})
+        found = R.rule(sp, m)
+        best = {q: m.quantities[q]["best"] for q in names}
+        best[m.result] = float(m.at(best))
+        self.assertEqual([len(found["gives"][q]) for q in names], [2] * 11 + [1])
+        for q in names:
+            self.assertTrue(_close(R.work(found["gives"][q][0], best), best[q], 1.0), q)
+
     def test_a_middle_scale_never_comes_back_on_itself(self):
         for name, m, rule, _ in self.rules():
             if len(rule.get("order", [])) != 3:
