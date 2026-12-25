@@ -90,6 +90,17 @@ export function numbersAt(rule, values) {
   return world;
 }
 
+// Every world a pull can bring lies within the ranges, so a number that grows with each quantity is largest at a corner of
+// them. One world for each corner of the ranges these names have, or, past 2^8 corners, each range's two ends on their own.
+function corners(names, ranges) {
+  const ends = names.flatMap(name => {
+    const both = (ranges?.[name] ?? []).map(Number);
+    return both.length === 2 && both.every(Number.isFinite) ? [[name, both]] : [];
+  });
+  if (ends.length > 8) return ends.flatMap(([name, both]) => both.map(value => ({[name]: value})));
+  return Array.from({length: 2 ** ends.length}, (_, k) => Object.fromEntries(ends.map(([name, both], j) => [name, both[(k >> j) & 1]])));
+}
+
 function clock(world) {
   const pieces = [];
   let at = 0, steady = 0;
@@ -390,7 +401,7 @@ function steps(place, check, shows, context) {
     root.addEventListener("focusout", event => { if (!root.contains(event.relatedTarget ?? null)) readout.setAttribute("aria-live", "off"); });
   }
   // The readout's room: the longest words it can say, laid under it unseen, so that the buttons below keep their place from
-  // one day, one moment of the clock and one person picked to the next, at any width.
+  // one day, one moment of the clock, one person picked and one pull to the next, at any width.
   const room = make("div", "simpy-room simpy-spoken"), unseen = make("div", "simpy-unseen");
   unseen.setAttribute("aria-hidden", "true");
   room.append(readout, unseen);
@@ -479,12 +490,20 @@ function steps(place, check, shows, context) {
   const someone = (ordinal, at, rest) => ` The ${ordinal} ${allThere ? "started" : "came"} ${at} ${unit} in; ${rest}`;
   const bar = " The bar under the strip marks where it began.";
   const longer = (a, b) => (b.length > a.length ? b : a);
-  // Every digit as wide as it can come. Below 1,000, a time reads in four characters at most, as 99.9 or 9.99 does.
-  const wide = most => (most >= 1000 ? number(most) : "88.8").replace(/\d/g, "8");
+  // Every digit as wide as it can come. Below 1,000, a time reads in four characters at most, as 999, 99.9 or 9.99 does,
+  // and from where it rounds to 1,000, in as many as it shows.
+  const wide = most => { const shown = number(most); return (shown.length > 4 ? shown : "88.8").replace(/\d/g, "8"); };
+  // Where people come until a time, nobody comes after it, and the day ends there. In any world a pull can bring, the
+  // latest that time can be is at a corner of the ranges the steps use, read from the rule alone, with no replay. No time
+  // the readout gives for a coming, or for the clock, is later.
+  const latest = "until" in rule.come ? corners(names, shows.ranges).reduce((most, corner) => {
+    const at = evaluate(rule.come.until, {...shows.world, ...corner});
+    return Number.isFinite(at) ? Math.max(most, at) : most;
+  }, 0) : 0;
   const lines = list => {
     // No run of any world the luck can replay has more people than the luck holds, and below 1,000 a run's number reads
     // in four characters at most, as 8.88 does.
-    const people = list.reduce((most, one) => Math.max(most, one.xs.length), Math.max(1, shows.luck?.people ?? 1)), end = list.reduce((most, one) => Math.max(most, one.end), 0);
+    const people = list.reduce((most, one) => Math.max(most, one.xs.length), Math.max(1, shows.luck?.people ?? 1)), end = list.reduce((most, one) => Math.max(most, one.end), latest);
     const waited = list.reduce((most, one) => one.mine.reduce((top, value) => (value !== null && value > top ? value : top), most), 0);
     const no = String(total).replace(/\d/g, "8"), kind = [`, an ordinary ${run}`, ", the biggest miss", ", the closest call"].reduce(longer);
     const said = [...list.map(one => one.value).filter(Number.isFinite), 8.88].map(value => words.said(value)).reduce(longer, "");
@@ -495,11 +514,10 @@ function steps(place, check, shows, context) {
             opening(no, kind) + `${wide(end)} ${unit} in, ${people.toLocaleString("en-GB").replace(/\d/g, "8")} of the ${who} have come.` + tail,
             opening(no, "") + `${nobody}, so it gives no number.` + (reached ? tail : "")];
   };
-  // The room holds the days at the best guess, and under a pull the pulled world's as well, so that letting go gives it back.
-  const atBest = days;
-  // Each line on its own, so that the page's spacing between one paragraph and the next never comes between them.
-  const fitRoom = list => unseen.replaceChildren(...lines(list).map(text => { const one = make("div", ""); one.append(make("p", "", text)); return one; }));
-  fitRoom(atBest);
+  // The room is laid once, from the days at the best guess and the latest anyone can come in any world a pull can bring,
+  // so that no pull changes it. Each line on its own, so that the page's spacing between one paragraph and the next never
+  // comes between them.
+  unseen.replaceChildren(...lines(days).map(text => { const one = make("div", ""); one.append(make("p", "", text)); return one; }));
   legend.textContent = describe(given.filter(value => !Number.isFinite(value)).length);
   note.textContent = givenNote;
 
@@ -685,7 +703,7 @@ function steps(place, check, shows, context) {
     pull(next) {
       stop();
       if (next === null || next === undefined) {
-        world = best; pulled = null; nothing = null; days = live(best); fit(); fitRoom(atBest); aside = "";
+        world = best; pulled = null; nothing = null; days = live(best); fit(); aside = "";
         note.textContent = givenNote;
         paint();
         return;
@@ -694,7 +712,7 @@ function steps(place, check, shows, context) {
       const moved = Object.fromEntries(asked.filter(name => names.includes(name)).map(name => [name, next[name]]));
       const unused = asked.filter(name => !names.includes(name));
       if (!Object.keys(moved).length) {
-        world = best; days = live(best); fit(); fitRoom(atBest); pulled = null;
+        world = best; days = live(best); fit(); pulled = null;
         nothing = null;
         note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}, so the days stay as they were.` : givenNote;
         paint();
@@ -707,7 +725,6 @@ function steps(place, check, shows, context) {
         if (uneven.some((value, k) => value !== was[k])) throw new Nothing("The luck was kept for the unevenness at your best guess, so another unevenness needs a new run.");
         days = live(here);
         fit();
-        fitRoom([...atBest, ...days]);
         world = here;
         pulled = moved;
         nothing = null;

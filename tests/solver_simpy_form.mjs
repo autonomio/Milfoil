@@ -337,6 +337,12 @@ for (const file of process.argv.slice(2)) {
       expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
       marks(marked(), pull.expect, `${where}, its mark`, pull.known ?? total);
       for (let d = 0; d < total; d++) { press("ArrowUp"); fits(root, `${where}, on ${shows.run} ${d + 1} along`); press("End"); fits(root, `${where}, with the last one picked`); }
+      // The clock runs in a pulled world as well, as far as its days go, and its words stay within the room laid at the start.
+      const frames = [], raf = globalThis.requestAnimationFrame, begun = performance.now();
+      globalThis.requestAnimationFrame = fn => frames.push(fn);
+      root.querySelector('[data-figure-control="simpy-play"]').listeners.click.forEach(listen => listen({}));
+      for (const share of [.5, .99, 1.1]) { frames.splice(0).forEach(fn => fn(begun + share * 2600)); fits(root, `${where}, while the clock runs, at ${share}`); }
+      globalThis.requestAnimationFrame = raf;
     }
   }
   // The last pull named a quantity the steps do not use. A pull of null, as on Reset, takes back what it said.

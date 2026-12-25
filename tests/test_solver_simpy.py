@@ -112,6 +112,14 @@ FLAT = (dict(quantities=dict(minutes_at_desk=dict(low=0.009, high=0.011, best=0.
         {"unit": "min", "come": {"every": 1, "uneven": 0, "count": 81}, "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 1, "uneven": 0}],
          "measure": {"of": "wait", "take": "longest"}})
 
+# A pull past 1,000 (finding 1 of the fifth review). Customers come every 5 min until the till shuts, at 600 to 1,200 min,
+# 900 at the best guess, to one till of 2 to 6 min. At the best guess a time of coming reads in three characters, and
+# pulled to 1,200 in five.
+BIG_PULL = (dict(quantities=dict(minutes_open=dict(low=600, high=1200, best=900, unit="min"), minutes_at_till=dict(low=2, high=6, best=4, unit="min")),
+                 result="longest_wait", unit="min", formula="minutes_at_till * minutes_open / 100", claim=["<", 30]),
+            {"unit": "min", "come": {"every": 5, "until": "minutes_open", "who": "customers"},
+             "steps": [{"name": "till", "takes": "minutes_at_till", "places": 1}], "measure": {"of": "wait", "take": "longest"}})
+
 
 # Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
 # Exact values past six digits (finding 4 of the fourth review). Ten come half a minute apart, with no unevenness, to a desk
@@ -277,6 +285,11 @@ def door():
 @cache
 def flat():
     return ask(FLAT[0], steps=FLAT[1])
+
+
+@cache
+def big_pull():
+    return ask(BIG_PULL[0], steps=BIG_PULL[1])
 
 
 @cache
@@ -1177,10 +1190,11 @@ class FormTests(unittest.TestCase):
             # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
             # and the page says so.
             also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
-            # Days on which nobody came and count 0, days at a tie with the claim's limit, and a bunched day that would have gone
-            # back in time.
+            # Days on which nobody came and count 0, days at a tie with the claim's limit, a bunched day that would have gone back
+            # in time, and a pull that takes the times past 1,000.
             more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie()),
                           ("bunched", *BUNCHED, {}, bunched()), ("door", *DOOR, {}, door()), ("flat", *FLAT, {}, flat()),
+                          ("big pull", *BIG_PULL, {}, big_pull()),
                           *((name, model, spec, {}, ask(model, steps=spec)) for name, model, spec in EXACT_CASES)]
             for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
