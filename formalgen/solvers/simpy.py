@@ -139,6 +139,12 @@ def _logged(kind, rows, env):
     return Logged
 
 
+def _waited(row, end):
+    """When a wait for a place ended: when it was granted, when they gave up and left, or else at the end of the run."""
+    asked, granted, left = row
+    return granted if granted is not None else left if left is not None else end
+
+
 def _holds(job, value):
     """The small model's own test of the claim, for a process that has no model."""
     (op, limit), scale = job["claim"], job["scale"]
@@ -189,7 +195,8 @@ def _record(job, results, logs, ends):
         return {}
     length = float(np.median([ends[run] for run in known])) or 1.0
     marks = [length * j / 8 for j in range(1, 8)]
-    signs = [[sum(1 for asked, granted, _ in rows if asked <= mark and (granted is None or granted > mark)) for mark in marks] for rows in logs]
+    # Who is waiting at each mark: those who asked by then and were neither granted a place nor gone.
+    signs = [[sum(1 for row in rows if row[0] <= mark < _waited(row, math.inf)) for mark in marks] for rows in logs]
     order = sorted(known, key=lambda run: results[run])
     ordinary = order[(len(order) - 1) // 2]
     failing = [run for run in known if not _holds(job, results[run])]
@@ -247,12 +254,14 @@ def _told(m, got, results, known, chance):
     value = lambda run: got["results"][run]
     said = (f" An ordinary run gives {m.reading(value(ordinary))}; the biggest miss gives {m.reading(value(worst))}." if not m.holds(value(worst)) else
             f" An ordinary run gives {m.reading(value(ordinary))}, and even the closest call {m.reading(value(worst))}.")
+    # A wait ends when a place is granted, or when they give up and leave, and only for those still waiting at the end of
+    # the run when it ends. The line goes back as far as everyone before had to wait.
     rows = sorted(got["lines"][str(worst)], key=lambda row: row[0])
-    waits = [((row[1] if row[1] is not None else got["ends"][1]) - row[0], k) for k, row in enumerate(rows)]
+    waits = [(_waited(row, got["ends"][1]) - row[0], k) for k, row in enumerate(rows)]
     longest, k = max(waits, default=(0.0, None))
     if k is not None and longest > 0:
         first = k
-        while first > 0 and (rows[first - 1][1] is None or rows[first - 1][1] > rows[first - 1][0]):
+        while first > 0 and _waited(rows[first - 1], got["ends"][1]) > rows[first - 1][0]:
             first -= 1
         start, end, asked = rows[first][0], rows[k][0], k - first + 1
         usual = len(rows) / got["ends"][1] * (end - start) if got["ends"][1] else 0

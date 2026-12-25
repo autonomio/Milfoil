@@ -80,6 +80,28 @@ QUIET = (dict(quantities=dict(minutes_between=dict(low=15, high=25, unit="min"),
           "measure": {"of": "wait", "take": "count over", "than": 10}})
 
 
+# Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
+GIVEUP = """desks = Resource(env, 1)
+waits = []
+def visitor():
+    came = env.now
+    with desks.request() as turn:
+        got = yield turn | env.timeout(5)
+        waits.append(env.now - came)
+        if turn in got:
+            yield env.timeout(exponential(minutes_to_serve))
+def door():
+    while True:
+        yield env.timeout(exponential(minutes_between))
+        env.process(visitor())
+env.process(door())
+env.run(until=480)
+longest_wait = max(waits)
+"""
+GIVING = dict(quantities=dict(minutes_between=dict(low=0.9, high=1.1, unit="min"), minutes_to_serve=dict(low=1.0, high=1.4, unit="min")),
+              result="longest_wait", unit="min", formula="5 + 0 * minutes_between * minutes_to_serve", claim=["<", 5.5])
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -753,6 +775,21 @@ class RecordTests(unittest.TestCase):
         self.assertRegex(says, " An ordinary run gives [\\d.]+ minutes; the biggest miss gives [\\d.]+ minutes[.] Its longest wait, ")
         self.assertRegex(says, "( The early sign: when \\d+ or more are waiting at [\\d.]+ on the clock, | No early sign stands out: )")
         self.assertEqual((shows["kind"], len(shows["runs"]), sorted(shows["lines"])), ("code", 1000, sorted({str(shows["ordinary"]), str(shows["worst"])})))
+
+    def test_someone_who_gives_up_waits_only_until_they_leave(self):
+        from formalgen.solvers import simpy as solver
+
+        # Issue 213: one who gave up after 5 min was read as waiting to the end of the run, so a wait of 471 min was said,
+        # and they were counted as waiting at every mark after they left.
+        with patch.object(solving, "FULLER", ("simpy", "pymc")):
+            row = ask(GIVING, code=GIVEUP)
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        self.assertTrue(any(granted is None and left is not None for _, granted, left in shows["lines"][str(shows["worst"])]))
+        longest = float(re.search(" Its longest wait, ([\\d.]+), came at the end of a line that formed at ", says)[1])
+        self.assertLessEqual(longest, 5)
+        # Waiting at each mark: one who gave up at 6 min, one granted a place at 7, and one still waiting when the run ends.
+        got = solver._record(dict(claim=["<", 5.5], scale=5.0), [5.0], [[[1.0, None, 6.0], [2.0, 7.0, 8.0], [3.0, None, None]]], [480.0])
+        self.assertEqual(got["signs"], [[1] * 7])
 
     def test_a_doubt_worked_in_reruns_from_what_was_returned(self):
         # The answer names what it takes for granted. Worked in as a quantity of its own, the rerun no longer takes it.
