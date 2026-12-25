@@ -1455,6 +1455,29 @@ class PushTests(unittest.TestCase):
         self.assertEqual((pushed["earned"], pushed["label"]), (0, "leans on trained(dina)."))
         self.assertIn("The rules can all hold together", pushed["after"])
 
+    # Without a claim, each outcome is a number, and the push sets the two runs' numbers beside each other. They are
+    # one outcome only where they come from one table: numbered by each run apart, the first answer of the second run
+    # took the number of the first answer of the first, whatever it said (#221's review).
+
+    SICK = binding(["person(anna)."], ["home(anna) :- sick(anna).", "works(anna) :- person(anna), not sick(anna)."],
+                   ["{ sick(anna) }."], ask=["home/1", "works/1"])
+
+    def test_an_answer_unlike_every_one_before_lands_outside_the_room(self):
+        parameters = binding(["bird(tweety).", "penguin(pingu)."], ["flies(X) :- bird(X), not penguin(X)."], ask=["flies/1"])
+        pushed = engine.push(parameters, dict(fact="penguin(tweety).", source="the stranger"))
+        self.assertEqual((pushed["held"], pushed["outside"], pushed["earned"]), (False, 1, 0))
+
+    def test_a_new_answer_beside_an_old_one_is_counted_outside(self):
+        pushed = engine.push(self.SICK, dict(rule="works(anna) :- sick(anna).", means="anna works even when sick"))
+        self.assertIn("home(anna) and works(anna)", pushed["after"])
+        self.assertEqual((pushed["held"], pushed["outside"]), (True, 1))
+
+    def test_the_same_answers_met_in_another_order_stay_inside(self):
+        # Taken as usually so, sick(anna) is where the second run reads its answer first, so it meets them the other way
+        # round. Each run numbering them apart got this one right only by chance.
+        pushed = engine.push(self.SICK, dict(usual=["sick(anna)"]))
+        self.assertEqual((pushed["held"], pushed["outside"]), (True, 0))
+
 
 if __name__ == "__main__":
     unittest.main()

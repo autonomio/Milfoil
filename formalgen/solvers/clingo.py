@@ -398,8 +398,8 @@ def _bits(mask):
 
 class _Answer(tuple):
     """One answer as the process lists it, what must hold and what may, each kept as a set too, for looking an atom up,
-    and with its hash and what a reading makes of it worked out once. Looking an atom up in the tuples instead took the
-    atoms that may hold times those that must, for each sentence."""
+    and with its hash worked out once. Looking an atom up in the tuples instead took the atoms that may hold times those
+    that must, for each sentence. What a reading makes of an answer the reading keeps, for it is that reading's own."""
 
     def __new__(cls, must, may):
         answer = super().__new__(cls, (tuple(must), tuple(may)))
@@ -416,7 +416,7 @@ class _Answer(tuple):
 class _Reading:
     """What one run found, with each answer and case put into words."""
 
-    def __init__(self, job, got):
+    def __init__(self, job, got, numbers=None):
         self.job, self.got = job, got
         # The claim as clingo writes it, so gets(son, 220) is the atom gets(son,220) of the answers
         self.atoms, self.words, self.claim = got.get("atoms", {}), job["words"], got.get("claim", job["claim"])
@@ -427,7 +427,10 @@ class _Reading:
         self.cases = {mask: answer for mask, (_, answer) in self.combos.items() if answer >= 0}
         self.usual = sum(1 << k for k, row in enumerate(self.unknowns) if row.get("usual"))
         self.reference = min(self.combos, key=lambda mask: (_bits(mask ^ self.usual), mask)) if self.combos else None
-        self._outcomes, self._judged = {}, {}  # each combination's outcome, and each distinct outcome as a number
+        self._outcomes, self._asked, self._numbers = {}, {}, {}  # each combination's outcome, and each answer's asked and number
+        # Each distinct outcome as a number. A number stands for an outcome only among the readings that share this table,
+        # so readings whose outcomes are set beside each other are given one table, as the push's two are.
+        self._judged = {} if numbers is None else numbers
 
     def answer(self, mask):
         """The answer of one combination: what must hold and what may, or None where the rules rule it out."""
@@ -467,10 +470,10 @@ class _Reading:
 
     def asked_of(self, answer):
         """What was asked of an answer: what must hold, and what may hold besides, worked out once for each answer."""
-        found = answer.kept.get("asked")
+        found = self._asked.get(answer)
         if found is None:
             musts = answer.musts
-            found = answer.kept["asked"] = (self.shown(answer[0]), self.shown(atom for atom in answer[1] if atom not in musts))
+            found = self._asked[answer] = (self.shown(answer[0]), self.shown(atom for atom in answer[1] if atom not in musts))
         return found
 
     def holds(self, answer):
@@ -527,15 +530,16 @@ class _Reading:
 
     def judged(self, answer):
         """What counts as an answer: whether the claim holds in it, or else all that was asked, as a number that two
-        answers share where all that was asked is the same in both, worked out once for each answer."""
+        answers share where all that was asked is the same in both, worked out once for each answer. Two readings' numbers
+        are the same outcome only where the readings share their table."""
         if self.claim:
             return self.truth(answer)
         if answer is None:
             return None
-        found = answer.kept.get("judged")
+        found = self._numbers.get(answer)
         if found is None:
             asked = (self.shown(answer[0]), self.shown(answer[1]))
-            found = answer.kept["judged"] = self._judged.setdefault(asked, len(self._judged))
+            found = self._numbers[answer] = self._judged.setdefault(asked, len(self._judged))
         return found
 
     def outcome(self, mask):
@@ -1025,7 +1029,8 @@ def push(parameters, doubt):
     the result is labelled with what it leans on."""
     before_job, after_job = binding(parameters), binding(pushed(parameters, doubt))
     before, after = _answered(before_job), _answered(after_job)
-    old, new = _Reading(before_job, before), _Reading(after_job, after)
+    numbers = {}  # one table for both runs, so an outcome is the same number in each, and a different one is not
+    old, new = _Reading(before_job, before, numbers), _Reading(after_job, after, numbers)
     room = {old.outcome(mask) for mask in old.combos}
     landed = new.outcome(new.reference) if new.combos else None
     held = new.reference is not None and landed in room
