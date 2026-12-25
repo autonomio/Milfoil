@@ -150,6 +150,31 @@ clingo's own parser reads the rules in a process of its own that can open no fil
 
 On the desk, a small square for each combination sits under the count of cases in clingo's sentence, and its [living form](../milfoil/web/solvers/README.md) gives each unknown a switch. The page looks up each combination's answer in `details.shows` and never works one out. A pull of the claim's thread names unknowns by their atoms, each `true` or `false`, or a fact nobody stated as `true`. For a world that was never worked out, the form says so and shows no other answer.
 
+## Ask what caused it
+
+`pyagrum` answers from a drawing of what can influence what. Name the `things` and their states, draw the `arrows` as
+`"cause -> effect"`, and name any cause nobody measured under `hidden`. Give `counts` of every combination, or `chances`
+of each thing given its causes. Then ask one question:
+
+| Question | What it works out |
+| --- | --- |
+| `effect` | The plain comparison, and the fair one with the right things held equal. It says what to hold equal and what never to, or that these numbers cannot say, and what would let them. Margins come from redrawing the counts 1,000 times. |
+| `diagnose` | How likely each cause is, which check to do first for what it costs, which check is worth nothing because no answer would change what you do, and how much a fix that fails would have to cost for another check to come first. |
+| `wait` | Whether to act now or wait, period by period, and how far each number would have to move to change that. |
+
+[Smoking](../examples/milfoil/smoking.json) asks about 1,314 women in Whickham. Plainly, smokers died less often. At
+equal age they died more often, and without their ages the counts cannot say. The binding takes no files and no code.
+pyAgrum runs in a process of its own with its memory watched, and every table goes through pyAgrum's own check. Only a
+local desk and the command line run it.
+
+The arrows are a belief. One forgotten common cause can make a wrong answer look solid, so the desk shows the drawing
+for the reader to correct. `details.leans_on` names what the answer takes for granted and where in the binding to change it.
+
+A hidden cause of just the two things compared may give a `strength` for everything not drawn, as two numbers and never
+one: `common`, at most how many times as common it is in one group as in the other, either way round, and `changes`, at
+most how many times it changes the chance of the outcome. One number would hide two separate assumptions, so it is
+refused. The answer then bounds the ratio of the two chances and states both numbers, for the reader to judge each.
+
 ## Ask why it keeps happening
 
 `aeon` takes arrows in place of a formula: this pushes that up (`->`) or holds it down (`-|`). It tries every way the arrows could combine that fits their signs, from every start, and with each thing held on and held off for good. It brings back the loops that keep the trouble going, and the one lasting change that ends it from anywhere, in how many of the ways. Where no one change works in every way it says so, names the best two held together and says how many other pairs do as well. A count such as 12 of 16 counts ways the arrows could combine. It is never a chance.
@@ -195,6 +220,7 @@ It is `supported` when the trouble can keep going in every way, `counterexample`
 | `pymc` | A shared model, a seeded spring prior prediction or a fitted posterior reference | [Spring](../examples/milfoil/spring.json) or [eight schools](../examples/milfoil/posteriordb-eight-schools.json). Keep diagnostics and comparison tolerances. |
 | `coolprop` | A property at a supplied thermodynamic state | [Water](../examples/equations/coolprop-water.json). Use a canonical fluid, two distinct state properties, output code and target interval in SI units. |
 | `clingo` | What follows from facts and rules in every case of the declared unknowns, and the fewest to give up where none fits | The [binding above](#ask-what-follows-from-rules). Local only. |
+| `pyagrum` | What caused it, what is wrong, or whether to wait, from a drawing of what can influence what | [Smoking](../examples/milfoil/smoking.json). See [Ask what caused it](#ask-what-caused-it). Local only. |
 | `aeon` | What keeps a trouble going and which one lasting change ends it, over every way the arrows could combine | [Ask why it keeps happening](#ask-why-it-keeps-happening). Supply arrows, the outside facts, the trouble and calm. Local only. |
 
 For rational inputs use JSON integers or exact strings such as `"0.1"` and `"1/3"`. For a point use equal endpoints. Reusing the same variable in an interval expression can widen an enclosure. An enclosure that extends past the target needs a verified witness before it can disprove the claim.
