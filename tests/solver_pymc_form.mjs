@@ -5,11 +5,20 @@ import {readFileSync} from "node:fs";
 import {Element} from "./dom.mjs";
 
 const {show, glyph, read, weigh, odds} = await import("../milfoil/web/solvers/pymc.js");
-// The claim's thread draws the form's mark itself. It listens to the window and reads its height.
+// The claim's thread draws the form's mark itself. It listens to the window and reads its height. The page's voice
+// listens to the window for where the reader works.
 globalThis.innerHeight = 800;
-globalThis.addEventListener = () => {};
-globalThis.removeEventListener = () => {};
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => (windowListeners[type] ??= []).push(fn);
+globalThis.removeEventListener = (type, fn) => { windowListeners[type] = (windowListeners[type] ?? []).filter(f => f !== fn); };
+const tellWindow = (type, target) => { for (const fn of windowListeners[type] ?? []) fn({type, target}); };
+// A browser finds the nearest element, itself or above it, that matches: the claim's item a line belongs to.
+Element.prototype.closest = function (selector) {
+  for (let node = this; node; node = node.parentNode) if (node.matches?.(selector)) return node;
+  return null;
+};
 const {drawThread} = await import("../milfoil/web/thread.js");
+const {voice} = await import("../milfoil/web/solver-forms.js");
 const SVG = "http://www.w3.org/2000/svg";
 const flush = () => new Promise(done => setTimeout(done, 5));
 function add(parent, tag, cls = "", text = "") {
@@ -402,6 +411,72 @@ for (const file of process.argv.slice(2)) {
     for (let n = 0; n < presses; n++) await press("ArrowDown");
   }
   thread.dispose();
+
+  // Names every object has, such as valueOf, are names like any other. One PyMC has no draws of is said so, with choices
+  // or without, and a choice so named shows its own unit, or none.
+  for (const odd of ["valueOf", "toString", "constructor", "hasOwnProperty"]) {
+    let threw = null;
+    try { form.pull({[odd]: 1}); } catch (error) { threw = error; }
+    expect(!threw && line.textContent.startsWith(`PyMC has no draws of ${odd}`),
+           `${name}: a pull of ${odd} ${threw ? "threw " + threw.message : "gets: " + line.textContent}`);
+  }
+  form.pull(null);
+  if (choice) {
+    const steps = shows.choices[choice], renamed = structuredClone(check), place = new Element("div");
+    renamed.details.shows.choices = {toString: steps};
+    const made = show(place, renamed, {claim: {...claim, units: {}}, checks: [renamed]});
+    made.pull({toString: steps[0][0]});
+    const said = place.children[0].querySelector("p.pymc-line").textContent;
+    expect(said.startsWith("At toString ") && !/function|native code/.test(said), `${name}: a choice named toString, with no unit, gets: ${said}`);
+  }
+
+  // The line speaks where the reader works: on the reading, in the claim's item, and in a copy, in the copy, and only
+  // when it changes. A claim put back for another claim's pull says nothing. A drag on the thread is read out once, at
+  // its end, by the reading's line, even with the focus left in the copy.
+  {
+    const page = new Element("div"), item = add(page, "li"), elsewhere = add(page, "li"), record = add(page, "div");
+    page.connected = true;
+    const reading = add(item, "div"), knob = add(item, "button"), away = add(elsewhere, "button"), copied = add(record, "div");
+    const near = show(reading, check, {claim, checks: [check], voice}), far = show(copied, check, {claim, checks: [check], copy: true, voice});
+    const lineOf = place => place.children[0].querySelector("p.pymc-line"), ring = copied.children[0].querySelector("select.pymc-which");
+    const heard = [];
+    for (const [where, node] of [["reading", lineOf(reading)], ["copy", lineOf(copied)]]) {
+      const replace = node.replaceChildren, append = node.append;
+      let inside = false;
+      node.replaceChildren = function (...nodes) {
+        inside = true;
+        try { replace.apply(this, nodes); } finally { inside = false; }
+        if (this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+      node.append = function (...nodes) {
+        append.apply(this, nodes);
+        if (!inside && this.getAttribute("aria-live") !== "off") heard.push([where, this.textContent]);
+      };
+    }
+    const told = () => JSON.stringify(heard.splice(0));
+    const at = share => ({[first.name]: first.low + share * (first.high - first.low)});
+    const both = world => { near.pull(world); far.pull(world); };
+    tellWindow("keydown", away);
+    both(at(0.3));
+    both(null);
+    const put = told();
+    expect(put === "[]", `${name}: a claim pulled and put back while the reader works on another claim read out ${put}`);
+    tellWindow("keydown", knob);
+    both(at(0.4));
+    expect(told() === JSON.stringify([["reading", lineOf(reading).textContent]]), `${name}: a key on the claim's thread did not read out the reading's line once`);
+    tellWindow("focusin", ring);
+    tellWindow("pointerdown", knob);
+    for (const share of [0.5, 0.6, 0.7]) both(at(share));
+    expect(told() === "[]", `${name}: a drag on the thread, with the focus in the copy, was read out at its steps`);
+    tellWindow("pointerup", knob);
+    await flush();
+    expect(told() === JSON.stringify([["reading", lineOf(reading).textContent]]),
+           `${name}: a drag on the thread, with the focus in the copy, was not read out once, by the reading's line, at its end`);
+    tellWindow("keydown", ring);
+    both(at(0.2));
+    expect(told() === JSON.stringify([["copy", lineOf(copied).textContent]]), `${name}: a key in the copy did not read out the copy's line alone`);
+    both(null);
+  }
 }
 
 console.log(failures.join("\n"));

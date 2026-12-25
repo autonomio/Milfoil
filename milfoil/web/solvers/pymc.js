@@ -31,6 +31,8 @@ const even = x => { const near = Math.round(x); return near - x === 0.5 && near 
 export const odds = p => p < 0.005 ? "under 1%" : p >= 0.995 ? "over 99%" : `${even(100 * p)}%`;
 const unit = column => column.unit ? (column.unit === "%" ? "%" : ` ${column.unit}`) : "";
 const WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"};
+// A name the data gives may be one every object has, such as toString or valueOf: a lookup by it finds only what is there.
+const owned = (table, name) => table != null && Object.hasOwn(table, name) ? table[name] : undefined;
 
 // Just enough digits to place a value in a range this wide, as the solver's sentences do.
 function coarse(value, width) {
@@ -179,20 +181,23 @@ export function show(place, check, context = {}) {
   const head = make("p", "pymc-head");
   const line = make("p", "pymc-line");
   // Where the page draws the sentence a second time, as the record does, the copy speaks only while the reader works in it,
-  // so that a pull both copies answer is read out once, by the reading's.
+  // so that a pull both copies answer is read out once, by the reading's. The page's voice also keeps the reading's line
+  // to the claim's item: a claim the page puts back for another claim's pull says nothing, and a drag is read out once,
+  // when it ends.
   line.setAttribute("aria-live", context.copy ? "off" : "polite");
+  const speak = context.voice?.(line, () => context.copy ? root : root.closest("li") ?? root) ?? (text => { line.textContent = text; });
   const art = shape("svg", {class: "pymc-art", role: "img"});
   const note = make("p", "pymc-note");
   note.id = `pymc-note-${++notes}`;
   const controls = make("div", "pymc-controls");
   root.append(head, art, line, controls, note);
-  if (context.copy) {
+  if (context.copy && !context.voice) {
     root.addEventListener("focusin", () => line.setAttribute("aria-live", "polite"));
     root.addEventListener("focusout", e => { if (!root.contains(e.relatedTarget ?? null)) line.setAttribute("aria-live", "off"); });
   }
   place.append(root);
 
-  const claimed = `${label(columns[result].name)} is ${WORDS[claim[0]]} ${coarse(claim[1], columns[result].high - columns[result].low)}${unit(columns[result])}`;
+  const claimed = `${label(columns[result].name)} is ${owned(WORDS, claim[0]) ?? claim[0]} ${coarse(claim[1], columns[result].high - columns[result].low)}${unit(columns[result])}`;
   head.textContent = code ? "100 worlds the code drew that fit your results" : shows.before ? "100 worlds that fit what you know, after your results" :
     "100 worlds that fit your ranges. Nothing measured on this case yet";
 
@@ -370,7 +375,7 @@ export function show(place, check, context = {}) {
     }
     if (off && !lost && !said) text += ` The limit is off the scale, to the ${off < 0 ? "left" : "right"}.`;
     // The line is read out whenever it changes, so it is written only when it says something new.
-    if (line.textContent !== text) line.textContent = text;
+    if (line.textContent !== text) speak(text);
     for (const option of which.querySelectorAll("option")) option.disabled = option.value !== "" && holds.has(Number(option.value));
     note.textContent = [drawn.length - 1 < columns.length - 1 &&
       `${columns.length - drawn.length} more unknowns are not drawn as scales, and can still be ringed.`, waiting(holds)].filter(Boolean).join(" ");
@@ -463,15 +468,15 @@ export function show(place, check, context = {}) {
     if (rings.some(ring => holds.has(ring.column))) { rings = []; which.value = ""; }
     for (const [name, value] of named) {
       const c = columns.findIndex(column => column.name === name);
-      const quantity = quantities[name];
+      const quantity = owned(quantities, name);
       if (c >= 0 && !(quantity?.each_time && columns[c].own) && typeof value === "number") pulled.push({column: c, value, give: give[c]});
-      else if (shows.choices?.[name] && typeof value === "number") choices.push([name, value]);
+      else if (owned(shows.choices, name) && typeof value === "number") choices.push([name, value]);
       else if (c >= 0 && !quantity?.each_time) words.push(name);
       else missing.push(name);
     }
     if (choices.length) {
       const [[name, value]] = choices, steps = shows.choices[name], wide = steps.at(-1)[0] - steps[0][0];
-      const shown = `${label(name)} ${coarse(value, wide)}${units[name] ? " " + units[name] : ""}`;
+      const shown = `${label(name)} ${coarse(value, wide)}${owned(units, name) ? " " + units[name] : ""}`;
       const others = named.filter(([other]) => other !== name && other !== columns[result].name).map(([other]) => label(other));
       const hit = steps.find(([at]) => Math.abs(at - value) <= 1e-9 * Math.max(1, Math.abs(at)));
       said = others.length ? `PyMC worked out the odds at each ${label(name)} only with everything else as it drew it, and this world ` +
@@ -482,7 +487,7 @@ export function show(place, check, context = {}) {
     } else if (words.length || missing.length) {
       said = [words.length && `PyMC drew ${words.map(label).join(" and ")} as numbers, so it has nothing to weigh for a word. Ask again to see that world.`,
         missing.length && `PyMC has no draws of ${missing.map(label).join(" or ")} to weigh: ` +
-          (missing.every(name => quantities[name]?.each_time) ? "it differs each time, so no one value belongs to this case." :
+          (missing.every(name => owned(quantities, name)?.each_time) ? "it differs each time, so no one value belongs to this case." :
             "it does not vary in what PyMC drew. Ask again to see that world.")].filter(Boolean).join(" ");
     }
     if (said) { elsewhere = true; pulled = []; }
