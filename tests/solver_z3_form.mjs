@@ -92,6 +92,8 @@ for (const file of process.argv.slice(2)) {
     form.pull(null);
     expect(says() === first, `${name}: null goes back to the answer given`);
     expect(root.querySelector("button.z3-back").hidden === true, `${name}: back is hidden on the answer given`);
+    form.pull({...best});
+    expect(says() === first && root.querySelector("button.z3-back").hidden, `${name}: the claim's own world, pulled, is the answer given: ${says()}`);
     // Past the ends of the ranges.
     const [key, [low, , high]] = rows[0];
     form.pull({[key]: high + (high - low) * 3});

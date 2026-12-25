@@ -474,7 +474,8 @@ export function show(place, check, context = {}) {
         }
       }
       state = {center, asked: first, pressed: null, away};
-      if (proof && !away.length && !outside(center)) {
+      // The claim's own world, pulled there, reads as the answer given.
+      if (proof && !away.length && !outside(center) && !same(rows, center, best)) {
         const proved = proven(center), hit = nearest(center, FAR);
         state.asked = hit && hit.far > proved + EPS ? hit.far : same(rows, center, best) ? first : Math.max(proved, hit?.far ?? 0);
       }
