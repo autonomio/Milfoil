@@ -273,17 +273,19 @@ def _idle(m, details):
 STEPS_FORMAT = (
     '{"steps":{"unit":"min","run":"day","come":{"who":"customers","every":"minutes_between","until":480},"steps":[{"name":"till",'
     '"takes":"seconds_at_till / 60","places":1,"uneven":0.6}],"measure":{"of":"wait","take":"average"}}}. Any number may be a '
-    'formula over the model\'s quantities, written as in the model. unit is the unit of every time here, and run names one run, '
-    'such as day, shift or year. come says how they arrive: {"together":8} when all 8 are there at the start, or every, the '
-    'average time between one coming and the next, with until, the time after which nobody comes, or count, how many come. uneven '
-    'is 0 for evenly spaced, 1 for at random, the default, and up to 2 for bunched. busier lists up to 6 stretches as [from, to, '
+    'formula over the model\'s quantities, written as in the model, and all the formulas together have up to 400 parts. unit is '
+    'the unit of every time here: ms, s, min, h, day, week, month or year, or in full, such as minutes. run names one run, such '
+    'as day, shift or year. come says how they arrive: {"together":8} when all 8 are there at the start, or every, the average '
+    'time between one coming and the next, with until, the time after which nobody comes, or count, how many come. uneven is 0 '
+    'for evenly spaced, 1 for at random, the default, and up to 2 for bunched. busier lists up to 6 stretches as [from, to, '
     'times as often]. who names them, such as customers. steps lists up to 6 steps in the order each goes through them. takes is '
-    'the average time there. places is how many can be served at once there: 1 by default, 0 for room for everyone. uneven is 0 '
-    'when it always takes the same, 1 by default, as uneven as pure chance, and up to 2. share is the share who go through that '
-    'step, 1 by default. measure is the result of one run. of is wait, the time spent waiting for a place, at every step or at '
-    'one named in at; time in, from coming to leaving; done, when each one leaves; or gap, the time between one coming and the '
-    'next. take is average, longest, shortest, percentile with p from 0 to 100, or share over, share within, count over or count '
-    'within with than. A share is in percent when the result is. A run may bring up to 3,000 and play 20,000 events.')
+    'the average time there. places is how many can be served at once there: 1 by default, which the answer then names, and 0 '
+    'for room for everyone. uneven is 0 when it always takes the same, 1 by default, as uneven as pure chance, and up to 2. No '
+    'one time or gap goes past 32 times its average. share is the share who go through that step, 1 by default. measure is the '
+    'result of one run. of is wait, the time spent waiting for a place, at every step or at one named in at; time in, from '
+    'coming to leaving; done, when each one leaves; or gap, the time between one coming and the next. take is average, longest, '
+    'shortest, percentile with p from 0 to 100, or share over, share within, count over or count within with than. A share is in '
+    'percent when the result is. A run may bring up to 3,000 and play 20,000 events, and all the runs together 4,000,000.')
 
 GUIDE = (
     "It asks what happens, step by step, and what you would see on the way. Find out first who does what, in what order, what "
@@ -299,9 +301,9 @@ GUIDE = (
     "out which is wrong and correct it, or tell the reader why they differ. Before sending, ask the doubter's question yourself: "
     "what does this run take for granted? The answer names it, and what you know better goes into the steps with its source. "
     "Go as deep as the step where bad runs part from good ones. It brings back an ordinary run, the biggest miss and how it began, and "
-    "the early sign with its odds, from 1,000 runs with the unknowns varying and up to 100 more at your best guess, each person "
-    "with their own luck. Going through the motions is one step that restates the formula with nothing said about how uneven it "
-    "is, or a measure that is not what the claim is about. It says how unusual something is, never why.")
+    "the early sign with its odds where one stands out, from 1,000 runs with the unknowns varying and up to 100 more at your best "
+    "guess, each person with their own luck. Going through the motions is one step that restates the formula with nothing said "
+    "about how uneven it is, or a measure that is not what the claim is about. It says how unusual something is, never why.")
 
 
 def _reads(steps, quantities):
@@ -311,7 +313,8 @@ def _reads(steps, quantities):
 
 CARD = Card(
     name="simpy", kind="simulation", order=5, library="SimPy", asks="How does it play out?",
-    always="Always brings back an ordinary run, a bad one and how it began, and the early sign with its odds.",
+    always=("With steps, it brings back an ordinary run, a bad one and how it began, and the early sign with its odds where one "
+            "stands out."),
     cannot="Can't say why something is unusual.", model=simpy, guide=GUIDE,
     code=Code(
         format=FORMAT, also="Can also play out code for what steps cannot say, such as a stock or rivals' prices.",

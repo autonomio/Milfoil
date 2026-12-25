@@ -1,6 +1,7 @@
 """SimPy plays out steps in time beside the small model: their shape and caps, the replay rule against SimPy itself,
 worked questions held against a second way to each answer, where the steps run, and the record code hands over."""
 
+import base64
 from functools import cache
 from hashlib import sha256
 import json
@@ -18,7 +19,8 @@ from unittest.mock import patch
 import numpy as np
 from scipy import stats
 
-from formalgen import milfoil as solving
+from formalgen import fuller_model, milfoil as solving
+from formalgen.small_model import Model
 from formalgen.solvers import _simpy_steps as steps, cards
 from milfoil import agent
 from milfoil.inquiry import solver_bindings
@@ -46,6 +48,14 @@ WAIT = dict(quantities=dict(minutes_between=dict(low=2, high=3, unit="minutes"),
             result="average_wait", unit="minutes", claim=["<", 3], formula="minutes_to_serve**2/(minutes_between - minutes_to_serve)")
 
 
+# Who needs the x-ray is luck, and on some days nobody does: such a day gives no number.
+XRAY = (dict(quantities=dict(minutes_at_xray=dict(low=4, high=6, unit="min"), minutes_at_desk=dict(low=0.8, high=1.2, unit="min")),
+             result="average_wait_at_xray", unit="min", formula="minutes_at_xray * 0.1 + minutes_at_desk * 0", claim=["<", 1.5]),
+        {"unit": "min", "come": {"every": 1, "count": 10, "who": "patients"},
+         "steps": [{"name": "desk", "takes": "minutes_at_desk", "places": 1}, {"name": "x-ray", "takes": "minutes_at_xray", "places": 1, "share": 0.1}],
+         "measure": {"of": "wait", "take": "average", "at": "x-ray"}})
+
+
 def request(model, **fuller):
     return dict(version="milfoil/v1", operation="evaluate",
                 claims=[dict(id="answer", parameters=dict(model=model, fuller=dict(simpy=fuller)) if fuller else dict(model=model),
@@ -70,6 +80,35 @@ def worked(name, **more):
 def once(name):
     """A worked question's evidence, played once for every test that only reads it."""
     return worked(name)
+
+
+@cache
+def xray():
+    return ask(XRAY[0], steps=XRAY[1])
+
+
+@cache
+def drawn():
+    """The till's model without steps: draws of the formula."""
+    return ask(WORKED["till"]["model"])
+
+
+def job(name, runs):
+    """What a worked question hands its child, with fewer runs: enough to see what a cap does, at a fraction of the cost."""
+    case = WORKED[name]
+    whole = fuller_model._job("simpy", dict(steps=case["steps"]), Model(case["model"]).decided())
+    return whole | dict(runs=runs, drawn={name: values[:runs] for name, values in whole["drawn"].items()})
+
+
+def counting():
+    """SimPy's own runs, each counted with its events."""
+    real, counted = steps.play, []
+
+    def play(*args, **kwargs):
+        record, events = real(*args, **kwargs)
+        counted.append(events)
+        return record, events
+    return patch.object(steps, "play", play), counted
 
 
 @cache
@@ -114,11 +153,17 @@ class WorkedTests(unittest.TestCase):
                 run = case["steps"].get("run", "day")
                 self.assertRegex(says, f"^Played out one by one, .* An ordinary {run} gives .*(; the biggest miss gives|, and even the closest call) ")
                 self.assertRegex(says, "( On that .* it began | That .* ran long from the start| Its longest gap began| Its (longest|shortest) was one at)")
-                self.assertRegex(says, "( The early sign: when .* the claim fails in [\\d,]+ of those [\\d,]+ runs, against [\\d,]+ of all 1,000[.]|"
-                                       " No early sign stands out: | Nearly every run misses the claim, [\\d,]+ of 1,000, so no early sign is needed)")
+                self.assertRegex(says, "( The early sign: when .* the claim fails in [\\d,]+ of those [\\d,]+ runs, against [\\d,]+ of all 500[.] "
+                                       "Those 500 runs had no part in picking it[.]| No early sign stands out: |"
+                                       " Nearly every run misses the claim, [\\d,]+ of 1,000, so no early sign is needed)")
                 self.assertRegex(says, " It takes for granted that ")
                 self.assertEqual((shows["kind"], shows["checked"]["differ"]), ("steps", 0))
-                self.assertLessEqual(len(json.dumps(shows)), solving.SHOWS)
+                # The page keeps each person's luck in at most KEPT values, for as many days as the words count.
+                luck = shows["luck"]
+                self.assertEqual((int(held[2]), luck["days"]), (len(shows["days"]), len(shows["days"])))
+                self.assertLessEqual(luck["days"] * luck["people"] * len(luck["columns"]), steps.KEPT)
+                self.assertLessEqual(len(json.dumps(shows)), 64 << 10)
+                self.assertLessEqual(shows["checked"]["events"], steps.BUDGET)
 
     def test_the_two_exact_second_ways_give_what_the_fixture_says(self):
         # Eight turns in a row, each a gamma with unevenness 0.6, add up to one gamma.
@@ -209,11 +254,31 @@ class ShapeTests(unittest.TestCase):
 
     def test_the_steps_and_the_result_give_time_in_the_same_unit(self):
         case = WORKED["till"]
-        response = agent.run(request(case["model"], steps=case["steps"] | {"unit": "s"}))
+        refused = lambda spec, model=case["model"]: agent.run(request(model, steps=spec))
+        response = refused(case["steps"] | {"unit": "s"})
         self.assertEqual((response["ok"], response.get("message")),
                          (False, "The steps give a time in s, but the result is in min. Write the steps and the result in the same unit"))
-        # Two ways of writing one unit are the same unit, and play the same runs.
-        self.assertEqual(ask(case["model"], steps=case["steps"] | {"unit": "minutes"})["details"]["shows"]["days"], once("till")["details"]["shows"]["days"])
+        # The till in seconds, against its result in minutes. Each way of writing seconds is seconds, and a unit the steps do
+        # not know could be anything, so it is never taken for a time in another.
+        seconds = case["steps"] | {"come": case["steps"]["come"] | {"every": "minutes_between * 60", "until": 28800},
+                                   "steps": [case["steps"]["steps"][0] | {"takes": "seconds_at_till"}]}
+        known = "ms, s, min, h, day, week, month or year, or in full, such as minutes"
+        for unit in ("secs.", "sec.", "second(s)", "hr."):
+            self.assertEqual(refused(seconds | {"unit": unit}).get("message"),
+                             f"The steps give a time in {unit}, but the result is in min. Write the steps and the result in the same unit")
+        for unit in ("Sekunden", "segundos", "fortnights"):
+            self.assertEqual(refused(seconds | {"unit": unit}).get("message"),
+                             f"The steps give a time in {unit}, which is not a unit of time they know. Write it as {known}")
+        self.assertEqual(refused(seconds | {"unit": " "}).get("message"), f"The steps give their times in no unit. Write it as {known}")
+        for unit in ("minutes waited", "Minuten"):
+            self.assertEqual(refused(case["steps"], case["model"] | {"unit": unit}).get("message"),
+                             f"The result is in {unit}, which the steps do not know as a unit of time. Write the result's unit as {known}")
+        self.assertEqual(refused(seconds | {"unit": "s"}, case["model"] | {"unit": "min."}).get("message"),
+                         "The steps give a time in s, but the result is in min. Write the steps and the result in the same unit")
+        # Ways of writing one unit are the same unit, and play the same runs.
+        club = WORKED["bookclub"]
+        for unit in ("minutes", "min."):
+            self.assertEqual(ask(club["model"], steps=club["steps"] | {"unit": unit})["details"]["shows"]["days"], once("bookclub")["details"]["shows"]["days"])
 
 
 class CapTests(unittest.TestCase):
@@ -231,12 +296,182 @@ class CapTests(unittest.TestCase):
         self.assertEqual(row["status"], "error")
         self.assertRegex(row["details"]["error"], "more than 20,000 events")
 
+    def test_one_claim_plays_at_most_its_budget_of_events(self):
+        # Every event SimPy plays is counted, at the best guess and across the ranges.
+        played, counted = counting()
+        with played:
+            got = steps.work(job("till", 20))
+        plays, first = len(counted), counted[0]
+        self.assertEqual((got["checked"]["events"], got["checked"]["runs"]), (sum(counted), plays))
+        # Where runs like the first at the best guess would pass the budget, it says so after that one, before the rest.
+        with played, patch.object(steps, "BUDGET", first * plays - 1):
+            counted.clear()
+            with self.assertRaisesRegex(ValueError, f"^One day at your best guess plays {first:,} events, and {plays:,} runs like it would play "
+                                                    f"more than {first * plays - 1:,} in all[.] Play a shorter stretch"):
+                steps.work(job("till", 20))
+        self.assertEqual(len(counted), 1)
+        # Runs across the ranges that come busier than the best guess are counted as they play, and stop at the budget.
+        busy = job("till", 20)
+        busy["drawn"]["minutes_between"] = [1.2] * 20
+        with played:
+            counted.clear()
+            steps.work(busy)
+            many = sum(counted)
+        self.assertGreater(many, first * plays)
+        budget = (many + first * plays) // 2
+        with played, patch.object(steps, "BUDGET", budget):
+            counted.clear()
+            with self.assertRaisesRegex(ValueError, f"^These steps play more than {budget:,} events in all[.] Play a shorter stretch"):
+                steps.work(busy)
+        self.assertLess(sum(counted), budget)
+
+    def test_the_luck_kept_for_the_page_never_passes_its_cap(self):
+        with patch.object(steps, "KEPT", 2_000):
+            got = steps.work(job("till", 20))
+        days, people, width = len(got["days"]), got["people"], len(got["columns"])
+        self.assertLessEqual(days * people * width, 2_000)
+        self.assertEqual(len(base64.b64decode(got["luck"])), 2 * days * people * width)
+        # With room for less than one day, it says so after that day, before the runs across the ranges.
+        played, counted = counting()
+        with played, patch.object(steps, "KEPT", 300):
+            with self.assertRaisesRegex(ValueError, "^One day at your best guess brings [\\d,]+ customers, too many to keep each one's luck for "
+                                                    "the page[.] Play a shorter stretch"):
+                steps.work(job("till", 20))
+        self.assertEqual(len(counted), 1)
+
+    def test_the_formulas_of_the_steps_have_400_parts_in_all(self):
+        def spec(terms):
+            # every, uneven, until, places and uneven are one part each; a sum of n names is 2n - 1 more.
+            return {"unit": "min", "come": {"every": 1, "until": 10}, "measure": {"of": "wait", "take": "average"},
+                    "steps": [{"name": "till", "takes": "+".join(["a"] * terms)}]}
+        steps.parse(spec(198), {"a": {}})
+        with self.assertRaisesRegex(ValueError, "^The formulas in the steps have 402 parts in all, more than the 400 they may have together"):
+            steps.parse(spec(199), {"a": {}})
+        # The review's steps: every number a formula of 395 parts.
+        big = "+".join(["a/99"] * 99)
+        many = {"unit": "min", "come": {"every": f"({big})/2", "count": 950, "uneven": f"({big})/a"}, "measure": {"of": "time in", "take": "average"},
+                "steps": [{"name": f"step {k}", "takes": f"({big})/20", "places": 1} for k in range(6)]}
+        with self.assertRaisesRegex(ValueError, "^The formulas in the steps have [\\d,]+ parts in all"):
+            steps.parse(many, {"a": {}})
+
+    def test_no_legal_steps_make_the_record_too_big_for_the_desk(self):
+        """The largest details.shows any legal steps can make, worked out from the caps, as in the note beside KEPT."""
+        number = len('"-1.2345678901234567e-300", ')
+        part = len('["name", "' + "q" * 40 + '"], ')  # A quantity's name is the longest part, at 40 letters.
+        luck = 4 * math.ceil(2 * steps.KEPT / 3)  # KEPT values of 16 bits, as base64.
+        rule = steps.PARTS * part + steps.STEPS * (104 + 60) + 200  # Every part, and each step's name and keys.
+        days = (steps.DAYS + 7) * number  # The days at the best guess and the marks.
+        quantities = 24 * (2 * len('"' + "q" * 40 + '": ') + 3 * number)  # The world at the best guess and the ranges.
+        words = (steps.STEPS + 4) * 104 + 1_000  # Step names, unit, run, plural and who; measure, claim, began, sign and checked.
+        self.assertLess(luck + rule + days + quantities + words, 96 << 10)
+        self.assertLess(96 << 10, solving.SHOWS)
+        # The review's three steps at the caps now say why in words, small enough to send.
+        fixed = dict(quantities=dict(a=dict(low=1, high=1.2), b=dict(low=0.9, high=1.1)), result="average_time", unit="min", formula="a * b", claim=["<", 5])
+        wide = [{"name": f"step {k}", "takes": 0.05, "places": 0, "share": 0.4} for k in range(6)]
+        for come in ({"every": 0.5, "count": 3000}, {"every": 0.5, "until": 1300}):
+            row = ask(fixed, steps={"unit": "min", "come": come, "steps": wide, "measure": {"of": "time in", "take": "average"}})
+            self.assertEqual(row["status"], "error")
+            self.assertRegex(row["details"]["error"], "^The simpy steps failed[.] ValueError: One day at your best guess plays [\\d,]+ events, "
+                                                      "and 1,001 runs like it would play more than 4,000,000 in all[.] ")
+            self.assertLess(len(json.dumps(row)), 4096)
+
+
+class WordsTests(unittest.TestCase):
+    """What the words say, each held against the runs they speak of."""
+
+    def test_places_left_out_are_named_in_what_it_takes_for_granted(self):
+        # The clinic with no places given: the observation, where anyone can sit, becomes one chair.
+        case = WORKED["clinic"]
+        known = {name: {} for name in case["model"]["quantities"]}
+        best = {name: (row["low"] + row["high"]) / 2 for name, row in case["model"]["quantities"].items()}
+
+        def granted(drop):
+            spec = json.loads(json.dumps(case["steps"]))
+            for k in drop:
+                del spec["steps"][k]["places"]
+            plan = steps.parse(spec, known)
+            return steps.granted(plan, steps.numbers(plan, best))
+        self.assertIn("; that the check-in desk, the vaccinator and the observation each have one place, as the steps give none; ", granted([0, 1, 2]))
+        self.assertIn("; that the observation has one place, as the steps give none; ", granted([2]))
+        self.assertNotIn("one place", granted([]))
+
+    def test_runs_with_no_number_are_left_out_of_the_tally_and_never_called_the_closest_call(self):
+        row = xray()
+        says, shows = row["details"]["says"], row["details"]["shows"]
+        days = shows["days"]
+        numbered = [day for day in days if day is not None]
+        fine, none = sum(holds(shows["claim"], day) for day in numbered), len(days) - len(numbered)
+        self.assertGreater(none, 0)
+        self.assertIn(f" At your best guess it holds on {fine} of {len(numbered)} days; on {none} more, nobody reached the x-ray, so they give "
+                      "no number. ", says)
+        # So do the 1,000 runs across the ranges, whose share counts only the runs with a number.
+        held, known, more = map(int, re.search(" in (\\d+) of (\\d+) runs; in (\\d+) more, nobody reached the x-ray, so they give no number[.] ",
+                                               says).groups())
+        self.assertEqual(known + more, 1000)
+        self.assertAlmostEqual(row["details"]["share"], held / known, places=6)
+        self.assertNotIn("nan", says)
+        # The ordinary day is the middle of those with a number, and the biggest miss is one of them that misses.
+        self.assertEqual(days[shows["ordinary"]], sorted(numbered)[(len(numbered) - 1) // 2])
+        self.assertFalse(holds(shows["claim"], days[shows["worst"]]))
+        self.assertIn(f" the biggest miss gives {Model(XRAY[0]).decided().reading(days[shows['worst']])}. ", says)
+        # How that day began speaks of the x-ray, whose wait is measured.
+        self.assertRegex(says, " On that day it began [\\d.]+ min in, when .* at the x-ray")
+
+    def test_what_is_usual_counts_the_busier_stretches_and_only_the_share_of_that_step(self):
+        import simpy
+
+        # The cafe's morning the review read: its line began 16 min in, and the busier stretch, 60 to 120 min at 1.8 times
+        # as often, lies inside it. By the steps' own rates, one comes every 1.1 min, and 1.8 times as many while busier.
+        case = WORKED["cafe"]
+        plan = steps.parse(case["steps"], list(case["model"]["quantities"]))
+        best = steps.numbers(plan, {name: (row["low"] + row["high"]) / 2 for name, row in case["model"]["quantities"].items()})
+        record, _ = steps.play(simpy, plan, best, steps.draw(plan, best, 95, steps.expected(best)))
+        said, how = steps.began(plan, best, record, "min")
+        usual = ((how["until"] - how["at"]) + 0.8 * max(0.0, min(how["until"], 120) - max(how["at"], 60))) / 1.1
+        self.assertEqual(how["came"], 174)
+        self.assertAlmostEqual(how["usual"], usual, places=9)
+        self.assertIn(f" 174 came to the barista in {steps._round(how['until'] - how['at'])} min, where 136 is usual,", said)
+        # Whether one needs the x-ray has nothing to do with the doctor after it: everyone who comes reaches the doctor.
+        spec = {"unit": "min", "come": {"every": 1, "until": 120, "uneven": 0}, "measure": {"of": "wait", "take": "longest"},
+                "steps": [{"name": "x-ray", "takes": 0, "places": 0, "share": 0.5}, {"name": "doctor", "takes": 1.2, "places": 1, "uneven": 0}]}
+        plan = steps.parse(spec, {})
+        world = steps.numbers(plan, {})
+        record, _ = steps.play(simpy, plan, world, steps.draw(plan, world, 0, steps.expected(world)))
+        said, how = steps.began(plan, world, record, "min")
+        self.assertAlmostEqual(how["usual"], how["until"] - how["at"], places=9)
+        self.assertNotIn(" is usual", said)
+
+    def test_the_early_sign_is_counted_on_runs_that_had_no_part_in_picking_it(self):
+        m = Model(WORKED["till"]["model"]).decided()  # Average wait below 3 min: a run that gives 4 misses it.
+        # Runs in pairs. Three pairs in ten miss. On the first of each pair, 6 waiting at the first mark goes with a miss; on
+        # the second, it goes with three misses in twenty pairs, and with one pair in ten that holds.
+        pair = np.arange(1000) // 2
+        miss = pair % 10 < 3
+        results = np.where(miss, 4.0, 1.0)
+        first = np.arange(1000) % 2 == 0
+        waiting = np.where(first, np.where(miss, 6, 0), np.where(miss & (pair % 20 < 3) | (pair % 10 == 5), 6, 0))
+        signs = [[float(w), 0, 0, 0, 0, 0, 0] for w in waiting]
+        said, sign = steps.sign(m, results, signs, [60.0 * j for j in range(1, 8)], lambda mark: f"{mark:g} min in", False, "min")
+        self.assertEqual(said, " The early sign: when 6 or more are waiting 60 min in, the claim fails in 75 of those 125 runs, against 150 of all "
+                               "500. Those 500 runs had no part in picking it.")
+        self.assertEqual((sign["runs"], sign["failed"], sign["all"], sign["all_failed"]), (125, 75, 500, 150))
+        # Where the sign that was picked tells nothing on the other runs, no sign stands out.
+        waiting = np.where(first, np.where(miss, 6, 0), np.where(~miss & (pair % 10 == 5), 6, 0))
+        said, sign = steps.sign(m, results, [[float(w), 0, 0, 0, 0, 0, 0] for w in waiting], [60.0 * j for j in range(1, 8)],
+                                lambda mark: f"{mark:g} min in", False, "min")
+        self.assertEqual((said[:31], sign), (" No early sign stands out: unti", None))
+
+    def test_the_format_says_where_luck_stops(self):
+        self.assertIn("No one time or gap goes past 32 times its average.", CARD.code.plain.format)
+        self.assertEqual(steps.GRAIN * 32, 65536)
+
 
 class SameTests(unittest.TestCase):
     def test_the_same_steps_give_the_same_evidence_byte_for_byte_here_and_in_a_fresh_process(self):
         case = WORKED["emergency"]
         digest = lambda row: sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
-        here = [digest(worked("emergency")) for _ in range(2)]
+        # Played once here, after or before the other questions, and once in a process of its own.
+        here = [digest(once("emergency"))] * 2
         script = ("import json, sys\nfrom hashlib import sha256\nfrom milfoil import agent\n"
                   f"case = json.loads({json.dumps(json.dumps(case))})\n"
                   "request = dict(version='milfoil/v1', operation='evaluate', claims=[dict(id='answer', parameters=dict(model=case['model'], "
@@ -275,9 +510,13 @@ class WhereTests(unittest.TestCase):
 
 class RecordTests(unittest.TestCase):
     def test_without_steps_it_says_that_it_only_draws_the_formula(self):
-        row = ask(WORKED["till"]["model"])
+        row = drawn()
         self.assertRegex(row["details"]["says"], "^With no steps to play out, these are draws of the formula. ")
         self.assertEqual((row["details"]["shows"]["kind"], len(row["details"]["shows"]["runs"])), ("formula", 1000))
+        # So the card promises a run, a miss and an early sign only with steps, and the sign only where one stands out.
+        self.assertEqual(CARD.always, "With steps, it brings back an ordinary run, a bad one and how it began, and the early sign with its "
+                                      "odds where one stands out.")
+        self.assertNotIn(" early sign", row["details"]["says"])
 
     def test_code_that_asks_for_places_hands_over_the_same_kind_of_record(self):
         row = coded()
@@ -314,7 +553,8 @@ class FormTests(unittest.TestCase):
                     if uneven(world) != uneven(steps.numbers(plan, best)):
                         raise ValueError("Too few people drawn: the luck was kept for another unevenness")
                     days = [steps.taken(plan, steps.each(plan, world, steps.replay(plan, world, day)), shows["whole"]) for day in luck]
-                    found.append(dict(world={name: value}, expect=sum(holds(shows["claim"], day) for day in days)))
+                    found.append(dict(world={name: value}, expect=sum(holds(shows["claim"], day) for day in days),
+                                      known=sum(math.isfinite(day) for day in days)))
                 except ValueError as error:
                     self.assertIn("Too few people drawn", str(error))
                     found.append(dict(world={name: value}, expect="nothing"))
@@ -325,12 +565,12 @@ class FormTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             files, kinds = [], []
             cases = [(name, WORKED[name]["model"], WORKED[name]["steps"], {}, once(name)) for name in ("till", "friend", "bookclub", "server")]
-            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted())]:
+            for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), ("x-ray", *XRAY, {}, xray())]:
                 pulls = self.pulls(model, spec, more, row)
                 kinds += [pull["expect"] if isinstance(pull["expect"], str) else "count" for pull in pulls]
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=model, pulls=pulls)))
-            for name, row in (("code", coded()), ("formula", ask(WORKED["till"]["model"]))):
+            for name, row in (("code", coded()), ("formula", drawn())):
                 files.append(Path(folder) / f"{len(files)}.json")
                 files[-1].write_text(json.dumps(dict(name=name, check=row, claim={}, model=WORKED["till"]["model"], pulls=[])))
             run = subprocess.run([shutil.which("node"), "tests/solver_simpy_form.mjs", *map(str, files)], cwd=ROOT, capture_output=True, text=True)

@@ -42,9 +42,14 @@ for (const file of process.argv.slice(2)) {
   const luck = decode(shows.luck), world = numbersAt(shows.rule, shows.world), total = shows.days.length;
   expect(luck.length === total, `${name}: one record of luck for each ${shows.run}`);
   const values = luck.map(day => taken(shows.measure, each(shows.measure, world, replay(shows.rule, world, day, shows.luck.grain)), shows.whole));
-  const off = values.filter((value, d) => !near(value, shows.days[d])).length;
+  const off = values.filter((value, d) => !near(value, shows.days[d] ?? NaN)).length;
   expect(off === 0, `${name}: the replay differs from SimPy on ${off} ${shows.plural}`);
-  const fine = shows.days.filter(value => holds(shows.claim, value)).length;
+  // A run gives no number where nobody came, or nobody reached the step whose wait is measured. It leaves no stroke, and
+  // the tally counts it apart.
+  const numbered = shows.days.filter(Number.isFinite), fine = numbered.filter(value => holds(shows.claim, value)).length;
+  const nobody = "at" in shows.measure ? `nobody reached the ${shows.rule.steps[shows.measure.at].name}` : "nobody came";
+  const tallied = (holding, known = numbered.length) => ` on ${holding} of ${known} ${shows.plural}` +
+    (known < total ? `; on ${total - known} more, ${nobody}.` : ".");
 
   // The glyph goes under the count of runs at the best guess, and the words stay as they are.
   const sentence = new Element("p");
@@ -53,19 +58,33 @@ for (const file of process.argv.slice(2)) {
   expect(glyph(sentence, check) !== null && sentence.querySelector("svg.simpy-glyph") !== null, `${name}: a glyph is drawn`);
   expect(sentence.textContent === before, `${name}: the glyph changed the words`);
   const counted = sentence.querySelector("span.simpy-counted")?.textContent;
-  expect(counted === `${fine} of ${total} ${shows.plural}`, `${name}: the glyph sits under the count of ${shows.plural}: ${counted}`);
+  expect(counted === `${fine} of ${numbered.length} ${shows.plural}`, `${name}: the glyph sits under the count of ${shows.plural}: ${counted}`);
 
   // The form: the ordinary run, one stroke for each, and words that count what the strokes show.
   expect(root.dataset.state === "given", `${name}: the form starts at the best guess`);
-  expect(text("simpy-tally").endsWith(` on ${fine} of ${total} ${shows.plural}.`), `${name}: the tally counts the ${shows.plural}: ${text("simpy-tally")}`);
+  expect(text("simpy-tally").endsWith(tallied(fine)), `${name}: the tally counts the ${shows.plural}: ${text("simpy-tally")}`);
   const strokes = paths(root, "simpy-day");
-  expect(strokes.length === total, `${name}: ${strokes.length} strokes for ${total} ${shows.plural}`);
-  expect(strokes.filter(path => path.classList.contains("simpy-miss")).length === total - fine, `${name}: the missed ${shows.plural} are marked`);
+  expect(strokes.length === numbered.length, `${name}: ${strokes.length} strokes for ${numbered.length} ${shows.plural} with a number`);
+  expect(strokes.filter(path => path.classList.contains("simpy-miss")).length === numbered.length - fine, `${name}: the missed ${shows.plural} are marked`);
   expect(!/differs from SimPy/.test(text("simpy-note")), `${name}: the page's own check holds: ${text("simpy-note")}`);
   form.move();
   const Run = shows.run[0].toUpperCase() + shows.run.slice(1);
   expect(text("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
     `${name}: the one move shows the ordinary ${shows.run}: ${text("simpy-readout")}`);
+  // The biggest miss, or the closest call, is a run with a number, and is called what it is.
+  const worstButton = root.querySelectorAll("button").find(one => /^The (biggest miss|closest call)$/.test(one.textContent));
+  expect(worstButton?.textContent === (holds(shows.claim, shows.days[shows.worst]) ? "The closest call" : "The biggest miss") &&
+    Number.isFinite(shows.days[shows.worst]), `${name}: the button for ${shows.plural}[${shows.worst}] reads ${worstButton?.textContent}`);
+  // Every run in turn: nothing is drawn from a number that is not there, and a run with no number says why.
+  const svg = root.querySelector("svg"), press = key => svg.listeners.keydown.forEach(listen => listen({key, preventDefault() {}}));
+  for (let d = 0; d < total; d++) {
+    press("ArrowUp");
+    const at = (shows.ordinary + d + 1) % total, said = text("simpy-readout");
+    const broken = root.querySelectorAll("path").filter(path => /NaN|undefined|Infinity/.test(path.getAttribute("d") ?? "")).length;
+    expect(!broken && !/\bnone\b|NaN| from 1 /.test(said), `${name}: ${shows.run} ${at + 1} draws ${broken} broken paths and says ${said}`);
+    expect(Number.isFinite(shows.days[at]) || said === `${Run} ${at + 1} of ${total}: ${nobody}, so it gives no number.`,
+      `${name}: ${shows.run} ${at + 1}, with no number, says ${said}`);
+  }
 
   // The mark on the claim's thread: one stroke for each kept run, on the inner side of the result's scale, muted where it
   // misses, with an arrow where runs go past the scale's end. A thread places values on an upright scale here.
@@ -79,8 +98,8 @@ for (const file of process.argv.slice(2)) {
     return {strokes, misses: strokes.filter(path => path.classList.contains("simpy-mark-miss")).length, past: paths(layer, "simpy-mark-past").length,
             inside: strokes.every(path => { const x = Number(/^M([\d.]+)/.exec(path.getAttribute("d"))?.[1]); return x < 500 && x > 500 - 3 - 52 - 1; })};
   };
-  const marks = (seen, holding, where) => {
-    expect(seen.strokes.length === total && seen.misses === total - holding && seen.inside, `${where}: the mark has ${seen.strokes.length} strokes, ${seen.misses} muted`);
+  const marks = (seen, holding, where, known = numbered.length) => {
+    expect(seen.strokes.length === known && seen.misses === known - holding && seen.inside, `${where}: the mark has ${seen.strokes.length} strokes, ${seen.misses} muted`);
   };
   const atBest = marked();
   marks(atBest, fine, `${name} at the best guess`);
@@ -101,14 +120,16 @@ for (const file of process.argv.slice(2)) {
     } else if (pull.expect === "unused") {
       expect(root.dataset.state === "given" && text("simpy-note").startsWith("The steps do not use "), `${where} is unused: ${text("simpy-note")}`);
     } else {
-      expect(root.dataset.state === "pulled" && tally.includes(` on ${pull.expect} of ${total} ${shows.plural}.`), `${where} gives ${pull.expect}: ${tally}`);
+      expect(root.dataset.state === "pulled" && tally.includes(tallied(pull.expect, pull.known ?? total)), `${where} gives ${pull.expect}: ${tally}`);
       // The early sign was read at the best guess, so a pulled world draws none and its legend names none.
       expect(paths(root, "simpy-sign").length === 0 && !text("simpy-legend").includes("early sign"), `${where} shows no early sign: ${text("simpy-legend")}`);
-      marks(marked(), pull.expect, `${where}, its mark`);
+      marks(marked(), pull.expect, `${where}, its mark`, pull.known ?? total);
     }
   }
+  // The last pull named a quantity the steps do not use. A pull of null, as on Reset, takes back what it said.
   form.pull(null);
-  expect(root.dataset.state === "given" && text("simpy-tally").endsWith(` on ${fine} of ${total} ${shows.plural}.`), `${name}: a pull of null goes back`);
+  expect(root.dataset.state === "given" && text("simpy-tally").endsWith(tallied(fine)), `${name}: a pull of null goes back`);
+  expect(text("simpy-note") === "", `${name}: a pull of null takes back the note: ${text("simpy-note")}`);
   const signed = Boolean(shows.sign && "level" in shows.sign);
   expect(paths(root, "simpy-sign").length === Number(signed) && text("simpy-legend").includes("early sign") === signed,
     `${name}: back at the best guess, the early sign is drawn and named where there is one: ${text("simpy-legend")}`);
@@ -126,13 +147,13 @@ for (const file of process.argv.slice(2)) {
     redrawn.pull(pull.world);
     const pulledView = view();
     redrawn.move();
-    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").includes(` on ${pull.expect} of ${total} ${shows.plural}.`),
+    expect(view() === pulledView && there.dataset.state === "pulled" && said("simpy-tally").includes(tallied(pull.expect, pull.known ?? total)),
       `${where}, the page's move undid a pull the thread still shows: ${said("simpy-tally")}`);
     expect(said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}: `), `${where}, the move shows the ordinary ${shows.run} in that world: ${said("simpy-readout")}`);
-    expect(layer() === total - pull.expect, `${where}, the mark left the pulled world: ${layer()} muted`);
+    expect(layer() === (pull.known ?? total) - pull.expect, `${where}, the mark left the pulled world: ${layer()} muted`);
     redrawn.pull(null);
     redrawn.move();
-    expect(there.dataset.state === "given" && said("simpy-tally").endsWith(` on ${fine} of ${total} ${shows.plural}.`) &&
+    expect(there.dataset.state === "given" && said("simpy-tally").endsWith(tallied(fine)) &&
       said("simpy-readout").startsWith(`${Run} ${shows.ordinary + 1} of ${total}, an ordinary ${shows.run}: `),
       `${where}, back on its own world the move plays as before: ${said("simpy-readout")}`);
   }
