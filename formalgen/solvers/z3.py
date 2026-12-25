@@ -36,6 +36,7 @@ WORK = 20_000_000  # Intervals: parts of the formula times boxes, for the whole 
 STEP = 2_000_000  # Intervals: the same for one smaller box.
 SPREAD = 40_000_000  # Intervals: the same for the other starting points together.
 PAST = 1_000_000  # Intervals: the same for every question past a proof together.
+FAR_PART = 10  # Intervals: what a sine or cosine past _FAR costs, in parts. Measured at 8 in boxes and 12 at points.
 FAR = 2.0  # A proof over the whole ranges looks for its first exception up to twice as far out.
 
 
@@ -254,9 +255,76 @@ def _half_pi():
         return (16 * turned(5) - 4 * turned(239)) / 2
 
 
+_LOWEST = -40  # The lowest power of two of a float's last digit past _FAR is 2**-33.
+_PART, _TOP = np.uint64(0xFFFFFFFF), np.uint64(0x3FFFFFFF)
+
+
+@lru_cache(maxsize=1)
+def _two_over_pi():
+    """For each power of two a float's last digit can have, the 192 bits of 2/pi its quarter turns need, in six rows of
+    32 bits, the lowest first. And pi/2 as two floats, the nearest one and what it leaves, and the nearest in halves."""
+    with localcontext() as context:
+        context.prec = 430
+        bits, rest = int(Decimal(2) ** 1300 / _half_pi()), float(_half_pi() - Decimal(1.5707963267948966))
+    rows = [(bits >> (1110 - power)) & ((1 << 192) - 1) for power in range(_LOWEST, 972)]
+    table = np.array([[(row >> (32 * j)) & 0xFFFFFFFF for row in rows] for j in range(6)], dtype=np.uint64)
+    return table, rest, _halves(1.5707963267948966)
+
+
+def _two_sum(a, b):
+    """a + b as the nearest float and the exact rest."""
+    total = a + b
+    back = total - a
+    return total, (a - (total - back)) + (b - back)
+
+
+def _halves(a):
+    """a as two floats of at most 26 bits each, whose products are exact."""
+    c = 134217729.0 * a
+    high = c - (c - a)
+    return high, a - high
+
+
+def _far_turns(x):
+    """_quarter_turns for floats past _FAR, exactly, in whole numbers: the way of Payne and Hanek. A float is a whole
+    number of at most 53 bits times a power of two, so x times 2/pi modulo 4 needs only that number times the 192 bits
+    of 2/pi the power picks out, which leave an error below 2**-137."""
+    table, rest, (c, d) = _two_over_pi()
+    size, power = np.frexp(np.abs(x))
+    whole = np.ldexp(size, 53).astype(np.uint64)
+    bits = table[:, power.astype(np.int64) - 53 - _LOWEST]
+    low, high = whole & _PART, whole >> np.uint64(32)
+    by_low, by_high = low * bits, high * bits
+    parts, carry = [], 0
+    for j in range(6):  # The product, modulo 2**192, 32 bits at a time: x times 2/pi over 4, in parts of 2**192.
+        total = carry + (by_low[j] & _PART)
+        if j:
+            total = total + (by_low[j - 1] >> np.uint64(32)) + (by_high[j - 1] & _PART)
+        if j > 1:
+            total = total + (by_high[j - 2] >> np.uint64(32))
+        parts.append(total & _PART)
+        carry = total >> np.uint64(32)
+    top = parts[5] + np.uint64(1 << 29)  # Half a quarter turn more, so that the turns below round to the nearest.
+    turns = ((top >> np.uint64(30)) & np.uint64(3)).astype(np.int64)
+    head, tail = np.ldexp(((top & _TOP).astype(np.int64) - (1 << 29)).astype(float), -30), 0.0
+    for j in range(4, -1, -1):  # What is left of a quarter turn, from -1/2 to 1/2, as two floats.
+        head, error = _two_sum(head, np.ldexp(parts[j].astype(float), 32 * j - 190))
+        tail = tail + error
+    head, tail = _two_sum(head, tail)
+    a, b = _halves(head)
+    product = head * 1.5707963267948966
+    r = product + ((((a * c - product) + a * d + b * c) + b * d) + head * rest + tail * 1.5707963267948966)
+    negative = x < 0
+    return np.where(negative, -r, r), np.where(negative, -turns % 4, turns)
+
+
 def _quarter_turns(x):
     """x less the nearest whole number of quarter turns, and that number modulo 4."""
     x = np.asarray(x, dtype=float)
+    far = np.isfinite(x) & (np.abs(x) > _FAR)
+    if far.all() and x.size:  # Every one far out.
+        r, turns = _far_turns(x.ravel())
+        return r.reshape(x.shape), turns.reshape(x.shape)
     with np.errstate(all="ignore"):
         kept = np.where(np.abs(x) <= _FAR, x, 0.0)
         k = np.rint(kept * 0.6366197723675814)
@@ -264,16 +332,10 @@ def _quarter_turns(x):
         for part in _PIO2:
             r = r - k * part
         turns = np.mod(k, 4).astype(np.int64)
-    far = np.flatnonzero(np.isfinite(x) & (np.abs(x) > _FAR))
-    if far.size:  # Exactly, in decimals, for the few values this far out. Into arrays even for one value: numpy hands
-        # one back as a scalar, and a scalar's copy keeps no writes.
+    if far.any():  # Exactly, for the values this far out. Into arrays even for one value: numpy hands one back as a
+        # scalar, and a scalar's copy keeps no writes.
         r, turns = np.array(r, dtype=float), np.array(turns, dtype=np.int64)
-        with localcontext() as context:
-            context.prec = 420
-            for i in far:
-                value = Decimal(float(x.flat[i]))
-                k = (value / _half_pi()).to_integral_value(rounding=ROUND_HALF_EVEN)
-                r.flat[i], turns.flat[i] = float(value - k * _half_pi()), int(k % 4)
+        r[far], turns[far] = _far_turns(x[far])
     return r, turns
 
 
@@ -363,8 +425,9 @@ def _steady(m):
     return steady
 
 
-def _enclosure(gaps):
-    """Arithmetic on whole boxes at once, rounded outward. Marks the boxes where a part may have no value."""
+def _enclosure(gaps, far=None):
+    """Arithmetic on whole boxes at once, rounded outward. Marks the boxes where a part may have no value, and in far
+    the boxes where a sine or cosine reaches past _FAR."""
     inf = np.inf
 
     def out(low, high):
@@ -417,10 +480,15 @@ def _enclosure(gaps):
         def meets(phase):
             return np.ceil((a[0] + shift - phase) / (2 * math.pi) - 1e-9) <= np.floor((a[1] + shift - phase) / (2 * math.pi) + 1e-9)
 
-        far = np.maximum(abs(a[0]), abs(a[1])) > 1e4
-        ends = _sin(np.where(far, 0.0, a[0] + shift)), _sin(np.where(far, 0.0, a[1] + shift))
-        low = np.where(far | meets(-math.pi / 2), -1.0, np.minimum(*ends) - 1e-11)
-        return np.maximum(low, -1.0), np.minimum(np.where(far | meets(math.pi / 2), 1.0, np.maximum(*ends) + 1e-11), 1.0)
+        reach = np.maximum(abs(a[0]), abs(a[1]))
+        if far is not None:
+            far.append(reach > _FAR)
+        wide = reach > 1e4
+        if np.all(wide):  # So far out the ends tell nothing: the sine may be anything.
+            return np.full(np.shape(wide), -1.0), np.full(np.shape(wide), 1.0)
+        ends = _sin(np.where(wide, 0.0, np.array(np.broadcast_arrays(a[0] + shift, a[1] + shift))))  # Both ends at once.
+        low = np.where(wide | meets(-math.pi / 2), -1.0, np.minimum(*ends) - 1e-11)
+        return np.maximum(low, -1.0), np.minimum(np.where(wide | meets(math.pi / 2), 1.0, np.maximum(*ends) + 1e-11), 1.0)
 
     def exact(value):
         return (float(value),) * 2 if float(value).is_integer() else out(float(value), float(value))
@@ -445,6 +513,11 @@ def _points(m, box, center):
     return np.concatenate([[[center[name] for name in m.free]], corners, draws])
 
 
+def _turning(node):
+    """Whether a tree takes a sine or a cosine anywhere."""
+    return node[0] in ("sin", "cos") or any(_turning(part) for part in node[1:] if isinstance(part, tuple))
+
+
 def _enclosed(m, share, work=WORK, center=None, spent=None):
     """Cut a box into smaller ones until each one holds the claim, or a failing case turns up."""
     best = m.best()
@@ -461,11 +534,30 @@ def _enclosed(m, share, work=WORK, center=None, spent=None):
     def certain(count, gaps):
         return ~reduce(np.logical_or, gaps, np.zeros(count, bool))
 
-    if case := failing(middle):
-        return case
+    def boxed():  # The boxes as the enclosure reads them.
+        return {name: (best[name],) * 2 for name in best} | {name: (low[:, i], high[:, i]) for i, name in enumerate(m.free)}
+
+    far, sides = [], (m.formula, *(side for left, _, right in m.conditions for side in (left, right)))
+    if any(map(_turning, sides)):  # The sines and cosines that reach past _FAR in the box: each point costs FAR_PART
+        # parts for each of them.
+        with np.errstate(all="ignore"):
+            for side in sides:
+                evaluate(side, boxed(), _enclosure([], far))
+    far = sum(bool(np.any(reach)) for reach in far)
+    for start, stop in ((0, 1_000), (1_000, 5_000), (5_000, len(middle))):  # The first look, a few points first: the
+        # first failing one is the same, and where failing ones are common it costs a small part of the whole.
+        if start < len(middle):
+            cost = far * FAR_PART * (min(stop, len(middle)) - start)
+            work -= cost
+            if spent is not None:
+                spent[0] += cost
+            if work < 0:
+                return "open", None
+            if case := failing(middle[start:stop]):
+                return case
     swings = np.array([m.swing(name) for name in m.free])
     weight = (swings / (swings.max() or 1) + 0.05) / np.array([row["high"] - row["low"] for name, row in m.quantities.items() if name in m.free])
-    parts = size(m.formula) + sum(size(left) + size(right) for left, _, right in m.conditions)
+    parts = size(m.formula) + sum(size(left) + size(right) for left, _, right in m.conditions) + far * (FAR_PART - 1)
     while len(low):
         cost = parts * max(len(low), 200)  # A small batch takes about as long as one of 200.
         work -= cost
@@ -477,7 +569,7 @@ def _enclosed(m, share, work=WORK, center=None, spent=None):
         if case := failing(middle):
             return case
         with np.errstate(all="ignore"):
-            values = {name: (best[name],) * 2 for name in best} | {name: (low[:, i], high[:, i]) for i, name in enumerate(m.free)}
+            values = boxed()
             ends = evaluate(m.formula, values, _enclosure(gaps))
             done = m.holds(ends[0]) & m.holds(ends[1]) & certain(len(low), gaps)
             for left, op, right in m.conditions:

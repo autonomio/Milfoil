@@ -322,6 +322,39 @@ class SmallModelTests(unittest.TestCase):
         self.assertAlmostEqual(float(m.at({"t": 3351.6})), volts, places=9)
         self.assertAlmostEqual(float(m.at({"t": np.array([3351.6])})[0]), volts, places=9)
 
+    def test_far_angles_count_at_their_cost_and_so_does_their_first_look(self):
+        """From the third review. Past 823,549 each point went through a loop in decimals, and the 20,000 draws of each
+        interval question's first look counted nowhere: far1 cost 30 CPU seconds against main's 0.05. The quarter turns
+        of far angles now come in whole numbers for whole arrays, to the same bits, and each sine or cosine that reaches
+        past _FAR counts FAR_PART parts at every point, in the first look as in the loop."""
+        import time
+        import mpmath
+        from formalgen.solvers import z3 as solver
+        rng = np.random.default_rng(3)
+        angles = np.concatenate([rng.uniform(823_550, 2e6, 500), np.exp(rng.uniform(np.log(823_550), np.log(1e300), 500)),
+                                 np.arange(524_288, 524_788) * (math.pi / 2), [1.7976931348623157e308, 6381956970095103 * 2.0 ** 797]])
+        angles = angles * rng.choice([-1, 1], len(angles))
+        r, turns = solver._quarter_turns(angles)
+        with mpmath.workdps(400):
+            for x, left, turned in zip(angles, r, turns):  # Exactly as 400 digits give them.
+                k = mpmath.nint(mpmath.mpf(x) / (mpmath.pi / 2))
+                self.assertEqual((float(left), int(turned)), (float(mpmath.mpf(x) - k * mpmath.pi / 2), int(k % 4)), x)
+        sin_pos = {"quantities": {"x": {"low": 823_549.765, "high": 823_552.665}}, "result": "r", "formula": "sin(x)", "claim": [">", 0]}
+        m, spent = solver._steady(Model(sin_pos).narrowed()), [0]
+        self.assertEqual(solver._enclosed(m, 1.0, 100_000, None, spent), ("open", None))
+        self.assertEqual(spent, [solver.FAR_PART * (1 + 2 + 20_000)])  # The start, the corners and the draws, before the look.
+        start = time.process_time()  # The reviewer's claims, which took 30 to 172 seconds each.
+        self.assertEqual(ask(sin_pos)["status"], "inconclusive")
+        cos_far = {"quantities": {"x": {"low": 1e6, "high": 2e6}}, "result": "r", "formula": "cos(x)", "claim": ["<", 0.99]}
+        self.assertEqual(ask(cos_far)["details"]["says"], "The nearest case where it fails is x 1,499,884.4, where r is 0.9947.")  # As main says.
+        for terms, limit in ((1, 0.99), (10, 1.5)):  # far1 and far10: each case fails in 40 digits.
+            formula = " + ".join(["sin(x)", *(f"sin(x + {k})" for k in range(1, terms))])
+            found = ask({"quantities": {"x": {"low": 1e6, "high": 2e6}}, "result": "r", "formula": formula, "claim": ["<", limit]})
+            x = re.search(r"fails is x ([\d,.]+), where", found["details"]["says"]).group(1).replace(",", "")  # Six digits may not hold it.
+            with mpmath.workdps(40):
+                self.assertGreaterEqual(sum(mpmath.sin(mpmath.mpf(x) + k) for k in range(terms)), limit, found["details"]["says"])
+        self.assertLess(time.process_time() - start, 30)
+
     def test_twelve_long_names_stay_within_what_the_page_reads(self):
         """From the review: twelve quantities with long names, every starting point worked out, as on a claim cheap enough
         for all of them. Each start lists its box and its case in the order of the ranges, so the names are sent once."""
