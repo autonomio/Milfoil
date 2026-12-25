@@ -108,8 +108,15 @@ def parse(steps, known):
     return dict(unit=unit, come=arrive, steps=plan, measure=wanted, run=run, who=who or "people", silent=silent)
 
 
+# The ways a unit of time is written, each to one name, so that 5 minutes and 5 min are the same.
+_TIMES = {word: name for name, words in {"ms": "ms millisecond milliseconds", "s": "s sec secs second seconds",
+                                         "min": "min mins minute minutes", "h": "h hr hrs hour hours", "day": "d day days",
+                                         "week": "wk week weeks", "month": "month months", "year": "y yr yrs year years"}.items()
+          for word in words.split()}
+
+
 def matches(plan, m):
-    """The steps work out the model's result for one run, so both must be the same kind of number."""
+    """The steps work out the model's result for one run, so both must be the same kind of number, in the same unit."""
     take, unit = plan["measure"]["take"], plan["unit"]
     share = take in ("share over", "share within")
     plain = m.unit in ("", "%", "percent")
@@ -120,6 +127,9 @@ def matches(plan, m):
     if not share and not take.startswith("count") and plain:
         raise ValueError(f"The steps give a time in {unit}, but the result has no unit of time. Let the result be that time itself, "
                          f"in {unit}, never the chance of a yes: SimPy gives the chance")
+    mine, theirs = _TIMES.get(unit.strip().lower()), _TIMES.get(m.unit.strip().lower())
+    if not share and not take.startswith("count") and mine and theirs and mine != theirs:
+        raise ValueError(f"The steps give a time in {unit}, but the result is in {m.unit}. Write the steps and the result in the same unit")
 
 
 def plural(word):

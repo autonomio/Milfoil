@@ -207,6 +207,14 @@ class ShapeTests(unittest.TestCase):
             with self.subTest(bad):
                 self.refused("^till takes: ", steps__0__takes=bad)
 
+    def test_the_steps_and_the_result_give_time_in_the_same_unit(self):
+        case = WORKED["till"]
+        response = agent.run(request(case["model"], steps=case["steps"] | {"unit": "s"}))
+        self.assertEqual((response["ok"], response.get("message")),
+                         (False, "The steps give a time in s, but the result is in min. Write the steps and the result in the same unit"))
+        # Two ways of writing one unit are the same unit, and play the same runs.
+        self.assertEqual(ask(case["model"], steps=case["steps"] | {"unit": "minutes"})["details"]["shows"]["days"], once("till")["details"]["shows"]["days"])
+
 
 class CapTests(unittest.TestCase):
     def test_caps_count_people_and_events_never_seconds(self):
