@@ -237,6 +237,253 @@
    }
   }
  },
+ "clock": {
+  "check": {
+   "claim_id": "clock",
+   "details": {
+    "at_best": 252.95,
+    "flips": {
+     "t": [
+      5.941
+     ]
+    },
+    "formula": "0.01*T + 50*t",
+    "law": "0.01*T + 50*t",
+    "says": "r = 0.01*T + 50*t. At your best guess, r is 252.9. Moving one quantity at a time, the answer flips at t 5.94 s. t moves it most, by 400 across its range: 1 s more adds 50. It takes 50 as given.",
+    "shows": {
+     "at": {
+      "T": [
+       290.0,
+       295.0,
+       300.0
+      ],
+      "t": [
+       1.0,
+       5.0,
+       9.0
+      ]
+     },
+     "claim": [
+      "<",
+      300.0
+     ],
+     "cost": {
+      "T": {
+       "adds": 0.01,
+       "per": [
+        "/",
+        1,
+        100
+       ],
+       "step": 1.0
+      },
+      "t": {
+       "adds": 50.0,
+       "per": 50,
+       "step": 1.0
+      }
+     },
+     "flips": {
+      "t": [
+       5.941
+      ]
+     },
+     "law": "0.01*T + 50*t",
+     "leans": {
+      "gives": [
+       "+",
+       [
+        "*",
+        [
+         "/",
+         1,
+         100
+        ],
+        "T"
+       ],
+       [
+        "*",
+        "held_1",
+        "t"
+       ]
+      ],
+      "held": {
+       "held_1": 50.0
+      }
+     },
+     "moves": [
+      "t",
+      "T"
+     ],
+     "result": "r",
+     "rule": {
+      "gives": {
+       "T": [
+        [
+         "+",
+         [
+          "*",
+          -5000,
+          "t"
+         ],
+         [
+          "*",
+          100,
+          "r"
+         ]
+        ]
+       ],
+       "r": [
+        [
+         "+",
+         [
+          "*",
+          50,
+          "t"
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           100
+          ],
+          "T"
+         ]
+        ]
+       ],
+       "t": [
+        [
+         "+",
+         [
+          "*",
+          [
+           "/",
+           -1,
+           5000
+          ],
+          "T"
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           50
+          ],
+          "r"
+         ]
+        ]
+       ]
+      },
+      "names": [
+       "t",
+       "T"
+      ],
+      "order": [
+       "t",
+       "r",
+       "T"
+      ],
+      "reach": [
+       52.9,
+       453.0
+      ],
+      "result": "r",
+      "scales": {
+       "T": [
+        1,
+        [
+         "+",
+         -29,
+         [
+          "*",
+          [
+           "/",
+           1,
+           10
+          ],
+          "T"
+         ]
+        ]
+       ],
+       "r": [
+        [
+         "/",
+         1,
+         4001
+        ],
+        [
+         "+",
+         [
+          "/",
+          -529,
+          4001
+         ],
+         [
+          "*",
+          [
+           "/",
+           10,
+           4001
+          ],
+          "r"
+         ]
+        ]
+       ],
+       "t": [
+        0,
+        [
+         "+",
+         [
+          "/",
+          -1,
+          8
+         ],
+         [
+          "*",
+          [
+           "/",
+           1,
+           8
+          ],
+          "t"
+         ]
+        ]
+       ]
+      }
+     },
+     "unit": "",
+     "units": {
+      "T": "K",
+      "t": "s"
+     }
+    },
+    "swings": {
+     "T": 0.1,
+     "t": 400.0
+    }
+   },
+   "kind": "derivation",
+   "limitations": [
+    "Moves one quantity at a time. The others stay at their best values."
+   ],
+   "solver": "sympy",
+   "status": "inconclusive"
+  },
+  "pulled": {
+   "result": 172.95,
+   "tips": {
+    "T": [],
+    "t": [
+     5.941
+    ]
+   },
+   "world": {
+    "t": 3.4
+   }
+  }
+ },
  "heat": {
   "check": {
    "claim_id": "heat",

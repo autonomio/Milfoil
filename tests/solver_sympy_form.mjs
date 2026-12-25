@@ -42,6 +42,15 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   const top = shows.moves[0];
   if (steps.length && shows.cost[top].adds) check(near(numbers(steps[0].textContent).at(-1), Math.abs(shows.cost[top].adds)),
     `${name}: the first step is SymPy's own (${steps[0].textContent})`);
+  // Each step names its quantity as SymPy's sentences do: a capital to start a word, never on a symbol such as t or pH.
+  const named = steps.map(item => item.textContent.split(",")[0]);
+  const stepping = shows.moves.filter(key => !(shows.absent ?? []).includes(key) && Number.isFinite(shows.cost[key]?.step));
+  check(named.every((text, i) => {
+    const quantity = stepping[i].replaceAll("_", " "), first = quantity.split(" ")[0];
+    const word = first === first.toLowerCase() && first !== first.toUpperCase() && first.length > 2;
+    return text === (word ? quantity[0].toUpperCase() + quantity.slice(1) : quantity);
+  }), `${name}: each step keeps its quantity's case (${named})`);
+  if (name === "clock") check(named.join("|") === "t|T", `${name}: t and T stay apart (${named})`);
   check(place.querySelector(".sympy-here")?.textContent === "", `${name}: nothing more is said at the best guess`);
 
   // Another world: each tip is what SymPy finds with that world as the best guess.

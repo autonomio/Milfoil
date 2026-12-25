@@ -93,9 +93,16 @@ function read(check) {
   return {shows, rule, names, moves, op, limit, result, saved, unit, worked, same, tips, steps};
 }
 
+// A capital to start, except on a symbol such as t or pH, as SymPy's own sentences do: a short or mixed-case first word
+// is a name, and its case is part of it.
+function sentence(text) {
+  const first = text.split(" ")[0];
+  return first === first.toLowerCase() && first !== first.toUpperCase() && first.length > 2 ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
 // One step more of a quantity, in words: seconds to serve, one second more; gas price, 0.01 euros per kWh more.
 function stepWords(found, name, step) {
-  const unit = found.unit(name), named = label(name).replace(/^./, c => c.toUpperCase());
+  const unit = found.unit(name), named = sentence(label(name));
   if (!unit) return `${named}, a step of ${digits(step)}`;
   return `${named}, ${step === 1 && unit.split(" ")[0].length > 3 ? `one ${one(unit)}` : `${digits(step)} ${step === 1 ? one(unit) : unit}`} more,`;
 }

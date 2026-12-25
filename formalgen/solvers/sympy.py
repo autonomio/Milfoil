@@ -460,11 +460,11 @@ def _analysis(sp, m, coded=None):
     if adds:
         step = cost[top]["step"]
         said = f"{_more(m, top, step)}{'' if lead or _more(m, top, step).startswith('a step') else ' of ' + label(top)}"
-        says.append(f"{lead + ': ' if lead else ''}{said} {'adds' if adds > 0 else 'takes off'} {show(abs(adds), 3)}{m.suffix}.")
+        said += f" {'adds' if adds > 0 else 'takes off'} {show(abs(adds), 3)}{m.suffix}."
+        # The lead keeps a quantity's case, as t or pH. One step alone starts with "one", "a step" or a number, never a name.
+        says.append(f"{lead}: {said}" if lead else said[0].upper() + said[1:])
     elif lead:
         says.append(f"{lead}.")
-    if adds or lead:
-        says[-1] = says[-1][0].upper() + says[-1][1:]
     if leans:
         says.append(f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given.")
     limits = ["Moves one quantity at a time. The others stay at their best values."]

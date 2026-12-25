@@ -118,8 +118,11 @@ def form_checks():
     from formalgen.solvers import sympy as solver
 
     worked = json.loads((ROOT / "tests" / "fixtures" / "sympy_worked.json").read_text())
+    # Grip drops out of the two seconds' rule altogether. The clock's t stands beside T, and each keeps its case.
+    clock = {"quantities": {"t": {"low": 1, "high": 9, "unit": "s"}, "T": {"low": 290, "high": 300, "unit": "K"}}, "result": "r",
+             "formula": "50*t + T/100", "claim": ["<", 300]}
     specs = {name: MODELS[name] for name in ("till", "caffeine", "heat", "loan")} | {
-        name: worked[name]["model"] for name in ("two_seconds", "ice")}
+        name: worked[name]["model"] for name in ("two_seconds", "ice")} | {"clock": clock}
     found = {}
     for name, spec in specs.items():
         check = _evidence(spec, id=name)
@@ -680,11 +683,12 @@ class Analysis(unittest.TestCase):
                 "quantities": {"a": {"high": 1, "low": 0}, "b": {"high": 1, "low": 0}}, "result": "y"}
         floor = {"claim": ["<=", 2.5], "formula": "floor(3*a) - b", "quantities": {"a": {"high": 1, "low": 0}, "b": {"high": 1, "low": 0}},
                  "result": "y"}
-        for spec, said in ((sums, "B moves it most, by 0.191 across its range."), (floor, "A moves it most, by 3 across its range.")):
+        # A short name keeps its case, as main writes it.
+        for spec, said in ((sums, "b moves it most, by 0.191 across its range."), (floor, "a moves it most, by 3 across its range.")):
             with self.subTest(said):
                 details = _evidence(spec)["details"]
                 self.assertIn(said, details["says"])
-                self.assertEqual(details["shows"]["moves"][0], said[0].lower())
+                self.assertEqual(details["shows"]["moves"][0], said[0])
 
     def test_it_names_the_numbers_it_takes_as_given_so_a_doubt_can_be_put_in(self):
         details, m = self.found["caffeine"]["details"], Model(MODELS["caffeine"])
@@ -720,6 +724,15 @@ class Analysis(unittest.TestCase):
             spec = {"quantities": {name: {"low": 1, "high": 9} for name in names}, "result": "r", "formula": formula, "claim": ["<", 1e6]}
             with self.subTest(formula):
                 self.assertNotIn("leans", _evidence(spec)["details"]["shows"])
+
+    def test_a_quantity_keeps_its_case_where_it_starts_a_sentence(self):
+        # From the review: t, a time beside T, a temperature, read as T; and pH as PH.
+        clock = {"quantities": {"t": {"low": 1, "high": 9, "unit": "s"}, "T": {"low": 290, "high": 300, "unit": "K"}}, "result": "r",
+                 "formula": "50*t + T/100", "claim": ["<", 300]}
+        acid = {"quantities": {"pH": {"low": 6, "high": 8}, "dose": {"low": 1, "high": 2, "unit": "mg"}}, "result": "risk",
+                "formula": "3*pH + dose", "claim": ["<", 25]}
+        self.assertIn("t moves it most, by 400 across its range: 1 s more adds 50.", _evidence(clock)["details"]["says"])
+        self.assertIn("pH moves it most, by 6 across its range: a step of 1 in pH adds 3.", _evidence(acid)["details"]["says"])
 
     def test_what_it_said_before_still_holds(self):
         for name, one in self.found.items():
