@@ -495,6 +495,11 @@ class GuardReviewTests(unittest.TestCase):
         # What does not wrap round still answers, and an assignment clingo works backwards gives what it should.
         for facts, rule, ask, holds in ((["a(1..3)."], "b(Y) :- a(X), Y = X*2.", "b/1", ["b(2)", "b(4)", "b(6)"]),
                                         (["a(1..3)."], "b(Y) :- a(X), X = Y+1.", "b/1", ["b(0)", "b(1)", "b(2)"]),
+                                        # A test before an assignment keeps it from values it is not defined for, as
+                                        # before: the rules that count the join never stand in for the rule itself.
+                                        (["a(4).", "c(0).", "c(2)."], "b(Z) :- a(X), c(Y), Y != 0, Z = X/Y.", "b/1", ["b(2)"]),
+                                        (["a(foo).", "a(1).", "c(1..3)."], "b(Y) :- a(X), c(W), X != foo, Y = X+W.", "b/1",
+                                         ["b(2)", "b(3)", "b(4)"]),
                                         (["asset(house,250000).", "asset(savings,80000)."],
                                          "pence(P) :- S = #sum { V,A : asset(A,V) }, P = S*100.", "pence/1", ["pence(33000000)"])):
             with self.subTest(rule=rule):
