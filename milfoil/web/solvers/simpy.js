@@ -178,7 +178,8 @@ export function replay(rule, world, luck, grain) {
       if (i === count) return;
       steady = steady + gaps[i] / grain * world.every;
       const at = dayTime(pieces, steady);
-      if (!("until" in world) || at < world.until) later(at - now, false, "door", i);
+      // As SimPy's door waits: never back in time, where a busier stretch's clock lands a time one rounding step past the next.
+      if (!("until" in world) || at < world.until) later(Math.max(0, at - now), false, "door", i);
     };
     later(0, true, "open");
   }

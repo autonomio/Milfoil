@@ -47,9 +47,13 @@ for (const file of process.argv.slice(2)) {
   // Every kept day, replayed here from its luck, gives the number SimPy gave for it.
   const luck = decode(shows.luck), world = numbersAt(shows.rule, shows.world), total = shows.days.length;
   expect(luck.length === total, `${name}: one record of luck for each ${shows.run}`);
-  const values = luck.map(day => taken(shows.measure, each(shows.measure, world, replay(shows.rule, world, day, shows.luck.grain)), shows.whole));
+  const records = luck.map(day => replay(shows.rule, world, day, shows.luck.grain));
+  const values = records.map(record => taken(shows.measure, each(shows.measure, world, record), shows.whole));
   const off = values.filter((value, d) => !near(value, shows.days[d] ?? NaN)).length;
   expect(off === 0, `${name}: the replay differs from SimPy on ${off} ${shows.plural}`);
+  // The page's clock, like SimPy's, never goes back: nobody comes before the one who came before them (issue 213).
+  const back = records.filter(record => record.came.some((at, i) => i > 0 && at < record.came[i - 1])).length;
+  expect(back === 0, `${name}: on ${back} of ${total} ${shows.plural}, someone came before the one who came before them`);
   // On the days it replays itself, the page holds the claim as often as SimPy's sentence says it does.
   const python = / it holds on ([\d,]+) of ([\d,]+) /.exec(check.details.says);
   const holding = values.filter(value => Number.isFinite(value) && holds(shows.claim, value)).length;

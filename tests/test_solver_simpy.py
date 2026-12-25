@@ -88,6 +88,14 @@ TIE = (dict(quantities=dict(minutes_at_desk=dict(low=4, high=6, unit="min")), re
         "measure": {"of": "wait", "take": "share over", "than": 1}})
 
 
+# Bunched comings in a busier stretch. A time read from the stretch's clock can land SimPy's clock one rounding step past
+# it, and a gap of 0 then brings the next one at a time just before the clock, as on day 9.
+BUNCHED = (dict(quantities=dict(minutes_at_desk=dict(low=0.15, high=0.25, unit="min")), result="average_wait", unit="min",
+                formula="minutes_at_desk * 2", claim=["<", 3]),
+           {"unit": "min", "come": {"every": 0.7, "until": 60, "uneven": 2, "busier": [[0, 60, 3]]},
+            "steps": [{"name": "desk", "takes": "minutes_at_desk"}], "measure": {"of": "wait", "take": "average"}})
+
+
 # Issue 213's code: someone who gives up after waiting 5 minutes leaves the line then.
 GIVEUP = """desks = Resource(env, 1)
 waits = []
@@ -154,6 +162,11 @@ def quiet():
 @cache
 def tie():
     return ask(TIE[0], steps=TIE[1])
+
+
+@cache
+def bunched():
+    return ask(BUNCHED[0], steps=BUNCHED[1])
 
 
 @cache
@@ -331,6 +344,25 @@ class ReplayTests(unittest.TestCase):
             for run in range(2):
                 _, events = steps.play(simpy, plan, world, steps.draw(plan, world, run, steps.expected(world)))
                 self.assertEqual(steps.count_events(plan, world, run), events, (case, run, come, rows))
+
+    def test_a_bunched_run_never_waits_back_in_time(self):
+        import simpy
+
+        # Issue 213: a time read from a busier stretch's clock can land SimPy's clock one rounding step past it. A gap of 0
+        # after it then asked SimPy for a negative delay, which it refuses, and that one run failed the whole claim.
+        model, spec = BUNCHED
+        plan = steps.parse(spec, list(model["quantities"]))
+        world = steps.numbers(plan, {"minutes_at_desk": 0.2})
+        luck = steps.draw(plan, world, 9, steps.expected(world))
+        record, _ = steps.play(simpy, plan, world, luck)
+        pieces, steady, door = steps._clock(world), 0.0, []
+        for gap in luck[0][:len(record["came"])]:
+            steady = steady + int(gap) / steps.GRAIN * world["every"]
+            door.append(steps._day_time(pieces, steady))
+        self.assertTrue(any(came > at for came, at in zip(record["came"], door)))  # One came a rounding step after the door's time.
+        self.assertEqual(record["came"], sorted(record["came"]))
+        self.assertTrue(steps.same(record, steps.replay(plan, world, luck)))
+        self.assertEqual(steps.work(handed(model, spec, 20))["checked"]["differ"], 0)
 
     def test_each_person_keeps_their_luck_whatever_else_changes(self):
         plan = steps.parse(WORKED["till"]["steps"], {"minutes_between": {}, "seconds_at_till": {}})
@@ -857,8 +889,10 @@ class FormTests(unittest.TestCase):
             # The rate busiest inside its range, pulled there; and the till pulled past its busy end, where the luck runs out
             # and the page says so.
             also = {"inside": [{"x": 1.5}, {"x": 1.25}], "till": [{"minutes_between": 1.0}]}
-            # Days on which nobody came and count 0, and days at a tie with the claim's limit.
-            more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie())]
+            # Days on which nobody came and count 0, days at a tie with the claim's limit, and a bunched day that would have gone
+            # back in time.
+            more_cases = [("x-ray", *XRAY, {}, xray()), ("inside", *INSIDE, {}, inside()), ("quiet", *QUIET, {}, quiet()), ("tie", *TIE, {}, tie()),
+                          ("bunched", *BUNCHED, {}, bunched())]
             for name, model, spec, more, row in [*cases, ("till, doubted", *doubted()), *more_cases]:
                 pulls = self.pulls(model, spec, more, row, also.get(name, ()))
                 if name in also:

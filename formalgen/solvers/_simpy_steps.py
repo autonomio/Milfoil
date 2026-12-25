@@ -332,7 +332,7 @@ def comings(world, luck):
         if "until" in world and at >= world["until"]:
             break
         made.append(before)
-        before = before + (at - before)
+        before = before + max(0.0, at - before)  # As SimPy's clock goes on: never back.
         came.append(before)
     else:
         if "until" in world:  # The next one might still have come.
@@ -392,7 +392,7 @@ def replay(plan, world, luck):
             steady = steady + int(gaps[i]) / GRAIN * world["every"]
             at = _day_time(pieces, steady)
             if "until" not in world or at < world["until"]:
-                later(at - now, False, "door", i)
+                later(max(0.0, at - now), False, "door", i)  # As SimPy's door waits: never back in time.
         later(0, True, "open")
     while events:
         now, _, _, what, who = heappop(events)
@@ -464,7 +464,9 @@ def play(engine, plan, world, luck, spent=None):
             at = _day_time(pieces, steady)
             if "until" in world and at >= world["until"]:
                 return
-            yield env.timeout(at - env.now)
+            # Read from a busier stretch's clock, a time can land one rounding step past the next one, which a gap of 0 then
+            # brings at the same moment: never before the clock.
+            yield env.timeout(max(0.0, at - env.now))
             env.process(person(i))
         if "until" in world:
             raise ValueError("Too few people drawn")
