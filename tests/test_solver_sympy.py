@@ -697,6 +697,29 @@ class Analysis(unittest.TestCase):
         self.assertNotIn("leans", self.found["till"]["details"]["shows"], "A change of unit is no doubt")
         self.assertIn("It takes 0.9 as given.", self.found["heat"]["details"]["says"])
 
+    def test_a_number_added_on_or_taken_off_is_an_amount_it_takes_as_given(self):
+        # From harvested models: a tank's 12 L to start and a stall's 180 euros of rent look like a year's months and a
+        # half turn's degrees, but an amount added on or taken off never changes a unit.
+        tank = {"quantities": {"inflow": {"low": 3, "high": 4, "unit": "L/s"}}, "result": "volume", "unit": "L",
+                "formula": "12 + 4*(inflow - 2)", "claim": ["<=", 19]}
+        stall = {"quantities": {"people": {"low": 20, "high": 40}, "price": {"low": 8, "high": 12, "unit": "EUR"},
+                                "clay": {"low": 3, "high": 5, "unit": "EUR"}}, "result": "profit", "unit": "EUR",
+                 "formula": "people*(price - clay) - 180", "claim": [">", 0]}
+        for spec, held in ((tank, {"held_1": 12, "held_2": 4}), (stall, {"held_1": 180})):
+            with self.subTest(spec["formula"]):
+                details, m = _evidence(spec)["details"], Model(spec)
+                leans = details["shows"]["leans"]
+                self.assertEqual(leans["held"], held)
+                for point in _points(m, 20):
+                    self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
+        self.assertIn("It takes 12 and 4 as given.", _evidence(tank)["details"]["says"])
+        # A whole that something is taken from, or a number that changes a unit, is still no doubt.
+        for formula in ("100 - share", "24 - sleep", "minutes/60 + 3.6*speed"):
+            names = {"100 - share": ["share"], "24 - sleep": ["sleep"], "minutes/60 + 3.6*speed": ["minutes", "speed"]}[formula]
+            spec = {"quantities": {name: {"low": 1, "high": 9} for name in names}, "result": "r", "formula": formula, "claim": ["<", 1e6]}
+            with self.subTest(formula):
+                self.assertNotIn("leans", _evidence(spec)["details"]["shows"])
+
     def test_what_it_said_before_still_holds(self):
         for name, one in self.found.items():
             with self.subTest(name):

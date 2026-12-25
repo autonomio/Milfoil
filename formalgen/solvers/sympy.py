@@ -332,17 +332,20 @@ def _shape(value):
                                   for unit in _UNITS)
 
 
-def _numbers(node, found):
+def _numbers(node, found, amount=False):
+    """The numbers written in the formula that are more than its shape. One that multiplies or divides can change a unit,
+    as 60 or 1000 do, and one that something is taken from can be a whole, as 100 or 24 are: neither is leaned on. One
+    added on or taken off is an amount, such as 12 L to start or 180 euros of rent, and is."""
     value = _value(node)
     if value is not None:
-        if not _shape(value) and abs(value) not in found:
+        if (abs(value) not in _SHAPE if amount else not _shape(value)) and abs(value) not in found:
             found.append(abs(value))
         return found
     kind, *rest = node
     if kind != "name":
-        for part in rest:
+        for i, part in enumerate(rest):
             if isinstance(part, tuple):
-                _numbers(part, found)
+                _numbers(part, found, kind == "+" or kind == "-" and i == 1)
     return found
 
 
