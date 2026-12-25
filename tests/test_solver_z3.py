@@ -799,6 +799,22 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(found["details"]["shows"]["closest"]["value"], 100 * (n // d) + 10 * (n % d) + n / d + (n + 0.5) % 2)
         self.failed("Line 1: division by zero", model, 'n = whole("n", 0, 3) / 0\nsaid("n is small", n < 1)\nr = n + a')
 
+    def test_a_division_whose_result_goes_nowhere_still_needs_a_divisor_other_than_zero(self):
+        """From the third review. Python works out share = price / (n - 3) even where share goes nowhere, and at 3 diners
+        it stops with ZeroDivisionError. Only divisions that reached a statement or the result were kept from zero, so 3
+        diners came back as the nearest case that fails. It is no case."""
+        model = {"quantities": {"price": {"low": 10, "high": 20, "unit": "EUR"}, "people": {"low": 1, "high": 4}},
+                 "result": "bill", "unit": "EUR", "formula": "price * people", "claim": ["<", 50]}
+        head = 'n = whole("diners", 1, 4)\nrule("the diners are the people", people == n)\nsaid("at most three", n <= 3)\n'
+        kept = ask(model, head + "each = price / (n - 3)\nbill = price * n + 0 * each")
+        self.assertIn("It comes closest at price 20 EUR, people 2, diners 2, where bill is 40 EUR.", kept["details"]["says"])
+        for code in ("share = price / (n - 3)\nextra = 0\nif share == share:\n    extra = 0\nbill = price * n + extra",
+                     "each = price / (n - 3)\nextra = 0\nif each - each == 0:\n    extra = 0\nbill = price * n + extra",
+                     "extra = 0\nif 0 * (price / (n - 3)) == 0:\n    extra = 0\nbill = price * n + extra",
+                     "unused = (n - 3) ** -1\nbill = price * n"):
+            found = ask(model, head + code)
+            self.assertEqual((found["status"], found["details"]["says"]), (kept["status"], kept["details"]["says"]), code)
+
     def test_a_hosted_desk_refuses_the_code(self):
         with patch.object(solving, "FULLER", ()):
             response = agent.run(request(TILL, RULE))

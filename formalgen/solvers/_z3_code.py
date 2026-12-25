@@ -88,7 +88,7 @@ class _Code:
         self.own, self.parts, self.kinds, self.defs, self.known = {}, {}, {}, [], set(job["known"])
         self.safe, self.first, self.lists = 0.0, False, {}
         space = {"__builtins__": {}, "_step": _counter()} | self._ready() | self.terms | job["fixed"]
-        with self._python():
+        with self._python() as made:
             exec(_compiled(job), space)
         result = space.get(job["result"])
         if _plain(result) or isinstance(result, engine.BoolRef):
@@ -102,7 +102,7 @@ class _Code:
         self.rules = [(words, self._joined(words)) for words, kind in self.kinds.items() if kind == "rule"]
         self.walls = [((name, side), self.terms[name] >= self.value(row["low"]) if side == "low" else self.terms[name] <= self.value(row["high"]))
                       for name, row in rows.items() for side in ("low", "high")]
-        self.defs += self._defined([result, *(condition for _, condition in self.said + self.rules)])
+        self.defs += self._defined([result, *(condition for _, condition in self.said + self.rules), *made])
         # The code's own model, read the way the small model is, so that the same searches work on it.
         w = self.w = copy(self.fm)
         w.quantities, w.free = rows, list(rows)
@@ -117,8 +117,9 @@ class _Code:
         without a word. A set or a dict cannot hold an unknown: it would look one up by its shape, never by its value, so
         that n in {3, 4} is false whatever n is. / divides exactly, also between whole numbers, and // and % round down,
         as Python's do. A whole number to a power below zero, or to an unknown power, is a fraction, as in Python, where
-        z3 would give a whole number: 2 ** -1 is a half, not 0."""
-        divide, power = engine.ArithRef.__truediv__, engine.ArithRef.__pow__
+        z3 would give a whole number: 2 ** -1 is a half, not 0. It gives each division and power as it is made: Python
+        works it out even where its result goes nowhere, so its divisor must not be zero there either."""
+        divide, power, made = engine.ArithRef.__truediv__, engine.ArithRef.__pow__, []
 
         def real(value):
             if _plain(value):
@@ -131,7 +132,8 @@ class _Code:
         def over(a, b):
             if _plain(b) and b == 0:
                 raise ZeroDivisionError("division by zero")
-            return divide(real(a), real(b))
+            made.append(divide(real(a), real(b)))
+            return made[-1]
 
         def down(a, b):
             floor = engine.ToInt(over(a, b))
@@ -144,7 +146,8 @@ class _Code:
             a, b = (int(side) if type(side) is bool else side for side in (a, b))
             if whole(a) and whole(b) and not (type(b) is int and b >= 0):
                 a, b = real(a), real(b)
-            return power(self.term(a), b)
+            made.append(power(self.term(a), b))
+            return made[-1]
 
         def truth(condition):
             settled = engine.simplify(condition)  # Only what holds or fails whatever the unknowns, such as x == x.
@@ -164,7 +167,7 @@ class _Code:
         for (kind, name), method in changes.items():
             setattr(kind, name, method)
         try:
-            yield
+            yield made
         finally:
             for (kind, name), method in kept.items():
                 if method is None:
