@@ -58,6 +58,13 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   for (const [quantity, places] of Object.entries(pulled.tips)) {
     const shown = value(place, quantity);
     if (shown === null) continue;
+    if ((shows.absent ?? []).includes(quantity)) {
+      // SymPy found the law does not depend on it, so it tips nowhere in this world either, as at the best guess.
+      const caption = link(place, quantity).children[1].textContent;
+      check(shown === "—" && link(place, quantity).dataset.state === "never" && caption === `${quantity.replaceAll("_", " ")}, nowhere on its range`,
+        `${name}: ${quantity} drops out altogether, yet in the pulled world it reads ${shown} (${caption})`);
+      continue;
+    }
     if (!rule || !rule.gives[quantity]) {
       check(shown === "–" && link(place, quantity).dataset.state === "none", `${name}: no tip on ${quantity} where SymPy did not turn the rule`);
       continue;

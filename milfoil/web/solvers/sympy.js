@@ -66,6 +66,7 @@ function read(check) {
   // SymPy found; elsewhere, the rule turned and worked out, each value checked by working the rule out again. null where
   // SymPy did not turn the rule for that scale.
   function tips(name, world) {
+    if ((shows.absent ?? []).includes(name)) return [];  // SymPy found the law does not depend on it: it tips in no world.
     if (same(world)) return (shows.flips?.[name] ?? []).filter(finite);
     const ways = rule?.gives?.[name];
     if (!Array.isArray(ways) || !finite(limit)) return null;
