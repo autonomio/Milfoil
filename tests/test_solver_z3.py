@@ -287,6 +287,41 @@ class SmallModelTests(unittest.TestCase):
             for x, value in zip(inputs, found):
                 self.assertLessEqual(abs(value - library(x)), 2 * math.ulp(library(x)), f"{name} at {x}")
 
+    def test_a_far_angle_has_its_true_sine_at_one_point_as_in_many(self):
+        """From the third review. Past 823,549 the sine of one number lost its far correction, since numpy hands one number
+        back as a scalar, whose copy keeps no writes. The sine was 0 and the cosine 1, so Z3 refuted sin(x) > 0 at a best
+        guess where it holds. Every way to the sine, for one number or many, now agrees with 80-digit arithmetic."""
+        import mpmath
+        from formalgen.solvers.z3 import _OPS, _fails, _sin, _steady
+        angles = [823_549.766, 823_551.0, 1_500_000.0, 1_499_992.5450099884, -1_250_000.25, 3e9, 9e14]
+        with mpmath.workdps(80):
+            true = {x: (float(mpmath.sin(mpmath.mpf(x))), float(mpmath.cos(mpmath.mpf(x)))) for x in angles}
+        for x in angles:
+            for shift, (way, value) in enumerate(zip((_OPS["sin"], _OPS["cos"]), true[x])):
+                for found in (way(x), way(np.float64(x)), way(np.array(x)), way(np.array([x, 2.0]))[0], _sin(np.array([[1.0, x]]), shift)[0, 1]):
+                    self.assertLessEqual(abs(float(found) - value), 2 * math.ulp(value), (x, shift))
+        # Through a model, as the best guess, a case and the draws are judged: one point, and many at once.
+        spec = {"quantities": {"x": {"low": 823_549.765, "high": 9e14}}, "result": "r", "formula": "sin(x) + 2 * cos(x)", "claim": ["<", 3]}
+        m = _steady(Model(spec).narrowed())
+        for x in angles[:4] + angles[5:]:
+            value = true[x][0] + 2 * true[x][1]
+            for found in (m.at({"x": x}), m.at({"x": np.array([x, 1e6])})[0]):
+                self.assertLessEqual(abs(float(found) - value), 4 * math.ulp(3.0), x)
+        sin_pos = {"quantities": {"x": {"low": 823_549.765, "high": 823_552.665}}, "result": "r", "formula": "sin(x)", "claim": [">", 0]}
+        m = _steady(Model(sin_pos).narrowed())
+        self.assertAlmostEqual(m.best()["x"], 823_551.215, places=6)
+        self.assertTrue(m.holds(float(m.at(m.best()))), "The best guess holds, as the answer judges it")
+        self.assertFalse(_fails(m, {"x": 823_551.0}), "A case is judged at one point")
+        self.assertTrue(np.all(m.holds(m.at({"x": np.linspace(823_549.765, 823_552.665, 1001)}))))
+        mains = {"quantities": {"t": {"low": 3000, "high": 3600, "unit": "s"}}, "result": "v", "unit": "V", "formula": "325 * sin(314.159 * t)",
+                 "claim": ["<", 330]}
+        m = _steady(Model(mains).narrowed())
+        with mpmath.workdps(80):
+            volts = float(325 * mpmath.sin(mpmath.mpf(314.159 * 3351.6)))
+        self.assertAlmostEqual(volts, -252.4, places=1)
+        self.assertAlmostEqual(float(m.at({"t": 3351.6})), volts, places=9)
+        self.assertAlmostEqual(float(m.at({"t": np.array([3351.6])})[0]), volts, places=9)
+
     def test_twelve_long_names_stay_within_what_the_page_reads(self):
         """From the review: twelve quantities with long names, every starting point worked out, as on a claim cheap enough
         for all of them. Each start lists its box and its case in the order of the ranges, so the names are sent once."""

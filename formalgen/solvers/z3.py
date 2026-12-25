@@ -265,8 +265,9 @@ def _quarter_turns(x):
             r = r - k * part
         turns = np.mod(k, 4).astype(np.int64)
     far = np.flatnonzero(np.isfinite(x) & (np.abs(x) > _FAR))
-    if far.size:  # Exactly, in decimals, for the few values this far out.
-        r, turns = r.copy(), turns.copy()
+    if far.size:  # Exactly, in decimals, for the few values this far out. Into arrays even for one value: numpy hands
+        # one back as a scalar, and a scalar's copy keeps no writes.
+        r, turns = np.array(r, dtype=float), np.array(turns, dtype=np.int64)
         with localcontext() as context:
             context.prec = 420
             for i in far:
