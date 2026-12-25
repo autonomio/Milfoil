@@ -309,13 +309,29 @@ function steps(place, check, shows, context) {
   const luck = decode(shows.luck), grain = shows.luck.grain, rule = shows.rule, measure = shows.measure, whole = shows.whole ?? 1;
   const names = Object.keys(shows.world), words = wording(shows), total = luck.length, unit = shows.unit;
   const best = numbersAt(rule, shows.world);
+  // A day ends at its set length, or else when the last of them left, as the steps engine counts a run's length. Nobody
+  // is drawn past its end.
+  const ended = (world, record, xs) => xs.reduce((end, x) => Math.max(end, x ?? 0), world.until ??
+    record.steps.reduce((last, step) => step.reduce((at, row) => (row && Number.isFinite(row[2]) ? Math.max(at, row[2]) : at), last),
+      record.came.reduce((at, came) => Math.max(at, came), 0)));
   // Each person's own number on the strip as well. A wait at one step is someone's only where they reached it.
   const live = world => luck.map(day => {
     const record = replay(rule, world, day, grain), values = each(measure, world, record);
     const mine = "at" in measure ? record.steps[measure.at].map(row => (row ? row[1] - row[0] : null)) : values;
-    return {record, values, mine, value: taken(measure, values, whole)};
+    // Each one along the strip: where they came, or where everyone is there from the start, where they started.
+    const xs = "together" in world ? record.came.map((came, i) => {
+      const rows = record.steps.map(step => step[i]).filter(row => row);
+      return rows.length ? rows[0][1] : 0;
+    }) : record.came;
+    return {record, values, mine, value: taken(measure, values, whole), xs, end: ended(world, record, xs)};
   });
   let days = live(best);
+  // One clock under every day, as long as the longest day among the runs played, so that the strip, the hours under it
+  // and the early sign keep their place as the day changes and the clock runs. A pull lengthens it once, where the new
+  // world's days do not fit it. Nothing shortens it.
+  let clockSpan = 0;
+  const fit = () => { clockSpan = days.reduce((most, one) => Math.max(most, one.end), Math.max(clockSpan, shows.marks?.[0] * 8 || 0, 1e-9)); };
+  fit();
   const given = days.map(day => day.value);
   const off = given.filter((value, d) => Math.abs(value - shows.days[d]) > 1e-5 * Math.max(1, Math.abs(shows.days[d]))).length;
   // The ordinary run and the biggest miss are among the runs that gave a number. Where none did, there is neither.
@@ -375,6 +391,7 @@ function steps(place, check, shows, context) {
     `On the right, each of the ${total} ${runs} leaves one stroke at its ${words.day}` + (none ? `, but for the ${none} on which ${nobody}.` : ".") +
     (words.sameScale ? " The pink line is the claim." : "") +
     (shows.sign && "level" in shows.sign && !pulled ? " The dotted line is when the early sign is read." : "") +
+    (days.some(one => one.end > 0 && one.end < clockSpan * (1 - 1e-9)) ? ` The strip keeps one length for all the ${runs}. A faint line marks where a shorter one ended.` : "") +
     ` The same ${total} ${runs} are replayed from the luck SimPy kept for each of the ${who}: ${kept}, as multiples of the average.`;
   const givenNote = off ? `The replay here differs from SimPy's on ${count(off, run, runs)}.` : "";
   legend.textContent = describe(given.filter(value => !Number.isFinite(value)).length);
@@ -387,7 +404,8 @@ function steps(place, check, shows, context) {
     const begun = performance.now(), length = 2600;
     play.textContent = "Stop";
     const tick = time => {
-      clockAt = Math.min(1, (time - begun) / length);
+      // The clock keeps one pace on every day, the whole strip in 2600 ms, and stops when the day is over.
+      clockAt = Math.min(1, (time - begun) / Math.max(1, length * days[day].end / clockSpan));
       paint();
       playing = clockAt < 1 ? requestAnimationFrame(tick) : null;
       if (!playing) play.textContent = `Play the ${run}`;
@@ -439,15 +457,9 @@ function steps(place, check, shows, context) {
     root.dataset.state = pulled ? "pulled" : "given";
     const marks = days.map(one => one.value), numbered = marks.flatMap((value, d) => (Number.isFinite(value) ? [{value, d}] : []));
     legend.textContent = describe(total - numbered.length);
-    const today = days[day], values = today.values, mine = today.mine, record = today.record;
-    const length = world.until ?? Math.max(shows.marks?.[0] * 8 || 0, ...record.came, 1);
+    const today = days[day], values = today.values, mine = today.mine, xs = today.xs;
     const together = "together" in world;
-    const xs = record.came.map((came, i) => {
-      if (!together) return came;
-      const rows = record.steps.map(step => step[i]).filter(row => row);
-      return rows.length ? rows[0][1] : 0;
-    });
-    const span = Math.max(length, ...xs, 1e-9);
+    const span = clockSpan;
     const scaleTop = (() => {
       const all = days.flatMap(one => one.values).sort((a, b) => a - b);
       const high = all[Math.floor(all.length * .98)] ?? 1;
@@ -455,8 +467,8 @@ function steps(place, check, shows, context) {
     })();
     const y = value => bottom - (bottom - top) * Math.min(1, Math.max(0, value) / scaleTop);
     const x = time => left + (right - left) * time / span;
-    // The clock: a played day shows only those who have come by now.
-    const until = clockAt * span;
+    // The clock: a played day shows only those who have come by now. It runs to the day's own end.
+    const until = clockAt * today.end;
     let strokes = "", none = "", capped = "";
     const growing = clockAt < 1 && measure.of !== "gap";
     xs.forEach((at, i) => {
@@ -478,6 +490,8 @@ function steps(place, check, shows, context) {
       draw("path", {d: `M${f(x(t))} ${bottom}v4`, class: "simpy-axis"}, svg);
       draw("text", {x: f(x(t)), y: bottom + 16, class: "simpy-small", "text-anchor": t === 0 ? "start" : "middle"}, svg).textContent = t === 0 ? `0 ${unit}` : number(t);
     }
+    // A day that ended before the strip does has a faint line where it ended, so that it reads as short, not squeezed.
+    if (today.end > 0 && today.end < span * (1 - 1e-9)) draw("path", {d: `M${f(x(today.end))} ${top}V${bottom}`, class: "simpy-end"}, svg);
     const sign = shows.sign && !pulled && "level" in shows.sign ? x(shows.sign.at) : null;
     if (sign !== null) draw("path", {d: `M${f(sign)} ${top - 20}V${bottom}`, class: "simpy-sign"}, svg);
     draw("path", {d: strokes, class: "simpy-strokes"}, svg);
@@ -570,7 +584,7 @@ function steps(place, check, shows, context) {
     pull(next) {
       stop();
       if (next === null || next === undefined) {
-        world = best; pulled = null; nothing = null; days = live(best);
+        world = best; pulled = null; nothing = null; days = live(best); fit();
         note.textContent = givenNote;
         paint();
         return;
@@ -579,7 +593,7 @@ function steps(place, check, shows, context) {
       const moved = Object.fromEntries(asked.filter(name => names.includes(name)).map(name => [name, next[name]]));
       const unused = asked.filter(name => !names.includes(name));
       if (!Object.keys(moved).length) {
-        world = best; days = live(best); pulled = null;
+        world = best; days = live(best); fit(); pulled = null;
         nothing = null;
         note.textContent = unused.length ? `The steps do not use ${unused.map(plain).join(" or ")}, so the days stay as they were.` : givenNote;
         paint();
@@ -591,6 +605,7 @@ function steps(place, check, shows, context) {
         const uneven = [here.uneven ?? null, ...here.steps.map(step => step.uneven)], was = [best.uneven ?? null, ...best.steps.map(step => step.uneven)];
         if (uneven.some((value, k) => value !== was[k])) throw new Nothing("The luck was kept for the unevenness at your best guess, so another unevenness needs a new run.");
         days = live(here);
+        fit();
         world = here;
         pulled = moved;
         nothing = null;

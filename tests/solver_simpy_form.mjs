@@ -194,8 +194,8 @@ for (const file of process.argv.slice(2)) {
 
   // "early sign" can be read wherever the strokes are, in a narrow form and a wide one, still and in motion: on every run,
   // and on the biggest miss as it plays, no stroke or other mark of the strip comes into its words. The words stay where
-  // they are as the run changes and the clock runs: at one height, beside their line, and on a run of a set length in one
-  // place. A text is given more room here than 11px type takes.
+  // they are, beside their line, as the run changes and the clock runs. A text is given more room here than 11px type
+  // takes.
   if (signed) {
     const room = node => {
       const x = Number(node.getAttribute("x")), y = Number(node.getAttribute("y")), wide = 7 * node.textContent.length;
@@ -248,8 +248,7 @@ for (const file of process.argv.slice(2)) {
         ];
         const hit = new Set(marks.filter(([, box]) => meets(box, words, 2)).map(([what]) => what));
         if (hit.size) crossed.push(`${where}, ${when}: ${[...hit].join(", ")}`);
-        placed.add([label.getAttribute("y"), Number(label.getAttribute("x")) - lineAt, strip.getAttribute("height"),
-                    world.until === undefined ? "" : label.getAttribute("x")].join(" "));
+        placed.add([label.getAttribute("x"), label.getAttribute("y"), Number(label.getAttribute("x")) - lineAt, strip.getAttribute("height")].join(" "));
       };
       drawn.move();
       tick(performance.now() + 1e4);
@@ -269,6 +268,90 @@ for (const file of process.argv.slice(2)) {
       globalThis.matchMedia = media;
     }
     expect(!crossed.length, `${name}: "early sign" is crossed: ${crossed.slice(0, 3).join("; ")}${crossed.length > 3 ? `, and ${crossed.length - 3} more` : ""}`);
+  }
+
+  // One clock under every day. A day ends at its set length, or else when the last of them left. Where a run has no set
+  // length, the strip is as long as the longest day among the runs played, and a faint line marks where a shorter one
+  // ended. The hours under the strip and the early sign's line keep their place on every day and while the clock runs,
+  // narrow and wide, still and in motion. A pull lengthens the strip once, only where the new world's days do not fit
+  // it, and letting the pull go shortens nothing.
+  {
+    const ended = (here, record) => here.until ?? Math.max(0, ...record.came,
+      ...record.steps.flatMap(step => step.flatMap(row => (row && Number.isFinite(row[2]) ? [row[2]] : []))));
+    const ends = records.map(record => ended(world, record)), longest = Math.max(...ends, shows.marks?.[0] * 8 || 0);
+    const firstX = d => Number(/^M([-\d.]+)/.exec(d ?? "")?.[1]);
+    const frames = [], raf = globalThis.requestAnimationFrame, media = globalThis.matchMedia;
+    globalThis.requestAnimationFrame = fn => frames.push(fn);
+    for (const wide of [340, 720]) for (const calm of [true, false]) {
+      globalThis.matchMedia = () => ({matches: calm});
+      const where = `${name}, ${wide} wide, ${calm ? "still" : "in motion"}`;
+      const drawn = (pull = null) => {
+        const again = new Element("div");
+        again.clientWidth = wide;
+        const form = show(again, check, {claim, checks: [check], model});
+        if (pull) form.pull(pull);
+        const there = again.children[0], strip = there.querySelector("svg");
+        // The hours under the strip with their words, and the early sign's line.
+        const hours = () => {
+          const ticks = paths(strip, "simpy-axis").map(path => path.getAttribute("d"));
+          const under = String(Number(/ ([-\d.]+)v4$/.exec(ticks.find(d => d.endsWith("v4")) ?? "")?.[1]) + 16);
+          return [...ticks, ...strip.querySelectorAll("text").filter(node => node.getAttribute("y") === under).map(node => `${node.getAttribute("x")} ${node.textContent}`)].join(" ");
+        };
+        const signLine = () => paths(strip, "simpy-sign").map(path => path.getAttribute("d")).join();
+        const press = () => strip.listeners.keydown.forEach(listen => listen({key: "ArrowUp", preventDefault() {}}));
+        const play = () => there.querySelector('[data-figure-control="simpy-play"]').listeners.click.forEach(listen => listen({}));
+        return {form, there, strip, hours, signLine, press, play};
+      };
+      const {form, there, strip, hours, signLine, press, play} = drawn();
+      const looks = new Set(), lines = [];
+      const look = d => {
+        looks.add(`${hours()} | ${signLine()}`);
+        const end = paths(strip, "simpy-end"), short = ends[d] > 0 && ends[d] < longest * (1 - 1e-9);
+        expect(end.length === Number(short), `${where}: ${shows.run} ${d + 1}, which ends at ${ends[d]} of ${longest}, has ${end.length} lines where it ended`);
+        if (!end.length) return;
+        const line = firstX(end[0].getAttribute("d"));
+        const came = [...(paths(strip, "simpy-strokes")[0]?.getAttribute("d") ?? "").matchAll(/M([-\d.]+) /g)].map(one => Number(one[1]));
+        expect(came.every(x => x <= line + .05), `${where}: on ${shows.run} ${d + 1}, someone is drawn after the line where it ended`);
+        lines.push([ends[d], line]);
+      };
+      // In motion, the page's one move plays the ordinary day; still, it shows it at once. Every day in turn, the keys
+      // draw it whole either way.
+      form.move();
+      const movedAt = performance.now();
+      for (const share of [.1, .5, 1.1]) { frames.splice(0).forEach(fn => fn(movedAt + share * 2600)); look(shows.ordinary); }
+      let now = shows.ordinary;
+      if (calm) for (let k = 0; k < total; k++) { press(); now = (now + 1) % total; look(now); }
+      // The longest day and the shortest, as they play.
+      const going = ends.filter(end => end > 0);
+      for (const d of new Set([ends.indexOf(Math.max(...ends)), going.length ? ends.indexOf(Math.min(...going)) : -1].filter(d => d >= 0))) {
+        while (now !== d) { press(); now = (now + 1) % total; }
+        const begun = performance.now();
+        play();
+        for (const share of [.1, .4, .7, 1.1]) { frames.splice(0).forEach(fn => fn(begun + share * 2600)); look(d); }
+      }
+      expect(looks.size === 1, `${where}: the hours under the strip or the early sign's line moved as the ${shows.run} changed or the clock ran, to ${looks.size} places`);
+      const told = there.querySelector("p.simpy-legend").textContent.includes("A faint line marks where a shorter one ended.");
+      expect(told === ends.some(end => end > 0 && end < longest * (1 - 1e-9)), `${where}: ${told ? "the legend names a faint line that is never drawn" : "the legend does not name the faint line where a shorter one ended"}`);
+      lines.sort((a, b) => a[0] - b[0]);
+      expect(lines.every(([, x], i) => !i || x >= lines[i - 1][1]), `${where}: the lines where the ${shows.plural} ended are not in the order of their ends`);
+      if (!calm || wide !== 720) continue;
+      const best = hours();
+      for (const pull of pulls.filter(one => typeof one.expect === "number")) {
+        const moved = Object.fromEntries(Object.entries(pull.world).filter(([key]) => key in shows.world && key !== model?.result));
+        const here = numbersAt(shows.rule, {...shows.world, ...moved});
+        const fits = luck.every(day => ended(here, replay(shows.rule, here, day, shows.luck.grain)) <= longest * (1 + 1e-9));
+        const pulled = drawn(pull.world), seen = new Set();
+        for (let k = 0; k < total; k++) { pulled.press(); seen.add(pulled.hours()); }
+        const pulledWhere = `${where}, under ${JSON.stringify(pull.world)}`;
+        expect(seen.size === 1, `${pulledWhere}: the hours moved from one ${shows.run} to the next, to ${seen.size} places`);
+        expect(!fits || pulled.hours() === best, `${pulledWhere}: the new world's ${shows.plural} fit the strip, yet its hours changed`);
+        const kept = pulled.hours();
+        pulled.form.pull(null);
+        expect(pulled.hours() === kept, `${pulledWhere}: letting the pull go changed the hours`);
+      }
+    }
+    globalThis.requestAnimationFrame = raf;
+    globalThis.matchMedia = media;
   }
 
   // The page draws a claim again when a pull is let go, and its thread tells the new form that world before the form's
