@@ -805,7 +805,7 @@ When a chosen solver fails or the engine refuses what you sent, read what it sai
 input and send it again: a request it could not read is no attempt. Where Milfoil says it itself
 failed, nothing you sent is at fault: put the question to that solver another way, in a claim that
 differs. When it does not fit, put the
-question to it another way: another quantity, another claim, its own shape. One that held the claim
+question to it another way: another quantity, another claim, its own shape. One that held any claim
 you sent has taken the question: its finding says what it found, and it is not paused. Only after
 it has read a claim you wrote for this question and found a counterexample, could not decide or
 could not run here, or Milfoil itself failed on two different claims it read, you may send pause
@@ -2237,11 +2237,11 @@ class Inquiry:
         return self.failed["solvers"]
 
     def _paused(self, turn, pause):
-        """A pause the researcher can answer: for a chosen solver still to run, once on this turn it read a claim of this
-        question and found a counterexample or could not decide, or could not run because it is not installed here, once
-        Milfoil itself failed on two different claims it read, or for one this desk cannot run. Where every solver this
-        desk runs is chosen, only one that cannot run here or that Milfoil fails on has no alternative: the person runs
-        the question where it runs, installs it, or answers without it."""
+        """A pause the researcher can answer: for a chosen solver still to run that held no claim on this turn, once it
+        read a claim of this question and found a counterexample or could not decide, or could not run because it is
+        not installed here, once Milfoil itself failed on two different claims it read, or for one this desk cannot
+        run. Where every solver this desk runs is chosen, only one that cannot run here or that Milfoil fails on has no
+        alternative: the person runs the question where it runs, installs it, or answers without it."""
         design, excused = _design(turn), _excused(turn)
         waiting = [name for name in design["solvers"] if name not in excused]
         if pause.solver not in waiting:
@@ -2261,9 +2261,10 @@ class Inquiry:
         if away:
             # Nothing can be sent to a solver this desk cannot run, so its pause waits on no attempt.
             seen = _said(pause.solver, "runs only on a local desk or the command line, not on this one.")
-        else:
-            # A saved check where the solver read the claim and could not take it, or is not installed, that no earlier
-            # pause on this turn answered for. A request it could not read was never saved.
+        elif not held:
+            # One that held any claim of this question has taken it, whatever it found on the others, so only one that
+            # held none looks for a saved check where it read the claim and could not take it, or is not installed,
+            # that no earlier pause on this turn answered for. A request it could not read was never saved.
             cited = {entry["check"] for entry in turn.get("pauses", ()) if entry.get("check") is not None}
             for index in reversed(range(len(turn["checks"]))):
                 result = turn["checks"][index]["response"]["result"]
@@ -2282,14 +2283,14 @@ class Inquiry:
                     break
             # Milfoil itself failed on two different claims it read, where it never held one: what Milfoil saw, in its
             # own words.
-            if seen is None and len(failed) >= 2 and not held:
+            if seen is None and len(failed) >= 2:
                 attempt = "error"
                 seen = _said(pause.solver, f"failed on {len(failed)} different claims it read: "
                                            + "; ".join(dict.fromkeys(failed.values())))
         if seen is None:
-            raise ValueError(f"{pause.solver} held the claim you sent it, so it takes this question. Say in a finding what "
-                             "it found about the question. Pause it only once it reads a claim of this question and "
-                             "finds a counterexample or cannot decide it." if held else
+            raise ValueError(f"{pause.solver} held a claim you sent it on this turn, so it has taken this question and is "
+                             "not paused. Say in a finding what it found about the question, on the claims it did not "
+                             "hold too, and offer in answer.suggestions any solver that would add to it." if held else
                              f"Before pausing {pause.solver}, send it this question's own claim, written as bindings gives "
                              "it, for it to read. A request it refused or could not read is no attempt: correct it as its "
                              "error says and send it again. Pause only once it has read the claim and found a "

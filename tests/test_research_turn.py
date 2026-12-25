@@ -647,6 +647,23 @@ class SolversAlwaysWork(unittest.TestCase):
         row, = (row for row in evidence_rows(desk.book["turns"][0]["checks"][2]["response"]["result"]))
         self.assertEqual((row["status"], row["details"]["within_target"]), ("inconclusive", False))
 
+    def test_a_solver_that_held_a_claim_of_the_question_is_not_paused(self):
+        # CoolProp holds water's density at body temperature and misses blood's thickness with water's. It took the
+        # question, so a pause citing the claim it missed is refused, and its finding says what it found.
+        desk = self.desk(dict(lenses=["balance"], solvers=["sympy", "coolprop"], rubric=RISE))
+        dense = dict(id="dense", statement="Water at body temperature is 990 to 1000 kg/m3 dense.",
+                     parameters=dict(coolprop=BLOOD["parameters"]["coolprop"] | dict(output="D", target=[990, 1000])),
+                     stages=[dict(solvers=["coolprop"])])
+        send(desk, "respond", reply=run(CAFFEINE, evaluate(model("sympy")), evaluate(dense, BLOOD)))
+        statuses = [row["status"] for row in evidence_rows(desk.book["turns"][0]["checks"][2]["response"]["result"])]
+        self.assertEqual(statuses, ["supported", "inconclusive"])
+        with self.assertRaisesRegex(ValueError, "coolprop held a claim you sent it on this turn, so it has taken this "
+                                                "question and is not paused"):
+            send(desk, "respond", reply=pause())
+        self.assertFalse(desk.book["turns"][0].get("pauses"))
+        book = send(desk, "respond", reply=concluded(said(1, CUP_SAID), said(2, BLOOD_SAID)))["thread"]
+        self.assertEqual(book["phase"], "ready", book["error"])
+
     def test_a_request_its_solver_could_not_read_is_no_attempt(self):
         # The review's probe sent a fluid CoolProp does not know. A binding without its state fails the same way, and the
         # engine refuses a claim that names CoolProp twice in one stage. CoolProp reads none of them, so none is an attempt.
@@ -734,7 +751,7 @@ class SolversAlwaysWork(unittest.TestCase):
                          why="It needs measured results to move its chance, and the question gave it none.",
                          alternative="z3")
         # SymPy held the claim, so it took the question. PyMC could not decide it on the ranges alone.
-        with self.assertRaisesRegex(ValueError, "sympy held the claim you sent it"):
+        with self.assertRaisesRegex(ValueError, "sympy held a claim you sent it"):
             send(desk, "respond", reply=dict(checks=[], answer=None, pause=undecided | dict(solver="sympy")))
         entry, = send(desk, "respond", reply=dict(checks=[], answer=None, pause=undecided))["thread"]["turns"][0]["pauses"]
         self.assertEqual(entry["check"], 1)
