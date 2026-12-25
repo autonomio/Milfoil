@@ -397,30 +397,36 @@ export function show(place, check, context = {}) {
   }
 
   // A pull of the claim's thread: the same draws counted again for that world, or a plain word where there is nothing.
+  // A choice's odds were worked out at each step with everything else as PyMC drew it, so they answer only a world that
+  // moves that one choice and nothing else.
   function pull(world) {
     pulled = []; said = null; when = "now"; elsewhere = false;
-    const missing = [];
-    for (const [name, value] of Object.entries(world ?? {})) {
+    const named = Object.entries(world ?? {}), choices = [], words = [], missing = [];
+    for (const [name, value] of named) {
       const c = columns.findIndex(column => column.name === name);
       const quantity = quantities[name];
-      if (c >= 0 && !(quantity?.each_time && columns[c].own) && typeof value === "number") {
-        pulled.push({column: c, value, give: give[c]});
-      } else if (shows.choices?.[name] && typeof value === "number") {
-        const steps = shows.choices[name], hit = steps.find(([at]) => Math.abs(at - value) <= 1e-9 * Math.max(1, Math.abs(at)));
-        const shown = `${label(name)} ${coarse(value, steps.at(-1)[0] - steps[0][0])}${units[name] ? " " + units[name] : ""}`;
-        elsewhere = true;
-        said = hit ? (hit[1] == null ? `At ${shown} the formula mostly does not apply, so PyMC gives no odds there.` :
-          `At ${shown}, PyMC's draws give ${odds(hit[1])}: the same worlds, with ${label(name)} there.`) :
-          `PyMC worked out ${label(name)} only at ${steps.map(([at]) => coarse(at, steps.at(-1)[0] - steps[0][0])).join(", ")}. Ask again to see it at ${shown}.`;
-      } else missing.push(name);
+      if (c >= 0 && !(quantity?.each_time && columns[c].own) && typeof value === "number") pulled.push({column: c, value, give: give[c]});
+      else if (shows.choices?.[name] && typeof value === "number") choices.push([name, value]);
+      else if (c >= 0 && !quantity?.each_time) words.push(name);
+      else missing.push(name);
     }
-    if (missing.length && !said) {
-      elsewhere = true;
-      said = `PyMC has no draws of ${missing.map(label).join(" or ")} to weigh: ` +
-        (missing.every(name => quantities[name]?.each_time) ? "it differs each time, so no one value belongs to this case." :
-          "it does not vary in what PyMC drew. Ask again to see that world.");
-      pulled = [];
+    if (choices.length) {
+      const [[name, value]] = choices, steps = shows.choices[name], wide = steps.at(-1)[0] - steps[0][0];
+      const shown = `${label(name)} ${coarse(value, wide)}${units[name] ? " " + units[name] : ""}`;
+      const others = named.filter(([other]) => other !== name).map(([other]) => label(other));
+      const hit = steps.find(([at]) => Math.abs(at - value) <= 1e-9 * Math.max(1, Math.abs(at)));
+      said = others.length ? `PyMC worked out the odds at each ${label(name)} only with everything else as it drew it, and this world ` +
+          `moves ${others.join(" and ")} too. Ask again to see it.` :
+        !hit ? `PyMC worked out ${label(name)} only at ${steps.map(([at]) => coarse(at, wide)).join(", ")}. Ask again to see it at ${shown}.` :
+        hit[1] == null ? `At ${shown} the formula mostly does not apply, so PyMC gives no odds there.` :
+        `At ${shown}, PyMC's draws give ${odds(hit[1])}: the same worlds, with ${label(name)} there.`;
+    } else if (words.length || missing.length) {
+      said = [words.length && `PyMC drew ${words.map(label).join(" and ")} as numbers, so it has nothing to weigh for a word. Ask again to see that world.`,
+        missing.length && `PyMC has no draws of ${missing.map(label).join(" or ")} to weigh: ` +
+          (missing.every(name => quantities[name]?.each_time) ? "it differs each time, so no one value belongs to this case." :
+            "it does not vary in what PyMC drew. Ask again to see that world.")].filter(Boolean).join(" ");
     }
+    if (said) { elsewhere = true; pulled = []; }
     draw();
   }
 

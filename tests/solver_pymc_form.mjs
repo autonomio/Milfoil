@@ -76,6 +76,9 @@ for (const file of process.argv.slice(2)) {
   form.pull({nothing_like_it: 3});
   expect(line.textContent.startsWith("PyMC has no draws of nothing like it"), `${name}: a name it has no draws of is said so: ${line.textContent}`);
   expect(root.querySelector("g.pymc-beads").classList.contains("pymc-lost"), `${name}: and its beads do not pass for that world`);
+  form.pull({[first.name]: "high"});
+  expect(line.textContent.startsWith(`PyMC drew ${first.name.replaceAll("_", " ")} as numbers`) && !/\d+%/.test(line.textContent),
+         `${name}: a word for an unknown PyMC drew is said so: ${line.textContent}`);
   form.pull(null);
 
   // The reader's own ring, so sharp that too few draws fit: no odds, and PyMC has to draw again.
@@ -115,6 +118,17 @@ for (const file of process.argv.slice(2)) {
     expect(line.textContent.includes(`PyMC's draws give ${odds(chance)}`), `${name}: a step of the choice is looked up: ${line.textContent}`);
     form.pull({[choice]: (steps[0][0] + steps[1][0]) / 2});
     expect(line.textContent.includes("only at") && line.textContent.includes("Ask again"), `${name}: between steps it says so: ${line.textContent}`);
+    // A step's odds hold everything else as drawn. A world that moves anything else too, an unknown, another choice or
+    // the result as the thread moves it, gets no step's odds, in whichever order it names them.
+    const [last] = steps.at(-1), other = shows.columns[0], at = other.low + 0.2 * (other.high - other.low);
+    const result = shows.columns.at(-1).name;
+    for (const world of [{[choice]: last, [other.name]: at}, {[other.name]: at, [choice]: last}, {[choice]: last, other_choice: 3},
+                         {[choice]: last, [result]: shows.claim[1] * 2}]) {
+      form.pull(world);
+      expect(line.textContent.startsWith(`PyMC worked out the odds at each ${choice} only with everything else as it drew it`) &&
+             !/\d+%/.test(line.textContent) && root.querySelector("g.pymc-beads").classList.contains("pymc-lost"),
+             `${name}: ${JSON.stringify(world)} is shown another world's odds: ${line.textContent}`);
+    }
     form.pull(null);
   }
 
