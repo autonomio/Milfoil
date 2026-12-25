@@ -192,6 +192,85 @@ for (const file of process.argv.slice(2)) {
   expect(paths(root, "simpy-sign").length === Number(signed) && text("simpy-legend").includes("early sign") === signed,
     `${name}: back at the best guess, the early sign is drawn and named where there is one: ${text("simpy-legend")}`);
 
+  // "early sign" can be read wherever the strokes are, in a narrow form and a wide one, still and in motion: on every run,
+  // and on the biggest miss as it plays, no stroke or other mark of the strip comes into its words. The words stay where
+  // they are as the run changes and the clock runs: at one height, beside their line, and on a run of a set length in one
+  // place. A text is given more room here than 11px type takes.
+  if (signed) {
+    const room = node => {
+      const x = Number(node.getAttribute("x")), y = Number(node.getAttribute("y")), wide = 7 * node.textContent.length;
+      const from = {end: x - wide, middle: x - wide / 2}[node.getAttribute("text-anchor")] ?? x;
+      return [from, y - 11, from + wide, y + 3];
+    };
+    // Each straight piece of a path, as the box it fills. The form draws with M, L, H, V and Z, in both cases.
+    const pieces = d => {
+      const out = [];
+      let x = 0, y = 0, x0 = 0, y0 = 0;
+      const to = (u, v) => { out.push([Math.min(x, u), Math.min(y, v), Math.max(x, u), Math.max(y, v)]); [x, y] = [u, v]; };
+      for (const [, c, rest] of d.matchAll(/([MLHVZ])([^MLHVZ]*)/gi)) {
+        const n = rest.trim() ? rest.trim().split(/[\s,]+/).map(Number) : [], by = c === c.toLowerCase(), C = c.toUpperCase();
+        if (C === "M" || C === "L") {
+          for (let i = 0; i + 1 < n.length; i += 2) {
+            const [u, v] = by ? [x + n[i], y + n[i + 1]] : [n[i], n[i + 1]];
+            if (C === "M" && i === 0) [x, y, x0, y0] = [u, v, u, v]; else to(u, v);
+          }
+        } else if (C === "H") n.forEach(u => to(by ? x + u : u, y));
+        else if (C === "V") n.forEach(v => to(x, by ? y + v : v));
+        else to(x0, y0);
+      }
+      return out;
+    };
+    const meets = (a, b, pad) => a[0] - pad < b[2] && a[2] + pad > b[0] && a[1] - pad < b[3] && a[3] + pad > b[1];
+    const crossed = [];
+    for (const wide of [340, 720]) for (const calm of [true, false]) {
+      const frames = [], raf = globalThis.requestAnimationFrame, media = globalThis.matchMedia;
+      globalThis.requestAnimationFrame = fn => frames.push(fn);
+      globalThis.matchMedia = () => ({matches: calm});
+      const again = new Element("div");
+      again.clientWidth = wide;
+      const drawn = show(again, check, {claim, checks: [check], model});
+      const there = again.children[0], strip = there.querySelector("svg"), where = `${name}, ${wide} wide, ${calm ? "still" : "in motion"}`;
+      const click = control => there.querySelector(`[data-figure-control="${control}"]`).listeners.click.forEach(listen => listen({}));
+      const tick = at => frames.splice(0).forEach(fn => fn(at));
+      const placed = new Set();
+      const look = when => {
+        const label = strip.querySelectorAll("text").find(node => node.classList.contains("simpy-label")), line = paths(strip, "simpy-sign")[0];
+        if (!label || !line) return crossed.push(`${where}, ${when}: no words or no line`);
+        const words = room(label), lineAt = Number(/^M([-\d.]+)/.exec(line.getAttribute("d"))?.[1]);
+        const marks = [
+          ...strip.querySelectorAll("path").filter(path => path !== line)
+            .flatMap(path => pieces(path.getAttribute("d") ?? "").map(box => [path.getAttribute("class"), box])),
+          ...strip.querySelectorAll("text").filter(node => node !== label).map(node => [`"${node.textContent}"`, room(node)]),
+          ...strip.querySelectorAll("rect").map(node => {
+            const [x, y, w, h] = ["x", "y", "width", "height"].map(k => Number(node.getAttribute(k)));
+            return [node.getAttribute("class"), [x, y, x + w, y + h]];
+          }),
+        ];
+        const hit = new Set(marks.filter(([, box]) => meets(box, words, 2)).map(([what]) => what));
+        if (hit.size) crossed.push(`${where}, ${when}: ${[...hit].join(", ")}`);
+        placed.add([label.getAttribute("y"), Number(label.getAttribute("x")) - lineAt, strip.getAttribute("height"),
+                    world.until === undefined ? "" : label.getAttribute("x")].join(" "));
+      };
+      drawn.move();
+      tick(performance.now() + 1e4);
+      for (let d = 0; d < total; d++) {
+        strip.listeners.keydown.forEach(listen => listen({key: "ArrowUp", preventDefault() {}}));
+        look(`${shows.run} ${(shows.ordinary + d + 1) % total + 1}`);
+      }
+      click("simpy-worst");
+      const begun = performance.now();
+      click("simpy-play");
+      for (const share of [.05, .2, .35, .5, .65, .8, .95, 1.1]) {
+        tick(begun + share * 2600);
+        look(`${shows.run} ${shows.worst + 1}, ${Math.min(100, Math.round(share * 100))}% played`);
+      }
+      expect(placed.size === 1, `${where}: "early sign" moved as the ${shows.run} changed or the clock ran: ${[...placed].join(" | ")}`);
+      globalThis.requestAnimationFrame = raf;
+      globalThis.matchMedia = media;
+    }
+    expect(!crossed.length, `${name}: "early sign" is crossed: ${crossed.slice(0, 3).join("; ")}${crossed.length > 3 ? `, and ${crossed.length - 3} more` : ""}`);
+  }
+
   // The page draws a claim again when a pull is let go, and its thread tells the new form that world before the form's
   // sentence is read. The move the page then asks for leaves that world on show, so that the form and the thread agree.
   // Back on the claim's own world, the move plays as before.

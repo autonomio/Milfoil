@@ -419,7 +419,10 @@ function steps(place, check, shows, context) {
   let layout = {};
   function paint() {
     const width = Math.max(260, Math.round(root.clientWidth || place.clientWidth || 640)), small = width < 520;
-    const height = small ? 200 : 230, top = 26, bottom = height - 24, column = Math.round(width * (small ? .28 : .24));
+    // A form with an early sign gives its words a row of their own above the strip, where no stroke reaches. The row is
+    // there for the form's whole life, under a pull too, so the figure never changes its height.
+    const raised = shows.sign && "level" in shows.sign ? 16 : 0;
+    const height = (small ? 200 : 230) + raised, top = 26 + raised, bottom = height - 24, column = Math.round(width * (small ? .28 : .24));
     const left = 4, right = width - column - 14, days_x = right + 14;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.setAttribute("width", width);
@@ -476,12 +479,14 @@ function steps(place, check, shows, context) {
       draw("text", {x: f(x(t)), y: bottom + 16, class: "simpy-small", "text-anchor": t === 0 ? "start" : "middle"}, svg).textContent = t === 0 ? `0 ${unit}` : number(t);
     }
     const sign = shows.sign && !pulled && "level" in shows.sign ? x(shows.sign.at) : null;
-    if (sign !== null) draw("path", {d: `M${f(sign)} ${top + 14}V${bottom}`, class: "simpy-sign"}, svg);
+    if (sign !== null) draw("path", {d: `M${f(sign)} ${top - 20}V${bottom}`, class: "simpy-sign"}, svg);
     draw("path", {d: strokes, class: "simpy-strokes"}, svg);
     draw("path", {d: none, class: "simpy-none"}, svg);
     draw("path", {d: capped, class: "simpy-capped"}, svg);
-    // The line sits behind the strokes, its words over them, rimmed with paper, so they read on a crowded day.
-    if (sign !== null) draw("text", {x: f(sign + 3), y: top + 22, class: "simpy-small simpy-label"}, svg).textContent = "early sign";
+    // The line sits behind the strokes and runs up into the row above the strip. Its words sit there beside it, clear of
+    // every stroke, so they read on a crowded day. As the day changes and the clock runs, they keep their height and their
+    // place by the line.
+    if (sign !== null) draw("text", {x: f(sign + 3), y: top - 10, class: "simpy-small simpy-label"}, svg).textContent = "early sign";
     if (words.sameScale) {
       draw("path", {d: `M${left} ${f(y(shows.claim[1]))}H${width - 2}`, class: "simpy-limit"}, svg);
     }
