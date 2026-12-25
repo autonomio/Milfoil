@@ -56,10 +56,9 @@ for (const [name, {check: evidence, pulled}] of Object.entries(cases)) {
   }), `${name}: each step keeps its quantity's case (${named})`);
   if (name === "clock") check(named.join("|") === "t|T", `${name}: t and T stay apart (${named})`);
   check(place.querySelector(".sympy-here")?.textContent === "", `${name}: nothing more is said at the best guess`);
-  // What it takes as given, named as SymPy's sentence names it: up to three, then how many more.
-  const taken = evidence.details.says.match(/It takes (.*?) as given\./)?.[1], given = place.querySelector(".sympy-leans")?.textContent;
-  check(taken ? given && numbers(given.split(" as given")[0]).length === numbers(taken).length &&
-    numbers(given.split(" as given")[0]).every((v, i) => near(v, numbers(taken)[i])) : !given,
+  // What it takes as given, in SymPy's own sentence: one writer for the numbers, the sentence's.
+  const taken = shows.leans?.says, given = place.querySelector(".sympy-leans")?.textContent;
+  check(taken ? evidence.details.says.includes(taken) && given === `${taken} A doubt about one place changes the law only there.` : !given,
     `${name}: the form takes as given what SymPy says it does (${given} against ${taken})`);
 
   // Another world: each tip is what SymPy finds with that world as the best guess.
@@ -170,14 +169,18 @@ await sleep(60 + 420 * 4 + 40);
 check(away.querySelectorAll(".sympy-link").every(node => node.classList.contains("lit")) && shown(away) === before,
   `with motion, the move keeps the pulled world on show: ${away.querySelector(".sympy-here").textContent}`);
 check(form.show(new Element("div"), {details: {}}, {}) === null, "no form without what SymPy returned");
-// Past three numbers taken as given, the form counts the rest, as SymPy's sentence does.
+// The form writes what it takes as given in SymPy's words alone, and writes nothing there without them.
 const many = structuredClone(cases.caffeine.check);
-many.details.shows.leans.held = {held_1: 120, held_2: 8, held_3: 2.5, held_4: 3, held_5: 4};
+many.details.shows.leans = {held: {held_1: 0.0000175, held_2: 0.0000175, held_3: 0.0000175}, says: "It takes 1.75e-05 as given, in three places."};
 const counted = new Element("div");
 form.show(counted, many, {});
 const line = counted.querySelector(".sympy-leans")?.textContent;
-check(line === "It takes 120, 8, 2.5 and 2 more as given. A doubt about one changes the law only there.",
-  `past three numbers, the form counts the rest (${line})`);
+check(line === "It takes 1.75e-05 as given, in three places. A doubt about one place changes the law only there.",
+  `the form writes SymPy's own words for what it takes as given (${line})`);
+delete many.details.shows.leans.says;
+const unsaid = new Element("div");
+form.show(unsaid, many, {});
+check(!unsaid.querySelector(".sympy-leans"), "without SymPy's words, the form names no number it takes as given");
 
 if (problems.length) {
   console.error(problems.join("\n"));

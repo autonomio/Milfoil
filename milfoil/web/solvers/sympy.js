@@ -226,13 +226,8 @@ export function show(place, check) {
   });
   const here = el("p", "sympy-here", "", root);
   const list = el("ul", "sympy-steps", undefined, root);
-  if (shows.leans?.held && typeof shows.leans.held === "object") {
-    // Up to three, then a count of the rest, as SymPy's sentence names them.
-    const held = Object.values(shows.leans.held).filter(finite).map(value => digits(value, 6));
-    const named = held.length > 3 ? [...held.slice(0, 3), `${held.length - 3} more`] : held;
-    if (held.length) el("p", "sympy-leans", `It takes ${named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0]} ` +
-      "as given. A doubt about one changes the law only there.", root);
-  }
+  // What it takes as given, in SymPy's own sentence: the form writes no number of its own there.
+  if (typeof shows.leans?.says === "string") el("p", "sympy-leans", `${shows.leans.says} A doubt about one place changes the law only there.`, root);
   const again = el("button", "sympy-again", "Run it backwards", root);
   again.type = "button";
   again.setAttribute("aria-describedby", head.id);

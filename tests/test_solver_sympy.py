@@ -758,9 +758,9 @@ class Analysis(unittest.TestCase):
                     with self.subTest(spec["formula"], name=name, doubt=doubt):
                         again = Model({**spec, "formula": edit(doubt)})
                         self.assertEqual(R.work(leans["gives"], best | leans["held"] | {name: doubt}), float(again.at(best)))
-        self.assertIn("It takes 4 and 4 as given.", _evidence(taxi)["details"]["says"])
+        self.assertIn("It takes 4 as given, in two places.", _evidence(taxi)["details"]["says"])
 
-    def test_every_number_it_takes_as_given_is_counted_and_the_power_of_a_quantity_is_none(self):
+    def test_every_number_it_takes_as_given_is_counted_and_a_power_by_its_number(self):
         # From the review: twelve numbers read as three and 3 more, for only six were counted. The 4 of T**4 gives the law
         # its shape; the 360 months a loan is paid over are a count, and a doubt about them stands.
         twelve = {"quantities": {q: {"low": 1, "high": 2} for q in "abcdefghijkl"}, "result": "r", "claim": ["<", 999],
@@ -771,7 +771,67 @@ class Analysis(unittest.TestCase):
         flux = {"quantities": {"T": {"low": 290, "high": 300, "unit": "K"}}, "result": "flux", "formula": "5.67e-8*T**4 + 3.5",
                 "claim": ["<", 1000]}
         self.assertEqual(_evidence(flux)["details"]["shows"]["leans"]["held"], {"held_1": 5.67e-08, "held_2": 3.5})
-        self.assertEqual(self.found["mortgage"]["details"]["shows"]["leans"]["held"], {"held_1": 240000, "held_2": 360})
+        mortgage = self.found["mortgage"]["details"]
+        self.assertEqual(mortgage["shows"]["leans"]["held"], {"held_1": 240000, "held_2": 360})
+        self.assertEqual(mortgage["shows"]["leans"]["powers"], ["held_2"])
+        self.assertIn("It takes 240,000 as given, and the power 360.", mortgage["says"])
+        m, leans = Model(MODELS["mortgage"]), mortgage["shows"]["leans"]
+        for point in _points(m, 20):  # The power is -360: a doubt about it keeps its sign.
+            self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
+            self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"] | {"held_2": 300}),
+                                   float(Model({**MODELS["mortgage"], "formula": MODELS["mortgage"]["formula"].replace("360", "300")}).at(point)),
+                                   delta=1e-9 * m.scale)
+        # From the second review: 5.67e-8*T**4 named no 4 while 459*(T/300)**4 did, and deposit*(1 + rate)**5 named its 5
+        # while deposit*rate**5 did not. A power is judged by its number wherever it stands: a square, a cube, a fourth
+        # power, a root, a cube root or 3/2 gives the law its shape; any other is a count.
+        one = {"T": {"low": 280, "high": 320, "unit": "K"}}
+        two = {"deposit": {"low": 100, "high": 1000}, "rate": {"low": 0.01, "high": 0.9}}
+        for formula, quantities, held, says in (
+                ("5.67e-8*T**4", one, {"held_1": 5.67e-08}, "It takes 5.67e-08 as given."),
+                ("459*(T/300)**4", one, {"held_1": 459, "held_2": 300}, "It takes 459 and 300 as given."),
+                ("T**2 + T**3 + sqrt(T) + T**(1/3) + T**1.5 + T**(-4) + (T - 1)**0.5", one, None, None),
+                ("deposit*(1 + rate)**5", two, {"held_1": 5}, "It takes the power 5 as given."),
+                ("deposit*rate**5", two, {"held_1": 5}, "It takes the power 5 as given."),
+                ("deposit*rate**5*(1 + rate)**5 + 7.5*rate", two, {"held_1": 5, "held_2": 5, "held_3": 7.5},
+                 "It takes 7.5 as given, and the power 5 in two places."),
+                ("2.5*deposit*rate**12.5 + 2.5*rate**7", two, {"held_1": 2.5, "held_2": 12.5, "held_3": 2.5, "held_4": 7},
+                 "It takes 2.5 as given, in two places, and the powers 12.5 and 7.")):
+            spec = {"quantities": quantities, "result": "r", "formula": formula, "claim": ["<", 1e9]}
+            with self.subTest(formula):
+                details, m = _evidence(spec)["details"], Model(spec)
+                if held is None:
+                    self.assertNotIn("leans", details["shows"])
+                    self.assertNotIn(" as given", details["says"])
+                    continue
+                leans = details["shows"]["leans"]
+                self.assertEqual(leans["held"], held)
+                self.assertEqual(leans["says"], says)
+                self.assertIn(says, details["says"])
+                for point in _points(m, 20):
+                    self.assertAlmostEqual(R.work(leans["gives"], point | leans["held"]), point[m.result], delta=1e-9 * m.scale)
+
+    def test_equal_numbers_are_named_once_with_the_places_they_stand_in(self):
+        # From the second review: "5, 5 and 5" told a reader nothing. Each place keeps its own name, so a doubt about one
+        # changes the law only there, but the words name each number once, the most used first, and "and N more" counts
+        # numbers, not places.
+        three = {"a": {"low": 0, "high": 1}, "b": {"low": 0, "high": 1}, "c": {"low": 0, "high": 1}}
+        for formula, says in (("5*a + 5*b + 5*c", "It takes 5 as given, in three places."),
+                              ("1.75e-5*a + 1.75e-5*b + 1.75e-5*c + 4*a*b + 10*c + 10*a + 2.5*b + 6.5*c",
+                               "It takes 1.75e-05 in three places, 10 in two, 4 and 2 more as given."),
+                              ("2.5*a + 2.5*b + 3.5*c + 4.5*a*b + 5.5*b*c + 6.5*a*c", "It takes 2.5 in two places, 3.5, 4.5 and 2 more as given."),
+                              ("4 + 4*a + 1.5*b*c", "It takes 4 in two places and 1.5 as given.")):
+            spec = {"quantities": three, "result": "r", "formula": formula, "claim": ["<", 1e6]}
+            with self.subTest(formula):
+                details = _evidence(spec)["details"]
+                self.assertIn(says, details["says"])
+                self.assertEqual(details["shows"]["leans"]["says"], says)
+                self.assertEqual(len(details["shows"]["leans"]["held"]), len(S._numbers(Model(spec).formula, [])))
+        self.assertEqual(S._taken({f"held_{i}": 5.0 for i in range(1, 14)}), "It takes 5 as given, in 13 places.")
+        self.assertEqual(S._taken({"held_1": 240000.0, "held_2": 360.0, "held_3": 360.0}, ["held_2", "held_3"]),
+                         "It takes 240,000 as given, and the power 360 in two places.")
+        self.assertEqual(S._taken({"held_1": 30.0}, ["held_1"]), "It takes the power 30 as given.")
+        self.assertEqual(S._taken({"held_1": 7.0, "held_2": 30.0, "held_3": 7.0}, ["held_1", "held_3"]),
+                         "It takes 30 as given, and the power 7 in two places.")
 
     def test_where_it_tips_is_said_true_at_every_value_of_the_digits_shown(self):
         import re
@@ -978,7 +1038,7 @@ class OwnStart(unittest.TestCase):
                   "formula": "(1 + rate/12)**(12*years)", "claim": [">", 1.5]}
         found = _evidence(growth, "grown = (rate + 12)**(12*years)/12**(12*years)")
         self.assertIn("The formula is the same law, written another way.", found["details"]["says"])
-        self.assertNotIn(" as given.", found["details"]["says"])
+        self.assertNotIn(" as given", found["details"]["says"])
         self.assertNotIn("leans", found["details"]["shows"])
 
     def test_a_formula_that_is_not_the_law_counts_as_undecided(self):

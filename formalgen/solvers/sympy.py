@@ -127,6 +127,10 @@ _WORDS = {"<": "below", "<=": "at most", ">": "above", ">=": "at least"}
 _SHAPE = {0.0, 1.0, -1.0, 2.0, -2.0, 3.0, 0.5, -0.5}
 _UNITS = {60.0, 3600.0, 24.0, 7.0, 12.0, 52.0, 365.0, 100.0, 1000.0, 1e6, 0.01, 0.001, 86400.0, 1440.0, 8760.0, 168.0, 3.6,
           31536000.0, 180.0}
+# Powers that give a law its shape wherever they stand: a square, a cube, a fourth power, a root, a cube root and a root's
+# cube, and their inverses. Any other power is a count the law takes as given, as the 360 months of a mortgage.
+_POWERS = (0.0, 1.0, 2.0, 3.0, 4.0, 0.5, 1 / 3, 1.5)
+_COUNTS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 
 
 def _exact(sp, m):
@@ -250,7 +254,6 @@ def _sides(sp, core, op, first):
     bound = _plain(sp, right)
     lone = (left.name, bound) if left.is_Symbol and not right.free_symbols else None
     return f"{_plain(sp, left)} {op} {bound}", bool(left.free_symbols and right.free_symbols), lone
-
 
 
 def _core(sp, m, formula, syms, first):
@@ -422,20 +425,27 @@ def _shape(value):
 
 
 def _numbers(node, found, amount=False, at=()):
-    """Where the formula writes a number that is more than its shape, in the order written, with its size. One that
-    multiplies or divides can change a unit, as 60 or 1000 do, and one that something is taken from can be a whole, as 100
-    or 24 are: neither is leaned on. Nor is the power of a quantity alone, as the 4 in T**4, which gives the law its shape;
-    the power of anything else, as the 360 months of (1 + rate/12)**-360, counts and is. So is one added on or taken off,
-    an amount such as 12 L to start or 180 euros of rent. Each place counts on its own, so two 4s are two numbers."""
+    """Where the formula writes a number that is more than its shape, in the order written, with its size and whether it
+    is a power. One that multiplies or divides can change a unit, as 60 or 1000 do, and one that something is taken from
+    can be a whole, as 100 or 24 are: neither is leaned on. A power is judged by its number alone, wherever it stands: a
+    square, a cube, a fourth power, a root, a cube root or 3/2 gives the law its shape, as the 4 in T**4 and in (T/300)**4
+    does; any other power is a count and is leaned on, as the 5 in rate**5 and the 360 months of (1 + rate/12)**-360 are.
+    So is a number added on or taken off, an amount such as 12 L to start or 180 euros of rent. Each place counts on its
+    own, so two 4s are two numbers."""
     value = _value(node)
     if value is not None:
         if abs(value) not in _SHAPE if amount else not _shape(value):
-            found.append((at, abs(value)))
+            found.append((at, abs(value), False))
         return found
     kind, *rest = node
+    if kind == "**" and (power := _value(rest[1])) is not None:
+        _numbers(rest[0], found, False, (*at, 0))
+        if not any(math.isclose(abs(power), shape, rel_tol=1e-12, abs_tol=1e-12) for shape in _POWERS):
+            found.append(((*at, 1), abs(power), True))
+        return found
     if kind != "name":
         for i, part in enumerate(rest):
-            if isinstance(part, tuple) and not (kind == "**" and i == 1 and rest[0][0] == "name" and _value(part) is not None):
+            if isinstance(part, tuple):
                 _numbers(part, found, kind == "+" or kind == "-" and i == 1, (*at, i))
     return found
 
@@ -444,7 +454,8 @@ def _leans(sp, m, values, written=None):
     """The numbers the formula holds fixed and the law depends on, and the formula with each as a name of its own, so that
     a doubt about one can be put in and the result worked out again without SymPy, changed only where that number stands.
     The names know no sign, so a doubt may cross zero. Given the numbers the code wrote, only those."""
-    places = [(at, n) for at, n in _numbers(m.formula, []) if written is None or any(math.isclose(n, w, rel_tol=1e-12) for w in written)]
+    places = [(at, n, power) for at, n, power in _numbers(m.formula, [])
+              if written is None or any(math.isclose(n, w, rel_tol=1e-12) for w in written)]
 
     def named(node, slot, at=()):
         if at in slot:
@@ -459,17 +470,52 @@ def _leans(sp, m, values, written=None):
     try:
         # Each value first as one name wherever it stands: one the law then does not keep, as g where two terms with it
         # cancel, is no doubt. Each place left gets a name of its own.
-        kinds = {value: f"held_{i + 1}" for i, value in enumerate(dict.fromkeys(n for _, n in places))}
-        whole, symbols = law({at: kinds[n] for at, n in places})
-        places = [(at, n) for at, n in places if symbols[kinds[n]] in whole.free_symbols]
+        kinds = {value: f"held_{i + 1}" for i, value in enumerate(dict.fromkeys(n for _, n, _ in places))}
+        whole, symbols = law({at: kinds[n] for at, n, _ in places})
+        places = [(at, n, power) for at, n, power in places if symbols[kinds[n]] in whole.free_symbols]
         if not places:
             return None
-        exact, symbols = law({at: f"held_{i + 1}" for i, (at, _) in enumerate(places)})
+        exact, symbols = law({at: f"held_{i + 1}" for i, (at, _, _) in enumerate(places)})
         gives = R.tree(sp, exact)
     except (R.Unwritable, TypeError, ValueError, ZeroDivisionError):
         return None
-    held = {f"held_{i + 1}": n for i, (_, n) in enumerate(places) if symbols[f"held_{i + 1}"] in exact.free_symbols}
-    return dict(held=held, gives=gives) if held and R.size(gives) <= R.NODES else None
+    held = {f"held_{i + 1}": n for i, (_, n, _) in enumerate(places) if symbols[f"held_{i + 1}"] in exact.free_symbols}
+    powers = [name for i, (_, _, power) in enumerate(places) if power and (name := f"held_{i + 1}") in held]
+    if not held or R.size(gives) > R.NODES:
+        return None
+    return dict(held=held, gives=gives, says=_taken(held, powers)) | (dict(powers=powers) if powers else {})
+
+
+def _taken(held, powers=()):
+    """What the law takes as given, in words: each number once, with the places it stands in where there are more, the
+    most used first, and then the powers, by their number. Up to three of each, then how many more. So it says "It takes
+    5 as given, in three places", "It takes 1.75e-05 in three places, 10 in two, 4 and 2 more as given" and "It takes
+    240,000 as given, and the power 360"."""
+    def grouped(names):
+        found = {}
+        for name in names:
+            found.setdefault(held[name], []).append(name)
+        return sorted(found.items(), key=lambda item: -len(item[1]))
+
+    def named(groups):
+        parts, first = [], True
+        for value, places in groups:
+            count = _COUNTS[len(places)] if len(places) < len(_COUNTS) else f"{len(places):,}"
+            parts.append(show(value, 6) + (f" in {count}{' places' if first else ''}" if len(places) > 1 else ""))
+            first = first and len(places) == 1
+        return _listed(parts)  # Up to three, then how many more.
+
+    numbers, raised = grouped([name for name in held if name not in powers]), grouped([name for name in held if name in powers])
+    subject, after = (numbers, raised) if numbers else (raised, [])
+    lead = "" if numbers else "the power " if len(raised) == 1 else "the powers "
+    if len(subject) == 1 and len(places := subject[0][1]) > 1:
+        count = _COUNTS[len(places)] if len(places) < len(_COUNTS) else f"{len(places):,}"
+        text = f"It takes {lead}{show(subject[0][0], 6)} as given, in {count} places"
+    else:
+        text = f"It takes {lead}{named(subject)} as given"
+    if after:
+        text += f", and {'the power' if len(after) == 1 else 'the powers'} {named(after)}"
+    return text + "."
 
 
 def _unit(unit, one):
@@ -555,7 +601,7 @@ def _analysis(sp, m, coded=None):
     elif lead:
         says.append(f"{lead}.")
     if leans:
-        says.append(f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given.")
+        says.append(leans["says"])
     limits = ["Moves one quantity at a time. The others stay at their best values."]
     if not all(exact for _, exact in found.values()):
         limits.append("Looks for flips at 401 points along each range, so a narrower gap can be missed.")
@@ -689,9 +735,8 @@ def _read(model, m, job, got):
             details["shows"]["leans"] = leans
         else:
             details["shows"].pop("leans", None)
-        said = [f"It takes {_listed([show(value, 6) for value in leans['held'].values()])} as given."] if leans else []
-        old = next((i for i, one in enumerate(says) if one.startswith("It takes ") and one.endswith(" as given.")), len(says))
-        says[old:old + 1] = said
+        old = next((i for i, one in enumerate(says) if one.startswith("It takes ") and " as given" in one), len(says))
+        says[old:old + 1] = [leans["says"]] if leans else []
     if same:
         says.append("The formula is the same law, written another way.")
     else:

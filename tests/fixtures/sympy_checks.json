@@ -84,7 +84,8 @@
       "held": {
        "held_1": 120.0,
        "held_2": 8.0
-      }
+      },
+      "says": "It takes 120 and 8 as given."
      },
      "moves": [
       "half_life"
@@ -314,7 +315,8 @@
       ],
       "held": {
        "held_1": 50.0
-      }
+      },
+      "says": "It takes 50 as given."
      },
      "moves": [
       "t",
@@ -644,7 +646,8 @@
       ],
       "held": {
        "held_1": 0.9
-      }
+      },
+      "says": "It takes 0.9 as given."
      },
      "moves": [
       "gas_price",
@@ -1012,7 +1015,8 @@
        "held_1": 2.2,
        "held_2": 917.0,
        "held_3": 334000.0
-      }
+      },
+      "says": "It takes 2.2, 917 and 334,000 as given."
      },
      "moves": [
       "days",
@@ -1550,7 +1554,8 @@
       ],
       "held": {
        "held_1": 200000.0
-      }
+      },
+      "says": "It takes 200,000 as given."
      },
      "moves": [
       "years",
