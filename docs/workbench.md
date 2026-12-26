@@ -107,6 +107,17 @@ Search terms go to the provider’s search service. Milfoil can make anonymous H
 
 The agent receives these excerpts. The turn’s optional `sources` list records each URL, UTC retrieval time, text, truncation flag and error. Saved excerpts travel with downloads, shares and private repository sync. Opening and replaying an inquiry never fetches them again. Replay checks the calculation using the recorded inputs. It cannot verify the publisher’s original observations.
 
+### A library for each lens
+
+Set `MILFOIL_LIBRARY` to a folder of library files, one `<lens>.sqlite` per lens, and automatic replies stop searching the web. Papers then come from those files alone. Without the setting nothing changes.
+
+- A reply asks a lens's library with `library:<lens>?<question>`, up to eight times a turn. It gets up to eight passages, each with a mark such as `[percolation:12827]`, its paper, DOI, page, and the address and SHA-256 of the stored copy.
+- An answer may name only papers and passages read in its thread. Milfoil refuses a mark or DOI the library did not return, and quoted words that are not in the passage.
+- A library can also list papers it holds no copy of. They tell the reply that work exists and are never cited.
+- Paper sites are closed to public reads while a library is set. Public datasets stay open.
+
+The library files are not part of Milfoil. They are opened read-only.
+
 Use `milfoil workbench --attached` to leave replies to an agent using the API. This disables automatic provider calls.
 
 ## Save, reopen and branch
