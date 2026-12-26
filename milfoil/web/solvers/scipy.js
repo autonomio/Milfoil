@@ -156,7 +156,8 @@ function whereOf(row, low, high) {
 function read(check) {
   const shows = check?.details?.shows;
   if (!shows?.reach || !shows?.result) return null;
-  const [op, limit] = shows.result.claim || [];
+  // The limit comes as text, which the page's six digits leave as the claim gives it; a check stored before, as a number.
+  const [op, given] = shows.result.claim || [], limit = number(given);
   if (!OPS[op] || !finite(limit)) return null;
   const code = !!shows.decide;
   const rows = [];
@@ -236,8 +237,28 @@ function brokenWords(form, bar) {
 const everywhere = form => `At every setting SciPy tried, even the worst it found was ${claimWords(form)}`;
 const nowhere = form => `At no setting SciPy tried was even the worst it found ${claimWords(form)}`;
 
+// The claim as the sentence words it: the limit with every digit it has, to twelve, so that it reads as the claim tested.
 function claimWords(form) {
-  return `${OPS[form.op]} ${num(form.limit)}${form.result.unit ? " " + form.result.unit : ""}`;
+  return `${OPS[form.op]} ${written(form.limit)}${form.result.unit ? " " + form.result.unit : ""}`;
+}
+
+const COMPARE = {"<": (a, b) => a < b, "<=": (a, b) => a <= b, ">": (a, b) => a > b, ">=": (a, b) => a >= b};
+
+// Whether a result keeps the claim. Within a billionth of the limit it counts as the limit, as the sentence counts it.
+function keeps(form, value) {
+  if (Math.abs(value - form.limit) <= 1e-9 * Math.max(1, Math.abs(form.limit))) return form.op === "<=" || form.op === ">=";
+  return COMPARE[form.op](value, form.limit);
+}
+
+// A result set beside the claim's limit, as the sentence reads one out: four significant digits, or every whole digit
+// from a thousand, and more until it falls on the same side of the limit as its value does.
+function beside(form, value) {
+  if (!finite(value) || value === 0 || !finite(form.limit)) return num(value);
+  const side = keeps(form, value);
+  let n = Math.abs(value) >= 1000 ? Math.floor(Math.log10(Math.abs(value))) + 1 : 4;
+  while (n < 12 && keeps(form, Number(value.toPrecision(n))) !== side) n++;
+  const shown = Number(value.toPrecision(n)) + 0;
+  return Math.abs(shown) < 1e-3 ? tiny(shown, n - 1) : shown.toLocaleString("en-US", {maximumSignificantDigits: n});
 }
 
 function setting(row, value, toward = 0, extra = 0) {
@@ -329,7 +350,7 @@ function barWords(form, row, i, nearestBar = false) {
   const bar = row.bars[i];
   const broken = bar.worstBroken.length ? `, where it breaks ${brokenWords(form, bar)}` : "";
   const range = finite(bar.best) && finite(bar.worst) && Math.abs(bar.best - bar.worst) > 1e-9 * Math.max(1, Math.abs(bar.worst))
-    ? `the best a search found is ${num(bar.best)} and the worst ${num(bar.worst)}` : `a search found ${num(bar.worst)}`;
+    ? `the best a search found is ${beside(form, bar.best)} and the worst ${beside(form, bar.worst)}` : `a search found ${beside(form, bar.worst)}`;
   const verdict = verdictWords(form, bar);
   if (nearestBar) return `The nearest bar, ${setting(row, bar.at)}: ${range}${broken}, so ${verdict}.`;
   return `${cap(label(row.name))} ${setting(row, bar.at)}: ${range}${broken}. ${cap(verdict)}.`;
@@ -341,7 +362,7 @@ function verdictWords(form, bar) {
   if (bar.worstBroken.length) return "a plan that breaks a need does not count";
   const gap = Math.abs(bar.worst - form.limit), unit = form.result.unit ? " " + form.result.unit : "";
   if (finite(bar.worst) && gap <= 1e-9 * Math.max(1, Math.abs(form.limit))) return `the worst found sits on your limit, so it is not ${claimWords(form)}`;
-  if (finite(bar.worst) && gap <= 0.02 * Math.max(Math.abs(form.limit), form.span)) return `the worst found is just ${form.bad > 0 ? "over" : "under"} ${num(form.limit)}${unit}`;
+  if (finite(bar.worst) && gap <= 0.02 * Math.max(Math.abs(form.limit), form.span)) return `the worst found is just ${form.bad > 0 ? "over" : "under"} ${written(form.limit)}${unit}`;
   return "the worst found is not " + claimWords(form);
 }
 
@@ -350,7 +371,7 @@ function shortVerdict(form, bar) {
   if (bar.worstBroken.length) return "breaks a need";
   const gap = Math.abs(bar.worst - form.limit), unit = form.result.unit ? " " + form.result.unit : "";
   if (finite(bar.worst) && gap <= 1e-9 * Math.max(1, Math.abs(form.limit))) return "on your limit";
-  if (finite(bar.worst) && gap <= 0.02 * Math.max(Math.abs(form.limit), form.span)) return `just ${form.bad > 0 ? "over" : "under"} ${num(form.limit)}${unit}`;
+  if (finite(bar.worst) && gap <= 0.02 * Math.max(Math.abs(form.limit), form.span)) return `just ${form.bad > 0 ? "over" : "under"} ${written(form.limit)}${unit}`;
   return "not " + claimWords(form);
 }
 
@@ -407,6 +428,22 @@ export function glyph(sentence, check) {
 // ------------------------------------------------------------------ the form beside the sentence
 
 const SIZE = {top: 28, right: 18, bottom: 58, left: 50};
+
+// The ticks on the result's scale, each with the places its step needs, so that no two read alike.
+function tickTexts(values) {
+  let places = 0;
+  while (places < 12 && values.some(t => Math.abs(Number(t.toFixed(places)) - t) > 1e-9 * Math.max(1, Math.abs(t)))) places++;
+  return values.map(t => t === 0 ? "0" : Math.abs(t) < 1e-3 ? tiny(t) : (t + 0).toLocaleString("en-US", {maximumFractionDigits: places}));
+}
+
+// How wide a text is drawn: as the page lays it out, or, where it is not laid out, 7.5 px a character, as a digit is.
+function drawnWidth(svg, text, kind) {
+  const probe = draw("text", {x: 0, y: -40, visibility: "hidden", "aria-hidden": "true", class: kind}, svg, text);
+  let drawn = 0;
+  try { drawn = probe.getComputedTextLength(); } catch { drawn = 0; }
+  probe.remove();
+  return drawn > 0 ? drawn : 7.5 * text.length;
+}
 
 function ticks(lo, hi, count = 4, whole = false) {
   const raw = (hi - lo) / count, power = 10 ** Math.floor(Math.log10(raw || 1));
@@ -516,7 +553,9 @@ export function show(place, check, context = {}) {
       // worst found at the setting itself can differ, as the sentence gives it.
       const own = r.choice ? "what you lean to" : "the best guess";
       const there = r.options || Math.abs(ownBar.at - r.own) <= 1e-9 * Math.max(1, Math.abs(r.own));
-      parts.push(`At ${there ? own : "the bar nearest " + own}, ${setting(r, ownBar.at)}, the worst found is ${num(ownBar.worst)}: ` +
+      // Off it, the bar is written with every digit the page holds, as no pulled value between two bars is.
+      parts.push(`At ${there ? own : "the bar nearest " + own}, ${there ? setting(r, ownBar.at) : setting(r, ownBar.at, 0, null)}, ` +
+        `the worst found is ${beside(form, ownBar.worst)}: ` +
         `${ownBar.meets ? claimWords(form) : "not " + claimWords(form)}.`);
     }
     return parts.join(" ");
@@ -563,28 +602,34 @@ export function show(place, check, context = {}) {
                    ...(r.anyway || []).flatMap(bar => [bar.best, bar.worst])];
     const {lo, hi, clipLo, clipHi} = scale(form, r, extra);
     const clip = value => Math.min(Math.max(value, clipLo), clipHi);
-    const plotW = width - SIZE.left - SIZE.right, plotH = height - SIZE.top - bottom;
-    const n = r.bars.length, pad = r.options ? 0 : Math.min(18, plotW / n / 2);
-    const x = r.options ? i => SIZE.left + plotW * (i + .5) / n : value => SIZE.left + pad + (plotW - 2 * pad) * (value - r.low) / (r.high - r.low || 1);
-    const xAt = i => r.options ? x(i) : x(r.bars[i].at);
+    const plotH = height - SIZE.top - bottom;
     const y = value => SIZE.top + plotH * (hi - value) / (hi - lo);
     const svg = draw("svg", {viewBox: `0 0 ${width} ${height}`, width, height, role: "img",
-      "aria-label": `${cap(label(form.result.name))} with ${label(r.name)} held at ${n} settings: the best and the worst a search found at each.`}, chart);
-    // The result's scale.
+      "aria-label": `${cap(label(form.result.name))} with ${label(r.name)} held at ${r.bars.length} settings: the best and the worst a search found at each.`}, chart);
+    // The result's scale: its ticks, each with the places its step needs, and the limit as the claim gives it. The margin
+    // on the left fits the widest of them.
     const integral = [...r.bars.flatMap(bar => [bar.best, bar.worst]), ...extra, form.limit].filter(finite).every(Number.isInteger);
-    for (const t of ticks(Math.max(lo, clipLo), Math.min(hi, clipHi), 4, integral)) {
-      draw("line", {x1: SIZE.left, x2: width - SIZE.right, y1: y(t), y2: y(t), class: "grid"}, svg);
-      if (Math.abs(y(t) - y(form.limit)) > 14) draw("text", {x: SIZE.left - 6, y: y(t) + 4, class: "tick", "text-anchor": "end"}, svg, num(t));
-    }
-    draw("text", {x: SIZE.left - 6, y: y(form.limit) + 4, class: "limit-tick", "text-anchor": "end"}, svg, num(form.limit));
-    draw("text", {x: SIZE.left - 6, y: 14, class: "axis", "text-anchor": "start"}, svg,
+    const steps = ticks(Math.max(lo, clipLo), Math.min(hi, clipHi), 4, integral), stepTexts = tickTexts(steps), limitText = written(form.limit);
+    const apart = t => Math.abs(y(t) - y(form.limit)) > 14;
+    const left = Math.max(SIZE.left, Math.ceil(Math.max(...[limitText, ...stepTexts.filter((_, k) => apart(steps[k]))]
+      .map((text, k) => drawnWidth(svg, text, k ? "tick" : "limit-tick")))) + 10);
+    const plotW = width - left - SIZE.right;
+    const n = r.bars.length, pad = r.options ? 0 : Math.min(18, plotW / n / 2);
+    const x = r.options ? i => left + plotW * (i + .5) / n : value => left + pad + (plotW - 2 * pad) * (value - r.low) / (r.high - r.low || 1);
+    const xAt = i => r.options ? x(i) : x(r.bars[i].at);
+    steps.forEach((t, k) => {
+      draw("line", {x1: left, x2: width - SIZE.right, y1: y(t), y2: y(t), class: "grid"}, svg);
+      if (apart(t)) draw("text", {x: left - 6, y: y(t) + 4, class: "tick", "text-anchor": "end"}, svg, stepTexts[k]);
+    });
+    draw("text", {x: left - 6, y: y(form.limit) + 4, class: "limit-tick", "text-anchor": "end"}, svg, limitText);
+    draw("text", {x: left - 6, y: 14, class: "axis", "text-anchor": "start"}, svg,
       `${label(form.result.name)}${form.result.unit ? " (" + form.result.unit + ")" : ""}`).setAttribute("x", 4);
     // The limit.
-    draw("line", {x1: SIZE.left, x2: width - SIZE.right, y1: y(form.limit), y2: y(form.limit), class: "limit"}, svg);
+    draw("line", {x1: left, x2: width - SIZE.right, y1: y(form.limit), y2: y(form.limit), class: "limit"}, svg);
 
     // Where even the worst found will do, along the bottom.
     const base = SIZE.top + plotH;
-    draw("line", {x1: SIZE.left, x2: width - SIZE.right, y1: base, y2: base, class: "axis-line"}, svg);
+    draw("line", {x1: left, x2: width - SIZE.right, y1: base, y2: base, class: "axis-line"}, svg);
     if (r.options) {
       r.bars.forEach((bar, i) => { if (bar.meets) draw("rect", {x: x(i) - plotW / n / 2 + 2, y: base + 3, width: plotW / n - 4, height: 5, class: "holds"}, svg); });
     } else {
@@ -620,7 +665,7 @@ export function show(place, check, context = {}) {
       if (bar.worst > clipHi || bar.worst < clipLo) {
         const tip = bar.worst > clipHi ? y(clipHi) : y(clipLo), dir = bar.worst > clipHi ? -1 : 1;
         draw("path", {d: `M${cx - barW / 2} ${tip} L${cx} ${tip + dir * 6} L${cx + barW / 2} ${tip} Z`, class: "beyond"}, group);
-        clipped.push({at: cx, y: tip + dir * 9 + (dir > 0 ? 9 : 0), text: num(bar.worst), group});
+        clipped.push({at: cx, y: tip + dir * 9 + (dir > 0 ? 9 : 0), text: beside(form, bar.worst), group});
       }
       if (bar.worstBroken.length) draw("text", {x: cx, y: (top + bottom) / 2 + 4, class: "broken-mark", "text-anchor": "middle"}, group, "✕");
       const hit = draw("rect", {x: cx - Math.max(barW, plotW / n) / 2, y: SIZE.top, width: Math.max(barW, plotW / n), height: plotH, class: "hit"}, group);
@@ -660,7 +705,7 @@ export function show(place, check, context = {}) {
     for (const one of named) draw("text", {x: one.at, y: one.y, class: "clip", "text-anchor": "middle"}, one.group, one.text);
     if (clipped.length) {
       const cut = form.bad > 0 ? y(clipHi) : y(clipLo);
-      draw("line", {x1: SIZE.left, x2: width - SIZE.right, y1: cut, y2: cut, class: "cut"}, svg);
+      draw("line", {x1: left, x2: width - SIZE.right, y1: cut, y2: cut, class: "cut"}, svg);
     }
     // The limit's words, where they cover the fewest bars: above the line or below it, at one end or the other.
     r.bars.forEach((bar, i) => {
@@ -669,14 +714,14 @@ export function show(place, check, context = {}) {
     });
     const words = `your limit: ${claimWords(form)}`, wide = words.length * 6.6 + 6, spots = [];
     for (const drop of [-7, 16]) for (const right of [false, true]) {
-      const x0 = right ? width - SIZE.right - 4 - wide : SIZE.left + 4, line = y(form.limit) + drop;
+      const x0 = right ? width - SIZE.right - 4 - wide : left + 4, line = y(form.limit) + drop;
       if (line - 12 < SIZE.top - 12 || line + 3 > base) continue;
       spots.push({right, drop, hits: boxes.filter(([a, b, c, d]) => a < x0 + wide && b > x0 && c < line + 3 && d > line - 12).length});
     }
     const spot = spots.sort((p, q) => p.hits - q.hits)[0];
     if (spot && !spot.hits) {
       const limitBox = draw("rect", {class: "limit-box", rx: 3}, svg);
-      const limitText = draw("text", {x: spot.right ? width - SIZE.right - 4 : SIZE.left + 4, y: y(form.limit) + spot.drop,
+      const limitText = draw("text", {x: spot.right ? width - SIZE.right - 4 : left + 4, y: y(form.limit) + spot.drop,
         class: "limit-label", "text-anchor": spot.right ? "end" : "start"}, svg, words);
       try {
         const box = limitText.getBBox();
@@ -707,14 +752,14 @@ export function show(place, check, context = {}) {
     draw("path", {d: `M${ownX - 5} ${base + 34} L${ownX} ${base + 27} L${ownX + 5} ${base + 34} Z`, class: "you"}, svg);
     const unit = form.result.unit ? " " + form.result.unit : "";
     const youText = `${ownWords(form, r)}: ${r.decision ? planSetting(form, r, "plan", r.own) : setting(r, r.own)}` +
-      (r.decision && finite(plan.mine) ? `, ${num(plan.mine)}${unit}` : "");
-    const youX = Math.min(Math.max(ownX, SIZE.left + youText.length * 3.3), width - SIZE.right - youText.length * 3.3);
+      (r.decision && finite(plan.mine) ? `, ${beside(form, plan.mine)}${unit}` : "");
+    const youX = Math.min(Math.max(ownX, left + youText.length * 3.3), width - SIZE.right - youText.length * 3.3);
     draw("text", {x: youX, y: base + 46, class: "you-label", "text-anchor": "middle"}, svg, youText);
     if (form.code && r.best !== null && r.best !== undefined && String(r.best) !== String(r.own)) {
       const bestX = r.options ? x(r.options.findIndex(o => String(o) === String(r.best))) : x(r.best);
       draw("circle", {cx: bestX, cy: base + 30, r: 4, class: "plan"}, svg);
-      const planText = `${form.best}: ${planSetting(form, r, "bestPlan", r.best)}` + (finite(plan.value) ? `, ${num(plan.value)}${unit}` : "");
-      const planX = Math.min(Math.max(bestX, SIZE.left + planText.length * 3.3), width - SIZE.right - planText.length * 3.3);
+      const planText = `${form.best}: ${planSetting(form, r, "bestPlan", r.best)}` + (finite(plan.value) ? `, ${beside(form, plan.value)}${unit}` : "");
+      const planX = Math.min(Math.max(bestX, left + planText.length * 3.3), width - SIZE.right - planText.length * 3.3);
       const room = Math.abs(planX - youX) > (planText.length + youText.length) * 3.3 + 10;
       draw("text", {x: planX, y: room ? base + 46 : base + 60, class: "plan-label", "text-anchor": "middle"}, svg, planText);
     }
@@ -832,8 +877,8 @@ export function show(place, check, context = {}) {
     r.bars.forEach(bar => {
       const line = el("tr", bar.meets ? "meets" : "misses", "", body);
       el("th", "", setting(r, bar.at), line).scope = "row";
-      el("td", "", num(bar.best), line);
-      el("td", "", num(bar.worst) + (bar.worstBroken.length ? " (breaks a need)" : ""), line);
+      el("td", "", beside(form, bar.best), line);
+      el("td", "", beside(form, bar.worst) + (bar.worstBroken.length ? " (breaks a need)" : ""), line);
       el("td", "", bar.meets ? "yes" : "no", line);
     });
   }
@@ -959,7 +1004,7 @@ export function show(place, check, context = {}) {
     walk(from, to, () => {
       if (exact) { reading.textContent = barWords(form, r, to); return; }
       const [a, b] = rest(value);
-      const side = (bar, at) => `${at}, worst found ${num(bar.worst)}: ${shortVerdict(form, bar)}`;
+      const side = (bar, at) => `${at}, worst found ${beside(form, bar.worst)}: ${shortVerdict(form, bar)}`;
       reading.textContent = `${lead} The bars either side: ${side(a, sides[0])}; ${side(b, sides[1])}.`;
     });
   }

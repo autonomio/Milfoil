@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from ..fuller_run import _LISTS, _MATHS, _PYTHON
-from ..small_model import DRAWS, SEED, _after, _name, _number, _object, _unit, between, label, sentence, show, snap
+from ..small_model import DRAWS, SEED, _after, _name, _number, _object, _unit, between, label, sentence, show, snap, tidy
 from ..solver_minimums import RUNS, _box, _listed, _places, _solver
 from ..solver_numeric import scipy as _binding
 from . import Card, Code
@@ -629,6 +629,20 @@ def _text(value):
     return str(int(value)) if isinstance(value, (int, np.integer)) else repr(float(f"{value:.12g}") + 0.0)
 
 
+def _sided(m, value):
+    """A result as the page's six digits will hold it, on the side of the limit it is on. Where the nearest six digits
+    would carry it across the limit, or onto it from the other side, it goes one step of the sixth digit further out, so
+    that the page never puts a result on the wrong side of the claim."""
+    if not isinstance(value, float) or not math.isfinite(value) or value == 0:
+        return value
+    six = tidy(float(f"{value:.12g}") + 0.0)
+    if bool(m.holds(six)) == bool(m.holds(value)):
+        return value
+    step = 10.0 ** (math.floor(math.log10(abs(six or value))) - 5)
+    out = tidy(six + step if value > m.limit else six - step) + 0.0
+    return out if bool(m.holds(out)) == bool(m.holds(value)) else value
+
+
 def _cut(low, high):
     """Whether the six digits the page's numbers are cut to would move a setting of this range: an end they cannot
     write, or a range so far from 0 against its width that they cannot write its hundredths with a digit to spare. A
@@ -719,11 +733,13 @@ def scipy(_, model):
 
     extremes = {key: dict(value=_zero(row["value"], size), at=place(row["at"])) for key, row in extremes.items()}
     shows = _digits(dict(
-        result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
+        # The limit as text, which the page's six digits leave as the claim gives it. Cut to six, "at most 1.88417038536"
+        # would read "at most 1.88417": another claim, which a worst found of 1.884170385 breaks while it keeps this one.
+        result=dict(name=m.result, unit=m.unit, claim=[m.op, _text(m.limit)]),
         quantities={name: dict(low=kept(name, row["low"]), high=kept(name, row["high"]), best=kept(name, row["best"]), unit=row["unit"],
                                choice=row["choice"]) for name, row in m.quantities.items() if name in m.free},
-        reach={name: [[kept(name, _zero(value, width[name])), _zero(found["best"][0], size), _zero(found["worst"][0], size)] for value, found in row]
-               for name, row in rows.items()},
+        reach={name: [[kept(name, _zero(value, width[name])), _sided(m, _zero(found["best"][0], size)), _sided(m, _zero(found["worst"][0], size))]
+                      for value, found in row] for name, row in rows.items()},
         meets={name: [reach.meets(found["worst"][0]) for _, found in row] for name, row in rows.items()},
         # Each stretch's ends as text, which the page's six digits leave whole: cut, they could put a setting inside a
         # stretch it lies outside, and the chart's labels apart from the words.
@@ -1419,18 +1435,18 @@ def _shows(m, job, got, value, mine):
         return _text(value) if cut.get(name) and isinstance(value, float) else value
 
     def cells(rows):
-        return {name: [[kept(name, cell[0]), *cell[1:]] for cell in row] for name, row in rows.items()}
+        return {name: [[kept(name, cell[0]), _sided(m, cell[1]), _sided(m, cell[2]), *cell[3:]] for cell in row] for name, row in rows.items()}
 
     def ends(name, row):
         return {} if "options" in row else dict(low=kept(name, row["low"]), high=kept(name, row["high"]))
 
     return dict(
-        result=dict(name=m.result, unit=m.unit, claim=[m.op, m.limit]),
+        result=dict(name=m.result, unit=m.unit, claim=[m.op, _text(m.limit)]),
         decide={name: dict(row, best=kept(name, best[i]), anyway=kept(name, anyway[i]), **ends(name, row))
                 for i, (name, row) in enumerate(job["decide"].items())},
         quantities={name: dict(low=kept(name, low), high=kept(name, high), best=kept(name, guess), unit=job["units"][name])
                     for name, (low, high, guess) in job["unknown"].items()},
-        plan=dict(value=value, mine=mine, how=got["how"], broken=got["value"][1], digits=got.get("digits", {}), said=got.get("said", {})),
+        plan=dict(value=_sided(m, value), mine=_sided(m, mine), how=got["how"], broken=got["value"][1], digits=got.get("digits", {}), said=got.get("said", {})),
         reach=cells(got["reach"]), anyway_reach=cells(got["anyway_reach"]), anyway_meets=got["anyway_meets"],
         holds={name: pairs for name, pairs in got["holds"].items() if name not in numeric},
         holds_at={name: [[_text(end) for end in pair] for pair in pairs] for name, pairs in got["holds"].items() if name in numeric},

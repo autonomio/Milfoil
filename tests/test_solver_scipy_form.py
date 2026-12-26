@@ -76,6 +76,18 @@ FAR = dict(model=dict(quantities={f"u{j}": dict(low=0, high=1, best=0.5) for j i
 # itself, and the bar 0.187.
 LEANT = dict(quantities=dict(a=dict(low=0, high=1, best=0.059, choice=True), b=dict(low=0, high=1, best=0.5)), result="r", claim=[">=", -1.5],
              formula="0.2 * cos(5 * a) + b + -120.752 * max(0, 1 - abs(a - 0.0342421) / 0.0313817) + -90.6577 * max(0, 1 - abs(a - 0.481049) / 0.00930337)")
+# A limit with more digits than the page's six, just above the worst found, e times the log of 2: cut to six digits, or
+# to three, the claim would read "at most 1.88417" or "at most 1.88", which the worst found is not.
+HARVEST = dict(quantities=dict(a=dict(low=0, high=1), b=dict(low=0, high=1)), result="y", formula="exp(a)*log(1 + b)", claim=["<=", 1.88417038536372])
+# A limit that three digits write as 100, beside results that three digits put on it.
+UPTIME = dict(quantities=dict(a=dict(low=0, high=1, best=0.6, unit="", choice=True)), result="uptime", unit="%", formula="99.9 + 0.1 * a",
+              claim=[">=", 99.95])
+# A bar at 7.779 beside a limit of 7.77777, which three digits both write 7.78.
+DOSE = dict(quantities=dict(a=dict(low=0, high=9.90054545454545, best=2, choice=True), b=dict(low=0, high=1, best=0.5)), result="r",
+            formula="a + 0 * b", claim=["<=", 7.77777])
+# A result four ten-millionths over the limit, which the page's six digits would put on it: there it would keep the claim
+# its bar breaks.
+RIM = dict(quantities=dict(a=dict(low=0, high=1, best=0.5)), result="r", formula="7.7777704 + 0 * a", claim=["<=", 7.77777])
 # Where a pull lies, as the reading must say it: inside, outside, or at an edge the words round in.
 PULLS = dict(
     wide=[dict(row="a", value=0.7, starts="At every a SciPy tried up to 0.75, ", has="A 0.7 lies inside those stretches."),
@@ -89,9 +101,19 @@ PULLS = dict(
             dict(row="price", value=1000060.5, has="Price 1,000,061 EUR lies outside those stretches.")],
     slit=[dict(row="b", value=0.0008, has="No bar stands at 0.001.")],
     bakery=[dict(row="loaves", value=3.5, has="Loaves 3.5 lies inside that stretch. No bar stands at 3.5."),
-            dict(row="loaves", value=0.24, has="Loaves 0.2 lies inside that stretch. No bar stands at 0.2. The bars either side: 0, worst found")])
+            dict(row="loaves", value=0.24, has="Loaves 0.2 lies inside that stretch. No bar stands at 0.2. The bars either side: 0, worst found")],
+    # Each result beside the limit with the digits that keep it on its own side, and the limit as the claim gives it.
+    harvest=[dict(row="a", value=1, has="the worst 1.884. Even the worst found is at most 1.88417038536.")],
+    uptime=[dict(row="a", value=0.55, has="The bars either side: 0.5, worst found 99.95: at least 99.95 %; 0.57, worst found 99.96: at least 99.95 %.")],
+    dose=[dict(row="a", value=7.779, has="a search found 7.779. The worst found is just over 7.77777.")])
 LINES = dict(
-    leant=dict(a="At the bar nearest what you lean to, 0.07, the worst found is 0.187: at least -1.5."),
+    leant=dict(a="At the bar nearest what you lean to, 0.0714286, the worst found is 0.1874: at least -1.5."),
+    harvest=dict(a="At every setting SciPy tried, even the worst it found was at most 1.88417038536. At the best guess, 0.5, the worst found is "
+                   "1.143: at most 1.88417038536."),
+    uptime=dict(a="At every a SciPy tried from 0.5 on, even the worst it found was at least 99.95 %. At the bar nearest what you lean to, "
+                  "0.571429, the worst found is 99.96: at least 99.95 %."),
+    dose=dict(a="At the bar nearest what you lean to, 2.12154545455, the worst found is 2.122: at most 7.77777."),
+    rim=dict(a="At the best guess, 0.5, the worst found is 7.778: not at most 7.77777."),
     spike=dict(a="At a 0.821274, the only a SciPy tried there that holds, even the worst it found was at least 20."),
     dips=dict(a="At every a SciPy tried from 0.474 to 0.479, even the worst it found was at most -20."),
     slit=dict(a="At every a SciPy tried up to 0.6, and from 0.61 on, even the worst it found was at least -1.5.",
@@ -182,7 +204,7 @@ class LivingFormTests(unittest.TestCase):
                       trough=dict(model=TROUGH), wavy=dict(model=WAVY), narrow=NARROW, apart=APART,
                       spike=dict(model=SPIKE), dips=dict(model=DIPS), slit=dict(model=SLIT), twins=dict(model=TWINS),
                       wide=dict(model=WIDE), crowded=dict(model=CROWDED), price=dict(model=PRICE), prices=dict(model=PRICES), far=FAR,
-                      leant=dict(model=LEANT))
+                      leant=dict(model=LEANT), harvest=dict(model=HARVEST), uptime=dict(model=UPTIME), dose=dict(model=DOSE), rim=dict(model=RIM))
         with tempfile.TemporaryDirectory() as box, patch.object(solving, "FULLER", solving.CODE):
             files = []
             for name, case in cases.items():
@@ -199,7 +221,8 @@ class LivingFormTests(unittest.TestCase):
                     # One quantity held in stretches: the sentence names first the stretch the form's line names first.
                     (row, line), = expected.items()
                     self.assertIn(line.split(", and ")[0].removesuffix(", even the worst"), found.details["says"], name)
-                check = dict(claim=name, solver=found.solver, status=found.status, details=found.details,
+                # The claim's limit as the sentence words it, which the form must write too.
+                check = dict(claim=name, solver=found.solver, status=found.status, details=found.details, limit=f"{case['model']['claim'][1]:,.12g}",
                              words=words, lines=dict(expected=expected, read=LINES.get(name, {})), pulls=PULLS.get(name, []))
                 path.write_text(json.dumps(check, sort_keys=True))
                 files.append(str(path))

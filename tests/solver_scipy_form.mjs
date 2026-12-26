@@ -40,6 +40,7 @@ function asNumbers(shows) {
   for (const rows of [out.reach, out.anyway_reach])
     for (const [name, cells] of Object.entries(rows || {})) if (!options(name)) cells.forEach(cell => { cell[0] = Number(cell[0]); });
   out.holds = {...out.holds, ...Object.fromEntries(Object.entries(out.holds_at || {}).map(([name, pairs]) => [name, pairs.map(pair => pair.map(Number))]))};
+  if (typeof out.result?.claim?.[1] === "string") out.result.claim[1] = Number(out.result.claim[1]);
   return out;
 }
 // A pulled setting written as a bar either side of it is, as "No bar stands at 0. The bars either side: 0, …": the
@@ -52,6 +53,32 @@ function twin(text) {
 const numbers = text => text.match(/(?<![\w.])-?\d[\d,]*(?:\.\d+)?(?:e[-+]\d+)?/g) || [];
 // A stretch written backwards, as "from 0.83 to 0.82", or one number twice: the first such, or null.
 const NUMBER = String.raw`(-?[\d,]+(?:\.\d+)?(?:e[-+]\d+)?)`;
+// Whether a result keeps the claim, as the sentence counts it: within a billionth of the limit it is the limit.
+const keepsClaim = (op, limit, value) => Math.abs(value - limit) <= 1e-9 * Math.max(1, Math.abs(limit)) ? op.endsWith("=")
+  : {"<": value < limit, "<=": value <= limit, ">": value > limit, ">=": value >= limit}[op];
+// A result set beside the limit, as the sentence reads one out (small_model's reading): four significant digits, or
+// every whole digit from a thousand as the form's numbers keep them, and more until it falls on the side of the limit
+// its value falls on. Below a thousandth, with a power of ten.
+function besideWords(op, limit, value) {
+  if (value === 0) return "0";
+  let n = Math.abs(value) >= 1000 ? Math.floor(Math.log10(Math.abs(value))) + 1 : 4;
+  while (n < 12 && keepsClaim(op, limit, Number(value.toPrecision(n))) !== keepsClaim(op, limit, value)) n++;
+  const shown = Number(value.toPrecision(n)) + 0;
+  if (Math.abs(shown) >= 1e-3) return shown.toLocaleString("en-US", {maximumSignificantDigits: n});
+  const [mantissa, power] = shown.toExponential(n - 1).split("e");
+  return `${mantissa.replace(/\.?0+$/, "")}e${power.startsWith("-") ? "-" : "+"}${power.replace(/^[-+]/, "").padStart(2, "0")}`;
+}
+// The claim's words as the form writes them.
+const OPS = {"<": "under", "<=": "at most", ">": "over", ">=": "at least"};
+// A result written against the claim, as "worst found 1.884: at most 1.88417038536", where the words put it on the side
+// its number is not, or a claim whose limit is not written as the claim gives it: the first such, or null.
+function misplaced(text, op, limit, given) {
+  for (const [said, value, words] of text.matchAll(new RegExp(`${NUMBER}: (just over|just under|not at most|not at least|not under|not over|at most|at least|under|over) `, "g")))
+    if (keepsClaim(op, limit, Number(value.replaceAll(",", ""))) === /^(just|not) /.test(words)) return said;
+  for (const [said, written] of text.matchAll(new RegExp(`\\b(?:at most|at least|under|over) ${NUMBER}`, "g")))
+    if (given !== null && written !== given) return said;
+  return null;
+}
 function backwards(text) {
   for (const [said, a, b] of text.matchAll(new RegExp(`from ${NUMBER}(?: [^,.;:]*?)? to ${NUMBER}`, "g")))
     if (!(Number(a.replaceAll(",", "")) < Number(b.replaceAll(",", "")))) return said;
@@ -116,6 +143,9 @@ for (const file of process.argv.slice(2)) {
             holds, said: Array.isArray(said) && said.length === holds.length ? said : null};
   };
   const chart = host.querySelector("div.scipy-chart");
+  // The claim as the sentence words it, its limit with every digit it has to twelve, where the check comes with it.
+  const [op, limit] = shows.result.claim, claimed = check.limit ?? null;
+  const wrong = text => misplaced(text, op, limit, claimed);
 
   rows.forEach((row, t) => {
     if (tabs.length) click(tabs[t]);
@@ -193,9 +223,13 @@ for (const file of process.argv.slice(2)) {
         const at = `${cap(label(row))} ${decide?.whole ? Math.round(cells[0]).toLocaleString("en-US") : snap(cells[0], given.high - given.low)}${given.unit ? " " + given.unit : ""}: `;
         expect(reading.textContent.startsWith(at), `${name}: bar ${i} of ${row} reads its setting as ${JSON.stringify(at)}: ${reading.textContent}`);
       }
-      if (worst !== null) expect(reading.textContent.includes(num(worst)), `${name}: bar ${i} of ${row} reads its worst ${num(worst)}: ${reading.textContent}`);
+      // Each result beside the limit as the sentence reads one out, on the side of the limit it falls on, and the bar's
+      // colour on that side too.
+      if (worst !== null) expect(reading.textContent.includes(besideWords(op, limit, worst)), `${name}: bar ${i} of ${row} reads its worst ${besideWords(op, limit, worst)}: ${reading.textContent}`);
+      if (worst !== null && !code) expect(keepsClaim(op, limit, worst) === !!meets[i], `${name}: bar ${i} of ${row} holds ${worst}, on the other side of ${limit} from its colour`);
       if (best !== null && worst !== null && Math.abs(best - worst) > 1e-9 * Math.max(1, Math.abs(worst)))
-        expect(reading.textContent.includes(num(best)), `${name}: bar ${i} of ${row} reads its best ${num(best)}: ${reading.textContent}`);
+        expect(reading.textContent.includes(besideWords(op, limit, best)), `${name}: bar ${i} of ${row} reads its best ${besideWords(op, limit, best)}: ${reading.textContent}`);
+      expect(!wrong(reading.textContent), `${name}: bar ${i} of ${row} reads ${wrong(reading.textContent)}: ${reading.textContent}`);
       press(chart, "ArrowRight");
     });
     const table = host.querySelector("div.scipy-table");
@@ -205,6 +239,14 @@ for (const file of process.argv.slice(2)) {
     // The key names only marks that are drawn.
     const key = words(host.querySelector("ul.scipy-key"));
     expect(key.includes("your limit") && key.includes("inside your limit"), `${name}: the key names the limit and the colours`);
+    // The limit as the claim gives it: in the key, the verdict and on the chart's scale, whose steps each read apart.
+    if (claimed !== null) expect(key.includes(`your limit: ${OPS[op]} ${claimed}`) && !/^[\d,.]/.test(key.split(`your limit: ${OPS[op]} ${claimed}`)[1] ?? ""),
+                                 `${name}: the key writes the limit as ${OPS[op]} ${claimed}: ${key.slice(0, 200)}`);
+    expect(!wrong(verdict.textContent), `${name}: the verdict reads ${wrong(verdict.textContent)}: ${verdict.textContent}`);
+    const scale = chart.querySelectorAll("text").filter(t => t.getAttribute("text-anchor") === "end" && ["tick", "limit-tick"].includes(t.getAttribute("class")));
+    if (claimed !== null) expect(scale.filter(t => t.getAttribute("class") === "limit-tick").map(t => t.textContent).join() === claimed,
+           `${name}: the chart's scale writes the limit as ${claimed}: ${scale.map(t => t.textContent)}`);
+    expect(new Set(scale.map(t => t.textContent)).size === scale.length, `${name}: two steps of the chart's scale read the same: ${scale.map(t => t.textContent)}`);
     expect(key.includes("where, at every setting SciPy tried, even the worst it found was") === (shows.holds[row] || []).length > 0,
            `${name}: the key names the strip, and what it rests on, only where there is one`);
     // A plan is the best only where every plan was tried or milp proved it; else it is the best a search found. One that
@@ -218,7 +260,7 @@ for (const file of process.argv.slice(2)) {
           made.pull({[row]: value});
           const text = reading.textContent;
           expect(text.startsWith(cap(stretchSaid(r, k))), `${name}: pulled to ${value}, inside ${lo} to ${hi}, the reading names that stretch first: ${text}`);
-          expect(!text.includes(" lies outside ") && !backwards(text) && !twin(text), `${name}: pulled to ${value}, inside ${lo} to ${hi}, the reading says: ${text}`);
+          expect(!text.includes(" lies outside ") && !backwards(text) && !twin(text) && !wrong(text), `${name}: pulled to ${value}, inside ${lo} to ${hi}, the reading says: ${text}`);
         }
       });
       made.pull(null);
@@ -300,7 +342,7 @@ for (const file of process.argv.slice(2)) {
   for (const {row, value, starts, has} of check.pulls || []) {
     made.pull({[row]: value});
     const text = reading.textContent;
-    expect((!starts || text.startsWith(starts)) && (!has || text.includes(has)) && !twin(text),
+    expect((!starts || text.startsWith(starts)) && (!has || text.includes(has)) && !twin(text) && !wrong(text),
            `${name}: pulled ${row} to ${value}, the reading should ${starts ? "start " + JSON.stringify(starts) : ""} ${has ? "say " + JSON.stringify(has) : ""}: ${text}`);
   }
   if (tabs.length) click(tabs[0]);
