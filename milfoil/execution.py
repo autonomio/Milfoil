@@ -2,6 +2,7 @@
 
 from collections import Counter
 from fractions import Fraction
+import json
 from math import isfinite
 import re
 from typing import Literal
@@ -86,6 +87,31 @@ def _number(value, node):
     return value
 
 
+_KEYS = 24
+
+
+def _unknown(index, before, key, value):
+    """Why a path stops in a saved result: the step that is not there, and what is there instead."""
+    where = f"the result of check {index}" + (f" at {json.dumps(before)}" if before else "")
+    step = json.dumps(key)
+    if isinstance(value, dict):
+        keys = [json.dumps(name) for name in value]
+        if not keys:
+            return f"Unknown result path in check {index}: {where} is empty, so it has no key {step}"
+        shown = keys[:_KEYS] + ([f"{len(keys) - _KEYS} more"] if len(keys) > _KEYS else [])
+        return (f"Unknown result path in check {index}: {where} has no key {step}. Its keys are "
+                f"{', '.join(shown[:-1])} and {shown[-1]}" if len(shown) > 1 else
+                f"Unknown result path in check {index}: {where} has no key {step}. Its one key is {shown[0]}")
+    if isinstance(value, list):
+        if not value:
+            return f"Unknown result path in check {index}: {where} is an empty list, so it has no item {step}"
+        return (f"Unknown result path in check {index}: {where} is a list of {len(value)}, so the next step is an "
+                f"index from 0 to {len(value) - 1}, not {step}")
+    kind = ("null" if value is None else "true or false" if isinstance(value, bool) else
+            "a number" if isinstance(value, (int, float)) else "a text")
+    return f"Unknown result path in check {index}: {where} is {kind}, so the path ends there and has no step {step}"
+
+
 def resolve(template, checks):
     """Bind only numbers from successful earlier checks. No expressions or dispatch."""
     sources = {}
@@ -104,13 +130,13 @@ def resolve(template, checks):
             raise ValueError("Reference a successful earlier check by zero-based index and path")
         source = checks[index]
         value = source["response"]["result"]
-        for key in path:
+        for depth, key in enumerate(path):
             if isinstance(value, dict) and isinstance(key, str) and key in value:
                 value = value[key]
             elif isinstance(value, list) and type(key) is int and 0 <= key < len(value):
                 value = value[key]
             else:
-                raise ValueError(f"Unknown result path in check {index}")
+                raise ValueError(_unknown(index, path[:depth], key, value))
         sources[index] = source["receipt_id"]
         return _number(value, node)
 

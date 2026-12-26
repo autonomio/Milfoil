@@ -115,6 +115,19 @@ def _list(names, last="and"):
     return f"{', '.join(others)} {last} {final}" if others else final
 
 
+def _ran(plan):
+    """The quantities a run states or shows: its inputs, its displays and the controls it sweeps, a control that only
+    feeds a projection included."""
+    return plan["inputs"].keys() | plan["displays"].keys() | plan["manifest"]["controls"].keys()
+
+
+def nameable(lens, plan):
+    """What a reading resting on this run may say in stands. Every rule that asks for a name in stands asks only for one
+    of these, so none asks for what another refuses."""
+    # An output this run leaves out may still be what the joined figure shows.
+    return _ran(plan) | model(lens).SPEC["outputs"].keys()
+
+
 def _wrong(look, own):
     """What keeps one reading from resting on its lens. Every fault at once, so one reply can mend them all."""
     if look.check not in own:
@@ -128,9 +141,7 @@ def _wrong(look, own):
     elif not receipt["result"]["rows"]:
         yield f"check {look.check} kept no rows to draw. Set sweep.retain"
     named = [item.quantity for item in look.stands]
-    # An output this run leaves out may still be what the joined figure shows.
-    ran = plan["inputs"].keys() | plan["displays"].keys()
-    known = ran | model(look.lens).SPEC["outputs"].keys()
+    ran, known = _ran(plan), nameable(look.lens, plan)
     if len(set(named)) != len(named) or not set(named) <= known:
         yield f"stands names each quantity once, from {_list(sorted(known))}"
     if missing := [key for key in dict.fromkeys([*_given(receipt), look.display]) if key in known and key not in named]:
@@ -185,15 +196,19 @@ def validate(answer, checks):
     _raise(_faults(answer, checks))
 
 
-def _unnamed(answer, manifest):
-    """What the axes of the joined figure show that no reading has put in the topic's words."""
+def _unnamed(answer, manifest, found):
+    """What the axes of the joined figure show that no reading has put in the topic's words.
+
+    It asks only for what that reading may name, from its own run. An axis its own run never had keeps its own name."""
     stages = {"": manifest["model"]} | {step["name"]: step["model"] for step in manifest["steps"]}
     said = terms(answer.model_dump(include={"through", "together"}), answer.together.check, manifest)
+    rests = {look.lens: found[look.check][1]["plan"] for look in answer.through if look.check in found}
     for key in dict.fromkeys([answer.together.display, *_swept(manifest)]):
         stage, _, quantity = key.rpartition(".")
-        if key not in said and stage in stages:
+        lens = stages.get(stage)
+        if key not in said and lens in rests and quantity in nameable(lens, rests[lens]):
             yield (f"The joined figure shows {key}, so say what {quantity} is in this topic in stands of the reading of "
-                   f"{stages[stage]}.")
+                   f"{lens}.")
 
 
 def account(answer, checks, lenses, broken=()):
@@ -221,7 +236,7 @@ def account(answer, checks, lenses, broken=()):
         elif not set(due) <= set(found.get(answer.together.check, ((), None))[0]):
             problems.append("together rests on the check that joins every lens.")
         else:
-            problems += _unnamed(answer, found[answer.together.check][1]["plan"]["manifest"])
+            problems += _unnamed(answer, found[answer.together.check][1]["plan"]["manifest"], found)
     elif answer.together:
         problems.append("One lens has nothing to join, so together is null.")
     _raise(problems)

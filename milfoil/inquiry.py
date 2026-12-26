@@ -444,8 +444,9 @@ For each lens on its own:
    the reader understands, and keep the rest in fixed.
 4. Give the reading in answer.through: lens, check, display, stands, sees and blind.
 display is the output the reading rests on. Milfoil draws it beside the reading. stands says what
-each quantity is in this topic: every input you set or sweep, the display, and any other output
-of this lens that the joined figure shows. An input left at 0 needs none. means is a short noun
+each quantity is in this topic: every input you set or sweep, a control that only feeds
+projections too, the display, and any other output of this lens that the joined figure shows.
+An input left at 0 needs none. means is a short noun
 phrase that labels the figure and fits inside a sentence, such as the calm one's temper. unit is
 what one step of the same number counts there, in one to three words, or "". It never repeats
 means and is never a range. The number never changes, so a share from 0 to 1 is not a percentage
@@ -1452,6 +1453,20 @@ def _found(turn, findings):
                          "it found there, a counterexample or that it could not decide included.")
 
 
+# How much of a refusal its event keeps: enough to tell afterwards what went wrong, never a whole reply.
+_SAID = 600
+_UNCHANGED = ("This reply is the same as the one refused just before it, so it is refused for the same reason. Change what "
+              "the refusal names.")
+
+
+def _problem(error):
+    """What a refusal says. A malformed reply gives only where and why, never what it held."""
+    if isinstance(error, ValidationError):
+        issues = error.errors(include_input=False, include_url=False)
+        return ", ".join(f"{e['loc']} {e['msg']}" for e in issues[:8])
+    return str(error)
+
+
 def _calculate(check, request, activity, index, **links):
     with destination():
         response = agent.run(request)
@@ -1459,7 +1474,8 @@ def _calculate(check, request, activity, index, **links):
                   receipt_id=digest([request, response]), **links)
     summary = execution.check_record(record)
     if not response["ok"]:
-        activity.report("check_failed", index=index, reason=response["error"], **summary)
+        activity.report("check_failed", index=index, reason=response["error"],
+                        message=str(response.get("message", ""))[:_SAID], **summary)
         mend = _mend(request, response["message"])
         raise ValueError(f"Correct the {request['operation']} request. {response['message']}" +
                          ("." if mend and response["message"][-1:].isalnum() else "") + mend)
@@ -1476,12 +1492,13 @@ def _calculate(check, request, activity, index, **links):
     for row in rows:
         if row["status"] == "error":
             name, fault = row["solver"], row["details"].get("fault")
-            activity.report("check_failed", index=index, reason="solver_fault" if fault else "solver_error", **summary)
             message = (f"Milfoil itself failed running {name} for {row['claim_id']}: {fault}: "
                        f"{row['details'].get('error', '')}. That is Milfoil's own failure, not something to correct in "
                        f"what you sent. Put the question to {name} another way and send it again. Once Milfoil has "
                        f"failed on two different claims {name} read, you may pause it." if fault else
                        f"Correct {name} for {row['claim_id']}. {row['details']}")
+            activity.report("check_failed", index=index, reason="solver_fault" if fault else "solver_error",
+                            message=message[:_SAID], **summary)
             raise _Faulted(message, faults) if faults else ValueError(message)
     activity.report("executed", index=index, **summary)
     return record
@@ -1905,6 +1922,8 @@ class Inquiry:
         # process. Another process can still be answering in a shared local database.
         self.events = EventLog(self.db, self.lock, recover=monitored if recover is None else recover)
         self.activity = None
+        # The digest of the reply refused last, so a reply sent again unchanged is told so.
+        self.refused = None
         self.db.execute("CREATE TABLE IF NOT EXISTS inquiries(id TEXT PRIMARY KEY, updated REAL, title TEXT, body TEXT)")
         # A deleted inquiry waits here until its repository copy is removed, so a restart cannot leave it behind.
         self.db.execute("CREATE TABLE IF NOT EXISTS deleted(id TEXT PRIMARY KEY, at REAL)")
@@ -2075,10 +2094,11 @@ class Inquiry:
         with self.lock:
             try:
                 event = Action.model_validate(payload)
-            except ValidationError:
+            except ValidationError as error:
                 if (isinstance(payload, dict) and payload.get("action") == "respond"
                         and payload.get("revision") == self.revision and self.book["phase"] == "waiting"):
-                    self._reply_activity().report("reply_rejected", error="ValidationError")
+                    self._reply_activity().report("reply_rejected", error="ValidationError",
+                                                  message=_problem(error)[:_SAID])
                 raise
             if event.revision != self.revision:
                 raise Conflict("The inquiry changed. Read the latest turn and retry.")
@@ -2121,12 +2141,20 @@ class Inquiry:
             elif book["phase"] in ("thinking", "checking", "waiting") and not paused:
                 if action != "respond" or self.responder:
                     raise ValueError("Wait for the current turn to finish")
+                sent = digest(event.reply.model_dump(mode="json")) if event.reply else None
                 try:
                     if not event.reply:
                         raise ValueError("Include the agent reply")
-                    return self._respond(event.reply)
+                    state = self._respond(event.reply)
+                    self.refused = None
+                    return state
                 except ValueError as error:
-                    self._reply_activity().report("reply_rejected", error=type(error).__name__)
+                    unchanged = sent is not None and sent == self.refused
+                    self.refused = sent
+                    self._reply_activity().report("reply_rejected", error=type(error).__name__,
+                                                  message=_problem(error)[:_SAID], **({"unchanged": True} if unchanged else {}))
+                    if unchanged and type(error) is ValueError:
+                        raise ValueError(f"{_UNCHANGED} {error}") from error
                     raise
             elif action == "delete":
                 self._delete(event.thread)
@@ -2377,9 +2405,9 @@ class Inquiry:
                     seen[key] = index - 1
                     requests.append(request)
                     links.append(sources)
-                except ValueError:
+                except ValueError as error:
                     activity.report("check_rejected", index=index, reason="request_validation",
-                                    draft_id=digest(c.request_json))
+                                    draft_id=digest(c.request_json), message=_problem(error)[:_SAID])
                     raise
             try:
                 _coverage(design, previous + requests, reply.limits, partial=reply.partial, new=True, broken=_broken(turn),
@@ -2528,6 +2556,15 @@ class Inquiry:
             ticket.general(item.topic, private, item.lens)
         return [ticket.file(item.lens, faults[item.lens], item.topic.strip()) for item in items]
 
+    def _last_try(self, reply, retries):
+        """Before the last try of a turn whose checks are all in, a batch that cannot be mended can give way to an answer
+        from the checks already saved. That answer meets every rule any answer meets."""
+        turn = self.book["turns"][-1]
+        if retries < 2 or not getattr(reply, "checks", None) or not turn["checks"] or turn.get("partial"):
+            return ""
+        return (f" This is the last try. If these checks cannot be mended, send checks [] and answer from the "
+                f"{len(turn['checks'])} checks already saved, if they hold what the answer needs.")
+
     def recall(self, request):
         with self.lock:
             if self.project:
@@ -2570,17 +2607,18 @@ class Inquiry:
                     correction, rejected, retries = None, None, 0
                 except ValueError as error:
                     retries += 1
+                    sent = reply.model_dump() if reply else None
+                    unchanged = sent is not None and sent == rejected
+                    problem = _problem(error)
                     if activity:
-                        activity.report("reply_rejected", error=type(error).__name__, retry=retries <= 2)
+                        activity.report("reply_rejected", error=type(error).__name__, retry=retries <= 2,
+                                        message=problem[:_SAID], **({"unchanged": True} if unchanged else {}))
                     if retries > 2:
                         raise
-                    rejected = reply.model_dump() if reply else None
-                    problem = str(error)
-                    if isinstance(error, ValidationError):
-                        issues = error.errors(include_input=False, include_url=False)
-                        problem = ", ".join(f"{e['loc']} {e['msg']}" for e in issues[:8])
+                    rejected = sent
                     # A reply with six readings may have a fault in each. One message names them all.
-                    correction = f"Your previous reply was rejected. Correct these issues: {problem[:4800]}"
+                    correction = (f"Your previous reply was rejected. {_UNCHANGED + ' ' if unchanged else ''}"
+                                  f"Correct these issues: {problem[:4800]}{self._last_try(reply, retries)}")
         except Exception as error:
             with self.lock:
                 if activity and activity.stopping.is_set():
