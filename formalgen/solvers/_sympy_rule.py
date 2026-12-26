@@ -31,6 +31,10 @@ ROOTS = 4  # The most ways back one quantity may have.
 # the others once, so a top with more terms cannot be written in one tree of NODES parts.
 TERMS = NODES // 2
 OPERATIONS = 120  # The most operations SymPy cancels or simplifies at once.
+# The most terms the top and bottom of a fraction may multiply out to, together, for the chart search to cancel it. The
+# operations do not bound a cancel: 1/(a + exp(-0.0306*t)) + … over four rates is 61 operations, its top and bottom 141
+# terms, and one cancel of it took 1.2 s, of eight rates 8 s. The largest of the 151 models' cancels had 52 terms.
+CANCEL = 100
 # The most bits of an exact number SymPy works out from a number to a power. The formula may write 0.99999**1200, of
 # 20,400 bits, but a held quantity in the power can make it 0.99999**31536000, of 500 million.
 BITS = 1 << 16
@@ -401,10 +405,42 @@ def _stretches(sp, x, low, high):
     return found
 
 
+def _most(e):
+    """At most how many terms e multiplies out to, from its shape alone: a sum adds its parts' terms, a product multiplies
+    them, and a whole power n of k terms gives at most n + k - 1 choose k - 1. Past a power of 64, of two terms or more,
+    it is not said: inf."""
+    if e.is_Add:
+        return sum(_most(part) for part in e.args)
+    if e.is_Mul:
+        return math.prod(_most(part) for part in e.args)
+    if e.is_Pow and e.exp.is_Integer and e.exp > 0:
+        k = _most(e.base)
+        return 1 if k == 1 else math.inf if e.exp > 64 or k == math.inf else math.comb(int(e.exp) + k - 1, k - 1)
+    return 1
+
+
 def _cancelled(sp, e):
-    """e as one cancelled fraction, each steep part one unknown, or None where it has more operations than SymPy cancels
-    at once."""
-    return None if sp.count_ops(e) > OPERATIONS else tamed(sp, e, sp.cancel)
+    """e as one cancelled fraction, or None where it has more operations than SymPy cancels at once, or its top and bottom
+    multiply out to more than CANCEL terms. Each function, root and power by a quantity is one unknown of its own, as in
+    sympy.py's own _cancelled: SymPy would otherwise take 2**(t/127) to the 10th for 0.5**(t/12.7), and a cancel of three
+    such fractions took 23 s. The terms are counted from the shape first, and multiplied out only where that says more
+    than CANCEL, as it says of some powers that come to far fewer; past four times that, they are not multiplied out,
+    for multiplying out takes as long as the cancel: of the 151 models' cancels, the shape said at most 384."""
+    if sp.count_ops(e) > OPERATIONS:
+        return None
+    plain, back = opaque(sp, e)
+    top, bottom = sp.fraction(sp.together(plain))
+    most = _most(top) + _most(bottom)
+    if most > CANCEL:
+        if most > 4 * CANCEL:
+            return None
+        names = sorted(plain.free_symbols, key=sp.default_sort_key)
+        try:
+            if len(sp.Poly(top, *names).terms()) + len(sp.Poly(bottom, *names).terms()) > CANCEL:
+                return None
+        except sp.PolynomialError:
+            return None
+    return sp.cancel(plain).xreplace(back)
 
 
 def _strict(values):

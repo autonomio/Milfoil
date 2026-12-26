@@ -1765,6 +1765,43 @@ class Stalls(unittest.TestCase):
         self.assertIn("It comes down to 8.03284*exp(173*t/1000) > dose.", found[2]["details"]["says"])  # 5*exp(0.4741)
 
 
+    def test_the_chart_search_cancels_no_fraction_its_top_and_bottom_would_take_minutes_to_multiply_out(self):
+        import sympy as sp
+
+        # The fourth review's: three powers of a half by a quantity, 1/(a + 0.5**(t/12.7)) + ..., ran the chart search's
+        # cancel past a minute, for SymPy took 0.5**(t/12.7) as 2**(t/127) to the 10th. Each such power is one unknown to
+        # the cancel now, but a sum of fractions still multiplies out to hundreds of terms: 1/(a + exp(-0.0306*t)) + ... is
+        # 61 operations with four of them, and one cancel of it took 1.2 s, of eight 8 s. In a process of its own, with 30
+        # seconds of computing, where it takes about 3.
+        script = ("import json, sys, resource; resource.setrlimit(resource.RLIMIT_CPU, (30, 30)); sys.path.insert(0, 'tests'); "
+                  "from test_solver_sympy import _evidence; print(json.dumps(_evidence(json.loads(sys.argv[1]))['status']))")
+        quantities = {"a": {"low": 0.1, "high": 2}, "t": {"low": 1, "high": 50}}
+        spec = {"quantities": quantities, "result": "r", "formula": "1/(a + 0.5**(t/5.27)) + 1/(a + 0.5**(t/12.7)) + 1/(a + 0.5**(t/30.1))",
+                "claim": ["<", 3]}
+        done = subprocess.run([sys.executable, "-c", script, json.dumps(spec)], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, '"inconclusive"'), done.stderr[-600:])
+        # Here a cancel of a fraction whose bottom is a product of more than four sums fails at once.
+        real, taken = sp.cancel, []
+
+        def cancel(e, *args, **kwargs):
+            sums = {part for part in sp.Mul.make_args(sp.fraction(sp.together(e))[1]) for part in [part.as_base_exp()[0]] if part.is_Add}
+            if len(sums) > 4:
+                taken.append(f"sp.cancel over {len(sums)} sums: {str(e)[:80]}")
+                raise AssertionError(taken[-1])
+            return real(e, *args, **kwargs)
+        rates = (0.0866, 0.0353, 0.0284, 0.0343, 0.0155, 0.0432, 0.0219, 0.0901)
+        specs = [{"quantities": quantities, "result": "r", "formula": " + ".join(f"1/(a + exp(-{k}*t))" for k in rates[:count]),
+                  "claim": ["<", count / 2]} for count in (4, 8)]
+        with patch.object(sp, "cancel", cancel):
+            found = [_evidence(spec) for spec in specs]
+        self.assertEqual(taken, [])
+        self.assertEqual([one["status"] for one in found], ["counterexample", "counterexample"], [one["details"].get("says") for one in found])
+        # What the shape says of a fraction's terms, before anything is multiplied out.
+        a, b, c = sp.symbols("a b c")
+        self.assertEqual(R._most((a + b) ** 3 * (a + c) + 1), 4 * 2 + 1)
+        self.assertEqual(R._most((a + b + c) ** 70), math.inf)
+
+
 class FormTests(unittest.TestCase):
     """SymPy's living form (milfoil/web/solvers/sympy.js), driven in node with what SymPy returns now."""
 
