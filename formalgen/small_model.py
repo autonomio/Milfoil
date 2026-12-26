@@ -335,7 +335,13 @@ class Model:
         for row in self.data:
             name = row["of"]
             if name != self.result and name not in self.free:
-                raise ValueError(f"Results need a quantity with a range or {self.result}, not {str(name)[:60]!r}")
+                *rest, last = [*self.free, self.result]
+                where = f"{', '.join(rest)} or {last}" if rest else last
+                if isinstance(name, str) and name in self.quantities:
+                    raise ValueError(f"{name} is fixed at {self.quantities[name]['low']:g}, so a result on it narrows nothing. "
+                                     f"Give {name} a range, low below high, for the result to narrow, or put the result on "
+                                     f"{where}")
+                raise ValueError(f"{str(name)[:60]} is not a quantity of this model. Put the result on {where}")
             if self.choices and name in (self.result, *self.choices):
                 raise ValueError(f"Results on {name} depend on a choice. Give results on what is unknown, or set low and high of "
                                  f"{', '.join(self.choices)} to the value it had")
