@@ -206,7 +206,10 @@ def _execute(request, trusted_base):
         for claim in request.claims for stage in claim.stages for name in stage.solvers
     ):
         raise ValueError(f"{' and '.join(card.library for card in trusted)} require a trusted plan and a host-supplied --trusted-base")
-    return evaluate_plan(args, base=trusted_base)
+    from .experiments import engine_identity
+
+    # An evaluation names its engine as an experiment's plan does, so a replay can tell what made it.
+    return evaluate_plan(args, base=trusted_base) | {"engine": engine_identity(claims=True)}
 
 
 def _failure(error, message):

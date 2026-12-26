@@ -16,7 +16,7 @@ from milfoil import __version__, agent
 from test_inquiry import DISCUSSION, found, without_lenses
 from milfoil.inquiry import Inquiry, Reply
 from milfoil.manifest import canonical, digest
-from milfoil.portable import compare_receipt, pack, replay, unpack
+from milfoil.portable import _check_receipt, compare_receipt, judge, pack, replay, unpack
 from milfoil.workbench import API, Conflict, experiments, serve
 
 
@@ -145,7 +145,36 @@ class PortableTests(unittest.TestCase):
         outcome, reason = compare_receipt(recorded, richer)
         self.assertEqual(outcome, "details_changed")
         self.assertIn("reaches the verdict it recorded", reason)
-        self.assertEqual(compare_receipt(recorded, dict(richer, result=evidence("proved", "Holds.")))[0], "mismatch")
+        self.assertEqual(compare_receipt(recorded, dict(richer, result=evidence("supported", "Holds.")))[0], "mismatch")
+
+    def test_an_evaluation_names_its_engine_and_a_receipt_made_before_that_still_reads_and_matches(self):
+        request = dict(version="milfoil/v1", operation="evaluate", claims=[dict(
+            id="answer", stages=[dict(solvers=["sympy"])], parameters=dict(model=dict(
+                formula="2 * x - 1", result="margin", unit="m", claim=[">=", 0],
+                quantities=dict(x=dict(low=0, best=1, high=2, unit="m")))))])
+        response = agent.run(request)
+        engine = response["result"]["engine"]
+        self.assertEqual((engine["milfoil"], engine["dependencies"]["sympy"] is not None), (__version__, True))
+        self.assertEqual(engine, agent.run(request)["result"]["engine"])  # Replay in the same runtime still matches.
+        design = dict(lenses=[], solvers=["sympy"], rubric="")
+        older = deepcopy(response)
+        del older["result"]["engine"]
+        for recorded in (response, older):  # Both a receipt with its engine and one made before engines read.
+            check = dict(purpose="Margin", request=request, response=recorded, receipt_id=digest([request, recorded]))
+            _check_receipt(check, design, [])
+            self.assertEqual(judge(check, response), (True, "matched", "Exact receipt match"))
+        newer = deepcopy(response)
+        newer["result"]["engine"]["milfoil"] = "0.1.0.dev9999"
+        check = dict(purpose="Margin", request=request, response=response, receipt_id=digest([request, response]))
+        matched, outcome, reason = judge(check, newer)
+        self.assertEqual((matched, outcome), (False, "older_engine"))
+        self.assertIn(f"made by Milfoil {__version__} and this is Milfoil 0.1.0.dev9999", reason)
+        newer["result"]["profiles"]["mathematical_possibility"][0]["evidence"][0]["status"] = "supported"
+        self.assertEqual(judge(check, newer)[1], "older_engine_changed")
+        broken = deepcopy(response)
+        broken["result"]["engine"] = "made here"
+        with self.assertRaises(ValueError):
+            _check_receipt(dict(check, response=broken, receipt_id=digest([request, broken])), design, [])
 
     def test_journal_survives_import_and_fork_without_rewriting_old_turns(self):
         send(self.desk, "turn", text="What if inflow doubles?")
