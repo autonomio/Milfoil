@@ -112,7 +112,7 @@ class LibraryTests(unittest.TestCase):
         for text in (f"[{read[0]}, percolation:99999]", "[Percolation:99999]", "[percolation: 99999]", "[see percolation:99999]",
                      "[voting:12]", "[percolation:99999.]", f"[{read[0]}, 99999]", "[percolation:99998-99999]", f"[{read[0]}–99999]",
                      f"[{read[0]} and 99999]", f"[{read[0]}; 99999]", f"[{read[0]}, {read[1][12:]}, and 99999]", f"[{read[0]} to 99999]",
-                     f"[{read[0]} 99999]"):
+                     f"[{read[0]} 99999]", f"[{read[0]}--{int(read[0][12:]) + 90}]"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "was not read"):
                 library.check(answer("It vanishes " + text), sources)
 
@@ -129,6 +129,9 @@ class LibraryTests(unittest.TestCase):
                      'They found "no effect" in approx. 40 networks [percolation:1].', 'They found "no effect" (Eqs. 3 and 4) [percolation:1].',
                      'They found "no effect" in the work of approx. Ten groups [percolation:1].', '- [percolation:1]: "no effect"',
                      'The threshold vanishes [percolation:1]. [percolation:2] says "no effect".',
+                     '(The threshold vanishes [percolation:1].) [percolation:2] says "no effect".',
+                     '**It vanishes [percolation:1].** [percolation:2] says "no effect".',
+                     '"threshold vanishes" [percolation:1], unlike [percolation:2], "a finite threshold" [percolation:2] and "a finite threshold" [percolation:1]',
                      '- It vanishes [percolation:1]\n- [percolation:2] says "no effect"',
                      'It vanishes. [percolation:1] says "no effect".', '"no effect" [percolation:1]\nIt vanishes.', '"No effect."\n[percolation:1]',
                      'They found "no effect" in what they\nread [percolation:1].', '"no *effect*" [percolation:1]',
@@ -144,6 +147,7 @@ class LibraryTests(unittest.TestCase):
                      '"threshold vanishes" [percolation:1]. Some call this "herd immunity".',
                      'It "vanishes." [percolation:1] Some call this "herd immunity".', 'It vanishes [percolation:1].\n- "Herd immunity" is a name.',
                      '"threshold vanishes" [percolation:1], whereas [percolation:2] says "a finite threshold" and [percolation:1] agrees',
+                     'Hubs restore "a finite threshold" [percolation:1],\n[percolation:2].',
                      '[percolation:1] says "threshold vanishes", [percolation:2] says "a finite threshold" and [percolation:1] agrees',
                      '[percolation:1] says "threshold vanishes" while [percolation:2] says "a finite threshold"',
                      '"the epidemic threshold *vanishes*" [percolation:1]', '"the **epidemic threshold** vanishes" [percolation:1]',
