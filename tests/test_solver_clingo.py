@@ -1176,22 +1176,38 @@ class FourthReviewTests(unittest.TestCase):
         self.assertEqual(len(written), 1)
         self.assertEqual(listed, [str(atom) for atom in sorted(atoms, key=lambda atom: atom.arguments[1].number)])
 
-    # J. clingo's own work to order terms the rules nest deeper step after step is declined, since nothing counts it.
+    # J. clingo orders two terms at a cost of the square of how deep they are, wherever a rule compares them or takes
+    # their #min or #max. Orderings of terms the rules can nest deeper than 16 levels go through Milfoil's own functions
+    # as clingo grounds them, which count that work from how deep each term came out, so what the rules nest only so
+    # deep answers, however they could nest it.
 
-    def test_ordering_terms_nested_deeper_step_after_step_is_declined(self):
-        # The review's input, ten terms grown together and compared: 32 CPU-s at 10,000 deep, and past the limit at
-        # 30,000, with every count far inside its own. Declined the same at any depth, for the rules alone say it.
+    def test_terms_nested_deep_are_ordered_within_a_count_of_the_work_their_depth_takes(self):
         grown = ",".join(f"X{k}" for k in range(1, 11))
-        ten = binding([f"t({','.join(f'r{k}' for k in range(1, 11))},0)."],
-                      [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < 300.",
-                       *[f"d(X{k}) :- t({grown},300)." for k in range(1, 11)], "q :- d(X), d(Y), Y < X."], ask=["q/0"])
-        self.refused(ten, "Rule 12 orders with < terms that the rules nest deeper step after step, as they do in argument")
+
+        def ten(depth):
+            """The review's input: ten terms grown together and compared, 32 CPU-s on main at 10,000 deep."""
+            return binding([f"t({','.join(f'r{k}' for k in range(1, 11))},0)."],
+                           [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < {depth}.",
+                            *[f"d(X{k}) :- t({grown},{depth})." for k in range(1, 11)], "q :- d(X), d(Y), Y < X."], ask=["q/0"])
+
+        self.stopped(ten(30000), "Rule 12 orders with < terms nested 30,000 deep, as the rules built them")
         lists = ["list(c(X,L),N+1) :- list(L,N), item(X), N < 3."]
         facts = ["item(1..2).", "list(nil,0)."]
-        self.refused(binding(facts, [*lists, "top(M) :- M = #max { A : list(A,_) }."], ask=["top/1"]),
-                     "Rule 2 takes the largest of terms that the rules nest deeper step after step, as they do in argument 1 of list/2")
-        self.refused(binding(["p(a)."], ["p(Y) :- p(X), Y = f(X), not stop(X).", "stop(X) :- p(X), X = f(f(f(_))).",
-                                         "q(X,Y) :- p(X), p(Y), X < Y."], ask=["q/2"]), "Rule 3 orders with <")
+        # Recursions that stop shallow, which #221 declined where main before it answered them in 0.1 to 0.2 s, and
+        # #222 (1): a term built with an offset, as N+1 is, read as deep as it came out.
+        for question, says in ((ten(300), "q"),
+                               (binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 3.", "q :- t(X,1), t(Y,2), X < Y."], ask=["q/0"]), "q"),
+                               (binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 1000.", "early(X) :- t(X,N), N < 2.",
+                                                      "q :- early(X), early(Y), X < Y."], ask=["q/0"]), "q"),
+                               (binding(["p(a)."], ["p(f(X)) :- p(X), X = a.", "q(X,Y) :- p(X), p(Y), X < Y."], ask=["q/2"]),
+                                "q(a,f(a))"),
+                               (binding(facts, [*lists, "top(M) :- M = #max { A : list(A,_) }."], ask=["top/1"]),
+                                "top(c(2,c(2,c(2,nil))))"),
+                               (binding(facts, [*lists, "bad(N) :- list(c(X,c(Y,_)),N), X > Y."], ask=["bad/1"]), "bad(2) and bad(3)")):
+            with self.subTest(rule=question["rules"][-1]["text"]):
+                evidence = run(question)
+                self.assertEqual(evidence.status, "supported", evidence.details)
+                self.assertIn(f"leave open, {says}.", evidence.details["says"])
         # Terms that do not grow at each step, or that are only compared with something small, are ordered as written.
         blocks = binding(["block(a;b).", "time(0..2).", "holds(on(a,b),0).", "holds(on(b,table),0)."],
                          ["{ move(X,Y,T) : block(X), block(Y) } 1 :- time(T).", "holds(on(X,Y),T+1) :- move(X,Y,T).",
@@ -1208,7 +1224,7 @@ class FourthReviewTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class FifthReviewTests(unittest.TestCase):
-    """What the review of #221 and a fifth review found, fixed, and kept fixed here, with issue #222."""
+    """What the review of #221 and a fifth review found, fixed, and kept fixed here, with issues #222 and #224."""
 
     stopped = GuardReviewTests.stopped
 
@@ -1504,6 +1520,55 @@ class FifthReviewTests(unittest.TestCase):
         error = self.refused(binding(["a."], ["b :- a, not c(a)."], ask=["b/0"]), "reads c/1").details["error"]
         self.assertIn("declare it in unknowns, such as { c(...) }. If it is so, state it as a fact", error)
         self.assertNotIn("}..", error)
+
+
+    # J2. A chain of 48 rules nests a term 9,120 deep without a cycle, and ordering ten such terms took 23.6 CPU-s on
+    # main, and 25 the 120-s backstop. The work is counted from the terms as clingo built them, so no cycle is needed.
+
+    def test_depth_a_chain_of_rules_builds_without_a_cycle_is_counted_as_built(self):
+        def chain(values):
+            wrapped = "f(" * 190 + "X" + ")" * 190
+            return binding([f"b(1..{values})."], [f"d1({wrapped}) :- b(X).", *[f"d{k + 1}({wrapped}) :- d{k}(X)." for k in range(1, 48)],
+                                                  "q :- d48(X), d48(Y), Y < X."], ask=["q/0"])
+
+        self.assertEqual(run(chain(2)).status, "supported")
+        self.stopped(chain(10), "Rule 49 orders with < terms nested 9,120 deep, as the rules built them")
+
+    # #222 (2). A comparison in the condition of a set in a body is counted as one in the body itself is.
+
+    def test_an_ordering_in_the_condition_of_a_set_is_counted_too(self):
+        rules = ["t(f(X),N+1) :- t(X,N), N < 40000.", "d(X) :- t(X,40000).", "ok :- t(a,0).", ":- 1 { d(X) : d(X), d(Y), Y < X }."]
+        self.stopped(binding(["t(a,0).", "t(b,0)."], rules, ask=["ok/0"]), "Rule 4 orders with < terms nested 40,000 deep")
+
+    # The #max of terms nested deep costs clingo the square of their depth for each pair of elements that can go either
+    # way: ten 3,001 levels deep took it 23.9 s to ground, and ten 1,001 deep 2.3 s.
+
+    def test_the_largest_of_terms_nested_deep_is_counted_as_clingo_takes_it(self):
+        def chosen(depth):
+            return binding(["r(1..10)."], ["t(r(K),0) :- r(K).", f"t(f(X),N+1) :- t(X,N), N < {depth}.", f"d(X) :- t(X,{depth}).",
+                                           "{ e(X) } :- d(X).", "m(M) :- M = #max { X : e(X) }."], ask=["m/1"])
+
+        self.assertEqual(run(chosen(20)).status, "supported")
+        self.stopped(chosen(3000), "Rule 5 takes the largest of terms nested 3,001 deep, as the rules built them")
+
+    # #224. Terms grown in many places at once are read in time with the places: 80 of them took main's check of how
+    # deep they grow past the backstop, and 0.1 s here.
+
+    def test_terms_grown_in_many_places_at_once_are_read_in_time_with_the_places(self):
+        grown = lambda term: ",".join([term] * 80)
+        for asked in (f"q(N) :- p({grown('_')},N), N > 1.", f"q(N) :- p(X,{grown('_')[2:]},N), p(Y,{grown('_')[2:]},M), X < Y."):
+            with self.subTest(rule=asked), patch.object(engine, "SECONDS", 10):
+                evidence = run(binding([f"p({grown('a')},0)."], [f"p({grown('f(X)')},N+1) :- p({grown('X')},N), N < 3.", asked],
+                                       ask=["q/1"]))
+                self.assertEqual(evidence.status, "supported", evidence.details)
+
+    # = with _ on one side, as X = f(f(f(_))), only tests an X given elsewhere. Milfoil's own check of what a rule reads
+    # took it to give X a value, and clingo could not ground the check.
+
+    def test_an_assignment_with_an_anonymous_variable_only_tests(self):
+        evidence = run(binding(["p(a).", "p(f(f(f(a))))."], ["stop(X) :- p(X), X = f(f(f(_)))."], ask=["stop/1"]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        self.assertIn("leave open, stop(f(f(f(a)))).", evidence.details["says"])
 
 
 @unittest.skipUnless(HAVE, "clingo is not installed")

@@ -10,7 +10,6 @@ loads with this file, so it can be found without loading clingo.
 """
 
 import array
-import collections
 import itertools
 import json
 import re
@@ -31,6 +30,7 @@ SILENT = 64  # facts nobody stated that are tried, one at a time
 TRIES = 512  # a fact tried in one combination of the unknowns, counted for all of them together
 LARGEST = 10**8  # for a number written in the input
 WRAP = 10**9  # a number this large means clingo's own numbers may have wrapped round past 2,147,483,647
+ORDERS = 1_000_000_000  # steps of clingo's ordering of terms the rules nest deep, for the whole job: about 5 s of its work
 
 C = A = None  # clingo and clingo.ast, loaded before the files close
 
@@ -331,7 +331,13 @@ class Program:
                     (signature.rsplit("/", 1) for signature in job["ask"])]
         self.claim = self._claim(job.get("claim"))
         self._check()
-        _ordered(self.entries)
+        # Each ordering of terms the rules can nest deep goes through Milfoil's own count as clingo grounds it, in every
+        # copy Milfoil makes of its rule. Where no rule orders anything, nothing is read for it.
+        rules = [item for item in self.entries if item["section"] == "rules"]
+        if any(_orders(statement) for item in rules for statement in item["statements"]):
+            bounds = _bounds(self.items)
+            for item in rules:
+                item["statements"] = [_measured(statement, item["where"], bounds) for statement in item["statements"]]
 
     def _facts(self, item):
         for statement in item["statements"]:
@@ -429,31 +435,48 @@ class Program:
 
 # Terms the rules build on themselves. clingo orders two terms argument by argument, and where the first is not the
 # smaller it goes down both again the other way round, so ordering two terms nested D deep that differ near the bottom
-# costs it about D * D steps: 32 CPU-s for ten such terms 10,000 deep, compared each with each, while every count stays
-# far inside its limit. Nothing Milfoil counts sees that work, so a rule that orders such terms is declined before clingo
-# starts. Whether they can grow without end is read from the rules alone: each place an argument of an atom stands in, the
-# places its values come from, and how much deeper a rule nests them, with a cycle that nests them deeper each time round.
+# costs it about D * D steps of about 5 ns: half a second for two terms 9,120 deep, while every count stays far inside
+# its limit. A #min or a #max over terms that may or may not be so orders each against the others, three times over. So
+# each comparison with <, <=, > or >= of two terms the rules can nest deeper than SHALLOW, and each #min or #max over
+# such terms, goes through a function of Milfoil's own as clingo grounds it (_held_order, _weighed). The function reads
+# how deep the terms clingo built are, counts the work before clingo does it, and stops the job past ORDERS steps. So
+# what was built decides, not what the rules could build: terms that stop shallow are ordered as written, however the
+# rules build them. How deep a term can be is read from the rules alone (_bounds), only to leave the comparisons of
+# shallow terms as clingo has them: each place an argument of an atom stands in, the places its values come from, and
+# how much deeper a rule nests them.
 
 _ORDERS = {"LessThan": "<", "LessEqual": "<=", "GreaterThan": ">", "GreaterEqual": ">="}
+_CODES = ("LessThan", "LessEqual", "GreaterThan", "GreaterEqual", "Equal", "NotEqual")  # in a call of Milfoil's own
+_HOLDS = (lambda a, b: a < b, lambda a, b: a <= b, lambda a, b: a > b, lambda a, b: a >= b, lambda a, b: a == b,
+          lambda a, b: a != b)  # clingo's own order of its values, as the Python API gives it
+SHALLOW = 16  # terms only this deep cost clingo at most 17 * 17 steps to order, so they are ordered as written
+CALL, READ = 600, 300  # the steps a call of Milfoil's own costs, as many as clingo takes in that time, and a term read
+_FLAT, _ANY = ("#value",), ("#any",)  # where a value written out comes from, and a value that can be as deep as any
+_INFINITE = float("inf")
 
 
-def _held(term):
-    """Each variable in a term, with how many compound terms hold it there: in f(g(X),Y), X at 2 and Y at 1."""
-    found, todo = [], [(term, 0)]
+def _leaves(term):
+    """Each variable in a term, with how many compound terms hold it, and how deep the deepest value written in it
+    sits, or -1 where it holds none: in f(g(X),a), X at 2 and a at 1. A number worked out, as in N+1, or a range, is a
+    value of its own, for whatever it is worked out from, it comes out a number."""
+    found, deepest, todo = [], -1, [(term, 0)]
     while todo:
         node, at = todo.pop()
         kind = node.ast_type.name
         if kind == "Variable":
-            found.append((node.name, at))
-        elif kind == "Function":
+            if node.name != "_":
+                found.append((node.name, at))
+        elif kind == "Function" and node.arguments:
             todo += [(argument, at + 1) for argument in node.arguments]
         elif kind == "Pool":
             todo += [(argument, at) for argument in node.arguments]
-        elif kind == "UnaryOperation":
-            todo.append((node.argument, at))
-        elif kind in ("BinaryOperation", "Interval"):
-            todo += [(node.left, at), (node.right, at)]
-    return found
+        elif kind == "UnaryOperation" and A.UnaryOperator(node.operator_type).name == "Minus":
+            todo.append((node.argument, at))  # -f(X) is f(X) classically negated, and -N a number
+        elif kind == "SymbolicTerm":
+            deepest = max(deepest, at + _depth(node.symbol))
+        else:  # a constant, or a number worked out
+            deepest = max(deepest, at)
+    return found, deepest
 
 
 def _places(atom):
@@ -474,153 +497,302 @@ def _places(atom):
 def _sources(literals, outer=None):
     """Where each variable of these literals takes its values from: for each place, how many more compound terms hold
     the value than hold the term in that place, the most it can be. X in t(f(X)) is one less deep than t's argument, and
-    Y in Y = f(X) one deeper than X."""
+    Y in Y = f(X) one deeper than X. A value written out, as in Y = f(a), comes from _FLAT, as deep as it is written,
+    and a number counted or summed, as in N = #count { ... }, at 0. One that a #min or a #max gives comes from what its
+    first terms come from. Where = or an aggregate gives a value from variables with none, it comes from _ANY."""
     found = {name: dict(places) for name, places in (outer or {}).items()}
 
     def add(name, place, over):
         places = found.setdefault(name, {})
         if over > places.get(place, -_DEEPEST):
-            places[place] = over
+            places[place] = min(_DEEPEST, over)
             return True
         return False
+
+    givers = []  # what gives values otherwise: each target term, with the terms and the sources its values come from
     for literal in literals:
-        if literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign and literal.atom.ast_type.name == "SymbolicAtom":
-            for place, term in _places(literal.atom):
-                for name, at in _held(term):
+        if literal.ast_type.name != "Literal" or literal.sign != A.Sign.NoSign:
+            continue
+        atom = literal.atom
+        kind = atom.ast_type.name
+        if kind == "SymbolicAtom":
+            for place, term in _places(atom):
+                for name, at in _leaves(term)[0]:
                     add(name, place, -at)
-    equal = [literal.atom for literal in literals if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "Comparison"
-             and len(literal.atom.guards) == 1 and A.ComparisonOperator(literal.atom.guards[0].comparison).name == "Equal"]
-    for _ in range(len(equal)):  # each = passes values on one step, so as many rounds as there are reach every chain
-        for atom in equal:
-            for one, other in ((atom.term, atom.guards[0].term), (atom.guards[0].term, atom.term)):
-                for name, at in _held(one):
-                    for source, over in _held(other):
-                        for place, depth in list(found.get(source, {}).items()):
-                            add(name, place, min(_DEEPEST, depth + over - at))
+        elif kind == "Comparison" and len(atom.guards) == 1 and A.ComparisonOperator(atom.guards[0].comparison).name == "Equal":
+            givers += [(atom.term, [atom.guards[0].term], None), (atom.guards[0].term, [atom.term], None)]
+        elif kind in ("BodyAggregate", "Aggregate"):
+            ranged = kind == "BodyAggregate" and A.AggregateFunction(atom.function).name in ("Min", "Max")
+            for guard in (atom.left_guard, atom.right_guard):
+                if guard is not None and A.ComparisonOperator(guard.comparison).name == "Equal":
+                    if not ranged:
+                        givers.append((guard.term, [], None))
+                    else:
+                        givers += [(guard.term, [element.terms[0]], element) for element in atom.elements if element.terms]
+    rounds = 0
+    while givers and rounds < 3:  # each round passes values on one step; a longer chain is read as coming from _ANY
+        rounds += 1
+        moved = False
+        for target, values, element in givers:
+            inner = found if element is None else _sources(element.condition, found)
+            for value in values or [None]:
+                variables, deepest = _leaves(value) if value is not None else ([], 0)
+                for name, at in _leaves(target)[0]:
+                    if deepest >= 0:
+                        moved |= add(name, _FLAT, deepest - at)
+                    for source, over in variables:
+                        for place, depth in list(inner.get(source, {}).items()):
+                            moved |= add(name, place, depth + over - at)
+        if not moved:
+            break
+    for target, values, element in givers:
+        inner = found if element is None else _sources(element.condition, found)
+        if rounds >= 3 and moved or any(source not in inner for value in values for source, _ in _leaves(value)[0]):
+            for name, at in _leaves(target)[0]:
+                add(name, _ANY, 0)
     return found
 
 
 _DEEPEST = 1 << 20  # deeper than any term written in a rule, so an offset never needs to be more
 
 
-def _contexts(rule):
-    """Each part of a rule with the literals that give its variables their values: the head's atoms, and the literals
-    of the body, of each condition and of each element of an aggregate, each with the sources of its variables."""
-    body = [literal for literal in rule.body if literal.ast_type.name == "Literal"]
-    outer = _sources(body)
-    found = [("body", None, list(rule.body), outer)]
-    head = rule.head
+def _making(statement, outer=None):
+    """The atoms a statement makes, each with the sources of its variables: the head, or each element of a choice or a
+    disjunction, with its condition."""
+    outer = _sources(list(statement.body)) if outer is None else outer
+    head = statement.head
     if head.ast_type.name == "Literal":
-        found.append(("head", head, [], outer))
-    elif head.ast_type.name in ("Aggregate", "Disjunction"):
-        found += [("head", element.literal, list(element.condition), _sources(element.condition, outer)) for element in head.elements]
-    elif head.ast_type.name == "HeadAggregate":
-        found += [("head", element.condition.literal, list(element.condition.condition), _sources(element.condition.condition, outer))
-                  for element in head.elements]
-    for literal in rule.body:
-        if literal.ast_type.name == "ConditionalLiteral":
-            found.append(("body", None, [literal.literal, *literal.condition], _sources(literal.condition, outer)))
-        elif literal.atom.ast_type.name == "BodyAggregate":
-            found += [("element", (literal.atom, element), list(element.condition), _sources(element.condition, outer))
-                      for element in literal.atom.elements]
-    if head.ast_type.name == "HeadAggregate":
-        found += [("element", (head, element), list(element.condition.condition), _sources(element.condition.condition, outer))
-                  for element in head.elements]
-    return found
+        return [(head, outer)] if head.atom.ast_type.name == "SymbolicAtom" else []
+    if head.ast_type.name in ("Aggregate", "Disjunction"):
+        return [(element.literal, _sources(element.condition, outer)) for element in head.elements
+                if element.literal.atom.ast_type.name == "SymbolicAtom"]
+    return []
 
 
-def _growing(entries):
-    """The places whose terms the rules can nest deeper without end, each with the place on a cycle that nests them:
-    those on a cycle of places that nests them deeper each time round, and every place that takes values from one."""
+def _bounds(items):
+    """How deep the terms in each place can be, at most: inf where a cycle of places nests them deeper each time round,
+    as t(f(X),N+1) :- t(X,N) does, and otherwise the deepest a fact, an unknown or a rule writes there, with the nesting
+    each rule adds on the way. Read in one pass over the places, a strongly connected part of them at a time, in an
+    order where each part comes after every part it takes values from: a part one of whose own rules nests a term deeper
+    is read as nesting it without end, though its other rules may take as much off again, and every place in a part is
+    given the deepest that comes into it, for nothing in it nests deeper. So it never says shallow of a term that is
+    deep, only, now and then, deep of one that is shallow, which then only goes through Milfoil's count."""
     edges = []
-    for item in entries:
+    for item in items:
         for statement in item["statements"]:
             if statement.ast_type.name != "Rule":
                 continue
-            for kind, head, _, sources in _contexts(statement):
-                if kind != "head" or head is None or head.ast_type.name != "Literal" or head.atom.ast_type.name != "SymbolicAtom":
-                    continue
-                for place, term in _places(head.atom):
-                    for name, at in _held(term):
-                        edges += [(source, place, over + at) for source, over in sources.get(name, {}).items()]
-    places = {place for edge in edges for place in edge[:2]}
-    longest = dict.fromkeys(places, 0)
-    for _ in range(len(places)):  # the longest nesting along any path, which settles unless a cycle nests deeper
-        moved = False
-        for source, place, over in edges:
-            if longest[source] + over > longest[place]:
-                longest[place] = longest[source] + over
-                moved = True
-        if not moved:
-            return {}
-    reach = _reached(edges, {place for source, place, over in edges if longest[source] + over > longest[place]})
-    # A cycle that nests deeper has a rule on it that nests deeper: the place it makes is the one a reason names.
-    nesting = sorted({place for source, place, over in edges if over > 0 and source in reach and place in reach
-                      and source in _reached(edges, {place})})
-    grows = {place: place for place in nesting}
-    todo = collections.deque(nesting)
+            for literal, sources in _making(statement):
+                for place, term in _places(literal.atom):
+                    variables, deepest = _leaves(term)
+                    if deepest >= 0:
+                        edges.append((_FLAT, place, deepest))
+                    for name, at in variables:
+                        edges += [(source, place, over + at) for source, over in sources.get(name, {_ANY: 0}).items()]
+    following = {_FLAT: [], _ANY: []}
+    for source, place, _ in edges:
+        following.setdefault(source, []).append(place)
+        following.setdefault(place, [])
+    part = _components(following)
+    members, entering, nesting = {}, {}, set()
+    for node, root in part.items():  # the parts in the order _components closed them: each after every part it leads to
+        members.setdefault(root, []).append(node)
+    for source, place, over in edges:
+        if part[source] == part[place]:
+            if over > 0:
+                nesting.add(part[place])
+        else:
+            entering.setdefault(part[place], []).append((source, over))
+    bounds = {}
+    for root in reversed(list(members)):
+        if root in nesting or _ANY in members[root]:
+            value = _INFINITE
+        else:
+            value = max([0, *(bounds[source] + over for source, over in entering.get(root, ()))])
+        for node in members[root]:
+            bounds[node] = value
+    return bounds
+
+
+def _orders(statement):
+    """Whether a statement orders terms: with <, <=, > or >=, or with a #min or a #max."""
+    return any(node.ast_type.name == "Guard" and A.ComparisonOperator(node.comparison).name in _ORDERS
+               or node.ast_type.name == "BodyAggregate" and A.AggregateFunction(node.function).name in ("Min", "Max")
+               for node in _nodes(statement))
+
+
+def _deepest(term, sources, bounds):
+    """How deep a term can be, at most, with its variables' values from where sources says, as deep as bounds says."""
+    variables, deepest = _leaves(term)
+    for name, at in variables:
+        deepest = max(deepest, at + max(bounds.get(place, 0) + over for place, over in sources.get(name, {_ANY: 0}).items()))
+    return deepest
+
+
+def _measured(statement, where, bounds):
+    """A rule with each ordering of terms the rules can nest deeper than SHALLOW sent through Milfoil's own count as
+    clingo grounds it: a comparison as @__order(where, left, code, right, ...) > 0, which holds where it does, and the
+    first term of an element of a #min or a #max as @__weigh(where, index, kind, term, shared...), the same term. A
+    comparison of more than two terms in a body or a condition, as in A < B < C, is split into its pairs, as clingo
+    reads it, so a = in it gives its value as before. Everything else is as written."""
+    if statement.ast_type.name != "Rule":
+        return statement
+    body = list(statement.body)
+    outer = _sources([literal for literal in body if literal.ast_type.name == "Literal"])
+    compare = lambda literals, sources, split=True: [part for literal in literals
+                                                    for part in _compared(literal, sources, bounds, where, split)]
+
+    def conditional(element):
+        inner = _sources(element.condition, outer)
+        return element.update(literal=compare([element.literal], inner, False)[0], condition=compare(element.condition, inner))
+
+    changed, ranged = [], 0
+    for at, literal in enumerate(body):
+        if literal.ast_type.name == "ConditionalLiteral":
+            changed.append(conditional(literal))
+            continue
+        atom = literal.atom
+        if atom.ast_type.name == "Comparison":
+            changed += compare([literal], outer, literal.sign == A.Sign.NoSign)
+        elif atom.ast_type.name == "Aggregate":
+            changed.append(literal.update(atom=atom.update(elements=[conditional(element) for element in atom.elements])))
+        elif atom.ast_type.name == "BodyAggregate":
+            function = A.AggregateFunction(atom.function).name
+            shared = _binds(body[:at] + body[at + 1:]) - {"_"}  # the variables it shares with the rest of the rule
+            elements = []
+            for element in atom.elements:
+                inner = _sources(element.condition, outer)
+                terms = list(element.terms)
+                if function in ("Min", "Max") and terms and _deepest(terms[0], inner, bounds) > SHALLOW:
+                    here = literal.location
+                    terms[0] = A.Function(here, "__weigh", [
+                        A.SymbolicTerm(here, C.String(where)), A.SymbolicTerm(here, C.Number(ranged)),
+                        A.SymbolicTerm(here, C.Number(function == "Max")), terms[0],
+                        *(A.Variable(here, name) for name in sorted(_variables(element) & shared))], 1)
+                elements.append(element.update(terms=terms, condition=compare(element.condition, inner)))
+            ranged += function in ("Min", "Max")
+            changed.append(literal.update(atom=atom.update(elements=elements)))
+        else:
+            changed.append(literal)
+    head = statement.head
+    if head.ast_type.name == "Literal":
+        head = compare([head], outer, False)[0]
+    elif head.ast_type.name in ("Aggregate", "Disjunction"):
+        head = head.update(elements=[conditional(element) for element in head.elements])
+    return statement.update(head=head, body=changed)
+
+
+def _compared(literal, sources, bounds, where, split):
+    """A literal, or the literals it stands for, with a comparison of two terms the rules can nest deeper than SHALLOW
+    sent through _held_order. Where split, as for a comparison in a body or a condition that is not under not, each
+    pair of a longer comparison stands on its own."""
+    if literal.ast_type.name != "Literal" or literal.atom.ast_type.name != "Comparison":
+        return [literal]
+    atom = literal.atom
+    sides = [atom.term, *(guard.term for guard in atom.guards)]
+    names = [A.ComparisonOperator(guard.comparison).name for guard in atom.guards]
+    deep = [_deepest(side, sources, bounds) for side in sides]
+    if not any(name in _ORDERS and min(deep[k], deep[k + 1]) > SHALLOW for k, name in enumerate(names)):
+        return [literal]
+    if split and len(names) > 1:
+        return [part for k, guard in enumerate(atom.guards)
+                for part in _compared(literal.update(atom=atom.update(term=sides[k], guards=[guard])), sources, bounds, where, False)]
+    here = literal.location
+    arguments = [A.SymbolicTerm(here, C.String(where)), sides[0]]
+    for name, side in zip(names, sides[1:]):
+        arguments += [A.SymbolicTerm(here, C.Number(_CODES.index(name))), side]
+    held = A.Guard(A.ComparisonOperator.GreaterThan, A.SymbolicTerm(here, C.Number(0)))
+    return [literal.update(atom=A.Comparison(A.Function(here, "__order", arguments, 1), [held]))]
+
+
+_DEPTHS = {}  # how deep each term read is, worked out once
+_WORK = [0]  # the steps of ordering the job has taken so far
+_WEIGHED = {}  # for each #min or #max and each value of the variables it shares with its rule, the terms it has taken
+
+
+def _depth(symbol):
+    """How many compound terms deep a value goes: 0 for a number, a constant or a string, 1 for f(a). Worked out once
+    for each distinct term, whose arguments are read once, without recursion, so a deep term cannot overflow the stack."""
+    todo = [(symbol, None)]
     while todo:
-        here = todo.popleft()
-        for source, place, _ in edges:
-            if source == here and place not in grows:
-                grows[place] = grows[here]
-                todo.append(place)
-    return grows
-
-
-def _reached(edges, start):
-    """The places these edges lead to from start, start among them."""
-    found, todo = set(start), list(start)
-    while todo:
-        here = todo.pop()
-        for source, place, _ in edges:
-            if source == here and place not in found:
-                found.add(place)
-                todo.append(place)
-    return found
-
-
-def _ordered(entries):
-    """Refuse a rule that orders terms the rules can nest deeper without end: with <, <=, > or >= between two of them,
-    or with #min or #max over them, which orders each against the others."""
-    grows = _growing(entries)
-    if not grows:
-        return
-
-    def deep(term, sources):
-        return next((grows[place] for name, _ in _held(term) for place in sources.get(name, {}) if place in grows), None)
-    for item in entries:
-        for statement in item["statements"]:
-            if statement.ast_type.name != "Rule":
+        top, arguments = todo[-1]
+        if top in _DEPTHS:
+            todo.pop()
+            continue
+        if arguments is None:
+            arguments = top.arguments if top.type == C.SymbolType.Function else ()
+            missing = [argument for argument in arguments if argument not in _DEPTHS]
+            if missing:
+                todo[-1] = (top, arguments)
+                todo.extend((argument, None) for argument in missing)
                 continue
-            for kind, part, literals, sources in _contexts(statement):
-                if kind == "element":
-                    aggregate, element = part
-                    function = A.AggregateFunction(aggregate.function).name
-                    terms = element.terms
-                    place = deep(terms[0], sources) if function in ("Min", "Max") and terms else None
-                    if place is not None:
-                        raise Refused(_ordering(item, f"takes the {'smallest' if function == 'Min' else 'largest'} of", place,
-                                                f"Take the #{function.lower()} of numbers instead"))
-                checked = literals + ([part] if kind == "head" and part is not None else [])
-                for literal in checked:
-                    if literal.ast_type.name != "Literal" or literal.atom.ast_type.name != "Comparison":
-                        continue
-                    left = literal.atom.term
-                    for guard in literal.atom.guards:
-                        operator = _ORDERS.get(A.ComparisonOperator(guard.comparison).name)
-                        one, other = deep(left, sources), deep(guard.term, sources)
-                        if operator and one is not None and other is not None:
-                            raise Refused(_ordering(item, f"orders with {operator}", one, "Compare numbers instead"))
-                        left = guard.term
+        _DEPTHS[top] = 1 + max(_DEPTHS[argument] for argument in arguments) if arguments else 0
+        todo.pop()
+    return _DEPTHS[symbol]
 
 
-def _ordering(item, does, place, instead):
-    name, arity, positive, at = place
-    return (f"{item['where']} {does} terms that the rules nest deeper step after step, as they do in argument {at + 1} of "
-            f"{_sig((name, arity, positive))}. clingo's work to order two such terms grows with the square of how deep they "
-            f"are, and nothing counts that work before it starts. {instead}, such as the step each term was built at, or "
-            "test the terms with = or !=")
+def _measure(symbol):
+    """How deep a term is, and how many terms Milfoil read for the first time to find out."""
+    before = len(_DEPTHS)
+    depth = _depth(symbol)
+    return depth, len(_DEPTHS) - before
+
+
+def _charge(steps, where, does, depth, instead):
+    """Count steps of ordering against what the whole job may take, and stop it past that, before clingo takes them."""
+    _WORK[0] += steps
+    if _WORK[0] > ORDERS:
+        raise Stopped(f"{where} {does} terms nested {depth:,} deep, as the rules built them. clingo's work to order two "
+                      f"terms grows with the square of how deep they are, and the orderings the rules ask for would take it "
+                      f"past {ORDERS:,} steps before the search began, counting each pair of levels it goes down as one. "
+                      f"{instead}, such as the step each term was built at, or test the terms with = or !=")
+
+
+def _held_order(where, first, *rest):
+    """A comparison of terms the rules may nest deep, as clingo grounds it: 1 where it holds, 0 where it does not. Two
+    terms ordered cost the square of the shallower one's depth, plus one, counted before clingo orders them; two that
+    are the same term cost nothing, as clingo tells them apart at once."""
+    names = [_CODES[code.number] for code in rest[::2]]
+    does = f"orders with {next(_ORDERS[name] for name in names if name in _ORDERS)}"
+    left, holds = first, True
+    for name, right in zip(names, rest[1::2]):
+        (one, read), (other, more) = _measure(left), _measure(right)
+        steps = CALL + READ * (read + more) + ((min(one, other) + 1) ** 2 if name in _ORDERS and left != right else 0)
+        _charge(steps, where.string, does, min(one, other), "Compare numbers instead")
+        if not _HOLDS[_CODES.index(name)](left, right):
+            holds = False
+            break
+        left = right
+    return C.Number(int(holds))
+
+
+def _weighed(where, index, largest, term, *shared):
+    """The first term of an element of a #min or a #max, as clingo grounds it, the same term. clingo orders each such
+    term against every other of its aggregate, three times over where the aggregate gives its rule a value: so the k-th
+    term for the same values of the variables it shares costs 7 * k times the square of its depth, plus one."""
+    key = (where, index, shared)
+    taken = _WEIGHED[key] = _WEIGHED.get(key, 0) + 1
+    depth, read = _measure(term)
+    kind = "largest" if largest.number else "smallest"
+    _charge(CALL + READ * read + 7 * taken * (depth + 1) ** 2, where.string, f"takes the {kind} of", depth,
+            f"Take the #{'max' if largest.number else 'min'} of numbers instead")
+    return term
+
+
+class _Ordering:
+    """The functions of Milfoil's own that clingo calls as it grounds, by the names the rules call them by. The input
+    can call none: it may not hold @ at all."""
+
+
+_CONTEXT = _Ordering()
+setattr(_CONTEXT, "__order", _held_order)
+setattr(_CONTEXT, "__weigh", _weighed)
+
+
+def _grounded(ctl):
+    """Ground what a control holds, with Milfoil's own functions at hand, each #min and #max counted afresh."""
+    _WEIGHED.clear()
+    ctl.ground([("base", [])], context=_CONTEXT)
 
 
 # Building what is grounded. Every statement the input holds reaches clingo as the node clingo's parser made of it.
@@ -739,7 +911,8 @@ def _gives(literal, bound):
         if len(atom.guards) != 1 or A.ComparisonOperator(atom.guards[0].comparison).name != "Equal":
             return None
         for known, other in ((atom.term, atom.guards[0].term), (atom.guards[0].term, atom.term)):
-            if _variables(known) <= bound and not _variables(other) <= bound:
+            # A side with _ in it has no value to give, as in X = f(_), which only tests an X given elsewhere.
+            if "_" not in _variables(known) and _variables(known) <= bound and not _variables(other) <= bound:
                 new = _matched(other) - bound
                 return new if new and _variables(other) <= bound | new else None
         return None
@@ -1172,7 +1345,7 @@ class Solver:
             with A.ProgramBuilder(self.ctl) as builder:
                 for statement in statements:
                     builder.add(statement)
-            self.ctl.ground([("base", [])])
+            _grounded(self.ctl)
         except RuntimeError:
             raise Refused(_grounding(program, said)) from None
         self.ground, self.weights = counter.count, counter.weights
@@ -1546,7 +1719,8 @@ def _grows(rule):
             parts += term.arguments
     parts += [literal for literal in rule.body if literal.ast_type.name == "Literal" and literal.atom.ast_type.name == "Comparison"]
     return any(node.ast_type.name in ("BinaryOperation", "UnaryOperation", "Interval")
-               or node.ast_type.name == "Function" and _variables(node) for part in parts for node in _nodes(part))
+               or node.ast_type.name == "Function" and not node.external and _variables(node)
+               for part in parts for node in _nodes(part))  # a call of Milfoil's own builds nothing: only what it is given
 
 
 def _loose(statement):
@@ -1809,6 +1983,9 @@ def _limits(job):
          ("answer", ANSWER)))
     Solver.budget, Solver.models, Solver.named, Solver.text = CONFLICTS, MODELS, NAMED, ANSWER
     _TEXTS.clear()
+    _DEPTHS.clear()
+    _WEIGHED.clear()
+    _WORK[0] = 0
     _SIZES.clear()
     _KEYS.clear()
 
@@ -2075,7 +2252,7 @@ def _odd_atoms(program, below, looped):
         with A.ProgramBuilder(ctl) as builder:
             for statement in statements:
                 builder.add(statement)
-        ctl.ground([("base", [])])
+        _grounded(ctl)
     except RuntimeError:
         return None
     del ctl
