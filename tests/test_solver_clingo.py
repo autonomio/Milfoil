@@ -1570,6 +1570,18 @@ class FifthReviewTests(unittest.TestCase):
         self.assertEqual(evidence.status, "supported", evidence.details)
         self.assertIn("leave open, stop(f(f(f(a)))).", evidence.details["says"])
 
+    # A rule that builds a new value at each step of its own recursion and reads, under not, what depends on what it
+    # makes never finishes grounding in clingo, however soon the not would stop it. The count stops it, and says so.
+
+    def test_a_recursion_that_a_not_would_stop_is_said_to_go_on_without_end(self):
+        for facts, rules, ask, read in ((["n(0)."], ["n(X+1) :- n(X), not done(X).", "done(X) :- n(X), X >= 3."], "n/1", "not done(X)"),
+                                        (["p(a)."], ["p(Y) :- p(X), Y = f(X), not stop(X).", "stop(X) :- p(X), X = f(f(f(_))).",
+                                                     "q(X,Y) :- p(X), p(Y), X < Y."], "q/2", "not stop(X)")):
+            with self.subTest(read=read):
+                stopped = self.stopped(binding(facts, rules, ask=[ask]), "grew past 200,000 ground statements").details["stopped"]
+                self.assertIn(f"Rule 1 builds a new value at each step of its own recursion and reads {read}, which depends on what "
+                              "the rule makes", stopped)
+                self.assertIn("Bound the steps in the rule itself, such as with X < 100, or split the question", stopped)
 
     # Pools. clingo writes out each ; before it grounds anything, so what it writes is counted before it starts: 16
     # literals of two values each in one body made 65,536 rules and 1.2 GB on main, and a condition of 10 made 1,024

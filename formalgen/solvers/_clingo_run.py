@@ -1253,15 +1253,16 @@ class Counter:
     """Counts ground statements as clingo makes them, and what clasp makes of each disjunction, and stops it at the
     limit."""
 
-    def __init__(self):
-        self.count, self.weights, self.shifted = 0, 0, 0
+    def __init__(self, program=None):
+        self.count, self.weights, self.shifted, self.program = 0, 0, 0, program
 
     def _tick(self):
         self.count += 1
         if self.count > GROUND:
+            endless = _endless(self.program) if self.program is not None else None
             raise Grew(f"The rules, with Milfoil's own checks of them, grew past {GROUND:,} ground statements before the search "
-                       "began, counting each combination of values a rule went through. Narrow the ranges, such as 1..1000, or "
-                       "split the question")
+                       "began, counting each combination of values a rule went through. "
+                       f"{endless or 'Narrow the ranges, such as 1..1000'}, or split the question")
 
     def rule(self, choice, head, body):
         self._tick()
@@ -1281,6 +1282,65 @@ class Counter:
 
     def minimize(self, priority, literals):
         self._tick()
+
+
+def _endless(program):
+    """What to change where a rule builds a new value at each step of its own recursion, as n(X+1) :- n(X) does, and
+    reads under not something that depends on what it makes, as not done(X) with done(X) :- n(X), X >= 3 does. clingo
+    grounds every step such a loop can take before it can tell which of them the not leaves out, so the loop goes on
+    without end, however soon the not would stop it. None where no rule does so."""
+    following = {}
+    for item in program.entries:
+        for kind in item["read"]:
+            following.setdefault(kind, set()).update(item["made"])
+    for item in program.entries:
+        for rule in item["statements"] if item["section"] == "rules" else ():
+            if not _builds(rule) or not any(literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign
+                                            and _atoms(literal) & item["made"] for literal in rule.body):
+                continue
+            reached, todo = set(item["made"]), list(item["made"])
+            while todo:
+                for kind in following.get(todo.pop(), ()):
+                    if kind not in reached:
+                        reached.add(kind)
+                        todo.append(kind)
+            for literal in rule.body:
+                if literal.ast_type.name == "Literal" and literal.sign == A.Sign.Negation and _atoms(literal) & reached:
+                    return (f"{item['where']} builds a new value at each step of its own recursion and reads {literal}, "
+                            "which depends on what the rule makes: clingo grounds every step such a loop can take before it "
+                            "can tell which of them the not leaves out, so it goes on without end. Bound the steps in the "
+                            "rule itself, such as with X < 100")
+    return None
+
+
+def _builds(rule):
+    """Whether the atom a rule makes holds a value the rule works out, with nothing in the rule to bound it: arithmetic,
+    or a function of a variable, written in it or given to one of its variables by =, as in n(X+1) or p(Y) with
+    Y = f(X), where no comparison other than = tests a variable of the rule, as X < 100 would."""
+    head = rule.head
+    if head.ast_type.name != "Literal" or head.atom.ast_type.name != "SymbolicAtom":
+        return False
+    if any(node.ast_type.name == "Comparison" and _variables(node) and any(
+            A.ComparisonOperator(guard.comparison).name != "Equal" for guard in node.guards)
+           for literal in rule.body for node in _nodes(literal)):
+        return False
+    worked = lambda term: any(node.ast_type.name in ("BinaryOperation", "UnaryOperation")
+                              or node.ast_type.name == "Function" and node.arguments and _variables(node)
+                              for node in _nodes(term))
+    if any(worked(term) for _, term in _places(head.atom)):
+        return True
+    made = _variables(head)
+    for literal in rule.body:
+        if literal.ast_type.name != "Literal" or literal.sign != A.Sign.NoSign or literal.atom.ast_type.name != "Comparison":
+            continue
+        comparison = literal.atom
+        if len(comparison.guards) != 1 or A.ComparisonOperator(comparison.guards[0].comparison).name != "Equal":
+            continue
+        sides = (comparison.term, comparison.guards[0].term)
+        if any(one.ast_type.name == "Variable" and one.name in made and worked(other)
+               for one, other in (sides, sides[::-1])):
+            return True
+    return False
 
 
 _ELEMENTS = ("ConditionalLiteral", "BodyAggregateElement", "HeadAggregateElement")
@@ -1488,7 +1548,7 @@ class Solver:
             raise Grew(pooled)
         self.ctl = C.Control(["--seed=1", "--parallel-mode=1"], logger=lambda code, message: said.append((code, message)),
                              message_limit=1000)
-        counter = Counter()
+        counter = Counter(program)
         self.ctl.register_observer(counter)
         try:
             with A.ProgramBuilder(self.ctl) as builder:
@@ -2405,7 +2465,7 @@ def _odd_atoms(program, below, looped):
     reading = _Grounded(set().union(*(looped[number] for number in heads)))
     ctl = C.Control(["--warn=none"], logger=lambda code, message: None)
     ctl.register_observer(reading)
-    ctl.register_observer(Counter())
+    ctl.register_observer(Counter(program))
     try:
         with A.ProgramBuilder(ctl) as builder:
             for statement in statements:
