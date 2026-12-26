@@ -110,7 +110,8 @@ class LibraryTests(unittest.TestCase):
         read = [f"percolation:{key}" for _, key in library._MARK.findall(sources[0]["text"])]
         library.check(answer(f"It vanishes [{read[0]}, {read[1]}], as [Percolation: {read[0][12:]}] says [3] [Fig:2]."), sources)
         for text in (f"[{read[0]}, percolation:99999]", "[Percolation:99999]", "[percolation: 99999]", "[see percolation:99999]",
-                     "[voting:12]", "[percolation:99999.]"):
+                     "[voting:12]", "[percolation:99999.]", f"[{read[0]}, 99999]", "[percolation:99998-99999]", f"[{read[0]}–99999]",
+                     f"[{read[0]} and 99999]", f"[{read[0]}; 99999]"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "was not read"):
                 library.check(answer("It vanishes " + text), sources)
 
@@ -120,7 +121,15 @@ class LibraryTests(unittest.TestCase):
                      '"the threshold never vanishes" (2001) [percolation:1]', "‘no effect’ [percolation:1]",
                      '"The threshold never vanishes." Epidemics on networks (2001) [percolation:1]',
                      'They found "no effect" in every network they tried [percolation:1].',
-                     '"no effect". [percolation:1]', '"epidemic threshold" [percolation:1] and "no effect" [percolation:2]',
+                     '"no effect". [percolation:1]', 'As [percolation:1] puts it, "the threshold never vanishes".',
+                     '[percolation:1] says "no effect" while [percolation:2] says "a finite threshold"', '"The threshold\nnever vanishes" [percolation:1]',
+                     "‘the network’s threshold never vanishes’ [percolation:1]", "‘the networks’ threshold never vanishes’ [percolation:1]",
+                     "'the threshold never vanishes' [percolation:1]", "”no effect” [percolation:1]", "„no effect“ [percolation:1]",
+                     'They found "no effect" in approx. 40 networks [percolation:1].', 'They found "no effect" (Eqs. 3 and 4) [percolation:1].',
+                     'They found "no effect" in the work of approx. Ten groups [percolation:1].', '- [percolation:1]: "no effect"',
+                     'It vanishes. [percolation:1] says "no effect".', '"no effect" [percolation:1]\nIt vanishes.', '"No effect."\n[percolation:1]',
+                     'They found "no effect" in what they\nread [percolation:1].', '"no *effect*" [percolation:1]',
+                     '"a finite threshold" [percolation:1] and "threshold vanishes" [percolation:2]', '"epidemic threshold" [percolation:1] and "no effect" [percolation:2]',
                      '"Nothing happens. Nothing at all." [percolation:1]'):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Copy them exactly"):
                 library.check(answer(text), sources)
@@ -128,6 +137,13 @@ class LibraryTests(unittest.TestCase):
                      '"threshold vanishes" [percolation:1] while "a finite threshold" returns [percolation:2]',
                      '"threshold vanishes", "a finite threshold" [percolation:1] [percolation:2]',
                      'Some call this "herd immunity". The threshold vanishes [percolation:1].',
+                     'Some call this "herd immunity." The threshold vanishes [percolation:1].',
+                     '"threshold vanishes" [percolation:1]. Some call this "herd immunity".',
+                     'It "vanishes." [percolation:1] Some call this "herd immunity".', 'It vanishes [percolation:1].\n- "Herd immunity" is a name.',
+                     '[percolation:1] says "threshold vanishes" while [percolation:2] says "a finite threshold"',
+                     '"the epidemic threshold *vanishes*" [percolation:1]', '"the **epidemic threshold** vanishes" [percolation:1]',
+                     '"a finite threshold of *0.25*" [percolation:2]', "The networks' size and its authors' words, 'threshold vanishes' [percolation:1]",
+                     'A 5" pipe and "threshold vanishes" [percolation:1]', '"The epidemic\nthreshold vanishes" [percolation:1]',
                      'You asked about "super spreaders": the threshold vanishes [percolation:1]'):
             with self.subTest(text=text):
                 library.check(answer(text), sources, "What do super spreaders do?")
@@ -143,13 +159,15 @@ class LibraryTests(unittest.TestCase):
                 self.assertFalse(library.said(passage, quote))
 
     def test_a_doi_is_known_in_any_markup_and_a_made_up_one_in_none(self):
-        data = dict(url="https://data.example/api?persistentId=doi:10.7910/DVN/ABC", text="{}", error="")
-        sources = [self.ask(), data]
+        data = dict(url="https://data.example/api?persistentId=doi:10.7910/DVN/ABC&version=1", text="{}", error="")
+        named = dict(url="https://data.example/2", text='{"link": "https://data.example/x?id=doi:10.7910/DVN/DEF&version=1"}', error="")
+        sources = [self.ask(), data, named]
         for form in ("[{0}](https://doi.org/{0})", "`{0}`", "{0}: a study", "(doi:{0})", "**{0}**", "_{0}_", "{0}—a study",
-                     "https://doi.org/{0}?utm=1", "{0};10.7910/dvn/abc", "https://doi.org/10.1103%2Fx.1", "https://data.example/api?persistentId=doi:10.7910/DVN/ABC"):
+                     "https://doi.org/{0}?utm=1", "{0};10.7910/dvn/def", "https://doi.org/10.1103%2Fx.1", "[data](" + data["url"] + ")",
+                     "[paper](https://doi.org/{0})[percolation:1]", "{0}[percolation:1]"):
             with self.subTest(form=form):
                 library.check(answer(form.format("10.1103/x.1")), sources)
-        for form in ("[{0}](https://doi.org/{0})", "[10.1103/x.1](https://doi.org/{0})", "`{0}`", "_{0}_", "10.1103/x.1;{0}", "https://doi.org/10.1103%2Fx.12"):
+        for form in ("[{0}](https://doi.org/{0})", "[10.1103/x.1](https://doi.org/{0})", "`{0}`", "_{0}_", "10.1103/x.1;{0}", "https://doi.org/10.1103%2Fx.12", "10.7910/dvn/abc", data["url"].replace("ABC", "ABD"), data["url"] + "2 {0}"):
             with self.subTest(form=form), self.assertRaisesRegex(ValueError, "was not read"):
                 library.check(answer(form.format("10.1103/x.12")), sources)
         library.check(answer("Your paper, 10.1016/0378-4371(92)90283-V, is not in the library."), sources, "Read 10.1016/0378-4371(92)90283-v!")
@@ -160,6 +178,11 @@ class LibraryTests(unittest.TestCase):
         for host, path, closed in (("www.ncbi.nlm.nih.gov", "/geo/query/acc.cgi?acc=GSE1", False), ("api.ncbi.nlm.nih.gov", "/datasets/v2/genome", False),
                                    ("eutils.ncbi.nlm.nih.gov", "/entrez/eutils/efetch.fcgi?db=gds&id=1", False),
                                    ("eutils.ncbi.nlm.nih.gov", "/entrez/eutils/efetch.fcgi?db=pubmed&id=1", True),
+                                   ("eutils.ncbi.nlm.nih.gov", "/entrez/eutils/elink.fcgi?dbfrom=gene&db=%70ubmed&id=1", True),
+                                   ("eutils.ncbi.nlm.nih.gov", "/entrez/eutils/efetch.fcgi?db=gds&db=pmc&id=1", True),
+                                   ("www.ncbi.nlm.nih.gov", "/pmc?term=x", True), ("www.ncbi.nlm.nih.gov", "/geo/../pmc/articles/PMC1/", True),
+                                   ("www.ncbi.nlm.nih.gov", "/research/bionlp/RESTful/pmcoa.cgi/BioC_json/1/unicode", True),
+                                   ("ftp.ncbi.nlm.nih.gov", "/pub/pmc/x", True), ("pubchem.ncbi.nlm.nih.gov", "/rest/pug/compound/cid/1/JSON", False),
                                    ("pubmed.ncbi.nlm.nih.gov", "/1/", True), ("export.arxiv.org", "/abs/1", True), ("notarxiv.org", "/", False)):
             with self.subTest(host=host, path=path):
                 self.assertEqual(library.paper_url(host, path), closed)

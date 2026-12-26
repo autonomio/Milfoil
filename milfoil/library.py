@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import sqlite3
 import unicodedata
-from urllib.parse import unquote, unquote_plus
+from urllib.parse import parse_qsl, unquote, unquote_plus
 
 from formalgen.phenomena import FAMILIES
 
@@ -24,12 +24,20 @@ _ADDRESS = re.compile(r"library:([a-z0-9_-]+)\?(.+)", re.S)
 _MARK = re.compile(r"\[([a-z0-9_-]+):(\d+)\]")
 # In an answer, any bracket may hold marks: one, or several in a row.
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
-_NAMED = re.compile(r"(?<![\w-])([a-z][a-z0-9_-]*)\s*:\s*(\d+)(?![\w-]|[.:]\d)", re.I)
-_QUOTE = re.compile(r"\"([^\"\n]+)\"|“([^“”]+)”|«([^«»]+)»|(?<!\w)‘([^‘’]+)’(?!\w)")
-# A sentence ends here, unless the dot belongs to an abbreviation or an initial.
-_STOPS = re.compile(r"(?<!\bal)(?<!\bvs)(?<!\bcf)(?<!\bpp)(?<!\bFig)(?<!\bEq)(?<!\bNo)(?<!e\.g)(?<!i\.e)(?<!\b[A-Z])[.!?][\"”’»)\]]*\s+|\n+")
-# A DOI runs to a space or to the markup around it: a Markdown link, code, a table, a second DOI.
-_DOI = re.compile(r"(?<![\d.])10\.\d{4,9}/(?:(?!\]\(|[,;](?:10\.\d|https?:|doi:))[^\s\"“”<>`|{}\\—])+", re.I)
+# A lens and its passages: one number, or a list or range of them after one name.
+_NAMED = re.compile(r"(?<![\w-])([a-z][a-z0-9_-]*)\s*:\s*(\d+(?:\s*(?:,|;|&|\band\b|[-–—])\s*\d+(?![\w:]))*)(?!\w|[.:]\d)", re.I)
+_RANGE = re.compile(r"(\d+)(?:\s*[-–—]\s*(\d+))?")
+# Quotation marks of any style. A quote may run over a line break, never over a blank line. 5" opens no quote, and an
+# apostrophe, or the one after a plural (networks’ size), closes none.
+_QUOTE = re.compile(r"""(?<!\d)"((?:[^"\n]|\n(?!\s*\n))+)"|[“„”]((?:[^“„”\n]|\n(?!\s*\n))+)[”“]|[«»]((?:[^«»\n]|\n(?!\s*\n))+)[»«]"""
+                    r"""|(?<!\w)‘((?:[^‘’\n]|\n(?!\s*\n)|’(?=\w)|(?<=s)’(?=\s[a-z][^‘’\n]*’(?!\w)))+)’(?!\w)"""
+                    r"""|(?<!\w)'(?=\S)((?:[^'\n]|\n(?!\s*\n)|'(?=\w)|(?<=s)'(?=\s[a-z][^'\n]*'(?!\w)))+)'(?!\w)""")
+# A sentence ends at a stop with a new start after it. The dot of an abbreviation or an initial is no stop, and nor is
+# one before a small letter or a number. A new line starts a sentence unless it goes on in small letters.
+_STOPS = re.compile(r"""(?:(?<!\b[A-Z])(?<!\be\.g)(?<!\bi\.e)(?<!\b(?i:al|vs|cf|pp|eq|dr|ca|ed|st|mr|ms))(?<!\b(?i:fig|eqs|ref|sec|eds|esp|mrs|viz))
+                        (?<!\b(?i:figs|refs|secs|incl|prof|resp))(?<!\b(?i:approx))\.|[!?])["'”’»)\]*_]*\s+(?![a-z\d\s])|\n\s*(?![a-z\s])|\n\s*\n\s*""", re.X)
+# A DOI runs to a space or to the markup around it: a Markdown link, a mark, code, a table, a query, a second DOI.
+_DOI = re.compile(r"(?<![\d.])10\.\d{4,9}/(?:(?!\]\(|\)\[|\[[a-z][\w-]*\s*:|&(?:amp;)?[\w.-]+=|[,;](?:10\.\d|https?:|doi:))[^\s\"“”<>`|{}\\—])+", re.I)
 _STOP = frozenset("""a an and are as at be by can do does for from has have how in into is it its of on or that the
 their there these this to was were what when where which who why will with would between under than then not no""".split())
 # Where papers live. A lens reads them through the library, so the data reader does not open them.
@@ -38,8 +46,10 @@ PAPER_HOSTS = ("doi.org", "arxiv.org", "biorxiv.org", "medrxiv.org", "pubmed.ncb
                "sciencedirect.com", "springer.com", "nature.com", "wiley.com", "jstor.org", "pnas.org",
                "science.org", "cell.com", "oup.com", "tandfonline.com", "sagepub.com", "plos.org", "frontiersin.org",
                "mdpi.com", "aps.org", "iop.org", "ssrn.com", "researchgate.net", "projecteuclid.org")
-# NCBI holds papers and public data side by side: only its paper pages and paper databases are closed.
-_NCBI_PAPERS = re.compile(r"/(?:pmc|pubmed|books)(?:/|$)|/entrez/.*[?&]db=(?:pubmed|pmc|books)\b", re.I)
+# NCBI holds papers and public data side by side: only these databases are open there.
+_NCBI_DATA = frozenset("""assembly biosample bioproject bioprojects biocollections blastdbinfo cdd clinvar datasets dbvar gap gds gene
+genome geo geoprofiles gtr homologene ipg nuccore nucleotide popset protein proteinclusters projects-genome pccompound
+pcassay pcsubstance snp sra structure taxonomy variation""".split())
 NO_PAPERS = "Papers are read through the lens library: library:<lens>?<question>"
 
 
@@ -60,9 +70,19 @@ def lenses():
 
 
 def paper_url(host, path=""):
-    """Whether an address leads to papers. path includes the query."""
-    return (any(host == name or host.endswith("." + name) for name in PAPER_HOSTS)
-            or (host == "ncbi.nlm.nih.gov" or host.endswith(".ncbi.nlm.nih.gov")) and bool(_NCBI_PAPERS.search(path)))
+    """Whether an address leads to papers. path includes the query. At NCBI everything does but the named databases."""
+    if any(host == name or host.endswith("." + name) for name in PAPER_HOSTS):
+        return True
+    if host == "pubchem.ncbi.nlm.nih.gov" or not (host == "ncbi.nlm.nih.gov" or host.endswith(".ncbi.nlm.nih.gov")):
+        return False
+    place, _, query = path.partition("?")
+    steps = [step for step in unquote(place).lower().split("/") if step]
+    if ".." in steps or not steps:
+        return True
+    if steps[0] == "entrez":
+        opened = [value.lower() for name, value in parse_qsl(query, keep_blank_values=True) if name.lower() in ("db", "dbfrom")]
+        return not opened or not _NCBI_DATA.issuperset(opened)
+    return steps[0] not in _NCBI_DATA
 
 
 def _open(lens):
@@ -137,8 +157,14 @@ _RAISED = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
 _THOUSANDS = re.compile(r"\d{3}(?!\d)")
 
 
+# Markdown emphasis around words, and any star that does not multiply two numbers.
+_EMPHASIS = re.compile(r"(?<![\w*])(\*{1,3})(?=[^\s*])([^*\n]*[^\s*])\1(?![\w*])")
+_STARS = re.compile(r"\*+(?!\s*[-−]?[\d(])|(?<![\d)])(?<![\d)]\s)\*+")
+
+
 def _plain(text):
-    """One spelling for what looks the same: dashes, raised digits as ^5, fractions as 1/2."""
+    """One spelling for what looks the same: dashes, raised digits as ^5, fractions as 1/2, emphasis as plain words."""
+    text = _STARS.sub("", _EMPHASIS.sub(r"\2", text))
     text = re.sub("[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+", lambda m: "^" + m[0].translate(_RAISED), text)
     text = re.sub(r"(?<=\d)(?=[¼-¾⅐-⅞])", " ", text)
     return re.sub("[−–‐‑‒]", "-", unicodedata.normalize("NFKC", text).replace("⁄", "/").lower())
@@ -217,11 +243,20 @@ def _dois(text):
     return found
 
 
+def _named(bracket, known):
+    """The passages a bracket names. A range names every passage in it."""
+    for name, numbers in _NAMED.findall(bracket):
+        if name.lower() in known:
+            for first, last in _RANGE.findall(numbers):
+                stop = int(last or first)
+                yield from ((name.lower(), str(n)) for n in {int(first), stop, *range(int(first), min(stop, int(first) + 99))})
+
+
 def _marks(text, known):
     """Each group of marks in a text, side by side or in one bracket: where it starts and ends, and what it names."""
     groups = []
     for bracket in _BRACKET.finditer(text):
-        marks = [(name.lower(), key) for name, key in _NAMED.findall(bracket[1]) if name.lower() in known]
+        marks = list(_named(bracket[1], known))
         if marks and groups and not re.search(r"\w", text[groups[-1][1]:bracket.start()]):
             groups[-1] = groups[-1][0], bracket.end(), groups[-1][2] + marks
         elif marks:
@@ -229,32 +264,53 @@ def _marks(text, known):
     return groups
 
 
-def _quotes(text, start, stop, titles):
-    """The quotes between two marks that stand in the second one's sentence, or in the one before it when only the
-    paper's title and year come between. A quote may hold several sentences."""
-    quotes = [m for m in _QUOTE.finditer(text) if start <= m.start() and m.end() <= stop]
-    begins = [start] + [m.end() for m in _STOPS.finditer(text, start, stop)
-                        if not any(q.start() < m.start() < q.end() - 1 for q in quotes)]
-    while len(begins) > 1:
-        rest = text[begins[-1]:stop]
-        for title in titles:
-            rest = rest.replace(title, "")
-        if re.search(r"[^\W\d_]", rest):
-            break
-        begins.pop()
-    return [next(filter(None, m.groups())) for m in quotes if m.end() > begins[-1]]
+def _quotes(text, groups, titles):
+    """Each quote that shares a sentence with a mark, and the marks it may come from.
+
+    A quote may hold several sentences. A mark after a full stop, alone or after the paper's title and year, still
+    belongs to the sentence before. In a sentence that opens with a quote every quote belongs to the next mark, or to
+    the last. In one that opens with a mark a quote may belong to the mark on either side."""
+    quotes = list(_QUOTE.finditer(text))
+    begins, late = [0], []
+    for stop in _STOPS.finditer(text):
+        if any(q.start() < stop.start() and stop.end() <= q.end() for q in quotes) or stop.end() <= begins[-1]:
+            continue
+        begin, group = stop.end(), next((g for g in groups if g[0] >= stop.end()), None)
+        if group:
+            before, after = text[begin:group[0]], text[group[1]:]
+            for title in titles:
+                before = before.replace(title, "")
+            if not re.search(r"[^\W\d_]", before) and not any(begin <= q.start() < group[0] for q in quotes):
+                new = re.match(r"[).,;:!?\]*_ \t]*(?=\n|$)" if "\n" in stop[0] else r"[).,;:!?\]*_\s]*(?=[^\W\d_a-z]|$)", after)
+                if new:
+                    begin = group[1]
+                elif re.match(r"[).,;:!?\]*_\s]*[^\w\s]", after):
+                    late.append((begin, group))
+        begins.append(begin)
+    for n, begin in enumerate(begins):
+        end = begins[n + 1] if n + 1 < len(begins) else len(text)
+        inside = [q for q in quotes if begin <= q.start() < end]
+        marks = [g for g in groups if begin <= g[0] < end] + [g for at, g in late if at == end]
+        if not inside or not marks:
+            continue
+        first = inside[0].start() < marks[0][0]
+        for quote in inside:
+            after = [g for g in marks if g[0] >= quote.end()][:1]
+            before = [g for g in marks if g[1] <= quote.start()][-1:]
+            yield next(filter(None, quote.groups())), after or before if first else before + after
 
 
 def check(answer, sources, asked=""):
     """An answer names only passages and papers read in this thread, and quotes them word for word.
 
     asked is what the researcher wrote: its DOIs and words may be repeated."""
-    delivered, titles, dois, known = {}, [], set(_dois(asked)), {*FAMILIES, *lenses()}
+    delivered, titles, addresses, dois, known = {}, [], [], set(_dois(asked)), {*FAMILIES, *lenses()}
     for source in sources:
         if source["error"]:
             continue
         if not source["url"].startswith(PREFIX):
-            dois.update(_dois(source["url"] + " " + source["text"]))  # A dataset has a DOI too.
+            dois.update(_dois(source["text"]))  # A dataset has a DOI too.
+            addresses.append(re.escape(source["url"]))
             continue
         for block in source["text"].split("\n\n["):
             block = block if block.startswith("[") else "[" + block
@@ -266,16 +322,17 @@ def check(answer, sources, asked=""):
                     titles.append(title[1])
     fair = [_pieces(text) for text in (asked, *dict.fromkeys(titles))]
     for text in _texts({k: v for k, v in answer.model_dump().items() if k != "files"}):
-        done = 0
-        for start, end, marks in _marks(text, known):
-            for name, key in marks:
-                if (name, key) not in delivered:
-                    raise ValueError(f"[{name}:{key}] was not read in this thread. Cite passages the library returned")
-            for quote in _quotes(text, done, start, titles):
-                if _pieces(quote)[0] and not any(said(place, quote) for place in [*(delivered[m] for m in marks), *fair]):
-                    raise ValueError(f"The words “{quote[:200]}” are not in {text[start:end]}. Copy them exactly, "
-                                     "or leave out the quotation marks")
-            done = end
+        groups = _marks(text, known)
+        for name, key in (mark for group in groups for mark in group[2]):
+            if (name, key) not in delivered:
+                raise ValueError(f"[{name}:{key}] was not read in this thread. Cite passages the library returned")
+        for quote, places in _quotes(text, groups, titles):
+            if _pieces(quote)[0] and not any(said(place, quote) for place in [*(delivered[m] for g in places for m in g[2]), *fair]):
+                raise ValueError(f"The words “{quote[:200]}” are not in {' or '.join(text[g[0]:g[1]] for g in places)}. "
+                                 "Copy them exactly, or leave out the quotation marks")
+        # The address of a public read may be given as it was, whatever its reply said.
+        for address in addresses:
+            text = re.sub(address + r"(?=[.,;:!?]*(?:[\s\"“”<>`)\]|*_]|$))", "", text)
         for doi in _dois(text):
             if doi not in dois:
                 raise ValueError(f"{doi} was not read in this thread. Name only papers the library returned")
