@@ -115,6 +115,10 @@ class LibraryTests(unittest.TestCase):
                      f"[{read[0]} 99999]", f"[{read[0]}--{int(read[0][12:]) + 90}]"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "was not read"):
                 library.check(answer("It vanishes " + text), sources)
+        self.assertEqual(read, ["percolation:1", "percolation:3"])
+        for text in ("[percolation:1-3]", "[percolation:1--3]", "[percolation:1 to 3]"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "percolation:2. was not read"):
+                library.check(answer("It vanishes " + text), sources)
 
     def test_every_quote_beside_a_mark_is_checked(self):
         sources = [self.ask(), self.ask("library:percolation?does immunising hubs restore a finite threshold")]
@@ -136,7 +140,10 @@ class LibraryTests(unittest.TestCase):
                      'It vanishes. [percolation:1] says "no effect".', '"no effect" [percolation:1]\nIt vanishes.', '"No effect."\n[percolation:1]',
                      'They found "no effect" in what they\nread [percolation:1].', '"no *effect*" [percolation:1]',
                      '"a finite threshold" [percolation:1] and "threshold vanishes" [percolation:2]', '"epidemic threshold" [percolation:1] and "no effect" [percolation:2]',
-                     '"Nothing happens. Nothing at all." [percolation:1]'):
+                     '"Nothing happens. Nothing at all." [percolation:1]',
+                     '- [percolation:1]: "a finite threshold";\n- [percolation:2]: "threshold vanishes"',
+                     '- It vanishes [percolation:1];\n- [percolation:2] says "threshold vanishes"',
+                     '1) It vanishes [percolation:1],\n2) [percolation:2] says "threshold vanishes"'):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Copy them exactly"):
                 library.check(answer(text), sources)
         for text in ('"Epidemics on networks" [percolation:1]', '“Epidemics on networks” (2001) says "threshold vanishes" [percolation:1]',
@@ -148,6 +155,10 @@ class LibraryTests(unittest.TestCase):
                      'It "vanishes." [percolation:1] Some call this "herd immunity".', 'It vanishes [percolation:1].\n- "Herd immunity" is a name.',
                      '"threshold vanishes" [percolation:1], whereas [percolation:2] says "a finite threshold" and [percolation:1] agrees',
                      'Hubs restore "a finite threshold" [percolation:1],\n[percolation:2].',
+                     'Hubs restore "a finite threshold" [percolation:1],  \r\n[percolation:2].',
+                     '- It vanishes [percolation:1];\n- "Herd immunity" is a name.',
+                     '[percolation:1] says "threshold vanishes" – [percolation:2] says "a finite threshold" and [percolation:1] agrees',
+                     '[percolation:1] says "threshold vanishes," [percolation:2] says "a finite threshold" and [percolation:1] agrees',
                      '[percolation:1] says "threshold vanishes", [percolation:2] says "a finite threshold" and [percolation:1] agrees',
                      '[percolation:1] says "threshold vanishes" while [percolation:2] says "a finite threshold"',
                      '"the epidemic threshold *vanishes*" [percolation:1]', '"the **epidemic threshold** vanishes" [percolation:1]',
