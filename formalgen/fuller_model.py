@@ -145,8 +145,16 @@ def _chance(m, results):
 
 
 def _luck(results, count=None):
-    """How far luck alone could move an average or middle of this many results."""
-    return 3 * 1.25 * float(results.std()) / math.sqrt(max(1, count or len(results)))
+    """How far luck alone could move an average or middle of this many results. Past about 1e154 the squares in a spread
+    overflow, so there it is the spread of the results over their largest size, times that size. A spread that is still
+    not a number, as from a result with no end, is infinite: luck alone could move it anywhere."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = float(results.std())
+    if not math.isfinite(spread):
+        size = float(np.max(np.abs(results))) if np.size(results) else 0.0
+        spread = size * float((results / size).std()) if 0 < size < math.inf else math.inf
+        spread = spread if math.isfinite(spread) else math.inf
+    return 3 * 1.25 * spread / math.sqrt(max(1, count or len(results)))
 
 
 def _settled_chance(m, results, parts, count=None):
@@ -164,10 +172,11 @@ def _allowed(m, results, chance):
     low, high = map(float, np.nanquantile(small, [0.025, 0.975]))
     typical = float(results.mean() if chance else np.median(results))
     slack = _luck(results) + 0.01 * m.scale
-    outside = not low - slack <= typical <= high + slack
+    # Where luck could move the code's result anywhere, nothing says it agrees with the formula.
+    outside = not math.isfinite(slack) or not low - slack <= typical <= high + slack
     if outside and low == high and not chance:  # A small model without any range is one number. The code's own range need only include it.
         first, last = np.quantile(results, [0.025, 0.975])
-        outside = not first - slack <= low <= last + slack
+        outside = not math.isfinite(slack) or not first - slack <= low <= last + slack
     return dict(allowed=[low, high], typical=typical, outside=bool(outside)), float(np.nanmean(small))
 
 

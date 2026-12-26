@@ -14,7 +14,7 @@ from types import FunctionType
 
 import numpy as np
 
-from ..fuller_run import _MATHS, _PYTHON, Stopped, _Rewrite, check, compare
+from ..fuller_run import _MATHS, _PYTHON, Stopped, _Rewrite, check, compare, walked
 from ..small_model import SEED
 
 
@@ -203,11 +203,14 @@ class _Code:
         self.left, self.spent, self.record = PLAN, 0, []
         self.space, self.values, self.failed, self.cache = None, None, False, {}
 
-    def step(self, cost=1):
+    def step(self, cost=1, *given):
+        """Take cost steps, and one for each item of what a built-in is about to walk, which it hands back."""
         self.left -= cost
+        for value in given:
+            self.left, value = walked(self.left, value)
         if self.left < 0:
             raise Stopped
-        return True
+        return value if given else True
 
     def _spend(self):
         self.spent += PLAN - self.left
