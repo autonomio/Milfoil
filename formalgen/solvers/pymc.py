@@ -270,6 +270,12 @@ def _beads(results, held):
     return dict(results=[tidy(value) for value in results[picks]], holds=[int(value) for value in held[picks]])
 
 
+def _limit(m):
+    """The claim's limit as the page gets it: as text where the six digits details are cut to would change it, so that
+    "at most 1.88417038536" never reads "at most 1.88417", another claim."""
+    return m.limit if tidy(m.limit) == m.limit else repr(float(f"{m.limit:.12g}") + 0.0)
+
+
 def _crowd(m, draws, results, odds, steps, effective=None, before=None, seen=(), own=(), tails=False):
     """What the page needs to weigh the draws again. Each draw's value of every unknown that has one value for this case,
     and of the result; whether the claim holds in it; which 100 to show; how much each draw is worth, the count below
@@ -302,7 +308,7 @@ def _crowd(m, draws, results, odds, steps, effective=None, before=None, seen=(),
                 np.clip(np.round((values[pick] - column["low"]) / (column["high"] - column["low"]) * _STEPS), 0, _STEPS)
                 for column, values in zip(columns, rows)]
     shows = dict(count=count, drawn=total, columns=columns, draws=base64.b64encode(np.stack(steps_of, 1).astype("<u2").tobytes()).decode(),
-                 holds=base64.b64encode(np.packbits(held, bitorder="little").tobytes()).decode(), claim=[m.op, m.limit], odds=odds,
+                 holds=base64.b64encode(np.packbits(held, bitorder="little").tobytes()).decode(), claim=[m.op, _limit(m)], odds=odds,
                  worth=1.0 if effective is None else round(min(1.0, effective / count), 3), enough=ENOUGH,
                  show=[int(i) for i in _picked(steps_of[-1])])  # From the steps sent, so that the page finds the same 100.
     if before:
