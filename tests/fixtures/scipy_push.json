@@ -1,0 +1,98 @@
+{
+ "commute": {
+  "thing": "how many minutes the bus runs late",
+  "quantity": "bus_delay",
+  "question": "On an ordinary weekday, how many minutes is a city bus typically late beyond its scheduled running time on a trip, and how widely does that lateness vary from trip to trip? Give the usual lateness and the typical range, both in minutes.",
+  "stranger": {
+   "usual": 3,
+   "low": 0,
+   "high": 8,
+   "unit": "minutes"
+  },
+  "held": true
+ },
+ "parental_months": {
+  "thing": "partner's monthly pay after promotion",
+  "quantity": "partner_pay",
+  "question": "What is the usual net (take-home) monthly pay, in euros, of a full-time employee shortly after a promotion, and how widely does it typically vary between people? Give the usual figure and the typical range, both in euros per month.",
+  "stranger": {
+   "usual": 2400,
+   "low": 1700,
+   "high": 3600,
+   "unit": "euros per month"
+  },
+  "held": false
+ },
+ "caffeine": {
+  "thing": "how long caffeine takes to halve",
+  "quantity": "half_life",
+  "question": "In a typical healthy adult, how many hours does it usually take the body to clear half of a dose of caffeine, and how widely does that time vary from person to person? Give the usual time and the typical range, both in hours.",
+  "stranger": {
+   "usual": 5,
+   "low": 3,
+   "high": 7,
+   "unit": "hours"
+  },
+  "held": true
+ },
+ "workshop": {
+  "thing": "price paid for one board",
+  "quantity": "board_price",
+  "question": "In euros, what does one board of the kind a small furniture workshop buys usually cost, and how widely does that price typically vary between suppliers? Give the usual price and the typical range, both in euros per board.",
+  "stranger": {
+   "usual": 45,
+   "low": 20,
+   "high": 100,
+   "unit": "euros per board"
+  },
+  "held": false
+ },
+ "insulation": {
+  "thing": "price of one kilowatt-hour of heat",
+  "quantity": "energy_price",
+  "question": "In euros, what does one kilowatt-hour of household heating energy usually cost, and how widely does that price typically vary between households, suppliers and years? Give the usual price and the typical range, both in euros per kilowatt-hour.",
+  "stranger": {
+   "usual": 0.12,
+   "low": 0.07,
+   "high": 0.25,
+   "unit": "euros per kilowatt-hour"
+  },
+  "held": true
+ },
+ "holidays": {
+  "thing": "hours of driving to family in snow",
+  "quantity": "drive_hours",
+  "question": "On a winter day with snow on the roads, how many hours does a car journey to visit family in another town usually take, and how widely does that drive time typically vary from trip to trip? Give the usual drive time and the typical range, both in hours.",
+  "stranger": {
+   "usual": 1.5,
+   "low": 0.75,
+   "high": 3.0,
+   "unit": "hours"
+  },
+  "held": true
+ },
+ "film_night": {
+  "thing": "time the evening film starts",
+  "quantity": "start_hour",
+  "question": "When a group of friends gets together for an evening film, what time does the film usually start, and how widely does that start time vary from group to group? Give the usual start as a time on the 24-hour clock in decimal hours (a quarter past the hour is .25), and the typical spread in hours.",
+  "stranger": {
+   "usual": 20.5,
+   "low": 19.0,
+   "high": 21.5,
+   "unit": "hours on the 24-hour clock, decimal"
+  },
+  "held": true
+ },
+ "study_hours": {
+  "thing": "hours to learn 63% of maths points",
+  "quantity": "maths_pace",
+  "question": "For a typical student revising for a maths exam, how many hours of study does it usually take to learn 63% of the points the subject can give, and how widely does that number of hours vary from student to student? Give the usual number of hours and the typical range, both in hours.",
+  "stranger": {
+   "usual": 12,
+   "low": 5,
+   "high": 30,
+   "unit": "hours"
+  },
+  "held": false
+ }
+}
