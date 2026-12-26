@@ -1198,6 +1198,8 @@ def _effect_evidence(job, got):
             status = "inconclusive"
     left = _left_out(job, got)
     says = _effect_says(job, found, margins, tip, bound, few) + (" " + _left_out_says(left) if left else "")
+    if _rule(job):
+        says = f"{_rule_says(job)} {says}"
     details = dict(says=says, question="effect", plain=found["plain"],
                    fair=found["fair"], difference=value, way=found["way"], hold=found.get("hold"), through=found.get("through"),
                    hold_sets=found.get("hold_sets"), never_hold=found.get("never_hold"), cannot=None if known else found["why"],
@@ -1239,6 +1241,32 @@ def _wait_evidence(job, got):
     return value, room, details, shows, _status(value, room, ask["claim"])
 
 
+def _rule(job):
+    """Whether what an effect is on has a chance of 0 or 1 in every row, stated for each combination of its causes: a rule,
+    such as a truth table being tried, and never a measured chance."""
+    y = job["question"]["on"] if job["kind"] == "effect" else None
+    table = job["stated"].get(y)
+    return bool(table and any(b == y for _, b in job["arrows"])
+                and all(value in (0.0, 1.0) for row in table for value in row))
+
+
+def _rule_says(job):
+    """That the effect follows from the rule, and where every other cause of what it is on is an even split, which
+    chances would give it a size."""
+    ask, say = job["question"], _sayer(job)
+    x, y = ask["of"], ask["on"]
+    says = (f"Every chance of {say(y)} given its causes is 0 or 1: a rule, not a measured chance, so what follows is what "
+            "that rule makes of the other numbers given, not a measured effect.")
+    others = sorted(name for name in job["things"] if name not in (x, y) and y in _below(job["arrows"], name))
+    if others and all(name in job["stated"] and all(max(row) - min(row) < 1e-6 for row in job["stated"][name])
+                      for name in others):
+        names = _listed(map(say, others))
+        says += (f" {_cap(names)} {'is an even split' if len(others) == 1 else 'are even splits'}, so the size is chosen too: "
+                 f"give {'it' if len(others) == 1 else 'them'} the chance the question, a source read this turn or what is "
+                 "usual puts on it to size it.")
+    return says
+
+
 def _limits(job, got):
     if job["kind"] == "wait":
         notes = ["The plan follows the chances and costs as given. It cannot know that they are right."]
@@ -1247,6 +1275,9 @@ def _limits(job, got):
                  "more or less than it is. Check the drawing."]
     else:
         notes = ["The arrows are a belief: one forgotten common cause can make a wrong answer look solid. Check the drawing."]
+    if _rule(job):
+        notes.append(f"The chances of {_sayer(job)(job['question']['on'])} are all 0 or 1, a rule stated rather than measured: "
+                     "the effect follows from that rule, and holds only as far as the rule does.")
     if job["counts"] is not None:
         margins = got.get("margins") or dict(used=0, tried=1000)
         notes.append(f"Margins come from redrawing the counts {margins['tried']:,} times, of which {margins['used']:,} kept "
