@@ -26,16 +26,16 @@ _MARK = re.compile(r"\[([a-z0-9_-]+):(\d+)\]")
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 # A lens and its passages: one number, or a list or range of them after one name.
 _NAMED = re.compile(r"(?<![\w-])([a-z][a-z0-9_-]*)\s*:\s*(\d+(?:(?:[\s,;&/–—-]|\b(?:and|or|to)\b)+\d+(?![\w:]))*)(?!\w|[.:]\d)", re.I)
-_RANGE = re.compile(r"(\d+)(?:\s*(?:[-–—]|\bto\b)\s*(\d+))?")
+_RANGE = re.compile(r"(\d+)(?:\s*(?:[-–—]+|\bto\b)\s*(\d+))?")
 # Quotation marks of any style. A quote may run over a line break, never over a blank line. 5" opens no quote, and an
 # apostrophe, or the one after a plural (networks’ size), closes none.
 _QUOTE = re.compile(r"""(?<!\d)"((?:[^"\n]|\n(?!\s*\n))+)"|[“„”]((?:[^“„”\n]|\n(?!\s*\n))+)[”“]|[«»]((?:[^«»\n]|\n(?!\s*\n))+)[»«]"""
                     r"""|(?<!\w)‘((?:[^‘’\n]|\n(?!\s*\n)|’(?=\w)|(?<=s)’(?=\s[a-z][^‘’\n]*’(?!\w)))+)’(?!\w)"""
                     r"""|(?<!\w)'(?=\S)((?:[^'\n]|\n(?!\s*\n)|'(?=\w)|(?<=s)'(?=\s[a-z][^'\n]*'(?!\w)))+)'(?!\w)""")
 # A sentence ends at a stop with a new start after it. The dot of an abbreviation or an initial is no stop, and nor is
-# one before a small letter or a number. A new line starts a sentence unless it goes on in small letters.
+# one before a small letter or a number. A new line starts a sentence unless it goes on in small letters or after a comma.
 _STOPS = re.compile(r"""(?:(?<!\b[A-Z])(?<!\be\.g)(?<!\bi\.e)(?<!\b(?i:al|vs|cf|pp|eq|dr|ca|ed|st|mr|ms))(?<!\b(?i:fig|eqs|ref|sec|eds|esp|mrs|viz))
-                        (?<!\b(?i:figs|refs|secs|incl|prof|resp))(?<!\b(?i:approx))\.|[!?])["'”’»)\]*_]*\s+(?![a-z\d\s])|\n\s*(?![a-z\s])|\n\s*\n\s*""", re.X)
+                        (?<!\b(?i:figs|refs|secs|incl|prof|resp))(?<!\b(?i:approx))\.|[!?])["'”’»)\]*_]*\s+(?![a-z\d\s])|(?<![,;])\n\s*(?![a-z\s])|\n\s*\n\s*""", re.X)
 # A DOI runs to a space or to the markup around it: a Markdown link, a mark, code, a table, a query, a second DOI.
 _DOI = re.compile(r"(?<![\d.])10\.\d{4,9}/(?:(?!\]\(|\)\[|\[[a-z][\w-]*\s*:|&(?:amp;)?[\w.-]+=|[,;](?:10\.\d|https?:|doi:))[^\s\"“”<>`|{}\\—])+", re.I)
 _STOP = frozenset("""a an and are as at be by can do does for from has have how in into is it its of on or that the
@@ -258,7 +258,8 @@ def _marks(text, known):
     groups = []
     for bracket in _BRACKET.finditer(text):
         marks = list(_named(bracket[1], known))
-        if marks and groups and not re.search(r"[\w\n]|[.!?]\s", text[groups[-1][1]:bracket.start()]):
+        if marks and groups and not re.search(r"\w", text[groups[-1][1]:bracket.start()]) and not any(
+                stop.end() <= bracket.start() for stop in _STOPS.finditer(text, groups[-1][1], bracket.end())):
             groups[-1] = groups[-1][0], bracket.end(), groups[-1][2] + marks
         elif marks:
             groups.append((bracket.start(), bracket.end(), marks))
@@ -294,10 +295,12 @@ def _quotes(text, groups, titles):
         marks = [g for g in groups if begin <= g[0] < end] + [g for at, g in late if at == end]
         if not inside or not marks:
             continue
-        # Whether a mark speaks for the quotes after it: no quote stands between it and the mark before, or that one does.
+        # Whether a mark speaks for the quotes after it: no quote stands between it and the mark before, or that mark
+        # does and words or a comma part this one from the quote, as in [a:1] says "one", [a:2] says "two".
         opens, done, last = {}, begin, False
         for group in marks:
-            last = opens[group[0]] = last or not any(done <= q.start() < group[0] for q in inside)
+            between = [q for q in inside if done <= q.start() < group[0]]
+            last = opens[group[0]] = not between or last and bool(re.search(r"[^\W\d_]|[,;]", text[between[-1].end():group[0]]))
             done = group[1]
         for quote in inside:
             after = [g for g in marks if g[0] >= quote.end()][:1]
