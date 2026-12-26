@@ -558,6 +558,32 @@ class Answers(unittest.TestCase):
         self.assertAlmostEqual(found.details["room"][1], max(direct), places=2)
         self.assertEqual(found.details["ranges"], [{"what": "wait chance in winter 4", "low": 0.2, "mid": 0.3, "high": 0.4}])
 
+    def test_chances_of_only_0_and_1_are_a_rule_whose_effect_is_said_to_follow_from_it(self):
+        def both(c_on, rule=((1, 0), (1, 0), (1, 0), (0, 1))):
+            """Made up: A switches on at the next update only where B and C both start on, a candidate rule as a truth table."""
+            rows = [{"of": "a_next", "given": {"b": b, "c": c}, "chances": {"off": off, "on": on}}
+                    for (b, c), (off, on) in zip(product(("off", "on"), repeat=2), rule)]
+            return {"things": {name: ["off", "on"] for name in ("a_next", "b", "c")}, "arrows": ["b -> a_next", "c -> a_next"],
+                    "labels": {"a_next": "A at the next update", "b": "B at the start", "c": "C at the start"},
+                    "chances": [{"of": "b", "chances": {"off": 0.5, "on": 0.5}},
+                                {"of": "c", "chances": {"off": 0.5 if isinstance(c_on, dict) else 1 - c_on, "on": c_on}}, *rows],
+                    "effect": {"of": "b", "doing": "on", "instead": "off", "on": "a_next", "outcome": "on", "claim": [">", 0]}}
+
+        made_up = ask(both({"low": 0.01, "high": 0.99, "best": 0.5}))
+        self.assertAlmostEqual(made_up.details["difference"], 0.5)
+        says = made_up.details["says"]
+        self.assertTrue(says.startswith("Every chance of A at the next update given its causes is 0 or 1"), says)
+        self.assertIn("not a measured effect", says)
+        self.assertIn("C at the start is an even split", says)
+        self.assertTrue(any("a rule" in note for note in made_up.limitations), made_up.limitations)
+        grounded = ask(both(0.3)).details["says"]
+        self.assertIn("not a measured effect", grounded)
+        self.assertNotIn("even split", grounded)
+        # One chance that is not 0 or 1 makes it a chance, worded as before.
+        chance = ask(both(0.3, ((1, 0), (1, 0), (1, 0), (0.2, 0.8))))
+        self.assertNotIn("measured effect", chance.details["says"])
+        self.assertFalse(any("a rule" in note for note in chance.limitations))
+
     def test_a_drawing_without_a_path_says_doing_changes_nothing(self):
         binding = simple()
         binding["things"]["z"] = ["no", "yes"]
