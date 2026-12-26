@@ -31,6 +31,9 @@ CODE = tuple(name for name, card in CARDS.items() if card.code)
 FULLER = ()
 # Whether solvers that run only on this computer may run. The local desk and the command line turn this on too.
 LOCAL = False
+# Whether each claim runs in a process of its own, stopped past its computing and memory limits. A hosted desk turns this
+# on, so a claim that never settles stops alone and the desk goes on answering. See formalgen/fence.py.
+FENCED = False
 # The most a solver may return in details.shows, for the page to turn, look up, count, weigh and replay.
 SHOWS = 256 << 10
 
@@ -158,7 +161,7 @@ def _evaluate_backend(name, claim):
                 fuller = import_module(".fuller_model", __package__)
                 found = beside.submit(fuller.work_out, name, deepcopy(claim))  # In a process of its own.
             with _ALONE.get(name, nullcontext()):
-                evidence = backend(binding)
+                evidence = import_module(".fence", __package__).fenced(card.library, backend, binding) if FENCED else backend(binding)
         if (
             not isinstance(evidence, Evidence)
             or (evidence.solver, evidence.claim_id, evidence.kind) != (name, claim.id, kind)
@@ -174,8 +177,10 @@ def _evaluate_backend(name, claim):
     except Exception as error:
         # A ValueError is the solver saying what to correct in the request. Anything else is Milfoil itself failing on
         # a request the engine accepted, so the row names what failed, and nothing the agent sends can mend it.
+        # A claim stopped at a limit was not run, and its words say which limit and what to narrow.
         fault = {} if isinstance(error, ValueError) else {"fault": type(error).__name__}
-        return Evidence(name, claim.id, kind, "error", {"error": str(error), **fault})
+        said = {"says": str(error)} if getattr(error, "not_run", False) is True else {}
+        return Evidence(name, claim.id, kind, "error", {"error": str(error), **fault, **said})
 
 
 def evaluate(claim, stages, *, first=None):
