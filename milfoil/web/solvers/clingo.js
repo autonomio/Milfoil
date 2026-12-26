@@ -266,6 +266,8 @@ export function show(place, check, context = {}) {
 
   // What the form says where nothing was worked out for the world a pull names.
   const NOTHING = "Nothing was worked out for this world.";
+  // Where the search for what to give up ran out before it reached a combination the rules rule out, as the answer says.
+  const RAN_OUT = "The search ran out before it found the fewest rules or facts to give up.";
   const tried = `Only the unknowns below were tried both ways${rows.length ? ", and each fact nobody stated as so, one at a time" : ""}.`;
   const reasons = {
     unnamed: names => `${tried} ${listed(names)} ${names.length === 1 ? "was" : "were"} not.`,
@@ -290,6 +292,7 @@ export function show(place, check, context = {}) {
     for (const found of [shows.none, ...Object.values(shows.ruled ?? {})].filter(Boolean)) {
       texts.push(["No case fits the rules with the unknowns set like this.", giveUp(found), `The rules leave ${plural(look.allowed.length, "case")} open.`]);
     }
+    if (shows.give_up_left) texts.push(["No case fits the rules with the unknowns set like this.", RAN_OUT, `The rules leave ${plural(look.allowed.length, "case")} open.`]);
     const longest = [...named.keys(), ...facts.keys()].sort((a, b) => b.length - a.length)[0] ?? "";
     texts.push([NOTHING, reasons.unnamed([longest]), ""], [NOTHING, reasons.elsewhere(), ""]);
     unknowns.forEach((row, k) => { if (!row.arises) texts.push([NOTHING, reasons.never(k), ""]); });
@@ -376,7 +379,7 @@ export function show(place, check, context = {}) {
       lead = none ? (n ? "No case fits these rules, however the unknowns fall." : "These rules cannot all hold at once.") :
         "No case fits the rules with the unknowns set like this.";
       const found = none ? shows.none : shows.ruled?.[String(mask)];
-      beside = giveUp(found) || (none ? "" : `Milfoil names what to give up for ${look.order.length - look.allowed.length > 32 ? "the first 32 such combinations" : "each such combination"}, and not for this one.`);
+      beside = giveUp(found) || (!found && shows.give_up_left ? RAN_OUT : none ? "" : `Milfoil names what to give up for ${look.order.length - look.allowed.length > 32 ? "the first 32 such combinations" : "each such combination"}, and not for this one.`);
       tally = none ? "" : `The rules leave ${plural(look.allowed.length, "case")} open.`;
     }
     tell(lead, beside, tally);

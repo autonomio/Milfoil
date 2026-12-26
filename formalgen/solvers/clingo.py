@@ -71,9 +71,9 @@ FORMAT = (
     'most(husband). The result then says whether it follows in every case, in some or in none. Add "fixed":true to a fact or rule '
     'nobody could change, such as who is in the group or the days of the week, so it is never offered to give up. Numbers are whole, below 100,000,000. Write '
     'money in whole units, such as pounds, and name the unit in words. A division drops its remainder. #include, #script, @functions, '
-    '#show, #const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. So '
-    'is ordering, with <, <=, >, >=, #min or #max, terms that rules nest deeper step after step, such as a list built by recursion: '
-    'compare a number instead, such as the step. For '
+    '#show, #const, #external, #program, #minimize and theory atoms are refused, and names that start with _ are kept for Milfoil. '
+    'Ordering terms nested deep, such as a list built by recursion, with <, <=, >, >=, #min or #max, costs clingo the square of '
+    'their depth and stops at a count: compare a number instead, such as the step. For '
     'example: {"facts":[{"text":"bird(tweety;pingu).","source":"the question"},{"text":"penguin(pingu).","source":"the question"}],'
     '"unknowns":[{"text":"{ injured(tweety) }.","means":"Tweety is injured"}],"rules":[{"text":"flies(X) :- bird(X), not penguin(X), '
     'not injured(X).","means":"birds fly unless they are penguins or injured","source":"usual"}],"ask":["flies/1"],'
@@ -615,8 +615,16 @@ class _Reading:
         return f"if {_listed(named)}, and none of the other unknowns is so"
 
 
+# Where the search for what to give up ran out: it grounds the rules once more, within what the whole job may still
+# spend. The living form says the same.
+_RAN_OUT = "The search ran out before it found the fewest rules or facts to give up."
+
+
 def _give_up_words(reading, found):
-    """The fewest rules or facts to give up so a case fits, and a set that cannot all hold, in words."""
+    """The fewest rules or facts to give up so a case fits, and a set that cannot all hold, in words. found: what the
+    process worked out of them, or None where it did not, as where the search ran out before it had."""
+    if found is None:
+        return [_RAN_OUT] if reading.got.get("give_up_left") == "stopped" else []
     parts = []
     sets = found.get("give_up") or []
     if sets:
@@ -706,7 +714,7 @@ def _says(reading, status, turns, hinge, silent):
         whatever = f", however the {n} unknowns fall" if n > 1 else f", whether or not {job['unknowns'][0]['means']}" if n else ""
         parts.append((f"No case fits these rules{whatever}" if n else "These rules cannot all hold at once") +
                      f"{', so nothing follows from them' if reading.claim else ''}.")
-        parts += _give_up_words(reading, got.get("none") or {})
+        parts += _give_up_words(reading, got.get("none"))
     else:
         these = "the one case" if cases == 1 else f"the {cases} cases"
         here = reading.answer(reading.reference)
@@ -739,14 +747,14 @@ def _says(reading, status, turns, hinge, silent):
                 parts.append(f"In {'every one of ' if cases > 1 else ''}{these} the rules leave open, {reading.told(one)}.")
             elif here is None:
                 parts.append(f"{_upper(reading.where(reading.reference))}, no case fits the rules. The rules leave {these} open.")
-                parts += _give_up_words(reading, dict(got.get("ruled", [])).get(reading.reference, {}))
+                parts += _give_up_words(reading, dict(got.get("ruled", [])).get(reading.reference))
             else:
                 alike = sum(reading.outcome(mask) == reading.outcome(reading.reference) for mask in reading.cases)
                 parts.append(f"{_upper(reading.where(reading.reference))}, {reading.told(here)}, as in {alike} of {these} the rules leave open.")
         elif here is None:
             parts.append(f"{_upper(reading.where(reading.reference))}, these rules cannot all hold at once. They can in {cases} of the "
                          f"{combos} combinations of the unknowns.")
-            parts += _give_up_words(reading, dict(got.get("ruled", [])).get(reading.reference, {}))
+            parts += _give_up_words(reading, dict(got.get("ruled", [])).get(reading.reference))
         else:
             parts.append(f"The rules can all hold together in {cases} of the {combos} combinations of the unknowns." if cases < combos
                          else "The rules can all hold together" + (f", however the {n} unknowns fall." if n > 1 else "."))
@@ -844,6 +852,7 @@ def _shows(reading, turns, hinge, silent, says):
         reference=reading.reference, usual=reading.usual, hinge=hinge, tour=reading.tour(),
         ruled={str(mask): dict(give_up=row["give_up"], more=row["more"], clash=row.get("clash")) for mask, row in got.get("ruled", [])},
         ruled_more=got.get("ruled_more", 0), none=got.get("none"),
+        **({"give_up_left": got["give_up_left"]} if got.get("give_up_left") else {}),
         entries={ident: reading.entry(ident) for ident in sorted(used)},
         silent=[dict(says=reading.say(row["atom"]), atom=row["atom"], by=row["by"], changes=row["changes"],
                      at={str(mask): -1 if answer is None else known[answer] for mask, answer in row["tried"].items()})
@@ -926,6 +935,9 @@ def read(job, got):
     )
     if got.get("dropped"):
         details["dropped_remainder"] = [reading.entry(i)["means"] for i in got["dropped"]]
+    if got.get("give_up_left"):
+        # The search ran out before it had found what to give up for every combination ruled out, or where none fits.
+        details["give_up_left"] = got["give_up_left"]
     details["shows"] = _shows(reading, turns, hinge, silent, says)
     return status, details, counterexample
 

@@ -1176,22 +1176,38 @@ class FourthReviewTests(unittest.TestCase):
         self.assertEqual(len(written), 1)
         self.assertEqual(listed, [str(atom) for atom in sorted(atoms, key=lambda atom: atom.arguments[1].number)])
 
-    # J. clingo's own work to order terms the rules nest deeper step after step is declined, since nothing counts it.
+    # J. clingo orders two terms at a cost of the square of how deep they are, wherever a rule compares them or takes
+    # their #min or #max. Orderings of terms the rules can nest deeper than 16 levels go through Milfoil's own functions
+    # as clingo grounds them, which count that work from how deep each term came out, so what the rules nest only so
+    # deep answers, however they could nest it.
 
-    def test_ordering_terms_nested_deeper_step_after_step_is_declined(self):
-        # The review's input, ten terms grown together and compared: 32 CPU-s at 10,000 deep, and past the limit at
-        # 30,000, with every count far inside its own. Declined the same at any depth, for the rules alone say it.
+    def test_terms_nested_deep_are_ordered_within_a_count_of_the_work_their_depth_takes(self):
         grown = ",".join(f"X{k}" for k in range(1, 11))
-        ten = binding([f"t({','.join(f'r{k}' for k in range(1, 11))},0)."],
-                      [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < 300.",
-                       *[f"d(X{k}) :- t({grown},300)." for k in range(1, 11)], "q :- d(X), d(Y), Y < X."], ask=["q/0"])
-        self.refused(ten, "Rule 12 orders with < terms that the rules nest deeper step after step, as they do in argument")
+
+        def ten(depth):
+            """The review's input: ten terms grown together and compared, 32 CPU-s on main at 10,000 deep."""
+            return binding([f"t({','.join(f'r{k}' for k in range(1, 11))},0)."],
+                           [f"t({','.join(f'f(X{k})' for k in range(1, 11))},N+1) :- t({grown},N), N < {depth}.",
+                            *[f"d(X{k}) :- t({grown},{depth})." for k in range(1, 11)], "q :- d(X), d(Y), Y < X."], ask=["q/0"])
+
+        self.stopped(ten(30000), "Rule 12 orders with < terms nested 30,000 deep, as the rules built them")
         lists = ["list(c(X,L),N+1) :- list(L,N), item(X), N < 3."]
         facts = ["item(1..2).", "list(nil,0)."]
-        self.refused(binding(facts, [*lists, "top(M) :- M = #max { A : list(A,_) }."], ask=["top/1"]),
-                     "Rule 2 takes the largest of terms that the rules nest deeper step after step, as they do in argument 1 of list/2")
-        self.refused(binding(["p(a)."], ["p(Y) :- p(X), Y = f(X), not stop(X).", "stop(X) :- p(X), X = f(f(f(_))).",
-                                         "q(X,Y) :- p(X), p(Y), X < Y."], ask=["q/2"]), "Rule 3 orders with <")
+        # Recursions that stop shallow, which #221 declined where main before it answered them in 0.1 to 0.2 s, and
+        # #222 (1): a term built with an offset, as N+1 is, read as deep as it came out.
+        for question, says in ((ten(300), "q"),
+                               (binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 3.", "q :- t(X,1), t(Y,2), X < Y."], ask=["q/0"]), "q"),
+                               (binding(["t(a,0)."], ["t(f(X),N+1) :- t(X,N), N < 1000.", "early(X) :- t(X,N), N < 2.",
+                                                      "q :- early(X), early(Y), X < Y."], ask=["q/0"]), "q"),
+                               (binding(["p(a)."], ["p(f(X)) :- p(X), X = a.", "q(X,Y) :- p(X), p(Y), X < Y."], ask=["q/2"]),
+                                "q(a,f(a))"),
+                               (binding(facts, [*lists, "top(M) :- M = #max { A : list(A,_) }."], ask=["top/1"]),
+                                "top(c(2,c(2,c(2,nil))))"),
+                               (binding(facts, [*lists, "bad(N) :- list(c(X,c(Y,_)),N), X > Y."], ask=["bad/1"]), "bad(2) and bad(3)")):
+            with self.subTest(rule=question["rules"][-1]["text"]):
+                evidence = run(question)
+                self.assertEqual(evidence.status, "supported", evidence.details)
+                self.assertIn(f"leave open, {says}.", evidence.details["says"])
         # Terms that do not grow at each step, or that are only compared with something small, are ordered as written.
         blocks = binding(["block(a;b).", "time(0..2).", "holds(on(a,b),0).", "holds(on(b,table),0)."],
                          ["{ move(X,Y,T) : block(X), block(Y) } 1 :- time(T).", "holds(on(X,Y),T+1) :- move(X,Y,T).",
@@ -1208,7 +1224,7 @@ class FourthReviewTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class FifthReviewTests(unittest.TestCase):
-    """What the review of #221 and a fifth review found, fixed, and kept fixed here, with issue #222."""
+    """What the review of #221 and a fifth review found, fixed, and kept fixed here, with issues #222 and #224."""
 
     stopped = GuardReviewTests.stopped
 
@@ -1487,6 +1503,218 @@ class FifthReviewTests(unittest.TestCase):
         self.assertEqual((details["shows"]["combos"], details["silent"]), ([[0, 3, 0], [1, 3, 0]], []))
         self.assertNotIn("nobody stated as not so. Rules read", details["says"])
 
+    # A classical negation nothing states cannot be declared an unknown, since an unknown is an atom: the advice was to
+    # declare it in unknowns, such as { late(...) }.., which names another atom, with a period too many.
+
+    refused = GuardTests.refused
+
+    def test_a_negation_nobody_stated_is_to_be_stated_or_made_by_a_rule(self):
+        for parameters, kind in ((binding(["person(anna)."], ["works(P) :- person(P), not -late(P)."], ask=["works/1"]), "-late/1"),
+                                 (binding(["person(anna)."], ["ok :- well."], ["{ well } :- -healthy(anna)."], ask=["ok/0"]),
+                                  "-healthy/1")):
+            with self.subTest(kind=kind):
+                error = self.refused(parameters, f"reads {kind}, but no fact states it").details["error"]
+                self.assertIn(f"If it is so, state it as a fact, such as {kind.split('/')[0]}(...), or write a rule that makes it so",
+                              error)
+                self.assertNotIn("declare it in unknowns", error)
+        error = self.refused(binding(["a."], ["b :- a, not c(a)."], ask=["b/0"]), "reads c/1").details["error"]
+        self.assertIn("declare it in unknowns, such as { c(...) }. If it is so, state it as a fact", error)
+        self.assertNotIn("}..", error)
+
+
+    # J2. A chain of 48 rules nests a term 9,120 deep without a cycle, and ordering ten such terms took 23.6 CPU-s on
+    # main, and 25 the 120-s backstop. The work is counted from the terms as clingo built them, so no cycle is needed.
+
+    def test_depth_a_chain_of_rules_builds_without_a_cycle_is_counted_as_built(self):
+        def chain(values):
+            wrapped = "f(" * 190 + "X" + ")" * 190
+            return binding([f"b(1..{values})."], [f"d1({wrapped}) :- b(X).", *[f"d{k + 1}({wrapped}) :- d{k}(X)." for k in range(1, 48)],
+                                                  "q :- d48(X), d48(Y), Y < X."], ask=["q/0"])
+
+        self.assertEqual(run(chain(2)).status, "supported")
+        self.stopped(chain(10), "Rule 49 orders with < terms nested 9,120 deep, as the rules built them")
+
+    # #222 (2). A comparison in the condition of a set in a body is counted as one in the body itself is.
+
+    def test_an_ordering_in_the_condition_of_a_set_is_counted_too(self):
+        rules = ["t(f(X),N+1) :- t(X,N), N < 40000.", "d(X) :- t(X,40000).", "ok :- t(a,0).", ":- 1 { d(X) : d(X), d(Y), Y < X }."]
+        self.stopped(binding(["t(a,0).", "t(b,0)."], rules, ask=["ok/0"]), "Rule 4 orders with < terms nested 40,000 deep")
+
+    # The #max of terms nested deep costs clingo the square of their depth for each pair of elements that can go either
+    # way: ten 3,001 levels deep took it 23.9 s to ground, and ten 1,001 deep 2.3 s.
+
+    def test_the_largest_of_terms_nested_deep_is_counted_as_clingo_takes_it(self):
+        def chosen(depth):
+            return binding(["r(1..10)."], ["t(r(K),0) :- r(K).", f"t(f(X),N+1) :- t(X,N), N < {depth}.", f"d(X) :- t(X,{depth}).",
+                                           "{ e(X) } :- d(X).", "m(M) :- M = #max { X : e(X) }."], ask=["m/1"])
+
+        self.assertEqual(run(chosen(20)).status, "supported")
+        self.stopped(chosen(3000), "Rule 5 takes the largest of terms nested 3,001 deep, as the rules built them")
+
+    # #224. Terms grown in many places at once are read in time with the places: 80 of them took main's check of how
+    # deep they grow past the backstop, and 0.1 s here.
+
+    def test_terms_grown_in_many_places_at_once_are_read_in_time_with_the_places(self):
+        grown = lambda term: ",".join([term] * 80)
+        for asked in (f"q(N) :- p({grown('_')},N), N > 1.", f"q(N) :- p(X,{grown('_')[2:]},N), p(Y,{grown('_')[2:]},M), X < Y."):
+            with self.subTest(rule=asked), patch.object(engine, "SECONDS", 10):
+                evidence = run(binding([f"p({grown('a')},0)."], [f"p({grown('f(X)')},N+1) :- p({grown('X')},N), N < 3.", asked],
+                                       ask=["q/1"]))
+                self.assertEqual(evidence.status, "supported", evidence.details)
+
+    # = with _ on one side, as X = f(f(f(_))), only tests an X given elsewhere. Milfoil's own check of what a rule reads
+    # took it to give X a value, and clingo could not ground the check.
+
+    def test_an_assignment_with_an_anonymous_variable_only_tests(self):
+        evidence = run(binding(["p(a).", "p(f(f(f(a))))."], ["stop(X) :- p(X), X = f(f(f(_)))."], ask=["stop/1"]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+        self.assertIn("leave open, stop(f(f(f(a)))).", evidence.details["says"])
+
+    # A rule that builds a new value at each step of its own recursion and reads, under not, what depends on what it
+    # makes never finishes grounding in clingo, however soon the not would stop it. The count stops it, and says so.
+
+    def test_a_recursion_that_a_not_would_stop_is_said_to_go_on_without_end(self):
+        for facts, rules, ask, read in ((["n(0)."], ["n(X+1) :- n(X), not done(X).", "done(X) :- n(X), X >= 3."], "n/1", "not done(X)"),
+                                        (["p(a)."], ["p(Y) :- p(X), Y = f(X), not stop(X).", "stop(X) :- p(X), X = f(f(f(_))).",
+                                                     "q(X,Y) :- p(X), p(Y), X < Y."], "q/2", "not stop(X)")):
+            with self.subTest(read=read):
+                stopped = self.stopped(binding(facts, rules, ask=[ask]), "grew past 200,000 ground statements").details["stopped"]
+                self.assertIn(f"Rule 1 builds a new value at each step of its own recursion and reads {read}, which depends on what "
+                              "the rule makes", stopped)
+                self.assertIn("Bound the steps in the rule itself, such as with X < 100, or split the question", stopped)
+
+    # Pools. clingo writes out each ; before it grounds anything, so what it writes is counted before it starts: 16
+    # literals of two values each in one body made 65,536 rules and 1.2 GB on main, and a condition of 10 made 1,024
+    # conditional literals, which took 11.5 s. 12 and 9 answer, as on main.
+
+    def test_what_clingo_writes_out_of_each_choice_of_values_is_counted_before_it_starts(self):
+        def pooled(count, condition=False):
+            values = ", ".join(f"p{k}(0;1)" for k in range(count))
+            return binding(["go.", "q(1).", "r(1).", *(f"p{k}(0;1)." for k in range(count))],
+                           [f"c :- go, q(X) : r(X), {values}." if condition else f"c :- {values}."], ask=["c/0"])
+
+        for question in (pooled(12), pooled(9, condition=True)):
+            self.assertEqual(run(question).status, "supported", question["rules"])
+        self.stopped(pooled(16), "rules before anything is grounded, with")
+        self.stopped(pooled(10, condition=True), "The rules hold 2,048 conditional literals once clingo writes out the ; in them")
+
+    # A conditional literal costs clingo far more than it looks: its work to ground them grows with the square of how
+    # many the rules hold, and Milfoil's check of what a rule reads repeats the rest of the rule for each of them. One rule
+    # of 55 took 4.1 s on main, ten of 70 ran past 150 s, and twenty of 70 past 1 GB.
+
+    def test_conditional_literals_are_counted_with_the_checks_that_repeat_them(self):
+        def written(count, rules=1):
+            return binding(["c.", f"b(0..{count - 1})."], [f"a{n} :- " + ";".join(f"b({i}):c" for i in range(count)) + "."
+                                                          for n in range(rules)], ask=["a0/0"])
+
+        self.assertEqual(run(written(20)).status, "supported")
+        for question in (written(55), written(70, rules=10)):
+            self.stopped(question, "conditional literals once clingo writes out the ; in them, with Milfoil's own checks of them")
+
+    # clasp writes a disjunction out as a rule for each of its atoms, which reads every other one: 5,000 atoms in one
+    # took 1.05 GB on main, and each model reads them all again, so one of 3,000 took 21 s. A choice of one holds the
+    # same at the cost of its atoms alone.
+
+    def test_a_disjunction_is_counted_as_clasp_writes_it_out(self):
+        self.stopped(binding(["go."], ["p(X) : X = 1..50000 :- go."], ask=["p/1"]),
+                     "A disjunction in the rules holds 50,000 atoms once clingo grounds it")
+        with patch.object(engine, "MODELS", 1_000_000):
+            self.stopped(binding(["go."], ["p(X) : X = 1..300 :- go."], ask=["p/1"]), "write a choice in place of a long disjunction")
+            self.assertEqual(run(binding(["go."], ["1 { p(X) : X = 1..300 } 1 :- go."], ask=["p/1"])).status, "supported")
+
+
+@unittest.skipUnless(HAVE, "clingo is not installed")
+class SixthReviewTests(unittest.TestCase):
+    """What a sixth review found, fixed, and kept fixed here."""
+
+    stopped = GuardReviewTests.stopped
+    ran_out = "The search ran out before it found the fewest rules or facts to give up."
+
+    # S1. Where the rules rule out a combination, or leave no case, the search for what to give up grounds them once more,
+    # against the same count of ordering work as the search. Where the count ran out there, the answer the search had
+    # found was lost, and the stop said the search had not begun. Each of these answered on main in 4.0 to 5.9 s.
+
+    def test_a_stop_while_it_looks_for_what_to_give_up_keeps_the_answer(self):
+        wrapped = "f(" * 190 + "X" + ")" * 190
+
+        def chain(values, rule, unknowns):
+            return binding([f"b(1..{values})."], [f"d1({wrapped}) :- b(X).", *[f"d{k + 1}({wrapped}) :- d{k}(X)." for k in range(1, 48)],
+                                                  "q :- d48(X), d48(Y), Y < X.", rule], unknowns, ask=["q/0"])
+
+        for question in (chain(4, ":- late.", ["{ late }."]),
+                         chain(3, "ok :- not ok, sick(anna), q.", ["{ sick(anna) }.", "{ home(anna) } :- ok."])):
+            with self.subTest(rule=question["rules"][-1]["text"]):
+                evidence = run(question)
+                self.assertEqual(evidence.status, "supported", evidence.details)
+                self.assertIn("In the one case the rules leave open, q.", evidence.details["says"])
+                self.assertEqual(evidence.details["give_up_left"], "stopped")
+        rules = ["t(f(X),N+1) :- t(X,N), N < 20000.", "d(X) :- t(X,20000).", "ok :- t(a,0).", ":- 1 { d(X) : d(X), d(Y), Y < X }."]
+        evidence = run(binding(["t(a,0).", "t(b,0)."], rules, ask=["ok/0"]))
+        self.assertEqual(evidence.status, "counterexample", evidence.details)
+        self.assertTrue(evidence.details["says"].startswith(f"These rules cannot all hold at once. {self.ran_out}"), evidence.details["says"])
+
+    # S2. clasp's readings of a disjunction cost memory, about 38 MB a million on main, so they count up to 16,500,000: one
+    # over 4,000 values, which Milfoil's own check of its conditions makes 4,001 atoms and 16,004,000 readings, answers,
+    # as main answered it in 1.4 s at 777 MB. One of 50,000 still stops before the search
+    # (test_a_disjunction_is_counted_as_clasp_writes_it_out).
+
+    def test_a_disjunction_main_answers_in_a_second_answers(self):
+        evidence = run(binding(["r(1..4000)."], ["p(X) : r(X) :- go.", "go :- start."], ["{ start }."], ask=["go/0"]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+
+    # S3. A recursion that builds a new value at each step is bounded where each variable of what it builds stands in an
+    # atom no rule makes, as X does in m(X) over the facts m(0..5). There the 250,000 statements are another rule's, and
+    # the reason names the ranges, as on main.
+
+    def test_a_recursion_bounded_by_what_no_rule_makes_is_not_said_to_go_on_without_end(self):
+        big = "big(X,Y) :- r(X), r(Y)."
+        for stated, step in ((["m(0..5)."], "n(X+1) :- n(X), m(X), not done(X)."),
+                             (["m(f(0..5))."], "n(X+1) :- n(X), m(f(X)), not done(X).")):
+            with self.subTest(step=step):
+                stopped = self.stopped(binding(["n(0).", *stated, "r(1..500)."], [step, "done(X) :- n(X), X >= 3.", big], ask=["n/1"]),
+                                       "grew past 200,000 ground statements").details["stopped"]
+                self.assertIn("Narrow the ranges, such as 1..1000, or split the question", stopped)
+                self.assertNotIn("builds a new value", stopped)
+        # A variable that does not stand in what the rule builds bounds nothing: Y here, so the steps still go on.
+        stopped = self.stopped(binding(["n(0).", "m(0..5)."], ["n(X+1) :- n(X), m(Y), not done(X).", "done(X) :- n(X), X >= 3."],
+                                       ask=["n/1"]), "grew past 200,000 ground statements").details["stopped"]
+        self.assertIn("Rule 1 builds a new value at each step of its own recursion and reads not done(X)", stopped)
+
+    # S4. A statement clingo writes out costs it more than as many parts spread over many statements cost. 80 rules of
+    # ten p(0;1) each, 3.6M parts, and 20 of twelve, 4.3M, took main 661 and 763 MB in 2 s, where one rule of nine
+    # three-way choices and a four-way one, 3.5M parts, took it 950 MB, and about 1 GB with Milfoil's own checks. So the
+    # statement with the most counts twice.
+
+    def test_choices_of_values_count_twice_in_the_statement_that_holds_the_most(self):
+        def pooled(rules, ways):
+            values = [";".join(str(value) for value in range(count)) for count in ways]
+            body = ", ".join(f"p{i}({value})" for i, value in enumerate(values))
+            return binding([f"p{i}({value})." for i, value in enumerate(values)], [f"c{k} :- {body}." for k in range(rules)],
+                           ask=["c0/0"])
+
+        for rules, ways in ((80, [2] * 10), (20, [2] * 12)):
+            with self.subTest(rules=rules, ways=len(ways)):
+                self.assertEqual(run(pooled(rules, ways)).status, "supported")
+        self.stopped(pooled(1, [3] * 9 + [4]), "rules before anything is grounded, with")
+
+    # S7. (a) The count of conditional literals stops at the first rule past the line. Of ten rules of 20 it stopped at
+    # the sixth and said the rules hold 2,400, so where rules after it hold more, it says more than that.
+
+    def test_a_count_of_conditional_literals_cut_short_says_there_are_more(self):
+        rules = [f"a{n} :- " + ";".join(f"b({i}):c" for i in range(20)) + "." for n in range(10)]
+        stopped = self.stopped(binding(["c.", "b(0..19)."], rules, ask=["a0/0"]),
+                               "conditional literals once clingo writes out the ; in them").details["stopped"]
+        self.assertIn("The rules hold more than 2,400 conditional literals", stopped)
+
+    # (b) The models message speaks of disjunctions only where one adds to what each model counts.
+
+    def test_the_models_message_speaks_of_disjunctions_only_where_one_counts(self):
+        with patch.object(engine, "MODELS", 1_000_000):
+            question = binding(["go."], ["1 { p(X) : X = 1..300 } 1 :- go."], [f"{{ u{k} }}." for k in range(6)], ask=["p/1"])
+            stopped = self.stopped(question, "Each model counts as many as there are atoms that could go either way, so ask about "
+                                             "fewer atoms, or narrow the ranges").details["stopped"]
+            self.assertNotIn("disjunction", stopped)
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
@@ -1660,18 +1888,23 @@ class LivingFormTests(unittest.TestCase):
                             dict(text="heir(C) :- adopted(aunt,C), not will.", means="so does a child she adopted", source="the act"),
                             dict(text="heir(charity) :- will.", means="the will leaves it all to charity", source="the will")],
                      ask=["heir/1"], words={"heir/1": "{0} inherits"})
+        # And a search for what to give up that ran out before it reached the combination the rules rule out, as one that
+        # grounds terms nested deep can (SixthReviewTests), where the answer says so.
+        ran_out = binding(["go."], ["q :- go.", ":- late."], ["{ late }."], ask=["q/0"])
         results = {}
         for key, parameters in [*((key, QUESTIONS[key]["binding"]) for key in ("inheritance", "cafe", "migraine", "wedding", "castle")),
-                                ("never", never)]:
+                                ("never", never), ("ran_out", ran_out)]:
             job = engine.binding(parameters)
             got = engine._isolated(job)
+            if key == "ran_out":
+                got = {**got, "ruled": [], "give_up_left": "stopped"}
             details = engine.read(job, got)[1]
             reading = engine._Reading(job, got)
             expected = {}
             for mask in reading.combos:
                 answer = reading.answer(mask)
                 if answer is None:
-                    expected[mask] = dict(headline=None)
+                    expected[mask] = dict(headline=None, detail=engine._RAN_OUT if got.get("give_up_left") else None)
                     continue
                 words = reading.claimed(answer) if reading.claim else reading.told(answer)
                 besides = reading.besides(answer) if reading.claim else ""
