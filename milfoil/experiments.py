@@ -56,8 +56,13 @@ def _metadata_version(metadata):
 
 
 def _identity(manifest):
+    return engine_identity(claims=bool(manifest.claims))
+
+
+def engine_identity(*, claims):
+    """The engine a receipt names: Milfoil, Python, the packages it ran on and a hash of its code."""
     packages = ["pydantic", "numpy", "sympy"]
-    if manifest.claims:  # What every solver runs on, each once.
+    if claims:  # What every solver runs on, each once.
         packages += [name for name in dict.fromkeys(name for card in CARDS.values() for name in card.packages) if name not in packages]
     deps = {}
     for package_name in packages:

@@ -188,7 +188,8 @@ def _check_receipt(check, design, previous):
         return
     else:
         agent.Evaluate.model_validate(request)
-        if set(result) != {"profiles"}:
+        # A receipt made before evaluations named their engine has none.
+        if set(result) - {"engine"} != {"profiles"} or not isinstance(result.get("engine", {}), dict):
             raise ValueError("Expected an evaluation result")
         claims = request["claims"]
     expected = [(c["id"], s) for c in claims for stage in c["stages"] for s in stage["solvers"]]
@@ -353,6 +354,14 @@ def compare_receipt(recorded, fresh):
     That is not a mismatch: what decides is whether the plan and the results come out the same.
     """
     old, new = recorded.get("result", {}), fresh["result"]
+    if isinstance(old.get("engine"), dict) and isinstance(new.get("engine"), dict) and old["engine"] != new["engine"]:
+        change = _engine_change(old["engine"], new["engine"])
+        differs = sorted(k for k in (old.keys() | new.keys()) - {"engine"} if canonical(old.get(k)) != canonical(new.get(k)))
+        if not differs:
+            return "older_engine", (f"{change}. A receipt names the engine that ran it, so it cannot match byte for "
+                                    "byte, but every result comes out the same.")
+        return "older_engine_changed", (f"{change}. A receipt names the engine that ran it, so it cannot match byte "
+                                        f"for byte, and here the results differ in {', '.join(differs)}.")
     if isinstance(old.get("plan"), dict) and isinstance(new.get("plan"), dict) and \
             old["plan"].get("engine") != new["plan"].get("engine"):
         change = _engine_change(old["plan"]["engine"] or {}, new["plan"]["engine"] or {})
@@ -379,6 +388,31 @@ def compare_receipt(recorded, fresh):
     return "mismatch", "The recorded response differs from what this engine returns for the same request."
 
 
+def _without_engine(response):
+    """A fresh evaluation as a receipt made before evaluations named their engine would hold it."""
+    if not response.get("ok") or not isinstance(response.get("result"), dict) or "engine" not in response["result"]:
+        return None
+    return response | {"result": {k: v for k, v in response["result"].items() if k != "engine"}}
+
+
+def judge(check, response):
+    """Whether a fresh response reproduces a check's receipt: (matched, outcome, reason)."""
+    request = check["request"]
+    if not response["ok"]:
+        return False, "unavailable", response["message"]
+    if failures := [e for e in evidence_rows(response["result"]) if e["status"] in ("error", "unavailable", "skipped")]:
+        return False, "unavailable", ", ".join(f"{e['solver']} {e['status']}" for e in failures)
+    if digest([request, response]) == check["receipt_id"]:
+        return True, "matched", "Exact receipt match"
+    recorded = check["response"]
+    if "engine" not in recorded.get("result", {}) and (bare := _without_engine(response)) is not None:
+        # The receipt predates engine records: its bytes are what this engine returns, less the engine.
+        if digest([request, bare]) == check["receipt_id"]:
+            return True, "matched", "Exact receipt match"
+        response = bare
+    return False, *compare_receipt(recorded, response)
+
+
 def replay(thread, *, events="local"):
     """Explicit local verification of check receipts. Never call the language model.
 
@@ -392,16 +426,7 @@ def replay(thread, *, events="local"):
             request = check["request"]
             with destination(events, route="verification", thread=thread["id"], turn=n, index=i):
                 response = agent.run(request)
-            matched = False
-            if not response["ok"]:
-                outcome, reason = "unavailable", response["message"]
-            elif failures := [e for e in evidence_rows(response["result"])
-                              if e["status"] in ("error", "unavailable", "skipped")]:
-                outcome, reason = "unavailable", ", ".join(f"{e['solver']} {e['status']}" for e in failures)
-            elif digest([request, response]) != check["receipt_id"]:
-                outcome, reason = compare_receipt(check["response"], response)
-            else:
-                matched, outcome, reason = True, "matched", "Exact receipt match"
+            matched, outcome, reason = judge(check, response)
             reports.append(dict(turn=n, check=i, matched=matched, reproduced=outcome in ("matched", "older_engine"),
                                 outcome=outcome, reason=reason))
     return reports
