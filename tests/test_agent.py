@@ -102,6 +102,18 @@ class AgentTests(unittest.TestCase):
             self.assertTrue(agent.run(doc, trusted_base=EXAMPLES)["ok"])
             self.assertEqual(evaluate.call_args.kwargs["base"], EXAMPLES)
 
+    def test_an_evaluate_carries_at_most_32_claims_and_is_refused_plainly_past_them(self):
+        claim = dict(parameters=dict(model=dict(quantities=dict(x=dict(low=0, high=1)), result="y", formula="2 * x", claim=["<", 3])),
+                     stages=[dict(solvers=["sympy"])])
+        claims = [dict(claim, id=f"c{i}") for i in range(agent.CLAIMS + 1)]
+        with patch("milfoil.agent.evaluate_plan") as plan:
+            response = agent.run(request("evaluate", claims=claims))
+        plan.assert_not_called()  # Refused before anything runs.
+        self.assertEqual((response["ok"], response["error"]), (False, "invalid_request"))
+        self.assertEqual(response["message"], "evaluate.claims: 33 claims are more than the 32 one evaluate may carry. Send the rest in another evaluate")
+        self.assertTrue(agent.run(request("evaluate", claims=claims[:agent.CLAIMS]))["ok"])
+        self.assertEqual(agent.schema()["request"]["$defs"]["Evaluate"]["properties"]["claims"]["maxItems"], 32)
+
     def test_failure_contract(self):
         for invalid in ["{", "[]", '{"version":"milfoil/v1","operation":"catalog","operation":"catalog"}',
                         '{"version":"milfoil/v1","operation":"equation","reference":"x","check":{"x":NaN}}',
