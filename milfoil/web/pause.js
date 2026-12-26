@@ -1,7 +1,7 @@
 // A chosen solver the agent could not use on this question waits for the researcher: the solver it offers in its
 // place, or a reply in words. With no solver this desk runs left to offer, one it cannot run waits for the researcher
 // to answer without it or to run the question where it runs, one not installed here to install it or answer without
-// it, and one Milfoil itself failed on to answer without it. Solvers an answer suggests wait in its setup, to add for
+// it, and one Milfoil itself failed on, or an alternative no request could be written for, to answer without it. Solvers an answer suggests wait in its setup, to add for
 // the next turn.
 
 // What the researcher can do where nothing is left to take a paused solver's place, by what its attempt came to.
@@ -9,6 +9,8 @@ const INSTEAD = {
   unavailable: name => `${name} isn’t installed on this desk, and no solver this desk runs is left to take its place. ` +
     `Install it with Milfoil’s solvers extra, python -m pip install '.[solvers]', or answer without it.`,
   error: name => `No solver this desk runs is left to take its place. Answer without ${name}, or reply in your own ` +
+    "words.",
+  refused: name => `No solver this desk runs is left to take its place. Answer without ${name}, or reply in your own ` +
     "words.",
 };
 const AWAY = name => "No solver this desk runs is left to take its place. Run this question where " +
