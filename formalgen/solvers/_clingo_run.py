@@ -31,9 +31,10 @@ TRIES = 512  # a fact tried in one combination of the unknowns, counted for all 
 LARGEST = 10**8  # for a number written in the input
 WRAP = 10**9  # a number this large means clingo's own numbers may have wrapped round past 2,147,483,647
 ORDERS = 1_000_000_000  # steps of clingo's ordering of terms the rules nest deep, for the whole job: about 5 s of its work
-POOLED = 2_500_000  # parts of the rules once clingo writes out each ; in them, in one program: about 800 MB
+POOLED = 5_000_000  # parts of the rules once clingo writes out each ; in them, in one program, with those of the statement
+# that holds the most counted twice (_pools): about 800 MB
 CONDITIONED = 5_000_000  # steps of clingo's work to ground the conditional literals of a program (_crowd): about 2 s
-SHIFTED = 10_000_000  # atoms each atom of a ground disjunction reads, as clasp writes it out, over a program: about 550 MB
+SHIFTED = 16_500_000  # atoms each atom of a ground disjunction reads, as clasp writes it out, over a program: about 800 MB
 READINGS = 20  # so many of those readings count as one atom that can go either way, in each model the search goes through
 
 C = A = None  # clingo and clingo.ast, loaded before the files close
@@ -1293,9 +1294,10 @@ def _endless(program):
     for item in program.entries:
         for kind in item["read"]:
             following.setdefault(kind, set()).update(item["made"])
+    ruled = set().union(*(item["made"] for item in program.entries if item["section"] == "rules"))
     for item in program.entries:
         for rule in item["statements"] if item["section"] == "rules" else ():
-            if not _builds(rule) or not any(literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign
+            if not _builds(rule, ruled) or not any(literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign
                                             and _atoms(literal) & item["made"] for literal in rule.body):
                 continue
             reached, todo = set(item["made"]), list(item["made"])
@@ -1313,10 +1315,12 @@ def _endless(program):
     return None
 
 
-def _builds(rule):
+def _builds(rule, ruled):
     """Whether the atom a rule makes holds a value the rule works out, with nothing in the rule to bound it: arithmetic,
     or a function of a variable, written in it or given to one of its variables by =, as in n(X+1) or p(Y) with
-    Y = f(X), where no comparison other than = tests a variable of the rule, as X < 100 would."""
+    Y = f(X), where no comparison other than = tests a variable of the rule, as X < 100 would, and not every variable of
+    the value stands in an atom of a kind no rule makes, as X does in m(X) where only facts state m: such an atom holds
+    only the values the facts or an unknown give it, so the steps stop with them. ruled: every kind a rule makes."""
     head = rule.head
     if head.ast_type.name != "Literal" or head.atom.ast_type.name != "SymbolicAtom":
         return False
@@ -1324,9 +1328,12 @@ def _builds(rule):
             A.ComparisonOperator(guard.comparison).name != "Equal" for guard in node.guards)
            for literal in rule.body for node in _nodes(literal)):
         return False
+    bounded = {name for literal in rule.body if literal.ast_type.name == "Literal" and literal.sign == A.Sign.NoSign
+               and literal.atom.ast_type.name == "SymbolicAtom" and not _atoms(literal) & ruled
+               for _, term in _places(literal.atom) for name in _bare(term)}
     worked = lambda term: any(node.ast_type.name in ("BinaryOperation", "UnaryOperation")
                               or node.ast_type.name == "Function" and node.arguments and _variables(node)
-                              for node in _nodes(term))
+                              for node in _nodes(term)) and not (_variables(term) and _variables(term) <= bounded)
     if any(worked(term) for _, term in _places(head.atom)):
         return True
     made = _variables(head)
@@ -1337,10 +1344,20 @@ def _builds(rule):
         if len(comparison.guards) != 1 or A.ComparisonOperator(comparison.guards[0].comparison).name != "Equal":
             continue
         sides = (comparison.term, comparison.guards[0].term)
-        if any(one.ast_type.name == "Variable" and one.name in made and worked(other)
+        if any(one.ast_type.name == "Variable" and one.name in made and one.name not in bounded and worked(other)
                for one, other in (sides, sides[::-1])):
             return True
     return False
+
+
+def _bare(term):
+    """The variables a term holds as they are, or within functions or tuples, as X does in X, f(X) and (X,Y): an atom
+    that holds the term gives each of them only values it holds. Not those it works on, as X in X+1."""
+    if term.ast_type.name == "Variable":
+        return {term.name} - {"_"}
+    if term.ast_type.name == "Function":
+        return set().union(*(_bare(argument) for argument in term.arguments))
+    return set()
 
 
 _ELEMENTS = ("ConditionalLiteral", "BodyAggregateElement", "HeadAggregateElement")
@@ -1460,15 +1477,21 @@ def _pooled(statement):
 def _pools(program, counted):
     """Why clingo would write out more of these statements than is counted, each with what _pooled makes of it, or None.
     Each ; in a rule's head or body copies the whole rule once for each of its parts, before anything is grounded, and
-    the copies multiply: 16 literals such as p(0;1) make 65,536 rules, which take 1.2 GB. A ; in a condition copies only
-    the conditional literal, and conditional literals cost clingo far more than they look (_crowd). Milfoil's own checks
-    of a rule are counted with it."""
+    the copies multiply: 16 literals such as p(0;1) make 65,536 rules, which take 1.2 GB. The parts of the statement that
+    holds the most count twice, for one statement written out takes clingo more memory than as many parts spread over
+    many: 80 rules of 1,024 copies each, 3.6M parts, took 660 MB, and one rule of 78,732 copies, 3.5M parts, about 1 GB,
+    half again as much. Counted twice, one statement may hold 2.5M parts: 15 such literals in one rule took 614 MB. A ;
+    in a condition copies only the conditional literal, and conditional literals cost clingo
+    far more than they look (_crowd). Milfoil's own checks of a rule are counted with it."""
     nodes = sum(count[1] for _, count in counted)
-    if nodes > POOLED:
+    most = max((count[1] for _, count in counted), default=0)
+    if nodes + most > POOLED:
         return (f"The ; in the rules write them out as {sum(count[0] for _, count in counted):,} rules before anything is "
-                f"grounded, with {nodes:,} parts in all, Milfoil's own checks of them among them: more than the {POOLED:,} "
-                "counted. Each ; in a rule's head or body copies the whole rule once for each of its parts, and the copies "
-                "multiply. Put the values in facts, such as v(0;1)., and read them from there, or split the question")
+                f"grounded, with {nodes:,} parts in all, Milfoil's own checks of them among them, and those of the statement "
+                f"that holds the most, {most:,}, count twice, as one statement written out takes clingo more memory "
+                f"than the same parts spread over many: past the {POOLED:,} counted. Each ; in a rule's head or "
+                "body copies the whole rule once for each of its parts, and the copies multiply. Put the values in facts, "
+                "such as v(0;1)., and read them from there, or split the question")
     total, steps = _crowd([count for _, count in counted])
     return _crowded(program, total) if steps > CONDITIONED else None
 
@@ -1482,12 +1505,14 @@ def _crowd(counts):
     return total, total * total + sum(count[0] * count[3] ** 3 for count in counts) // 100
 
 
-def _crowded(program, total):
-    """Why the conditional literals of the rules are too many to ground, with the rule that holds the most of them."""
+def _crowded(program, total, more=False):
+    """Why the conditional literals of the rules are too many to ground, with the rule that holds the most of them. more:
+    whether statements not yet counted hold more of them, where the count stopped at the first rule past the limit."""
     most, where = max(((_pooled(statement)[3], item["where"]) for item in program.entries if item["section"] == "rules"
                        for statement in item["statements"]), key=lambda pair: pair[0], default=(0, "A rule"))
-    return (f"The rules hold {total:,} conditional literals once clingo writes out the ; in them, with Milfoil's own checks "
-            f"of them, each of which repeats the rest of its rule; {where} holds {most:,}. clingo's work to ground them grows "
+    return (f"The rules hold {'more than ' if more else ''}{total:,} conditional literals once clingo writes out the ; in them, "
+            f"with Milfoil's own checks of them, each of which repeats the rest of its rule; {where} holds {most:,}. clingo's "
+            "work to ground them grows "
             "with the square of how many the rules hold, and with the cube of how many one rule holds, and would come to "
             f"more than {CONDITIONED:,} steps before the search began. Write one conditional literal over the values, such "
             "as b(X) : v(X), in place of one for each value, or split the question")
@@ -1516,9 +1541,12 @@ def _number(term):
 _TOO_MANY_NAMED = ("The search read more than {named:,} atoms from its answers, across the combinations of the unknowns, before "
                    "it had read every case. Ask about fewer predicates, or declare fewer unknowns")
 _TOO_MANY_MODELS = ("The search went through as many models as it may, before it had gone through every case. Each model counts "
-                    "as many as there are atoms that could go either way, and an atom of a disjunction once more for each "
-                    f"{READINGS} other atoms of it, which it reads in every model, so ask about fewer atoms, write a choice in "
-                    "place of a long disjunction, or narrow the ranges")
+                    "as many as there are atoms that could go either way, so ask about fewer atoms, or narrow the ranges")
+# Where the disjunctions add to what each model counts (Solver.size).
+_TOO_MANY_READ = ("The search went through as many models as it may, before it had gone through every case. Each model counts "
+                  "as many as there are atoms that could go either way, and an atom of a disjunction once more for each "
+                  f"{READINGS} other atoms of it, which it reads in every model, so ask about fewer atoms, write a choice in "
+                  "place of a long disjunction, or narrow the ranges")
 
 
 class Solver:
@@ -1576,6 +1604,7 @@ class Solver:
         # What one model can go either way on, and what each model reads again of the disjunctions as clasp writes them out:
         # one atom of 1,000 that one of them holds reads the other 999 in every model, as it would 50 other atoms.
         self.size = max(1, sum(not atom.is_fact for atom in self.ctl.symbolic_atoms) + shifted // READINGS)
+        self.too_many = _TOO_MANY_READ if shifted // READINGS else _TOO_MANY_MODELS
 
     def _room(self):
         """How many models this program may still go through, within what the whole job has left."""
@@ -1583,7 +1612,7 @@ class Solver:
             raise Stopped(f"The search stopped after {CONFLICTS:,} conflicts, before it had gone through every case")
         room = Solver.models // self.size
         if room < 1:
-            raise Stopped(_TOO_MANY_MODELS)
+            raise Stopped(self.too_many)
         return room
 
     def _spent(self):
@@ -1621,7 +1650,7 @@ class Solver:
         if result.unknown and not enough:
             raise Stopped(f"The search stopped after {CONFLICTS:,} conflicts, before it had gone through every case")
         if not enough and not result.exhausted and wanted < (models or wanted + 1) and went >= wanted:
-            raise Stopped(_TOO_MANY_MODELS)
+            raise Stopped(self.too_many)
         # Reading a model's atoms here costs far more than clingo's search for them, so each atom read is counted too.
         Solver.named -= sum(len(item) for item in seen if isinstance(item, (list, tuple)))
         if Solver.named < 0:
@@ -2213,7 +2242,7 @@ def work(job):
     rules += [_rule(_atom("__odd", _term(symbol)), []) for symbol in odd or ()]
     for number, item in enumerate(program.items):
         counts = Counts(number)
-        for statement in item["statements"]:
+        for at, statement in enumerate(item["statements"]):
             if item["section"] == "rules":
                 # A rule on an odd loop through not holds only while __strict does. One no unknown's condition depends on
                 # can only leave fewer cases, so it is otherwise left out; one a condition depends on is otherwise a
@@ -2230,7 +2259,8 @@ def work(job):
             crowd += [_pooled(one) for one in [statement, *found]]
             total, steps = _crowd(crowd)
             if steps > CONDITIONED:
-                raise Grew(_crowded(program, total))
+                rest = [*item["statements"][at + 1:], *(one for other in program.items[number + 1:] for one in other["statements"])]
+                raise Grew(_crowded(program, total, more=any(_pooled(one)[3] for one in rest)))
             probes += [counts.rule(probe) for probe in found]
         rules += [counts.rule(shadow) for made in shadows.values() if made for shadow in made.get(number, ())]
         probes += counts.rules

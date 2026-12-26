@@ -1653,6 +1653,68 @@ class SixthReviewTests(unittest.TestCase):
         self.assertEqual(evidence.status, "counterexample", evidence.details)
         self.assertTrue(evidence.details["says"].startswith(f"These rules cannot all hold at once. {self.ran_out}"), evidence.details["says"])
 
+    # S2. clasp's readings of a disjunction cost memory, about 38 MB a million on main, so they count up to 16,500,000: one
+    # over 4,000 values, which Milfoil's own check of its conditions makes 4,001 atoms and 16,004,000 readings, answers,
+    # as main answered it in 1.4 s at 777 MB. One of 50,000 still stops before the search
+    # (test_a_disjunction_is_counted_as_clasp_writes_it_out).
+
+    def test_a_disjunction_main_answers_in_a_second_answers(self):
+        evidence = run(binding(["r(1..4000)."], ["p(X) : r(X) :- go.", "go :- start."], ["{ start }."], ask=["go/0"]))
+        self.assertEqual(evidence.status, "supported", evidence.details)
+
+    # S3. A recursion that builds a new value at each step is bounded where each variable of what it builds stands in an
+    # atom no rule makes, as X does in m(X) over the facts m(0..5). There the 250,000 statements are another rule's, and
+    # the reason names the ranges, as on main.
+
+    def test_a_recursion_bounded_by_what_no_rule_makes_is_not_said_to_go_on_without_end(self):
+        big = "big(X,Y) :- r(X), r(Y)."
+        for stated, step in ((["m(0..5)."], "n(X+1) :- n(X), m(X), not done(X)."),
+                             (["m(f(0..5))."], "n(X+1) :- n(X), m(f(X)), not done(X).")):
+            with self.subTest(step=step):
+                stopped = self.stopped(binding(["n(0).", *stated, "r(1..500)."], [step, "done(X) :- n(X), X >= 3.", big], ask=["n/1"]),
+                                       "grew past 200,000 ground statements").details["stopped"]
+                self.assertIn("Narrow the ranges, such as 1..1000, or split the question", stopped)
+                self.assertNotIn("builds a new value", stopped)
+        # A variable that does not stand in what the rule builds bounds nothing: Y here, so the steps still go on.
+        stopped = self.stopped(binding(["n(0).", "m(0..5)."], ["n(X+1) :- n(X), m(Y), not done(X).", "done(X) :- n(X), X >= 3."],
+                                       ask=["n/1"]), "grew past 200,000 ground statements").details["stopped"]
+        self.assertIn("Rule 1 builds a new value at each step of its own recursion and reads not done(X)", stopped)
+
+    # S4. A statement clingo writes out costs it more than as many parts spread over many statements cost. 80 rules of
+    # ten p(0;1) each, 3.6M parts, and 20 of twelve, 4.3M, took main 661 and 763 MB in 2 s, where one rule of nine
+    # three-way choices and a four-way one, 3.5M parts, took it 950 MB, and about 1 GB with Milfoil's own checks. So the
+    # statement with the most counts twice.
+
+    def test_choices_of_values_count_twice_in_the_statement_that_holds_the_most(self):
+        def pooled(rules, ways):
+            values = [";".join(str(value) for value in range(count)) for count in ways]
+            body = ", ".join(f"p{i}({value})" for i, value in enumerate(values))
+            return binding([f"p{i}({value})." for i, value in enumerate(values)], [f"c{k} :- {body}." for k in range(rules)],
+                           ask=["c0/0"])
+
+        for rules, ways in ((80, [2] * 10), (20, [2] * 12)):
+            with self.subTest(rules=rules, ways=len(ways)):
+                self.assertEqual(run(pooled(rules, ways)).status, "supported")
+        self.stopped(pooled(1, [3] * 9 + [4]), "rules before anything is grounded, with")
+
+    # S7. (a) The count of conditional literals stops at the first rule past the line. Of ten rules of 20 it stopped at
+    # the sixth and said the rules hold 2,400, so where rules after it hold more, it says more than that.
+
+    def test_a_count_of_conditional_literals_cut_short_says_there_are_more(self):
+        rules = [f"a{n} :- " + ";".join(f"b({i}):c" for i in range(20)) + "." for n in range(10)]
+        stopped = self.stopped(binding(["c.", "b(0..19)."], rules, ask=["a0/0"]),
+                               "conditional literals once clingo writes out the ; in them").details["stopped"]
+        self.assertIn("The rules hold more than 2,400 conditional literals", stopped)
+
+    # (b) The models message speaks of disjunctions only where one adds to what each model counts.
+
+    def test_the_models_message_speaks_of_disjunctions_only_where_one_counts(self):
+        with patch.object(engine, "MODELS", 1_000_000):
+            question = binding(["go."], ["1 { p(X) : X = 1..300 } 1 :- go."], [f"{{ u{k} }}." for k in range(6)], ask=["p/1"])
+            stopped = self.stopped(question, "Each model counts as many as there are atoms that could go either way, so ask about "
+                                             "fewer atoms, or narrow the ranges").details["stopped"]
+            self.assertNotIn("disjunction", stopped)
+
 
 @unittest.skipUnless(HAVE, "clingo is not installed")
 class PlatformTests(unittest.TestCase):
