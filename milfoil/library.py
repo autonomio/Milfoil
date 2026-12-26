@@ -33,9 +33,11 @@ _QUOTE = re.compile(r"""(?<!\d)"((?:[^"\n]|\n(?!\s*\n))+)"|[“„”]((?:[^“�
                     r"""|(?<!\w)‘((?:[^‘’\n]|\n(?!\s*\n)|’(?=\w)|(?<=s)’(?=\s[a-z][^‘’\n]*’(?!\w)))+)’(?!\w)"""
                     r"""|(?<!\w)'(?=\S)((?:[^'\n]|\n(?!\s*\n)|'(?=\w)|(?<=s)'(?=\s[a-z][^'\n]*'(?!\w)))+)'(?!\w)""")
 # A sentence ends at a stop with a new start after it. The dot of an abbreviation or an initial is no stop, and nor is
-# one before a small letter or a number. A new line starts a sentence unless it goes on in small letters or after a comma.
+# one before a small letter or a number. A new line starts a sentence unless it goes on in small letters or after a comma,
+# and a list item always starts one.
 _STOPS = re.compile(r"""(?:(?<!\b[A-Z])(?<!\be\.g)(?<!\bi\.e)(?<!\b(?i:al|vs|cf|pp|eq|dr|ca|ed|st|mr|ms))(?<!\b(?i:fig|eqs|ref|sec|eds|esp|mrs|viz))
-                        (?<!\b(?i:figs|refs|secs|incl|prof|resp))(?<!\b(?i:approx))\.|[!?])["'”’»)\]*_]*\s+(?![a-z\d\s])|(?<![,;])\n\s*(?![a-z\s])|\n\s*\n\s*""", re.X)
+                        (?<!\b(?i:figs|refs|secs|incl|prof|resp))(?<!\b(?i:approx))\.|[!?])["'”’»)\]*_]*\s+(?![a-z\d\s])
+                        |(?<![,;\s])[ \t\r]*\n\s*(?![a-z\s])|\n\s*(?=(?:[-*+•–]|\d{1,3}[.)])\s)|\n\s*\n\s*""", re.X)
 # A DOI runs to a space or to the markup around it: a Markdown link, a mark, code, a table, a query, a second DOI.
 _DOI = re.compile(r"(?<![\d.])10\.\d{4,9}/(?:(?!\]\(|\)\[|\[[a-z][\w-]*\s*:|&(?:amp;)?[\w.-]+=|[,;](?:10\.\d|https?:|doi:))[^\s\"“”<>`|{}\\—])+", re.I)
 _STOP = frozenset("""a an and are as at be by can do does for from has have how in into is it its of on or that the
@@ -296,11 +298,12 @@ def _quotes(text, groups, titles):
         if not inside or not marks:
             continue
         # Whether a mark speaks for the quotes after it: no quote stands between it and the mark before, or that mark
-        # does and words or a comma part this one from the quote, as in [a:1] says "one", [a:2] says "two".
+        # does and words, a comma, a colon or a dash part this one from the quote, as in [a:1] says "one", [a:2] says "two".
         opens, done, last = {}, begin, False
         for group in marks:
             between = [q for q in inside if done <= q.start() < group[0]]
-            last = opens[group[0]] = not between or last and bool(re.search(r"[^\W\d_]|[,;]", text[between[-1].end():group[0]]))
+            last = opens[group[0]] = not between or last and bool(
+                re.search(r"[^\W\d_]|[,;:–—-]", text[between[-1].end():group[0]]) or text[between[-1].end() - 2] in ",;")
             done = group[1]
         for quote in inside:
             after = [g for g in marks if g[0] >= quote.end()][:1]
