@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import re
 import unittest
 from unittest.mock import patch
 
@@ -151,6 +152,59 @@ class LookingTests(unittest.TestCase):
         self.refused(desk, both, "Reading of balance: say in blind", "Reading of heat: say in sees", "; say in blind")
         send(desk, "respond", reply=change(stands(lambda items: items[0].update(means="m" * 79, unit="u" * 39))))
         self.assertEqual([look["lens"] for look in desk.book["turns"][-1]["answer"]["through"]], ["balance", "heat"])
+
+    def follow(self, desk):
+        """Answer as an agent that does exactly what each refusal about stands asks, starting from the displays alone.
+
+        Two rules contradict each other when one asks for a name in stands that the other then refuses."""
+        reply = answer(discussion=False)
+        due = readings(desk.book["turns"][-1])
+        for look in due["through"]:
+            look["stands"] = [item for item in look["stands"] if item["quantity"] == look["display"]]
+        reply["answer"] |= due
+        stands = {look["lens"]: look["stands"] for look in due["through"]}
+        for _ in range(6):
+            try:
+                return send(desk, "respond", reply=reply)
+            except ValueError as error:
+                said = str(error)
+            self.assertNotIn("stands names each quantity once", said)
+            asked = [(lens, name) for lens, faults in re.findall(r"Reading of (\w+): ([^.]*)", said)
+                     for names in re.findall(r"say in stands what (.+?) (?:is|are) in this topic", faults)
+                     for name in re.split(r", | and ", names)]
+            asked += [(lens, name) for name, lens in
+                      re.findall(r"say what (\S+) is in this topic in stands of the reading of (\w+)\.", said)]
+            self.assertTrue(asked, said)
+            for lens, name in dict.fromkeys(asked):
+                stands[lens].append(dict(quantity=name, means=f"the {name.replace('_', ' ')}", unit=""))
+        self.fail("The refusals about stands never settle")
+
+    def test_every_name_a_rule_asks_for_in_stands_is_one_it_accepts(self):
+        # A control that only feeds a projection, such as a pump setting that sets the inflow.
+        pump = dict(controls=dict(pump=["1", "1.5", "2"]), projections=dict(inflow=dict(offset=0, terms=dict(pump=2))))
+        steady = {k: v for k, v in JOINED["fixed"].items() if k != "water.time_s"} | dict(inflow=3)
+        later = JOINED | dict(fixed=steady, controls={"water.time_s": ["0", "1800", "3600"]})
+        for name, documents in [("each run sweeps an input", (TANK, WATER, JOINED)),
+                                ("a projection in every run", (TANK | pump, WATER, JOINED | pump)),
+                                ("a projection only where they join", (TANK, WATER, JOINED | pump)),
+                                ("the joined run sweeps a later lens", (TANK, WATER, later))]:
+            with self.subTest(name):
+                desk = self.desk()
+                send(desk, "respond", reply=run(*documents))
+                self.assertEqual(self.follow(desk)["thread"]["phase"], "ready")
+
+    def test_the_control_behind_a_projection_is_named_where_the_joined_figure_runs_along_it(self):
+        pump = dict(controls=dict(pump=["1", "1.5", "2"]), projections=dict(inflow=dict(offset=0, terms=dict(pump=2))))
+        desk = self.desk()
+        send(desk, "respond", reply=run(TANK | pump, WATER, JOINED | pump))
+        reply = answer(discussion=False)
+        reply["answer"] |= readings(desk.book["turns"][-1])
+        self.refused(desk, reply, "The joined figure shows pump, so say what pump is in this topic in stands of the reading "
+                                  "of balance.")
+        reply["answer"]["through"][0]["stands"].append(dict(quantity="pump", means="the pump setting", unit=""))
+        view = inquiry_view(send(desk, "respond", reply=reply))
+        together = next(section for section in view["sections"] if section["kind"] == "together")
+        self.assertEqual(view["drawings"][str(together["element"])]["figure"]["terms"]["pump"]["means"], "the pump setting")
 
     def test_the_page_opens_with_the_readings_in_the_words_of_the_topic(self):
         desk = self.desk()

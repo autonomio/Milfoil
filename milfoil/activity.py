@@ -1,4 +1,6 @@
-"""Private, bounded operational history. Never store provider payloads or exception text."""
+"""Private, bounded operational history. Never store provider payloads or raw exception text.
+
+A refusal keeps only Milfoil's own message, cut short by whoever reports it."""
 
 import json
 from secrets import token_hex
